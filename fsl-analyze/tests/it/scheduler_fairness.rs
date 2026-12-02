@@ -13,9 +13,12 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_package::EmitLimits;
 use std::collections::BTreeSet;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
@@ -27,21 +30,19 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::MemoryModelName;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_replay::{
     replay_protocol_trace, settle_protocol_check, ModelCheckItem, ModelCheckLimits,
     ModelCheckOutcome, ModelCheckRecord, ModelTraceRefusal, ModelTraceReplayResult,
-    ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolCertificateRequest,
-    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
+    ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject, ReplayLimits,
+    ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
+use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::check::{
-    CheckCause, CheckRefusal, CheckedProtocolTarget, PackageDeclarations, ProtocolAnchorCause,
-    TemporalCause,
+    CheckCause, CheckedProtocolTarget, PackageDeclarations, ProtocolAnchorCause,
+    SemanticCheckRefusal, TemporalCause,
 };
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input};
 use fsl_semantics::model::observation::DocumentRef;
@@ -53,7 +54,7 @@ use crate::fill::{
     package_with, package_with_name, protocol, reachable, sc_system, single_object_document,
     subject, tcb_01_event_position_selection, unit_text, universe, v, Documents,
 };
-use crate::model_settle::{envelope_at, request};
+use crate::model_settle_support::{envelope_at, request};
 
 /// `Chatter`'s channel: unordered, of capacity 2, with delivery `unknown`,
 /// so its queued entries are duplicated and lost.
@@ -197,11 +198,8 @@ impl Chatter {
 
     /// The clause's fairness set over the subject (FR-212).
     fn fairness(&self) -> Vec<ProtocolFairness> {
-        let targets: Vec<_> = self
-            .clause()
-            .protocol_fairness()
-            .map(|(constraint, _)| constraint.clone())
-            .collect();
+        let evaluator_clause = self.clause().evaluator_view();
+        let targets: Vec<_> = evaluator_clause.protocol_fairness().to_vec();
         sc_system(&self.subject())
             .fairness_set_with_targets(self.clause().fairness(), &targets)
             .expect("the fairness set builds")
@@ -211,6 +209,8 @@ impl Chatter {
     fn check(&self) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(),
@@ -277,14 +277,16 @@ impl Chatter {
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.subject(),
-                item: self.item(),
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+            &fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(),
+                &[],
+                self.item(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             &Cancel::new(),
             |payload| self.replay(payload.clone()),
         )
@@ -549,11 +551,12 @@ fn a_safety_verdict_is_the_same_with_and_without_the_scheduler() {
 }
 
 /// The S3 refusal of the unit `body`, which must not check.
-pub(crate) fn check_refusal(body: &str) -> CheckRefusal {
+pub(crate) fn check_refusal(body: &str) -> SemanticCheckRefusal {
     let document = document();
     let text = unit_text(body);
     let packages = package_input([document.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "counter"),
         "counter.native",
         text.as_bytes(),
@@ -569,7 +572,11 @@ pub(crate) fn check_refusal(body: &str) -> CheckRefusal {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("the operation clauses parse");
     let mut refusals = PackageDeclarations::assemble(
@@ -591,7 +598,7 @@ pub(crate) fn check_refusal(body: &str) -> CheckRefusal {
 }
 
 /// The temporal cause of `refusal`.
-pub(crate) fn temporal(refusal: &CheckRefusal) -> &TemporalCause {
+pub(crate) fn temporal(refusal: &SemanticCheckRefusal) -> &TemporalCause {
     match &*refusal.cause {
         CheckCause::Temporal(cause) => cause,
         other => panic!("{other:?}"),
@@ -1026,6 +1033,8 @@ fn liveness_over_an_ra_parallel_is_decided_under_visibility_fairness() {
     .expect("the selection resolves");
     let outcome = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject,

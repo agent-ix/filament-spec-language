@@ -717,3 +717,66 @@ fn a_zone_admitting_a_negative_clock_is_refused() {
         Err(ZoneError::NegativeClockValue { clock: 1 })
     );
 }
+
+/// Diagonal predicates 100,000 deep walk the regions on a 512 KiB stack and
+/// visit the regions a single predicate gives (FR-356-AC-5).
+#[trace("FR-356-AC-5", "TC-902")]
+#[test]
+fn a_deep_run_of_diagonals_walks_on_a_small_stack() {
+    fn visits(repeats: usize) -> usize {
+        let diagonals = vec![
+            DiagonalPredicate {
+                left: 1,
+                right: 2,
+                value: int(0),
+                strict: false,
+            };
+            repeats
+        ];
+        let mut count = 0;
+        Zone::<Integer>::universe(3)
+            .walk_regions(&ceilings(&[1, 1]), &diagonals, &mut || true, &mut |_| {
+                count += 1;
+                Ok(true)
+            })
+            .expect("the walk completes");
+        count
+    }
+    let expected = visits(1);
+    assert!(expected > 0);
+    let deep = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| visits(100_000))
+        .expect("the thread starts")
+        .join()
+        .expect("the walk does not overflow the stack");
+    assert_eq!(deep, expected);
+}
+
+/// Choosing the classes of 120 clocks, one level per clock, walks on
+/// a 32 KiB stack of its own (FR-356-AC-5). Cost, not method, caps the clock
+/// count: the zone holds `(clocks + 1)^2` bounds and every level scans them,
+/// so 100,000 clocks would need 10^10 cells; the stack is cut to 32 KiB
+/// instead, plus the fixed cost below.
+#[trace("FR-356-AC-5", "TC-902")]
+#[test]
+fn a_walk_over_many_clocks_runs_on_a_small_stack() {
+    use crate::hybrid_replay::deep::on_stack;
+    /// What a new thread needs before its closure runs in the lib test
+    /// binary, whose global allocator is `allocation-counter` (d26d7ef552).
+    /// Its table is only about 3 KiB; the rest is debug-mode temporaries at
+    /// the thread's first allocation. Measured on a no-op thread
+    /// (QSL-3988): the smallest passing stack is 37 KiB. A constant too small
+    /// aborts the whole binary with a stack overflow instead of failing this
+    /// test. 48 KiB leaves 11 KiB spare.
+    const THREAD_START_OVERHEAD: usize = 48 * 1024;
+    on_stack(32 * 1024 + THREAD_START_OVERHEAD, || {
+        let clocks = 120;
+        let flow = Zone::<Integer>::universe(clocks + 1)
+            .walk_regions(&ceilings(&vec![1; clocks]), &[], &mut || true, &mut |_| {
+                Ok(false)
+            })
+            .expect("the walk completes");
+        assert!(matches!(flow, super::Flow::Stop));
+    });
+}

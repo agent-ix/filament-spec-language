@@ -4,10 +4,12 @@
 //! its members over protocol transition identities.
 //!
 //! A member is `{kind, target, granularity, origin}`. Its target is an
-//! operation, whose `whole` class is every `attempt` that applies it and
-//! whose `each` classes are one per FR-120 application, or a thread target
-//! (a `parallel` branch, or the root), whose `whole` class is every step its
-//! threads own and whose `each` classes are one per thread. A thread owns
+//! operation, whose `whole` class is every `attempt` and `cattempt` that
+//! applies it and whose `each` classes are one per FR-120 application; a
+//! compensation template, whose class is the `cattempt` and `cend` steps of
+//! its threads; or a thread target (a `parallel` branch, or the root), whose
+//! `whole` class is every step its threads own and whose `each` classes are
+//! one per thread. A thread owns
 //! the steps that carry its path: its event steps, its fences, the forks it
 //! performs and the joins it waits at. Channel and memory steps carry no
 //! thread and are in no class. A branch target covers the threads whose
@@ -29,12 +31,12 @@
 use std::collections::BTreeMap;
 
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
+use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::MemoryModelName;
-use fsl_semantics::check::{CheckedProtocol, CheckedScheduling, ControlStep, ProtocolNodeId};
+use fsl_semantics::source::{CheckedProtocol, CheckedScheduling, ControlStep, ProtocolNodeId};
 use quire_canonical::{Encode, Error, Sink, Writer};
 
-use super::identity::{ProtocolTransition, ThreadPath};
+use super::identity::{ProtocolTransition, StepKind, ThreadPath};
 use super::memory::MemoryBranch;
 use crate::fairness::{visibility_constraints, Constraint, Identity, Strength, VisibilityPair};
 use crate::simulation::model::encode::Enc;
@@ -66,7 +68,7 @@ pub enum ProtocolTarget {
         /// The node's static declaration path.
         node: String,
     },
-    /// The steps belonging to one compensation template.
+    /// The `cattempt` and `cend` steps of one compensation template.
     CompensationTemplate {
         /// The template's checked name.
         template: String,
@@ -275,7 +277,7 @@ impl ProtocolFairness {
         let each = self.granularity == FairnessGranularity::Each;
         match &self.target {
             ProtocolTarget::Operation { name } => {
-                let application = transition.application()?;
+                let application = transition.applied_application()?;
                 (application.operation() == name).then(|| {
                     if each {
                         ProtocolClass::Application(application.clone())
@@ -319,6 +321,9 @@ impl ProtocolFairness {
                     }
                 }),
             ProtocolTarget::CompensationTemplate { template } => {
+                if !matches!(transition.kind(), StepKind::CAttempt | StepKind::CEnd) {
+                    return None;
+                }
                 let thread = transition.thread()?;
                 let owns =
                     thread.steps.last().and_then(|step| step.template()) == Some(template.as_str());
@@ -482,7 +487,7 @@ pub(super) fn memory_branches(
 pub(super) fn fairness_set<'t>(
     protocol: &CheckedProtocol,
     authored: &[FairnessConstraint],
-    authored_targets: &[fsl_semantics::check::CheckedProtocolFairness],
+    authored_targets: &[filament_checked::model::protocol::CheckedProtocolFairness],
     operation_text: impl Fn(&FairnessConstraint) -> Option<&'t str>,
     memory: Vec<ProtocolFairness>,
 ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
@@ -502,39 +507,46 @@ pub(super) fn fairness_set<'t>(
         ));
     }
     for constraint in authored_targets {
-        if constraint.protocol != protocol.name {
+        if constraint.protocol() != protocol.name {
             return Err(ProtocolFairnessError::UnknownProtocolTarget {
-                name: constraint.protocol.clone(),
+                name: constraint.protocol().to_owned(),
             });
         }
-        let target = match &constraint.target {
-            fsl_semantics::check::CheckedProtocolTarget::Root => ProtocolTarget::Root,
-            fsl_semantics::check::CheckedProtocolTarget::AttemptNode { node } => {
-                let control = protocol.controls.control(*node).ok_or_else(|| {
+        let target = match constraint.target() {
+            filament_checked::model::protocol::CheckedProtocolTarget::Root => ProtocolTarget::Root,
+            filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { node } => {
+                let node = fsl_semantics::source::ProtocolNodeId(node.index());
+                let control = protocol.controls.control(node).ok_or_else(|| {
                     ProtocolFairnessError::UnknownProtocolTarget {
-                        name: constraint.protocol.clone(),
+                        name: constraint.protocol().to_owned(),
                     }
                 })?;
                 ProtocolTarget::AttemptNode {
                     node: control.path.join("/"),
                 }
             }
-            fsl_semantics::check::CheckedProtocolTarget::Branch { parallel, branch } => {
-                let control = protocol.controls.control(*parallel).ok_or_else(|| {
+            filament_checked::model::protocol::CheckedProtocolTarget::Branch {
+                parallel,
+                branch,
+            } => {
+                let parallel = fsl_semantics::source::ProtocolNodeId(parallel.index());
+                let control = protocol.controls.control(parallel).ok_or_else(|| {
                     ProtocolFairnessError::UnknownProtocolTarget {
-                        name: constraint.protocol.clone(),
+                        name: constraint.protocol().to_owned(),
                     }
                 })?;
                 ProtocolTarget::branch(control.path.join("/"), branch.clone())
             }
-            fsl_semantics::check::CheckedProtocolTarget::CompensationTemplate { index } => {
+            filament_checked::model::protocol::CheckedProtocolTarget::CompensationTemplate {
+                index,
+            } => {
                 let compensation =
                     protocol
                         .obligations
                         .compensations
                         .get(*index)
                         .ok_or_else(|| ProtocolFairnessError::UnknownProtocolTarget {
-                            name: constraint.protocol.clone(),
+                            name: constraint.protocol().to_owned(),
                         })?;
                 ProtocolTarget::CompensationTemplate {
                     template: format!("{}::{}", protocol.name, compensation.name),
@@ -542,9 +554,9 @@ pub(super) fn fairness_set<'t>(
             }
         };
         members.push(ProtocolFairness::new(
-            constraint.kind,
+            constraint.kind(),
             target,
-            constraint.granularity,
+            constraint.granularity(),
             FairnessOrigin::Authored,
         ));
     }

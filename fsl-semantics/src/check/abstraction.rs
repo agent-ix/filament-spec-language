@@ -4,7 +4,7 @@
 //!
 //! A relation is a set of bindings, at most one per key: an object type's
 //! [`ObjectBinding`], a population's [`PopulationBinding`] and an
-//! operation's [`FrameBinding`]. [`CheckedGraph::check_abstraction`] checks
+//! operation's [`FrameBinding`]. [`FslCheckedGraph::check_abstraction`] checks
 //! the authored bindings against the admitted domain packages the unit
 //! selects and produces the one [`CheckedAbstractionRelation`], or every
 //! refusal; the relation's constructor is private to this module, so the
@@ -13,12 +13,14 @@
 //! A relation may leave elements unbound: the unbound refusal belongs to the
 //! item that references the element (FR-307), not to the relation.
 //!
-//! The Rust spellings are lexical keys that compare by bytes. This module
-//! checks no Rust syntax (FR-304-AC-6); the S2 declaration form
+//! The Rust spellings are lexical keys that compare by bytes after S3 has
+//! checked their Rust syntax (FR-304-AC-6); the S2 declaration form
 //! (`fsl_forms::AbstractionDeclarationForm`) carries each spelling as
 //! written.
 
-use fsl_foundation::source::node_table::{DebugTable, DebugWith, NodeKeyDebug, With, standalone};
+use super::PackageTable;
+use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -27,17 +29,17 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{AbstractionBindingForm, NameForm};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{Code, Span};
 use ix_trace_rs::string_edge;
 
-use super::CheckedGraph;
 use super::lowering::{
-    AdmittedModel, SemanticNode, generated_location, model_node_content, population_node_content,
+    generated_location, model_node_content, population_node_content, AdmittedModel, SemanticNode,
 };
 use super::node_key::{AbstractionTerm, FrameEntry, NodeKeyRefusal, ObjectEntry, PopulationEntry};
 use super::node_key::{ModelOwner, NodeTag};
+use super::FslCheckedGraph;
 use crate::model::key::{object_type_node_key, population_node_key};
 use crate::model::operation::OperationLookup;
 use filament_checked::key::DeclarationKey;
@@ -393,6 +395,17 @@ pub enum AbstractionRefusal {
         /// The defective entry.
         entry: MalformedEntry,
     },
+    /// A Rust spelling contains a malformed identifier or field segment
+    /// (FSpec FR-450 rules 3 and 6).
+    InvalidRustSpelling {
+        /// The binding's key.
+        key: AbstractionKey,
+        /// The malformed segment, as written.
+        segment: String,
+        /// The span of that segment, excluding the quotes, when the spelling
+        /// came from an authored abstraction declaration.
+        span: Option<Span>,
+    },
     /// An object binding binds one field twice, equal or not (FSpec FR-450
     /// rule 4).
     ConflictingField {
@@ -430,9 +443,21 @@ pub enum AbstractionRefusal {
     /// A `compose` declaration refused (FSpec FR-491), a `Relation` family
     /// declaration beside the relation.
     Composition(Box<super::composition::CompositionRefusal>),
+    /// The relation checks but has no nodes, which a step relation reading it
+    /// needs.
+    RelationNodes(Box<AbstractionNodeRefusal>),
 }
 
 impl AbstractionRefusal {
+    /// A relation with no nodes: the one mapping of `reason`, for `check` and
+    /// for a binding.
+    pub(super) fn of_nodes(reason: AbstractionNodeRefusal) -> Self {
+        match classify_node_refusal(reason) {
+            Err(fault) => Self::Internal(fault),
+            Ok(reason) => Self::RelationNodes(Box::new(reason)),
+        }
+    }
+
     /// The catalog code.
     pub fn code(&self) -> Code {
         match self {
@@ -441,7 +466,9 @@ impl AbstractionRefusal {
             }
             Self::ConflictingBinding { .. }
             | Self::ConflictingField { .. }
-            | Self::MalformedDeclaration { .. } => Code::InvalidModelBinding,
+            | Self::MalformedDeclaration { .. }
+            | Self::InvalidRustSpelling { .. }
+            | Self::RelationNodes(_) => Code::InvalidModelBinding,
             Self::Internal(_) => Code::RuntimeInvariant,
             Self::Guarantee(refusal) => refusal.code(),
             Self::Composition(refusal) => refusal.code(),
@@ -455,7 +482,9 @@ impl AbstractionRefusal {
             Self::ConflictingBinding { .. } | Self::ConflictingField { .. } => {
                 "conflicting-binding"
             }
-            Self::MalformedDeclaration { .. } => "malformed-declaration",
+            Self::MalformedDeclaration { .. }
+            | Self::InvalidRustSpelling { .. }
+            | Self::RelationNodes(_) => "malformed-declaration",
             Self::Internal(_) => "established-invariant-broken",
             Self::Guarantee(refusal) => refusal.cause(),
             Self::Composition(refusal) => refusal.cause(),
@@ -497,27 +526,24 @@ impl ModelNames {
 }
 
 /// The names of each admitted model, by alias.
-pub(super) fn model_names(models: &[AdmittedModel]) -> BTreeMap<String, ModelNames> {
-    models
-        .iter()
-        .filter_map(|model| {
-            let exports = model
-                .record_keys()
-                .filter_map(|key| {
-                    let artifact =
-                        crate::model::intake::type_identity_segment(&key.package, &key.node)?;
-                    Some((Identifier::new(artifact).ok()?, key.clone()))
-                })
-                .collect();
-            Some((
-                model.alias()?.to_owned(),
-                ModelNames {
-                    package: model.selection().identity.clone(),
-                    exports,
-                },
-            ))
-        })
-        .collect()
+pub(super) fn model_names(models: &[AdmittedModel]) -> PackageTable<ModelNames> {
+    let mut table = PackageTable::default();
+    for model in models {
+        let Some(alias) = model.alias() else {
+            continue;
+        };
+        let exports = model
+            .record_keys()
+            .filter_map(|key| {
+                let artifact =
+                    crate::model::intake::type_identity_segment(&key.package, &key.node)?;
+                Some((Identifier::new(artifact).ok()?, key.clone()))
+            })
+            .collect();
+        let package = model.selection().identity.clone();
+        table.insert(alias, &package.clone(), ModelNames { package, exports });
+    }
+    table
 }
 
 /// A written receiver as its typed form: FSpec FR-450's `self` is the
@@ -543,7 +569,7 @@ pub(super) fn name_parts(name: &NameForm, count: usize) -> Option<Vec<Identifier
     (parts.len() == count).then_some(parts)
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// FR-304: the relation the unit's `abstraction` declarations check to,
     /// when it holds any.
     pub fn abstraction(&self) -> Option<&CheckedAbstractionRelation> {
@@ -599,6 +625,7 @@ impl CheckedGraph {
     /// One written binding as an [`AuthoredBinding`], its names resolved.
     /// A name resolves to a declaration of any kind; whether that kind is the
     /// binding's is the check's (FSpec FR-450 rule 2).
+    #[implements("FR-304-AC-6")]
     fn authored_binding(
         &self,
         binding: &AbstractionBindingForm,
@@ -609,7 +636,7 @@ impl CheckedGraph {
                     .name
                     .split("::")
                     .next()
-                    .and_then(|alias| self.model_names.get(alias))
+                    .and_then(|alias| self.model_names.read(alias, None))
                     .map(|model| model.package.clone()),
                 name: name.name.clone(),
                 span: name.span,
@@ -617,7 +644,7 @@ impl CheckedGraph {
         };
         let export = |alias: &Identifier, name: &Identifier| {
             self.model_names
-                .get(alias.as_str())
+                .read(alias.as_str(), None)
                 .and_then(|model| model.exports.get(name))
                 .cloned()
         };
@@ -630,15 +657,42 @@ impl CheckedGraph {
                 })
             })
         };
+        let invalid_rust_spelling =
+            |key: AbstractionKey, spelling: &fsl_forms::RustSpelling, defect: super::PathDefect| {
+                let start = spelling.span.start + 1 + defect.offset;
+                Box::new(AbstractionRefusal::InvalidRustSpelling {
+                    key,
+                    segment: defect.segment.clone(),
+                    span: Some(Span {
+                        start,
+                        end: start + defect.segment.len(),
+                    }),
+                })
+            };
         match binding {
             AbstractionBindingForm::Object(form) => {
                 let key = name_parts(&form.model_type, 2)
                     .and_then(|parts| export(&parts[0], &parts[1]))
                     .ok_or_else(|| unresolved(&form.model_type))?;
+                let abstraction_key = AbstractionKey::Object(key.clone());
+                if let Some(defect) = super::path_defect(&form.rust_type.text) {
+                    return Err(invalid_rust_spelling(
+                        abstraction_key,
+                        &form.rust_type,
+                        defect,
+                    ));
+                }
                 let mut fields = BTreeMap::new();
                 let mut written: BTreeMap<Identifier, (RustField, Span)> = BTreeMap::new();
                 for field in &form.fields {
                     let name = identifier(&field.field)?;
+                    if let Some(defect) = super::field_defect(&field.rust_field.text) {
+                        return Err(invalid_rust_spelling(
+                            abstraction_key.clone(),
+                            &field.rust_field,
+                            defect,
+                        ));
+                    }
                     let rust = RustField::new(&field.rust_field.text);
                     if let Some((first, first_span)) = written.get(&name) {
                         // FSpec FR-450 rule 4: a field bound twice, equal or
@@ -667,6 +721,13 @@ impl CheckedGraph {
                 let key = name_parts(&form.population, 2)
                     .and_then(|parts| export(&parts[0], &parts[1]))
                     .ok_or_else(|| unresolved(&form.population))?;
+                if let Some(defect) = super::path_defect(&form.collection.text) {
+                    return Err(invalid_rust_spelling(
+                        AbstractionKey::Population(key.clone()),
+                        &form.collection,
+                        defect,
+                    ));
+                }
                 Ok(AuthoredBinding::Population {
                     key,
                     value: PopulationBinding {
@@ -683,9 +744,37 @@ impl CheckedGraph {
                     declaring,
                     operation: parts[2].clone(),
                 };
+                let abstraction_key = AbstractionKey::Frame(key.clone());
+                if let Some(defect) = super::path_defect(&form.function.text) {
+                    return Err(invalid_rust_spelling(
+                        abstraction_key,
+                        &form.function,
+                        defect,
+                    ));
+                }
+                let receiver_valid =
+                    matches!(receiver_of(&form.receiver.text), RustReceiver::SelfValue)
+                        || super::identifier_defect(&form.receiver.text).is_none();
+                if !receiver_valid {
+                    return Err(invalid_rust_spelling(
+                        abstraction_key.clone(),
+                        &form.receiver,
+                        super::PathDefect {
+                            segment: form.receiver.text.clone(),
+                            offset: 0,
+                        },
+                    ));
+                }
                 let mut parameters = BTreeMap::new();
                 for parameter in &form.parameters {
                     let name = identifier(&parameter.parameter)?;
+                    if let Some(defect) = super::identifier_defect(&parameter.rust_parameter.text) {
+                        return Err(invalid_rust_spelling(
+                            abstraction_key.clone(),
+                            &parameter.rust_parameter,
+                            defect,
+                        ));
+                    }
                     let rust = RustParameter::new(&parameter.rust_parameter.text);
                     if parameters.insert(name.clone(), rust).is_some() {
                         return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
@@ -787,9 +876,11 @@ impl CheckedGraph {
         })
     }
 
-    /// Whether `binding` is admissible on its own: its key resolves and its
-    /// maps are well formed.
+    /// Whether `binding` is admissible on its own: its Rust spellings are
+    /// valid, its key resolves and its maps are well formed.
+    #[implements("FR-304-AC-6")]
     fn admit_binding(&self, binding: &AuthoredBinding) -> Result<(), Box<AbstractionRefusal>> {
+        validate_binding_rust_syntax(binding)?;
         let missing = |key: AbstractionKey| {
             Box::new(AbstractionRefusal::MissingDeclaration {
                 package: key.package().to_owned(),
@@ -1137,7 +1228,7 @@ impl AbstractionNodes {
 }
 
 /// Why a checked relation has no nodes.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, thiserror::Error)]
 pub enum AbstractionNodeRefusal {
     /// The key names no `model`/`object_type` node of an admitted domain
     /// package: the declaration is not an object type, or its node is a
@@ -1171,6 +1262,124 @@ pub enum AbstractionNodeRefusal {
     Internal(Box<InternalFault>),
 }
 
+/// Separates a broken check invariant from an authored, typed refusal.
+pub(super) fn classify_node_refusal(
+    reason: AbstractionNodeRefusal,
+) -> Result<AbstractionNodeRefusal, InternalFault> {
+    match reason {
+        AbstractionNodeRefusal::Internal(fault) => Err(*fault),
+        reason => Ok(reason),
+    }
+}
+
+/// Validate public `AuthoredBinding` values that did not come through an
+/// authored form, where the exact source span is unavailable.
+#[implements("FR-304-AC-6")]
+fn validate_binding_rust_syntax(binding: &AuthoredBinding) -> Result<(), Box<AbstractionRefusal>> {
+    let key = binding.key();
+    let invalid = |defect: super::PathDefect| {
+        Box::new(AbstractionRefusal::InvalidRustSpelling {
+            key: key.clone(),
+            segment: defect.segment,
+            span: None,
+        })
+    };
+    let path = |spelling: &RustPath| super::path_defect(spelling.as_str());
+    let identifier = |spelling: &str| super::identifier_defect(spelling);
+    match binding {
+        AuthoredBinding::Object { value, .. } => {
+            if let Some(defect) = path(&value.rust_type) {
+                return Err(invalid(defect));
+            }
+            for field in value.fields.values() {
+                if let Some(defect) = super::field_defect(field.as_str()) {
+                    return Err(invalid(defect));
+                }
+            }
+        }
+        AuthoredBinding::Population { value, .. } => {
+            if let Some(defect) = path(&value.collection) {
+                return Err(invalid(defect));
+            }
+        }
+        AuthoredBinding::Frame { value, .. } => {
+            if let Some(defect) = path(&value.function) {
+                return Err(invalid(defect));
+            }
+            if let RustReceiver::Parameter(receiver) = &value.receiver {
+                if let Some(defect) = identifier(receiver.as_str()) {
+                    return Err(invalid(defect));
+                }
+            }
+            for parameter in value.parameters.values() {
+                if let Some(defect) = identifier(parameter.as_str()) {
+                    return Err(invalid(defect));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod syntax_tests {
+    use super::*;
+    use filament_exact::Identifier;
+    use std::collections::BTreeMap;
+
+    #[ix_trace_rs::trace("FR-304-AC-6")]
+    #[test]
+    fn public_authored_bindings_reject_bad_spellings_without_invented_spans() {
+        let model = DeclarationKey {
+            package: "example/shop".to_owned(),
+            node: "Order".to_owned(),
+        };
+        let field = Identifier::new("id").expect("field key is an identifier");
+        let operation = OperationKey {
+            declaring: model.clone(),
+            operation: Identifier::new("pay").expect("operation key is an identifier"),
+        };
+        let bindings = [
+            AuthoredBinding::Object {
+                key: model.clone(),
+                value: ObjectBinding {
+                    rust_type: RustPath::new("9lives"),
+                    fields: BTreeMap::new(),
+                },
+            },
+            AuthoredBinding::Object {
+                key: model.clone(),
+                value: ObjectBinding {
+                    rust_type: RustPath::new("Order"),
+                    fields: BTreeMap::from([(field, RustField::new("01"))]),
+                },
+            },
+            AuthoredBinding::Population {
+                key: model.clone(),
+                value: PopulationBinding {
+                    collection: RustPath::new("module::type"),
+                },
+            },
+            AuthoredBinding::Frame {
+                key: operation,
+                value: FrameBinding {
+                    function: RustPath::new("module::pay"),
+                    receiver: RustReceiver::Parameter(RustParameter::new("0")),
+                    parameters: BTreeMap::new(),
+                },
+            },
+        ];
+        for binding in bindings {
+            let refusal = validate_binding_rust_syntax(&binding)
+                .expect_err("invalid public spelling is refused");
+            assert!(matches!(
+                refusal.as_ref(),
+                AbstractionRefusal::InvalidRustSpelling { span: None, .. }
+            ));
+        }
+    }
+}
+
 /// `path` as FSpec FR-451's `RustPath`: its `::`-separated segments.
 fn rust_path(path: &RustPath) -> Result<Vec<String>, AbstractionNodeRefusal> {
     let segments: Vec<String> = path.as_str().split("::").map(str::to_owned).collect();
@@ -1197,11 +1406,12 @@ struct Support {
     nodes: BTreeMap<NodeKey, SemanticNode>,
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// FSpec FR-451, FR-306: the nodes the emitter writes for `relation`. The
-    /// relation node's key is the digest of its body, so every binding is
-    /// part of it, and its `dependencies` are the unique digest-ascending set
-    /// of every target.
+    /// relation node's key is derived from the package and the nodes its
+    /// bindings target, so a change of a bound Rust spelling changes the
+    /// node's body and not its key. Its `dependencies` are the unique set of
+    /// every target in ascending structural id order.
     ///
     /// # Errors
     ///
@@ -1272,6 +1482,10 @@ impl CheckedGraph {
             .into_iter()
             .map(filament_exact::PathSegment::Node)
             .collect();
+        // The package's abstraction-decls merge into this one node with
+        // `declaration: None`, so FR-322 keys it by the derived path
+        // `[node_tag, semantic_form, ...operands]` over the target nodes.
+        // The FSpec FR-451 wording is tracked in QSL-3960.
         let key = super::derived_node_key(
             self.package_name(),
             NodeTag::Correspondence,

@@ -21,6 +21,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use crate::monitor_plan::{base_target, premise_plan};
 
 pub(crate) fn package_of(declarations: &str) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -28,6 +29,7 @@ pub(crate) fn package_of(declarations: &str) -> CheckedPackage {
         units = crate::monitor_plan::TIME_UNITS
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -133,7 +135,7 @@ pub(crate) fn reference_code(outcome: TickOutcome) -> i64 {
 
 pub(crate) fn reference_spec<'p>(plan: &'p TimedMonitorPlan) -> TickMonitorSpec<'p> {
     TickMonitorSpec {
-        formula: plan.program().formula(),
+        formula: plan.program().evaluator_formula(),
         activation: plan.program().activation(),
         bounds: plan
             .intervals()

@@ -38,6 +38,7 @@
 
 use std::collections::BTreeSet;
 
+use ix_trace_rs::implements;
 use syn::visit::Visit;
 
 /// An [`Occurrence`] with whether a `#[string_edge]`-marked function
@@ -168,11 +169,13 @@ fn is_string_edge_method(method: &syn::Ident) -> bool {
     STRING_EDGE_METHODS.contains(&method.to_string().as_str())
 }
 
-fn peel_parens(expr: &syn::Expr) -> &syn::Expr {
-    match expr {
-        syn::Expr::Paren(paren) => peel_parens(&paren.expr),
-        other => other,
+/// `expr` inside any number of parentheses.
+#[implements("FR-356-AC-10")]
+fn peel_parens(mut expr: &syn::Expr) -> &syn::Expr {
+    while let syn::Expr::Paren(paren) = expr {
+        expr = &paren.expr;
     }
+    expr
 }
 
 /// The `Option`-returning prefix methods: a `Some` arm is the dispatch.
@@ -193,6 +196,8 @@ struct Scanner<'c> {
     /// during the walk instead of resolved after the fact from a bare line
     /// number (F8).
     current_impl_self: Option<String>,
+    /// The innermost enclosing trait name, for naming default methods.
+    current_trait: Option<String>,
     /// The enclosing-item name stack: `Type::method` (pushed by
     /// `visit_impl_item_fn`) or a bare function name (pushed by
     /// `visit_item_fn`), innermost last. [`Self::current_item`] reads its
@@ -219,27 +224,52 @@ impl Scanner<'_> {
                 && (self.is_string_operand(&binary.left) || self.is_string_operand(&binary.right)))
     }
 
-    /// Whether `pat` is a string literal pattern or a named string const.
+    /// Whether `pat` is a string literal pattern or a named string const, or
+    /// an or-pattern with such a case at any nesting.
+    #[implements("FR-356-AC-10")]
     fn pattern_has_string_operand(&self, pat: &syn::Pat) -> bool {
-        match pat {
-            syn::Pat::Lit(syn::PatLit {
-                lit: syn::Lit::Str(_),
-                ..
-            }) => true,
-            syn::Pat::Ident(ident) => {
-                ident.subpat.is_none() && self.string_consts.contains(&ident.ident.to_string())
+        struct Cases<'s, 'c>(&'s Scanner<'c>);
+        impl<'a> filament_walk::Walk for Cases<'a, '_> {
+            type Node = &'a syn::Pat;
+            type Frame = ();
+            /// A case with a string operand.
+            type Stop = ();
+
+            fn enter(
+                &mut self,
+                pat: &'a syn::Pat,
+                children: &mut filament_walk::Children<'_, &'a syn::Pat>,
+            ) -> std::ops::ControlFlow<()> {
+                let found = match pat {
+                    syn::Pat::Lit(syn::PatLit {
+                        lit: syn::Lit::Str(_),
+                        ..
+                    }) => true,
+                    syn::Pat::Ident(ident) => {
+                        ident.subpat.is_none()
+                            && self.0.string_consts.contains(&ident.ident.to_string())
+                    }
+                    syn::Pat::Path(path) => path.path.segments.last().is_some_and(|segment| {
+                        self.0.string_consts.contains(&segment.ident.to_string())
+                    }),
+                    syn::Pat::Or(pat_or) => {
+                        children.extend(&pat_or.cases);
+                        false
+                    }
+                    _ => false,
+                };
+                if found {
+                    std::ops::ControlFlow::Break(())
+                } else {
+                    std::ops::ControlFlow::Continue(())
+                }
             }
-            syn::Pat::Path(path) => path
-                .path
-                .segments
-                .last()
-                .is_some_and(|segment| self.string_consts.contains(&segment.ident.to_string())),
-            syn::Pat::Or(pat_or) => pat_or
-                .cases
-                .iter()
-                .any(|case| self.pattern_has_string_operand(case)),
-            _ => false,
+
+            fn exit(&mut self, (): ()) -> std::ops::ControlFlow<()> {
+                std::ops::ControlFlow::Continue(())
+            }
         }
+        filament_walk::walk(&mut Cases(self), pat).is_break()
     }
 
     /// The name an occurrence found right now should be keyed on (F8): the
@@ -282,7 +312,42 @@ impl Scanner<'_> {
 }
 
 impl<'ast> Visit<'ast> for Scanner<'_> {
+    #[implements("FR-064-AC-1", "FR-064-AC-8")]
+    fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
+        if has_cfg_test(&node.attrs) {
+            return;
+        }
+        let previous = self.current_trait.replace(node.ident.to_string());
+        syn::visit::visit_item_trait(self, node);
+        self.current_trait = previous;
+    }
+
+    #[implements("FR-064-AC-1", "FR-064-AC-8")]
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        let marked = has_string_edge_marker(&node.attrs);
+        if has_cfg_test(&node.attrs) {
+            return;
+        }
+        if marked {
+            self.string_edge_depth += 1;
+        }
+        let name = match &self.current_trait {
+            Some(trait_name) => format!("{trait_name}::{}", node.sig.ident),
+            None => node.sig.ident.to_string(),
+        };
+        self.item_stack.push(name);
+        syn::visit::visit_trait_item_fn(self, node);
+        self.item_stack.pop();
+        if marked {
+            self.string_edge_depth -= 1;
+        }
+    }
+
+    #[implements("FR-064-AC-1")]
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+        if has_cfg_test(&node.attrs) {
+            return;
+        }
         let previous = self
             .current_impl_self
             .replace(crate::impl_self_name(&node.self_ty));
@@ -465,6 +530,7 @@ pub(crate) fn scan_parsed(files: &[(String, syn::File)]) -> Vec<Found> {
             string_edge_depth: 0,
             condition_depth: 0,
             current_impl_self: None,
+            current_trait: None,
             item_stack: Vec::new(),
             found: Vec::new(),
         };
@@ -536,6 +602,36 @@ mod tests {
              }\n",
         );
         assert_eq!(occurrences, [occurrence(7, "T::plain", false)]);
+    }
+
+    /// FR-064-AC-1 and AC-8: a default trait method is an enclosing function
+    /// for string-edge markers, just like a free function or inherent method.
+    #[trace("TC-162", "FR-064-AC-1", "FR-064-AC-8")]
+    #[test]
+    fn a_marked_trait_method_silences_its_string_edge() {
+        let occurrences = scan_source(
+            "trait T {\n\
+             #[ix_trace_rs::string_edge]\n\
+             fn edge(kind: &str) -> bool { kind == \"a\" }\n\
+             fn plain(kind: &str) -> bool { kind == \"b\" }\n\
+             }\n",
+        );
+        assert_eq!(occurrences, [occurrence(4, "T::plain", false)]);
+    }
+
+    /// FR-064-AC-1: test-only impls and traits are not production occurrences.
+    #[trace("TC-162", "FR-064-AC-1")]
+    #[test]
+    fn cfg_test_impls_and_traits_are_not_scanned_as_production() {
+        let occurrences = scan_source(
+            "#[cfg(test)]\n\
+             trait T { fn test(kind: &str) -> bool { kind == \"trait\" } }\n\
+             #[cfg(test)]\n\
+             struct S;\n\
+             #[cfg(test)]\n\
+             impl S { fn test(kind: &str) -> bool { kind == \"impl\" } }\n",
+        );
+        assert!(occurrences.is_empty());
     }
 
     /// FR-064-AC-12: the three accepted marker paths each silence their
@@ -788,5 +884,63 @@ mod tests {
             2,
             "one scope given both files resolves the constant for the second file too"
         );
+    }
+
+    /// The nesting the deep walks are driven at (FR-356-AC-10).
+    const DEEP: usize = 100_000;
+
+    /// FR-356-AC-10: a 100,000-deep or-pattern and a 100,000-deep
+    /// parenthesised expression, built directly, are walked on a 512 KiB
+    /// stack: the string operand innermost is found, and the innermost
+    /// expression is returned.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn deep_or_patterns_and_parentheses_walk_on_a_small_stack() {
+        let found = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut pattern: syn::Pat = syn::parse_quote!("value");
+                for _ in 0..DEEP {
+                    let mut cases = syn::punctuated::Punctuated::new();
+                    cases.push(pattern);
+                    cases.push(syn::parse_quote!(_));
+                    pattern = syn::Pat::Or(syn::PatOr {
+                        attrs: Vec::new(),
+                        leading_vert: None,
+                        cases,
+                    });
+                }
+                let mut expr: syn::Expr = syn::parse_quote!(innermost);
+                for _ in 0..DEEP {
+                    expr = syn::Expr::Paren(syn::ExprParen {
+                        attrs: Vec::new(),
+                        paren_token: syn::token::Paren::default(),
+                        expr: Box::new(expr),
+                    });
+                }
+                // Leaked: syn's own `Drop` is recursive.
+                let pattern: &'static syn::Pat = Box::leak(Box::new(pattern));
+                let expr: &'static syn::Expr = Box::leak(Box::new(expr));
+                let string_consts = BTreeSet::new();
+                let scanner = Scanner {
+                    file: "fixture.rs".to_owned(),
+                    string_consts: &string_consts,
+                    string_edge_depth: 0,
+                    condition_depth: 0,
+                    current_impl_self: None,
+                    current_trait: None,
+                    item_stack: Vec::new(),
+                    found: Vec::new(),
+                };
+                let inner = match peel_parens(expr) {
+                    syn::Expr::Path(path) => path.path.is_ident("innermost"),
+                    _ => false,
+                };
+                (scanner.pattern_has_string_operand(pattern), inner)
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(found, (true, true));
     }
 }

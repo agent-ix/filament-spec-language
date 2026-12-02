@@ -10,22 +10,23 @@ use fsl_analyze::analyze::document::{
     analyze_document, resolve_items, AnalyzeDocumentError, AnalyzeRun, DocumentSelection,
     ItemSelection, ResolvedItem, SubjectSelection,
 };
-use fsl_analyze::analyze::{AnalyzeLimits, SourceProvision};
+use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, SourceProvision};
 use fsl_foundation::Code;
 use fsl_replay::planner::{
-    read_premise_item, read_result_entry, strength_implies, EntryOrigin, ItemKey, TransferFacts,
-    TransferPremiseValue, TransferSettlement,
+    read_premise_item, read_result_entry, strength_implies, EntryOrigin, ItemKey, PlannerValue,
+    StepArm, StepForStep, StepRow, TransferFacts, TransferPremiseValue, TransferSettlement,
 };
 use fsl_replay::spine::CheckedUnit;
-use fsl_replay::{Certification, ItemLabel};
+use fsl_replay::{CallerLimits, Certification, CertificationPolicy, ItemLabel};
 use fsl_semantics::check::{
-    AbstractSide, CheckedGraph, CheckedRefinement, StepClass, StepTarget, TemporalClauseNode,
-    TemporalProfile,
+    AbstractSide, CheckedRefinement, StepClass, StepTarget, TemporalClauseNode, TemporalProfile,
 };
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
-    document_reference, AdmissionFailure, DocumentProvision, DocumentRef, ObservationLimits,
+    document_reference, AdmissionFailure, DocumentProvision, DocumentRef,
 };
+use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
 use super::{
@@ -41,6 +42,8 @@ pub struct PreparedTransfer {
     pub(super) request: wire::Request,
     pub(super) source: FormalSource,
     pub(super) integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    /// The run's effective limits.
+    pub(super) limits: Box<CallerLimits>,
 }
 
 pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result<RunResult> {
@@ -50,7 +53,9 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         request,
         source,
         integer_division,
+        limits,
     } = prepared;
+    let limits = *limits;
     let wire::Request {
         models,
         program,
@@ -58,8 +63,10 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         extensions,
         clocks,
         refinement_transfer,
+        require_certified,
         ..
     } = request;
+    let certification_override = super::analyze::read_certification_override(require_certified)?;
     let Some(member) = refinement_transfer else {
         return Err(invalid("refinement_transfer", "missing transfer member"));
     };
@@ -74,14 +81,11 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         },
         dependent_bytes,
     )?;
-    let observation_limits =
-        fsl_replay::spine::ObservationLimitsWire::resolve(member.observation_limits.as_ref())
-            .map_err(|error| invalid(&error.member, error.reason))?;
     let mut observation_bytes = BTreeMap::new();
     for file in files {
         let bytes = intake.file(
             file,
-            usize::try_from(observation_limits.document_bytes).unwrap_or(usize::MAX),
+            usize::try_from(limits.observation.document_bytes).unwrap_or(usize::MAX),
         )?;
         observation_bytes.insert(file.clone(), bytes);
     }
@@ -113,19 +117,22 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
     let sources = [source];
     check_sources(
         &compile,
+        None,
         &mut intake,
         &sources,
         false,
-        fsl_replay::spine::SpineLimits::default(),
+        limits.spine,
         integer_division,
         None,
-        |_, checked, _, _, packages, _libraries, _, _, _, _| {
+        super::SourceClockSelections::Complete,
+        |_, checked, _, _, packages, _libraries, _, _, _, _, _| {
             Transfer {
                 member: &member,
                 checked: &checked,
                 packages: &packages,
                 settle,
-                observation_limits,
+                certification_override,
+                limits,
                 observation_bytes: &observation_bytes,
             }
             .run()
@@ -139,7 +146,8 @@ struct Transfer<'a> {
     checked: &'a CheckedUnit,
     packages: &'a PackageInput,
     settle: &'a Settle<'a>,
-    observation_limits: ObservationLimits,
+    certification_override: Option<CertificationPolicy>,
+    limits: CallerLimits,
     observation_bytes: &'a BTreeMap<String, Vec<u8>>,
 }
 
@@ -165,6 +173,8 @@ struct Premise {
 }
 
 impl Transfer<'_> {
+    #[implements("FR-1052-AC-17")]
+    #[ix_trace_rs::string_edge]
     fn run(&self) -> Result<RunResult> {
         let package = self.checked.package();
         let graph = package.graph();
@@ -179,16 +189,23 @@ impl Transfer<'_> {
                 .register(descriptor.clone())
                 .map_err(|_| RunCause::AnalyzeFault)?;
         }
-        let limits = AnalyzeLimits {
-            observation: self.observation_limits,
-            ..AnalyzeLimits::unbounded()
-        };
+        let limits = self.analyze_limits();
         let abstract_binding = subjects
             .abstract_subject
-            .binding(self.packages, &subjects.documents);
+            .binding_with_source_packages(
+                self.packages,
+                &subjects.documents,
+                package.graph().source_packages(),
+            )
+            .expect("admit_snapshots validated abstract source population names");
         let concrete_binding = subjects
             .concrete
-            .binding(self.packages, &subjects.documents);
+            .binding_with_source_packages(
+                self.packages,
+                &subjects.documents,
+                package.graph().source_packages(),
+            )
+            .expect("admit_snapshots validated concrete source population names");
         let units = [self.checked.source().reference().clone()];
         let resolve = |subject: &SubjectSelection,
                        binding: &fsl_analyze::analyze::SubjectBinding<'_>,
@@ -306,6 +323,7 @@ impl Transfer<'_> {
                 .unwrap_or(fsl_replay::planner::DEFAULT_MAX_WORK),
         };
         let mut transfers = Vec::new();
+        let mut values = Vec::new();
         for ((node, premise), supplied) in selected
             .clauses
             .iter()
@@ -347,33 +365,37 @@ impl Transfer<'_> {
                     (facts.abstract_claim_identity.clone(), claim),
                 ],
             );
-            let result = fsl_replay::planner::settle_transfer(&settlement, budget)
-                .map_err(|_| RunCause::AnalyzeFault)?;
-            transfers.push(json!({"clause": node.clause().name(), "result": result}));
+            let result = fsl_replay::planner::settle_transfer(
+                &settlement,
+                budget,
+                super::analyze::certification_for_profile(
+                    self.certification_override,
+                    graph.assurance_profile_selected(),
+                ),
+            )
+            .map_err(|_| RunCause::AnalyzeFault)?;
+            values.push(result.value);
+            transfers.push(wire::refinement_transfer_result::Transfer {
+                clause: node.clause().name().to_owned(),
+                result: wire::refinement_transfer_result::PlannerResultValue::new(&result.wire)
+                    .map_err(|_| RunCause::AnalyzeFault)?,
+            });
         }
-        let exit_code = if transfers
-            .iter()
-            .all(|transfer| transfer["result"]["value"] == "proved")
-        {
-            0
-        } else {
-            22
+        let exit_code = transfer_exit_code(values.into_iter());
+        let document = wire::RefinementTransferDocument {
+            format: fsl_replay::spine::Label::new(),
+            refinement_transfer: wire::RefinementTransferRecord {
+                refinement: wire::refinement_transfer_result::RefinementFact {
+                    name: refinement.name().to_owned(),
+                    node: refinement_node.clone(),
+                    step_for_step,
+                },
+                transfers,
+            },
         };
-        let refinement_value = json!({
-            "name": refinement.name(),
-            "node": fsl_foundation::node_wire::node_key_to_json(&refinement_node)
-                .map_err(|_| RunCause::AnalyzeFault)?,
-            "step_for_step": step_for_step,
-        });
         Ok(RunResult {
             exit_code,
-            value: NativeResult::analyze_document(json!({
-                "format": "native-run-result/2",
-                "refinement_transfer": {
-                    "refinement": refinement_value,
-                    "transfers": transfers,
-                }
-            })),
+            value: NativeResult::transfer_document(&document).map_err(RunCause::Output)?,
             outcome: None,
             requirements: None,
             sources: super::super::Sources::default(),
@@ -535,10 +557,30 @@ impl Transfer<'_> {
         })
     }
 
+    /// The published analysis limits under the run's effective limits.
+    #[implements("FR-255-AC-32")]
+    fn analyze_limits(&self) -> AnalyzeLimits {
+        AnalyzeLimits {
+            observation: self.limits.observation,
+            normalization: self.limits.spine.model,
+            accounting: self.limits.accounting.0,
+            emit: self
+                .limits
+                .spine
+                .package
+                .emit()
+                .with_read(self.limits.spine.imports),
+            read: self.limits.spine.imports,
+            ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
+        }
+    }
+
     /// FR-1031's `initial` row: FR-106 admits each initial snapshot of each
     /// subject for its model before any premise or transfer settles.
+    #[implements("FR-480-AC-2")]
     fn admit_snapshots(&self, refinement: &CheckedRefinement, subjects: &Subjects) -> Result<()> {
         let package = self.checked.package();
+        let published = self.analyze_limits();
         for (side, subject, model) in [
             (
                 "abstract",
@@ -551,21 +593,39 @@ impl Transfer<'_> {
                 &refinement.concrete_model_selection().identity,
             ),
         ] {
-            let binding = subject.binding(self.packages, &subjects.documents);
+            let binding = subject
+                .binding_with_source_packages(
+                    self.packages,
+                    &subjects.documents,
+                    package.graph().source_packages(),
+                )
+                .map_err(|ambiguity| {
+                    let record = ambiguity.admission_record();
+                    RunCause::TransferSelection {
+                        stage: "admit",
+                        member: format!("/refinement_transfer/{side}/initial"),
+                        cause: record.catalog.cause(),
+                        code: Code::AmbiguousDeclaration,
+                        message: ambiguity.to_string(),
+                        details: record
+                            .fields
+                            .into_iter()
+                            .map(|(name, value)| (name.to_owned(), json!(value)))
+                            .collect(),
+                    }
+                })?;
             for (index, initial) in binding.initial.iter().enumerate() {
                 let request = fsl_eval::simulation::model::ModelSimulationRequest {
                     input: fsl_eval::simulation::model::ModelCheckInput::source(package),
                     packages: self.packages,
-                    normalization: AnalyzeLimits::unbounded().normalization,
+                    normalization: published.normalization,
                     snapshots: &subjects.documents,
                     initial: vec![initial.clone()],
                     universes: binding.universes.clone(),
-                    observation: self.observation_limits,
-                    expansion: fsl_eval::simulation::model::ExpansionLimits {
-                        max_candidates: u64::MAX,
-                    },
-                    meter: AnalyzeLimits::unbounded().accounting,
-                    emit: AnalyzeLimits::unbounded().emit,
+                    observation: published.observation,
+                    expansion: published.expansion,
+                    meter: published.accounting,
+                    emit: published.emit,
                 };
                 // Admitted over the subject's own model, so a snapshot of another
                 // selected model is refused here and not read as a premise.
@@ -667,6 +727,7 @@ impl Transfer<'_> {
     }
 
     /// The item records `items` settle to, in order.
+    #[implements("FR-531-AC-69")]
     fn analyze(
         &self,
         package: &fsl_package::CheckedPackage,
@@ -680,20 +741,30 @@ impl Transfer<'_> {
         }
         let analyzed = analyze_document(
             AnalyzeRun {
+                selections: &[],
                 package,
                 binding,
                 provision,
                 items,
                 engines: self.settle.engines,
                 limits,
+                certification: super::analyze::certification_for_profile(
+                    self.certification_override,
+                    package.graph().assurance_profile_selected(),
+                ),
+                invocation: None,
             },
             self.settle.negotiate,
             self.settle.cancel,
         )
         .map_err(|error| match error {
+            AnalyzeDocumentError::ReferenceOutput(error) => {
+                super::analyze::reference_output_cause(error)
+            }
             AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
             AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
             AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+            AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
         })?;
         analyzed
             .0
@@ -750,7 +821,7 @@ fn selection_wire(selection: &DocumentSelection) -> Value {
 }
 
 fn require_selected_model(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     model: &str,
     side: &str,
 ) -> Result<()> {
@@ -763,7 +834,7 @@ fn require_selected_model(
     Ok(())
 }
 
-fn step_for_step_fact(refinement: &CheckedRefinement, dense: bool) -> Value {
+fn step_for_step_fact(refinement: &CheckedRefinement, dense: bool) -> StepForStep {
     step_for_step_value(refinement.is_step_for_step(dense), dense, || {
         let row = refinement.steps().iter().find(|row| {
             !matches!(&row.class, StepClass::Operation(_))
@@ -778,28 +849,43 @@ fn step_for_step_fact(refinement: &CheckedRefinement, dense: bool) -> Value {
             )
         });
         let arm = match &row.target {
-            StepTarget::Stutter => "stutter",
-            StepTarget::Any => "any",
-            StepTarget::Node { .. } => "node",
-            StepTarget::Abstract { .. } => "abstract",
+            StepTarget::Stutter => StepArm::Stutter,
+            StepTarget::Any => StepArm::Any,
+            StepTarget::Node { .. } => StepArm::Node,
+            StepTarget::Abstract { .. } => StepArm::Abstract,
         };
-        Some(json!({"operation": operation, "arm": arm}))
+        Some(StepRow { operation, arm })
     })
 }
 
 /// FSpec FR-820's `step_for_step` fact: `holds`, and when it does not, the
 /// dense `time` reason before any row is read, else the first offending
 /// `row`.
-fn step_for_step_value(holds: bool, dense: bool, row: impl FnOnce() -> Option<Value>) -> Value {
+fn step_for_step_value(
+    holds: bool,
+    dense: bool,
+    row: impl FnOnce() -> Option<StepRow>,
+) -> StepForStep {
     if holds {
-        return json!({"holds": true});
+        return StepForStep::Holds;
     }
     if dense {
-        return json!({"holds": false, "time": "dense"});
+        return StepForStep::Dense;
     }
     match row() {
-        Some(row) => json!({"holds": false, "row": row}),
-        None => json!({"holds": false}),
+        Some(row) => StepForStep::Row(row),
+        None => StepForStep::Unexplained,
+    }
+}
+
+/// FR-1030-AC-1: the exit code of a transfer run is 0 when every clause's
+/// transfer settled `proved`, and 22 otherwise.
+#[implements("FR-1030-AC-1")]
+fn transfer_exit_code(mut values: impl Iterator<Item = PlannerValue>) -> u8 {
+    if values.all(|value| value == PlannerValue::Proved) {
+        0
+    } else {
+        22
     }
 }
 
@@ -996,36 +1082,53 @@ fn type_mismatch(member: &str, kind: &str, profile: Option<&str>) -> RunCause {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use fsl_replay::planner::{PlannerValue, StepArm, StepForStep, StepRow};
+    use ix_trace_rs::trace;
 
-    use super::step_for_step_value;
+    use super::{step_for_step_value, transfer_exit_code};
 
     /// FSpec FR-820-AC-2: a dense concrete subject is not step-for-step
     /// before any row is read, so the command writes the `time` reason and
     /// never consults the step rows.
-    #[ix_trace_rs::trace("FSpec-TC-2000", "FSpec-FR-820-AC-2")]
+    #[trace("FSpec-TC-2000", "FSpec-FR-820-AC-2")]
     #[test]
     fn a_dense_subject_writes_the_time_reason_before_any_row() {
         let fact = step_for_step_value(false, true, || panic!("no row is read"));
-        assert_eq!(fact, json!({"holds": false, "time": "dense"}));
+        assert_eq!(fact, StepForStep::Dense);
     }
 
     /// FSpec FR-820-AC-2: a decided fact names the row only when it fails.
-    #[ix_trace_rs::trace("FSpec-TC-2000", "FSpec-FR-820-AC-2")]
+    #[trace("FSpec-TC-2000", "FSpec-FR-820-AC-2")]
     #[test]
     fn a_step_for_step_fact_names_the_offending_row_only_when_it_fails() {
-        let row = json!({"operation": "Third::Counter::inc", "arm": "any"});
+        let row = StepRow {
+            operation: Some("Third::Counter::inc".to_owned()),
+            arm: StepArm::Any,
+        };
         assert_eq!(
             step_for_step_value(true, false, || panic!("no row is read")),
-            json!({"holds": true})
+            StepForStep::Holds
         );
         assert_eq!(
             step_for_step_value(false, false, || Some(row.clone())),
-            json!({"holds": false, "row": row})
+            StepForStep::Row(row)
         );
         assert_eq!(
             step_for_step_value(false, false, || None),
-            json!({"holds": false})
+            StepForStep::Unexplained
         );
+    }
+
+    /// FR-1030-AC-1: the run exits 0 only when every transfer is proved; an
+    /// inconclusive or incomplete transfer exits 22.
+    #[trace("TC-2920", "FR-1030-AC-1")]
+    #[test]
+    fn the_transfer_exit_code_is_zero_only_when_every_transfer_is_proved() {
+        let proved = [PlannerValue::Proved, PlannerValue::Proved];
+        assert_eq!(transfer_exit_code(proved.into_iter()), 0);
+        let inconclusive = [PlannerValue::Proved, PlannerValue::Inconclusive];
+        assert_eq!(transfer_exit_code(inconclusive.into_iter()), 22);
+        let incomplete = [PlannerValue::Incomplete, PlannerValue::Proved];
+        assert_eq!(transfer_exit_code(incomplete.into_iter()), 22);
     }
 }

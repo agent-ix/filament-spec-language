@@ -34,6 +34,7 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use fsl_semantics::check::wire_id::WireGraph;
+use ix_trace_rs::implements;
 
 use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 use crate::introduced_binders::is_sum_identity;
@@ -44,6 +45,7 @@ use crate::wire_form::{has_form, has_tag, split_tag_form, OperationSuffix, WireF
 /// Wire terms and producer rows stay inside fsl-package.
 pub struct ReaderProtocolProjection {
     nodes: Vec<ReaderProjectedNode>,
+    runtime_positions: Vec<Option<usize>>,
     functions: Vec<ReaderFunction>,
     root: usize,
     selected_function: Option<usize>,
@@ -53,9 +55,119 @@ pub struct ReaderProtocolProjection {
 }
 
 impl ReaderProtocolProjection {
+    /// Pair original consuming applications in wire visit order. Function
+    /// bodies keep the locations selected by their own admitted body owner.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69", "FR-531-AC-71")]
+    pub(crate) fn pair_use(
+        &mut self,
+        package: &CheckedPackageV2,
+        root: &filament_contract_model::CheckedUseLocationRoot,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<(), crate::bare_term::BareUseProjectionRefusal> {
+        use crate::occurrence_source::{
+            admitted_use_rows, source_from_use_row, OccurrenceSourceRefusal, UsePathState,
+            UseSourceRefusal,
+        };
+        let missing = || {
+            UseSourceRefusal::Source(OccurrenceSourceRefusal::Use(
+                filament_contract_model::CheckedUseLocationReadError::MissingRow,
+            ))
+        };
+        let rows = admitted_use_rows(package, root, budget)?;
+        let locus = crate::native_row::start(budget, "consuming_use_projection")?;
+        let mut pending = Vec::new();
+        crate::native_row::items(budget, locus, self.nodes.len())?;
+        pending
+            .try_reserve_exact(self.nodes.len())
+            .map_err(|source| UseSourceRefusal::Allocation {
+                additional: self.nodes.len() as u128,
+                source,
+            })?;
+        crate::native_row::work(budget, locus, self.nodes.len() as u128)?;
+        crate::native_row::items(budget, locus, self.nodes.len())?;
+        self.runtime_positions
+            .try_reserve_exact(self.nodes.len())
+            .map_err(|source| UseSourceRefusal::Allocation {
+                additional: self.nodes.len() as u128,
+                source,
+            })?;
+        self.runtime_positions.resize(self.nodes.len(), None);
+        let mut runtime_position = 0_usize;
+        pending.push(self.root);
+        let mut keys = fsl_semantics::check::wire_id::StructuralKeys::default();
+        let mut path = UsePathState::new(Location::root(Origin::Expression));
+        let mut visit = 0_usize;
+        while let Some(position) = pending.pop() {
+            crate::native_row::work(budget, locus, 1)?;
+            *self
+                .runtime_positions
+                .get_mut(position)
+                .ok_or_else(missing)? = Some(runtime_position);
+            runtime_position = runtime_position
+                .checked_add(1)
+                .ok_or(UseSourceRefusal::SizeOverflow)?;
+            for part in 0..3 {
+                let node = self.nodes.get(position).ok_or_else(missing)?;
+                let application = match part {
+                    0 => node.absorbed.as_ref(),
+                    1 => node.use_absorbed.as_ref(),
+                    _ => node.term.as_ref(),
+                };
+                let Some(application) = application else {
+                    continue;
+                };
+                crate::native_row::work(budget, locus, 1)?;
+                let expected_visit =
+                    u64::try_from(visit).map_err(|_| UseSourceRefusal::SizeOverflow)?;
+                let row = rows
+                    .rows()
+                    .get(visit)
+                    .filter(|row| row.visit == expected_visit && row.application == *application)
+                    .ok_or_else(missing)?;
+                let location = path.advance(&row.location, budget)?;
+                if part == 2 && !node.captured_body {
+                    let source = source_from_use_row(package, row, &mut keys, budget)?;
+                    let target = &mut self.nodes[position];
+                    target.location = Some(location);
+                    target.occurrence = Some(source.occurrence);
+                    target.selected_region = Some(source.region);
+                }
+                visit = visit.checked_add(1).ok_or(UseSourceRefusal::SizeOverflow)?;
+            }
+            let node = &self.nodes[position];
+            let required = pending
+                .len()
+                .checked_add(node.children.len())
+                .ok_or(UseSourceRefusal::SizeOverflow)?;
+            if required > pending.capacity() {
+                let target = pending
+                    .capacity()
+                    .checked_mul(2)
+                    .map(|target| target.max(required))
+                    .ok_or(UseSourceRefusal::SizeOverflow)?;
+                let additional = target - pending.len();
+                crate::native_row::items(budget, locus, target - pending.capacity())?;
+                pending.try_reserve_exact(additional).map_err(|source| {
+                    UseSourceRefusal::Allocation {
+                        additional: additional as u128,
+                        source,
+                    }
+                })?;
+            }
+            pending.extend(node.children.iter().rev().copied());
+        }
+        if visit != rows.rows().len() {
+            return Err(missing().into());
+        }
+        Ok(())
+    }
+
     /// Resolve runtime representations against the closed declarations. A
     /// native-authenticated reference needs no object population environment.
-    pub(crate) fn has_unrepresented_types(&self, types: &TypeEnvironment) -> bool {
+    /// Whether any projected value requires a runtime type absent from the
+    /// supplied model environment.
+    #[ix_trace_rs::implements("FR-940-AC-39")]
+    pub fn has_unrepresented_types(&self, types: &TypeEnvironment) -> bool {
         self.nodes.iter().any(|node| {
             let mut pending = vec![node.value_type.clone()];
             if let NodeKind::Case { declaration, .. } | NodeKind::UnionValue { declaration, .. } =
@@ -77,17 +189,24 @@ impl ReaderProtocolProjection {
                             return true;
                         };
                         match declaration.shape() {
-                            filament_semantic_value::declaration::CompositeShape::Record(fields) => {
-                                pending.extend(fields.iter().map(|field| field.value_type().clone()));
+                            filament_semantic_value::declaration::CompositeShape::Record(
+                                fields,
+                            ) => {
+                                pending
+                                    .extend(fields.iter().map(|field| field.value_type().clone()));
                             }
-                            filament_semantic_value::declaration::CompositeShape::Tuple(positions) => {
+                            filament_semantic_value::declaration::CompositeShape::Tuple(
+                                positions,
+                            ) => {
                                 pending.extend(positions.iter().cloned());
                             }
-                            filament_semantic_value::declaration::CompositeShape::Union(members) => {
+                            filament_semantic_value::declaration::CompositeShape::Union(
+                                members,
+                            ) => {
                                 pending.extend(
                                     members
                                         .iter()
-                                    .flat_map(|member| member.positions().iter().cloned()),
+                                        .flat_map(|member| member.positions().iter().cloned()),
                                 );
                             }
                         }
@@ -129,6 +248,14 @@ impl ReaderProtocolProjection {
             .and_then(|node| node.location.as_ref())
     }
 
+    /// A position in this projection's actual root operand traversal. This is
+    /// only a runtime decision coordinate; it carries no source attribution
+    /// and does not enter called function bodies.
+    #[implements("FR-531-AC-71")]
+    pub fn runtime_position(&self, index: usize) -> Option<usize> {
+        self.runtime_positions.get(index).copied().flatten()
+    }
+
     /// The structural key of the node at an arena index.
     pub fn node_key(&self, index: usize) -> Option<&NodeKey> {
         self.nodes.get(index).and_then(|node| node.key.as_ref())
@@ -141,7 +268,7 @@ impl ReaderProtocolProjection {
     ) -> impl Iterator<
         Item = (
             &Location,
-            &fsl_foundation::source::provenance::OccurrenceKey,
+            &filament_semantic_value::provenance::OccurrenceKey,
         ),
     > {
         self.nodes
@@ -155,7 +282,7 @@ impl ReaderProtocolProjection {
     pub fn occurrence(
         &self,
         index: usize,
-    ) -> Option<&fsl_foundation::source::provenance::OccurrenceKey> {
+    ) -> Option<&filament_semantic_value::provenance::OccurrenceKey> {
         self.nodes
             .get(index)
             .and_then(|node| node.occurrence.as_ref())
@@ -204,6 +331,13 @@ impl ReaderProtocolProjection {
             .iter()
             .filter(|node| node.location.as_ref() == Some(location))
         {
+            if let Some(region) = &node.selected_region {
+                if selected.as_ref().is_some_and(|previous| previous != region) {
+                    return Err(crate::occurrence_source::OccurrenceSourceRefusal::AmbiguousRegion);
+                }
+                selected = Some(region.clone());
+                continue;
+            }
             let Some(application) = &node.term else {
                 continue;
             };
@@ -339,6 +473,7 @@ impl ReaderProtocolProjection {
     /// function, in (occurrence, `term_ordinal`) order. A node the wire
     /// carries no row for keeps no location, and the evaluator faults rather
     /// than invent one (FR-390).
+    #[implements("FR-531-AC-38", "FR-531-AC-39", "FR-940-AC-30")]
     fn locate_function_bodies(&mut self, admitted: &CheckedPackageV2) -> Result<(), InternalFault> {
         let Some(data) = admitted.checked_term_data() else {
             return Ok(());
@@ -398,7 +533,7 @@ impl ReaderProtocolProjection {
                 continue;
             };
             let mut seen: BTreeMap<&CheckedNodeId, usize> = BTreeMap::new();
-            for position in walk(&self.nodes, function.body) {
+            for position in walk_following(&self.nodes, function.body, |node| node.body_walk_node) {
                 let Some(node) = self.nodes.get(position) else {
                     continue;
                 };
@@ -415,7 +550,7 @@ impl ReaderProtocolProjection {
                             .key
                             .as_ref()
                             .ok_or_else(|| fault("captured-body-application-has-admitted-key"))?;
-                        let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+                        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
                             key.clone(),
                             filament_exact::Origin::new(
                                 filament_exact::Role::new(crate::checked_v2::role_spelling(
@@ -445,7 +580,10 @@ impl ReaderProtocolProjection {
             if !has_rows.contains(&function.node) {
                 continue;
             }
-            for position in walk(&self.nodes, function.body).into_iter().rev() {
+            for position in walk_following(&self.nodes, function.body, |node| node.body_walk_node)
+                .into_iter()
+                .rev()
+            {
                 let Some(node) = self.nodes.get(position) else {
                     continue;
                 };
@@ -524,6 +662,13 @@ impl ReaderProtocolProjection {
     /// The local slot a supplied binder is read through.
     pub fn local_slot(&self, binder: &NodeKey) -> Option<usize> {
         self.locals.get(binder).copied()
+    }
+
+    /// Whether any projected expression reads a local parameter slot.
+    pub fn reads_local(&self, slot: usize) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| matches!(node.kind, NodeKind::Local(read) if read == slot))
     }
 
     /// Join a projected HP-1 read to its admitted symbolic execution owner.
@@ -1151,6 +1296,10 @@ struct WireIndex<'wire> {
     /// Source-object identities joined to this package for source-operation
     /// function signatures. Other reader routes leave this absent.
     source_object_ids: Option<&'wire BTreeMap<CheckedNodeId, filament_exact::EffectiveId>>,
+    /// Direct source-object declarations derived from this package's typed
+    /// source member facts. Other reader routes leave this absent.
+    source_object_declarations:
+        Option<&'wire [filament_semantic_value::declaration::ObjectTypeDeclaration]>,
     /// Whether the walk reads names and term structure for printing an atom,
     /// which needs no exact type of a declaration the identity rows select
     /// (FR-931 "The lowering input").
@@ -1198,6 +1347,7 @@ impl<'wire> WireIndex<'wire> {
             graph,
             identities,
             source_object_ids: None,
+            source_object_declarations: None,
             print: false,
         })
     }
@@ -1362,6 +1512,7 @@ impl<'wire> WireIndex<'wire> {
             locals: std::rc::Rc::new(locals),
         })?;
         let mut projection = ReaderProtocolProjection {
+            runtime_positions: Vec::new(),
             nodes: builder.nodes,
             functions: builder.functions,
             root: root_index,
@@ -1408,6 +1559,7 @@ impl<'wire> WireIndex<'wire> {
         let root = function.body;
         let frame_slots = function.slots;
         let mut projection = ReaderProtocolProjection {
+            runtime_positions: Vec::new(),
             nodes: builder.nodes,
             functions: builder.functions,
             root,
@@ -1613,8 +1765,10 @@ impl<'wire> BareWalker<'wire> {
     pub(crate) fn with_source_objects(
         mut self,
         identities: Option<&'wire BTreeMap<CheckedNodeId, filament_exact::EffectiveId>>,
+        declarations: Option<&'wire [filament_semantic_value::declaration::ObjectTypeDeclaration]>,
     ) -> Self {
         self.index.source_object_ids = identities;
+        self.index.source_object_declarations = declarations;
         self
     }
 
@@ -1740,7 +1894,7 @@ impl<'wire> BareWalker<'wire> {
             .occurrences
             .iter()
             .map(|occurrence| {
-                fsl_foundation::source::provenance::OccurrenceKey::new(
+                filament_semantic_value::provenance::OccurrenceKey::new(
                     node.clone(),
                     filament_exact::Origin::new(
                         filament_exact::Role::new(crate::checked_v2::role_spelling(
@@ -1941,6 +2095,27 @@ impl<'wire> BareWalker<'wire> {
         Ok(projection)
     }
 
+    /// Project a byte-owned expression without manufacturing a native source
+    /// declaration index. Its exact use rows supply locations separately.
+    #[implements("FR-531-AC-65", "FR-531-AC-66")]
+    pub(crate) fn project_term_at_unlocated(
+        &self,
+        root: &NodeKey,
+        binders: &[NodeKey],
+        level_offset: usize,
+    ) -> Result<ReaderProtocolProjection, WalkFailure> {
+        let mut projection = self.slot(&SlotRequest {
+            root: root.clone(),
+            origin: String::new(),
+            binders: binders.to_vec(),
+            level_offset,
+        })?;
+        projection
+            .locate_function_bodies(self.index.admitted)
+            .map_err(WalkFailure::Fault)?;
+        Ok(projection)
+    }
+
     /// The number of rows each type-declaration origin holds for each
     /// application, by origin name.
     pub(crate) fn origin_rows(&self) -> BTreeMap<&'wire str, BTreeMap<CheckedNodeId, usize>> {
@@ -1974,7 +2149,7 @@ pub struct ReaderFunctionBody {
     /// `result_bound` of the body's clause item.
     pub semantic_type: Option<NodeKey>,
     /// Every occurrence of the body node, in the package's order.
-    pub occurrences: Vec<fsl_foundation::source::provenance::OccurrenceKey>,
+    pub occurrences: Vec<filament_semantic_value::provenance::OccurrenceKey>,
 }
 
 pub(crate) struct ReaderFunctionResultType {
@@ -1984,10 +2159,23 @@ pub(crate) struct ReaderFunctionResultType {
 
 /// The positions of a slot in FR-383's walk order: pre-order, children in
 /// `NodeKind` operand order.
+#[implements("FR-531-AC-38")]
 fn walk(nodes: &[ReaderProjectedNode], root: usize) -> Vec<usize> {
+    walk_following(nodes, root, |_| true)
+}
+
+#[implements("FR-531-AC-38", "FR-940-AC-30")]
+fn walk_following(
+    nodes: &[ReaderProjectedNode],
+    root: usize,
+    follow: impl Fn(&ReaderProjectedNode) -> bool,
+) -> Vec<usize> {
     let mut order = Vec::with_capacity(nodes.len());
     let mut stack = vec![root];
     while let Some(index) = stack.pop() {
+        if nodes.get(index).is_some_and(|node| !follow(node)) {
+            continue;
+        }
         order.push(index);
         if let Some(node) = nodes.get(index) {
             stack.extend(node.children.iter().rev().copied());
@@ -2091,7 +2279,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     .enumerate()
                     .find(|(_, owner)| owner.admitted.name() == package.as_ref())
                     .ok_or_else(|| fault("reader-selected-library-is-retained"))?;
-                let key = fsl_semantics::check::wire_id::node_key(node)
+                let key = fsl_semantics::check::wire_id::structural_key(node)
                     .map_err(|_| fault("reader-library-function-has-structural-key"))?;
                 let target = owner
                     .ids
@@ -2240,14 +2428,14 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         &self,
         id: &CheckedNodeId,
         node: &CheckedSemanticNodeV2,
-    ) -> Option<fsl_foundation::source::provenance::OccurrenceKey> {
+    ) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
         let mut expression = node.occurrences.iter().filter(|occurrence| {
             occurrence.role == filament_contract_model::CheckedOccurrenceRole::Expression
         });
         let (Some(only), None) = (expression.next(), expression.next()) else {
             return None;
         };
-        Some(fsl_foundation::source::provenance::OccurrenceKey::new(
+        Some(filament_semantic_value::provenance::OccurrenceKey::new(
             self.index.key(id).ok()?,
             filament_exact::Origin::new(
                 filament_exact::Role::new(crate::checked_v2::role_spelling(&only.role)),
@@ -2452,6 +2640,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         }
     }
 
+    #[implements("FR-940-AC-30", "FR-940-AC-29")]
     fn project_fresh(
         &mut self,
         id: &CheckedNodeId,
@@ -2643,9 +2832,12 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             children,
             term,
             absorbed: None,
+            use_absorbed: None,
             type_argument,
             occurrence: self.sole_expression_occurrence(id, node),
             captured_body: false,
+            selected_region: None,
+            body_walk_node: crate::emit::body_locations::is_walk_node(node),
             key: Some(self.index.key(id)?),
         }))
     }
@@ -2733,6 +2925,9 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     /// `#[string_edge]`: operation names are the admitted wire's fixed
     /// discriminator vocabulary, not source text selected at runtime.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-390-AC-17")]
+    #[implements("FR-940-AC-30")]
+    #[implements("FR-940-AC-29")]
     fn project_application(
         &mut self,
         id: &CheckedNodeId,
@@ -3039,6 +3234,61 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 ))
             }
             Some("filament.op.option.present") => {
+                if let Some(CheckedTerm::Reference { target: place }) = arguments.first() {
+                    if self.index.admitted.node_kind(place)
+                        == Some(filament_contract_model::CheckedNodeKind::TimedModel(
+                            filament_contract_model::TimedModelForm::Place,
+                        ))
+                    {
+                        if let Some((field, case)) = self.index.node(place).and_then(|node| {
+                            crate::CheckedClockPlace::direct_union_presence_path(node)
+                                .ok()
+                                .flatten()
+                        }) {
+                            let children =
+                                self.project_arguments(id, Some(&arguments[1..]), context, locals)?;
+                            let [reference] = children.as_slice() else {
+                                return Err(fault("reader-clock-place-presence-has-owner").into());
+                            };
+                            let projected_reference =
+                                self.nodes.get(*reference).ok_or_else(|| {
+                                    fault("reader-clock-place-presence-owner-retained")
+                                })?;
+                            let ValueType::Reference(owner) = &projected_reference.value_type
+                            else {
+                                return Err(fault(
+                                    "reader-clock-place-presence-owner-is-reference",
+                                )
+                                .into());
+                            };
+                            return Ok((
+                                NodeKind::PlacePresence {
+                                    reference: *reference,
+                                    field: FieldRef::new(owner.clone(), field),
+                                    case: Some(case),
+                                },
+                                children,
+                            ));
+                        }
+                        let place = self.index.key(place)?;
+                        let children =
+                            self.project_arguments(id, Some(&arguments[1..]), context, locals)?;
+                        let Some((&reference, slots)) = children.split_first() else {
+                            return Err(fault("reader-clock-place-presence-has-owner").into());
+                        };
+                        let mut place_reference = ReaderProjectedNode::leaf(
+                            NodeKind::PlaceReference {
+                                reference,
+                                place,
+                                slots: slots.to_vec(),
+                            },
+                            fsl_semantics::model::clock_reference::reference_type(),
+                        );
+                        place_reference.children = children;
+                        let place_reference = self.push(place_reference);
+                        return Ok((NodeKind::Present(place_reference), vec![place_reference]));
+                    }
+                }
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-presence-test-has-one-operand").into());
@@ -3401,6 +3651,9 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             Some("filament.op.record.project") => {
                 self.projection(id, operation, arguments, context, locals)
             }
+            Some("filament.op.tuple.project") => {
+                self.tuple_projection(id, operation, arguments, context, locals)
+            }
             Some(name) if is_equality_identity(name) => {
                 self.equality(id, identity, arguments, context, locals)
             }
@@ -3414,6 +3667,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     /// A width-specific IEEE identity (`float32.*` or `float64.*`) names the
     /// width of the float its application yields; a mismatch is an admitted
     /// package the source lowering never writes.
+    #[ix_trace_rs::string_edge]
     fn ieee_width_matches(
         &self,
         id: &CheckedNodeId,
@@ -3690,8 +3944,51 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         }
     }
 
+    /// Project the reader-admitted tuple position with its original declaration.
+    #[implements("FR-940-AC-30")]
+    fn tuple_projection(
+        &mut self,
+        id: &CheckedNodeId,
+        operation: &filament_contract_model::CheckedApplicationOperation,
+        arguments: &[CheckedTerm],
+        context: Context,
+        locals: &BTreeMap<CheckedNodeId, usize>,
+    ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
+        let admitted = operation
+            .read()
+            .map_err(|_| fault("reader-tuple-projection-is-admitted"))?;
+        let Some(filament_contract_model::CheckedOperationMember::Position {
+            declaration,
+            position,
+        }) = admitted.member
+        else {
+            return Err(fault("reader-tuple-projection-has-admitted-position").into());
+        };
+        let tuple_type = self.value_type(declaration)?;
+        let ValueType::Composite(declaration) = &tuple_type else {
+            return Err(fault("reader-tuple-projection-has-declared-type").into());
+        };
+        let position = position
+            .to_u64()
+            .and_then(|position| usize::try_from(position).ok())
+            .ok_or_else(|| fault("reader-tuple-position-fits"))?;
+        let [argument] = arguments else {
+            return Err(fault("reader-tuple-projection-has-one-operand").into());
+        };
+        let operand = self.project_argument(id, argument, context, locals)?;
+        Ok((
+            NodeKind::TupleProject {
+                operand,
+                declaration: declaration.clone(),
+                position,
+            },
+            vec![operand],
+        ))
+    }
+
     /// `record.project`: a field of a record value, or an attribute of a
     /// model object read through `model.deref` (FR-107's charged read).
+    #[implements("FR-531-AC-64", "FR-531-AC-65")]
     fn projection(
         &mut self,
         id: &CheckedNodeId,
@@ -3712,10 +4009,73 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             declaration: field_declaration,
             name: field_name,
             read_form,
+            population: _population,
         }) = admitted_operation.member
         else {
             return Err(fault("reader-record-projection-has-admitted-field").into());
         };
+        if let Some(owner) = self
+            .index
+            .source_object_ids
+            .and_then(|source_objects| source_objects.get(field_declaration))
+        {
+            let declarations = self
+                .index
+                .source_object_declarations
+                .ok_or_else(|| fault("reader-source-object-field-has-declarations"))?;
+            let declaration = declarations
+                .iter()
+                .find(|declaration| declaration.key() == *owner)
+                .ok_or_else(|| fault("reader-source-object-owner-has-declaration"))?;
+            let field = declaration
+                .attributes()
+                .iter()
+                .find(|field| field.name() == field_name.as_ref())
+                .ok_or_else(|| fault("reader-source-object-field-is-direct"))?;
+            let operand = self.node(operand_id)?;
+            let use_deref = matches!(&operand.body, CheckedTerm::Application { operation, .. } if operation.identity() == Some("filament.op.model.deref"));
+            let explicit_deref = matches!(
+                read_form,
+                Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
+            ) && matches!(
+                &operand.body,
+                CheckedTerm::Application { operation, .. }
+                    if operation.identity() == Some("filament.op.model.deref")
+            );
+            let reference = match &operand.body {
+                CheckedTerm::Application {
+                    operation,
+                    arguments,
+                    ..
+                } if operation.identity() == Some("filament.op.model.deref") => arguments
+                    .first()
+                    .ok_or_else(|| fault("reader-attribute-deref-has-operand"))?
+                    .clone(),
+                _ => operand_term.clone(),
+            };
+            let child = self.project_argument(id, &reference, context, locals)?;
+            if explicit_deref && context == Context::Root {
+                if let Some(node) = self.nodes.get_mut(child) {
+                    node.absorbed = Some(operand_id.clone());
+                }
+            } else if context == Context::Root && use_deref {
+                if let Some(node) = self.nodes.get_mut(child) {
+                    node.use_absorbed = Some(operand_id.clone());
+                }
+            }
+            return Ok((
+                NodeKind::Attribute {
+                    reference: child,
+                    field: FieldRef::new(owner.clone(), field_name.to_string()),
+                    optional: field.presence() == filament_exact::Presence::Optional,
+                    derefed: matches!(
+                        read_form,
+                        Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
+                    ),
+                },
+                vec![child],
+            ));
+        }
         let selected = self
             .index
             .identities
@@ -3739,6 +4099,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         if object_owner.is_some() {
             // A model attribute reads the reference under its `model.deref`.
             let operand = self.node(operand_id)?;
+            let use_deref = matches!(&operand.body, CheckedTerm::Application { operation, .. } if operation.identity() == Some("filament.op.model.deref"));
             let explicit_deref = matches!(
                 read_form,
                 Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
@@ -3792,6 +4153,10 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             if explicit_deref && context == Context::Root {
                 if let Some(node) = self.nodes.get_mut(child) {
                     node.absorbed = Some(operand_id.clone());
+                }
+            } else if context == Context::Root && use_deref {
+                if let Some(node) = self.nodes.get_mut(child) {
+                    node.use_absorbed = Some(operand_id.clone());
                 }
             }
             return Ok((
@@ -4093,6 +4458,7 @@ fn arithmetic_operator(identity: &str) -> Option<ArithmeticOperator> {
 
 /// The selected exact type of admitted node `id`, joining declared and
 /// structural identities where IR's projection leaves the join to FSL.
+#[implements("FR-940-AC-30")]
 #[ix_trace_rs::string_edge]
 pub(crate) fn node_value_type(
     index: &TypeReader<'_>,
@@ -4150,6 +4516,21 @@ pub(crate) fn node_value_type(
     let own = index.node(id).map(|node| &node.semantic_type);
     let at = error.at.as_deref();
     let scalar_at = at.filter(|failed| *failed == id || own == Some(failed));
+    if matches!(
+        error.code,
+        Code::UnsupportedExactType
+            | Code::UnresolvedSelectedDeclaration
+            | Code::UnavailableIdentityWitness
+    ) {
+        if let Some(tuple) = scalar_at.and_then(|declaration| {
+            index
+                .identities
+                .model_tuple_rows()
+                .find(|row| row.structural_node == *declaration)
+        }) {
+            return Ok(ValueType::Composite(tuple.node_key.clone()));
+        }
+    }
     if unresolved {
         if let Some(declaration) = own.and_then(|declaration| index.node(declaration)) {
             if declaration.node_tag.as_ref() == "bounded_domain"
@@ -4233,12 +4614,8 @@ pub(crate) fn node_value_type(
         }
         Some((WireTag::ScalarType, WireForm::Unit)) if unresolved => {
             let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-            let unit = match selected(declaration) {
-                Some(Identity::DeclaredUnit(unit)) => Some(unit.clone()),
-                _ => structural(declaration, WireTag::ScalarType, WireForm::Unit)
-                    .map(filament_exact::UnitId::declared),
-            }
-            .ok_or_else(|| fault("reader-unit-has-exact-identity"))?;
+            let unit = declared_unit(index, declaration)
+                .ok_or_else(|| fault("reader-unit-has-exact-identity"))?;
             Ok(ValueType::Quantity(unit))
         }
         Some((WireTag::ScalarType, WireForm::CompoundUnit)) if unresolved => {
@@ -4267,12 +4644,7 @@ pub(crate) fn node_value_type(
                 && error.form.as_deref().and_then(split_tag_form)
                     == Some((WireTag::ScalarType, WireForm::Dimension))
             {
-                let unit = match selected(semantic_type) {
-                    Some(Identity::DeclaredUnit(unit)) => Some(unit.clone()),
-                    _ => structural(semantic_type, WireTag::ScalarType, WireForm::Unit)
-                        .map(filament_exact::UnitId::declared),
-                };
-                if let Some(unit) = unit {
+                if let Some(unit) = declared_unit(index, semantic_type) {
                     return Ok(ValueType::Quantity(unit));
                 }
             }
@@ -4281,7 +4653,161 @@ pub(crate) fn node_value_type(
     }
 }
 
-#[ix_trace_rs::string_edge]
+/// The identity of the declared unit node `declaration`: its selected identity
+/// row, or else its own structural key.
+fn declared_unit(
+    index: &TypeReader<'_>,
+    declaration: &CheckedNodeId,
+) -> Option<filament_exact::UnitId> {
+    declared_unit_of(index.identities, declaration, || {
+        index
+            .node(declaration)
+            .filter(|node| has_form(node, WireTag::ScalarType, WireForm::Unit))
+            .and_then(|_| index.graph.key(declaration).ok())
+    })
+}
+
+/// The one rule that names a declared unit: its selected identity row, or
+/// else the unit its own structural key declares, which `own_key` supplies
+/// only for a unit node.
+fn declared_unit_of(
+    identities: &filament_contract_model::SelectedExactIdentities,
+    declaration: &CheckedNodeId,
+    own_key: impl FnOnce() -> Option<NodeKey>,
+) -> Option<filament_exact::UnitId> {
+    let selected = identities
+        .declaration_rows()
+        .find(|row| row.structural_node == *declaration)
+        .map(|row| &row.exact_identity);
+    if let Some(filament_contract_model::SelectedExactIdentity::DeclaredUnit(unit)) = selected {
+        return Some(unit.clone());
+    }
+    own_key().map(filament_exact::UnitId::declared)
+}
+
+/// One `Option` or collection layer a type node wraps around its leaf type.
+enum TypeLayer {
+    Option,
+    Collection(
+        filament_exact::CollectionKind,
+        Option<filament_exact::CardinalityBound>,
+    ),
+}
+
+/// The collection kind a composite type node of kind `kind` is, `None` for any
+/// other node.
+fn collection_kind(
+    kind: Option<filament_contract_model::CheckedNodeKind>,
+) -> Option<filament_exact::CollectionKind> {
+    use filament_contract_model::{CheckedNodeKind, CompositeTypeForm};
+    use filament_exact::CollectionKind;
+    match kind? {
+        CheckedNodeKind::CompositeType(CompositeTypeForm::Sequence) => {
+            Some(CollectionKind::Sequence)
+        }
+        CheckedNodeKind::CompositeType(CompositeTypeForm::Set) => Some(CollectionKind::Set),
+        CheckedNodeKind::CompositeType(CompositeTypeForm::Bag) => Some(CollectionKind::Bag),
+        CheckedNodeKind::CompositeType(CompositeTypeForm::OrderedSet) => {
+            Some(CollectionKind::OrderedSet)
+        }
+        _ => None,
+    }
+}
+
+/// The bounds a `collection_bounds` node states.
+fn cardinality_bound(
+    node: &CheckedSemanticNodeV2,
+) -> Result<filament_exact::CardinalityBound, TypeError> {
+    let (Some(min), Some(max)) = (
+        bound_member(&node.body, "min"),
+        bound_member(&node.body, "max"),
+    ) else {
+        return Err(fault("reader-type-collection-bounds-are-admitted").into());
+    };
+    filament_exact::CardinalityBound::new(min, max)
+        .map_err(|_| fault("reader-type-collection-bounds-are-ordered").into())
+}
+
+/// The bounded map the `collection_bounds` node `bounds` declares: the key and
+/// value types of the map node under it, inside the node's own bounds. Bounds
+/// over anything else are unsupported.
+#[implements("FR-740-AC-6")]
+fn bounded_map_type(
+    index: &TypeReader<'_>,
+    bounds: &CheckedSemanticNodeV2,
+) -> Result<ValueType, TypeError> {
+    let base = node_value_type(index, &bounds.semantic_type)?;
+    let ValueType::Map(map) = &base else {
+        return Err(TypeError::Unsupported);
+    };
+    let map = filament_exact::MapType::new(
+        map.key().clone(),
+        map.values().clone(),
+        Some(cardinality_bound(bounds)?),
+    )
+    .map_err(|_| fault("reader-type-map-key-is-a-leaf"))?;
+    Ok(ValueType::map(map))
+}
+
+/// The `Option` and collection layers of type node `id`, outermost first, with
+/// the leaf type node under them. Cardinality bounds belong to the collection
+/// layer they constrain; bounds over any other node (a map) are the leaf
+/// itself, so no bound is ever dropped. `None` for a type that reaches no
+/// leaf: a recursive type stays unsupported instead of looping.
+fn type_layers<'a>(
+    index: &'a TypeReader<'_>,
+    id: &'a CheckedNodeId,
+) -> Result<Option<(Vec<TypeLayer>, &'a CheckedSemanticNodeV2)>, TypeError> {
+    use filament_contract_model::{BoundedDomainForm, CheckedNodeKind, CompositeTypeForm};
+    let mut current = id;
+    let mut layers = Vec::new();
+    // A finite type cannot revisit a type node.
+    for _ in 0..=index.nodes.len() {
+        let node = index.node(current).ok_or(TypeError::Unsupported)?;
+        let (wrapper, layer) = match index.admitted.node_kind(current) {
+            Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::CollectionBounds)) => {
+                let bound = cardinality_bound(node)?;
+                let base = index
+                    .node(&node.semantic_type)
+                    .ok_or(TypeError::Unsupported)?;
+                let Some(kind) = collection_kind(index.admitted.node_kind(&base.node_id)) else {
+                    return Ok(Some((layers, node)));
+                };
+                (base, TypeLayer::Collection(kind, Some(bound)))
+            }
+            Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Option)) => {
+                (node, TypeLayer::Option)
+            }
+            kind => match collection_kind(kind) {
+                Some(kind) => (node, TypeLayer::Collection(kind, None)),
+                None => return Ok(Some((layers, node))),
+            },
+        };
+        let CheckedTerm::Aggregate { members, .. } = &wrapper.body else {
+            return Err(fault("reader-type-layer-has-admitted-aggregate").into());
+        };
+        let [CheckedTerm::Reference { target }] = members.as_slice() else {
+            return Err(fault("reader-type-layer-has-one-element").into());
+        };
+        layers.push(layer);
+        current = target;
+    }
+    Ok(None)
+}
+
+/// `leaf` inside `layers`, which are listed outermost first.
+fn wrap_layers(leaf: ValueType, layers: Vec<TypeLayer>) -> ValueType {
+    layers
+        .into_iter()
+        .rev()
+        .fold(leaf, |value, layer| match layer {
+            TypeLayer::Option => ValueType::option(value),
+            TypeLayer::Collection(kind, bound) => {
+                ValueType::collection(filament_exact::CollectionType::new(kind, value, bound))
+            }
+        })
+}
+
 /// FSL supplies the runtime meaning of the admitted Clock-reference leaf;
 /// the already admitted Option/collection nodes retain their exact wrappers.
 /// Other leaves remain the shared exact projection's responsibility.
@@ -4289,79 +4815,69 @@ fn clock_reference_carrier_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,
 ) -> Result<Option<ValueType>, TypeError> {
-    enum Layer {
-        Option,
-        Collection(
-            filament_exact::CollectionKind,
-            Option<filament_exact::CardinalityBound>,
-        ),
-    }
-    use filament_contract_model::{CheckedNodeKind, CompositeTypeForm, ScalarTypeForm};
-    let Some(mut current) = index.node(id).map(|node| &node.semantic_type) else {
+    use filament_contract_model::{CheckedNodeKind, ScalarTypeForm};
+    let Some(carrier) = index.node(id).map(|node| &node.semantic_type) else {
         return Ok(None);
     };
-    let mut layers = Vec::new();
-    let mut bound = None;
-    // A primitive carrier cannot revisit a type node. A recursive type stays
-    // unsupported instead of looping or inventing a primitive representation.
-    for _ in 0..=index.nodes.len() {
-        let node = index.node(current).ok_or(TypeError::Unsupported)?;
-        if index.admitted.node_kind(current)
-            == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::ClockReference))
-        {
-            let mut value = fsl_semantics::model::clock_reference::reference_type();
-            for layer in layers.into_iter().rev() {
-                value = match layer {
-                    Layer::Option => ValueType::option(value),
-                    Layer::Collection(kind, bounds) => ValueType::collection(
-                        filament_exact::CollectionType::new(kind, value, bounds),
-                    ),
-                };
-            }
-            return Ok(Some(value));
-        }
-        if node.node_tag.as_ref() == "bounded_domain"
-            && node.semantic_form.as_ref() == "collection_bounds"
-        {
-            let (Some(min), Some(max)) = (
-                bound_member(&node.body, "min"),
-                bound_member(&node.body, "max"),
-            ) else {
-                return Err(fault("reader-clock-collection-bounds-are-admitted").into());
-            };
-            bound = Some(
-                filament_exact::CardinalityBound::new(min, max)
-                    .map_err(|_| fault("reader-clock-collection-bounds-are-ordered"))?,
-            );
-            current = &node.semantic_type;
-            continue;
-        }
-        let layer = match index.admitted.node_kind(current) {
-            Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Option)) => Layer::Option,
-            Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Sequence)) => {
-                Layer::Collection(filament_exact::CollectionKind::Sequence, bound.take())
-            }
-            Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Set)) => {
-                Layer::Collection(filament_exact::CollectionKind::Set, bound.take())
-            }
-            Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Bag)) => {
-                Layer::Collection(filament_exact::CollectionKind::Bag, bound.take())
-            }
-            Some(CheckedNodeKind::CompositeType(CompositeTypeForm::OrderedSet)) => {
-                Layer::Collection(filament_exact::CollectionKind::OrderedSet, bound.take())
-            }
-            _ => return Ok(None),
-        };
-        let CheckedTerm::Aggregate { members, .. } = &node.body else {
-            return Err(fault("reader-clock-carrier-has-admitted-aggregate").into());
-        };
-        let [CheckedTerm::Reference { target }] = members.as_slice() else {
-            return Err(fault("reader-clock-carrier-has-one-element").into());
-        };
-        layers.push(layer);
-        current = target;
+    let Some((layers, leaf)) = type_layers(index, carrier)? else {
+        return Ok(None);
+    };
+    if index.admitted.node_kind(&leaf.node_id)
+        != Some(CheckedNodeKind::ScalarType(ScalarTypeForm::ClockReference))
+    {
+        return Ok(None);
     }
-    Ok(None)
+    Ok(Some(wrap_layers(
+        fsl_semantics::model::clock_reference::reference_type(),
+        layers,
+    )))
+}
+
+/// The type the type node `id` declares, as a source-object row's data entry
+/// names it (FSL FR-740 "Source objects"). [`node_value_type`] types a value
+/// node by its semantic type; read that way, a bounded type node would give its
+/// unbounded base, so the bounds are read from the node itself. A bounded form
+/// this does not read is unsupported, never widened to its base.
+#[implements("FR-740-AC-6")]
+pub(crate) fn declared_value_type(
+    index: &TypeReader<'_>,
+    id: &CheckedNodeId,
+) -> Result<ValueType, TypeError> {
+    use filament_contract_model::{
+        BoundedDomainForm, CheckedNodeKind, CompositeTypeForm, ScalarTypeForm,
+    };
+    let (layers, leaf) = type_layers(index, id)?.ok_or(TypeError::Unsupported)?;
+    let value = match index.admitted.node_kind(&leaf.node_id) {
+        Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange)) => {
+            integer_range_type(leaf)?
+        }
+        Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::TextBounds)) => {
+            text_bounds_type(leaf)?
+        }
+        Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::DecimalRange)) => {
+            crate::checked_v2::decimal_range_type(index.admitted, &leaf.node_id)?
+        }
+        // Bounds no layer took are a map's.
+        Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::CollectionBounds)) => {
+            bounded_map_type(index, leaf)?
+        }
+        Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Reference)) => {
+            reference_node_type(index, &leaf.node_id)?
+        }
+        // A quantity's type node is its unit's own node.
+        Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Unit)) => ValueType::Quantity(
+            declared_unit(index, &leaf.node_id)
+                .ok_or_else(|| fault("reader-unit-has-exact-identity"))?,
+        ),
+        Some(CheckedNodeKind::ScalarType(ScalarTypeForm::CompoundUnit)) => ValueType::Quantity(
+            crate::checked_v2::compound_unit(index.admitted, &leaf.node_id)
+                .ok_or_else(|| fault("reader-compound-unit-has-exact-identity"))?,
+        ),
+        // Any other node declares a type only when it is its own semantic type.
+        _ if leaf.semantic_type == leaf.node_id => node_value_type(index, &leaf.node_id)?,
+        _ => return Err(TypeError::Unsupported),
+    };
+    Ok(wrap_layers(value, layers))
 }
 
 /// A reference retains the selected model object's effective identity.
@@ -4465,26 +4981,8 @@ fn is_collection_bounds(form: &str) -> bool {
 /// The `Rational[nmin, nmax; dmin, dmax]` a `rational_range` node holds, its
 /// four bounds exact integers.
 #[ix_trace_rs::string_edge]
-fn rational_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
-    let bound = |wanted: &str| -> Option<filament_exact::Integer> {
-        let CheckedTerm::Aggregate { members, .. } = &node.body else {
-            return None;
-        };
-        members.iter().find_map(|member| {
-            let CheckedTerm::Binding { name, value, .. } = member else {
-                return None;
-            };
-            (name.as_ref() == wanted).then(|| match value.literal_read()?.value {
-                filament_contract_model::CheckedLiteralValue::Integer(bound) => {
-                    bound.to_string().parse().ok()
-                }
-                _ => None,
-            })?
-        })
-    };
-    let interval = |lower: &str, upper: &str| {
-        filament_exact::IntegerInterval::new(bound(lower)?, bound(upper)?).ok()
-    };
+pub(crate) fn rational_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
+    let interval = |lower: &str, upper: &str| integer_interval(&node.body, lower, upper);
     let numerator = interval("numerator_min", "numerator_max").ok_or(TypeError::Unsupported)?;
     let denominator =
         interval("denominator_min", "denominator_max").ok_or(TypeError::Unsupported)?;
@@ -4493,9 +4991,40 @@ fn rational_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeEr
         .map_err(|_| TypeError::Unsupported)
 }
 
-/// The integer a `min` or `max` member of a bounds node holds.
+/// The `Int[min, max]` an `integer_range` node holds.
 #[ix_trace_rs::string_edge]
-fn bound_member(body: &CheckedTerm, wanted: &str) -> Option<u64> {
+pub(crate) fn integer_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
+    integer_interval(&node.body, "min", "max")
+        .map(ValueType::Int)
+        .ok_or(TypeError::Unsupported)
+}
+
+/// The `Text[min, max; profile]` a `text_bounds` node holds.
+#[ix_trace_rs::string_edge]
+fn text_bounds_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
+    let read = || {
+        let profile = match literal_member(&node.body, "text_profile")? {
+            filament_contract_model::CheckedLiteralValue::Text(code) => {
+                filament_exact::TextProfile::from_code(code)?
+            }
+            _ => return None,
+        };
+        filament_exact::TextType::new(
+            bound_member(&node.body, "min")?,
+            bound_member(&node.body, "max")?,
+            profile,
+        )
+        .ok()
+    };
+    read().map(ValueType::Text).ok_or(TypeError::Unsupported)
+}
+
+/// The literal the member `wanted` of a bounds node holds.
+#[ix_trace_rs::string_edge]
+fn literal_member<'a>(
+    body: &'a CheckedTerm,
+    wanted: &str,
+) -> Option<filament_contract_model::CheckedLiteralValue<'a>> {
     let CheckedTerm::Aggregate { members, .. } = body else {
         return None;
     };
@@ -4503,13 +5032,35 @@ fn bound_member(body: &CheckedTerm, wanted: &str) -> Option<u64> {
         let CheckedTerm::Binding { name, value, .. } = member else {
             return None;
         };
-        (name.as_ref() == wanted).then(|| match value.literal_read()?.value {
-            filament_contract_model::CheckedLiteralValue::Integer(bound) => {
-                bound.to_string().parse::<u64>().ok()
-            }
-            _ => None,
-        })?
+        (name.as_ref() == wanted).then(|| value.literal_read().map(|literal| literal.value))?
     })
+}
+
+/// The exact integer the member `wanted` of a bounds node holds.
+fn integer_member(body: &CheckedTerm, wanted: &str) -> Option<filament_exact::Integer> {
+    match literal_member(body, wanted)? {
+        filament_contract_model::CheckedLiteralValue::Integer(value) => {
+            value.to_string().parse().ok()
+        }
+        _ => None,
+    }
+}
+
+/// The interval between the integer members `lower` and `upper` of a bounds
+/// node.
+fn integer_interval(
+    body: &CheckedTerm,
+    lower: &str,
+    upper: &str,
+) -> Option<filament_exact::IntegerInterval> {
+    filament_exact::IntegerInterval::new(integer_member(body, lower)?, integer_member(body, upper)?)
+        .ok()
+}
+
+/// The count a `min` or `max` member of a bounds node holds.
+#[ix_trace_rs::string_edge]
+fn bound_member(body: &CheckedTerm, wanted: &str) -> Option<u64> {
+    integer_member(body, wanted)?.to_string().parse().ok()
 }
 
 /// The exact type of a node whose semantic type is a collection, optionally
@@ -4996,6 +5547,7 @@ fn literal_value(
 /// `rational_range`. The exact-type projection of that declaration fails at its
 /// semantic type, the bare `scalar_type/rational`; the bounds are read from
 /// the declaration itself, never from that scalar.
+#[ix_trace_rs::string_edge]
 fn bounded_rational_literal_type(
     error: &filament_contract_model::ExactTypeProjectionError,
     type_id: &CheckedNodeId,
@@ -5044,25 +5596,41 @@ fn project_literal_type(type_id: &CheckedNodeId, index: &WireIndex<'_>) -> Optio
             if !has_form(unit_node, WireTag::ScalarType, WireForm::Unit) {
                 return None;
             }
-            let unit = index
-                .identities
-                .declaration_rows()
-                .find(|row| row.structural_node == *declaration)
-                .and_then(|row| match &row.exact_identity {
-                    filament_contract_model::SelectedExactIdentity::DeclaredUnit(unit) => {
-                        Some(unit.clone())
-                    }
-                    _ => None,
-                })
-                .or_else(|| {
-                    index
-                        .key(declaration)
-                        .ok()
-                        .map(filament_exact::UnitId::declared)
-                })?;
+            let unit = declared_unit_of(&index.identities, declaration, || {
+                index.key(declaration).ok()
+            })?;
             Some(ValueType::Quantity(unit))
         }
     }
+}
+
+/// The reader route's reading of the type node `id` (the node's own exact
+/// type, then its declared type) and the literal route's reading of the same
+/// node as a literal's declared type, for tests that hold them against each
+/// other and against the hybrid route.
+#[cfg(test)]
+pub(crate) fn route_types_of(
+    admitted: &CheckedPackageV2,
+    emission: &crate::Emission,
+    identities: filament_contract_model::SelectedExactIdentities,
+    id: &CheckedNodeId,
+) -> RouteTypes {
+    let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let index = source_index(admitted, emission, identities, &mut budget)
+        .unwrap_or_else(|_| panic!("the projection index builds"));
+    RouteTypes {
+        node: node_value_type(&index.types(), id).ok(),
+        declared: declared_value_type(&index.types(), id).ok(),
+        literal: project_literal_type(id, &index),
+    }
+}
+
+/// What [`route_types_of`] read.
+#[cfg(test)]
+pub(crate) struct RouteTypes {
+    pub(crate) node: Option<ValueType>,
+    pub(crate) declared: Option<ValueType>,
+    pub(crate) literal: Option<ValueType>,
 }
 
 struct ReaderProjectedNode {
@@ -5073,8 +5641,12 @@ struct ReaderProjectedNode {
     location: Option<Location>,
     children: Vec<usize>,
     /// The admitted occurrence bound to this particular walk position.
-    occurrence: Option<fsl_foundation::source::provenance::OccurrenceKey>,
+    occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     captured_body: bool,
+    /// The explicitly selected region of this exact consuming use.
+    selected_region: Option<fsl_foundation::source::provenance::SourceRegion>,
+    /// Whether the admitted function-body location walk follows this node.
+    body_walk_node: bool,
     /// The shared key already rebuilt by the owning admitted index. A row
     /// can bind a repeated occurrence without rebuilding this structural key.
     key: Option<NodeKey>,
@@ -5083,12 +5655,16 @@ struct ReaderProjectedNode {
     /// A quantity conversion the walk visits directly above this node,
     /// which the enclosing equality's admitted decision applies itself.
     absorbed: Option<CheckedNodeId>,
+    /// An introduced dereference retained by the generic use walk; legacy
+    /// protocol/body channels retain their existing authored-term walk.
+    use_absorbed: Option<CheckedNodeId>,
     /// The declaration key of the alias the source wrote as this aggregate's
     /// type argument (FSpec FR-322 "Named type arguments").
     type_argument: Option<Box<str>>,
 }
 
 impl ReaderProjectedNode {
+    #[implements("FR-940-AC-30")]
     fn leaf(kind: NodeKind<usize, CheckedLiteral>, value_type: ValueType) -> Self {
         Self {
             kind,
@@ -5097,9 +5673,12 @@ impl ReaderProjectedNode {
             children: Vec::new(),
             term: None,
             absorbed: None,
+            use_absorbed: None,
             type_argument: None,
             occurrence: None,
             captured_body: false,
+            selected_region: None,
+            body_walk_node: false,
             key: None,
         }
     }
@@ -5195,10 +5774,303 @@ mod order_tests {
         NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
     }
 
+    #[trace("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67", "FR-531-AC-69")]
+    #[test]
+    fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
+        use filament_contract_model::{
+            CheckedUseLocationRoot, CheckedUseLocationSlot, NativeJoinBudget,
+        };
+        use filament_semantic_value::provenance::OccurrenceKey;
+        let (text, checked) = crate::emit::tests::package_from_text(
+            "profile t = \"filament.temporal.event-position.false-extension/v1\";\n\
+             record Counter { ok: Boolean; }\n\
+             temporal A using t over (c: Counter) clock \"events\" on origin { holds( c.ok ) and holds(c.ok) }\n\
+             temporal B using t over (c: Counter) clock \"events\" on origin { holds(c.ok) and holds( c.ok ) }\n",
+        );
+        let selections = checked
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .map(|clause| {
+                crate::emit::TemporalClockSelection::new(
+                    checked.graph().source().clone(),
+                    clause.clause().span(),
+                    filament_contract_model::ClockConfiguration::EventPosition {
+                        sequence_authority: "sequence".into(),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        let emission = crate::emit::emit_checked_with_temporal_selections(
+            &checked,
+            &selections,
+            crate::checked::EmitLimits::new(1 << 20),
+        )
+        .unwrap();
+        let admitted = match filament_contract_model::read_checked_package(
+            emission.package().bytes(),
+            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            emission.evidence(),
+        ) {
+            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            other => panic!("authentic consuming rows admit: {other:?}"),
+        };
+        let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let identities = emission
+            .identity_rows(&admitted, &mut supply_budget)
+            .unwrap();
+        let package = crate::BarePackage::new(&admitted)
+            .with_supply(
+                crate::BareSupply {
+                    identities: &identities,
+                    equality: None,
+                },
+                &mut supply_budget,
+            )
+            .unwrap();
+        let names = admitted.temporal_clause_names().unwrap();
+        assert_eq!(names.len(), 2);
+        let graph = crate::checked_v2::wire_graph(&admitted).unwrap();
+        let mut regions = Vec::new();
+        for name in names {
+            let claim = OccurrenceKey::new(
+                graph.key(&name.declaration).unwrap(),
+                filament_exact::Origin::new(filament_exact::Role::new("claim"), name.occurrence),
+            );
+            let subject =
+                crate::checked_views::temporal_subject(&admitted, &name.declaration).unwrap();
+            for (position, formula) in
+                subject
+                    .formula_graph()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, formula)| {
+                        formula.kind() == Some(crate::checked_views::FormulaOperation::Holds)
+                    })
+            {
+                let root = CheckedUseLocationRoot {
+                    declaration: name.declaration.clone(),
+                    occurrence: name.occurrence,
+                    slot: CheckedUseLocationSlot::Holds {
+                        formula_ordinal: u64::try_from(position).unwrap(),
+                    },
+                };
+                let expected = admitted
+                    .checked_term_data()
+                    .unwrap()
+                    .use_locations
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row.root == root && row.visit == 0)
+                    .unwrap();
+                let mut measured = NativeJoinBudget::new(10_000_000, 10_000_000);
+                let term = package
+                    .project_holds_for_use(&claim, position, &mut measured)
+                    .unwrap();
+                let projection = term.projection();
+                let location = projection.location(projection.root()).unwrap();
+                let region = projection
+                    .source_at_location(&package, location)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    region,
+                    crate::checked_v2::source_region(&expected.region).unwrap()
+                );
+                assert_eq!(
+                    projection.nodes[projection.root()]
+                        .occurrence
+                        .as_ref()
+                        .unwrap()
+                        .origin()
+                        .ordinal(),
+                    expected.occurrence.ordinal
+                );
+                let spend = measured.consumed();
+                package
+                    .project_holds_for_use(
+                        &claim,
+                        position,
+                        &mut NativeJoinBudget::new(spend.work, spend.storage),
+                    )
+                    .unwrap();
+                assert!(matches!(
+                    package.project_holds_for_use(
+                        &claim,
+                        position,
+                        &mut NativeJoinBudget::new(spend.work - 1, spend.storage)
+                    ),
+                    Err(crate::bare_term::BareUseProjectionRefusal::Use(
+                        crate::occurrence_source::UseSourceRefusal::Native(_)
+                    ))
+                ));
+                assert!(matches!(
+                    package.project_holds_for_use(
+                        &claim,
+                        position,
+                        &mut NativeJoinBudget::new(spend.work, spend.storage - 1)
+                    ),
+                    Err(crate::bare_term::BareUseProjectionRefusal::Use(
+                        crate::occurrence_source::UseSourceRefusal::Native(_)
+                    ))
+                ));
+                let mut whole = None;
+                package
+                    .visit_temporal_atom_sources_with_budget(
+                        &claim,
+                        position,
+                        &mut measured,
+                        |source| {
+                            whole = Some(source.region);
+                            false
+                        },
+                    )
+                    .unwrap();
+                let whole = whole.unwrap();
+                let formula_row = admitted
+                    .checked_term_data()
+                    .unwrap()
+                    .use_locations
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .find(|row| {
+                        row.root.declaration == name.declaration
+                            && row.root.occurrence == name.occurrence
+                            && row.root.slot == CheckedUseLocationSlot::Formula
+                            && row.visit == u64::try_from(position).unwrap()
+                    })
+                    .unwrap();
+                assert_eq!(formula_row.application, *formula.node);
+                assert_eq!(
+                    whole,
+                    crate::checked_v2::source_region(&formula_row.region).unwrap()
+                );
+                assert!(text[usize::try_from(whole.start()).unwrap()
+                    ..usize::try_from(whole.end()).unwrap()]
+                    .starts_with("holds("));
+                regions.push(whole);
+            }
+        }
+        assert_eq!(regions.len(), 4);
+        assert!(
+            regions.windows(2).all(|pair| pair[0] != pair[1]),
+            "equal nodes retain distinct authored use regions"
+        );
+    }
+
+    #[trace("FR-531-AC-71", "FR-265-AC-3")]
+    #[test]
+    fn rooted_control_positions_do_not_supply_missing_source_locations() {
+        use filament_contract_model::NativeJoinBudget;
+        use filament_semantic_value::provenance::OccurrenceKey;
+        let (_, checked) = crate::emit::tests::package_from_text(
+            r#"profile t = "filament.temporal.event-position.false-extension/v1";
+record Counter { ok: Boolean; }
+temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok then c.ok else false) }
+"#,
+        );
+        let selections = checked
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .map(|clause| {
+                crate::emit::TemporalClockSelection::new(
+                    checked.graph().source().clone(),
+                    clause.clause().span(),
+                    filament_contract_model::ClockConfiguration::EventPosition {
+                        sequence_authority: "sequence".into(),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        let emission = crate::emit::emit_checked_with_temporal_selections(
+            &checked,
+            &selections,
+            crate::checked::EmitLimits::new(1 << 20),
+        )
+        .unwrap();
+        let admitted = match filament_contract_model::read_checked_package(
+            emission.package().bytes(),
+            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            emission.evidence(),
+        ) {
+            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            other => panic!("authentic consuming rows admit: {other:?}"),
+        };
+        let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let identities = emission
+            .identity_rows(&admitted, &mut supply_budget)
+            .unwrap();
+        let package = crate::BarePackage::new(&admitted)
+            .with_supply(
+                crate::BareSupply {
+                    identities: &identities,
+                    equality: None,
+                },
+                &mut supply_budget,
+            )
+            .unwrap();
+        let name = &admitted.temporal_clause_names().unwrap()[0];
+        let graph = crate::checked_v2::wire_graph(&admitted).unwrap();
+        let claim = OccurrenceKey::new(
+            graph.key(&name.declaration).unwrap(),
+            filament_exact::Origin::new(filament_exact::Role::new("claim"), name.occurrence),
+        );
+        let subject = crate::checked_views::temporal_subject(&admitted, &name.declaration).unwrap();
+        let position = subject
+            .formula_graph()
+            .iter()
+            .position(|formula| {
+                formula.kind() == Some(crate::checked_views::FormulaOperation::Holds)
+            })
+            .unwrap();
+        let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let term = package
+            .project_holds_for_use(&claim, position, &mut budget)
+            .unwrap();
+        let projection = term.projection();
+        let root = projection.root();
+        assert!(matches!(projection.kind(root), Some(NodeKind::If { .. })));
+        assert_eq!(projection.runtime_position(root), Some(0));
+        assert_eq!(projection.location(root), None);
+        let mut controls = admitted.resolved_graph().nodes.iter().filter(|node| {
+            matches!(&node.body, CheckedTerm::Application { operation, .. }
+                if operation.identity() == Some("filament.op.control.if"))
+        });
+        let control = controls.next().unwrap();
+        assert!(controls.next().is_none());
+        let mut original = control.occurrences.iter().filter(|occurrence| {
+            occurrence.role == filament_contract_model::CheckedOccurrenceRole::Expression
+        });
+        let original = original.next().unwrap();
+        let occurrence = projection.occurrence(root).unwrap();
+        assert_eq!(occurrence.node(), &graph.key(&control.node_id).unwrap());
+        assert_eq!(occurrence.origin().role().as_str(), "expression");
+        assert_eq!(occurrence.origin().ordinal(), original.ordinal);
+        assert_eq!(projection.nodes[root].selected_region, None);
+        for (expected, node) in walk(&projection.nodes, root).into_iter().enumerate() {
+            assert_eq!(projection.runtime_position(node), Some(expected));
+        }
+        let spent = budget.consumed();
+        assert!(matches!(
+            package.project_holds_for_use(
+                &claim,
+                position,
+                &mut NativeJoinBudget::new(spent.work, spent.storage - 1)
+            ),
+            Err(crate::bare_term::BareUseProjectionRefusal::Use(
+                crate::occurrence_source::UseSourceRefusal::Native(_)
+            ))
+        ));
+    }
+
     /// Source-emitted population parameters retain their exact optional maximum.
     #[trace("FR-945-AC-1", "FR-650-AC-1", "FR-1039-AC-11")]
     #[test]
     fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         let mut model: serde_json::Value = serde_json::from_slice(include_bytes!(
             "../../tests/fixtures/spine-model.semantic-ir.json"
@@ -5232,6 +6104,7 @@ mod order_tests {
                     function tally using v(p: Population<M::Gadget>[1]): Integer pure { size(allInstances<M::Gadget>(p)) }\n\
                     temporal C using t over (c: Counter) clock \"sensor\" on origin { always[0,5] holds(size(allInstances<M::Widget>(M::widgets)) >= 0) }\n";
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("agent-ix", "test:population-projection"),
             "population.native",
             text.as_bytes(),
@@ -5430,6 +6303,7 @@ mod order_tests {
             ))
         };
         let mut projection = ReaderProtocolProjection {
+            runtime_positions: Vec::new(),
             nodes: vec![ReaderProjectedNode::leaf(
                 NodeKind::Local(0),
                 nested(reference),
@@ -5641,5 +6515,33 @@ mod order_tests {
             first(vec![literal_at_node, type_at_node]),
             "missing-type-representation"
         );
+    }
+}
+
+#[cfg(test)]
+mod declared_unit_tests {
+    use super::declared_unit_of;
+    use filament_contract_model::SelectedExactIdentities;
+    use filament_exact::{NodeKey, PathSegment, UnitId};
+
+    /// The one rule that names a declared unit: with no selected identity row
+    /// the unit is the one its own key declares, and no key (a node that is not
+    /// a unit) names none.
+    #[test]
+    fn a_declared_unit_without_a_row_is_its_own_key_or_none() {
+        let identities = SelectedExactIdentities::default();
+        let declaration = filament_contract_model::CheckedNodeId {
+            package: "p".into(),
+            path: vec![filament_contract_model::CheckedNodePathSegment::Name(
+                "ms".into(),
+            )],
+            ordinal: 0,
+        };
+        let key = NodeKey::new("p", vec![PathSegment::Text("ms".to_owned())], 0).unwrap();
+        assert_eq!(
+            declared_unit_of(&identities, &declaration, || Some(key.clone())),
+            Some(UnitId::declared(key))
+        );
+        assert_eq!(declared_unit_of(&identities, &declaration, || None), None);
     }
 }

@@ -4,11 +4,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{Candidate, EvidenceKind};
 use fsl_semantics::check::Capability;
+use ix_trace_rs::implements;
 
 use super::Diagnostic;
 
@@ -135,6 +137,10 @@ pub struct ItemOptions {
     pub max_task_product_work: Option<std::num::NonZeroU64>,
     /// FR-418's checker work limit, `zone_check.max_check_work` (FR-461).
     pub max_check_work: Option<std::num::NonZeroU64>,
+    /// A schedulability item's `max_states`: EN-6's symbolic states.
+    pub max_states: Option<std::num::NonZeroU64>,
+    /// A schedulability item's `max_transitions`: EN-6's symbolic edges.
+    pub max_transitions: Option<std::num::NonZeroU64>,
     /// The provisioned document a `finite-replay` item replays.
     pub trace: Option<fsl_semantics::model::observation::DocumentRef>,
     /// The provisioned FR-739 finite trace population for a finite hyper item.
@@ -377,6 +383,9 @@ pub struct TemporalItem {
     pub max_store_buffer: Option<u64>,
     /// FR-225's `max_messages`; EN-1's default when absent.
     pub max_messages: Option<u64>,
+    /// The most live instances one activation holds (FSpec FR-428); EN-1's
+    /// default when absent.
+    pub max_live_instances: Option<u64>,
 }
 
 /// FSL FR-1033: a protocol subject as a request binds it (FSpec FR-433's
@@ -390,12 +399,28 @@ pub struct ProtocolBinding {
     pub over: Option<(String, String)>,
     /// Each static role's binding.
     pub roles: Vec<fsl_eval::model_subject::RoleBinding>,
+    /// Typed Quire RoleAssignment provenance for roles selected by the caller.
+    /// These records are not authority claims and do not alter FSL semantics.
+    pub quire_assignments: Vec<QuireRoleAssignmentBinding>,
     /// Each symbolic capacity's binding.
     pub capacities: Vec<fsl_eval::model_subject::CapacityBinding>,
     /// The request's `memory` selection (FR-219).
     pub memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
     /// The effective model of each outermost `parallel`, by scoped path.
-    pub effective: Vec<(String, fsl_foundation::MemoryModelName)>,
+    pub effective: Vec<(String, filament_semantic_value::memory::MemoryModelName)>,
+}
+
+/// One Quire RoleAssignment carried beside its FSL role binding.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QuireRoleAssignmentBinding {
+    /// The checked FSL role this provenance accompanies.
+    pub role: String,
+    /// The expected RoleSpec supplied independently of the assignment.
+    pub expected_role_spec: super::document::QuireIdentity,
+    /// The selected scope supplied independently of the assignment.
+    pub selected_scope: super::document::QuireIdentity,
+    /// The already-resolved Quire inputs and PLAT-1864 classification.
+    pub assignment: super::document::QuireRoleAssignmentSelection,
 }
 
 impl Default for TemporalItem {
@@ -421,6 +446,7 @@ impl Default for TemporalItem {
             protocol: None,
             max_store_buffer: None,
             max_messages: None,
+            max_live_instances: None,
         }
     }
 }
@@ -437,7 +463,7 @@ pub struct ProbabilisticItem {
     /// Statistical seed; absent for exact evidence.
     pub seed: Option<u64>,
     /// Statistical sampler; absent for exact evidence.
-    pub sampler: Option<fsl_foundation::selection::DefinitionRef>,
+    pub sampler: Option<filament_semantic_value::selection::DefinitionRef>,
     /// Maximum sampled witnesses retained.
     pub max_witnesses: Option<u32>,
     /// Number of workers requested for a statistical run (FR-331), when set.
@@ -477,6 +503,7 @@ impl ProbabilisticLimits {
     /// `statistical.*` for a statistical one. A bound the item also states is
     /// refused before this runs, so no bound is overridden here.
     #[must_use]
+    #[implements("FR-255-AC-49")]
     pub fn under(self, engines: &super::EngineBounds) -> Self {
         use fsl_foundation::Setting as S;
         let narrow = |bound: u64| usize::try_from(bound).unwrap_or(usize::MAX);
@@ -495,6 +522,12 @@ impl ProbabilisticLimits {
                 Self::Statistical(limits)
             }
             Self::Exact(mut limits) => {
+                if let Some(bound) = engines.get(S::CertificateCheckMaxCertificateBytes) {
+                    limits.document.bytes = bound;
+                }
+                if let Some(bound) = engines.get(S::CertificateCheckMaxWorkingBytes) {
+                    limits.document.storage_bytes = bound;
+                }
                 if let Some(bound) = engines.get(S::ExactProbMaxStates) {
                     limits.model.limits.max_states = narrow(bound);
                 }
@@ -521,6 +554,15 @@ impl ProbabilisticLimits {
                 }
                 if let Some(bound) = engines.get(S::ExactProbMaxWitnessPaths) {
                     limits.max_witness_paths = bound;
+                }
+                if let Some(bound) = engines.get(S::ExactProbMaxClocks) {
+                    limits.max_clocks = bound;
+                }
+                if let Some(bound) = engines.get(S::ExactProbMaxClockScale) {
+                    limits.max_clock_scale = bound;
+                }
+                if let Some(bound) = engines.get(S::ExactProbMaxClockCap) {
+                    limits.max_clock_cap = bound;
                 }
                 Self::Exact(limits)
             }
@@ -553,8 +595,10 @@ pub fn analyze(
     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 > {
+    let mut analysis = super::RunInput::source(package);
+    analysis.invocation = request.invocation.clone();
     analyze_bound(
-        &super::RunInput::source(package),
+        analysis,
         &request.binding,
         &request.provision,
         &request.items,
@@ -563,6 +607,7 @@ pub fn analyze(
             engines,
             limits,
             cancel,
+            certification: request.certification,
         },
     )
 }
@@ -570,8 +615,9 @@ pub fn analyze(
 /// [`analyze`] over `analysis`, where an item of `components` is analyzed
 /// over its own checked package (FR-1044: a clause of a component of a
 /// composition) instead of the run's.
+#[implements("FR-281-AC-9", "FR-281-AC-20", "FR-621-AC-31", "FR-620-AC-17")]
 pub(crate) fn analyze_bound<'a>(
-    analysis: &super::RunInput<'a>,
+    mut analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
     provision: &SourceProvision,
     requested: &[NegotiatedItem],
@@ -585,9 +631,40 @@ pub(crate) fn analyze_bound<'a>(
         engines,
         limits,
         cancel,
+        certification,
     } = execution;
-    let (package, input) = (analysis.package, &analysis.model);
     use fsl_foundation::diagnostic::{StageFailure, Staged};
+    let needs_invocation = requested
+        .iter()
+        .any(|requested| super::claim_requires_function_invocation(&requested.item));
+    match (needs_invocation, analysis.invocation.as_ref()) {
+        (true, None) => {
+            return Err(StageFailure::Refused(
+                super::AnalyzeRefusal::InvocationRequired,
+            ));
+        }
+        (true, Some(reference)) if !reference.is_named() => {
+            return Err(StageFailure::Refused(
+                super::AnalyzeRefusal::InvocationInvalid,
+            ));
+        }
+        _ => {}
+    }
+    analysis
+        .model
+        .prepare_normalized_models(binding.packages, limits.normalization)
+        .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
+    let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
+        Some((budget, identity)) => (std::sync::Arc::clone(budget), identity),
+        None => (
+            std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+            super::reference_output::identity_limits(limits),
+        ),
+    };
+    analysis.model = analysis
+        .model
+        .with_reference_budget(reference_budget.clone(), reference_identity);
+    let (package, input) = (analysis.package, &analysis.model);
     // The compiled package is read back through the strict reader once,
     // before the binding is admitted and before any item runs: a reader
     // refusal (a domain package the binding leaves out, among them) is this
@@ -596,12 +673,14 @@ pub(crate) fn analyze_bound<'a>(
     // settle as they do without one.
     let mut own_refusal = None;
     let selections = super::clause_item::clock_selections(package, provision);
-    let read = match crate::provider::read_package_with_temporal_selections(
+    let (read, retained) = crate::provider::read_package_with_graph(
         package,
         binding.packages,
         limits.emit,
+        limits.read,
         &selections,
-    ) {
+    );
+    let read = match read {
         Ok(read) => Some(read),
         Err(crate::provider::NotAdmitted::Refused(refusal)) => {
             return Err(StageFailure::Refused(super::AnalyzeRefusal::Package(
@@ -634,10 +713,26 @@ pub(crate) fn analyze_bound<'a>(
     admission.map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
     check_provision(package, provision)
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Provision(failure)))?;
-    let shared = read.as_ref().map(crate::provider::Shared::of);
-    let own = match &read {
-        Some(read) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
-        None => Err(super::GraphUnavailable::of_not_admitted(own_refusal)),
+    let shared = read
+        .as_ref()
+        .map(|read| crate::provider::Shared::of(read, binding.packages, &selections));
+    let mut unavailable_nodes = BTreeMap::new();
+    let own = match (&read, retained) {
+        (Some(read), _) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
+        (None, Some(retained)) => {
+            let (graph, unavailable) = retained.into_parts();
+            unavailable_nodes.insert(
+                None,
+                unavailable
+                    .into_iter()
+                    .map(|(node, cause)| {
+                        (node, super::GraphUnavailable::EmitRefused(Box::new(cause)))
+                    })
+                    .collect(),
+            );
+            Ok(graph)
+        }
+        (None, None) => Err(super::GraphUnavailable::of_not_admitted(own_refusal)),
     };
     let mut dependency_graphs = BTreeMap::new();
     for dependency in package.dependencies().values().chain(components.values()) {
@@ -645,7 +740,14 @@ pub(crate) fn analyze_bound<'a>(
         if dependency_graphs.contains_key(&name) {
             continue;
         }
-        let graph = match crate::provider::read_package(dependency, binding.packages, limits.emit) {
+        let (read, retained) = crate::provider::read_package_with_graph(
+            dependency,
+            binding.packages,
+            limits.emit,
+            limits.read,
+            &[],
+        );
+        let graph = match read {
             Ok(read) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 return Err(StageFailure::Refused(super::AnalyzeRefusal::Package(
@@ -657,39 +759,55 @@ pub(crate) fn analyze_bound<'a>(
                     super::AnalyzeRefusal::HostAllocationFailed(failure),
                 ));
             }
-            Err(crate::provider::NotAdmitted::Other(refusal)) => {
-                Err(super::GraphUnavailable::of_not_admitted(refusal))
-            }
+            Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
+                Some(retained) => {
+                    let (graph, unavailable) = retained.into_parts();
+                    unavailable_nodes.insert(
+                        Some(name.clone()),
+                        unavailable
+                            .into_iter()
+                            .map(|(node, cause)| {
+                                (node, super::GraphUnavailable::EmitRefused(Box::new(cause)))
+                            })
+                            .collect(),
+                    );
+                    Ok(graph)
+                }
+                None => Err(super::GraphUnavailable::of_not_admitted(refusal)),
+            },
         };
         dependency_graphs.insert(name, graph);
     }
-    // A package that does not emit has no graph and writes no held id, so its
-    // own graph is checked when an item needs it. A component an item is
-    // analyzed over always writes held ids, so one without a graph ends the
-    // run before any engine runs.
-    for component in components.values() {
-        if let Some(Err(cause)) = dependency_graphs.get(component.graph().package_name()) {
-            return Err(StageFailure::Refused(super::AnalyzeRefusal::Emission(
-                cause.clone(),
-            )));
-        }
-    }
+    // Graph availability is checked only when an item's result needs its
+    // indices; a missing graph of a component does not stop a sibling item.
+    // The run's own items borrow that one read for their root lookups
+    // (FR-940 "A refused read of the compiled package").
+    let invocation = analysis.invocation.clone();
+    let mut own_run: super::RunInput<'_> = analysis;
+    own_run.model.source_read = shared.map(|shared| shared.read);
     let component_runs: BTreeMap<RequestIndex, super::RunInput<'_>> = components
         .iter()
-        .map(|(index, package)| (*index, super::RunInput::source(package)))
+        .map(|(index, package)| {
+            let mut input = super::RunInput::source(package);
+            input.invocation = invocation.clone();
+            input.model = input
+                .model
+                .with_reference_budget(reference_budget.clone(), reference_identity);
+            (*index, input)
+        })
         .collect();
     let items = requested
         .iter()
         .map(|item| match component_runs.get(&item.item.request_index) {
             Some(component) => work(component, binding, provision, item, engines, limits, None),
-            None => work(analysis, binding, provision, item, engines, limits, shared),
+            None => work(&own_run, binding, provision, item, engines, limits, shared),
         })
         .collect::<Vec<_>>();
     let requirements = items
         .iter()
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
-    let settled = super::analyze_items(engines, items, cancel);
+    let settled = super::analyze_items(engines, items, cancel, certification);
     let aggregate = super::aggregate(&requirements, &settled);
     let details = settled.iter().map(super::ItemDetail::of).collect();
     let protocol_conformance = settled
@@ -721,6 +839,7 @@ pub(crate) fn analyze_bound<'a>(
         graphs: super::DocumentGraphs {
             own,
             dependencies: dependency_graphs,
+            unavailable_nodes,
         },
     }))
 }
@@ -729,8 +848,10 @@ pub(crate) struct AnalyzeExecution<'a> {
     pub(crate) engines: &'a super::Engines,
     pub(crate) limits: &'a super::AnalyzeLimits,
     pub(crate) cancel: &'a filament_exact::Cancel,
+    pub(crate) certification: fsl_replay::CertificationPolicy,
 }
 
+#[implements("FR-281-AC-20")]
 fn check_provision(
     package: &fsl_package::CheckedPackage,
     provision: &SourceProvision,
@@ -769,23 +890,37 @@ pub(crate) fn dependency_packages(
 ) -> Option<Vec<fsl_replay::HybridProcessDependency>> {
     let mut closure: Vec<fsl_replay::HybridProcessDependency> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    add_dependencies(package, emit, &mut seen, &mut closure)?;
+    add_dependencies(package, package, emit, &mut seen, &mut closure)?;
     Some(closure)
 }
 
-/// `package`'s dependencies after their own, each once.
+/// `package`'s dependencies after their own, each once, with the bytes `root`
+/// linked each at.
+///
+/// A depth-first walk on an explicit stack: each open package keeps the
+/// dependencies it has still to visit and the identity it was reached by,
+/// and a package's bytes are pushed when its last dependency is done, so a
+/// dependency chain of any length uses constant native stack.
+#[implements("FR-640-AC-17")]
 fn add_dependencies(
+    root: &fsl_package::CheckedPackage,
     package: &fsl_package::CheckedPackage,
     emit: fsl_package::EmitLimits,
     seen: &mut std::collections::BTreeSet<String>,
     closure: &mut Vec<fsl_replay::HybridProcessDependency>,
 ) -> Option<()> {
-    for (identity, dependency) in package.dependencies() {
-        if !seen.insert(identity.to_string()) {
+    let mut open = vec![(package.dependencies().iter(), None)];
+    while let Some((dependencies, _)) = open.last_mut() {
+        if let Some((identity, dependency)) = dependencies.next() {
+            if seen.insert(identity.to_string()) {
+                open.push((dependency.dependencies().iter(), Some(identity)));
+            }
             continue;
         }
-        add_dependencies(dependency, emit, seen, closure)?;
-        let emission = fsl_package::emit_checked(dependency, emit).ok()?;
+        let Some((_, Some(identity))) = open.pop() else {
+            continue;
+        };
+        let emission = fsl_package::emit_linked_dependency(root, identity, emit)?.ok()?;
         closure.push(fsl_replay::HybridProcessDependency {
             identity: identity.to_string(),
             package: emission.package().bytes().to_vec(),
@@ -823,7 +958,7 @@ pub(super) fn dependency_wires(
 
 pub(crate) fn simulation<'a>(
     input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
-    binding: &'a super::SubjectBinding<'a>,
+    binding: &super::SubjectBinding<'a>,
     limits: &super::AnalyzeLimits,
 ) -> fsl_eval::simulation::model::ModelSimulationRequest<'a> {
     fsl_eval::simulation::model::ModelSimulationRequest {
@@ -834,12 +969,30 @@ pub(crate) fn simulation<'a>(
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
         observation: limits.observation,
-        expansion: fsl_eval::simulation::model::ExpansionLimits {
-            max_candidates: u64::MAX,
-        },
+        expansion: limits.expansion,
         meter: limits.accounting,
         emit: limits.emit,
     }
+}
+
+/// The expansion bound of a probability item whose caller names none
+/// (FR-255).
+const PROBABILITY_MAX_CANDIDATES: u64 = 1_000_000;
+
+/// [`simulation`] for a probability item of either engine: the caller's
+/// `expansion.max_candidates`, else the item's own default.
+#[implements("FR-255-AC-23")]
+pub(crate) fn probability_simulation<'a>(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
+    binding: &'a super::SubjectBinding<'a>,
+    limits: &super::AnalyzeLimits,
+) -> fsl_eval::simulation::model::ModelSimulationRequest<'a> {
+    let mut request = simulation(input, binding, limits);
+    request.expansion.max_candidates = limits
+        .engines
+        .get(fsl_foundation::Setting::ExpansionMaxCandidates)
+        .unwrap_or(PROBABILITY_MAX_CANDIDATES);
+    request
 }
 
 enum ProbabilityWork<'a> {
@@ -854,8 +1007,7 @@ fn probability_work<'a>(
     form: &ProbabilisticItem,
     limits: &super::AnalyzeLimits,
 ) -> Option<ProbabilityWork<'a>> {
-    let mut simulation = simulation(&analysis.model, binding, limits);
-    simulation.expansion.max_candidates = 1_000_000;
+    let simulation = probability_simulation(&analysis.model, binding, limits);
     let claim = analysis
         .package
         .graph()
@@ -908,7 +1060,7 @@ fn probability_work<'a>(
 fn checked_v2_package(
     shared: Option<crate::provider::Shared<'_>>,
 ) -> Option<Box<filament_contract_model::CheckedPackageV2>> {
-    shared.map(|shared| Box::new(shared.admitted.clone()))
+    shared.map(|shared| Box::new(shared.read.admitted().clone()))
 }
 
 /// The role of `protocol` named `name`. Only a role of that protocol
@@ -959,6 +1111,7 @@ fn protocol_analysis_work<'a>(
 }
 
 /// Build either route's native protocol-analysis item from its admitted package.
+#[ix_trace_rs::string_edge]
 pub(super) fn protocol_analysis_item<'a>(
     v2: Box<filament_contract_model::CheckedPackageV2>,
     model_input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
@@ -1086,6 +1239,11 @@ pub(super) fn protocol_analysis_item<'a>(
     crate::protocol_analysis::realizability_item_owned(item.request_index, v2, request)
 }
 
+#[implements("FSpec-FR-348-AC-3")]
+#[implements("FSpec-FR-290-AC-14")]
+#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-55")]
+#[ix_trace_rs::string_edge]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -1227,6 +1385,7 @@ fn work<'a>(
                 analysis,
                 binding,
                 *limits,
+                provision,
                 &item.claim,
                 item.request_index,
                 form,
@@ -1395,6 +1554,7 @@ fn work<'a>(
                 super::hybrid_item::Spelling {
                     packages: binding.packages,
                     emit: limits.emit,
+                    read: limits.read,
                     shared,
                 },
             )
@@ -1452,6 +1612,7 @@ fn work<'a>(
                         claim: &item.claim,
                         routed,
                         emit: limits.emit,
+                        read: limits.read,
                         selection,
                     },
                     shared,
@@ -1512,7 +1673,7 @@ fn work<'a>(
                     | ItemForm::Hybrid(_)
                     | ItemForm::Composition(_),
                 )
-                | None => TemporalItem::default(),
+                | None => limits.engines.temporal_item(),
             };
             super::invariant_item::invariant_item(
                 analysis,
@@ -1546,11 +1707,27 @@ fn work<'a>(
             .map(|routed| routed.with_options(item.options.backend_options.clone()));
             let selection =
                 fsl_replay::contract_check::select_contract(package, &item.claim).map(|claim| {
+                    let abstract_subject = match (claim.subject(), item.form.as_ref()) {
+                        (
+                            fsl_replay::contract_check::ContractSubject::Simulation { .. },
+                            Some(ItemForm::Temporal(form)),
+                        ) => Some(crate::contract_check::AbstractSubject {
+                            package,
+                            initial: form.abstract_initial.clone().unwrap_or_default(),
+                        }),
+                        _ => None,
+                    };
+                    let contract_input = (claim.refusal()
+                        == Some(
+                            fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
+                        ))
+                    .then_some(crate::contract_check::ContractInput::NotStepSimulatable);
                     crate::contract_check::ContractRequest {
-                        package,
+                        package: Some(package),
+                        input: contract_input,
                         claim,
                         subject: simulation(input, binding, limits),
-                        abstract_subject: None,
+                        abstract_subject,
                         max_cases: item.options.max_cases,
                     }
                 });
@@ -1560,20 +1737,36 @@ fn work<'a>(
                 package,
                 binding.packages,
                 routed,
-                limits.emit,
+                (limits.emit, limits.read),
                 selection,
                 shared,
                 &item.claim,
             )
         }
-        None if item.kind == Capability::OperationContract => {
+        Some(ItemForm::Temporal(_)) | None if item.kind == Capability::OperationContract => {
             let selection =
                 fsl_replay::contract_check::select_contract(package, &item.claim).map(|claim| {
+                    let abstract_subject = match (claim.subject(), item.form.as_ref()) {
+                        (
+                            fsl_replay::contract_check::ContractSubject::Simulation { .. },
+                            Some(ItemForm::Temporal(form)),
+                        ) => Some(crate::contract_check::AbstractSubject {
+                            package,
+                            initial: form.abstract_initial.clone().unwrap_or_default(),
+                        }),
+                        _ => None,
+                    };
+                    let contract_input = (claim.refusal()
+                        == Some(
+                            fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
+                        ))
+                    .then_some(crate::contract_check::ContractInput::NotStepSimulatable);
                     crate::contract_check::ContractRequest {
-                        package,
+                        package: Some(package),
+                        input: contract_input,
                         claim,
                         subject: simulation(input, binding, limits),
-                        abstract_subject: None,
+                        abstract_subject,
                         max_cases: item.options.max_cases,
                     }
                 });
@@ -1587,8 +1780,7 @@ fn work<'a>(
                     analysis,
                     binding,
                     *limits,
-                    item.options.max_task_product_work,
-                    item.options.max_check_work,
+                    &item.options,
                     &item.claim,
                     item.request_index,
                 )
@@ -1629,7 +1821,7 @@ fn work<'a>(
                         backend.id(),
                         package,
                         binding.packages,
-                        (routed, limits.emit),
+                        (routed, limits.emit, limits.read),
                         crate::provider::CompositionTarget::new(
                             item.claim.clone(),
                             form.premises.clone(),
@@ -1654,6 +1846,19 @@ fn work<'a>(
         }
         _ if item.kind == Capability::GlobalConformance => {
             Some(crate::protocol_analysis::manifest::BACKEND_ID)
+        }
+        Some(ItemForm::Temporal(_))
+            if item.kind == Capability::OperationContract
+                && fsl_replay::contract_check::select_contract(package, &item.claim)
+                    .is_ok_and(|claim| {
+                        claim.form() == fsl_replay::contract_check::ContractForm::Simulation
+                            || claim.refusal()
+                                == Some(
+                                    fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
+                                )
+                    }) =>
+        {
+            Some(crate::contract_check::manifest::BACKEND_ID)
         }
         Some(ItemForm::Temporal(_)) if super::document::is_state_graph(package, &item.claim) => {
             Some(if super::document::timed(package) && !digital {
@@ -1700,7 +1905,7 @@ fn work<'a>(
         (expected, &negotiated.disposition)
     {
         if candidate.id().as_str() != expected {
-            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _| {
+            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _| {
                 super::EngineReport::Refused(super::Refusal::Unsupported(
                     fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 ))
@@ -1753,6 +1958,7 @@ fn work<'a>(
 /// `finite_bound_available` (FSpec FR-290-AC-14, FSL FR-940). Only this
 /// checker's refusal reads the extent bit; any other engine's `RequiresBound`
 /// keeps its own disposition.
+#[ix_trace_rs::string_edge]
 pub(super) fn contract_checker_bound<'a>(
     mut built: super::AnalyzeItem<'a>,
     item: &ClaimItem,
@@ -1766,7 +1972,7 @@ pub(super) fn contract_checker_bound<'a>(
         return built;
     }
     if matches!(item.extent, ExtentClassification::Unbounded { .. }) {
-        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _| {
+        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _| {
             super::EngineReport::Refused(super::Refusal::RequiresBound)
         })));
     }
@@ -1779,10 +1985,7 @@ pub(super) fn contract_checker_bound<'a>(
 /// occurrence none of that node's declarations owns. Structurally equal
 /// declarations share one node, so the whole key (node, `claim`, ordinal)
 /// is matched against every declaration of the node, never the first.
-fn names_other_occurrence(
-    graph: &fsl_semantics::check::CheckedGraph,
-    claim: &OccurrenceKey,
-) -> bool {
+fn names_other_occurrence(graph: &fsl_semantics::CheckedGraph, claim: &OccurrenceKey) -> bool {
     let temporal = || {
         graph
             .temporal_clauses()
@@ -1813,7 +2016,7 @@ mod tests {
     #[trace("FR-741-AC-6", "FR-255-AC-23")]
     #[test]
     fn both_probability_requests_use_the_finite_local_candidate_default() {
-        use fsl_replay::spine::{DependencyInput, ParseRequest, SpineLimits, check, parse, select};
+        use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
 
         let model = include_bytes!(
             "../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
@@ -1867,11 +2070,20 @@ mod tests {
         let snapshots = std::collections::BTreeMap::from([(reference, snapshot.to_vec())]);
         let binding = super::super::document::SubjectSelection::default_over(&snapshots)
             .binding(&packages, &snapshots);
-        let limits = super::super::AnalyzeLimits::unbounded();
+        let limits =
+            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let preflight = super::simulation(&analysis.model, &binding, &limits);
-        assert_eq!(preflight.expansion.max_candidates, u64::MAX);
+        assert_eq!(preflight.expansion.max_candidates, 200_000);
         fsl_eval::simulation::model::ModelSystem::new(preflight)
             .expect("the real native Link subject admits");
+        let mut named = limits;
+        named
+            .engines
+            .set(fsl_foundation::Setting::ExpansionMaxCandidates, 7);
+        named.accounting.work_units = 11;
+        let supplied = super::probability_simulation(&analysis.model, &binding, &named);
+        assert_eq!(supplied.expansion.max_candidates, 7);
+        assert_eq!(supplied.meter.work_units, 11);
         let claim = analysis
             .package
             .graph()
@@ -1899,7 +2111,7 @@ mod tests {
                 method: Some(fsl_replay::statistical::StatisticalMethod::Okamoto),
                 seed: Some(7),
                 sampler: Some(
-                    fsl_foundation::selection::DefinitionRef::new(
+                    filament_semantic_value::selection::DefinitionRef::new(
                         "agent-ix",
                         "filament.simulation.sampler/v1",
                     )
@@ -1936,7 +2148,7 @@ mod tests {
     #[trace("FSpec-TC-950", "FSpec-FR-290-AC-14", "TC-845", "FR-335-AC-2")]
     #[test]
     fn request_work_forwards_operation_contract_finite_bound_availability() {
-        use fsl_replay::spine::{DependencyInput, ParseRequest, SpineLimits, check, parse, select};
+        use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
 
         let model = include_bytes!(
             "../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
@@ -2028,7 +2240,9 @@ mod tests {
                     &sources,
                     &negotiated,
                     &engines,
-                    &super::super::AnalyzeLimits::unbounded(),
+                    &super::super::AnalyzeLimits::published(
+                        super::super::DeadlineSupply::Unbounded,
+                    ),
                     None,
                 );
                 if backend == crate::contract_check::manifest::BACKEND_ID {
@@ -2044,7 +2258,7 @@ mod tests {
                         .get(candidate.id())
                         .expect("the contract checker is registered");
                     assert!(matches!(
-                        refuse(&filament_exact::Cancel::new(), engine),
+                        refuse(&filament_exact::Cancel::new(), engine, Some(&claim)),
                         super::super::EngineReport::Refused(super::super::Refusal::RequiresBound)
                     ));
                 } else {
@@ -2092,7 +2306,7 @@ mod caller_limit_tests {
         use crate::exact_probabilistic::ExactProbLimits;
         let base = ExactProbLimits::default();
         type ExactLimitReader = fn(&ExactProbLimits) -> u64;
-        let rows: [(Setting, ExactLimitReader); 9] = [
+        let rows: [(Setting, ExactLimitReader); 12] = [
             (Setting::ExactProbMaxStates, |l| {
                 l.model.limits.max_states as u64
             }),
@@ -2114,6 +2328,9 @@ mod caller_limit_tests {
                 l.max_policy_iterations
             }),
             (Setting::ExactProbMaxWitnessPaths, |l| l.max_witness_paths),
+            (Setting::ExactProbMaxClocks, |l| l.max_clocks),
+            (Setting::ExactProbMaxClockScale, |l| l.max_clock_scale),
+            (Setting::ExactProbMaxClockCap, |l| l.max_clock_cap),
         ];
         for (setting, read) in rows {
             let bound = 7;
@@ -2188,5 +2405,215 @@ mod caller_limit_tests {
         assert!(!engines.is_empty());
         assert!(!EngineBounds::default().set(Setting::SmtMaxSolverSteps, 1));
         assert!(!EngineBounds::default().set(Setting::SmtMaxSolverTime, 1));
+    }
+}
+
+/// The dependency-closure walk against the recursive body it replaces, and
+/// on a chain longer than that body survives on a small stack.
+#[cfg(test)]
+mod dependency_walk_tests {
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use fsl_foundation::SourceIdentity;
+    use fsl_package::{CheckedPackage, EmitLimits, Import};
+    use fsl_semantics::check::PackageDeclarations;
+    use fsl_semantics::library::LibraryName;
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::model::intake::{admit_unit, package_input};
+    use ix_trace_rs::trace;
+
+    use super::add_dependencies;
+
+    /// The recursive body [`add_dependencies`] replaces, kept as its oracle.
+    fn add_dependencies_recursive(
+        root: &CheckedPackage,
+        package: &CheckedPackage,
+        emit: EmitLimits,
+        seen: &mut BTreeSet<String>,
+        closure: &mut Vec<fsl_replay::HybridProcessDependency>,
+    ) -> Option<()> {
+        for (identity, dependency) in package.dependencies() {
+            if !seen.insert(identity.to_string()) {
+                continue;
+            }
+            add_dependencies_recursive(root, dependency, emit, seen, closure)?;
+            let emission = fsl_package::emit_linked_dependency(root, identity, emit)?.ok()?;
+            closure.push(fsl_replay::HybridProcessDependency {
+                identity: identity.to_string(),
+                package: emission.package().bytes().to_vec(),
+            });
+        }
+        Some(())
+    }
+
+    /// The closure as `(identity, bytes)` pairs, or `None`.
+    type Closure = Option<Vec<(String, Vec<u8>)>>;
+
+    fn walked(root: &CheckedPackage, emit: EmitLimits) -> Closure {
+        let mut closure = Vec::new();
+        add_dependencies(root, root, emit, &mut BTreeSet::new(), &mut closure)?;
+        Some(pairs(closure))
+    }
+
+    fn recursive(root: &CheckedPackage, emit: EmitLimits) -> Closure {
+        let mut closure = Vec::new();
+        add_dependencies_recursive(root, root, emit, &mut BTreeSet::new(), &mut closure)?;
+        Some(pairs(closure))
+    }
+
+    fn pairs(closure: Vec<fsl_replay::HybridProcessDependency>) -> Vec<(String, Vec<u8>)> {
+        closure
+            .into_iter()
+            .map(|dependency| (dependency.identity, dependency.package))
+            .collect()
+    }
+
+    const LINK: u64 = 1 << 32;
+
+    /// The package `name`, a one-function library, linked with `imports`.
+    fn library(name: &str, imports: &[(String, Arc<CheckedPackage>)]) -> Arc<CheckedPackage> {
+        let text = "language \"ix:native\" edition \"1-draft\";\n\
+                    profile v = \"filament.value.complete/v1\";\n\
+                    function noop using v(): Boolean pure { true }\n";
+        let context = fsl_cst::ParserContext::new();
+        let parsed = fsl_cst::parse(
+            &context,
+            SourceIdentity::new("test", name),
+            "library.native",
+            text.as_bytes(),
+            fsl_cst::Limits::default(),
+        )
+        .expect("S1 reads the library");
+        let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the library");
+        let models = admit_unit(
+            &unit.selections().models,
+            &package_input(Vec::<&[u8]>::new()).expect("no model packages admit"),
+            ModelNormalizationLimits::default(),
+        )
+        .expect("the library selects no model");
+        let graph = PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            name.to_owned(),
+            unit,
+            models,
+            Vec::new(),
+        )
+        .expect("the library assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .expect("the library checks");
+        let imports = imports
+            .iter()
+            .map(|(identity, package)| Import {
+                identity: LibraryName::new(identity.as_str()).expect("a library identity"),
+                package: Arc::clone(package),
+            })
+            .collect();
+        Arc::new(
+            CheckedPackage::link_with(graph, imports, EmitLimits::new(LINK))
+                .expect("the library links"),
+        )
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("bound fits")).expect("fits")
+        }
+    }
+
+    /// FR-640-AC-17: on random import graphs, diamonds and shared imports
+    /// among them, the walk emits each dependency once, after its own
+    /// dependencies, with the same bytes and in the same order as the
+    /// recursive body; under an emission limit too small for any dependency
+    /// both give no closure.
+    #[trace("FR-640-AC-17", "TC-902")]
+    #[test]
+    fn the_closure_walk_matches_the_recursive_body() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut shared = 0;
+        for round in 0..12 {
+            let mut packages: Vec<(String, Arc<CheckedPackage>)> = Vec::new();
+            for index in 0..1 + rng.below(6) {
+                let imports: Vec<_> = packages
+                    .iter()
+                    .filter(|_| rng.below(2) == 0)
+                    .cloned()
+                    .collect();
+                let name = format!("test/r{round}p{index}");
+                let package = library(&name, &imports);
+                packages.push((name, package));
+            }
+            let root = library(&format!("test/r{round}root"), &packages);
+            let expected = recursive(&root, EmitLimits::new(LINK));
+            assert_eq!(walked(&root, EmitLimits::new(LINK)), expected);
+            let listed = expected.as_ref().map_or(0, Vec::len);
+            assert_eq!(listed, packages.len(), "each dependency once");
+            shared += usize::from(
+                packages
+                    .iter()
+                    .any(|(_, package)| !package.dependencies().is_empty()),
+            );
+            assert_eq!(
+                walked(&root, EmitLimits::new(1)),
+                recursive(&root, EmitLimits::new(1))
+            );
+        }
+        assert!(shared > 3, "the graphs share imports: {shared}");
+
+        // A diamond: the shared import is emitted once, before both
+        // importers, and the importers in identity order.
+        let bottom = library("test/d", &[]);
+        let left = library("test/b", &[("test/d".to_owned(), Arc::clone(&bottom))]);
+        let right = library("test/c", &[("test/d".to_owned(), Arc::clone(&bottom))]);
+        let top = library(
+            "test/a",
+            &[("test/b".to_owned(), left), ("test/c".to_owned(), right)],
+        );
+        let order: Vec<String> = walked(&top, EmitLimits::new(LINK))
+            .expect("the diamond emits")
+            .into_iter()
+            .map(|(identity, _)| identity)
+            .collect();
+        assert_eq!(order, ["test/d", "test/b", "test/c"]);
+    }
+
+    /// How long the dependency chain of the deep test is. Every link of a
+    /// chain checks its own source and emits a closure that names every
+    /// package below it, so building the chain is quadratic in its length;
+    /// 1,500 links is past what the recursive body survives on 512 KiB.
+    const CHAIN: usize = 1_500;
+
+    /// FR-640-AC-17: a 1,500-link dependency chain's closure is built on a
+    /// 512 KiB stack, innermost dependency first.
+    #[trace("FR-640-AC-17", "TC-902")]
+    #[test]
+    fn a_long_dependency_chain_closes_on_a_small_stack() {
+        let mut chain: Vec<(String, Arc<CheckedPackage>)> = Vec::new();
+        for link in 0..CHAIN {
+            let name = format!("test/chain{link}");
+            let package = library(&name, &chain[chain.len().saturating_sub(1)..]);
+            chain.push((name, package));
+        }
+        let (_, top) = chain.pop().expect("the chain has links");
+        let closure = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || walked(&top, EmitLimits::new(LINK)))
+            .expect("the thread starts")
+            .join()
+            .expect("no overflow on a 512 KiB stack")
+            .expect("the chain emits");
+        assert_eq!(closure.len(), CHAIN - 1);
+        assert_eq!(closure[0].0, "test/chain0");
+        assert_eq!(closure[CHAIN - 2].0, format!("test/chain{}", CHAIN - 2));
     }
 }

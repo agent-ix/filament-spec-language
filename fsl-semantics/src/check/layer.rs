@@ -35,11 +35,11 @@ use filament_semantic_value::declaration::{CompositeShape, FieldDeclaration, Typ
 /// layer. References are leaves: their target's fields are not contained values.
 pub(super) fn typed_equalities(
     body: &super::ir::CheckedBody,
-    selection: Option<&fsl_foundation::selection::ProfileSelection>,
+    selection: Option<&fsl_foundation::selection::AuthoredProfileSelection>,
     types: &TypeEnvironment,
     spans: Option<&ExpressionSpans>,
-) -> Option<super::CheckRefusal> {
-    let selected = HeaderLayer::from_identity(&selection?.identity)?;
+) -> Option<super::SemanticCheckRefusal> {
+    let selected = HeaderLayer::from_identity(&selection?.selection.identity)?;
     let admitted = HeaderLayer::closure(&[selected]);
     for node in body.root().descendants() {
         let NodeKind::Equality(_, _, left, right) = node.kind() else {
@@ -110,7 +110,7 @@ pub(super) fn typed_equalities(
             (present && !admitted.contains(&required)).then_some(required)
         });
         if let Some(required) = required {
-            return Some(super::CheckRefusal {
+            return Some(super::SemanticCheckRefusal {
                 location: node.location().clone(),
                 cause: Box::new(super::CheckCause::LayerEquality {
                     selected,

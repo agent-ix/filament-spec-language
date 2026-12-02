@@ -4,6 +4,7 @@
 //! with its `StateModel` cause. One test per vector N01-N12 of fixture N.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::node::{EndSide, NodeKind};
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, EffectiveId, IllTypedCause, Presence,
@@ -14,17 +15,19 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AmbiguousMember, CheckCause, CheckRefusal, CheckedGraph, CheckedNode, MemberCandidate,
-    PackageDeclarations,
+    AmbiguousMember, CheckCause, CheckedNode, MemberCandidate, PackageDeclarations,
+    SemanticCheckRefusal,
 };
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
     ScalarValueDomain, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use RelationshipDirection::{Bidirectional, SourceToTarget, TargetToSource, Undirected};
@@ -250,7 +253,11 @@ fn package(links: &[Link]) -> DomainPackage {
 
 /// Compile fixture N with `links` and check
 /// `invariant I using v on M::<owner> at current { <body> }`.
-fn compile(links: &[Link], owner: &str, body: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+fn compile(
+    links: &[Link],
+    owner: &str,
+    body: &str,
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     check_invariant(package(links), owner, body)
 }
 
@@ -260,7 +267,7 @@ pub(crate) fn check_invariant(
     package: DomainPackage,
     owner: &str,
     body: &str,
-) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     check_declarations(
         package,
         &format!("invariant I using v on M::{owner} at current {{ {body} }}"),
@@ -271,7 +278,7 @@ pub(crate) fn check_invariant(
 pub(crate) fn check_declarations(
     package: DomainPackage,
     declarations: &str,
-) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let identity = package.model_selection.identity.clone();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -288,6 +295,7 @@ pub(crate) fn check_declarations(
     .expect("the model admits");
     let built = crate::model_operations::parse_and_build(&unit);
     let raw = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("test", "tc-1031"),
         "unit.native",
         unit.as_bytes(),
@@ -397,7 +405,7 @@ fn assert_refused(
     code: Code,
     cause: &str,
     path: Vec<usize>,
-) -> CheckRefusal {
+) -> SemanticCheckRefusal {
     assert_refusal(
         compile(links, owner, body),
         &format!("{body} on M::{owner}"),
@@ -409,12 +417,12 @@ fn assert_refused(
 
 /// `result` is one `StateModel` refusal with `code`, `cause` and `path`.
 pub(crate) fn assert_refusal(
-    result: Result<CheckedGraph, Vec<CheckRefusal>>,
+    result: Result<CheckedGraph, Vec<SemanticCheckRefusal>>,
     body: &str,
     code: Code,
     cause: &str,
     path: Vec<usize>,
-) -> CheckRefusal {
+) -> SemanticCheckRefusal {
     let Err(mut refusals) = result else {
         panic!("{body} is refused")
     };
@@ -438,7 +446,7 @@ pub(crate) fn assert_refusal(
     refusal
 }
 
-pub(crate) fn candidates(refusal: &CheckRefusal) -> (&str, &[MemberCandidate]) {
+pub(crate) fn candidates(refusal: &SemanticCheckRefusal) -> (&str, &[MemberCandidate]) {
     let CheckCause::StateModel(model) = &*refusal.cause else {
         panic!("a StateModel refusal: {refusal:?}");
     };
@@ -879,6 +887,29 @@ fn n12_a_deref_or_a_non_reference_receiver_is_a_type_mismatch() {
         Code::IllTyped,
         "type-mismatch",
         vec![0, 0],
+    );
+}
+
+/// A role owned only by an unrelated object type does not turn an absent
+/// dereferenced model field into a relationship-end access.
+#[trace("FR-363-AC-9", "TC-1031")]
+#[test]
+fn an_unrelated_relationship_role_does_not_mask_a_missing_dereferenced_field() {
+    let mut links = links();
+    links.push(link(
+        "Tag/ghost",
+        Bidirectional,
+        end("Tag", Some("ghost"), Some(mult(0, Some(1)))),
+        end("Person", None, Some(mult(0, Some(1)))),
+    ));
+
+    assert_refused(
+        &links,
+        "Order",
+        "present(deref(self).ghost)",
+        Code::MissingDeclaration,
+        "missing-name",
+        vec![0],
     );
 }
 

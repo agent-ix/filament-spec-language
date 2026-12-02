@@ -1,4 +1,5 @@
-.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint checked-input canonical-types refinement-versioning refinement-layering qualify cargo-deny-bans fuzz-deep-input test-deep-format ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std
+# SPDX-License-Identifier: AGPL-3.0-or-later
+.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans fuzz-deep-input test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle
 
 # Fail when a tracked file is executable/binary content or exceeds
 # the size ceiling. See the script's own header for the detection method and
@@ -12,6 +13,17 @@ check-no-committed-binaries:
 SPEC_VALIDATION_DOCUMENTS ?= spec/**/*.md
 export SPEC_VALIDATION_DOCUMENTS
 WORKSPACE_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+QUIRE ?= quire
+TRACE_ARGS ?= --id FR-097-AC-1
+MATRIX_FORMAT ?= json
+
+.PHONY: trace matrix
+trace:
+	@$(QUIRE) trace --scope "$(WORKSPACE_ROOT)" $(TRACE_ARGS)
+
+matrix:
+	@$(QUIRE) matrix --scope "$(WORKSPACE_ROOT)" --format "$(MATRIX_FORMAT)"
+
 .PHONY: check-spec-validation
 check-spec-validation:
 	@helper="$(WORKSPACE_ROOT)/xtask/ci_spec_validation.rs"; \
@@ -68,11 +80,31 @@ pre-push:
 route-lint:
 	cargo run --package xtask -- route-lint
 
+# FR-255 (QSL-3573): fails when production code puts a type's maximum, an
+# `UNLIMITED` constant or `unbounded()` where a limit goes, past what
+# xtask/limit-literals.allow names.
+limit-literals:
+	cargo run --package xtask -- limit-literals
+
 # FR-270 (ADR-032 CK-1 to CK-5): fails when an execution, routing or replay
 # stage entry takes a pre-check representation, or a stage crate calls a
 # pre-check stage function.
 checked-input:
 	cargo run --package xtask -- checked-input
+
+# NFR-017: prove the documented build works without host Cargo caches or patches.
+# Run this and the release targets below with TMPDIR outside $HOME; the gate
+# refuses Cargo config inherited from any ancestor of its clean clone.
+clean-clone-check:
+	cargo run --locked --package xtask -- clean-clone-check
+
+# NFR-018: validate a tagged commit with the clean-clone build/source steps,
+# and create release tags only after that same gate passes at HEAD.
+release-check:
+	cargo run --locked --package xtask -- release-check
+
+tag-release:
+	cargo run --locked --package xtask -- tag-release
 
 # QSL-608 (FR-272): every `/// filament:canonical` type has one definition across
 # the workspace's dependency graph. Part of `ci:`.
@@ -113,6 +145,12 @@ qualify:
 backend-agreement:
 	@test -n "$(CORPUS)" || { echo "usage: FSL=/absolute/path/fsl make backend-agreement CORPUS=<dir>" >&2; exit 2; }
 	cargo run --package xtask -- backend-agreement --corpus "$(CORPUS)"
+
+# FR-1051: explicit host-only cross-checks. This dedicated test target is
+# `test = false`, so workspace and all-feature test runs do not execute tools.
+external-oracle:
+	TCK_REACH="$(TCK_REACH)" STORM_DOCKER="$(STORM_DOCKER)" CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test external_oracle storm_agrees_with_each_exported_hand_value -- --test-threads=4
+	TCK_REACH="$(TCK_REACH)" STORM_DOCKER="$(STORM_DOCKER)" CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test external_oracle tck_reach_agrees_with_each_exported_hand_answer -- --test-threads=4
 
 # FR-080-AC-2: denies the inventory/linkme/ctor crates outright
 # (deny.toml), so a future contributor cannot repopulate the registry through
@@ -291,6 +329,33 @@ test-deep-format:
 		formatter_identity::replay_large_source_generator_keeps_format_identity \
 		formatter_identity::dependency_chain_and_order_variants_keep_format_identity
 
+# The full-scale front-end measurements and the minimal-feature build run one
+# at a time, so no other test competes with a timing or memory-heavy case.
+# They run in the default lane's artifact directory, like test-deep-format.
+# Each name must still select exactly one ignored test.
+test-deep-measurements:
+	@set -eu; \
+	for test in \
+		scale_and_runtime_measurements::parser_and_forms_per_declaration_time_stays_bounded_at_200k \
+		scale_and_runtime_measurements::deep_input_generator_returns_outcomes_for_ten_thousand_inputs \
+		the_native_build_requires_no_optional_feature; do \
+		listing=$$(CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked --workspace --tests -- --ignored --exact "$$test" --list); \
+		count=$$(printf '%s\n' "$$listing" | awk -v expected="$$test: test" '$$0 == expected { count++ } END { print count+0 }'); \
+		if [ "$$count" -ne 1 ]; then \
+			echo "test-deep-measurements: expected exactly one ignored test for $$test, found $$count" >&2; \
+			exit 1; \
+		fi; \
+	done; \
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked --workspace --tests -- --ignored --exact --test-threads=1 --nocapture \
+		scale_and_runtime_measurements::parser_and_forms_per_declaration_time_stays_bounded_at_200k \
+		scale_and_runtime_measurements::deep_input_generator_returns_outcomes_for_ten_thousand_inputs \
+		the_native_build_requires_no_optional_feature
+
+# Large package-emission qualification; run only this exact test in its
+# named lane so the 100,000-step families do not enter the default test run.
+explicit-limit-qualification:
+	cargo test --locked -j 4 --package fsl-package --lib -- --ignored --exact --test-threads=4 emit::tests::deep_bodies::explicit_limit::two_100000_step_families_measure_complete_wire_and_native_work
+
 # The no-default-features checks: a from-clean build (its own target-dir, so
 # it never reuses this build's cached artifacts) and the parse example.
 #
@@ -316,9 +381,9 @@ ci-clean-build:
 # outside `#[cfg(feature = "std")]` fails here. Own target dir, so no other
 # lane's artifacts are reused (NFR-013).
 build-no-std:
-	rustup target add --toolchain 1.98 thumbv7em-none-eabi
-	rustup run 1.98 cargo build --locked -p fsl-foundation --no-default-features --target thumbv7em-none-eabi --target-dir "$${CARGO_TARGET_DIR:-target}/no-std"
-	rustup run 1.98 cargo clippy --locked -p fsl-foundation --no-default-features --target thumbv7em-none-eabi --target-dir "$${CARGO_TARGET_DIR:-target}/no-std" -- -D warnings
+	rustup target add thumbv7em-none-eabi
+	cargo build --locked -p fsl-foundation --no-default-features --target thumbv7em-none-eabi --target-dir "$${CARGO_TARGET_DIR:-target}/no-std"
+	cargo clippy --locked -p fsl-foundation --no-default-features --target thumbv7em-none-eabi --target-dir "$${CARGO_TARGET_DIR:-target}/no-std" -- -D warnings
 	cargo test --locked -p fsl-foundation --no-default-features --target-dir "$${CARGO_TARGET_DIR:-target}/no-std"
 	cargo check --locked -p fsl-package --no-default-features --target-dir "$${CARGO_TARGET_DIR:-target}/no-std"
 	cargo clippy --locked -p fsl-package --no-default-features --target-dir "$${CARGO_TARGET_DIR:-target}/no-std" -- -D warnings
@@ -346,7 +411,7 @@ fuzz-deep-input:
 # Each aggregate prerequisite depends on validation, rather than racing it as
 # a sibling under -j (or continuing past it under -k). Standalone lane commands
 # retain their existing behavior; this ordering belongs to the aggregate gate.
-CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features test-deep-format ci-clean-build seam-probe string-edge route-lint checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs arch-lint-api-surface-fsl arch-lint-qualified-core build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
+CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features test-deep-format test-deep-measurements ci-clean-build seam-probe string-edge route-lint limit-literals checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
 CI_TARGETS := $(CI_CHECKS)
 # The public aggregate validates the native documents before the xtask wrapper
 # runs the focused conformance lanes.
@@ -361,10 +426,12 @@ ci: export CARGO_PROFILE_DEV_DEBUG := 0
 ci: export CARGO_PROFILE_TEST_DEBUG := 0
 ci: export CARGO_PROFILE_DEV_DEBUG_ASSERTIONS := true
 ci: export CARGO_PROFILE_TEST_DEBUG_ASSERTIONS := true
-# FR-760-AC-3: pin-check runs in the recipe, after validation, so no Cargo
-# process starts while a selected document is invalid (NFR-002-AC-2); as a
-# sibling prerequisite it would race validation under -j and -k.
-ci: check-spec-validation
+# NFR-002-AC-2: pin-check (the FR-760-AC-3 check) runs in the recipe, after
+# validation, so no Cargo process starts while a selected document is invalid;
+# as a sibling prerequisite it would race validation under -j and -k.
+# FR-563: parity is a prerequisite with its own validation edge, so it runs
+# after validation and before this recipe.
+ci: check-spec-validation parity
 	@cargo run --locked --package xtask -- pin-check
 	@$(CONFORMANCE_XTASK) ci
 
@@ -381,6 +448,12 @@ CONFORMANCE_XTASK = cargo run --locked --package xtask --
 
 conformance:
 	@$(CONFORMANCE_XTASK) conformance
+
+# FR-563: compare the linked JIT backend with the interpreter over the pinned
+# complete-V1 corpus and FR-295's default generated units.
+.PHONY: parity
+parity: check-spec-validation
+	@$(CONFORMANCE_XTASK) parity
 
 # FR-912: compare the pinned consumer-fact inventory with live public-API tests.
 .PHONY: facade-tests
@@ -411,8 +484,9 @@ examples-check:
 
 .PHONY: examples-acceptance
 examples-acceptance:
-	FSL_RUN_INPUTS_FIXTURES="$(FSL_EXAMPLES_DIR)/examples/run-inputs" cargo test --locked --package fsl-command --test it -- --ignored --exact cli_contract::run::canonical_run_acceptance_values_from_authoritative_examples cli_contract::run::canonical_run_acceptance_plans_retain_dispositions_and_severity
-	cargo test --locked --package filament-spec-language --test it -- --ignored --exact temporal_capture_run::the_canonical_false_guard_capture_example_is_inactive
+	FSL_RUN_INPUTS_FIXTURES="$(FSL_EXAMPLES_DIR)/examples/run-inputs" cargo test --locked -j 4 --package fsl-command --test it -- --ignored --exact --test-threads=4 cli_contract::run::canonical_run_acceptance_values_from_authoritative_examples
+	FSL_RUN_INPUTS_FIXTURES="$(FSL_EXAMPLES_DIR)/examples/run-inputs" cargo test --locked -j 4 --package fsl-command --test it -- --ignored --exact --test-threads=4 cli_contract::run::canonical_run_acceptance_plans_retain_dispositions_and_severity
+	cargo test --locked -j 4 --package filament-spec-language --test it -- --ignored --exact --test-threads=4 temporal_capture_run::the_canonical_false_guard_capture_example_is_inactive
 
 # Timing probe: wall time of the termination check over 5k to 40k self-recursive
 # members; asserts only the refusal count, so it runs by exact name in release.
@@ -452,12 +526,12 @@ string-edge-install:
 # FSL-tree rules gate `ci:` without CG_CLONE.
 #
 # `arch-lint` runs the checks that need only this repository:
-# api-surface-fsl and qualified-core.
+# api-surface-fsl, qualified-core and trusted-base.
 IR_CLONE ?=
 RT_CLONE ?=
 CG_CLONE ?=
 
-.PHONY: arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core
+.PHONY: arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base
 
 arch-lint-direction:
 	cargo run --locked -p arch-lint -- direction \
@@ -474,20 +548,33 @@ arch-lint-api-surface-fsl:
 
 # FR-284 (ADR-029 CB-2, CB-3): no FSL core crate depends on a crate above
 # the core, a CG or RT crate, or a frontend crate, and no core crate's
-# shipped source reads ambient input or writes to the process. Needs only
+# shipped source reads ambient input or writes to the process. FR-1051-AC-18
+# also keeps the definitional reference independent of fsl-eval. Needs only
 # this repository and passes on it, so it is part of `ci:`.
 arch-lint-qualified-core:
 	cargo run --locked -p arch-lint -- qualified-core --fsl .
 
-# Runs the two checks that need only this repository.
+# FR-1051: each certificate checker names only its trusted base, shares no
+# other function with the producer and takes no producer-built value; every
+# sharing that stands is an entry of the check's data under an FR-1051 row.
+# Needs only this repository, so it is part of `ci:`.
+arch-lint-trusted-base:
+	cargo run --locked -p arch-lint -- trusted-base --fsl .
+
+# Inventory unclassified recursion and stale exceptions against FR-356.
+.PHONY: recursion-scan
+recursion-scan:
+	cargo run --jobs 4 --locked -p arch-lint -- recursion-scan --fsl .
+
+# Runs the three checks that need only this repository.
 # `arch-lint-direction` needs IR_CLONE/RT_CLONE/CG_CLONE, and
 # `arch-lint-api-surface` needs CG_CLONE (see above); each runs separately.
-arch-lint: arch-lint-api-surface-fsl arch-lint-qualified-core
+arch-lint: arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base
 
 
 # The committed performance benchmarks (`fsl-bench/`), one
 # criterion bench per axis group, each runnable by name. `make bench` runs all
-# eleven; `make bench-probe` prints the counts, refusal boundaries and one-shot
+# thirteen; `make bench-probe` prints the counts, refusal boundaries and one-shot
 # large-input timings (with peak RSS) the criterion benches do not record.
 # Compare a candidate with current main in one interleaved session; see
 # `fsl-bench/BENCHMARKING.md` for the live-run method. No stored baseline is used.
@@ -495,15 +582,39 @@ arch-lint: arch-lint-api-surface-fsl arch-lint-qualified-core
 # Not part of `ci:`
 # -- timing is not a pass/fail gate.
 BENCH_ARGS ?=
-BENCH_AXES := parser checker cst model evaluator evaluator_kernel text_cluster mc reach key en4
-BENCH_GENERIC_AXES := $(filter-out evaluator_kernel,$(BENCH_AXES))
+BENCH_AXES := parser checker cst model evaluator evaluator_kernel text_cluster mc frame_candidates reach key en4 package
+BENCH_GENERIC_AXES := $(filter-out evaluator_kernel package,$(BENCH_AXES))
+BENCH_PACKAGE_FILTER := $(filter package/emit package/read replay/request,$(BENCH_ARGS))
+BENCH_PACKAGE_A_BENCH_TARGET ?= target/package-a-bench
+BENCH_PACKAGE_B_BENCH_TARGET ?= target/package-b-bench
+BENCH_PACKAGE_A_PROBE_TARGET ?= target/package-a-probe
+BENCH_PACKAGE_B_PROBE_TARGET ?= target/package-b-probe
+BENCH_PACKAGE_A_RESULTS ?= target/package-a-results.json
+BENCH_PACKAGE_B_RESULTS ?= target/package-b-results.json
+ifeq ($(strip $(BENCH_PACKAGE_FILTER)),)
+BENCH_PACKAGE_REPORT := report
+else
+BENCH_PACKAGE_REPORT := report-axis $(BENCH_PACKAGE_FILTER)
+endif
 
-.PHONY: bench bench-probe $(addprefix bench-,$(BENCH_AXES))
+.PHONY: bench bench-probe bench-package-ab $(addprefix bench-,$(BENCH_AXES))
 
 bench: $(addprefix bench-,$(BENCH_AXES))
 
 $(addprefix bench-,$(BENCH_GENERIC_AXES)): bench-%:
 	cargo bench --locked -p fsl-bench --bench $* -- $(BENCH_ARGS)
+
+bench-package:
+	cargo run --locked -p fsl-bench --bin fsl-bench-package-report -- start
+	cargo bench --locked -p fsl-bench --bench package -- $(BENCH_ARGS)
+	cargo run --locked --release -p fsl-bench --features counters --bin fsl-bench-probe -- package replay/request 1
+	cargo run --locked --release -p fsl-bench --features counters --bin fsl-bench-probe -- package replay/request 10
+	cargo run --locked --release -p fsl-bench --features counters --bin fsl-bench-probe -- package replay/request 100
+	cargo run --locked -p fsl-bench --bin fsl-bench-package-report -- $(BENCH_PACKAGE_REPORT)
+
+bench-package-ab:
+	cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- start
+	cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- run-ab "$(BENCH_PACKAGE_A_BENCH_TARGET)" "$(BENCH_PACKAGE_B_BENCH_TARGET)" "$(BENCH_PACKAGE_A_PROBE_TARGET)" "$(BENCH_PACKAGE_B_PROBE_TARGET)" "$(BENCH_PACKAGE_A_RESULTS)" "$(BENCH_PACKAGE_B_RESULTS)"
 
 bench-evaluator_kernel:
 	cargo run --locked -p fsl-bench --bin fsl-bench-kernel-report -- start

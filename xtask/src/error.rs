@@ -2,7 +2,43 @@
 //! Typed errors for the workspace xtask gates.
 use std::{fmt, io, path::PathBuf};
 
+use ix_trace_rs::implements;
+
 use crate::refinement::report::Verdict;
+
+/// A stable cause for an FR-353 qualification refusal.
+#[implements("FR-353-AC-5")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QualificationCause {
+    /// The default qualification scope resolved to no capabilities.
+    EmptyScope,
+}
+
+impl fmt::Display for QualificationCause {
+    #[implements("FR-353-AC-5")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyScope => f.write_str("empty-scope"),
+        }
+    }
+}
+
+/// The resolved input location associated with an FR-353 qualification refusal.
+#[implements("FR-353-AC-5")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QualificationLocus {
+    /// The capability set selected by the qualification scope resolver.
+    ResolvedScope,
+}
+
+impl fmt::Display for QualificationLocus {
+    #[implements("FR-353-AC-5")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ResolvedScope => f.write_str("resolved-scope"),
+        }
+    }
+}
 
 /// Stable failure category, independent of message prose.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,6 +61,9 @@ pub enum Code {
     /// FR-080-AC-3: `cargo xtask route-lint` found a `static`,
     /// `OnceLock` or `thread_local!` item in the `#185` registry module.
     RouteLint,
+    /// FR-255: `cargo xtask limit-literals` found a literal limit the allowlist
+    /// does not name, or an allowance no site needs.
+    LimitLiterals,
     /// FR-270: `cargo xtask checked-input` found a stage entry that takes,
     /// or a stage crate function that rebuilds, a pre-check representation.
     CheckedInput,
@@ -65,6 +104,7 @@ impl Code {
             Self::StringEdgeScan => "string-edge-scan",
             Self::ImportGraph => "import-graph",
             Self::RouteLint => "route-lint",
+            Self::LimitLiterals => "limit-literals",
             Self::CheckedInput => "checked-input",
             Self::CanonicalTypes => "canonical-types",
             Self::Metadata => "metadata",
@@ -286,6 +326,13 @@ pub enum Error {
         /// The findings, formatted for display.
         summary: String,
     },
+    /// `xtask::limit_literals` found a literal limit the allowlist does not
+    /// name, or an allowance with no site; `summary` lists them.
+    #[error("{summary}")]
+    LimitLiteralsFound {
+        /// The differences, one per line.
+        summary: String,
+    },
     /// `xtask::checked_input` found one or more `signature` or
     /// `reconstruction` violations; `summary` lists them.
     #[error("{summary}")]
@@ -318,6 +365,19 @@ pub enum Error {
     CanonicalTypesMetadata {
         /// The missing member.
         what: &'static str,
+    },
+    /// FR-272-AC-9: the file that owns a wire type does not resolve to exactly
+    /// one scanned file, so the wire rules cannot be applied.
+    #[error("canonical-types: the owner of `{owner}` (module `{module}` of crate `{krate}`) resolves to {found} scanned files, not one")]
+    CanonicalTypesWireOwner {
+        /// The wire type whose owner file is sought.
+        owner: String,
+        /// The crate the type's path names.
+        krate: String,
+        /// The module path inside the crate.
+        module: String,
+        /// How many scanned files the path resolves to.
+        found: usize,
     },
     /// FR-761: an input file could not be read.
     #[error("consumer-facades: cannot read {path}: {source}")]
@@ -465,6 +525,14 @@ pub enum Error {
     /// FR-353: corpus preflight or invocation refused before any vector ran.
     #[error("qualify: {0}")]
     QualificationRefusal(String),
+    /// FR-353-AC-5: the resolved default scope contains no capabilities.
+    #[error("qualify: {cause} at {locus}")]
+    QualificationScopeRefusal {
+        /// The stable reason the scope was refused.
+        cause: QualificationCause,
+        /// The resolved input location to which the refusal applies.
+        locus: QualificationLocus,
+    },
 }
 
 impl Error {
@@ -477,6 +545,7 @@ impl Error {
     }
 
     /// This error's stable failure category, independent of its message text.
+    #[implements("FR-353-AC-5")]
     pub fn code(&self) -> Code {
         match self {
             Self::Usage(_) => Code::Usage,
@@ -496,12 +565,14 @@ impl Error {
             Self::StringEdgeScan(_) => Code::StringEdgeScan,
             Self::ImportGraphParse { .. } => Code::ImportGraph,
             Self::RouteLintParse { .. } | Self::RouteLintFound { .. } => Code::RouteLint,
+            Self::LimitLiteralsFound { .. } => Code::LimitLiterals,
             Self::CheckedInputFound { .. } => Code::CheckedInput,
             Self::CanonicalTypesFound { .. } => Code::CanonicalTypes,
             Self::CanonicalTypesSpawn { .. }
             | Self::CanonicalTypesCargoMetadata { .. }
             | Self::CanonicalTypesMetadataJson { .. }
-            | Self::CanonicalTypesMetadata { .. } => Code::Metadata,
+            | Self::CanonicalTypesMetadata { .. }
+            | Self::CanonicalTypesWireOwner { .. } => Code::Metadata,
             Self::ConsumerFacadesRead { .. }
             | Self::ConsumerFacadesInventoryMissing(_)
             | Self::ConsumerFacadesJson { .. }
@@ -520,7 +591,9 @@ impl Error {
             | Self::RefinementCorpus { .. }
             | Self::RefinementRegistryBuild { .. }
             | Self::LayeringUnexpectedRun { .. } => Code::Refinement,
-            Self::QualificationRefusal(_) => Code::Qualification,
+            Self::QualificationRefusal(_) | Self::QualificationScopeRefusal { .. } => {
+                Code::Qualification
+            }
             Self::ExamplesCheckUnset { .. } | Self::ExamplesCheckMissing { .. } => {
                 Code::ExamplesCheckInput
             }
@@ -552,6 +625,7 @@ impl Error {
             | Code::StringEdge
             | Code::ImportGraph
             | Code::RouteLint
+            | Code::LimitLiterals
             | Code::CheckedInput
             | Code::CanonicalTypes
             | Code::Conformance

@@ -31,7 +31,7 @@ mod scc;
 
 pub use constraint::{visibility_constraints, Constraint, Obligation, Strength, VisibilityPair};
 pub use error::FairnessError;
-pub use graph::{Edge, EdgeLabel, Graph, Identity, Vertex};
+pub use graph::{Edge, EdgeLabel, Graph, GraphView, Identity, Vertex};
 pub use lasso::{check_loop, LassoFairness, LoopStep};
-pub use refine::{analyze, Analysis, Outcome};
+pub use refine::{analyze, Analysis, Outcome, Step, Steps};
 pub use scc::{components, is_live, Component};

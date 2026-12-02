@@ -82,7 +82,7 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
         assert!(fsl_eval::simulation::replay(
             &system,
             &generated.trace,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .is_ok());
     }

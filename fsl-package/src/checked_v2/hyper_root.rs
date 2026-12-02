@@ -13,6 +13,9 @@
 //! `claim`/`hyperproperty` node, or an occurrence the node does not carry
 //! is [`HyperRootUnresolved`]: a lookup result, not an FR-370 refusal.
 
+use fsl_semantics::check::wire_id::WireGraph;
+use ix_trace_rs::implements;
+
 use std::collections::BTreeSet;
 
 use filament_contract_model::{
@@ -22,7 +25,7 @@ use filament_contract_model::{
 
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{NodeKey, Origin, Role};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 
 use filament_semantic_value::catalog::InternalFault;
 
@@ -88,6 +91,25 @@ fn body_id(node: &CheckedSemanticNodeV2) -> Option<&CheckedNodeId> {
         },
         _ => None,
     })
+}
+
+#[implements("FR-621-AC-31")]
+pub(crate) fn emitted_wrapper(
+    graph: &WireGraph,
+    holder: usize,
+    node: &CheckedSemanticNodeV2,
+) -> Result<Option<NodeKey>, InternalFault> {
+    if !is_hyper(node) {
+        return Ok(None);
+    }
+    body_id(node)
+        .map(|body| graph.key_in_row(holder, body).map_err(|_| NODE_ID_FAULT))
+        .transpose()
+}
+
+#[implements("FR-621-AC-31")]
+pub(crate) fn emitted_identity(node: &CheckedSemanticNodeV2) -> Option<crate::EmissionIdentity> {
+    is_hyper(node).then(|| crate::EmissionIdentity::new(crate::EmissionIdentityKind::Hyper, None))
 }
 
 /// The node ids of the body wrappers of every hyper clause of `package`:

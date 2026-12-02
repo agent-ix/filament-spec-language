@@ -5,8 +5,12 @@
 //! process, and each altered row, part, mode or threshold is rejected with its
 //! FR-201 rule and locus.
 
-use super::bounded::{document, key, mutate, replace_source_and_rebind, request_with, run};
+use super::bounded::{
+    check_request_document, document, key, mutate, replace_source_and_rebind, request_with, run,
+};
+use filament_exact::Cancel;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
+use fsl_replay::{ExactProbabilityGraphError, ProbabilityDocumentError};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -39,12 +43,11 @@ fn snapshot(messages: &[(&str, bool)]) -> Vec<u8> {
 }
 
 fn certified(messages: &[(&str, bool)]) -> Value {
-    let (request, settlement) = request_with(
-        &claim("9, 10"),
-        &snapshot(messages),
-        ExactProbLimits::default(),
-        DOMAIN,
-    );
+    certified_over(&claim("9, 10"), &snapshot(messages), DOMAIN)
+}
+
+fn certified_over(source: &str, start: &[u8], domain: &[u8]) -> Value {
+    let (request, settlement) = request_with(source, start, ExactProbLimits::default(), domain);
     request.unwrap_or_else(|| panic!("an on-each proof retains its certificate: {settlement:?}"))
 }
 
@@ -467,4 +470,123 @@ fn an_on_each_document_offered_against_a_timed_domain_is_refused() {
     let (code, output) = run(&offered);
     assert_ne!(code, 0, "{output}");
     assert_ne!(output["status"], "accepted", "{output}");
+}
+
+/// FR-201-AC-85: over a subject with an empty `initial` list the checker, given
+/// the claim's own document, settles `no-initial-state`; over an initial state
+/// with no admitted key it settles `no-instance`. Neither is `accepted` or
+/// `rejected`.
+#[trace("TC-3241", "FR-201-AC-85")]
+#[test]
+fn a_subject_with_no_initial_state_or_no_instance_is_neither_accepted_nor_rejected() {
+    let request = certified(&[("m", false), ("n", true)]);
+    let mut no_initial = request.clone();
+    no_initial["initial"] = json!([]);
+    let (code, output) = run(&no_initial);
+    assert_eq!(output["status"], "no-initial-state", "{output}");
+    assert_eq!(code, 2, "{output}");
+    // The same claim over a start snapshot that holds no message at all.
+    let mut no_instance = request.clone();
+    no_instance["documents"][1] = json!(snapshot(&[]));
+    no_instance["universes"][0]["keys"] = json!([]);
+    let (code, output) = run(&no_instance);
+    assert_eq!(output["status"], "no-instance", "{output}");
+    assert_eq!(code, 2, "{output}");
+}
+
+/// The `Link` domain package with a subtype `Sub` of `Msg` and the population
+/// `subs` of it.
+fn subtyped_domain() -> Vec<u8> {
+    let mut domain: Value = serde_json::from_slice(DOMAIN).expect("the Link domain");
+    let named = |mut node: Value, name: &str| {
+        node["identity"] = json!(format!("ix://test/link/{name}"));
+        node["displayName"] = node["identity"].clone();
+        node
+    };
+    let mut sub = named(domain["types"][1].clone(), "Sub");
+    sub["fields"] = json!([]);
+    sub["operations"] = json!([]);
+    sub["supertypes"] = json!(["ix://test/link/Msg"]);
+    let mut subs = named(domain["populations"][0].clone(), "subs");
+    subs["members"] = json!(["ix://test/link/Sub"]);
+    domain["types"].as_array_mut().expect("types").push(sub);
+    domain["populations"]
+        .as_array_mut()
+        .expect("populations")
+        .push(subs);
+    serde_json::to_vec(&domain).expect("domain bytes")
+}
+
+/// FR-201-AC-86: over a subject with a universe missing and an empty `initial`
+/// list the checker refuses `RequiresBound`, and over records typing `m` as
+/// `Msg` in one population and `Sub` in another it refuses
+/// `invalid_runtime_input/conflicting-identity`. Neither is `accepted`,
+/// `rejected` or an instancing outcome.
+#[trace("TC-3241", "FR-201-AC-86")]
+#[test]
+fn a_missing_universe_and_a_conflicting_identity_are_refusals() {
+    let request = certified(&[("m", false)]);
+    let mut unbounded = request.clone();
+    unbounded["initial"] = json!([]);
+    unbounded["universes"] = json!([]);
+    let (code, output) = run(&unbounded);
+    assert_eq!(output["status"], "refused", "{output}");
+    assert_eq!(code, 2, "{output}");
+    assert!(
+        output["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("RequiresBound")),
+        "{output}"
+    );
+
+    // With a second object type in `M`, a terminal condition reading `self`
+    // has no one type to bind it to.
+    let any_terminal = claim("9, 10").replace(
+        "terminal Stop using v on M when { self.delivered or self.attempts = 2 };",
+        "terminal Stop using v on M any;",
+    );
+    let mut start: Value =
+        serde_json::from_slice(&snapshot(&[("m", false)])).expect("the snapshot");
+    let mut held = start["populations"][0].clone();
+    held["population"] = json!("ix://test/link/subs");
+    let mut empty = held.clone();
+    empty["objects"] = json!([]);
+    start["populations"]
+        .as_array_mut()
+        .expect("populations")
+        .push(empty);
+    let mut conflicting = certified_over(
+        &any_terminal,
+        &serde_json::to_vec(&start).expect("snapshot bytes"),
+        &subtyped_domain(),
+    );
+    held["objects"][0]["type"] = json!("ix://test/link/Sub");
+    start["populations"][1] = held;
+    conflicting["documents"][1] = json!(serde_json::to_vec(&start).expect("snapshot bytes"));
+    conflicting["universes"][1]["keys"] = json!(["m"]);
+    let (code, output) = run(&conflicting);
+    assert_eq!(output["status"], "refused", "{output}");
+    assert_eq!(code, 2, "{output}");
+    assert_eq!(
+        output["reason"], "invalid_runtime_input/conflicting-identity",
+        "{output}"
+    );
+
+    // The document form, called directly over the same two subjects.
+    for (subject, expected) in [
+        (&unbounded, ExactProbabilityGraphError::RequiresBound),
+        (
+            &conflicting,
+            ExactProbabilityGraphError::ConflictingIdentity,
+        ),
+    ] {
+        let checked = check_request_document(subject, None, &Cancel::new());
+        assert!(
+            matches!(
+                &checked,
+                Err(ProbabilityDocumentError::Graph(cause)) if *cause == expected
+            ),
+            "{expected:?}: {checked:?}"
+        );
+    }
 }

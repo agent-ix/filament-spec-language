@@ -9,35 +9,36 @@
 //! as the zone search, its certificate check and the replay of its
 //! counterexample (FR-237, through `replay_model_trace`'s timed reading).
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, TimedSubjectRefusal,
     TimedSystem, DEFAULT_MAX_CLOCKS,
 };
 use fsl_eval::simulation::NotSimulated;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::RequestIndex;
+use fsl_foundation::{RequestIndex, Setting, SettingLimits};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    CertificateCheckLimits, CertifiedItem, ReplayTargetMembers, RequestTargetWire, TimedReplay,
-    ZoneCertificateRequest,
+    CertificateCheckLimits, CertifiedItem, ModelCheckLimit, ReplayTargetMembers, RequestTargetWire,
+    TimedReplay, ZoneCertificateRequest,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
-use fsl_semantics::family::ClassifyFailure;
+use ix_trace_rs::implements;
 
 use super::clause_item::{clause_name, replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
 use super::derived_item::{derived_target, NoLetters, DEADLOCK_TRANSCRIPT};
 use super::items::{
-    admission, joined_replay, settle_zone_item, TimedItem, BROKEN, CLAUSE_FAMILY, INVALID_VALUE,
-    NOT_YET,
+    admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY,
+    INVALID_VALUE, NOT_YET,
 };
 use super::{
-    AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SourceProvision, SubjectBinding,
-    TemporalItem,
+    AnalyzeItem, AnalyzeLimits, EngineBounds, EngineReport, Refusal, SourceProvision,
+    SubjectBinding, TemporalItem, ENGINE_SETTINGS,
 };
+use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
 use crate::zone_check::{manifest as en6, ZoneCheckItem, ZoneCheckLimits, ZoneCheckRequest};
 
 /// The alias of the model whose time source the package declares, which the
@@ -70,7 +71,12 @@ pub(super) fn zone_clause_item<'a>(
         .find(|node| node.identity() == *key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
     clause_name(node).ok()?;
-    let (binding, form, input) = (binding.clone(), form.clone(), input.clone());
+    let (binding, form, input, invocation) = (
+        binding.clone(),
+        form.clone(),
+        input.clone(),
+        analysis.invocation.clone(),
+    );
     Some(
         AnalyzeItem::new(
             index,
@@ -89,6 +95,7 @@ pub(super) fn zone_clause_item<'a>(
                         node,
                         model: &model,
                         form: &form,
+                        invocation: invocation.as_ref(),
                     },
                     cancel,
                 )
@@ -109,8 +116,10 @@ struct Run<'r, 'a> {
     node: &'a TemporalClauseNode,
     model: &'r str,
     form: &'r TemporalItem,
+    invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
 }
 
+#[implements("FR-1051-AC-4")]
 fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
     let Run {
         package,
@@ -121,6 +130,7 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
         node,
         model,
         form,
+        invocation,
     } = *read;
     let simulation = ModelSimulationRequest {
         input: input.clone(),
@@ -165,8 +175,15 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             digital: false,
         }),
         stutter_closure: false,
+        invocation,
     };
     let reductions = form.reductions.clone();
+    let Some(certificate_subject) = fsl_replay::checked_subject(
+        &certificate_simulation(input, binding, limits, form),
+        Vec::new(),
+    ) else {
+        return EngineReport::Refused(Refusal::Failed(BROKEN));
+    };
     let item = TimedItem {
         request: ZoneCheckRequest {
             subject: &timed,
@@ -179,19 +196,18 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
                 kind: ObligationKind::Authored(fsl_replay::node_occurrence(node)),
                 reductions: ObligationReductions::default(),
             },
-            limits: zone_limits(form),
+            limits: zone_limits(&zone_bounds(form, limits.engines)),
             reductions: &reductions,
         },
         certificate: ZoneCertificateRequest {
-            simulation: certificate_simulation(input, binding, limits, form),
+            subject: certificate_subject,
             model,
             max_clocks,
             item: CertifiedItem::Clause {
-                clause: node.clause(),
-                letters: &letters,
+                claim: fsl_replay::node_occurrence(node),
             },
         },
-        certificate_limits: CertificateCheckLimits::default(),
+        certificate_limits: certificate_limits(&limits.engines),
         replay: Box::new(|payload| {
             replay_over(
                 &inputs,
@@ -207,7 +223,7 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             )
         }),
     };
-    settle_zone_item(item, cancel)
+    settle_zone_item_with_claim(item, cancel, Some(&fsl_replay::node_occurrence(node)))
 }
 
 /// The refusal of a timed subject the request's binding cannot build: an
@@ -223,8 +239,13 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
         TimedSubjectRefusal::Unbounded { .. } => Refusal::Failed(INVALID_VALUE),
         TimedSubjectRefusal::ParameterizedGuard { .. }
         | TimedSubjectRefusal::NestedUnboundedCollection { .. } => Refusal::Unsupported(NOT_YET),
-        TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(ClassifyFailure::Limit(_))) => {
-            Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
+        TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
+            match classify_extent_failure(failure) {
+                ExtentFailureDisposition::ResourceExhausted => {
+                    Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
+                }
+                ExtentFailureDisposition::Failed(code) => Refusal::Failed(code),
+            }
         }
         TimedSubjectRefusal::NoTimedModel { .. } | TimedSubjectRefusal::NotSimulated(_) => {
             Refusal::Failed(BROKEN)
@@ -232,17 +253,100 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
     }
 }
 
-/// EN-6's budgets under the item's `max_states` and `max_transitions`, which
-/// bound the symbolic states and edges (FSpec FR-368 "Negotiation").
-pub(super) fn zone_limits(form: &TemporalItem) -> ZoneCheckLimits {
-    let mut limits = ZoneCheckLimits::default();
-    if let Ok(states) = u64::try_from(form.limits.limits.max_states) {
-        limits.max_symbolic_states = states;
+/// The caller's settings as a budget reads them: only the rows it set.
+impl SettingLimits for EngineBounds {
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        ENGINE_SETTINGS
+            .iter()
+            .filter_map(|setting| self.get(*setting).map(|bound| (*setting, bound)))
+            .collect()
     }
-    if let Ok(edges) = u64::try_from(form.limits.limits.max_transitions) {
-        limits.max_symbolic_transitions = edges;
+
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        self.set(setting, bound)
     }
-    limits
+}
+
+/// EN-6's bounds for one item: the caller's `zone_check.*` settings, with
+/// each member the item states in place of its setting (FR-239 "Budget
+/// sources", FSpec FR-368 "Negotiation"). `model_check.*` bounds never
+/// reach them.
+#[implements("FR-239-AC-7")]
+pub(super) fn zone_bounds(form: &TemporalItem, engines: EngineBounds) -> EngineBounds {
+    let stated = |limit, value: usize| {
+        form.requested_limits
+            .contains(&limit)
+            .then(|| u64::try_from(value).unwrap_or(u64::MAX))
+    };
+    with_stated(
+        engines,
+        stated(ModelCheckLimit::MaxStates, form.limits.limits.max_states),
+        stated(
+            ModelCheckLimit::MaxTransitions,
+            form.limits.limits.max_transitions,
+        ),
+    )
+}
+
+/// `engines` with an item's stated `max_states` and `max_transitions` as its
+/// symbolic-state and symbolic-edge bounds.
+pub(super) fn with_stated(
+    mut engines: EngineBounds,
+    max_states: Option<u64>,
+    max_transitions: Option<u64>,
+) -> EngineBounds {
+    for (setting, stated) in [
+        (Setting::ZoneCheckMaxSymbolicStates, max_states),
+        (Setting::ZoneCheckMaxSymbolicTransitions, max_transitions),
+    ] {
+        if let Some(bound) = stated {
+            engines.set(setting, bound);
+        }
+    }
+    engines
+}
+
+/// The zone search's limits under `bounds`, each unset one at its FR-255
+/// default.
+#[implements("FR-239-AC-7")]
+pub(super) fn zone_limits(bounds: &EngineBounds) -> ZoneCheckLimits {
+    let default = ZoneCheckLimits::default();
+    let bound = |setting, default| bounds.get(setting).unwrap_or(default);
+    ZoneCheckLimits {
+        max_symbolic_states: bound(
+            Setting::ZoneCheckMaxSymbolicStates,
+            default.max_symbolic_states,
+        ),
+        max_symbolic_transitions: bound(
+            Setting::ZoneCheckMaxSymbolicTransitions,
+            default.max_symbolic_transitions,
+        ),
+        max_automaton_states: bound(
+            Setting::ZoneCheckMaxAutomatonStates,
+            default.max_automaton_states,
+        ),
+        max_zone_bytes: bound(Setting::ZoneCheckMaxZoneBytes, default.max_zone_bytes),
+    }
+}
+
+/// The certificate checker's limits under `bounds`: its work is
+/// `zone_check.max_check_work`, its edges and bytes are
+/// `certificate_check.max_certificate_edges` and `.max_certificate_bytes`.
+#[implements("FR-255-AC-49")]
+pub(super) fn certificate_limits(bounds: &EngineBounds) -> CertificateCheckLimits {
+    let default = CertificateCheckLimits::default();
+    CertificateCheckLimits {
+        max_check_work: bounds
+            .get(Setting::ZoneCheckMaxCheckWork)
+            .unwrap_or(default.max_check_work),
+        max_certificate_edges: bounds
+            .get(Setting::CertificateCheckMaxCertificateEdges)
+            .unwrap_or(default.max_certificate_edges),
+        max_certificate_bytes: bounds
+            .get(Setting::CertificateCheckMaxCertificateBytes)
+            .unwrap_or(default.max_certificate_bytes),
+        ..default
+    }
 }
 
 pub(super) fn certificate_simulation<'a>(
@@ -273,6 +377,7 @@ pub(super) fn certificate_simulation<'a>(
 /// timed model or an item kind EN-6 does not derive. A time-lock refutation
 /// is a symbolic run concretised with exact rational delays (FR-241), and a
 /// Zeno behaviour is reported by it (FR-240).
+#[implements("FR-1051-AC-4")]
 pub(super) fn zone_derived_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -282,7 +387,11 @@ pub(super) fn zone_derived_item<'a>(
     index: RequestIndex,
     form: &TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
-    let (package, input) = (analysis.package, &analysis.model);
+    let (package, input, invocation) = (
+        analysis.package,
+        &analysis.model,
+        analysis.invocation.clone(),
+    );
     let model = timed_model(package)?;
     let kind = form.item_kind;
     if !matches!(kind, ItemKind::DeadlockFreedom | ItemKind::TimeLockFreedom) {
@@ -325,6 +434,7 @@ pub(super) fn zone_derived_item<'a>(
                         digital: false,
                     }),
                     stutter_closure: false,
+                    invocation: invocation.as_ref(),
                 };
                 let reductions = form.reductions.clone();
                 let (zone_item, certified, obligation) = match kind {
@@ -339,6 +449,12 @@ pub(super) fn zone_derived_item<'a>(
                         ObligationKind::DeadlockFreedom,
                     ),
                 };
+                let Some(certificate_subject) = fsl_replay::checked_subject(
+                    &certificate_simulation(&input, &binding, limits, &form),
+                    Vec::new(),
+                ) else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
                 let item = TimedItem {
                     request: ZoneCheckRequest {
                         subject: &timed,
@@ -348,16 +464,16 @@ pub(super) fn zone_derived_item<'a>(
                             kind: obligation,
                             reductions: ObligationReductions::default(),
                         },
-                        limits: zone_limits(&form),
+                        limits: zone_limits(&zone_bounds(&form, limits.engines)),
                         reductions: &reductions,
                     },
                     certificate: ZoneCertificateRequest {
-                        simulation: certificate_simulation(&input, &binding, limits, &form),
+                        subject: certificate_subject,
                         model: &model,
                         max_clocks,
                         item: certified,
                     },
-                    certificate_limits: CertificateCheckLimits::default(),
+                    certificate_limits: certificate_limits(&limits.engines),
                     replay: joined_replay(
                         Box::new(|payload| {
                             replay_over(
@@ -379,7 +495,7 @@ pub(super) fn zone_derived_item<'a>(
                         package.graph().terminal_keys(),
                     ),
                 };
-                settle_zone_item(item, cancel)
+                settle_zone_item_with_claim(item, cancel, Some(&claim))
             },
         )
         .claimed(claimed),
@@ -391,6 +507,67 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    /// FR-239-AC-7: an item that states no limit, under no caller setting,
+    /// runs EN-6 with the FR-255 `zone_check.*` defaults, and EN-1's bounds
+    /// do not reach it. A caller setting and a stated member each replace
+    /// only their own bound.
+    #[trace("FR-239-AC-7")]
+    #[test]
+    fn an_unstated_item_runs_under_the_zone_check_defaults() {
+        let mut form = TemporalItem::default();
+        // EN-1's published 10^7 states and 10^8 transitions, which the item
+        // did not state.
+        form.limits.limits.max_states = 10_000_000;
+        form.limits.limits.max_transitions = 100_000_000;
+        let published = ZoneCheckLimits {
+            max_symbolic_states: 1_048_576,
+            max_symbolic_transitions: 16_777_216,
+            max_automaton_states: 1_048_576,
+            max_zone_bytes: 1_073_741_824,
+        };
+        let silent = zone_bounds(&form, EngineBounds::default());
+        assert_eq!(zone_limits(&silent), published);
+        assert_eq!(certificate_limits(&silent).max_check_work, 100_000);
+
+        let mut caller = EngineBounds::default();
+        assert!(caller.set(Setting::ZoneCheckMaxSymbolicStates, 2));
+        assert!(caller.set(Setting::ZoneCheckMaxCheckWork, 3));
+        form.limits.limits.max_transitions = 5;
+        form.requested_limits = vec![ModelCheckLimit::MaxTransitions];
+        let bounds = zone_bounds(&form, caller);
+        assert_eq!(
+            zone_limits(&bounds),
+            ZoneCheckLimits {
+                max_symbolic_states: 2,
+                max_symbolic_transitions: 5,
+                ..published
+            }
+        );
+        assert_eq!(certificate_limits(&bounds).max_check_work, 3);
+    }
+
+    /// FR-255-AC-49: the caller's `certificate_check.*` bounds are the ones
+    /// the certificate checker and the probability document run under.
+    #[trace("TC-721", "FR-255-AC-49")]
+    #[test]
+    fn caller_certificate_bounds_reach_the_checkers() {
+        use crate::analyze::ProbabilisticLimits;
+
+        let mut caller = EngineBounds::default();
+        assert!(caller.set(Setting::CertificateCheckMaxCertificateEdges, 11));
+        assert!(caller.set(Setting::CertificateCheckMaxCertificateBytes, 12));
+        assert!(caller.set(Setting::CertificateCheckMaxWorkingBytes, 13));
+        let checker = certificate_limits(&caller);
+        assert_eq!(checker.max_certificate_edges, 11);
+        assert_eq!(checker.max_certificate_bytes, 12);
+        let exact = ProbabilisticLimits::Exact(Default::default()).under(&caller);
+        let ProbabilisticLimits::Exact(exact) = exact else {
+            panic!("the evidence kind is unchanged");
+        };
+        assert_eq!(exact.document.bytes, 12);
+        assert_eq!(exact.document.storage_bytes, 13);
+    }
 
     /// A clock owner with no universe is a defect of the request's binding,
     /// never an engine fault; the model-intrinsic forms EN-6 does not read are
@@ -411,7 +588,7 @@ mod tests {
         .expect("a valid node key");
         let domains = fsl_semantics::family::ClaimExtent::from_domains(
             [(
-                fsl_foundation::bound::DomainKey::Node { node, path: vec![] },
+                filament_semantic_value::bound::DomainKey::Node { node, path: vec![] },
                 fsl_foundation::bound::DomainKind::Integer,
             )]
             .into(),
@@ -444,11 +621,13 @@ mod tests {
         });
         assert_eq!(code(absent), Some(BROKEN));
         let limit = subject_refusal(&TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(
-            ClassifyFailure::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::setting::Setting::S3Nodes,
-                1,
-                2,
-            )),
+            fsl_semantics::family::ClassifyFailure::Limit(
+                fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::setting::Setting::S3Nodes,
+                    1,
+                    2,
+                ),
+            ),
         )));
         assert!(matches!(
             limit,

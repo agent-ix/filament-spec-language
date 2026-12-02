@@ -13,7 +13,7 @@ use ix_trace_rs::trace;
 use super::*;
 use crate::check::ir::{BodyBuilder, Node};
 use crate::check::node_key::NodeTag;
-use crate::check::{CheckedGraph, PackageDeclarations};
+use crate::check::{FslCheckedGraph, PackageDeclarations};
 use filament_semantic_value::checking::CheckingLimits;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -22,12 +22,13 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// A unit checked through S1, S2 and `check`, with its text.
 struct Checked {
     text: String,
-    graph: CheckedGraph,
+    graph: FslCheckedGraph,
 }
 
 fn check(declarations: &str) -> Checked {
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -650,17 +651,19 @@ fn a_record_can_carry_a_guard_at_a_non_checked_node() {
         .next()
         .expect("a record");
     let ghost = OccurrenceKey::new(wire(node_key(250)), key.origin().clone());
-    assert!(
-        checked
-            .graph
-            .occurrences()
-            .all(|(node, _, _)| wire(node.clone()) != *ghost.node())
-    );
+    assert!(checked
+        .graph
+        .occurrences()
+        .all(|(node, _, _)| wire(node.clone()) != *ghost.node()));
     let guard = PathGuard::new(ghost.clone(), false);
     let altered = record.clone().with_path_condition(vec![guard.clone()]);
-    assert_eq!(altered.path_condition(), [guard]);
-    assert_eq!(altered.path_condition()[0].occurrence(), &ghost);
-    assert!(!altered.path_condition()[0].holds());
+    assert_eq!(
+        altered.path_condition().iter().cloned().collect::<Vec<_>>(),
+        [guard]
+    );
+    let guard = altered.path_condition().get(0).expect("one guard remains");
+    assert_eq!(guard.occurrence(), &ghost);
+    assert!(!guard.holds());
 }
 
 /// FR-062 "Extent": a record names every extent root, including a bounded
@@ -741,7 +744,7 @@ fn narrowed_claim(location: Location, bound: IntegerInterval) -> ValueClaim {
         site: ClaimSite {
             location,
             bound: SiteBound::Narrowed(bound),
-            path_condition: Vec::new(),
+            path_condition: SharedPath::default(),
         },
         domains: BTreeMap::new(),
         roots: Vec::new(),
@@ -904,7 +907,7 @@ fn claim_at(location: Location) -> ValueClaim {
         site: ClaimSite {
             location,
             bound: SiteBound::Own(ValueType::Integer),
-            path_condition: Vec::new(),
+            path_condition: SharedPath::default(),
         },
         domains: BTreeMap::new(),
         roots: Vec::new(),
@@ -994,14 +997,16 @@ fn tc_160_two_sites_of_one_node_pair_by_location_not_order() {
 fn family_check(
     declarations: &str,
     node_count: u64,
-) -> crate::family::CheckOutcome<crate::check::CheckedDeclaration, crate::check::CheckRefusal> {
-    use crate::check::family::SCALAR_LIMITS_UNLIMITED;
+) -> crate::family::CheckOutcome<crate::check::CheckedDeclaration, crate::check::SemanticCheckRefusal>
+{
     use crate::check::family::fixtures::{check_context, declarations_for, empty_scope, limits};
+    use crate::check::family::SCALAR_LIMITS_UNLIMITED;
     use crate::check::{Signature, Signatures, ValueFunctionFamily};
     use crate::family::{DiagnosticSink, FamilyContract, ScopeStack, StageLimits};
 
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -1418,6 +1423,6 @@ fn tc_160_rr_14_query_binder_roots() {
             "{needle}"
         );
         assert_eq!(record.result_bound().value_type(), &bound, "{needle}");
-        assert_eq!(record.path_condition(), [], "{needle}");
+        assert!(record.path_condition().is_empty(), "{needle}");
     }
 }

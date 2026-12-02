@@ -7,6 +7,8 @@ relationships:
     type: implements
   - target: ix://agent-ix/filament-spec-language/FR-620
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-125
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-281
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-282
@@ -22,6 +24,8 @@ relationships:
   - target: ix://agent-ix/filament-spec-language/FR-651
     type: references
   - target: ix://agent-ix/filament-specification/FR-331
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-361
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-352
     type: depends_on
@@ -106,7 +110,7 @@ admitted, and each item adds the stage that settled it:
 | An item whose counterexample is built as a typed witness and not replayed | `S7` |
 | An item whose counterexample is replayed (its `replay` member is present) | `S8` |
 | A cancelled request, and an internal failure (an engine or evaluator fault), category internal-failure | `null` (FR-286) |
-| A request whose package, or a dependency an item is analyzed over, has no admitted emission, so the document's node ids cannot be held | `null`; the run reports the emit limit or the strict reader's refusal as its cause, never internal-failure |
+| An item whose package, or a dependency it is analyzed over, has no available graph for an id it must hold | The greatest stage it entered, at least `S4`; it reports the emit limit or unavailable graph's typed cause and does not prevent another item from settling |
 
 A document with several items takes the greatest of `S4` and its items'
 stages. Every settled document therefore names a stage, `S4` or later, and
@@ -124,8 +128,10 @@ Each item, in request order, carries:
 | `request` | The admitted FSpec FR-331 request item that `ClaimItem::request_item_wire` writes, every default made explicit, so the item can be re-requested exactly. A `simulation` item carries its admitted `simulation` settings instead (FR-634). |
 | `category` | The item's ADR-013 O-16 category (FR-285). |
 | `record` | The FSpec FR-331 terminal record, in its wire spelling: the verdict in its `result` member (`proved`, `refuted`, `tested`, `measured`, `inconclusive`, `unsupported`, `declined`, `incomplete`, `failed`); an `invalid-request` disposition record carries no `result` (FSpec FR-331), its cause or proof basis, its `certification` for a proved record, `settled_by`, and `backend` exactly when `settled_by` is `result`. A disposition record carries its FR-272 `diagnostic` and no `cause`, as FR-286 states. |
+| `instance` | A state-graph claim's selected `over` binding when its record is refuted or is the first non-proved record: the first refuted instance, otherwise the first instance whose record is not proved. It uses FSpec FR-393's `{type: "instance", parameter, key}` shape and is present even when the selected record has no evidence. It is absent for proved records, claims without an `over` parameter and items with no admitted instance. |
 | `diagnostics` | An optional non-empty array of this item's FSL diagnostics, distinct from the terminal record and the document-level `diagnostics`. For an unusable provider counterexample it contains exactly one `{code, cause, reason}` object as FR-290 defines; the member is absent when the item has no such diagnostic. |
-| `certificate` | For a `proved` record whose engine returned a certificate: `{"identity", "checker", "accepted"}`. `identity` is FSpec FR-412's `CertificateIdentity` `{node_id, model, ordinal}` for every certificate kind, EN-1's closure and component certificates included: `node_id` the checked claim's node (a derived item's anchor node), `model` the subject model's identity text and `ordinal` the obligation's FSpec FR-418-AC-9 ordinal, so one structural identity names the obligation whatever engine proved it. `checker` is the qualified-core checker that ran (FR-282) and `accepted` whether it accepted. A hybrid item's certificate (FSpec FR-652) is carried for every record whose provider entry carried one: a `proved` record, an `inconclusive` record of `insufficient-horizon` or of a trace, a `refuted` record and an `incomplete` record whose replay or witness check the work limit stopped. It also carries `form`, the FSpec FR-652 certificate exactly as the provider returned it, so a reader can re-check it. A certificate FR-751 checked carries `checker` and `accepted`; when it is rejected the member also carries `rule`, the spelling FSpec FR-652 "Rule names" gives the first failing rule (`box-shape`, `a` to `d`, `initial`, `picard`, `successor`, `jump`, `coverage`, `claim`, `witness-start`, `witness-picard`, `witness-unique`, `witness-guard`, `witness-violation` or `work-limit`), and `at`, the RFC 6901 pointer into the certificate, rooted at `/certificate`, at which it failed. A hybrid certificate the settlement does not rest on (FR-750 "Dispatch": a proof settled `insufficient-horizon`, or the witness of a trace exact replay decides, whose replay is refused or whose replay the work limit stops) is recorded unchecked: it carries `identity` and `form` and no `checker`, `accepted`, `rule` or `at`. Absent when the engine returns none. |
+| `identity` | For a `measured` record whose claim one domain package owns: the obligation's FSpec FR-412 `CertificateIdentity` `{node_id, model, ordinal}`, written as a certificate identity is ("Node ids in an item"), so reruns of one obligation under another seed or method are matched by it (FR-191). Absent for every other record. |
+| `certificate` | For a `proved` record whose engine returned a certificate: `{"identity", "checker", "accepted"}`. `identity` is FSpec FR-412's `CertificateIdentity` `{node_id, model, ordinal}` for every certificate kind, EN-1's closure and component certificates included: `node_id` the checked claim's node (a derived item's anchor node) as its structural id, never a document-held one ("Node ids in an item"), `model` the subject model's identity text and `ordinal` the obligation's FSpec FR-418-AC-9 ordinal, so one structural identity names the obligation whatever engine proved it. `checker` is the qualified-core checker that ran (FR-282) and `accepted` whether it accepted. A hybrid item's certificate (FSpec FR-652) is carried for every record whose provider entry carried one: a `proved` record, an `inconclusive` record of `insufficient-horizon` or of a trace, a `refuted` record and an `incomplete` record whose replay or witness check the work limit stopped. It also carries `form`, the FSpec FR-652 certificate exactly as the provider returned it, so a reader can re-check it. A certificate FR-751 checked carries `checker` and `accepted`; when it is rejected the member also carries `rule`, the spelling FSpec FR-652 "Rule names" gives the first failing rule (`box-shape`, `a` to `d`, `initial`, `picard`, `successor`, `jump`, `coverage`, `claim`, `witness-start`, `witness-picard`, `witness-unique`, `witness-guard`, `witness-violation` or `work-limit`), and `at`, the RFC 6901 pointer into the certificate, rooted at `/certificate`, at which it failed. A hybrid certificate the settlement does not rest on (FR-750 "Dispatch": a proof settled `insufficient-horizon`, or the witness of a trace exact replay decides, whose replay is refused or whose replay the work limit stops) is recorded unchecked: it carries `identity` and `form` and no `checker`, `accepted`, `rule` or `at`. Absent when the engine returns none. |
 | `counterexample` | The FSpec FR-331 counterexample entry, present exactly for a `refuted` record. |
 | `replay` | Present with `counterexample`: `{"target", "reproduced"}`. `target` is the FSpec FR-323 replay target member object exactly as a replay request carries it: `{"state_clause": Q}` for a state clause, a temporal clause or a state-graph claim (`possible`, `always possible`, `unique path`), `Q` its declared qualified name (EN-1 counterexamples included; a state-graph refutation replays through FSpec FR-393's model-graph arm, whose obligation identity binds the claim, so naming the claim is enough to select it), `{"function": ...}` or `{"frame_operation": ...}` for those targets, and FR-071's `{"protocol_refinement": {package_id, node}}` for a protocol refinement; `reproduced` is `true`. A counterexample that replay did not reproduce never reaches the document: its item is `inconclusive` with `replay-parity` or `replay-refused` (FR-281) and carries neither member. |
 | `accounting` | The item's FSpec FR-331 accounting record: the limits applied, the method and seed where they apply, the limits the run reached (`reached`), and `settled_by`. With `exploration` it is the item's budget use. |
@@ -136,24 +142,117 @@ Each item, in request order, carries:
 
 ### Node ids in an item
 
-An item holds every node id as an FSpec FR-322 document-held id: each operand
-of the id's path is the index segment `{"node": i}` naming
-`semantic_graph.nodes[i]` of one package graph, and no path holds a node id
-object. That covers the `certificate` and its `identity` and `document`, the
-`request` claim locus, the `counterexample` and the `record` and `accounting`
-members, on every item including a simulation item. The graph is the request's
-own admitted package, or for an item with a `package` member, the dependency
-that member names, whose graph is the one its `dependencies.json` entry
-carries. A node id's own `package` member names the node's owner and never
-selects a graph (FSpec FR-322 "Scope"). An identity's `model` is the owning
-model's identity text and is never null, in the item's `certificate.identity`
-and in every identity inside it. A reader resolves an id back to its structural
-key with the same graph. A document with a node id that is not held, an index
-its package does not have, a `package` member that names no dependency of the
-request, or a `package` member on an item over the request's own package is
-not a result of this standard.
+An item holds every node id, except a certificate identity's `node_id`, as an
+FSpec FR-322 document-held id: each operand of the id's path is the index
+segment `{"node": i}` naming `semantic_graph.nodes[i]` of one package graph,
+and no such path holds a node id object. That covers the `certificate` and its
+`document`, the `request` claim locus, the `counterexample` and the `record`
+and `accounting` members, on every item including a simulation item. The
+`node_id` of a certificate identity is not a document-held id: it is the
+structural id FSpec FR-412 names (`CertificateNodeId`), each path segment a
+string or a nested node id and never an index segment, in the item's
+`certificate.identity`, in the item's `identity` member and in every identity inside them. The graph is the
+request's own admitted package, or for an item with a `package` member, the
+dependency that member names, whose graph is the one its `dependencies.json`
+entry carries. A node id's own `package` member names the node's owner and
+never selects a graph (FSpec FR-322 "Scope"). An identity's `model` is the
+owning model's identity text and is never null, in the item's
+`certificate.identity` and in every identity inside it. A reader resolves a
+held id back to its structural key with the same graph. A document with a node
+id outside a certificate identity that is not held, a certificate identity
+whose `node_id` holds an index segment, an index its package does not have, a
+`package` member that names no dependency of the request, or a `package` member
+on an item over the request's own package is not a result of this standard.
 
-A `composition` item writes the node ids of a component slot in the graph of that component's package (FSpec FR-322 "Scope"): every node id in the `key` of each `component-guarantee` entry of `request.premises`, its `claim` node, its subject and fairness ids and the peer clause ids of the subject's `assumptions` included, and the `interface` of an `interface-mismatch` counterexample. The component package is the `package` of the `components` entry of the composition whose `name` is the `component` of the entry's guarantee, which is the package the key's subject identity carries; a peer clause id of a key's `assumptions` is written in the graph of the package of the `components` entry whose `name` is the `component` of the peer guarantee that assumption names, never by the id's own `package` member (a node id's `package` names its owner, not a graph). The index segments of these ids name nodes of those graphs and never of the request package's graph. Every other node id of the item is held in the request package's graph. A premise item of a component writes the same ids with the same graph, so a premise key and the premise item's `request.claim` are equal as written. A node id that has no held form fails the run as an internal failure. A reader resolves a key by the graph of its slot's component package.
+A `composition` item writes the node ids of a component slot in the graph of that component's package (FSpec FR-322 "Scope"): every node id in the `key` of each `component-guarantee` entry of `request.premises`, its `claim` node, its subject and fairness ids and the peer clause ids of the subject's `assumptions` included, and the `interface` of an `interface-mismatch` counterexample. The component package is the `package` of the `components` entry of the composition whose `name` is the `component` of the entry's guarantee, which is the package the key's subject identity carries; a peer clause id of a key's `assumptions` is written in the graph of the package of the `components` entry whose `name` is the `component` of the peer guarantee that assumption names, never by the id's own `package` member (a node id's `package` names its owner, not a graph). The index segments of these ids name nodes of those graphs and never of the request package's graph. Every other node id of the item is held in the request package's graph. A premise item of a component writes the same ids with the same graph, so a premise key and the premise item's `request.claim` are equal as written. A reader resolves a key by the graph of its slot's component package.
+
+Graph availability SHALL be checked per item, only for ids that need the
+graph. An item with no such id SHALL retain its settlement when its package
+cannot emit. An unavailable graph SHALL settle only the item that needs it
+as a disposition carrying the original typed code and cause, without a
+certificate, counterexample or unheld request locus. Its request index and
+authored claim name SHALL be retained. Other items SHALL keep their records,
+accounting, locations and identities. The document's aggregate and exit code
+SHALL include the affected item's disposition. A node absent from an
+available canonical graph remains an internal invariant failure.
+When holding stops an item after its engine ran, `last_stage` SHALL retain
+the greatest stage the item entered; replacing its unwritable result with a
+disposition SHALL NOT erase that execution stage.
+A cause-less emission refusal retains its existing whole-request failure
+representation; the writer SHALL NOT invent a catalog cause to fit an item
+disposition. This does not apply to missing temporal clock selections or
+emission limits, which carry their own typed catalog causes.
+
+When a source package's complete canonical node graph has been written but
+its temporal binding rows lack a selected clock configuration, the emitter
+MAY retain that graph for result identity conversion. It SHALL retain the
+original full node order, after all rekeying, and identify the unavailable
+declaration with its original typed refusal. An item whose ids depend on
+that declaration SHALL receive that refusal; an independent item's ids
+SHALL use their original full graph indices. This retained graph authorizes
+only identity conversion, the identity lookups and automatic source replay below: it SHALL NOT stand in for admitted package bytes
+or an `AnalysisView`, and SHALL NOT supply an engine's missing facts. A
+refusal before the complete graph is available, including its byte limit,
+leaves the graph unavailable.
+
+Construction of the retained declaration-identity indexes SHALL use the same
+caller-owned emission metadata work/storage ledger and original Cancel as
+the consuming-use producer (FR-531). Node and occurrence inspection,
+construction-time index ordering and wrapper searches, retained entries and
+copied role text SHALL be admitted before their work or allocation. Spend SHALL remain cumulative with the
+preceding emission work, without a replacement allowance. A resource refusal
+while constructing these indexes SHALL retain its own typed setting, bound,
+attempted count and original locus; an earlier missing-clock refusal SHALL
+NOT replace it, and no partial identity graph SHALL be published (FR-277).
+
+This emission metadata ledger bounds production of the completed table. Its
+subsequent borrowed exact-kind/occurrence query operates only on that finite,
+immutable index, allocating or copying no row or key payload. The query does
+not receive, resume or replace the completed emission ledger; it retains the
+exact-match result contract below and admits no additional graph, package or
+evaluation facts.
+
+The same retained emission MAY supply a typed declaration-identity table for
+source analysis and its certificate identity lookups: each temporal,
+state-graph or hyper claim's actual declaration kind, claim occurrence and
+`over` reference, read by the existing root parsers from the final emitted
+nodes under their operand rows. A lookup SHALL select the exact kind and
+occurrence, refuse an unavailable declaration, and preserve the ordinary
+unresolved-root result for an unknown node, role or ordinal. It SHALL derive
+no node key or parameter identity from a name. This table supplies no
+predicate, model, binding or evaluation view; the immutable checked source
+remains the source evaluator's authority. Certificate construction and
+checking SHALL continue over the same subject, letters and identities.
+Byte-package requests and actual strict-reader refusals retain strict
+admission. Cancellation and emission limits retain their original causes.
+A cancellation that stops retained-identity construction SHALL remain a
+cancellation and SHALL NOT become a missing-clock-selection cause.
+
+For an available untimed EN-1 temporal declaration, automatic witness replay
+inside source analysis MAY reconstruct its ordinary bounded witness envelope
+without a byte-package request, validate its exact retained declaration
+identity, and independently re-execute it through FR-128's existing checked
+source replay entry. The fresh model system SHALL use the same immutable
+checked source, subject inputs, proof bounds, evaluation limits and selected
+stutter-closure policy. Identity, fairness, trace, formula and witness checks
+SHALL remain in force. This exception supplies no package bytes or admitted
+evaluation view and changes no ordinary external replay or strict-reader
+refusal. Other emission failures SHALL NOT select this exception.
+
+The same rules apply to a run call's requirement items and each planner
+step. Structural requirement selections need no graph conversion;
+document-held selections SHALL use the graph of the exact package that
+supplied their indices. A graph with removed declarations SHALL NOT be used
+as though it were the original package graph.
+
+Source analysis and executed verification steps SHALL collect the available
+clock selections without refusing an absent configured selection before item
+settlement. Present configurations retain FR-640's validation, including wrong
+kinds and unused members. A run carrying `call.requirements` follows the same
+rule: its checked-source call may run when only an unrelated temporal clock
+selection prevents package emission. A call-time admission that needs the
+emitted artifact, including relationship package-digest admission, SHALL retain
+the original emission refusal. No unavailable artifact SHALL be synthesized.
 
 ### Item notes
 
@@ -170,6 +269,7 @@ is the one carrier for such facts on an item:
 | --- | --- | --- |
 | `witnesses-beyond-limit` | `{"kept", "found"}`, each an ASCII decimal count | A statistical item's engine found `found` sampled witnesses (FR-193) and the item's FSpec FR-410 verdict keeps the first `kept` of them in trace-index order, `kept` being the request's `max_witnesses`, with `found > kept`. |
 | `witness-omitted` | `{"test", "trace", "at"}`: the witness's FR-410 `test` index and trace index as ASCII decimal counts, and `at` the RFC 6901 pointer, rooted at the witness object, of the first member that has no FSpec FR-410 spelling | A sampled witness the engine kept is not written to the verdict's `witnesses`, because one of its members has no wire spelling. One note per such witness, so the verdict's `witnesses` and the item's `witness-omitted` notes together account for every kept witness. |
+| `smt-cross-check-disagreement` | `{"tool", "primary", "cross_check"}`: the SMT cross-check tool, the cvc5 proof claim `proved`, and the Z3 verdict `refuted` or `inconclusive` | FR-290-AC-16's supplied certificate is rejected and the cvc5 proof claim disagrees with the Z3 verdict. The item record keeps `certificate-rejected`; the note keeps the parity failure and both solver verdicts without adding FSpec FR-331's `cross_check` member to an `inconclusive` result. |
 
 A note SHALL change nothing else: the item's record, category, settlement,
 exit code contribution (FR-285), certificate and counterexample are what
@@ -219,17 +319,65 @@ result-settled item in one place, whatever its verdict.
 
 ### Items over several claim instances
 
-A claim whose `over` parameter binds a population has one instance per
-object of the subject's universe, and the item reports one record for all of
-them. The writer SHALL order the instances by the bound object's universe
-key in FSpec FR-181 key order and SHALL report: the first `refuted`
-instance, when any instance is refuted, with its counterexample and replay;
-otherwise the first instance whose record is not `proved`; otherwise a
-`proved` record, whose certificate covers every instance. A claim is false
-when any instance is false, so a single refutation decides the item, and a
-fixed key order makes the reported instance the same on every run. The
-counterexample names the instance it refutes (FSpec FR-364
+A claim whose `over` parameter binds an object type has one instance per
+admitted key, and a hyper claim with object parameters one per tuple of
+admitted keys, as FR-125 Instancing states (FSpec FR-361, FR-395), not one per
+object of a universe. The item reports one record for all of them. The writer
+SHALL order the instances in FR-125's canonical instance order, not by key
+bytes, and SHALL report: the first `refuted` instance, when any instance is
+refuted, with its counterexample and replay, an earlier instance that is not
+`proved` notwithstanding; otherwise the first instance whose record is not
+`proved`; otherwise a `proved` record, which stands only when every
+instance's record is `proved` and every certificate an instance carries was
+checked, and whose certification and basis "The proved record over several
+instances" chooses. An item with
+no instance reports FR-125's `NoInstance` or `NoInitialState`, never a fault.
+An engine that returns one outcome over all of a hyper or temporal item's
+instances SHALL select it by this rule; a temporal clause's run cancelled
+before it refutes an instance returns the cancellation, as FR-126 "Bindings
+and ranking" states, which also names the stops that end its run. A claim is
+false when any instance is false, so a single refutation decides the item,
+and a fixed order makes the reported instance the same on every run.
+The counterexample names the instance it refutes (FSpec FR-364
 `over_binding`; FSpec FR-393 `instance` for state-graph evidence).
+
+An instance is `refuted` for this rule only when replay confirms its
+refutation. A refutation whose replay disagrees leaves its instance
+`inconclusive`, `replay-parity` (FR-127), and SHALL NOT replace or hide a
+confirmed refutation of another instance, earlier or later in the order. The
+item's record SHALL NOT be `replay-parity` when any instance's refutation is
+confirmed. An engine that returns one outcome over all instances replays only
+the refutation it returns, so when that replay disagrees the item has no
+confirmed refutation and settles `replay-parity`.
+
+### The proved record over several instances
+
+When every instance is `proved`, the item's `certification` SHALL follow the
+rule FSpec FR-492 states for `certification` (FR-354), each instance's proof
+a deciding premise: `trusted` when any instance is `trusted`, else
+`uncertified` when any is, else `certified`.
+
+The item's proof basis, with its payload, its FR-243 basis and its
+`certificate` member SHALL be those of one instance, chosen by these steps in
+turn, each keeping some of the instances the step before it kept:
+
+1. the instances whose certification is the item's;
+2. if any has a depth-bounded proof basis, one stating a depth or horizon
+   that bounds the behaviours it covers (`bounded-complete{depth}`, or a
+   `bounded-solver` horizon), only those, so a depth-bounded basis is
+   preferred over an `exhaustive` one;
+3. of depth-bounded ones whose bounds are all in one unit (a step depth, or
+   a horizon in one time unit), those with the smallest bound; where their
+   units differ, this step keeps all of them;
+4. if any is reduced or constrained (proof basis `reduced`, or a run under a
+   state constraint, FR-160), only those;
+5. the first in instance order.
+
+An `inductive{depth}` basis is not depth-bounded: its depth is the induction
+length, and the proof covers every behaviour. There is no general ranking of
+proof bases (FSpec FR-243 ranks none); these steps only choose which
+instance's basis the one item record carries. Each instance's own record and
+evidence SHALL keep that instance's own certification and basis.
 
 ### Temporal dispositions, values and engine roles
 
@@ -256,6 +404,10 @@ counterexample names the instance it refutes (FSpec FR-364
   `inapplicable-kind` (FR-507, FR-627); the FR-641 clause run and the monitor
   evaluate a temporal clause over a supplied trace and write the same
   `disposition.temporal` rows (FR-267).
+- A counterexample step, prefix, loop or probabilistic path alike, SHALL
+  name its state by `key` alone, FSpec's closed `State`. The key is the
+  unpadded base64url spelling of the state's canonical bytes, so a reader
+  reads the state and its values by decoding it.
 - Every value in a counterexample state, an assignment, a witness or a
   simulation trace SHALL use FSpec FR-181's typed canonical forms, such as
   `{"type": "integer", "value": "3"}`, because the analyze document is the
@@ -269,8 +421,8 @@ counterexample names the instance it refutes (FSpec FR-364
 - The `items` array follows the multi-item rules FR-651 gives a run's
   `items`: entries are ordered, each gives exactly one outcome item in that
   order, and one entry's refusal settles only that entry. An analyze item
-  names a claim, and the claim quantifies over every object of the subject's
-  universes, so an analyze item has no `each` population selector.
+  names a claim, and the claim quantifies over every admitted key of the
+  subject (FR-125 Instancing), so an analyze item has no `each` population selector.
 
 ### Categories and exit
 
@@ -300,22 +452,32 @@ The Counter fixture is FR-620's.
 | FR-621-AC-4 | Every `category` and record label in the analyze documents of AC-1 to AC-3 is a kind FSpec FR-352 registers; a writer handed an unregistered kind writes an `internal-failure` document, exit 30, naming it. | Test (TC-1581) |
 | FR-621-AC-5 | The document the library writes for a request and the document the driver writes in machine mode for the same request are byte-equal. | Test (TC-1581) |
 | FR-621-AC-6 | In text mode the AC-2 request prints `0 Bounded refuted` as its first line and exits 10. | Test (TC-1581) |
-| FR-621-AC-7 | The temporal clause `Reaches` (`eventually holds(r.level = 2)` under infinite-trace over a record trace subject), still pending at the end of the `finite` samples 0, 1 it is run over through the FR-641 clause-run request, reports `disposition.temporal` kind `pending` with category `pending`, basis `unsettled` and `axes.settlement` `unsettled`, exits 0; a `finite-replay` analyze item naming a temporal clause settles `invalid-request` `inapplicable-kind` with `detail.family` `temporal-trace`, exit 20; the refuted counterexample of AC-2 spells `value` as `{"type": "integer", "value": "3"}`. | Test (TC-1581) |
+| FR-621-AC-7 | The temporal clause `Reaches` (`eventually holds(r.level = 2)` under infinite-trace over a record trace subject), still pending at the end of the `finite` samples 0, 1 it is run over through the FR-641 clause-run request, reports `disposition.temporal` kind `pending` with category `pending`, basis `unsettled` and `axes.settlement` `unsettled`, exits 0; a `finite-replay` analyze item naming a temporal clause settles `invalid-request` `inapplicable-kind` with `detail.family` `temporal-trace`, exit 20; the state that the last step of AC-2's refuted counterexample names by `key` alone spells `value` as `{"type": "integer", "value": "3"}`. | Test (TC-1581) |
 | FR-621-AC-8 | Over the Counter subject, the `proved` EN-1 item of `Bounded` carries `certificate.identity` with exactly the members `node_id`, `model` and `ordinal`, `model` the Counter model's identity text; the `refuted` item of `BelowThree` carries `replay.target` `{"state_clause": Q}` with `Q` ending in `BelowThree`; and, both items required, `aggregate` is `incomplete` with one gap for `BelowThree`'s index, `reason` `not-proved`, `result` `refuted`. | Test (TC-2184) |
-| FR-621-AC-9 | Over the Counter subject provisioned with counters `a` at 1, `b` at 0 and `d` at 0, `always holds(c.value >= 1)` settles `refuted` with a counterexample whose `over_binding` names `b` (the first refuted instance in key order, though `a` precedes it and is proved), and the same document run twice writes equal items; the refuted `always possible (value = 0)` item over the one-counter fixture carries `replay.target` `{"state_clause": Q}` with `Q` ending in the claim's declared name, and `replay.reproduced` `true`. | Test (TC-2292) |
+| FR-621-AC-9 | Over the Counter subject provisioned with counters `a` at 1, `b` at 0 and `d` at 0, `always holds(c.value >= 1)` settles `refuted` with a counterexample whose `over_binding` names `b` (the first refuted instance in the instance order, though `a` precedes it and is proved), and the same document run twice writes equal items; the refuted `always possible (value = 0)` item over the one-counter fixture carries `replay.target` `{"state_clause": Q}` with `Q` ending in the claim's declared name, and `replay.reproduced` `true`. | Test (TC-2292) |
 | FR-621-AC-10 | Over the Counter subject, the `proved` item of `Bounded` and the `refuted` item of `BelowThree` each carry `record.settled_by` `result` and `record.backend` `en-1`; the `invalid-request` item of an unknown claim `Missing` carries `record.settled_by` `disposition` and no `backend` member. | Test (TC-2296) |
 | FR-621-AC-11 | Over the Counter subject, the analyze document of `[{"claim": "Bounded"}]` has `last_stage` `S6c`; of `[{"claim": "Bounded"}, {"claim": "BelowThree"}]`, whose refuted item is replayed, `S8`; of `[{"claim": "Bounded", "temporal": {"limits": {"max_states": 2}}}]`, whose item is `incomplete`, `S6c`; and of `[{"claim": "Nothing", "temporal": {"item_kind": "deadlock-freedom"}}]`, whose only item is an `unknown-claim` disposition, `S4`. | Test (TC-2381) |
 | FR-621-AC-12 | A malformed `native-analyze/1` document gives `last_stage` `null`; a program the checker refuses gives `S3`; a snapshot naming the undeclared population `ix://test/counter/nowhere` gives `S4`; and a request cancelled before its first item gives `null`. | Test (TC-2382) |
 | FR-621-AC-13 | A request over FR-246-AC-1's `Ctl` with the third WCET 6 and the items `CtlFp` and `CtlEdf` gives two `refuted` items, category `violation`, exit 10, each with a `counterexample` entry whose `counterexample` is FSpec FR-419's `schedulability-miss`: for `CtlFp` `analysis` `fixed-priority` and `miss` `{"kind": "response", "task": "c", "job": "0", "iterates": [6, 10, 13], "response": 13, "bound": 12}` in unit `ms`, for `CtlEdf` `analysis` `edf` and `miss` `{"kind": "utilization", "utilization": 13/12}`; neither carries `replay`, the document's `last_stage` is `S7`, and no item is refused for a missing counterexample. Over the unchanged `Ctl` both items are `proved` with no `counterexample`. | Test (TC-2960) |
 | FR-621-AC-14 | A hybrid item whose `bounded-solver` proof FSpec FR-193 settles `insufficient-horizon` and whose entry carries a `flowpipe` writes `certificate` with exactly `identity` and `form`; a refuted hybrid item that exact replay reproduces and whose provider entry carried a `validated-witness` writes `certificate` with exactly `identity` and `form`; FSpec FR-652-AC-5's accepted certificate writes `checker`, `accepted` `true` and `form`; its `[1, 10]` variant writes `accepted` `false`, `rule` `jump` and `at` `/certificate/steps/160`; a witness check the work limit stops writes the `incomplete` item with `accepted` `false`, `rule` `work-limit` and an `at` rooted at `/certificate`. | Test (TC-3035) |
 | FR-621-AC-15 | A statistical `probability` item over FR-193's violating model with `max_witnesses` 2, whose engine finds five sampled witnesses, writes a `measured` record with two `witnesses`, the first two in trace-index order, and `notes` `[{"code": "witnesses-beyond-limit", "details": {"kept": "2", "found": "5"}}]`; with `max_witnesses` 8 the item has no `notes` member. A kept witness with a member that has no FSpec FR-410 spelling is left out of `witnesses` and named by one `witness-omitted` note holding its `test`, its `trace` and the pointer `at` of that member, and the notes sort by `code`, then `test` and `trace` by numeric value, so a witness with `test` `"9"` precedes one with `"10"`. In each case the item's record, category, exit code and every identity are those of the same item with `notes` removed. | Test (TC-3136) |
-| FR-621-AC-16 | Over the probability fixture `Eventually`, the `proved` exact item writes `certificate.identity` and `certificate.document` that validate against FSpec's backend-provider `CertificateIdentity` and `ProbabilityCertificate`, with `identity.model` the owning model's identity text and a `node_id` path whose operands are `{"node": i}`; the item's `request.claim.node` equals `certificate.identity.node_id`; the `refuted` exact item `TooLikely` writes a `request.claim` that validates as FSpec's `Locus`, a `counterexample` in which no node id's path holds a node id object; this criterion does not assert that the `counterexample` validates against `CounterexampleEntry`; and the independent EN-5 checker accepts the proved item's `certificate.document` as written, with the item naming the same model. | Test (TC-3154) |
-| FR-621-AC-17 | A composition's component-guarantee premise item writes a `package` member naming its dependency and node ids that index that dependency's graph, so that item holds no node id object whose path holds a node id; the composition item writes no `package` member, holds the node ids of each component-guarantee premise key in the graph of that slot's component package (so each key's `claim` equals its premise item's `request.claim` as written, and the item holds no node id object whose path holds a node id) and every other node id in the request package's graph; and a run whose package has no admitted emission (the emit limit is reached) reports the typed cause, the strict reader's refusal or an unavailable graph, and writes no document with a structural node id. | Test (TC-3154) |
+| FR-621-AC-16 | Over the probability fixture `Eventually`, the `proved` exact item writes `certificate.identity` and `certificate.document` that validate against FSpec's backend-provider `CertificateIdentity` and `ProbabilityCertificate`, with `identity.model` the owning model's identity text and an `identity.node_id` that is the structural id, each path segment a string or a nested node id; the item's `request.claim.node` holds index segments and, resolved through the package graph, equals `certificate.identity.node_id`; the `refuted` exact item `TooLikely` writes a `request.claim` that validates as FSpec's `Locus`, a `counterexample` in which no node id's path holds a node id object; this criterion does not assert that the `counterexample` validates against `CounterexampleEntry`; and the independent EN-5 checker accepts the proved item's `certificate.document` as written, with the item naming the same model, and refuses it when `identity.node_id` is replaced by the held `request.claim.node`; the same checker accepts as written the `ratio` `ProbabilityCertificate` of a workload quantile claim and of an `on each` claim, and refuses it when a part's `identity.model` is not the item's model; and the checker's source route (`check_probability_certificate_source`) reads the identity of an exact `ProbabilityCertificate` in this held form as written when it nests past 128 JSON levels, resolving the document's held ids, and refuses one naming another claim as an identity mismatch without overflowing the stack; this criterion states nothing about the depth a value-bounds `lower` or `upper` document's reader admits. | Test (TC-3154) |
+| FR-621-AC-17 | A composition's component-guarantee premise item writes a `package` member naming its dependency and node ids that index that dependency's graph, so that item holds no node id object whose path holds a node id outside a certificate identity; the composition item writes no `package` member, holds the node ids of each component-guarantee premise key in the graph of that slot's component package (so each key's `claim` equals its premise item's `request.claim` as written, and the item holds no node id object whose path holds a node id outside a certificate identity) and every other node id outside a certificate identity in the request package's graph; when the emit limit leaves no available graph, only an item requiring that graph reports its typed cause, and the document writes no unheld node id. | Test (TC-3154) |
 | FR-621-AC-18 | A provider verdict carrying each FR-290 unusable-counterexample reason settles its item `inconclusive` with record cause `replay-parity`, no `counterexample` or `replay`, and exactly one item-level `diagnostics` entry `{"code":"invalid_result","cause":"invalid-value","reason":R}`; an item with mapped assignments has no item-level `diagnostics` entry. The document-level `diagnostics` remains unchanged. | Test (TC-774) |
 | FR-621-AC-19 | Starting from `examples/lock/requests/fairness/one-served.json`, set the request format to `native-analyze/1`, set `request.documents` to `[ {"file":"examples/lock/data/lock-free.json"} ]`, and set `request.items` in order to `[{"claim":"ServedWithoutFairness"},{"claim":"ServedIfAcquireIsStronglyFair"},{"claim":"ServedIfEachAcquireIsStronglyFair"}]`. In `command::analyze`'s document, item 0 has `request_index` `0`, `claim_name` `ServedWithoutFairness`, `record.result` `refuted`, and a nonempty `counterexample.loop`. | Test (TC-1581) |
 | FR-621-AC-20 | For the `command::analyze` request defined in AC-19, item 1 has `request_index` `1`, `claim_name` `ServedIfAcquireIsStronglyFair`, `record.result` `refuted`, and a nonempty `counterexample.loop`. | Test (TC-1581) |
 | FR-621-AC-21 | For the `command::analyze` request defined in AC-19, item 2 has `request_index` `2`, `claim_name` `ServedIfEachAcquireIsStronglyFair`, `record.result` `proved`, and `certificate.accepted` `true`. | Test (TC-1581) |
 | FR-621-AC-22 | For the `command::analyze` request defined in AC-19, the three outcome items have `request_index` `[0, 1, 2]` and `claim_name` `["ServedWithoutFairness", "ServedIfAcquireIsStronglyFair", "ServedIfEachAcquireIsStronglyFair"]` in request order, and the document exits 10. | Test (TC-1581) |
+| FR-621-AC-23 | Over the Counter subject with universe list `[b, a]` and both counters at 0, `always holds(c.value >= 1)` settles `refuted` with a counterexample whose `over_binding` names `b`, the first in universe list order, not `a`, the first in key order. | Test (TC-3219) |
+| FR-621-AC-24 | A state-graph item has two instances with their own FR-169 records, and one instance's evidence is altered so that its replay disagrees, giving `inconclusive`, `replay-parity`. When the other instance's refutation replays, the item is `refuted` with that instance's counterexample, replay and top-level `instance`, whichever of the two is earlier in the instance order. When the other instance is `proved`, the item is `inconclusive`, `replay-parity`, in either order, with the first non-proved instance at top-level `instance`. | Test (TC-3219) |
+| FR-621-AC-25 | Two instances, `p` then `q`, are both `proved`; each case gives their records and the item's. (a) `exhaustive` `certified` and `exhaustive` `uncertified`: `uncertified`, with `q`'s record. (b) `bounded-complete` depth 3 `certified` and `exhaustive` `uncertified`: `exhaustive` `uncertified`, `q`'s, certification being chosen first. (c) `exhaustive` `uncertified` and `exhaustive` `trusted`: `trusted`, `q`'s. (d) `reduced` `uncertified` and `bounded-complete` depth 5 `uncertified`: `bounded-complete` depth 5, `q`'s, a bound being preferred over a reduction. (e) `bounded-complete` depth 5 and depth 3, both `uncertified`: depth 3, `q`'s. (f) `exhaustive` `uncertified` and `reduced` `uncertified`: `reduced`, `q`'s. (g) `exhaustive` `certified` twice, with different certificates: `p`'s record and `certificate`. (h) `exhaustive` and `inductive` depth 1, both `uncertified`: `p`'s `exhaustive`, an inductive basis not being depth-bounded. (i) `inductive` depth 1 and `bounded-complete` depth 5, both `uncertified`: `q`'s. (j) a witness basis and `bounded-complete` depth 5, both `certified`: `q`'s. (k) two `exhaustive` `uncertified` records, `q`'s run under a state constraint and `p`'s not: `q`'s. (l) `bounded-complete` depth 5 and a `bounded-solver` horizon of 3 time units, both `uncertified`: `p`'s, bounds in different units not being compared. In every case each instance's own record is unchanged. | Test (TC-3219) |
+| FR-621-AC-26 | An engine that returns one outcome over all instances. Over FR-176-AC-8's first request (`p` at 0, `q` at 2), `check_hyper` returns `Violated` for `p`. With that counterexample replaced by the lasso for the instance `p`, from the same initial state, that takes `idle` at every step, on which `p` stays at 0, `settle_hyper_check` settles the item `inconclusive`, `replay-parity`, not `refuted`, although `q` is violated at position 0. For FR-177-AC-11's case with `v` violated at position 1 and `w` at position 0, the item likewise settles `inconclusive`, `replay-parity`, when `v`'s returned `WitnessExhausted` counterexample is replaced by one whose replay recomputes a non-empty witness set (FR-183-AC-4). | Test (TC-3219) |
+| FR-621-AC-27 | On a 512 KiB stack, `check_probability_certificate_package` given a package with the deepest operand chain admitted by default checked-package limits (10,000 graph nodes, 9,999 operand links, and at most 1 MiB) and a held certificate whose first value holds an id into node 9,999 and whose next value holds the out-of-range index 10,000 returns typed `Malformed` without overflowing the stack. | Test (TC-3154) |
+| FR-621-AC-28 | On a 512 KiB stack, `check_probability_certificate_source` given source that compiles under default limits to a package with 10,000 graph nodes and 9,999 operand links (within the default 1 MiB package-byte limit), and a held certificate whose first value holds an id into node 9,999 and whose next value holds the out-of-range index 10,000, returns typed `Malformed` without overflowing the stack. | Test (TC-3154) |
+| FR-621-AC-29 | A temporal SMT `proved` result with a supplied certificate rejected by FR-314 and Z3 verdict `Refuted` settles the FSpec FR-331 record as `inconclusive`, `CertificateRejected` with the checker's exact rule and locus and no `cross_check` member. The item carries exactly one `smt-cross-check-disagreement` note with `tool` `z3`, `primary` `proved` and `cross_check` `refuted`; its FR-331 record does not change, and the FR-286 outcome document reads back strictly. The same rejected certificate with Z3 `Proved` has no disagreement note. | Test (TC-774) |
+| FR-621-AC-30 | A request containing an unknown-claim item and an item whose held ids require a package graph, with emission stopped at its byte limit, retains the unknown-claim disposition and its request index; only the graph-dependent item reports the emitter's typed code and cause. Neither item writes an unheld node id, and the aggregate, last stage and exit reflect the two dispositions. The same graph-free item alone settles identically with and without the limit. | Test |
+| FR-621-AC-31 | A source unit contains an unused configured temporal clause with no clock selection. An independent item whose ids require no graph settles as without that clause; an independent item whose nodes have an available canonical emission graph settles with the same structural identities, record, locations and accounting as with an explicit clock selection. An item needing unavailable emission reports its typed cause without changing the independent items. Run requirement items and planner steps retain this isolation; a document-held run requirement selection still resolves against its original full graph, and malformed or duplicate selections keep their existing refusal and member location. | Test |
+| FR-621-AC-32 | An unavailable graph caused by the emitter's `SourceMapInvariant` retains that original typed refusal, code `runtime_invariant` and absent catalog cause, through the existing whole-request failure path. The item writer does not invent an `invalid-value` or other catalog cause and does not construct a replacement item record for it. | Test |
 
 ## Dependencies
 

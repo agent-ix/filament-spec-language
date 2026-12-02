@@ -234,7 +234,7 @@ impl<'ast> Visit<'ast> for DefinedNames {
 }
 
 /// Step 2's own exception, positively confirmed rather than only excluded
-/// by directory: `crate::check::CheckedGraph::callable`/`function_identity`
+/// by directory: `CheckedGraph::callable`/`function_identity`
 /// are the checker's own name -> node id resolution functions R-06/O-11
 /// name (reached from outside `check` only through `CheckedPackage::call`'s
 /// (`fsl_package::CheckedPackage`, via `CheckedPackageEvaluation`) typed

@@ -10,6 +10,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
@@ -27,11 +28,11 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
-    PopulationRecord, RelationshipDirection, RelationshipEnd as DeclaredEnd, RelationshipRecord,
-    ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    OperationEffect, OperationMemberRecord, OperationParameterRecord, PopulationRecord,
+    RelationshipDirection, RelationshipEnd as DeclaredEnd, RelationshipRecord, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
@@ -112,6 +113,7 @@ fn declared_end(role: &str, multiplicity: Option<Multiplicity>) -> DeclaredEnd {
 /// `orders`, the operation `reroute(target)` and `Order/next` and
 /// `Order/link`, checked with the four clauses of [`CLAUSES`].
 fn orders_package(shape: Shape, declarations: &str) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let relationship = |relationship_key, direction, source: DeclaredEnd, target: DeclaredEnd| {
         DomainPackageRecord::Relationship(RelationshipRecord {
             key: relationship_key,
@@ -217,6 +219,7 @@ fn orders_package(shape: Shape, declarations: &str) -> CheckedPackage {
     )
     .expect("the model admits");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1048"),
         "unit.native",
         unit.as_bytes(),

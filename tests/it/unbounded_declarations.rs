@@ -9,17 +9,20 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_exact::{NodeKey, PathSegment};
+use filament_semantic_value::bound::DomainKey;
 use fsl_forms::build_unit;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{Code, RequestIndex, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_route::request::{items_from_requirements, ExtentClassification, RequestWriter};
 use fsl_route::routing::{route, Disposition};
 use fsl_route::{CandidateOutcome, Registry};
 use fsl_semantics::check::{
-    AssemblyCause, AssemblyRefusal, Capability, CheckedGraph, PackageDeclarations, TypeFormFault,
+    AssemblyCause, AssemblyRefusal, Capability, PackageDeclarations, TypeFormFault,
 };
 use fsl_semantics::family::{ClaimExtent, Requirements};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use super::request_builder::{check, package, registry, HEADER};
@@ -28,6 +31,7 @@ use super::request_builder::{check, package, registry, HEADER};
 fn try_assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> {
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -122,6 +126,7 @@ fn config_graph(declaration: &str) -> CheckedGraph {
          {declaration}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:fr334-type-vectors"),
         "types.native",
         text.as_bytes(),
@@ -257,6 +262,7 @@ fn an_inverted_bound_refuses_and_a_non_numeric_bound_fails_at_s1() {
 
     let text = format!("{HEADER}function f using v(s: Set<Integer>[0, x]): Integer pure {{ 0 }}\n");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

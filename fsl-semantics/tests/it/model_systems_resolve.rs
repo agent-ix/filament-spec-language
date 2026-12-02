@@ -9,15 +9,18 @@
 //! form FR-154 gives a construct.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
-    NormalizationChargePoint, NormalizationLimitKind, NormalizationMeter, ModelNormalizationLimits, NormalizationIncomplete,
+    ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
+    NormalizationLimitKind, NormalizationMeter,
 };
 use fsl_semantics::model::admitted::AdmittedPackage;
 use fsl_semantics::model::domain_package::{
-    AllocationRecord, DomainPackage, DomainPackageRecord, DomainPackageRef, OperationEffect,
-    OperationMemberRecord, PortDirection, RelationshipDirection, RelationshipRecord,
+    AllocationRecord, DomainPackage, DomainPackageRecord, OperationEffect, OperationMemberRecord,
+    PortDirection, RelationshipDirection, RelationshipRecord,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{
     normalize, EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
@@ -144,7 +147,10 @@ fn resolve(
     required: Kind,
     name: &str,
     limits: ModelNormalizationLimits,
-) -> (Result<ResolvedSystemsElement, ResolveFailure>, NormalizationMeter) {
+) -> (
+    Result<ResolvedSystemsElement, ResolveFailure>,
+    NormalizationMeter,
+) {
     let mut meter = NormalizationMeter::new(limits);
     let result = resolve_systems(
         &world.admitted,
@@ -161,7 +167,10 @@ fn resolve_m(
     world: &World,
     required: Kind,
     name: &str,
-) -> (Result<ResolvedSystemsElement, ResolveFailure>, NormalizationMeter) {
+) -> (
+    Result<ResolvedSystemsElement, ResolveFailure>,
+    NormalizationMeter,
+) {
     let aliases = [ModelAlias {
         alias: "M",
         selection: &world.selection,
@@ -190,8 +199,8 @@ fn member_entry(view: &EffectiveView, owner: &str, original: &str) -> EffectiveI
         .declarations()
         .iter()
         .filter(|entry| {
-            entry.preimage.owner_effective_type == Some(owner.clone())
-                && entry.preimage.original == key(original)
+            entry.owner_effective_type() == Some(owner.clone())
+                && *entry.original() == key(original)
         })
         .collect();
     assert_eq!(
@@ -199,7 +208,7 @@ fn member_entry(view: &EffectiveView, owner: &str, original: &str) -> EffectiveI
         1,
         "{original} has one entry owned by {owner:?}"
     );
-    entries[0].effective_id.clone()
+    entries[0].effective_id().clone()
 }
 
 /// TC-197 Y01: each supported kind resolves with its exact declaration key
@@ -328,7 +337,10 @@ fn an_unresolvable_name_refuses_without_ambient_lookup() {
             segment: 1,
         }
     );
-    assert_eq!(meter.admitted_charges(), [NormalizationChargePoint::SystemsResolve]);
+    assert_eq!(
+        meter.admitted_charges(),
+        [NormalizationChargePoint::SystemsResolve]
+    );
 
     let (result, _) = resolve_m(&world, Kind::Part, "pump_out");
     assert_eq!(
@@ -438,7 +450,10 @@ fn a_name_resolving_to_another_kind_is_wrong_export() {
         let refusal = refused(result);
         assert_eq!(refusal.code, Code::InvalidModelBinding, "{name}");
         assert_eq!(refusal.cause, ModelRefusalCause::WrongExport, "{name}");
-        assert_eq!(meter.admitted_charges(), [NormalizationChargePoint::SystemsResolve]);
+        assert_eq!(
+            meter.admitted_charges(),
+            [NormalizationChargePoint::SystemsResolve]
+        );
     }
 }
 
@@ -517,7 +532,10 @@ fn y02_an_allocation_targeting_a_port_does_not_resolve() {
     assert_eq!(refusal.cause, ModelRefusalCause::WrongExport);
     assert_eq!(
         meter.admitted_charges(),
-        [NormalizationChargePoint::SystemsResolve, NormalizationChargePoint::SystemsAllocation]
+        [
+            NormalizationChargePoint::SystemsResolve,
+            NormalizationChargePoint::SystemsAllocation
+        ]
     );
 }
 
@@ -617,6 +635,6 @@ fn viewed_owner_ids(package: &DomainPackage) -> usize {
     };
     view.declarations()
         .iter()
-        .filter(|entry| entry.preimage.original == key("pump_alloc"))
+        .filter(|entry| *entry.original() == key("pump_alloc"))
         .count()
 }

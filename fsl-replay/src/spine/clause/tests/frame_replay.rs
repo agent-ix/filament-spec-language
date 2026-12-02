@@ -19,7 +19,7 @@ use filament_exact::Identifier;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::model::observation::{AdmissionFailure, FrameChange, SelectedObject};
 
 /// The labels `source()` gives the unit, as the request's source reference
@@ -316,6 +316,8 @@ pub(super) fn request_from_package(
         dependencies: Vec::new(),
         replay_target: target.into(),
         source: witness_source(),
+        invocation: None,
+        source_invocation: None,
         obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),

@@ -9,7 +9,9 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ClockConfiguration, TemporalForm,
 };
 
-use super::temporal_clause::{compile, compile_with, declared, declared_on, evidence, unit, EVENT};
+use super::temporal_clause::{
+    check_graph, compile, compile_with, declared, declared_on, evidence, fixture_clock, unit, EVENT,
+};
 use super::*;
 use crate::checked_views::{instance_bound_atoms, temporal_subject};
 
@@ -51,6 +53,483 @@ fn sequence_authority(row: &filament_contract_model::TemporalBinding) -> &str {
 }
 
 const BODY: &str = "eventually[0,1] holds(true)";
+
+/// Each expected expression is deliberately unique in the authored unit;
+/// source offsets and native source occurrences are independent of wire rows.
+fn native_use_slot_corpus(
+    text: &str,
+    timestamp_unit: Option<&str>,
+    expected: &[(&str, filament_contract_model::CheckedUseLocationSlot, &str)],
+    empty_threshold: Option<&str>,
+) -> std::collections::BTreeSet<filament_contract_model::CheckedUseLocationSlot> {
+    use filament_contract_model::{CheckedTerm, CheckedUseLocationSlot as Slot, NativeJoinBudget};
+    use fsl_semantics::check::BodyTerm;
+    let graph = check_graph(text);
+    let mut selections = graph
+        .temporal_clauses()
+        .iter()
+        .filter_map(|clause| {
+            let clock = timestamp_unit
+                .map(|unit| ClockConfiguration::TimestampedEvent {
+                    timestamp_unit: unit.into(),
+                })
+                .or_else(|| fixture_clock(clause.clause().profile()))?;
+            Some(crate::emit::TemporalClockSelection::new(
+                graph.source().clone(),
+                clause.clause().span(),
+                clock,
+            ))
+        })
+        .collect::<Vec<_>>();
+    selections.extend(graph.finite_hyper_clauses().iter().filter_map(|clause| {
+        let clock = timestamp_unit
+            .map(|unit| ClockConfiguration::TimestampedEvent {
+                timestamp_unit: unit.into(),
+            })
+            .or_else(|| fixture_clock(clause.profile()))?;
+        Some(crate::emit::TemporalClockSelection::new(
+            graph.source().clone(),
+            clause.span(),
+            clock,
+        ))
+    }));
+    let checked = CheckedPackage::link(graph);
+    let emission = crate::emit::emit_checked_with_temporal_selections(
+        &checked,
+        &selections,
+        EmitLimits::fixture(),
+    )
+    .expect("native corpus emits a complete use channel");
+    let wire = wire(&emission);
+    let admitted = admit_bytes(emission.package().bytes(), &wire);
+    let rows = admitted
+        .checked_term_data()
+        .unwrap()
+        .use_locations
+        .as_ref()
+        .expect("complete sidecar");
+    let named = |name: &str| {
+        let mut claims = Vec::new();
+        for row in admitted
+            .temporal_clause_names()
+            .into_iter()
+            .flatten()
+            .filter(|row| row.name.as_ref() == name)
+        {
+            claims.push((row.declaration.clone(), row.occurrence));
+        }
+        for row in admitted.claim_names().into_iter().flatten().filter(|row| {
+            row.qualified_name
+                .last()
+                .is_some_and(|part| part.as_ref() == name)
+        }) {
+            claims.push((row.declaration.clone(), row.occurrence.ordinal));
+        }
+        assert_eq!(claims.len(), 1, "one actual named claim: {name}");
+        claims.pop().unwrap()
+    };
+    let mut covered = std::collections::BTreeSet::new();
+    for &(name, slot, expression) in expected {
+        let spans = text.match_indices(expression).collect::<Vec<_>>();
+        assert_eq!(
+            spans.len(),
+            1,
+            "independent authored span is unique: {expression}"
+        );
+        let start = u64::try_from(spans[0].0).unwrap();
+        let end = start + u64::try_from(expression.len()).unwrap();
+        let (declaration, occurrence) = named(name);
+        let selected = rows
+            .iter()
+            .filter(|row| {
+                row.root.declaration == declaration
+                    && row.root.occurrence == occurrence
+                    && row.root.slot == slot
+            })
+            .collect::<Vec<_>>();
+        assert!(!selected.is_empty(), "nonempty native slot {name}/{slot:?}");
+        assert!(
+            selected
+                .iter()
+                .enumerate()
+                .all(|(visit, row)| row.visit == u64::try_from(visit).unwrap()),
+            "raw visits stay consecutive"
+        );
+        let first = selected[0];
+        assert_eq!(
+            (first.region.start, first.region.end),
+            (start, end),
+            "authored selected region for {name}/{slot:?}"
+        );
+        let application = admitted
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| node.node_id == first.application)
+            .unwrap();
+        let CheckedTerm::Application { operation, .. } = &application.body else {
+            panic!("row application");
+        };
+        let identity = operation.identity().unwrap();
+        let originals = checked
+            .graph()
+            .occurrences()
+            .filter(|(key, origin, location)| {
+                origin.role().as_str() == "expression"
+                    && checked
+                        .graph()
+                        .region(location)
+                        .is_some_and(|region| region.start() == start && region.end() == end)
+                    && checked
+                        .graph()
+                        .semantic_graph()
+                        .node(key.clone())
+                        .is_some_and(|node| match node.body() {
+                            BodyTerm::Application(application) => {
+                                application.operation.identity() == identity
+                            }
+                            _ => false,
+                        })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            originals.len(),
+            1,
+            "one original application at authored span for {name}/{slot:?}"
+        );
+        assert_eq!(
+            first.occurrence.ordinal,
+            originals[0].1.ordinal(),
+            "actual selected Expression origin"
+        );
+        let mut path = crate::occurrence_source::UsePathState::new(
+            filament_semantic_value::location::ExpressionLocation::root(
+                filament_semantic_value::location::ExpressionOwner::Expression,
+            ),
+        );
+        let actual = path
+            .advance(
+                &first.location,
+                &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+            )
+            .unwrap();
+        assert_eq!(
+            actual.path(),
+            originals[0].2.path(),
+            "independent original semantic path"
+        );
+        covered.insert(slot);
+    }
+    if let Some(name) = empty_threshold {
+        let (declaration, occurrence) = named(name);
+        let subject = temporal_subject(&admitted, &declaration).unwrap();
+        let aggregate = subject
+            .formula_graph()
+            .iter()
+            .find(|entry| entry.kind() == Some(crate::checked_views::FormulaOperation::Aggregate))
+            .unwrap();
+        let CheckedTerm::Aggregate { members, .. } = aggregate.aggregate.unwrap() else {
+            panic!("aggregate argument");
+        };
+        assert!(members.iter().any(|member| matches!(member,
+            CheckedTerm::Binding { name, value, .. } if name.as_ref() == "threshold" && matches!(value.as_ref(), CheckedTerm::Literal { .. }))),
+            "the valid empty threshold is actually inline literal data");
+        assert!(
+            !rows.iter().any(|row| row.root.declaration == declaration
+                && row.root.occurrence == occurrence
+                && matches!(row.root.slot, Slot::AggregateThreshold { .. })),
+            "literal thresholds legitimately have no application rows"
+        );
+    }
+    covered
+}
+
+#[trace("FR-531-AC-65", "FR-531-AC-66")]
+#[test]
+fn consuming_native_corpus_covers_all_eleven_slots_with_original_source_oracles() {
+    use filament_contract_model::CheckedUseLocationSlot as S;
+    let mut covered = std::collections::BTreeSet::new();
+    let temporal = unit(EVENT, &format!("{}\npost StateUse using v on Config::ConfigVersion::attemptUpdate {{ self.versionNumber >= 4 }}",
+        declared_on("GuardCapture", "on each (q: Config::ConfigVersion) when (q.versionNumber >= 2)",
+            "capture n: Int[0, 1000] = c.versionNumber; always[0,5] holds(n >= 1)")));
+    covered.extend(native_use_slot_corpus(
+        &temporal,
+        None,
+        &[
+            ("GuardCapture", S::ActivationGuard, "q.versionNumber >= 2"),
+            ("GuardCapture", S::Capture { index: 0 }, "c.versionNumber"),
+            ("GuardCapture", S::Formula, "always[0,5] holds(n >= 1)"),
+            ("GuardCapture", S::Holds { formula_ordinal: 1 }, "n >= 1"),
+            ("StateUse", S::StateCondition, "self.versionNumber >= 4"),
+        ],
+        None,
+    ));
+    let hyper = unit(super::temporal_clause::INFINITE,
+        "hyper MatchUse using t over behaviours (c: Config::ConfigVersion) forall trace a of Config forall trace b of Config \
+         match { a.step.op = b.step.op } { always holds(c.versionNumber @ a = c.versionNumber @ b) }");
+    covered.extend(native_use_slot_corpus(
+        &hyper,
+        None,
+        &[(
+            "MatchUse",
+            S::HyperMatch { index: 0 },
+            "a.step.op = b.step.op",
+        )],
+        None,
+    ));
+    let finite = unit(
+        EVENT,
+        "record Obs { inp: Int[0, 3]; res: Int[0, 3]; }\n\
+         hyper BodyUse using t over t in Obs bounded 3 forall trace a forall trace b \
+         { (a.inp = b.inp) implies (a.res = b.res) }",
+    );
+    covered.extend(native_use_slot_corpus(
+        &finite,
+        None,
+        &[(
+            "BodyUse",
+            S::HyperBody,
+            "(a.inp = b.inp) implies (a.res = b.res)",
+        )],
+        None,
+    ));
+    let aggregates = unit(
+        EVENT,
+        "record Sample { v: Int[0, 9]; w: Int[0, 9]; }\n\
+         temporal SumValueUse using t over (e: Sample) clock \"events\" on origin \
+         { always[0,3] (sum of e.v + 1 over past[0,2] <= 15) }\n\
+         temporal FilterUse using t over (e: Sample) clock \"events\" on origin \
+         { always[0,3] (sum of e.v where holds(e.w = 1) over past[0,2] <= 15) }\n\
+         temporal PredicateUse using t over (e: Sample) clock \"events\" on origin \
+         { always[0,3] (fraction holds(e.w = 2) over past[0,3] >= 1/2) }",
+    );
+    covered.extend(native_use_slot_corpus(
+        &aggregates,
+        None,
+        &[
+            (
+                "SumValueUse",
+                S::AggregateValue { formula_ordinal: 1 },
+                "e.v + 1",
+            ),
+            (
+                "FilterUse",
+                S::AggregateFilter { formula_ordinal: 1 },
+                "e.w = 1",
+            ),
+            (
+                "PredicateUse",
+                S::AggregatePredicate { formula_ordinal: 1 },
+                "e.w = 2",
+            ),
+        ],
+        Some("SumValueUse"),
+    ));
+    let quantity = unit(
+        "filament.temporal.timestamped-event.finite-window/v1",
+        "dimension Time; unit s : Time = rational(1, 1); unit ms : Time = rational(1, 1000) * s;\n\
+         temporal ThresholdUse using t over (c: Quantity<ms>) clock \"events\" on origin \
+         { always[0,2] (quantile 0.95 of c over past[0 ms, 300 s] <= 1 s) }",
+    );
+    covered.extend(native_use_slot_corpus(
+        &quantity,
+        Some("ms"),
+        &[(
+            "ThresholdUse",
+            S::AggregateThreshold { formula_ordinal: 1 },
+            "1 s",
+        )],
+        None,
+    ));
+    let kinds = covered
+        .iter()
+        .map(|slot| match slot {
+            S::StateCondition => "state",
+            S::ActivationGuard => "guard",
+            S::Capture { .. } => "capture",
+            S::Formula => "formula",
+            S::Holds { .. } => "holds",
+            S::HyperBody => "hyper_body",
+            S::HyperMatch { .. } => "hyper_match",
+            S::AggregatePredicate { .. } => "predicate",
+            S::AggregateValue { .. } => "value",
+            S::AggregateFilter { .. } => "filter",
+            S::AggregateThreshold { .. } => "threshold",
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        kinds.len(),
+        11,
+        "every closed slot has a nonempty native source oracle"
+    );
+}
+
+#[trace("FR-531-AC-65", "FR-531-AC-66")]
+#[test]
+fn consuming_formula_rows_keep_original_descending_occurrences() {
+    use filament_contract_model::{CheckedUseLocationRoot, CheckedUseLocationSlot};
+    let compiled = compile(&unit(
+        EVENT,
+        &declared(
+            "Repeated",
+            "holds(c.versionNumber = 2) and holds(c.versionNumber = 2)",
+        ),
+    ));
+    let rows = compiled.wire["checked_term_data"]["use_locations"]
+        .as_array()
+        .expect("complete producer channel");
+    let formula: Vec<_> = rows
+        .iter()
+        .filter(|row| row["root"]["slot"]["kind"] == "formula")
+        .collect();
+    assert_eq!(formula.len(), 3, "the shared holds node is reached twice");
+    assert_eq!(
+        formula
+            .iter()
+            .map(|row| row["occurrence"]["ordinal"].as_u64().expect("ordinal"))
+            .collect::<Vec<_>>(),
+        [0, 1, 0]
+    );
+    assert_eq!(formula[1]["application"], formula[2]["application"]);
+    let admitted = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
+    let mut root: CheckedUseLocationRoot =
+        serde_json::from_value(formula[0]["root"].clone()).expect("typed exact root");
+    for (ordinal, selected) in [(1, 1), (2, 0)] {
+        root.slot = CheckedUseLocationSlot::Holds {
+            formula_ordinal: ordinal,
+        };
+        let mut cursor = admitted
+            .use_locations(&root, 1_000_000)
+            .expect("admitted exact holds root");
+        let first = cursor
+            .next_location()
+            .expect("bounded row")
+            .expect("comparison row");
+        assert_eq!(
+            first.row.occurrence.ordinal, selected,
+            "the original lowered comparison occurrence is selected"
+        );
+    }
+}
+
+#[trace("FR-531-AC-66")]
+#[test]
+fn consuming_rows_retain_selected_region_when_it_is_not_first() {
+    use filament_contract_model::CheckedUseLocationRoot;
+    let compiled = compile(&unit(
+        EVENT,
+        &declared("Region", "holds(c.versionNumber = 2)"),
+    ));
+    let mut wire = raw_wire(&compiled.emission);
+    let row = wire["checked_term_data"]["use_locations"][0].clone();
+    let selected = row["region"].clone();
+    let entry = wire["source_map"]
+        .as_array_mut()
+        .expect("source map")
+        .iter_mut()
+        .find(|entry| {
+            entry["node_id"] == row["application"]
+                && entry["role"] == row["occurrence"]["role"]
+                && entry["ordinal"] == row["occurrence"]["ordinal"]
+        })
+        .expect("the selected exact source-map occurrence");
+    let mut other = selected.clone();
+    assert!(selected["start"].as_u64().expect("start") >= 1);
+    other["start"] = Value::from(0);
+    other["end"] = Value::from(1);
+    assert_ne!(other, selected);
+    entry["regions"]
+        .as_array_mut()
+        .expect("region set")
+        .insert(0, other);
+    let bytes = serde_json::to_vec(&wire).expect("modified region set");
+    let admitted = admit_bytes(&bytes, &wire);
+    let root: CheckedUseLocationRoot =
+        serde_json::from_value(row["root"].clone()).expect("typed root");
+    let mut cursor = admitted
+        .use_locations(&root, 1_000_000)
+        .expect("exact root");
+    let actual = cursor
+        .next_location()
+        .expect("bounded row")
+        .expect("formula row");
+    assert_eq!(
+        serde_json::to_value(&actual.row.region).expect("region value"),
+        selected
+    );
+}
+
+#[trace("FR-531-AC-65", "FR-531-AC-66")]
+#[test]
+fn consuming_rows_are_required_by_strict_admission() {
+    let compiled = compile(&unit(
+        EVENT,
+        &declared("Complete", "holds(c.versionNumber = 2)"),
+    ));
+    let _admitted = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
+    let mut wire = raw_wire(&compiled.emission);
+    assert!(wire["checked_term_data"]["use_locations"]
+        .as_array_mut()
+        .expect("complete use rows")
+        .pop()
+        .is_some());
+    let bytes = serde_json::to_vec(&wire).expect("one missing use row");
+    let result = filament_contract_model::CheckedPackageV2::read(
+        &bytes,
+        filament_contract_model::CheckedPackageReadLimits::bounded(),
+        &evidence(&compiled.wire),
+    );
+    let filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) = result else {
+        panic!("missing producer row must refuse: {result:?}");
+    };
+    assert_eq!(
+        refusal
+            .loci
+            .first()
+            .and_then(|locus| locus.path.as_ref())
+            .map(|path| path.as_str()),
+        Some("/checked_term_data/use_locations")
+    );
+}
+
+/// FR-940-AC-39: a package selecting a built-in temporal profile is admitted
+/// by the checked package route with the package's model evidence.
+#[trace("FR-940-AC-39")]
+#[test]
+fn checked_package_admission_recognizes_builtin_temporal_selections() {
+    let compiled = compile_with(&unit(EVENT, &declared("Only", BODY)), &authority);
+    let mut wire: Value = serde_json::from_slice(compiled.emission.package.bytes())
+        .expect("emitted checked package JSON");
+    let selections = wire["lock"]["definition_selections"]
+        .as_array_mut()
+        .expect("definition selections");
+    for role in fsl_semantics::value::TemporalRole::ALL {
+        let identity = role.identity();
+        if !selections.iter().any(|selection| {
+            selection["authority"] == "agent-ix" && selection["identity"] == identity
+        }) {
+            selections.push(serde_json::json!({
+                "authority": "agent-ix",
+                "identity": identity,
+            }));
+        }
+    }
+    let bytes = serde_json::to_vec(&wire).expect("checked package JSON");
+    let mut budget = filament_contract_model::NativeJoinBudget::new(100_000_000, 100_000_000)
+        .with_read_storage_limit(100_000_000);
+    let admitted = crate::package_admission::admit_checked_package_with_catalog(
+        &bytes,
+        &evidence(&compiled.wire),
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        V2ReadLimits::fixture(),
+        &mut budget,
+    );
+
+    assert!(
+        admitted.is_ok(),
+        "built-in temporal selection should be admitted: {admitted:?}"
+    );
+}
 
 /// The two structurally equal clauses `First` and `Second` in `order`.
 fn twins(order: [&str; 2]) -> String {
@@ -415,4 +894,202 @@ fn aggregate_formula_graph_retains_members_and_capture_binding() {
         instance_bound_atoms(&view).expect("aggregate binder scan"),
         [true]
     );
+}
+
+#[trace("FR-531-AC-68", "FR-255-AC-50")]
+#[test]
+fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
+    use fsl_foundation::Setting;
+    #[derive(Default)]
+    struct Spend {
+        work: u64,
+        storage: u64,
+    }
+    impl EmitProbe for Spend {
+        fn event(&mut self, _: EmitProbeEvent<'_>) {}
+        fn use_location_spend(&mut self, work: u64, storage: u64) {
+            self.work = work;
+            self.storage = storage;
+        }
+    }
+    let declarations = format!(
+        "{}\n{}",
+        declared(
+            "First",
+            "holds(c.versionNumber = 2) and holds(c.versionNumber = 2)"
+        ),
+        declared("Second", "eventually[0,1] holds(c.versionNumber = 2)")
+    );
+    let text = unit(EVENT, &declarations);
+    let run = |limits: EmitLimits, probe: &mut Spend| {
+        // A new owner bypasses complete-emission reuse on every boundary.
+        let graph = check_graph(&text);
+        let selections = graph
+            .temporal_clauses()
+            .iter()
+            .map(|node| {
+                TemporalClockSelection::new(
+                    graph.source().clone(),
+                    node.clause().span(),
+                    fixture_clock(node.clause().profile()).expect("supported clock"),
+                )
+            })
+            .collect::<Vec<_>>();
+        let package = CheckedPackage::link(graph);
+        let graph = package.graph();
+        emit_package_nodes(
+            &package,
+            |location| graph.region(location),
+            |_| None,
+            &filament_exact::Cancel::new(),
+            &ir_decodes,
+            &selections,
+            limits,
+            false,
+            None,
+            probe,
+        )
+    };
+    let mut measured = Spend::default();
+    let (expected, _) =
+        run(EmitLimits::fixture(), &mut measured).expect("measure a complete emission");
+    assert!(measured.work > 1 && measured.storage > 1);
+    let exact = EmitLimits::fixture().with_use_location_limits(measured.work, measured.storage);
+    let (actual, _) = run(exact, &mut Spend::default()).expect("both exact allowances admit");
+    assert_eq!(actual.package().bytes(), expected.package().bytes());
+    for (setting, work, storage, bound) in [
+        (
+            Setting::EmitUseLocationWorkUnits,
+            measured.work - 1,
+            measured.storage,
+            measured.work - 1,
+        ),
+        (
+            Setting::EmitUseLocationStorage,
+            measured.work,
+            measured.storage - 1,
+            measured.storage - 1,
+        ),
+        (Setting::EmitUseLocationWorkUnits, 0, measured.storage, 0),
+        (Setting::EmitUseLocationStorage, measured.work, 0, 0),
+    ] {
+        let refusal = run(
+            EmitLimits::fixture().with_use_location_limits(work, storage),
+            &mut Spend::default(),
+        )
+        .expect_err("the shared operation allowance denies");
+        let (native, _) = refusal.native_use_charge().expect("original owner charge");
+        let EmitRefusal::UseLocationLimit { limit, .. } = refusal else {
+            panic!("typed producer limit: {refusal:?}");
+        };
+        assert_eq!(limit.setting(), setting);
+        assert_eq!(limit.configured_bound(), bound);
+        assert!(limit.actual() > u128::from(bound));
+        assert!(
+            native.amount > 0,
+            "original first unpaid charge is retained"
+        );
+        assert_eq!(
+            native.kind,
+            if setting == Setting::EmitUseLocationWorkUnits {
+                filament_contract_model::NativeJoinChargeKind::Work
+            } else {
+                filament_contract_model::NativeJoinChargeKind::Storage
+            }
+        );
+    }
+    let defaults = EmitLimits::new(123);
+    assert_eq!(
+        defaults.use_location_work_units,
+        fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS
+    );
+    assert_eq!(
+        defaults.use_location_storage,
+        fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE
+    );
+}
+
+#[trace("FR-531-AC-69")]
+#[test]
+fn consuming_use_source_preserves_current_setup_accounting_boundary() {
+    use crate::occurrence_source::{use_source, UseSourceCoordinate, UseSourceRefusal};
+    use filament_contract_model::{
+        CheckedUseLocationRoot, CheckedUseLocationSlot, NativeJoinBudget,
+    };
+    let compiled = compile(&unit(
+        EVENT,
+        &declared("ExactUse", "holds(c.versionNumber = 2)"),
+    ));
+    let admitted = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
+    let row = compiled.wire["checked_term_data"]["use_locations"][0].clone();
+    let root: CheckedUseLocationRoot = serde_json::from_value(row["root"].clone()).unwrap();
+    let mut original = NativeJoinBudget::new(10_000_000, 10_000_000);
+    let source = use_source(
+        &admitted,
+        UseSourceCoordinate {
+            root: &root,
+            visit: 0,
+        },
+        &mut original,
+    )
+    .expect("admitted row selection uses original allowance");
+    assert_eq!(
+        source.region.start() as u64,
+        row["region"]["start"].as_u64().unwrap()
+    );
+    let before = original.consumed();
+    let again = use_source(
+        &admitted,
+        UseSourceCoordinate {
+            root: &root,
+            visit: 0,
+        },
+        &mut original,
+    )
+    .unwrap();
+    assert_eq!(source, again);
+    assert!(
+        original.consumed().work > before.work,
+        "same original ledger retains cumulative work"
+    );
+    let mut missing = root.clone();
+    missing.slot = CheckedUseLocationSlot::Capture { index: u64::MAX };
+    for _ in 0..2 {
+        let before = original.consumed().work;
+        assert!(matches!(
+            use_source(
+                &admitted,
+                UseSourceCoordinate {
+                    root: &missing,
+                    visit: 0
+                },
+                &mut original
+            ),
+            Err(UseSourceRefusal::Source(
+                crate::occurrence_source::OccurrenceSourceRefusal::Use(
+                    filament_contract_model::CheckedUseLocationReadError::MissingRow
+                )
+            ))
+        ));
+        assert!(
+            original.consumed().work > before,
+            "missing-row scans stay on the same original ledger"
+        );
+    }
+    use crate::AnalysisView;
+    let view = crate::BarePackage::new(&admitted);
+    let before = original.consumed();
+    for _ in 0..2 {
+        assert!(matches!(
+            view.use_location_cursor(&root, &mut original),
+            Err(UseSourceRefusal::SetupAccountingUnavailable {
+                followup: "QSL-3930"
+            })
+        ));
+        assert_eq!(
+            original.consumed(),
+            before,
+            "unavailable reconstruction never enters the provider or creates uncertain spend"
+        );
+    }
 }

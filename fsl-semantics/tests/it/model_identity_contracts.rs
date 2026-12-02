@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-081 identity boundaries (TC-216 and TC-217).
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRef};
+use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::{admit, package_input, read_domain_package};
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use ix_trace_rs::trace;
@@ -61,8 +62,15 @@ fn changing_only_a_display_name_preserves_keys_identities_and_order() {
 #[trace("TC-217", "FR-081-AC-5")]
 #[test]
 fn an_intervening_package_does_not_change_normalization_results() {
-    if std::env::var_os("FSL_TC217_CHILD").is_some() {
-        println!("FSL_TC217_OUTPUT={}", identity_output(&tc235_k2::k2()));
+    if let Some(expected) = std::env::var_os("FSL_TC217_EXPECTED_OUTPUT") {
+        let expected = expected
+            .into_string()
+            .expect("the expected normalized identities are UTF-8");
+        assert_eq!(
+            expected,
+            identity_output(&tc235_k2::k2()),
+            "the independent process produces the same normalized identities"
+        );
         return;
     }
 
@@ -89,18 +97,13 @@ fn an_intervening_package_does_not_change_normalization_results() {
         .arg("--exact")
         .arg("model_identity_contracts::an_intervening_package_does_not_change_normalization_results")
         .arg("--nocapture")
-        .env("FSL_TC217_CHILD", "1")
+        .env("FSL_TC217_EXPECTED_OUTPUT", &before)
         .output()
         .expect("the isolated test process starts");
     assert!(
         output.status.success(),
-        "the isolated test process succeeds: {}",
+        "the isolated test process succeeds; stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let stdout = String::from_utf8(output.stdout).expect("test output is UTF-8");
-    let child_output = stdout
-        .lines()
-        .find_map(|line| line.strip_prefix("FSL_TC217_OUTPUT="))
-        .expect("the child emitted its normalized identities");
-    assert_eq!(before, child_output);
 }

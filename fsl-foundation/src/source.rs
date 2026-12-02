@@ -6,7 +6,8 @@
 //! and package source map.
 use alloc::sync::Arc;
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
-use provenance::{RawSourceRef, SourceRegion};
+use ix_trace_rs::implements;
+use provenance::{RawSourceRef, SourceRegion, SourceRegionRef};
 
 pub mod node_table;
 pub mod provenance;
@@ -114,7 +115,8 @@ pub struct Position {
 }
 
 /// Half-open original UTF-8 bytes. Coordinates are derived only when requested.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Span {
     /// Inclusive starting byte offset.
     pub start: usize,
@@ -418,13 +420,20 @@ impl Source {
 
     /// The region `span` of this source under its `RawSourceRef`, or `None`
     /// for a reversed span, one past the end or one splitting a scalar.
+    #[implements("FR-001-AC-9")]
     pub fn region(&self, span: Span) -> Option<SourceRegion> {
+        self.region_ref(span).map(SourceRegionRef::to_owned_region)
+    }
+
+    /// Resolve offsets while borrowing the admitted source labels.
+    #[implements("FR-107-AC-23", "FR-001-AC-9")]
+    pub fn region_ref(&self, span: Span) -> Option<SourceRegionRef<'_>> {
         self.slice(span)?;
         let (start, end) = (
             u64::try_from(span.start).ok()?,
             u64::try_from(span.end).ok()?,
         );
-        SourceRegion::new(self.0.reference.clone(), start, end).ok()
+        SourceRegionRef::new(&self.0.reference, start, end)
     }
 
     /// FR-001: render a region of this source, deriving the one-based line
@@ -558,10 +567,10 @@ mod tests {
         }
     }
 
-    /// FR-001-AC-5: admission mints a `RawSourceRef` of the authority and
-    /// identity labels (the type has no other member); other bytes under the
-    /// same labels name the same reference.
-    #[trace("TC-424", "FR-001-AC-5")]
+    /// FR-001-AC-1 and AC-5: admission's source reference contains only the
+    /// authority and identity labels; other bytes under the same labels name
+    /// the same reference.
+    #[trace("TC-424", "FR-001-AC-1", "FR-001-AC-5")]
     #[test]
     fn admission_mints_the_caller_named_source_reference() {
         let admit = |bytes: &[u8]| {

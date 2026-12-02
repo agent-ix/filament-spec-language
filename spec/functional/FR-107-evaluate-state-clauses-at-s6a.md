@@ -17,6 +17,8 @@ relationships:
     type: traces_to
   - target: ix://agent-ix/filament-spec-language/FR-391
     type: references
+  - target: ix://agent-ix/filament-spec-language/FR-109
+    type: references
   - target: ix://agent-ix/filament-specification/FR-153
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-207
@@ -58,6 +60,59 @@ object environment.
 - `evaluate_clause_set`: `Result<ClauseSetEvaluation, CallFailure>`, below.
 
 ## Behavior
+
+### Optional consequent observation
+
+`evaluate_clause_observed` SHALL evaluate through the same native machine as
+`evaluate_clause`, with explicit caller-owned `ConsequentObservationLimits`
+(`retained_bytes`, `work_units`). Both limits are required; zero is a real
+limit and there is no numeric default. The ordinary entry SHALL retain its
+existing claim-level trail without enabling this additional observation.
+Value-only and other unobserved evaluation paths SHALL allocate no consequent
+recorder.
+
+The observation SHALL retain a parent-linked context for each actual binder
+body visit and each actual local, imported or dispatched function body entry,
+including a dispatched effective precondition. An element context names the
+native binder occurrence and visit position; a call context names the actual
+call occurrence and selected body occurrence. Equal elements, repeated calls
+and recursive frames SHALL remain distinct. No context SHALL be manufactured
+for an unvisited element or unentered body. Source-independent occurrence keys
+SHALL come from the checked graph or admitted reader projection; missing
+identity SHALL stop observation with a typed attribution refusal.
+
+The machine SHALL record authored implication entry before its antecedent and
+settle its state from the native antecedent decision. It SHALL enumerate
+implications in a skipped operand only from an actual enclosing native
+short-circuit or conditional decision. Output order SHALL be static preorder
+within each evaluated body, with actual element visits and selected bodies
+expanded at their sites. It SHALL NOT evaluate expressions again.
+An evaluated `case` remains outside this Boolean-decision observation: the
+observer SHALL return a typed missing-decision refusal rather than omit its
+unselected implication branches from a purported complete stream.
+
+The observation has its own allowance, separate from semantic accounting.
+Before each context/event/pending-observation record is retained it SHALL
+admit its logical owned bytes: Rust array capacity (including unused slots)
+plus copied identity-role and source-reference bytes; shared admitted backing
+is counted only by its retained handle. Bounded operand traversal SHALL use
+the existing nonallocating checked/reader child visitor, stopping before an
+unadmitted edge. The observer SHALL admit one work unit before each context
+creation, implication append/settlement, queued observation task, skipped
+subtree root/node/edge, shared output arena, converted output event, and source
+owner traversal root/node/edge. Restoring an already recorded parent context
+is structural bookkeeping and makes no observation charge. Cumulative admitted bytes bound
+both retained and temporary observation data; released bytes are not refunded.
+Event conversion SHALL draw on the same remaining byte/work allowance.
+Observation code SHALL check arithmetic and use fallible growth. Exhaustion,
+representation overflow or allocation failure SHALL discard the whole
+expanded stream with a typed observation refusal and disable further
+observation. It SHALL NOT change native charges, usage, outcome, first stop,
+claim-level decisions, reads, comparisons or separating witness.
+
+The checked-source and admitted-package routes SHALL use this one recorder
+through their existing NodeSource adapters. If the native evaluation completes
+no Boolean, the observer SHALL supply no completed consequent stream.
 
 - `S6aFamilyKind` SHALL gain `ProtocolClause`, matched with one arm and no
   `_` arm (ADR-012 §5.1 S1). The S6a seam's `ProtocolClause` arm SHALL make
@@ -279,8 +334,11 @@ it, with a fresh meter built from `limits` (FR-120).
 | FR-107-AC-16 | A set naming `UpdateAllowed` twice is refused `InputRefusal::DuplicateClause`; a set naming the function `sameIdentity` is refused `InputRefusal::UnknownClause`; a set pairing `UpdateAllowed`'s name with observations admitted for `UpdateRaises` is refused `InputRefusal::ObservationsMismatch`; none returns a result. | Test (TC-1039) |
 | FR-107-AC-17 | A selection on `self.home`, a relationship navigation, is located at the declared object identity of the tank `t1` with the step `[member level]` and the navigation records no entry. This criterion depends on clause-level navigation evaluation (FR-364) and is built when that lands. | Test (TC-1040) |
 | FR-107-AC-18 | The combination of a set's verdicts gives `True` for an empty set and for {true, true}; `False` for {true, false} and {false, X}; `Undecided` for {true, X}, {X} and {X, X}; `Incomplete` for {true, incomplete}, {false, incomplete} and {X, incomplete}. X stands in turn for a kernel `Undefined` and a kernel `Refused`, and the result is the same for each. | Test (TC-1039) |
-| FR-107-AC-19 | With a model `M`, an object type `A` and a query operation `ready` of `A` whose effective precondition is `false` for the receiver `r1`, the clause `F` (`pre F using v on M::A::ready { self.ready() }`) evaluates to `FamilyResult::Undefined` with reason `precondition-false`; `evaluate_clause_set` over {`F`} gives one entry, that result, and outcome `Undecided`; over {`G`, `F`}, `G` being `pre G using v on M::A::ready { true }`, it gives the entries `F` then `G`, `F` that result and `G` `Completed(true)`, and outcome `Undecided`; with the effective precondition `true`, {`F`} gives `F` `Completed(true)` and outcome `True`. | Test (TC-1039) |
+| FR-107-AC-19 | With a model `M`, an object type `A` and a query operation `ready` of `A` whose effective precondition is `false` for the receiver `r1`, the clause `F` (`pre F using v on M::A::ready { self.ready() }`) evaluates to `FamilyResult::Undefined` with reason `precondition-false`; `evaluate_clause_set` over {`F`} gives one entry, that result, and outcome `Undecided`; over {`G`, `F`}, `G` being `pre G using v on M::A::ready { true }`, it gives exactly one entry, `F` with that result, outcome `Undecided`, and no entry for `G`: `F` sorts first and the preconditions stop at it; with the effective precondition `true`, {`F`} gives `F` `Completed(true)` and outcome `True`. | Test (TC-1039) |
 | FR-107-AC-20 | Over the AC-19 model and an invocation of `ready` with receiver `r1`, the set {`H`, `F`}, `H` being `post H using v on M::A::ready { true }`, gives exactly one entry, `F` with the AC-19 result, outcome `Undecided`, and no entry for `H`: a precondition that is not `Completed(true)` skips the postconditions. | Test (TC-1039) |
+| FR-107-AC-21 | Observed clauses containing forall, exists, map/filter comprehension, fold and seq report native Entered/Skipped decisions per actual element context, including nested binders and repeated equal values; empty domains and quantifier early exit create no later contexts. Root `decision`, stop, read and comparison reports equal the ordinary evaluation's reports. | Test |
+| FR-107-AC-22 | Two calls to one function, calls inside binders, nested calls, an imported body and a selected dispatch precondition/body have distinct parent-linked actual contexts naming native call and body occurrences. A skipped call creates no context. Source and admitted-package evaluations over the same natively evaluated checked unit give equal occurrence/context/state records and semantic charges. An admitted route that natively refuses an operation retains its genuine typed refusal. | Test |
+| FR-107-AC-23 | With explicit zero, exact-bound and one-short observation byte/work limits, the recorder admits only within both allowances; exhaustion, checked representation overflow and unavailable attribution produce a typed whole-observation refusal with no partial stream. Native truth, charges, first stop and legacy trail equal unobserved evaluation. A large skipped subtree exhausts observation work before its remaining nodes are walked. | Test |
 
 ## Dependencies
 

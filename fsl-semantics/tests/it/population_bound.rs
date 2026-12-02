@@ -8,12 +8,13 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AssemblyCause, AssemblyRefusal, CheckCause, CheckRefusal, CheckedGraph, PackageDeclarations,
+    AssemblyCause, AssemblyRefusal, CheckCause, PackageDeclarations, SemanticCheckRefusal,
     TypeFormFault,
 };
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::relationship_navigation::assert_refusal;
@@ -25,6 +26,7 @@ const NO_LOOP: &str =
 /// The unit over fixture R holding `declarations`, with the extra populations
 /// `extra`, and its text.
 fn unit(extra: &[(&str, &str)], declarations: &str) -> (String, DeclarationsOrRefusal) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let package = package(extra);
     let identity = package.model_selection.identity.clone();
     let text = format!(
@@ -42,6 +44,7 @@ fn unit(extra: &[(&str, &str)], declarations: &str) -> (String, DeclarationsOrRe
     .expect("the model admits");
     let built = crate::model_operations::parse_and_build(&text);
     let raw = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1054"),
         "unit.native",
         text.as_bytes(),
@@ -70,7 +73,7 @@ fn assembly_refusal(extra: &[(&str, &str)], declarations: &str) -> (String, Asse
 fn check_with(
     extra: &[(&str, &str)],
     declarations: &str,
-) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let (_, assembled) = unit(extra, declarations);
     assembled.expect("the unit assembles").check(
         CheckMode::Linked,

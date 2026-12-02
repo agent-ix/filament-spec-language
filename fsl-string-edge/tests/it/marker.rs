@@ -19,12 +19,43 @@ fn marker_crate() -> PathBuf {
     assert!(output.status.success(), "cargo metadata failed");
     let metadata: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("cargo metadata emits JSON");
-    let manifest = metadata["packages"]
-        .as_array()
-        .expect("a package list")
+    let packages = metadata["packages"].as_array().expect("a package list");
+    let named = |id: &serde_json::Value| {
+        packages
+            .iter()
+            .find(|package| package["id"] == *id)
+            .expect("a resolved package")
+    };
+    // The `ix-trace-rs` this crate itself depends on: the workspace may
+    // resolve several versions, so follow the dependency edge.
+    let own_manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let own = packages
         .iter()
-        .find(|package| package["name"] == "ix-trace-rs")
-        .expect("ix-trace-rs is resolved")["manifest_path"]
+        .find(|package| {
+            package["manifest_path"].as_str().map(Path::new) == Some(own_manifest.as_path())
+        })
+        .expect("fsl-string-edge is resolved")["id"]
+        .clone();
+    let node = metadata["resolve"]["nodes"]
+        .as_array()
+        .expect("a resolve graph")
+        .iter()
+        .find(|node| node["id"] == own)
+        .expect("fsl-string-edge is in the resolve graph");
+    let candidates: Vec<_> = node["dependencies"]
+        .as_array()
+        .expect("a dependency list")
+        .iter()
+        .map(named)
+        .filter(|package| package["name"] == "ix-trace-rs")
+        .collect();
+    assert_eq!(
+        candidates.len(),
+        1,
+        "fsl-string-edge must depend on exactly one ix-trace-rs, found {}",
+        candidates.len()
+    );
+    let manifest = candidates[0]["manifest_path"]
         .as_str()
         .expect("a manifest path")
         .to_owned();

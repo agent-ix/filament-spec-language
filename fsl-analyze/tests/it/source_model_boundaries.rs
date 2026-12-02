@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Authored temporal bodies read real model behaviours through the public command.
 
-use crate::analyze_cli_support::{analyze, counter_snapshot, label, request_over, Workspace};
+use crate::analyze_cli_support::{
+    analyze, counter_snapshot, decoded_state, label, request_over, Workspace,
+};
 use crate::counter::{document, unit_text, CONTRACT};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -98,7 +100,7 @@ fn source_atoms_distinguish_sufficient_and_short_bounded_each_horizons() {
         1,
         "the independently known path is 0 -> 1: {short}"
     );
-    assert_eq!(state_value(&prefix[0]["post_state"]["state"]), "1");
+    assert_eq!(state_value(&decoded_state(&prefix[0]["post_state"])), "1");
     assert_eq!(run.exit, 10);
 }
 
@@ -108,7 +110,11 @@ fn a_bounded_state_predicate_is_false_past_the_terminal_closure() {
     let bounded_ws = OwnedWorkspace::new("qsl2090-false-extension");
     let body = "temporal ThroughFive using t0 over(c: M::Counter) clock \"model-steps\" on origin { always[0,5] holds(c.value <= 3) }";
     let bounded = analyze(&request(&bounded_ws.0, true, body, &["ThroughFive"]));
-    eprintln!("bounded request exit {}: {}", bounded.exit, bounded.document());
+    eprintln!(
+        "bounded request exit {}: {}",
+        bounded.exit,
+        bounded.document()
+    );
     let bounded_item = bounded.item(0);
     assert_eq!(label(&bounded_item), "refuted", "{bounded_item}");
     assert_eq!(bounded_item["replay"]["reproduced"], true, "{bounded_item}");
@@ -148,12 +154,12 @@ fn a_real_terminal_lasso_repeats_three_with_a_distinct_stutter_transition() {
     assert_eq!(
         prefix
             .iter()
-            .map(|step| state_value(&step["post_state"]["state"]))
+            .map(|step| state_value(&decoded_state(&step["post_state"])))
             .collect::<Vec<_>>(),
         ["1", "2", "3"]
     );
     assert_eq!(cycle.len(), 1, "the terminal repeats once: {item}");
-    assert_eq!(state_value(&cycle[0]["post_state"]["state"]), "3");
+    assert_eq!(state_value(&decoded_state(&cycle[0]["post_state"])), "3");
     assert_ne!(
         cycle[0]["transition"], prefix[2]["transition"],
         "stutter is not inc: {item}"

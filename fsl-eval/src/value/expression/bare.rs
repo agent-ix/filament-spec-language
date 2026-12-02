@@ -16,11 +16,13 @@ use filament_eval::{
 use filament_exact::{Charge, ChargePoint, Meter, NodeKey, Outcome, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::{
     BareClauseTerm, BarePackage, BareSelectionFailure, BareSlot, BareWorld, CheckedNodeId,
     ClauseBinder, ProtocolSlotDescriptor, SourceOperationClause,
 };
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use ix_trace_rs::implements;
 
 use super::evaluate::reader_source::ReaderNode;
 use super::evaluate::{Machine, World};
@@ -32,6 +34,100 @@ use super::{
     QualifiedName, Separation, SuppliedFailure, SuppliedLimits, SuppliedRun,
     ValueInvariantEvaluation,
 };
+
+/// Evaluate one package capture with the model activation's observation and
+/// original native ledger, using the same model-read policy as holds and guards.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-337-AC-11", "FR-531-AC-69")]
+pub(crate) fn evaluate_model_capture(
+    package: &BarePackage<'_>,
+    clause: &NodeKey,
+    index: usize,
+    over: Value,
+    absent_population: Option<&str>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    meter: &mut Meter,
+    consuming: Option<(&OccurrenceKey, &mut fsl_package::NativeJoinBudget)>,
+) -> Result<Evaluation, super::TemporalUseFailure> {
+    let world = package
+        .world()
+        .map_err(|failure| refusal(package, failure))?;
+    let term = if let Some((claim, budget)) = consuming {
+        if clause != claim.node() {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-940",
+                "consuming-claim-matches-clause",
+            ))
+            .into());
+        }
+        package
+            .project_capture_for_use(claim, index, budget)
+            .map_err(|failure| match failure {
+                fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                    super::TemporalUseFailure::Call(refusal(package, failure))
+                }
+                fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                    super::TemporalUseFailure::Use(failure)
+                }
+            })?
+    } else {
+        package
+            .project_capture(clause, index)
+            .map_err(|failure| refusal(package, failure))?
+    };
+    evaluate_model_term(
+        &world,
+        &term,
+        &over,
+        absent_population,
+        captures,
+        objects,
+        reference_bindings,
+        meter,
+    )
+    .map_err(super::TemporalUseFailure::Call)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-337-AC-11", "FR-125-AC-18")]
+fn evaluate_model_term(
+    world: &BareWorld,
+    term: &BareClauseTerm,
+    over: &Value,
+    absent_population: Option<&str>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    meter: &mut Meter,
+) -> Result<Evaluation, CallFailure> {
+    let arguments = clause_arguments(term, over, captures)?;
+    let reads = BTreeMap::new();
+    let mut machine =
+        Machine::with_world(World::Bytes(world), objects, None, Some(&reads), meter, &[])
+            .with_reference_bindings(reference_bindings);
+    if let Some(population) = absent_population {
+        let Value::Reference(key) = over else {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-125",
+                "absent-model-over-is-reference",
+            )));
+        };
+        for (slot, binder) in term.binders() {
+            if matches!(binder, ClauseBinder::Over | ClauseBinder::Trigger) {
+                machine = machine.with_absent_key(*slot, population.to_owned(), key.clone());
+            }
+        }
+    }
+    machine
+        .run(
+            ReaderNode::root(term.projection()),
+            term.projection().frame_slots(),
+            arguments,
+        )
+        .map_err(CallFailure::Fault)
+}
 
 /// Evaluate a reader projection over the local frame with the shared
 /// bytes-only package machine.
@@ -88,6 +184,7 @@ pub fn evaluate_bare_refinement_row(
 ///
 /// Returns the same typed selection, argument-admission, or evaluator failure
 /// used by the other bare-package evaluation entries.
+#[implements("FR-531-AC-40")]
 pub fn evaluate_bare_source_operation_clause(
     package: &BarePackage<'_>,
     anchor: &CheckedNodeId,
@@ -124,11 +221,7 @@ pub fn evaluate_bare_source_operation_clause(
     let world = package
         .world_with_source_objects()
         .map_err(|failure| BareSourceOperationEvaluationFailure::Call(refusal(package, failure)))?;
-    let cancel = meter.cancel().cloned().unwrap_or_default();
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel).map_err(|stop| {
-        BareSourceOperationEvaluationFailure::Call(CallFailure::from(SuppliedFailure::Stop(stop)))
-    })?;
-    super::admit_arguments(&parameters, &arguments, objects, world.types(), &mut run)
+    super::admit_arguments_under_meter(&parameters, &arguments, objects, world.types(), meter)
         .map_err(BareSourceOperationEvaluationFailure::Call)?;
     Machine::from_bare_package(&world, objects, meter)
         .run(ReaderNode::root(&projection), selected.slots, arguments)
@@ -184,15 +277,16 @@ fn clock_declarations(
 /// atom, including absent-key bindings.
 fn evaluate_hyper_holds(
     package: &BarePackage<'_>,
-    clause: &fsl_semantics::check::CheckedHyperClause,
-    atom: fsl_semantics::check::FormulaNodeId,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    atom: filament_checked::model::temporal::FormulaNodeId,
     slots: Vec<crate::hyper::HyperSlot>,
     components: &[&ObjectEnvironment],
     meter: &mut Meter,
 ) -> Result<Evaluation, CallFailure> {
     let fault = |invariant| CallFailure::Fault(InternalFault::new("S6a", invariant));
     clause
-        .package_atom(atom)
+        .package_atoms()
+        .get(&atom.index())
         .ok_or_else(|| fault("hyper-atom-resolved-by-clause"))?;
     if slots.len() != clause.atom_slots().len() {
         return Err(fault("hyper-atom-binds-one-value-per-slot"));
@@ -205,11 +299,12 @@ fn evaluate_hyper_holds(
         .copied()
         .ok_or_else(|| fault("hyper-atom-observes-one-state-per-trace"))?;
     let claim = clause
-        .assembled_occurrence()
+        .occurrence()
         .ok_or_else(|| fault("hyper-clause-has-an-assembled-occurrence"))?;
+    let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
     let term =
         package
-            .project_hyper_holds(claim, atom.index())
+            .project_hyper_holds(&claim, atom.index())
             .map_err(|failure| match failure {
                 fsl_package::BareClauseRefusal::Selection(failure) => refusal(package, failure),
                 fsl_package::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
@@ -325,7 +420,10 @@ impl SlotHost for BareHost<'_, '_> {
         self.package.population_types(node)
     }
 
-    fn holds_model(&self, model: &fsl_semantics::model::domain_package::DomainPackageRef) -> bool {
+    fn holds_model(
+        &self,
+        model: &filament_checked::model::domain_package::DomainPackageRef,
+    ) -> bool {
         self.package.model_selections().contains(model)
     }
 
@@ -379,6 +477,34 @@ pub(crate) fn evaluate_generated_package_protocol_slot(
     )
 }
 
+/// Evaluate an admitted refinement row using the selected model system's
+/// type environment and the package's enum metadata.
+#[implements("FR-940-AC-39")]
+pub fn evaluate_bare_refinement_row_with_types(
+    world: &BareWorld,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    expression: &fsl_package::ReaderProtocolProjection,
+    current: &ObjectEnvironment,
+    bindings: Vec<Value>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
+    let reads = BTreeMap::new();
+    Machine::with_world(
+        World::BytesWithTypes { world, types },
+        current,
+        None,
+        Some(&reads),
+        meter,
+        &[],
+    )
+    .run(
+        ReaderNode::root(expression),
+        expression.frame_slots(),
+        bindings,
+    )
+}
+
+#[implements("FR-1048-AC-3", "FR-1048-AC-4", "FR-1048-AC-5")]
 fn evaluate_selected_protocol_slot_with(
     package: &BarePackage<'_>,
     slot: &BareSlot,
@@ -391,14 +517,52 @@ fn evaluate_selected_protocol_slot_with(
         &ProtocolSupply<'_>,
     ) -> Result<AdmittedSupply, CallFailure>,
 ) -> Result<ProtocolSlotEvaluation, CallFailure> {
-    let world = package
-        .world()
-        .map_err(|failure| refusal(package, failure))?;
     let projection = package
         .project_protocol_slot(slot)
         .map_err(|failure| refusal(package, failure))?;
-    if slot
-        .sources()
+    evaluate_protocol_projection_with(package, slot.sources(), &projection, supply, meter, admit)
+}
+
+/// Evaluate a checker-selected premise through the same machine and generated
+/// binder admission as package runtime expressions.
+#[implements("FR-1048-AC-4")]
+pub(crate) fn evaluate_generated_package_protocol_proof(
+    package: &BarePackage<'_>,
+    proof: &fsl_package::BareProtocolProof,
+    supply: &ProtocolSupply<'_>,
+    meter: &mut Meter,
+) -> Result<ProtocolSlotEvaluation, CallFailure> {
+    let projection = package
+        .project_protocol_proof(proof)
+        .map_err(|failure| refusal(package, failure))?;
+    evaluate_protocol_projection_with(
+        package,
+        proof.sources(),
+        &projection,
+        supply,
+        meter,
+        super::slot_supply::admit_generated_slot_supply,
+    )
+}
+
+#[implements("FR-1048-AC-3", "FR-1048-AC-4", "FR-1048-AC-5")]
+fn evaluate_protocol_projection_with(
+    package: &BarePackage<'_>,
+    binders: &[fsl_package::BareSource],
+    projection: &fsl_package::ReaderProtocolProjection,
+    supply: &ProtocolSupply<'_>,
+    meter: &mut Meter,
+    admit: impl FnOnce(
+        &dyn SlotHost,
+        &[SourceView<'_>],
+        usize,
+        &ProtocolSupply<'_>,
+    ) -> Result<AdmittedSupply, CallFailure>,
+) -> Result<ProtocolSlotEvaluation, CallFailure> {
+    let world = package
+        .world()
+        .map_err(|failure| refusal(package, failure))?;
+    if binders
         .iter()
         .any(|source| projection.local_slot(source.binder()) != Some(source.index()))
     {
@@ -407,8 +571,7 @@ fn evaluate_selected_protocol_slot_with(
             "bare-slot-binder-is-the-selected-frame-slot",
         )));
     }
-    let sources = slot
-        .sources()
+    let sources = binders
         .iter()
         .map(|source| SourceView {
             index: source.index(),
@@ -419,8 +582,7 @@ fn evaluate_selected_protocol_slot_with(
     let host = BareHost {
         package,
         world: &world,
-        levels: slot
-            .sources()
+        levels: binders
             .iter()
             .map(|source| (source.binder().clone(), source.level()))
             .collect(),
@@ -430,7 +592,7 @@ fn evaluate_selected_protocol_slot_with(
         reference_origins,
         unavailable,
         binder_slots,
-    } = admit(&host, &sources, slot.frame_len(), supply)?;
+    } = admit(&host, &sources, binders.len(), supply)?;
     let empty = ObjectEnvironment::default();
     let objects = supply
         .observation
@@ -453,7 +615,7 @@ fn evaluate_selected_protocol_slot_with(
     .with_clock_declarations(clock_declarations(package)?)
     .with_reference_origins(reference_origins)
     .run_protocol_frame(
-        ReaderNode::root(&projection),
+        ReaderNode::root(projection),
         frame,
         unavailable,
         binder_slots,
@@ -641,6 +803,33 @@ fn evaluate_state_clause(
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     meter: &mut Meter,
 ) -> Result<ClauseEvaluation, CallFailure> {
+    let world = package
+        .world()
+        .map_err(|failure| refusal(package, failure))?;
+    evaluate_state_clause_with_types(package, name, observations, world.types(), meter)
+}
+
+#[implements("FR-940-AC-39")]
+#[implements("FR-107-AC-23")]
+pub(crate) fn evaluate_state_clause_with_types(
+    package: &BarePackage<'_>,
+    name: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    meter: &mut Meter,
+) -> Result<ClauseEvaluation, CallFailure> {
+    evaluate_state_clause_observed(package, name, observations, types, meter, None)
+}
+
+#[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+fn evaluate_state_clause_observed(
+    package: &BarePackage<'_>,
+    name: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    meter: &mut Meter,
+    limits: Option<super::ConsequentObservationLimits>,
+) -> Result<ClauseEvaluation, CallFailure> {
     use fsl_semantics::model::clause_observation::Observation;
     let clause = state_clause(package, name, observations)?;
     let world = package
@@ -670,9 +859,10 @@ fn evaluate_state_clause(
         pre,
         bindings,
         reference_origins,
-        trail,
+        mut trail,
         receiver_path,
     } = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
+    trail.consequents = limits.map(super::ConsequentObservation::new);
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
         clause
             .projection()
@@ -680,17 +870,26 @@ fn evaluate_state_clause(
             .into_iter()
             .map(|location| (location, Observation::Pre))
             .collect();
-    let (evaluation, trail) =
-        Machine::with_world(World::Bytes(&world), current, pre, Some(&reads), meter, &[])
-            .with_clock_declarations(clock_declarations(package)?)
-            .with_reference_origins(reference_origins)
-            .with_trail(trail)
-            .run_traced(
-                ReaderNode::root(clause.projection()),
-                clause.projection().frame_slots(),
-                bindings,
-            )
-            .map_err(CallFailure::Fault)?;
+    let (evaluation, trail) = Machine::with_world(
+        World::BytesWithTypes {
+            world: &world,
+            types,
+        },
+        current,
+        pre,
+        Some(&reads),
+        meter,
+        &[],
+    )
+    .with_clock_declarations(clock_declarations(package)?)
+    .with_reference_origins(reference_origins)
+    .with_trail(trail)
+    .run_traced(
+        ReaderNode::root(clause.projection()),
+        clause.projection().frame_slots(),
+        bindings,
+    )
+    .map_err(CallFailure::Fault)?;
     Ok(ClauseEvaluation::new(evaluation, trail, receiver_path))
 }
 
@@ -706,10 +905,16 @@ fn evaluate_state_clause(
 ///
 /// An internal fault when the claim or its predicate does not read, which
 /// the package form of the claim has already established.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface"
+)]
+#[implements("FR-940-AC-39")]
 pub(crate) fn evaluate_state_graph_predicate(
     package: &BarePackage<'_>,
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
-    role: fsl_semantics::check::PredicateRole,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    role: fsl_semantics::source::PredicateRole,
     objects: &ObjectEnvironment,
     over: StateGraphOver,
     further: Vec<Value>,
@@ -719,25 +924,29 @@ pub(crate) fn evaluate_state_graph_predicate(
     let predicate = package
         .project_state_graph_predicate(claim, role)
         .map_err(|_| fault("state-graph-predicate-projects"))?;
-    evaluate_projected_state_predicate(package, &predicate, objects, over, further, meter)
+    evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, meter)
 }
 
+#[implements("FR-940-AC-39")]
 pub(crate) fn evaluate_probability_predicate(
     package: &BarePackage<'_>,
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    predicate: &filament_exact::NodeKey,
     objects: &ObjectEnvironment,
     over: Option<filament_exact::ObjectReference>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
     let predicate = package
-        .project_probability_predicate(claim)
+        .project_probability_predicate_node(claim, predicate)
         .map_err(|_| InternalFault::new("FR-940", "probability-predicate-projects"))?;
     let over = over.map_or(StateGraphOver::None, StateGraphOver::Bound);
-    evaluate_projected_state_predicate(package, &predicate, objects, over, Vec::new(), meter)
+    evaluate_projected_state_predicate(package, types, &predicate, objects, over, Vec::new(), meter)
 }
 
 fn evaluate_projected_state_predicate(
     package: &BarePackage<'_>,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
     predicate: &fsl_package::BareStatePredicate,
     objects: &ObjectEnvironment,
     over: StateGraphOver,
@@ -761,7 +970,10 @@ fn evaluate_projected_state_predicate(
     // reads carry FR-107's model-read charge; the same family here.
     let reads = std::collections::BTreeMap::new();
     let mut machine = Machine::with_world(
-        World::Bytes(&world),
+        World::BytesWithTypes {
+            world: &world,
+            types,
+        },
         objects,
         None,
         Some(&reads),
@@ -874,7 +1086,7 @@ impl ProjectedReward {
     /// the projection cannot read, or of a node that is no function.
     pub fn of(
         package: &BarePackage<'_>,
-        reward: &fsl_semantics::check::ReadReward,
+        reward: &fsl_semantics::source::ReadReward,
     ) -> Result<Self, BareSelectionFailure> {
         let projection = package.project_clause_function(&reward.function)?;
         let selected = projection.selected_function().ok_or_else(|| {
@@ -929,9 +1141,10 @@ impl super::clause_set::ClauseHost for BarePackage<'_> {
         &self,
         name: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        evaluate_state_clause(self, name, observations, meter)
+        evaluate_state_clause_with_types(self, name, observations, types, meter)
     }
 }
 const SOURCE_DECLARATION: &str = "needs-source-declaration";
@@ -1087,9 +1300,20 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate(
         &self,
-        _expression: &fsl_semantics::check::CheckedExpression,
+        _expression: &fsl_semantics::source::CheckedExpression,
         _arguments: Vec<Value>,
         _objects: &ObjectEnvironment,
+        _meter: &mut Meter,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(unmet(self, SOURCE_CHECKED_FORM))
+    }
+
+    fn evaluate_with_session_limits(
+        &self,
+        _expression: &fsl_semantics::source::CheckedExpression,
+        _arguments: Vec<Value>,
+        _objects: &ObjectEnvironment,
+        _session: filament_eval::SessionLimits,
         _meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
         Err(unmet(self, SOURCE_CHECKED_FORM))
@@ -1172,6 +1396,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)] // each value is an explicit evaluation input
+    #[implements("FR-337-AC-11", "FR-125-AC-18")]
     fn evaluate_model_holds(
         &self,
         atom: &super::HoldsAtom,
@@ -1186,37 +1411,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         let term = self
             .project_holds(&atom.clause, atom.position)
             .map_err(|failure| refusal(self, failure))?;
-        let arguments = clause_arguments(&term, &over, captures)?;
-        let reads = BTreeMap::new();
-        let mut machine = Machine::with_world(
-            World::Bytes(&world),
+        evaluate_model_term(
+            &world,
+            &term,
+            &over,
+            absent_population,
+            captures,
             objects,
-            None,
-            Some(&reads),
+            reference_bindings,
             meter,
-            &[],
         )
-        .with_reference_bindings(reference_bindings);
-        if let Some(population) = absent_population {
-            let Value::Reference(key) = &over else {
-                return Err(CallFailure::Fault(InternalFault::new(
-                    "FR-125",
-                    "absent-model-over-is-reference",
-                )));
-            };
-            for (slot, binder) in term.binders() {
-                if matches!(binder, ClauseBinder::Over | ClauseBinder::Trigger) {
-                    machine = machine.with_absent_key(*slot, population.to_owned(), key.clone());
-                }
-            }
-        }
-        machine
-            .run(
-                ReaderNode::root(term.projection()),
-                term.projection().frame_slots(),
-                arguments,
-            )
-            .map_err(CallFailure::Fault)
     }
 
     fn evaluate_holds_traced(
@@ -1293,6 +1497,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .map_err(CallFailure::Fault)
     }
 
+    #[implements("FR-337-AC-11", "FR-125-AC-18")]
     fn evaluate_model_guard(
         &self,
         clause: &NodeKey,
@@ -1309,43 +1514,307 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
             })?;
-        let arguments = clause_arguments(&term, &over, &[])?;
-        let reads = BTreeMap::new();
-        let mut machine = Machine::with_world(
-            World::Bytes(&world),
-            objects,
-            None,
-            Some(&reads),
-            meter,
+        evaluate_model_term(
+            &world,
+            &term,
+            &over,
+            absent_population,
             &[],
+            objects,
+            reference_bindings,
+            meter,
         )
-        .with_reference_bindings(reference_bindings);
-        if let Some(population) = absent_population {
-            let Value::Reference(key) = &over else {
-                return Err(CallFailure::Fault(InternalFault::new(
-                    "FR-125",
-                    "absent-model-over-is-reference",
-                )));
-            };
-            for (slot, binder) in term.binders() {
-                if matches!(binder, ClauseBinder::Over | ClauseBinder::Trigger) {
-                    machine = machine.with_absent_key(*slot, population.to_owned(), key.clone());
-                }
-            }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_holds_for_use(
+        &self,
+        atom: &super::HoldsAtom,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, super::TemporalUseFailure> {
+        if &atom.clause != claim.node() {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-940",
+                "consuming-claim-matches-clause",
+            ))
+            .into());
         }
-        machine
+        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let term = self
+            .project_holds_for_use(claim, atom.position, native_budget)
+            .map_err(|failure| match failure {
+                fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                    super::TemporalUseFailure::Call(refusal(self, failure))
+                }
+                fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                    super::TemporalUseFailure::Use(failure)
+                }
+            })?;
+        let arguments = clause_arguments(&term, &over, captures)?;
+        Machine::from_bare_package(&world, objects, meter)
             .run(
                 ReaderNode::root(term.projection()),
                 term.projection().frame_slots(),
                 arguments,
             )
-            .map_err(CallFailure::Fault)
+            .map_err(|fault| super::TemporalUseFailure::Call(CallFailure::Fault(fault)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_package_capture_for_use(
+        &self,
+        clause: &NodeKey,
+        index: usize,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, super::TemporalUseFailure> {
+        if clause != claim.node() {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-940",
+                "consuming-claim-matches-clause",
+            ))
+            .into());
+        }
+        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let term = self
+            .project_capture_for_use(claim, index, native_budget)
+            .map_err(|failure| match failure {
+                fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                    super::TemporalUseFailure::Call(refusal(self, failure))
+                }
+                fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                    super::TemporalUseFailure::Use(failure)
+                }
+            })?;
+        let arguments = clause_arguments(&term, &over, captures)?;
+        Machine::from_bare_package(&world, objects, meter)
+            .run(
+                ReaderNode::root(term.projection()),
+                term.projection().frame_slots(),
+                arguments,
+            )
+            .map_err(|fault| super::TemporalUseFailure::Call(CallFailure::Fault(fault)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-337-AC-11", "FR-125-AC-18")]
+    fn evaluate_model_holds_for_use(
+        &self,
+        atom: &super::HoldsAtom,
+        over: Value,
+        absent_population: Option<&str>,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, super::TemporalUseFailure> {
+        if &atom.clause != claim.node() {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-940",
+                "consuming-claim-matches-clause",
+            ))
+            .into());
+        }
+        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let term = self
+            .project_holds_for_use(claim, atom.position, native_budget)
+            .map_err(|failure| match failure {
+                fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                    super::TemporalUseFailure::Call(refusal(self, failure))
+                }
+                fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                    super::TemporalUseFailure::Use(failure)
+                }
+            })?;
+        evaluate_model_term(
+            &world,
+            &term,
+            &over,
+            absent_population,
+            captures,
+            objects,
+            reference_bindings,
+            meter,
+        )
+        .map_err(super::TemporalUseFailure::Call)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_holds_traced_for_use(
+        &self,
+        atom: &super::HoldsAtom,
+        binders: super::HoldsBinders<'_>,
+        objects: &ObjectEnvironment,
+        observation: super::ObservationIdentity,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<ClauseEvaluation, super::TemporalUseFailure> {
+        if &atom.clause != claim.node() {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-940",
+                "consuming-claim-matches-clause",
+            ))
+            .into());
+        }
+        let super::HoldsBinders { over, captures } = binders;
+        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let term = self
+            .project_holds_for_use(claim, atom.position, native_budget)
+            .map_err(|failure| match failure {
+                fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                    super::TemporalUseFailure::Call(refusal(self, failure))
+                }
+                fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                    super::TemporalUseFailure::Use(failure)
+                }
+            })?;
+        let arguments = clause_arguments(&term, &Value::Reference(over.clone()), captures)?;
+        // `over` is the condition's receiver: a value read from it is rooted
+        // at its declared object identity (FR-107 "The receiver path"), at
+        // whichever local slot the projection gave it.
+        let subject = super::s6a::separation::ValuePathSubject::Object(over.clone());
+        let mut trail = super::s6a::separation::Trail::new(observation.clone(), None);
+        trail.receiver = Some(over.clone());
+        trail.bindings = term.binders().iter().fold(
+            vec![None; arguments.len()],
+            |mut bindings, (slot, binder)| {
+                if *binder == ClauseBinder::Over {
+                    if let Some(entry) = bindings.get_mut(*slot) {
+                        *entry = Some(subject.clone());
+                    }
+                }
+                bindings
+            },
+        );
+        let (evaluation, trail) = Machine::from_bare_package(&world, objects, meter)
+            .with_trail(trail)
+            .run_traced(
+                ReaderNode::root(term.projection()),
+                term.projection().frame_slots(),
+                arguments,
+            )
+            .map_err(|fault| super::TemporalUseFailure::Call(CallFailure::Fault(fault)))?;
+        Ok(ClauseEvaluation::new(
+            evaluation,
+            trail,
+            Some(super::RuntimeValuePath {
+                observation,
+                subject,
+                steps: Vec::new(),
+            }),
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn evaluate_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, super::TemporalUseFailure> {
+        if clause != claim.node() {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-940",
+                "consuming-claim-matches-clause",
+            ))
+            .into());
+        }
+        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let term = self
+            .project_guard_for_use(claim, native_budget)
+            .map_err(|failure| match failure {
+                fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                    super::TemporalUseFailure::Call(refusal(self, failure))
+                }
+                fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                    super::TemporalUseFailure::Use(failure)
+                }
+            })?
+            .ok_or_else(|| {
+                CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
+            })?;
+        let arguments = clause_arguments(&term, &over, &[])?;
+        Machine::from_bare_package(&world, objects, meter)
+            .run(
+                ReaderNode::root(term.projection()),
+                term.projection().frame_slots(),
+                arguments,
+            )
+            .map_err(|fault| super::TemporalUseFailure::Call(CallFailure::Fault(fault)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-337-AC-11", "FR-125-AC-18")]
+    fn evaluate_model_guard_for_use(
+        &self,
+        clause: &NodeKey,
+        over: Value,
+        absent_population: Option<&str>,
+        objects: &ObjectEnvironment,
+        reference_bindings: &crate::simulation::model::ReferenceBindings,
+        meter: &mut Meter,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Evaluation, super::TemporalUseFailure> {
+        if clause != claim.node() {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-940",
+                "consuming-claim-matches-clause",
+            ))
+            .into());
+        }
+        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let term = self
+            .project_guard_for_use(claim, native_budget)
+            .map_err(|failure| match failure {
+                fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                    super::TemporalUseFailure::Call(refusal(self, failure))
+                }
+                fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                    super::TemporalUseFailure::Use(failure)
+                }
+            })?
+            .ok_or_else(|| {
+                CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
+            })?;
+        evaluate_model_term(
+            &world,
+            &term,
+            &over,
+            absent_population,
+            &[],
+            objects,
+            reference_bindings,
+            meter,
+        )
+        .map_err(super::TemporalUseFailure::Call)
     }
 
     fn evaluate_hyper_holds(
         &self,
-        clause: &fsl_semantics::check::CheckedHyperClause,
-        atom: fsl_semantics::check::FormulaNodeId,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
         meter: &mut Meter,
@@ -1355,7 +1824,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate_step_predicate(
         &self,
-        _clause: &fsl_semantics::check::CheckedHyperClause,
+        _clause: &filament_checked::model::hyper::CheckedHyperClause,
         _part: crate::hyper::MatchPart,
         _conjunct: usize,
         _labels: &[crate::hyper::StepLabel<'_>],
@@ -1364,13 +1833,19 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         Err(unmet(self, SOURCE_CHECKED_FORM))
     }
 
-    fn evaluate_clause(
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    fn evaluate_clause_with_observation(
         &self,
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         meter: &mut Meter,
+        limits: Option<super::ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        evaluate_state_clause(self, clause, observations, meter)
+        if limits.is_none() {
+            return evaluate_state_clause(self, clause, observations, meter);
+        }
+        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        evaluate_state_clause_observed(self, clause, observations, world.types(), meter, limits)
     }
 
     fn evaluate_clause_set(
@@ -1381,7 +1856,8 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         )],
         limits: filament_exact::ScalarLimits,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        super::clause_set::evaluate(self, clauses, limits)
+        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        super::clause_set::evaluate(self, clauses, limits, world.types())
     }
 
     fn evaluate_value_invariants(
@@ -1435,7 +1911,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _clause: &QualifiedName,
         _observations: &fsl_semantics::model::observation::AdmittedObservations,
         _field: &str,
-        _written: &fsl_semantics::check::Written,
+        _written: &fsl_semantics::source::Written,
         _meter: &mut Meter,
     ) -> Result<Option<super::collection_write::WrittenCollection>, CallFailure> {
         Err(unmet(self, SOURCE_DECLARATION))
@@ -1567,7 +2043,7 @@ mod tests {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "bare-call-test".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions.push(
             FunctionDeclaration::new(
@@ -1600,6 +2076,7 @@ mod tests {
         fsl_package::CheckedPackage,
         fsl_semantics::model::intake::PackageInput,
     ) {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let model_bytes =
             include_bytes!("../../../../examples/config-version/model.semantic-ir.json");
         let models = fsl_semantics::model::intake::package_input([model_bytes.as_slice()])
@@ -1611,6 +2088,7 @@ mod tests {
              function gives using v(): Sequence<Integer>[0, 3] pure { sequence[1] }\n\
              function population_source using v(p: Population<M::ConfigVersion>[3]): Integer pure { 1 }\n";
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "bare-call-types"),
             "bare-call-types.native",
             source_text.as_bytes(),
@@ -1650,6 +2128,7 @@ mod tests {
     #[trace("FR-390-AC-23", "FR-230-AC-71", "TC-3084")]
     #[test]
     fn generated_owner_without_population_keeps_public_admission_strict_and_clock_closed() {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         use super::super::protocol_slot::{ProtocolSuppliedValue, SuppliedValue};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
         let mut document: serde_json::Value = serde_json::from_slice(include_bytes!(
@@ -1685,6 +2164,7 @@ mod tests {
               finish End as (outcome: Boolean) { true };\n\
             }";
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "generated-origins"),
             "generated-origins.native",
             source.as_bytes(),
@@ -1718,7 +2198,7 @@ mod tests {
         );
         let state = fsl_semantics::model::state::StateModel::new(
             source.graph().model_inputs(),
-            source.graph().scope().types(),
+            source.graph().evaluator_scope().types(),
             &models,
             ModelNormalizationLimits::default(),
         )
@@ -2035,12 +2515,14 @@ mod tests {
     #[trace("FR-945-AC-2", "FR-650-AC-6")]
     #[test]
     fn unsupported_body_root_operation_keeps_generic_refusal_details() {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let models = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
             .expect("the package selects no models");
         let source_text = "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
              function gives using v(): Set<Integer>[0, 3] pure { set[1] }\n";
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "bare-call-operation"),
             "bare-call-operation.native",
             source_text.as_bytes(),

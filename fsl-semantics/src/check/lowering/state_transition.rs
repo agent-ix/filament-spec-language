@@ -10,23 +10,26 @@
 //! eligible. An ineligible pair gets nothing and is not refused.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 
 use filament_exact::{EffectiveId, Identifier, NodeKey, ValueType};
+use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 
-use super::NodeRef;
 use super::state::OperationBinding;
-use super::{LoweredClause, Lowering, fault, refuse};
+use super::NodeRef;
+use super::SemanticGraph;
+use super::{fault, refuse, LoweredClause, Lowering};
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
     BindingValue, BodyTerm, GroupTerm, LawRole, LeafTerm, MemberTerm, NodeTag, Operation, Operator,
 };
-use crate::check::refusal::{CheckCause, CheckRefusal, KeyFault};
+use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::model::domain_package::{DomainPackageRecord, NativeValueType, ValueTypeRef};
 use crate::model::operation::OperationDeclaration;
 use crate::value::member::Member;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 
 /// One lowered `pre` or `post` clause, as the transition pass reads it.
 pub(crate) struct TransitionClause<'a> {
@@ -128,7 +131,7 @@ impl Lowering<'_> {
     pub(crate) fn state_transitions(
         &mut self,
         clauses: &[TransitionClause<'_>],
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         // The lock must select the protocol profile (FSpec FR-341 `laws`).
         if self.protocol_profile.is_none() {
             return Ok(());
@@ -152,7 +155,7 @@ impl Lowering<'_> {
         &mut self,
         group: &[&'c TransitionClause<'c>],
         built: &mut Built,
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         let Some(first) = group.first() else {
             return Ok(());
         };
@@ -228,7 +231,7 @@ impl Lowering<'_> {
         &self,
         entry: &DeclarationKey,
         location: &Location,
-    ) -> Result<bool, CheckRefusal> {
+    ) -> Result<bool, SemanticCheckRefusal> {
         let (_, model) = self.model_owner(entry, location)?;
         Ok(matches!(
             model.record(entry),
@@ -245,7 +248,7 @@ impl Lowering<'_> {
         field: &str,
         clauses: &OperationClauses<'_, '_>,
         built: &mut Built,
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         let OperationClauses {
             object,
             binding,
@@ -383,7 +386,7 @@ impl Lowering<'_> {
         boolean: NodeKey,
         location: &Location,
         built: &mut Built,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let keys = set.keys();
         if let [only] = keys.as_slice() {
             return only
@@ -500,48 +503,36 @@ impl Lowering<'_> {
         field: &str,
         visited: &mut BTreeSet<NodeKey>,
     ) -> Option<NodeKey> {
-        if !visited.insert(node.clone()) {
-            return None;
-        }
-        let semantic = self.graph.node(node.clone())?;
-        let application = semantic.content.body.application_term()?;
-        if semantic.content.node_tag != NodeTag::Expression {
-            return None;
-        }
-        if application.operator == Operator::Pre {
-            return None;
-        }
-        if application.operator == Operator::Query
-            && matches!(
-                &application.operation.member,
-                Some(Member::Field { declaration, name, .. })
-                    if *declaration == object && name.as_str() == field
-            )
-            && self.is_deref_of(application.arguments.first(), self_parameter.clone())
-        {
-            return Some(node);
-        }
-        application
-            .arguments
-            .iter()
-            .flat_map(MemberTerm::leaves)
-            .find_map(|leaf| match leaf {
-                LeafTerm::Reference { target } => target.admitted().and_then(|target| {
-                    self.subject_read(
-                        target.clone(),
-                        self_parameter.clone(),
-                        object.clone(),
-                        field,
-                        visited,
-                    )
-                }),
-                LeafTerm::Literal { .. } | LeafTerm::DependencyReference { .. } => None,
-            })
+        let Ok(found) = fold(
+            &mut SubjectRead {
+                graph: &self.graph,
+                self_parameter: &self_parameter,
+                object: &object,
+                field,
+                visited,
+            },
+            node,
+        );
+        found
     }
+}
 
+/// The walk of [`Lowering::subject_read`] on the heap stack of [`fold`]: the
+/// references of a node's arguments are entered in argument order, each
+/// first marked in `visited`, and the first node that holds the subject
+/// ends the walk.
+struct SubjectRead<'a> {
+    graph: &'a SemanticGraph,
+    self_parameter: &'a NodeKey,
+    object: &'a NodeKey,
+    field: &'a str,
+    visited: &'a mut BTreeSet<NodeKey>,
+}
+
+impl SubjectRead<'_> {
     /// Whether `argument` is the reference to `filament.op.model.deref` of
     /// the `self` parameter node.
-    fn is_deref_of(&self, argument: Option<&MemberTerm>, self_parameter: NodeKey) -> bool {
+    fn is_deref_of(&self, argument: Option<&MemberTerm>) -> bool {
         let Some(MemberTerm::Leaf(LeafTerm::Reference { target })) = argument else {
             return false;
         };
@@ -555,7 +546,334 @@ impl Lowering<'_> {
         application.operator == Operator::Deref
             && matches!(
                 application.arguments.first(),
-                Some(MemberTerm::Leaf(LeafTerm::Reference { target })) if target.admitted() == Some(&self_parameter)
+                Some(MemberTerm::Leaf(LeafTerm::Reference { target })) if target.admitted() == Some(self.self_parameter)
             )
+    }
+}
+
+impl Fold for SubjectRead<'_> {
+    type Node = NodeKey;
+    type Frame = ();
+    type Out = Option<NodeKey>;
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        node: NodeKey,
+        kids: &mut Kids<'_, '_, NodeKey>,
+    ) -> Result<Entered<(), Option<NodeKey>>, Infallible> {
+        if !self.visited.insert(node.clone()) {
+            return Ok(Entered::Done(None));
+        }
+        let Some(application) = self
+            .graph
+            .node(node.clone())
+            .filter(|semantic| semantic.content.node_tag == NodeTag::Expression)
+            .and_then(|semantic| semantic.content.body.application_term())
+        else {
+            return Ok(Entered::Done(None));
+        };
+        if application.operator == Operator::Pre {
+            return Ok(Entered::Done(None));
+        }
+        if application.operator == Operator::Query
+            && matches!(
+                &application.operation.member,
+                Some(Member::Field { declaration, name, .. })
+                    if declaration == self.object && name.as_str() == self.field
+            )
+            && self.is_deref_of(application.arguments.first())
+        {
+            return Ok(Entered::Done(Some(node)));
+        }
+        for leaf in application.arguments.iter().flat_map(MemberTerm::leaves) {
+            if let LeafTerm::Reference { target } = leaf {
+                if let Some(target) = target.admitted() {
+                    kids.push(target.clone());
+                }
+            }
+        }
+        Ok(Entered::Open(()))
+    }
+
+    fn after_child(&mut self, (): &mut (), found: &Option<NodeKey>) -> Result<Flow, Infallible> {
+        Ok(if found.is_some() {
+            Flow::Skip
+        } else {
+            Flow::Continue
+        })
+    }
+
+    fn exit(
+        &mut self,
+        (): (),
+        kids: &mut [Option<NodeKey>],
+    ) -> Result<Option<NodeKey>, Infallible> {
+        Ok(kids.iter_mut().find_map(Option::take))
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_tests {
+    use super::super::NodeContent;
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::PathSegment;
+    use ix_trace_rs::trace;
+
+    fn key(label: &str) -> NodeKey {
+        NodeKey::new(
+            "fixture".to_owned(),
+            vec![PathSegment::Text(label.to_owned())],
+            0,
+        )
+        .expect("a fixture key is a valid structural identity")
+    }
+
+    fn named(index: usize) -> NodeKey {
+        key(&format!("n{index}"))
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Kind {
+        /// An application that only holds its references.
+        Plain,
+        /// A `pre` application: the walk does not read below it.
+        Pre,
+        /// `deref(self).field`: the subject.
+        Hit,
+        /// A read of the field of another object: not the subject.
+        Decoy,
+        /// A node that is not an expression.
+        Value,
+    }
+
+    fn insert(graph: &mut SemanticGraph, at: &NodeKey, kind: Kind, children: &[NodeKey]) {
+        let reference = |key: &NodeKey| MemberTerm::reference(key.clone());
+        let mut arguments: Vec<MemberTerm> = Vec::new();
+        let (operator, member) = match kind {
+            Kind::Plain | Kind::Value => (Operator::Binary, None),
+            Kind::Pre => (Operator::Pre, None),
+            Kind::Hit | Kind::Decoy => {
+                arguments.push(reference(&key("deref")));
+                let object = if matches!(kind, Kind::Hit) {
+                    "object"
+                } else {
+                    "other"
+                };
+                (
+                    Operator::Query,
+                    Some(Member::Field {
+                        declaration: key(object),
+                        name: Identifier::new("f").expect("a name"),
+                        explicit_deref: None,
+                        population: None,
+                    }),
+                )
+            }
+        };
+        arguments.extend(children.iter().map(reference));
+        if matches!(kind, Kind::Decoy) {
+            arguments.push(reference(&key("missing")));
+        }
+        graph.replace_declared_node(
+            at.clone(),
+            NodeContent {
+                node_tag: if matches!(kind, Kind::Value) {
+                    NodeTag::Value
+                } else {
+                    NodeTag::Expression
+                },
+                semantic_form: "test",
+                semantic_type: None,
+                declaration: None,
+                owner: None,
+                owner_model: None,
+                body: BodyTerm::application(
+                    operator,
+                    Operation {
+                        member,
+                        ..Operation::plain("filament.op.test")
+                    },
+                    key("type"),
+                    arguments,
+                ),
+            },
+        );
+    }
+
+    /// A graph with the `deref(self)` node and the expression nodes `kinds`
+    /// name, whose children are `edges`.
+    fn graph_of(kinds: &[Kind], edges: &[Vec<usize>]) -> SemanticGraph {
+        let mut graph = SemanticGraph::default();
+        graph.replace_declared_node(
+            key("deref"),
+            NodeContent {
+                node_tag: NodeTag::Expression,
+                semantic_form: "test",
+                semantic_type: None,
+                declaration: None,
+                owner: None,
+                owner_model: None,
+                body: BodyTerm::application(
+                    Operator::Deref,
+                    Operation::plain("filament.op.model.deref"),
+                    key("type"),
+                    vec![MemberTerm::reference(key("self"))],
+                ),
+            },
+        );
+        for (index, kind) in kinds.iter().enumerate() {
+            let children: Vec<NodeKey> = edges[index].iter().map(|child| named(*child)).collect();
+            insert(&mut graph, &named(index), *kind, &children);
+        }
+        graph
+    }
+
+    /// The old recursive body of [`Lowering::subject_read`].
+    fn subject_read_recursive(walk: &mut SubjectRead<'_>, node: NodeKey) -> Option<NodeKey> {
+        if !walk.visited.insert(node.clone()) {
+            return None;
+        }
+        let semantic = walk.graph.node(node.clone())?;
+        let application = semantic.content.body.application_term()?;
+        if semantic.content.node_tag != NodeTag::Expression {
+            return None;
+        }
+        if application.operator == Operator::Pre {
+            return None;
+        }
+        if application.operator == Operator::Query
+            && matches!(
+                &application.operation.member,
+                Some(Member::Field { declaration, name, .. })
+                    if declaration == walk.object && name.as_str() == walk.field
+            )
+            && walk.is_deref_of(application.arguments.first())
+        {
+            return Some(node);
+        }
+        application
+            .arguments
+            .iter()
+            .flat_map(MemberTerm::leaves)
+            .find_map(|leaf| match leaf {
+                LeafTerm::Reference { target } => target
+                    .admitted()
+                    .and_then(|target| subject_read_recursive(walk, target.clone())),
+                LeafTerm::Literal { .. } | LeafTerm::DependencyReference { .. } => None,
+            })
+    }
+
+    /// Every operand list of node `index` over the later nodes of `size`:
+    /// none, one or two (repeats allowed).
+    fn choices(index: usize, size: usize) -> Vec<Vec<usize>> {
+        let mut found = vec![vec![]];
+        for first in index + 1..size {
+            found.push(vec![first]);
+            for second in index + 1..size {
+                found.push(vec![first, second]);
+            }
+        }
+        found
+    }
+
+    /// FR-356-AC-11: the walk of `subject_read` returns the first subject
+    /// the recursive body found, and marks the same nodes visited, on every
+    /// acyclic graph of four nodes (up to two references each, repeats
+    /// included) over each assignment of the five node kinds.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_subject_read_matches_recursive() {
+        const SIZE: usize = 4;
+        let kinds = [Kind::Plain, Kind::Pre, Kind::Hit, Kind::Decoy, Kind::Value];
+        let mut edge_sets: Vec<Vec<Vec<usize>>> = vec![vec![]];
+        for index in 0..SIZE {
+            let mut next = Vec::new();
+            for set in &edge_sets {
+                for operands in choices(index, SIZE) {
+                    let mut grown = set.clone();
+                    grown.push(operands);
+                    next.push(grown);
+                }
+            }
+            edge_sets = next;
+        }
+        let (mut found, mut missed, mut later_hits) = (0_usize, 0_usize, 0_usize);
+        for edges in &edge_sets {
+            for code in 0..kinds.len().pow(SIZE as u32) {
+                let assigned: Vec<Kind> = (0..SIZE)
+                    .map(|index| kinds[(code / kinds.len().pow(index as u32)) % kinds.len()])
+                    .collect();
+                let graph = graph_of(&assigned, edges);
+                let (self_parameter, object) = (key("self"), key("object"));
+                let (mut walked, mut recursed) = (BTreeSet::new(), BTreeSet::new());
+                let run = |visited: &mut BTreeSet<NodeKey>, recursive: bool| {
+                    let mut walk = SubjectRead {
+                        graph: &graph,
+                        self_parameter: &self_parameter,
+                        object: &object,
+                        field: "f",
+                        visited,
+                    };
+                    if recursive {
+                        subject_read_recursive(&mut walk, named(0))
+                    } else {
+                        let Ok(found) = fold(&mut walk, named(0));
+                        found
+                    }
+                };
+                let (left, right) = (run(&mut walked, false), run(&mut recursed, true));
+                assert_eq!(
+                    (&left, &walked),
+                    (&right, &recursed),
+                    "{assigned:?} {edges:?}"
+                );
+                if left.is_some() {
+                    found += 1;
+                    later_hits += usize::from(
+                        assigned
+                            .iter()
+                            .filter(|kind| matches!(kind, Kind::Hit))
+                            .count()
+                            > 1,
+                    );
+                } else {
+                    missed += 1;
+                }
+            }
+        }
+        assert!(
+            found > 10_000 && missed > 0 && later_hits > 0,
+            "{found} {missed} {later_hits}"
+        );
+    }
+
+    /// FR-356-AC-11: the subject at the end of a chain of 100,000
+    /// references is found on a 512 KiB stack.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_subject_read_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let mut graph = graph_of(&[], &[]);
+            for index in 0..DEPTH {
+                insert(&mut graph, &named(index), Kind::Plain, &[named(index + 1)]);
+            }
+            insert(&mut graph, &named(DEPTH), Kind::Hit, &[]);
+            let mut visited = BTreeSet::new();
+            let found = fold(
+                &mut SubjectRead {
+                    graph: &graph,
+                    self_parameter: &key("self"),
+                    object: &key("object"),
+                    field: "f",
+                    visited: &mut visited,
+                },
+                named(0),
+            );
+            assert_eq!(found, Ok(Some(named(DEPTH))));
+            assert_eq!(visited.len(), DEPTH + 1);
+        });
     }
 }

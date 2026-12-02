@@ -395,6 +395,7 @@ fn package_workflow_roles_runs_the_complete_body_and_tears_down() {
 /// identity in both graphs, and a blocked continuation replays without source.
 #[trace("TC-2958", "FR-940-AC-6", "FR-208", "FR-208-AC-2", "FR-206", "FR-850")]
 #[test]
+#[trace("FR-1048-AC-5")]
 fn package_workflow_roles_bounds_instances_and_executes_owned_attempts() {
     use fsl_eval::simulation::protocol::StepKind;
     let controls = repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker");
@@ -425,6 +426,7 @@ fn package_workflow_roles_bounds_instances_and_executes_owned_attempts() {
 /// role bindings retain the source route's typed refusal before exploration.
 #[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-5", "FR-531", "FR-850")]
 #[test]
+#[trace("FR-1048-AC-5")]
 fn package_workflow_roles_empty_universe_and_binding_refusal() {
     let ws = Workspace::new("package-workflow-role-empty");
     let controls = channel_send("Released", "order", "order.n = k.v")
@@ -520,6 +522,8 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     };
     let outcome = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject,
             workers: 1,
             temporal_clock_selections: &[],
@@ -610,16 +614,18 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     }
     let unit = std::fs::read(ws.path("program.fsl")).expect("source bytes");
     let model = std::fs::read(ws.path("model.json")).expect("model bytes");
-    let wire = crate::model_settle::request(
+    let wire = crate::model_settle_support::request(
         compiled.checked(),
         &[],
         &model,
         documents.snapshots.iter(),
         &unit,
     );
-    let (node, occurrence) = crate::model_settle::protocol_anchor(compiled.checked(), "Flow");
-    let envelope =
-        |payload| crate::model_settle::envelope_at(payload, node.clone(), occurrence.clone());
+    let (node, occurrence) =
+        crate::model_settle_support::protocol_anchor(compiled.checked(), "Flow");
+    let envelope = |payload| {
+        crate::model_settle_support::envelope_at(payload, node.clone(), occurrence.clone())
+    };
     let letters = crate::counter::Letters { atom: |_| None };
     let legitimate = replay_protocol_trace(
         wire.clone(),
@@ -681,6 +687,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
                 dependencies: &[],
                 identities: &identities,
                 equality: Some(&equality),
+                definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
             },
             &trace_subject,
             &envelope(payload),
@@ -699,10 +706,10 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     }
 }
 
-/// Other declared lifetimes remain an explicit package capability boundary.
-#[trace("TC-2958", "FR-940-AC-6", "FR-531", "FR-208")]
+/// Scope and until lifetimes retain the source route's settlement and replay.
+#[trace("TC-2958", "FR-940-AC-6", "FR-531", "FR-208", "FR-1048-AC-5")]
 #[test]
-fn package_workflow_roles_other_lifetimes_remain_named_refusals() {
+fn package_role_scope_and_until_lifetimes_preserve_source_settlement() {
     for lifetime in ["scope", "until(true)"] {
         let ws = Workspace::new(&format!("package-workflow-role-lifetime-{lifetime}"));
         let controls =
@@ -722,21 +729,253 @@ fn package_workflow_roles_other_lifetimes_remain_named_refusals() {
         let (path, _) = package_request(&ws, &path);
         std::fs::remove_file(ws.path("program.fsl")).expect("remove source");
         let package = analyze(&path);
-        let item = package.item(0);
-        let diagnostic = &item["record"]["diagnostic"];
-        assert_eq!(diagnostic["code"], "unsupported_construct", "{item}");
-        assert_eq!(diagnostic["cause"], "not-yet-implemented", "{item}");
-        assert_eq!(
-            diagnostic["detail"]["fact"], "replicated-role-lifetime",
-            "{item}"
-        );
-        assert_eq!(
-            diagnostic["detail"]["lifetime"],
-            lifetime.split('(').next().expect("lifetime name"),
-            "{item}"
-        );
-        assert!(item.get("exploration").is_none(), "{item}");
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], source.document()["items"]);
     }
+}
+
+/// Scope retirement is folded into the final owned step on both routes.
+#[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-3")]
+#[test]
+fn package_scope_roles_retire_in_the_last_owned_step() {
+    use fsl_eval::simulation::protocol::StepKind;
+    let ws = Workspace::new("package-scope-role-lifetime");
+    let controls = repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker");
+    let path = workflow_roles_request(&ws, 2, "scope", false, &controls, "closing");
+    let graph = workflow_role_graph(&ws, &path);
+    let mut attempts = 0;
+    for state in &graph {
+        for (step, next) in &state.steps {
+            assert_ne!(step.kind(), StepKind::Retire, "scope has no retire step");
+            if step.kind() == StepKind::Attempt {
+                attempts += 1;
+                assert_eq!(live_workflow_roles(&graph[*next]), 0);
+            }
+        }
+    }
+    assert!(attempts > 0, "a live instance executes Work");
+    workflow_role_parity(&ws, &path, "proved");
+}
+
+/// Until predicates enable retirement only when true, preserving the complete
+/// native state graph and source-absent analysis and replay.
+#[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-1", "FR-208-AC-6")]
+#[test]
+fn package_until_roles_preserve_predicate_enabledness() {
+    use std::collections::BTreeSet;
+
+    use fsl_eval::simulation::protocol::{Sc, StepKind};
+
+    for (predicate, expected, changes) in [
+        ("Worker.v >= 0", "refuted", false),
+        ("Worker.v < 0", "proved", false),
+        ("worker_is_zero(Worker.v)", "refuted", true),
+    ] {
+        let ws = Workspace::new(&format!("package-until-role-{expected}-{changes}"));
+        let controls = if changes {
+            crate::fill::attempt("Work", "inc", "WorkerChanged", "worked", "true")
+                .replace("by w", "by Worker")
+        } else {
+            repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker")
+        };
+        let path = workflow_roles_request(
+            &ws,
+            2,
+            &format!("until({predicate})"),
+            false,
+            &controls,
+            "closing",
+        );
+        if changes {
+            let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("source");
+            ws.write(
+                "program.fsl",
+                unit.replace(
+                    "protocol Flow",
+                    "function worker_is_zero using v(x: Int[0, 3]): Boolean pure { x = 0 }
+                     post WorkerChanged using v on M::Cell::inc { self.v = 1 } protocol Flow",
+                )
+                .as_bytes(),
+            );
+        }
+        let graph = package_protocol_graph(
+            &ws,
+            &path,
+            Sc,
+            &["Planning"],
+            false,
+            false,
+            |source, package| {
+                if !changes {
+                    return;
+                }
+                for system in [source, package] {
+                    let graph = crate::fill::reachable(system);
+                    let mut saw_enabled = false;
+                    let mut saw_disabled = false;
+                    let mut saw_distinct_live_values = false;
+                    for state in &graph {
+                        let key: Value =
+                            serde_json::from_slice(state.key.as_bytes()).expect("state key");
+                        let live: BTreeSet<_> = key["roles"]["entries"]
+                            .as_array()
+                            .expect("role map")
+                            .iter()
+                            .filter(|entry| entry["key"]["role"] == "Worker")
+                            .flat_map(|entry| {
+                                entry["value"]["entries"].as_array().expect("instances")
+                            })
+                            .filter(|entry| entry["value"]["value"] == "live")
+                            .map(|entry| entry["key"]["identity"].as_str().expect("object key"))
+                            .collect();
+                        let actual: BTreeSet<_> = state
+                            .steps
+                            .iter()
+                            .filter(|(step, _)| step.kind() == StepKind::Retire)
+                            .map(|(step, _)| {
+                                step.role_instance().expect("retiring instance").1.clone()
+                            })
+                            .collect();
+                        let mut expected = BTreeSet::new();
+                        let mut live_values = BTreeSet::new();
+                        for object in live {
+                            let value = crate::fill::v(state.state.model(), object);
+                            live_values.insert(value);
+                            let enabled = value == 0;
+                            saw_enabled |= enabled;
+                            saw_disabled |= !enabled;
+                            if enabled {
+                                expected.insert(
+                                    system
+                                        .model()
+                                        .reference_model()
+                                        .object_reference(&crate::fill::key("Cell"), object)
+                                        .expect("worker reference"),
+                                );
+                            }
+                        }
+                        saw_distinct_live_values |= live_values.len() > 1;
+                        assert_eq!(
+                            actual, expected,
+                            "retire is enabled exactly for live workers at v=0"
+                        );
+                    }
+                    assert!(
+                        saw_enabled && saw_disabled,
+                        "Work changes the predicate's truth"
+                    );
+                    assert!(
+                        saw_distinct_live_values,
+                        "live workers with different values test binder identity"
+                    );
+                }
+            },
+        );
+        let retires = graph
+            .iter()
+            .flat_map(|state| &state.steps)
+            .filter(|(step, _)| step.kind() == StepKind::Retire)
+            .count();
+        assert_eq!(retires > 0, expected == "refuted");
+        workflow_role_parity(&ws, &path, expected);
+    }
+}
+
+/// A role predicate reads every declaring object's field and its captured
+/// population's membership on both routes, with no unrelated model fields.
+#[trace("TC-661", "FR-216-AC-6", "FR-208-AC-6", "FR-940-AC-6")]
+#[test]
+fn package_until_footprints_read_the_full_universe_and_captured_population() {
+    use std::collections::BTreeSet;
+
+    use fsl_eval::simulation::protocol::{ProtocolLocation, Sc, StepKind};
+    use fsl_eval::simulation::{independent, Footprint, Location};
+
+    let ws = Workspace::new("package-until-role-footprints");
+    let controls = repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker");
+    let path = workflow_roles_request(
+        &ws,
+        2,
+        "until(worker_nonnegative(Worker.v) and present(lookup<M::Cell>(M::cells, j) absent empty))",
+        false,
+        &controls,
+        "closing",
+    );
+    let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("source");
+    ws.write(
+        "program.fsl",
+        unit.replace(
+            "role Planning on M::Cell;",
+            "capture j: Reference<M::Cell> = k; role Planning on M::Cell;",
+        )
+        .replace(
+            "protocol Flow",
+            "function worker_nonnegative using v(x: Int[0, 3]): Boolean pure { x >= 0 }
+             protocol Flow",
+        )
+        .as_bytes(),
+    );
+    package_protocol_graph(
+        &ws,
+        &path,
+        Sc,
+        &["Planning"],
+        true,
+        false,
+        |source, package| {
+            let source_graph = crate::fill::reachable(source);
+            let objects: BTreeSet<_> = source_graph
+                .iter()
+                .flat_map(|state| &state.steps)
+                .filter(|(step, _)| step.kind() == StepKind::Spawn)
+                .map(|(step, _)| step.role_instance().expect("role instance").1.clone())
+                .collect();
+            assert_eq!(objects.len(), 2);
+            let role = Location::Protocol(ProtocolLocation::Role {
+                instance: 0,
+                role: "Worker".to_owned(),
+            });
+            let fields: BTreeSet<_> = objects
+                .iter()
+                .map(|object| Location::Field {
+                    object: object.clone(),
+                    field: crate::fill::key("Cell/v"),
+                })
+                .collect();
+            let mut expected = fields.clone();
+            expected.insert(role.clone());
+            expected.insert(Location::AnyMembership {
+                population: crate::fill::key("cells"),
+            });
+            for system in [source, package] {
+                let graph = crate::fill::reachable(system);
+                let mut retires = 0;
+                for state in &graph {
+                    for (step, _) in &state.steps {
+                        if step.kind() != StepKind::Retire {
+                            continue;
+                        }
+                        retires += 1;
+                        let footprint = system
+                            .footprint(&state.state, step)
+                            .expect("until footprint");
+                        assert_eq!(footprint.reads, expected);
+                        assert_eq!(footprint.enabling, expected);
+                        assert_eq!(footprint.writes, BTreeSet::from([role.clone()]));
+                        for field in &fields {
+                            let writer = Footprint {
+                                reads: BTreeSet::new(),
+                                writes: BTreeSet::from([field.clone()]),
+                                enabling: BTreeSet::new(),
+                            };
+                            assert!(!independent(&footprint, &writer));
+                        }
+                    }
+                }
+                assert!(retires > 0, "the native predicate enables retirement");
+            }
+        },
+    );
 }
 
 fn repeat_request(ws: &Workspace, controls: &str, finish: &str) -> std::path::PathBuf {
@@ -1022,10 +1261,10 @@ fn package_repeat_blocked_attempt_preserves_replay_refusal() {
     }
 }
 
-/// Application-bearing proofs retain their explicit unsupported disposition.
-#[trace("TC-2958", "FR-940-AC-6", "FR-730")]
+/// Application-bearing proofs are selected and executed from admitted bytes.
+#[trace("TC-2958", "FR-940-AC-6", "FR-730", "FR-1048-AC-4")]
 #[test]
-fn package_repeat_proof_refuses_before_execution() {
+fn package_repeat_proof_executes_from_admitted_bytes() {
     let ws = Workspace::new("package-repeat-proof");
     let controls = format!(
         "repeat Again by Machining visible () invariant {{ 1 = 1 }} variant {{ 1 }} while {{ false }} {}",
@@ -1040,31 +1279,13 @@ fn package_repeat_proof_refuses_before_execution() {
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     let (package_path, _) = package_request(&ws, &path);
-    std::fs::remove_file(ws.path("program.fsl")).expect("remove source before proof refusal");
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove source before proof execution");
     let package = analyze(&package_path);
     let item = package.item(0);
-    assert_eq!(package.exit, 21, "{}", package.document());
-    assert_eq!(
-        item["record"]["diagnostic"]["code"], "unsupported_construct",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["cause"], "not-yet-implemented",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["detail"]["fact"], "repeat-proof",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["detail"]["node"]["path"]
-            .as_array()
-            .expect("repeat node path")
-            .last(),
-        Some(&json!("Again")),
-        "{item}"
-    );
-    assert!(item.get("exploration").is_none(), "{item}");
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(item, source.item(0), "{}", package.document());
+    assert_eq!(label(&item), "proved", "{item}");
+    assert!(item.get("exploration").is_some(), "{item}");
 }
 
 fn await_request(
@@ -1288,6 +1509,15 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
         let baseline = analyze(&package_path);
         assert_eq!(baseline.item(0), source.item(0), "{}", baseline.document());
         assert_eq!(baseline.exit, source.exit);
+        // The handoff's own checks (`checked_handoff::verify`) refuse any
+        // byte that differs from a fresh emission before the reader runs, so
+        // the edited bytes are read by the strict reader directly, with the
+        // evidence the package route admits external bytes with.
+        let handoff = fsl_command::checked_handoff::compile(&ws.path("handoff"))
+            .expect("the unedited handoff compiles back");
+        let evidence =
+            fsl_package::checked_package_evidence(handoff.packages(), &Default::default())
+                .expect("the handoff's domain documents");
         let mut wire: Value = serde_json::from_slice(&bytes).expect("the emitted package");
         let original = wire.clone();
         fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
@@ -1393,16 +1623,17 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
             "{invalid_source}"
         );
         assert_eq!(invalid_source["items"], json!([]), "{invalid_source}");
-        std::fs::write(
-            ws.path("handoff/checked-package.json"),
-            serde_json::to_vec(&wire).expect("the edited untrusted wire"),
-        )
-        .expect("replace the package input");
+        let edited = serde_json::to_vec(&wire).expect("the edited untrusted wire");
+        std::fs::write(ws.path("handoff/checked-package.json"), &edited)
+            .expect("replace the package input");
         std::fs::remove_file(ws.path("program.fsl")).expect("source is absent");
-        let refusal = fsl_command::checked_handoff::verify(&ws.path("handoff"))
-            .expect_err("the strict reader rejects the ineligible event");
-        let fsl_command::checked_handoff::Error::ReaderRefused(refusal) = refusal else {
-            panic!("the strict protocol reader must decide: {refusal:?}");
+        let refusal = match filament_contract_model::read_checked_package(
+            &edited,
+            fsl_command::checked_handoff::READ_LIMITS,
+            &evidence,
+        ) {
+            filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => refusal,
+            other => panic!("the strict protocol reader must decide: {other:?}"),
         };
         assert_eq!(
             refusal.code,
@@ -1944,6 +2175,7 @@ fn symbolic_capacity_request(
     "FSpec-FR-785-AC-3"
 )]
 #[test]
+#[trace("FR-1048-AC-6")]
 fn package_symbolic_capacity_steps_at_zero_one_and_two() {
     for (capacity, second) in [(0, false), (1, false), (2, false), (2, true)] {
         let ws = Workspace::new(&format!("package-symbolic-capacity-{capacity}-{second}"));
@@ -2103,6 +2335,8 @@ fn capacity_outcome(
 > {
     fsl_analyze::model_check::check_protocol(
         fsl_analyze::model_check::ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject,
             workers: 1,
             temporal_clock_selections: &[],
@@ -2129,6 +2363,7 @@ fn capacity_outcome(
     "FSpec-FR-785-AC-3"
 )]
 #[test]
+#[trace("FR-1048-AC-6")]
 fn package_symbolic_capacity_precheck_retains_typed_roots_and_binding_refusals() {
     use fsl_analyze::model_check::ModelCheckRefusal;
     use fsl_eval::model_subject::CapacityBinding;
@@ -2240,6 +2475,7 @@ fn package_symbolic_capacity_precheck_retains_typed_roots_and_binding_refusals()
 /// another capacity and refuses missing, unknown and duplicate bindings by type.
 #[trace("TC-2958", "FR-940-AC-6", "FSpec-TC-1911", "FSpec-FR-785-AC-5")]
 #[test]
+#[trace("FR-1048-AC-6")]
 fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
     use fsl_eval::model_subject::CapacityBinding;
     use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal};
@@ -2256,15 +2492,15 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
         else {
             panic!("one-slot queue deadlocks");
         };
-        let mut wire = crate::model_settle::request(
+        let mut wire = crate::model_settle_support::request(
             checked,
             &[],
             &std::fs::read(ws.path("model.json")).expect("model"),
             documents.snapshots.iter(),
             &std::fs::read(ws.path("program.fsl")).expect("source"),
         );
-        let (node, occurrence) = crate::model_settle::protocol_anchor(checked, "Flow");
-        let envelope = crate::model_settle::envelope_at(*counterexample, node, occurrence);
+        let (node, occurrence) = crate::model_settle_support::protocol_anchor(checked, "Flow");
+        let envelope = crate::model_settle_support::envelope_at(*counterexample, node, occurrence);
         let mut subject = fsl_replay::ProtocolTraceSubject {
             model: fsl_replay::ModelTraceSubject {
                 timed: None,
@@ -2296,6 +2532,8 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
                     dependencies: &[],
                     identities: &identities,
                     equality: Some(&equality),
+                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(
+                    ),
                 },
                 subject,
                 &envelope,
@@ -2349,6 +2587,110 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
                 matches!(&*refusal, ModelTraceRefusal::Protocol(ProtocolRefusal::Capacity(actual))
                 if actual == &expected),
                 "{refusal:?}"
+            );
+        }
+    });
+}
+
+/// FR-217-AC-10: a protocol replay over a subject with an unbounded root
+/// refuses `requires-bound` before any step, from source and from package
+/// bytes. The payload is the bounded protocol's deadlock, whose steps stop
+/// before the finish binder that the second unit widens to `Integer`.
+#[trace("TC-662", "FR-217-AC-10")]
+#[test]
+fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
+    use fsl_eval::model_subject::CapacityBinding;
+    use fsl_eval::simulation::NotSimulated;
+    use fsl_replay::{ModelCheckOutcome, ModelTraceRefusal, ReplayRefusal};
+    let binding = vec![CapacityBinding {
+        name: "Bound".to_owned(),
+        value: 1,
+    }];
+    let bounded = Workspace::new("protocol-replay-bounded-root");
+    let path = symbolic_capacity_request(&bounded, Some(1), false);
+    let mut found = None;
+    with_capacity_subjects(&bounded, &path, |mut source, _, _, _| {
+        source.capacities = binding.clone();
+        let ModelCheckOutcome::Violated { counterexample, .. } =
+            capacity_outcome(source).expect("the bounded protocol checks")
+        else {
+            panic!("one-slot queue deadlocks");
+        };
+        found = Some(*counterexample);
+    });
+    let counterexample = found.expect("the bounded deadlock");
+
+    let ws = Workspace::new("protocol-replay-unbounded-root");
+    let path = symbolic_capacity_request(&ws, Some(1), false);
+    let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("source");
+    ws.write(
+        "program.fsl",
+        unit.replace(
+            "(closing: Boolean) { closing }",
+            "(closing: Integer) { closing = 0 }",
+        )
+        .as_bytes(),
+    );
+    with_capacity_subjects(&ws, &path, |source, _, checked, documents| {
+        let mut wire = crate::model_settle_support::request(
+            checked,
+            &[],
+            &std::fs::read(ws.path("model.json")).expect("model"),
+            documents.snapshots.iter(),
+            &std::fs::read(ws.path("program.fsl")).expect("source"),
+        );
+        let (node, occurrence) = crate::model_settle_support::protocol_anchor(checked, "Flow");
+        let envelope = crate::model_settle_support::envelope_at(counterexample, node, occurrence);
+        let subject = fsl_replay::ProtocolTraceSubject {
+            model: fsl_replay::ModelTraceSubject {
+                timed: None,
+                initial: source.model.simulation.initial.clone(),
+                universes: source.model.simulation.universes.clone(),
+                expansion: source.model.simulation.expansion,
+                stutter_closure: false,
+            },
+            protocol: source.protocol.clone(),
+            over: source.over.clone(),
+            roles: source.roles.clone(),
+            capacities: binding.clone(),
+            memory: source.memory.clone(),
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+        };
+        let letters = crate::counter::Letters { atom: |_| None };
+        let from_source = fsl_replay::replay_protocol_trace(
+            wire.clone(),
+            &subject,
+            &envelope,
+            &letters,
+            fsl_replay::ReplayLimits::default(),
+        );
+        let directory = ws.path(crate::analyze_cli_support::HANDOFF);
+        let identities = std::fs::read(directory.join("identities.json")).expect("identity rows");
+        let equality = std::fs::read(directory.join("equality.json")).expect("equality rows");
+        wire.byte_provision.clear();
+        let from_package = fsl_replay::replay_protocol_trace_from_package(
+            wire,
+            fsl_replay::HandoffSupply {
+                dependencies: &[],
+                identities: &identities,
+                equality: Some(&equality),
+                definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            },
+            &subject,
+            &envelope,
+            &letters,
+            fsl_replay::ReplayLimits::default(),
+        );
+        for (route, replayed) in [("source", from_source), ("package", from_package)] {
+            let Err(ReplayRefusal::ModelTrace(refusal)) = replayed else {
+                panic!("{route}: expected requires-bound, got {replayed:?}");
+            };
+            assert!(
+                matches!(&*refusal, ModelTraceRefusal::NotSimulated(cause)
+                    if matches!(**cause, NotSimulated::RequiresBound(_))),
+                "{route}: {refusal:?}"
             );
         }
     });
@@ -2784,7 +3126,7 @@ fn package_send_preserves_bounded_tally_projection() {
 
 /// A compact package frame treats only the real over binder as receiver;
 /// an aliased capture instead reads every matching object, even at slot 0.
-#[trace("TC-2958", "FR-940-AC-6", "FR-220", "FR-155", "FSpec-FR-425")]
+#[trace("TC-2958", "FR-940-AC-6", "FR-220-AC-15", "FR-155", "FSpec-FR-425")]
 #[test]
 fn package_parallel_send_preserves_weak_model_reads() {
     use fsl_eval::simulation::protocol::{Ra, Tso};
@@ -2802,7 +3144,7 @@ fn package_parallel_send_preserves_weak_model_reads() {
                 channel_send(
                     "Read",
                     "observed_payload",
-                    &format!("observed_payload.n <= {binder}.v")
+                    &format!("payload_fits(observed_payload.n, {binder}.v)")
                 ),
             );
             let model = finite_channel_model();
@@ -2824,7 +3166,11 @@ fn package_parallel_send_preserves_weak_model_reads() {
                 unit.replace("role Planning", &format!("{captures} role Planning"))
                     .replace(
                         "protocol Flow",
-                        &format!("{} protocol Flow", crate::fill::contracts("true")),
+                        &format!(
+                            "function payload_fits using v(n: Int[0, 3], cellValue: Int[0, 3]): Boolean pure {{ n <= cellValue }}
+                             {} protocol Flow",
+                            crate::fill::contracts("true"),
+                        ),
                     )
                     .as_bytes(),
             );
@@ -2944,7 +3290,7 @@ fn channel_related_premise(ws: &Workspace, related: bool) {
     let mut model: Value =
         serde_json::from_slice(&std::fs::read(ws.path("model.json")).expect("model document"))
             .expect("model JSON");
-    crate::related_by::add_owns_relationship(&mut model);
+    crate::related_by_support::add_owns_relationship(&mut model);
     std::fs::write(ws.path("model.json"), model.to_string()).expect("write the related model");
     let mut snapshot: Value = serde_json::from_slice(
         &std::fs::read(ws.path("snapshot-0.json")).expect("the initial snapshot"),
@@ -3305,6 +3651,18 @@ fn terminal_request(
     terminal: &str,
     blocked: bool,
 ) -> std::path::PathBuf {
+    terminal_request_over(ws, captures, terminal, blocked, "Cell")
+}
+
+/// [`terminal_request`] with the protocol over `M::<over>`: `Cell`, or the
+/// supertype `Base` that `Cell` then extends.
+fn terminal_request_over(
+    ws: &Workspace,
+    captures: &str,
+    terminal: &str,
+    blocked: bool,
+    over: &str,
+) -> std::path::PathBuf {
     let run = if blocked {
         format!(
             "sequence Main {{ {} }}",
@@ -3314,7 +3672,7 @@ fn terminal_request(
         "sequence Main {}".to_owned()
     };
     let body = format!(
-        "{}protocol Flow using pp over (k: M::Cell) on origin {{
+        "{}protocol Flow using pp over (k: M::{over}) on origin {{
             {captures}
             role w on M::Cell;
             {terminal}
@@ -3349,6 +3707,9 @@ fn terminal_request(
                 Some("value_type" | "object_type" | "population")
             )
         });
+    if over == "Base" {
+        add_base_supertype(&mut model);
+    }
     let model = serde_json::to_vec(&model).expect("the terminal model serializes");
     crate::analyze_cli_support::request_over(
         ws,
@@ -3627,10 +3988,10 @@ fn the_tso_race_freedom_item_has_source_and_package_route_parity() {
 #[trace("TC-2506", "FR-882-AC-5")]
 #[test]
 fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
+    use filament_semantic_value::memory::MemoryModelName;
     use fsl_eval::model_subject::ProtocolSubject;
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::simulation::protocol::{MemorySelection, ProtocolSystem, ResolvedMemory, Tso};
-    use fsl_foundation::MemoryModelName;
     use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -3953,4 +4314,249 @@ fn another_protocols_memory_does_not_change_the_package_subject() {
     let package = package_run(&ws, &path);
     assert_eq!(package.item(0), source.item(0), "{}", package.document());
     assert_eq!(package.exit, source.exit);
+}
+
+/// `Cell` extends a `Base` with no fields.
+fn add_base_supertype(model: &mut Value) {
+    const BASE: &str = "ix://test/fill/Base";
+    let types = model["types"].as_array_mut().expect("model types");
+    let cell = types
+        .iter_mut()
+        .find(|node| node["identity"] == "ix://test/fill/Cell")
+        .expect("Cell is declared");
+    cell["supertypes"] = json!([BASE]);
+    let mut base = cell.clone();
+    base["identity"] = json!(BASE);
+    base["displayName"] = json!(BASE);
+    base["supertypes"] = json!([]);
+    base["fields"] = json!([]);
+    base["operations"] = json!([]);
+    base["origin"] = json!({"generated": {"generatorIdentity": BASE,
+        "generatorVersion": "1.0.0", "inputIdentities": [BASE]}});
+    types.push(base);
+}
+
+/// FR-125 "Instancing": on the source and the package route, a refuted
+/// protocol claim over `M::Base` names its `over` object with the admitted
+/// type `Cell`.
+#[trace("TC-520", "FR-125-AC-9")]
+#[test]
+fn a_protocol_over_subject_names_the_admitted_member_type_on_both_routes() {
+    let ws = Workspace::new("package-over-admitted-type");
+    let path = terminal_request_over(&ws, "", "", true, "Base");
+    let source = analyze(&path);
+    let (package_path, _) = package_request(&ws, &path);
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove source before package analysis");
+    let package = analyze(&package_path);
+    for run in [&source, &package] {
+        let item = run.item(0);
+        assert_eq!(label(&item), "refuted", "{}", run.document());
+        let over = &item["counterexample"]["subject"]["over"];
+        assert_eq!(over["type"], "reference", "{}", run.document());
+        assert_eq!(
+            over["object_type"]["original"],
+            json!({"node": "ix://test/fill/Cell", "package": "test/fill"}),
+            "{}",
+            run.document()
+        );
+        assert!(over.get("population").is_none(), "{over}");
+        assert_eq!(item["replay"]["reproduced"], true);
+    }
+}
+
+/// FR-741-AC-7: the `over` of a refuted protocol subject validates against
+/// FSpec's `TypedValue` reference arm on the source and the package route, its
+/// identity the lowercase hexadecimal of the key.
+#[trace("TC-2066", "FR-741-AC-7")]
+#[test]
+fn a_protocol_over_subject_validates_against_the_typed_value_schema() {
+    let typed_value = crate::provider_schema_support::provider_definition("TypedValue");
+    let ws = Workspace::new("package-over-typed-value");
+    let path = terminal_request_over(&ws, "", "", true, "Base");
+    let source = analyze(&path);
+    let (package_path, _) = package_request(&ws, &path);
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove source before package analysis");
+    let package = analyze(&package_path);
+    for run in [&source, &package] {
+        let item = run.item(0);
+        assert_eq!(label(&item), "refuted", "{}", run.document());
+        crate::provider_schema_support::assert_valid(
+            &typed_value,
+            &item["counterexample"]["subject"]["over"],
+            "the protocol subject over",
+        );
+    }
+}
+
+/// FR-286-AC-41: every object reference a step of a protocol-analysis
+/// counterexample writes validates against FSpec's `TypedValue` reference arm,
+/// its identity the lowercase hexadecimal of the key (`m` is `6d`), in the
+/// plays of an indistinguishable-histories body and of an environment-defeat
+/// body, on the Source and the checked-Package route.
+#[trace("TC-2066", "FR-286-AC-41")]
+#[test]
+fn every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value_schema() {
+    fn references<'v>(value: &'v Value, found: &mut Vec<&'v Value>) {
+        match value {
+            Value::Object(members) => {
+                if members.get("type") == Some(&json!("reference")) {
+                    found.push(value);
+                }
+                members
+                    .values()
+                    .for_each(|member| references(member, found));
+            }
+            Value::Array(elements) => elements.iter().for_each(|member| references(member, found)),
+            _ => {}
+        }
+    }
+
+    let hidden =
+        include_str!("../fixtures/hidden-choice-source/rules/protocols/handover-hidden-choice.fsl")
+            .replace(
+                "role Holder on L::Lock;",
+                "role Holder each L::Lock from locks max 18446744073709551615 lifetime workflow;",
+            );
+    let typed_value = crate::provider_schema_support::provider_definition("TypedValue");
+    for (name, source, kind) in [
+        ("histories", hidden.clone(), "indistinguishable-histories"),
+        (
+            "defeat",
+            hidden.replace("exactly-once-premise", "at-most-once"),
+            "environment-defeat",
+        ),
+    ] {
+        let ws = Workspace::new(&format!("protocol-step-typed-reference-{name}"));
+        ws.write(
+            "model.json",
+            include_bytes!("../fixtures/hidden-choice-source/model/lock.semantic-ir.json"),
+        );
+        ws.write(
+            "data.json",
+            include_bytes!("../fixtures/hidden-choice-source/data/lock-free.json"),
+        );
+        ws.write("program.fsl", source.as_bytes());
+        let mut request: Value = serde_json::from_slice(include_bytes!(
+            "../fixtures/hidden-choice-source/requests/protocols/protocol-unrealizable.json"
+        ))
+        .unwrap();
+        request["request"]["models"][0]["source"]["file"] = json!("model.json");
+        request["request"]["program"]["source"]["file"] = json!("program.fsl");
+        request["request"]["documents"][0]["file"] = json!("data.json");
+        request["request"]["items"][0]["temporal"]["subject"]["protocol"]["roles"]["Holder"] =
+            json!({"type": "model-binding", "selection": "example/lock"});
+        let source_path = ws.write("request.json", request.to_string().as_bytes());
+        let namespace = request["request"]["program"]["source"]["identity"]
+            .as_str()
+            .expect("single-unit source identity")
+            .to_owned();
+        let (selected, _) = crate::analyze_cli_support::package_selection_named(
+            &ws,
+            &request["request"],
+            &namespace,
+        );
+        let package_path = ws.write(
+            "package.json",
+            json!({"format": "native-analyze/1", "request": selected})
+                .to_string()
+                .as_bytes(),
+        );
+        for (route, path) in [("source", source_path), ("package", package_path)] {
+            if route == "package" {
+                std::fs::remove_file(ws.path("program.fsl")).expect("remove source");
+            }
+            let run = analyze(&path);
+            let document = run.document();
+            assert_eq!(run.exit, 10, "{name} {route}: {document}");
+            let body = &document["items"][0]["counterexample"];
+            assert_eq!(body["kind"], kind, "{name} {route}: {body}");
+            let plays: Vec<&Value> = match kind {
+                "indistinguishable-histories" => vec![&body["history_a"], &body["history_b"]],
+                _ => body["defeats_per_branch"]
+                    .as_array()
+                    .expect("defeat branches")
+                    .iter()
+                    .map(|branch| &branch["play"])
+                    .collect(),
+            };
+            let mut found = Vec::new();
+            for play in plays {
+                references(&play["steps"], &mut found);
+            }
+            assert!(
+                !found.is_empty(),
+                "{name} {route}: a step names an object: {body}"
+            );
+            for reference in found {
+                crate::provider_schema_support::assert_valid(
+                    &typed_value,
+                    reference,
+                    "a protocol-analysis step reference",
+                );
+                assert_eq!(reference["identity"], "6d", "{name} {route}: {reference}");
+            }
+        }
+    }
+}
+
+/// FR-125 "Instancing": on the source and the package constructor, a
+/// replicated role over `M::Base` spawns objects of the admitted type `Cell`.
+#[trace("TC-520")]
+#[test]
+fn a_replicated_role_object_names_the_admitted_member_type_on_both_routes() {
+    use fsl_eval::simulation::protocol::{Sc, StepKind};
+
+    let ws = Workspace::new("package-role-admitted-type");
+    let path = workflow_roles_request(&ws, 1, "workflow", false, "", "closing");
+    let unit = std::fs::read_to_string(ws.path("program.fsl"))
+        .expect("the role unit")
+        .replace("over (k: M::Cell)", "over (k: M::Base)")
+        .replace("each M::Cell from", "each M::Base from");
+    ws.write("program.fsl", unit.as_bytes());
+    let mut model: Value =
+        serde_json::from_slice(&std::fs::read(ws.path("model.json")).expect("the model"))
+            .expect("the model is JSON");
+    add_base_supertype(&mut model);
+    // A role takes a type its population names, so `cells` names `Base` too.
+    for population in model["populations"].as_array_mut().expect("populations") {
+        population["members"]
+            .as_array_mut()
+            .expect("members")
+            .push(json!("ix://test/fill/Base"));
+    }
+    ws.write("model.json", model.to_string().as_bytes());
+    package_protocol_graph(
+        &ws,
+        &path,
+        Sc,
+        &["Planning"],
+        false,
+        false,
+        |source, package| {
+            let one = std::num::NonZeroUsize::new(1).expect("one worker");
+            for system in [source, package] {
+                let reached = crate::fill::reachable_with_workers(system, one).0;
+                let spawned: Vec<String> = reached
+                    .iter()
+                    .flat_map(|state| &state.steps)
+                    .filter(|(step, _)| step.kind() == StepKind::Spawn)
+                    .map(|(step, _)| {
+                        let bytes =
+                            quire_canonical::to_vec(step, quire_canonical::Limits::new(u64::MAX))
+                                .expect("transition identity");
+                        String::from_utf8(bytes).expect("canonical JSON")
+                    })
+                    .collect();
+                assert!(!spawned.is_empty(), "a worker spawns");
+                for step in spawned {
+                    let step: Value = serde_json::from_str(&step).expect("canonical JSON");
+                    assert_eq!(
+                        step["object"]["object_type"]["original"],
+                        json!({"node": "ix://test/fill/Cell", "package": "test/fill"}),
+                        "{step}"
+                    );
+                }
+            }
+        },
+    );
 }

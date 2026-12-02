@@ -6,12 +6,13 @@
 use std::collections::BTreeSet;
 
 use filament_semantic_value::fairness::FairnessKind::Weak;
+use filament_semantic_value::memory::MemoryModelName::{self, Ra, Sc, Tso};
 use fsl_foundation::BackendId;
-use fsl_foundation::MemoryModelName::{self, Ra, Sc, Tso};
 use fsl_route::{
     descriptor_from_manifest, descriptor_from_manifest_with_dynamics, BackendDescriptor, Candidate,
-    CandidateOutcome, DynamicsMember, FairnessKindsMember, FairnessLabel, ManifestMembers,
-    MemoryModelsDefect, Mode, ProviderOrigin, RegistrationCause, Registry,
+    CandidateOutcome, DynamicsDefect, DynamicsMember, FairnessKindsMember, FairnessLabel,
+    ManifestMembers, MaxCasesDefect, MemoryModelsDefect, Mode, ProviderOrigin, ReductionsDefect,
+    RegistrationCause, Registry,
 };
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
@@ -62,7 +63,7 @@ fn candidates(registry: &Registry, model: MemoryModelName) -> Vec<Candidate> {
 /// `{test candidate}`. A backend whose descriptor carries no memory models
 /// advertises `sc` only: it decides the `sc` request and no `tso` or `ra`
 /// one.
-#[trace("TC-671")]
+#[trace("TC-671", "FR-226-AC-3")]
 #[test]
 fn a_weak_item_is_given_only_backends_advertising_its_resolved_model() {
     let en1 = || temporal("EN-1", &[Sc, Tso, Ra]);
@@ -92,7 +93,7 @@ fn a_weak_item_is_given_only_backends_advertising_its_resolved_model() {
 /// manifest carrying `memory_models` advertises exactly them, and one
 /// without the member advertises `sc` only, so it is no candidate for a
 /// `tso` or `ra` item.
-#[trace("TC-671", "FR-226-AC-2")]
+#[trace("TC-671", "FR-226-AC-2", "FR-075-AC-24")]
 #[test]
 fn a_manifest_memory_models_member_is_read_and_its_absence_advertises_sc_only() {
     let converted = |id: &str, models: Option<&[MemoryModelName]>| {
@@ -126,8 +127,8 @@ fn a_manifest_memory_models_member_is_read_and_its_absence_advertises_sc_only() 
 
 /// FSpec FR-331-AC-30 at the manifest conversion: a `memory_models` member
 /// that is empty or repeats a model, or that sits on a descriptor that does
-/// not advertise `temporal-satisfaction`, refuses under the temporal members' cause `invalid-dynamics`.
-#[trace("TC-671")]
+/// not advertise `temporal-satisfaction`, refuses under its own cause.
+#[trace("TC-671", "FR-075-AC-24", "FSpec-FR-272-AC-34", "FSpec-FR-331-AC-30")]
 #[test]
 fn a_defective_memory_models_member_refuses_the_registration() {
     let refused = |kind: &str, models: &[MemoryModelName]| {
@@ -165,13 +166,20 @@ fn a_defective_memory_models_member_refuses_the_registration() {
             &RegistrationCause::InvalidMemoryModels(defect),
             "{kind} {models:?}"
         );
-        assert_eq!(refusal.cause().as_str(), "invalid-dynamics");
+        assert_eq!(refusal.identity(), &BackendId::new("m"));
+        assert_eq!(refusal.cause().as_str(), "invalid-memory-models");
+        assert_eq!(refusal.catalog_code().code(), "invalid_capability");
+        assert_eq!(refusal.catalog_code().cause(), "invalid-memory-models");
+        assert_eq!(
+            refusal.to_string(),
+            "invalid_capability/invalid-memory-models: registration of m refused"
+        );
     }
 }
 
 /// A temporal provider that also carries `dynamics` keeps its
 /// `memory_models` member.
-#[trace("TC-671")]
+#[trace("TC-671", "FR-226-AC-2", "FR-075-AC-24")]
 #[test]
 fn a_provider_with_dynamics_keeps_its_memory_models() {
     let descriptor = descriptor_from_manifest_with_dynamics(
@@ -192,10 +200,10 @@ fn a_provider_with_dynamics_keeps_its_memory_models() {
     assert_eq!(descriptor.memory_models(), &BTreeSet::from([Sc, Tso]));
 }
 
-/// `memory_models` is judged after every other member: a manifest with a
+/// `memory_models` follows `evidence_kinds`: a manifest with a
 /// defective evidence kind and a defective `memory_models` refuses the
 /// evidence kind.
-#[trace("TC-671")]
+#[trace("TC-671", "FR-075-AC-24")]
 #[test]
 fn memory_models_are_judged_after_evidence_kinds() {
     let refusal = descriptor_from_manifest(
@@ -212,4 +220,45 @@ fn memory_models_are_judged_after_evidence_kinds() {
     )
     .expect_err("refused");
     assert_eq!(refusal.cause().as_str(), "unknown-evidence-kind");
+}
+
+/// The dedicated memory-model cause changes no sibling member's cause.
+#[trace("FR-075-AC-24")]
+#[test]
+fn a_memory_model_refusal_keeps_other_member_causes_distinct() {
+    for cause in [
+        RegistrationCause::InvalidDynamics(DynamicsDefect::Empty),
+        RegistrationCause::InvalidReductions(ReductionsDefect::Empty),
+        RegistrationCause::InvalidMaxCases(MaxCasesDefect::Absent),
+    ] {
+        assert_eq!(cause.as_str(), "invalid-dynamics", "{cause:?}");
+    }
+}
+
+/// Dynamics conversion uses the same memory-model admission before its own
+/// member checks, retaining the typed defect and backend identity.
+#[trace("FR-075-AC-24")]
+#[test]
+fn a_dynamics_provider_retains_a_memory_model_refusal() {
+    let refusal = descriptor_from_manifest_with_dynamics(
+        candidate("both-invalid"),
+        ProviderOrigin::Linked,
+        [(Some("temporal-satisfaction"), Some("unbounded"))],
+        ManifestMembers {
+            domains: None,
+            fairness_kinds: Some(FairnessKindsMember::List(&[FairnessLabel::Text("weak")])),
+            evidence_kinds: None,
+            memory_models: Some(&[]),
+            reductions: None,
+        },
+        Some(DynamicsMember::List(&[])),
+        None,
+    )
+    .expect_err("memory_models refuses before dynamics");
+    assert_eq!(refusal.identity(), &BackendId::new("both-invalid"));
+    assert_eq!(
+        refusal.cause(),
+        &RegistrationCause::InvalidMemoryModels(MemoryModelsDefect::Empty)
+    );
+    assert_eq!(refusal.catalog_code().cause(), "invalid-memory-models");
 }

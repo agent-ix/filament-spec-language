@@ -3,7 +3,7 @@
 //! default limits and a handle nobody cancels, for the tests that compare a
 //! command's output with the library's.
 
-use std::collections::BTreeMap;
+use std::fmt;
 
 use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
@@ -11,6 +11,8 @@ use fsl_replay::spine::{
     check, package_with_temporal_selections, parse, select, CheckedUnit, CompileRefusal,
     DependencyInput, EmittedUnit, ParseRequest, SpineLimits, SuppliedLibrary,
 };
+use serde::de::{DeserializeSeed, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::Deserializer;
 
 /// `bytes`, labelled `source` and displayed as `path`, through `parse`,
 /// `select`, `check` and `package`.
@@ -128,7 +130,14 @@ fn assert_format_identity(
     // its formatted layout, retaining its model/dependency/checking authority.
     let format_limits = fsl_cst::format::FormatLimits::default().with_output_bytes(usize::MAX);
     let formatted = {
-        let parsed = fsl_cst::parse(source.clone(), path, bytes, limits.source).unwrap();
+        let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
+            source.clone(),
+            path,
+            bytes,
+            limits.source,
+        )
+        .unwrap();
         fsl_cst::format::format_with_limits(&parsed, format_limits).unwrap()
     };
     let mut formatted_limits = limits;
@@ -137,6 +146,7 @@ fn assert_format_identity(
     let formatted_source = source;
     {
         let reparsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             formatted_source.clone(),
             path,
             formatted.as_bytes(),
@@ -174,31 +184,149 @@ fn assert_format_identity(
         checked.package().name(),
         "{path}: formatted source preserves checked package identity"
     );
-    let original_wire: serde_json::Value =
-        serde_json::from_slice(original.package().bytes()).expect("original package is JSON");
-    let formatted_wire: serde_json::Value =
-        serde_json::from_slice(checked.package().bytes()).expect("formatted package is JSON");
-    assert_eq!(
-        without_source_regions(&original_wire["semantic_graph"]),
-        without_source_regions(&formatted_wire["semantic_graph"]),
-        "{path}: formatted source preserves semantic package identity"
-    );
+    let original_graph = semantic_graph_without_regions(original.package().bytes());
+    let formatted_graph = semantic_graph_without_regions(checked.package().bytes());
+    if original_graph != formatted_graph {
+        let at = original_graph
+            .iter()
+            .zip(&formatted_graph)
+            .take_while(|(left, right)| left == right)
+            .count();
+        let excerpt = |graph: &[u8]| {
+            let end = graph.len().min(at.saturating_add(200));
+            String::from_utf8_lossy(&graph[at.saturating_sub(200).min(end)..end]).into_owned()
+        };
+        panic!(
+            "{path}: formatted source preserves semantic package identity; first difference at byte {at}\n original: {}\nformatted: {}",
+            excerpt(&original_graph),
+            excerpt(&formatted_graph)
+        );
+    }
 }
 
-/// Source positions move when canonical formatting changes byte layout.
-fn without_source_regions(value: &serde_json::Value) -> serde_json::Value {
-    use serde_json::Value;
+/// The package's `semantic_graph` without any `region`, `regions` or `span`
+/// member, as bytes to compare: source positions move when canonical
+/// formatting changes byte layout. The form is JSON with a comma after every
+/// item and member, keeps the package's member order, and is written while the
+/// package is read, so no JSON tree is built; a deep package's two trees and
+/// their filtered copies were most of the identity check's memory.
+pub fn semantic_graph_without_regions(package: &[u8]) -> Vec<u8> {
+    let mut graph = Vec::new();
+    let mut reader = serde_json::Deserializer::from_slice(package);
+    PackageGraph(&mut graph)
+        .deserialize(&mut reader)
+        .expect("the package is JSON with a semantic_graph");
+    reader.end().expect("the package is one JSON value");
+    graph
+}
 
-    match value {
-        Value::Object(members) => Value::Object(
-            members
-                .iter()
-                .filter(|(name, _)| !matches!(name.as_str(), "region" | "regions" | "span"))
-                .map(|(name, member)| (name.clone(), without_source_regions(member)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(without_source_regions).collect()),
-        other => other.clone(),
+/// Reads a package and writes only its `semantic_graph`.
+struct PackageGraph<'out>(&'out mut Vec<u8>);
+
+impl<'de> DeserializeSeed<'de> for PackageGraph<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for PackageGraph<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a package object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<(), A::Error> {
+        let mut found = false;
+        while let Some(name) = members.next_key::<String>()? {
+            if name == "semantic_graph" {
+                found = true;
+                members.next_value_seed(WithoutRegions(self.0))?;
+            } else {
+                members.next_value::<IgnoredAny>()?;
+            }
+        }
+        if found {
+            Ok(())
+        } else {
+            Err(A::Error::missing_field("semantic_graph"))
+        }
+    }
+}
+
+/// Writes one JSON value, leaving out source-position members at every depth.
+struct WithoutRegions<'out>(&'out mut Vec<u8>);
+
+impl WithoutRegions<'_> {
+    fn scalar<T: serde::Serialize + ?Sized, E: Error>(self, value: &T) -> Result<(), E> {
+        serde_json::to_writer(self.0, value).map_err(E::custom)
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for WithoutRegions<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for WithoutRegions<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+
+    fn visit_unit<E: Error>(self) -> Result<(), E> {
+        self.scalar(&())
+    }
+
+    fn visit_bool<E: Error>(self, value: bool) -> Result<(), E> {
+        self.scalar(&value)
+    }
+
+    fn visit_i64<E: Error>(self, value: i64) -> Result<(), E> {
+        self.scalar(&value)
+    }
+
+    fn visit_u64<E: Error>(self, value: u64) -> Result<(), E> {
+        self.scalar(&value)
+    }
+
+    fn visit_f64<E: Error>(self, value: f64) -> Result<(), E> {
+        self.scalar(&value)
+    }
+
+    fn visit_str<E: Error>(self, value: &str) -> Result<(), E> {
+        self.scalar(value)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<(), A::Error> {
+        self.0.push(b'[');
+        while items.next_element_seed(WithoutRegions(self.0))?.is_some() {
+            self.0.push(b',');
+        }
+        self.0.push(b']');
+        Ok(())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<(), A::Error> {
+        self.0.push(b'{');
+        while let Some(name) = members.next_key::<String>()? {
+            if matches!(name.as_str(), "region" | "regions" | "span") {
+                members.next_value::<IgnoredAny>()?;
+                continue;
+            }
+            serde_json::to_writer(&mut *self.0, &name).map_err(A::Error::custom)?;
+            self.0.push(b':');
+            members.next_value_seed(WithoutRegions(self.0))?;
+            self.0.push(b',');
+        }
+        self.0.push(b'}');
+        Ok(())
     }
 }
 
@@ -339,10 +467,17 @@ pub fn dependency_fixture_identity(
     libraries: Vec<SuppliedLibrary>,
 ) {
     let format = |source: SourceIdentity, path: &str, bytes: &[u8]| {
-        let parsed =
-            fsl_cst::parse(source.clone(), path, bytes, fsl_cst::Limits::default()).unwrap();
+        let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
+            source.clone(),
+            path,
+            bytes,
+            fsl_cst::Limits::default(),
+        )
+        .unwrap();
         let formatted = fsl_cst::format::format(&parsed).unwrap();
         let reparsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             source,
             path,
             formatted.as_bytes(),
@@ -371,7 +506,7 @@ pub fn dependency_fixture_identity(
     let original_input = DependencyInput::new(libraries).unwrap();
     let formatted_input = DependencyInput::new(formatted_libraries).unwrap();
     let formatted_text = format(source.clone(), path, text.as_bytes());
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let limits = SpineLimits::default();
     let formatted_source = source.clone();
     // The two sides are independent: check them on two threads.

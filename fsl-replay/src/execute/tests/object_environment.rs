@@ -938,12 +938,7 @@ fn tc_1042_row_25_a_duplicate_key_precedes_a_dangling_argument() {
         },
         graph.node("n9"),
     );
-    let record = admission(
-        &failure,
-        false,
-        Code::InvalidRuntimeInput,
-        "conflicting-identity",
-    );
+    let record = admission(&failure, false, Code::DuplicateObject, "duplicate-identity");
     assert_eq!(record.fields.get("object").map(String::as_str), Some("a"));
 }
 
@@ -1150,8 +1145,9 @@ fn tc_1042_row_33_a_present_reference_is_not_named() {
 /// The builder's document is the one admission reads: `Node.items` of length
 /// 0, 1 and 3 round-trips through the executor, and the deref completes the
 /// value `forall(x in items: x < 5)` has over those items.
+#[trace("TC-1042", "FR-106-AC-1", "FR-098-AC-14")]
 #[test]
-fn a_written_environment_document_round_trips_through_admission() {
+fn a_written_environment_document_matches_fr106_and_round_trips_through_admission() {
     let graph = graph();
     let model = EnvironmentModel {
         identity: PACKAGE.to_owned(),
@@ -1186,8 +1182,39 @@ fn a_written_environment_document_round_trips_through_admission() {
             }],
         )
         .expect("the document is written");
+        let bytes = document.bytes();
+        let wire: Value = serde_json::from_slice(bytes).expect("the snapshot is JSON");
+        let expected_items: Vec<Value> = items
+            .iter()
+            .map(|item| json!({"integer": item.to_string()}))
+            .collect();
+        assert_eq!(
+            wire,
+            json!({
+                "format": "filament.state.snapshot/v1",
+                "identity": {
+                    "authority": "agent-ix",
+                    "identity": "ix://test/graph/environment"
+                },
+                "observation": "current",
+                "anchor": {"kind": "handler", "name": "replay"},
+                "model": {"identity": PACKAGE},
+                "populations": [{
+                    "population": identity("G"),
+                    "complete": true,
+                    "objects": [{
+                        "key": "a",
+                        "type": identity("Node"),
+                        "fields": {
+                            "items": {"sequence": expected_items},
+                            "next": {"absent": {}}
+                        }
+                    }]
+                }]
+            })
+        );
         let mut wire = graph.input("fa", graph.node("a"));
-        wire.documents.push(document.provision_document());
+        wire.documents.push(bytes.to_vec());
         wire.object_environment = Some(document.member().clone());
         if holds {
             assert_completes_true(run(wire));

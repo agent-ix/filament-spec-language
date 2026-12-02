@@ -8,10 +8,14 @@
 //! atom through the state and each step's `counts` flag, and EN-1 checks the
 //! same claim forms on the product with the claim's counted monitor.
 
+use crate::protocol_counted_support::tp3;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::ProtocolItem;
 use fsl_analyze::model_check::{
-    check_model, check_protocol, ModelCheckRequest, ProtocolCheckRequest,
+    check_model, check_protocol, inject_spill_failure_once, FingerprintBits, FingerprintOptions,
+    FingerprintSeed, ModelCheckRefusal, ModelCheckRequest, ProtocolCheckRequest,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState};
@@ -23,17 +27,17 @@ use fsl_eval::temporal::{
     evaluate_at, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TemporalTrace,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    check_protocol_closure, replay_protocol_trace_with_temporal_selections, settle_protocol_check,
-    CertificateLocus, CertificateRejection, CertificateRule, Certification, ClauseIdentity,
-    ClosureCertificate, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelCheckRecord, ModelTraceSubject, ProductStateRef, ProofBasis,
-    ProofCertificate, ProtocolCertificateRequest, ProtocolTraceSubject, ReplayLimits, ResultLabel,
-    TemporalCertificateCheck, TemporalCounterexample, TerminalValue,
+    check_protocol_closure, check_protocol_components,
+    replay_protocol_trace_with_temporal_selections, settle_protocol_check, CertificateLocus,
+    CertificateRejection, CertificateRule, Certification, ClauseIdentity, ClosureCertificate,
+    IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
+    ModelCheckRecord, ModelTraceSubject, ProductStateRef, ProofBasis, ProofCertificate,
+    ProtocolTraceSubject, ReplayLimits, ResultLabel, TemporalCertificateCheck,
+    TemporalCounterexample, TerminalValue,
 };
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId};
+use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
@@ -42,7 +46,7 @@ use crate::fill::{
     attempt, contracts, document, fill_unit, instance, model_subject, package, protocol, reachable,
     sc_system, subject, unit_text, universe, v, Documents, Reached,
 };
-use crate::model_settle::{envelope_at, request};
+use crate::model_settle_support::{envelope_at, request};
 use crate::protocol_compensation::pay;
 
 /// A claim over `k: M::Cell`, `on origin`, under event-position
@@ -100,6 +104,8 @@ impl Case {
     ) -> ModelCheckOutcome<ProtocolTransition> {
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: self.subject(protocol),
@@ -178,21 +184,221 @@ impl Case {
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &self.temporal_clock_selections,
-                subject: self.subject(protocol),
-                item: ModelCheckItem::Clause {
+            &fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(protocol),
+                &self.temporal_clock_selections,
+                ModelCheckItem::Clause {
                     clause: self.clause(),
                     letters,
                 },
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             &Cancel::new(),
             replay,
         )
     }
+}
+
+/// FR-126-AC-34 (TC-3245): the temporal-satisfaction EN-1 route preserves
+/// exact and fingerprinted violation replay when both retained indexes spill.
+#[trace("FR-126-AC-34", "TC-3245")]
+#[test]
+fn protocol_en1_spill_preserves_temporal_violation_replay() {
+    let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid fingerprint seed");
+    let run = |fingerprint, spill_memory_ceiling_bytes| {
+        let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
+        let letters = CellV(|value| value == 3);
+        let outcome = check_protocol(
+            ProtocolCheckRequest {
+                fingerprint,
+                spill_memory_ceiling_bytes,
+                workers: 1,
+                temporal_clock_selections: &case.temporal_clock_selections,
+                subject: case.subject("Fill"),
+                item: ModelCheckItem::Clause {
+                    clause: case.clause(),
+                    letters: &letters,
+                },
+                max_depth: None,
+                max_store_buffer: None,
+                max_messages: None,
+                max_live_instances: None,
+                limits: ModelCheckLimits::default(),
+                ignore_memory_constraints: false,
+            },
+            &Cancel::new(),
+        )
+        .expect("protocol check");
+        let label = case.label("Fill", &letters, &outcome);
+        (outcome, label)
+    };
+
+    let (exact, exact_label) = run(None, None);
+    let (exact_spilled, exact_spilled_label) = run(None, Some(1024));
+    let (
+        ModelCheckOutcome::Violated {
+            counterexample: exact_counterexample,
+            stats: exact_stats,
+        },
+        ModelCheckOutcome::Violated {
+            counterexample: spilled_counterexample,
+            stats: spilled_stats,
+        },
+    ) = (&exact, &exact_spilled)
+    else {
+        panic!("expected exact and spilled temporal violations");
+    };
+    assert_eq!(spilled_counterexample, exact_counterexample);
+    assert_eq!(spilled_stats.product_states, exact_stats.product_states);
+    assert_eq!(spilled_stats.product_edges, exact_stats.product_edges);
+    assert_eq!(spilled_stats.depth, exact_stats.depth);
+    assert_eq!(exact_spilled_label, exact_label);
+
+    let fingerprint = Some(FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed,
+    });
+    let (fingerprinted, fingerprinted_label) = run(fingerprint, None);
+    let (fingerprinted_spilled, fingerprinted_spilled_label) = run(fingerprint, Some(1024));
+    let (
+        ModelCheckOutcome::Violated {
+            counterexample: fingerprinted_counterexample,
+            stats: fingerprinted_stats,
+        },
+        ModelCheckOutcome::Violated {
+            counterexample: spilled_fingerprinted_counterexample,
+            stats: spilled_fingerprinted_stats,
+        },
+    ) = (&fingerprinted, &fingerprinted_spilled)
+    else {
+        panic!("expected exact and spilled fingerprinted temporal violations");
+    };
+    assert_eq!(
+        spilled_fingerprinted_counterexample,
+        fingerprinted_counterexample
+    );
+    assert_eq!(
+        spilled_fingerprinted_stats.product_states,
+        fingerprinted_stats.product_states
+    );
+    assert_eq!(
+        spilled_fingerprinted_stats.product_edges,
+        fingerprinted_stats.product_edges
+    );
+    assert_eq!(fingerprinted_label, exact_label);
+    assert_eq!(fingerprinted_spilled_label, exact_label);
+}
+
+/// FR-126-AC-35 (TC-3245): storage faults on the temporal EN-1 route retain
+/// their typed store, operation and category.
+#[trace("FR-126-AC-35", "TC-3245")]
+#[test]
+fn protocol_en1_spill_storage_failure_is_typed() {
+    let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
+    let letters = CellV(|value| value == 3);
+    inject_spill_failure_once("seen-set", "write");
+    let refusal = check_protocol(
+        ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: Some(1024),
+            workers: 1,
+            temporal_clock_selections: &case.temporal_clock_selections,
+            subject: case.subject("Fill"),
+            item: ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            max_depth: None,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits: ModelCheckLimits::default(),
+            ignore_memory_constraints: false,
+        },
+        &Cancel::new(),
+    )
+    .expect_err("the injected spill failure refuses the EN-1 run");
+    let ModelCheckRefusal::SpillStorage(error) = refusal else {
+        panic!("typed spill failure: {refusal:?}");
+    };
+    assert_eq!(error.store, "seen-set");
+    assert_eq!(error.operation, "write");
+    assert_eq!(error.category, "other");
+}
+
+/// FR-126-AC-34 (TC-3245): a ceiling below the minimum retained working set
+/// stops the EN-1 route with its configured value.
+#[trace("FR-126-AC-34", "TC-3245")]
+#[test]
+fn protocol_en1_spill_stops_below_the_minimum_ceiling() {
+    let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
+    let letters = CellV(|value| value == 3);
+    let outcome = check_protocol(
+        ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: Some(32),
+            workers: 1,
+            temporal_clock_selections: &case.temporal_clock_selections,
+            subject: case.subject("Fill"),
+            item: ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            max_depth: None,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits: ModelCheckLimits::default(),
+            ignore_memory_constraints: false,
+        },
+        &Cancel::new(),
+    )
+    .expect("a low spill ceiling is a typed stopped outcome");
+    assert!(matches!(
+        outcome,
+        ModelCheckOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
+                value: 32,
+            }),
+            ..
+        }
+    ));
+}
+
+/// FR-331-AC-75/76: spill and fingerprint options are refused for a
+/// protocol EN-1 item outside temporal satisfaction.
+#[trace("FR-331-AC-75", "FR-331-AC-76")]
+#[test]
+fn protocol_en1_rejects_search_options_for_non_temporal_items() {
+    let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
+    let refusal = check_protocol(
+        ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: Some(1024),
+            workers: 1,
+            temporal_clock_selections: &case.temporal_clock_selections,
+            subject: case.subject("Fill"),
+            item: ModelCheckItem::DeadlockFreedom,
+            max_depth: None,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits: ModelCheckLimits::default(),
+            ignore_memory_constraints: false,
+        },
+        &Cancel::new(),
+    )
+    .expect_err("non-temporal protocol items refuse spill options");
+    assert!(matches!(
+        refusal,
+        ModelCheckRefusal::SearchOptionsUnsupported
+    ));
 }
 
 impl Case {
@@ -209,6 +415,8 @@ impl Case {
         };
         ProtocolItem {
             request: ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: self.subject(protocol),
@@ -220,14 +428,17 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            certificate: ProtocolCertificateRequest {
-                temporal_clock_selections: &self.temporal_clock_selections,
-                subject: self.subject(protocol),
-                item: item(),
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+            certificate: fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(protocol),
+                &self.temporal_clock_selections,
+                item(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
+            engines: Default::default(),
             replay: Box::new(|_| panic!("a claim that holds has no counterexample")),
         }
     }
@@ -308,6 +519,7 @@ fn a_refuted_protocol_clause_carries_its_spelled_counterexample() {
         &Engines::fsl().expect("the linked engines register"),
         vec![item],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     let (terminals, found) = split_records(records, &case.checked);
     assert_eq!(terminals[0].value(), &TerminalValue::Refuted);
@@ -351,6 +563,7 @@ fn a_protocol_clause_item_is_settled_by_en1_not_refused() {
         &Engines::fsl().expect("the linked engines register"),
         vec![item],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
     assert!(
@@ -362,6 +575,71 @@ fn a_protocol_clause_item_is_settled_by_en1_not_refused() {
 
 /// The claim's one atom, a predicate of the bound cell's `v`.
 pub(crate) struct CellV(pub(crate) fn(i64) -> bool);
+
+/// The checker reads the protocol claim from its package, so producer
+/// letters that call every state safe cannot certify `v = 0` after Fill
+/// changes it. The nonnegative invariant remains an honest control.
+#[trace("FR-338-AC-1")]
+#[test]
+fn protocol_closure_rejects_the_producers_lying_letters() {
+    let letters = CellV(|_| true);
+    for (formula, expected) in [
+        ("always[0,2] holds(k.v = 0)", false),
+        ("always[0,2] holds(k.v >= 0)", true),
+    ] {
+        let case = repaired_fill(formula);
+        let outcome = case.check("Fill", &letters);
+        let ModelCheckOutcome::Holds {
+            certificate: ProofCertificate::Closure(certificate),
+            ..
+        } = &outcome
+        else {
+            panic!("the producer's letters write a closure: {outcome:?}");
+        };
+        let request = fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("Fill"),
+            &case.temporal_clock_selections,
+            ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the source package names its clause");
+        let checked = check_protocol_closure(
+            &request,
+            certificate,
+            &ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the package's own subject admits");
+        if expected {
+            assert_eq!(checked, TemporalCertificateCheck::Accepted);
+            assert_eq!(
+                case.record("Fill", &letters, &outcome).label,
+                ResultLabel::Proved
+            );
+        } else {
+            assert!(
+                matches!(
+                    checked,
+                    TemporalCertificateCheck::Rejected(CertificateRejection {
+                        rule: CertificateRule::BadState,
+                        ..
+                    })
+                ),
+                "{checked:?}"
+            );
+            assert_ne!(
+                case.record("Fill", &letters, &outcome).label,
+                ResultLabel::Proved
+            );
+        }
+    }
+}
 
 impl ModelLetters for CellV {
     crate::units::unguarded!();
@@ -426,7 +704,7 @@ impl Behaviour {
     fn at(&self, clause: &CheckedTemporalClause, position: u64) -> TemporalOutcome {
         let len = u64::try_from(self.states.len()).expect("a small trace");
         evaluate_at(
-            clause,
+            &clause.evaluator_view(),
             TemporalTrace::Finite { len },
             TemporalPosition::new(position),
             &mut self.letters(),
@@ -687,6 +965,8 @@ fn a_model_subject_counts_every_step() {
         let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&case.checked);
         let outcome = check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
                 subject: model_subject(
@@ -795,6 +1075,11 @@ fn a_past_window_is_measured_in_counted_steps() {
 /// returns to the state it left, and then runs `A`, which makes `k.v` 1. The
 /// product state of the cycle coalesces and the monitor never rejects.
 pub(crate) fn lossy_channel(members: &str) -> Case {
+    lossy_claim(members, &claim("eventually[0,2] holds(k.v = 1)"))
+}
+
+/// [`lossy_channel`] with `clause` as its claim.
+fn lossy_claim(members: &str, clause: &str) -> Case {
     let members = format!(
         "channel ch from w to w carries Boolean ordering fifo by (m: Boolean) \
          {{ true }} delivery unknown capacity 2 overflow block; {members}"
@@ -805,7 +1090,7 @@ pub(crate) fn lossy_channel(members: &str) -> Case {
         attempt("A", "inc", "IncPre, IncPost", "a", "true")
     );
     let unit = contracts("self.v <= 1") + &protocol("P", &members, &run, "d");
-    Case::new(&(unit + &claim("eventually[0,2] holds(k.v = 1)")))
+    Case::new(&(unit + clause))
 }
 
 /// ADR-027 PB-3 (FR-338): a cycle of uncounted steps keeps an interval that
@@ -883,7 +1168,13 @@ pub(crate) fn closure_check_over(
     letters: &dyn ModelLetters,
     certificate: &ClosureCertificate,
 ) -> TemporalCertificateCheck {
-    closure_check_with(case, protocol, letters, certificate, &ModelCheckLimits::default())
+    closure_check_with(
+        case,
+        protocol,
+        letters,
+        certificate,
+        &ModelCheckLimits::default(),
+    )
 }
 
 /// [`closure_check_over`] under `limits`.
@@ -894,7 +1185,14 @@ fn closure_check_with(
     certificate: &ClosureCertificate,
     limits: &ModelCheckLimits,
 ) -> TemporalCertificateCheck {
-    closure_check_bounded(case, protocol, letters, certificate, limits, (None, None, None))
+    closure_check_bounded(
+        case,
+        protocol,
+        letters,
+        certificate,
+        limits,
+        (None, None, None),
+    )
 }
 
 /// [`closure_check_with`] under the request bounds `(max_store_buffer,
@@ -908,17 +1206,19 @@ fn closure_check_bounded(
     (max_store_buffer, max_messages, max_live_instances): (Option<u64>, Option<u64>, Option<u64>),
 ) -> TemporalCertificateCheck {
     check_protocol_closure(
-        &ProtocolCertificateRequest {
-            temporal_clock_selections: &case.temporal_clock_selections,
-            subject: case.subject(protocol),
-            item: ModelCheckItem::Clause {
+        &fsl_analyze::model_check::protocol_certificate_request(
+            case.subject(protocol),
+            &case.temporal_clock_selections,
+            ModelCheckItem::Clause {
                 clause: case.clause(),
                 letters,
             },
             max_store_buffer,
             max_messages,
             max_live_instances,
-        },
+            None,
+        )
+        .expect("the protocol item names its package"),
         certificate,
         limits,
         &Cancel::new(),
@@ -939,7 +1239,22 @@ fn owes_interval(state: &ProductStateRef) -> bool {
 /// order, not at an earlier state that owes the interval but is not on the
 /// cycle; offered for the default package it is accepted, the thread at `A`
 /// excluding the cycle.
+///
+/// FR-1051-AC-16, route R-36 (protocol closure): the claim
+/// `eventually[0,2] holds(k.v = 1)` is false under `scheduling adversarial`.
+///
+/// Hand derivation: the `duplicate` and `lose` steps of the lossy channel
+/// count no step of the interval, so under the adversarial scheduler the run
+/// that sends and then only duplicates and loses forever is fair and never
+/// reaches `v = 1` within two counted steps; EN-1 refutes the claim with
+/// that lasso. The closure the default package proves its own claim with is
+/// a self-consistent set of product states of the same system (the same
+/// states and edges), forged for the adversarial claim: the check recomputes
+/// the successors and finds that cycle a witness, rejecting it
+/// `WitnessFails` at the first cycle state in product-state order, which the
+/// final assertion computes from the refutation's own lasso.
 #[trace("TC-658", "FR-338-AC-6")]
+#[trace("FR-1051-AC-16")]
 #[test]
 fn a_closure_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
     let fair = lossy_channel("");
@@ -989,6 +1304,104 @@ fn a_closure_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
         .copied()
         .expect("a state of the cycle");
     assert_eq!(&at, expected);
+}
+
+/// FR-1051-AC-16, route R-37 (protocol components): over the lossy channel
+/// of the R-36 fixture, `eventually holds(k.v = 1)` under the infinite-trace
+/// profile is a liveness claim, whose proof is a component certificate.
+///
+/// Hand derivation: the thread sends, and then the channel may `duplicate`
+/// and `lose` forever, returning to the state after the send, while the
+/// thread rests before `A`, the step that makes `k.v` 1. Under the default
+/// scheduler the thread's constraint makes that cycle unfair (`A` is enabled
+/// at every state of it and never taken), so every fair behaviour takes `A`
+/// and the claim holds; the certificate numbers the cycle's component and
+/// gives the reason that it is unfair. Under `scheduling adversarial` the
+/// constraint is absent, the cycle is a fair accepting cycle and the claim
+/// is false. The two units differ only in that fairness word, so the
+/// product, its states and edges, is the same; the default unit's
+/// certificate is a self-consistent set of components of that product,
+/// offered for the adversarial unit. The check recomputes the fairness and
+/// denies the reason of the cycle's component: `WitnessFails` at the first
+/// state of that component. The analysis of the adversarial claim refutes it
+/// and never settles it proved.
+#[trace("FR-1051-AC-16")]
+#[test]
+fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
+    let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
+    let letters = CellV(|value| value == 1);
+    let fair = lossy_claim("", &clause);
+    let ModelCheckOutcome::Holds {
+        certificate: ProofCertificate::Component(certificate),
+        ..
+    } = fair.check("P", &letters)
+    else {
+        panic!("the default scheduler excludes the cycle");
+    };
+    let components = |case: &Case| {
+        check_protocol_components(
+            &fsl_analyze::model_check::protocol_certificate_request(
+                case.subject("P"),
+                &case.temporal_clock_selections,
+                ModelCheckItem::Clause {
+                    clause: case.clause(),
+                    letters: &letters,
+                },
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
+            &certificate,
+            &ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the request is checked")
+    };
+    assert_eq!(components(&fair), TemporalCertificateCheck::Accepted);
+    let adversarial = lossy_claim("scheduling adversarial;", &clause);
+    let outcome = adversarial.check("P", &letters);
+    assert!(
+        matches!(outcome, ModelCheckOutcome::Violated { .. }),
+        "{:?}",
+        outcome.stats()
+    );
+    assert_eq!(
+        adversarial.label("P", &letters, &outcome),
+        ResultLabel::Refuted
+    );
+    let TemporalCertificateCheck::Rejected(CertificateRejection {
+        rule: CertificateRule::WitnessFails,
+        at: CertificateLocus::ProductState(at),
+    }) = components(&adversarial)
+    else {
+        panic!("the fair cycle is a witness");
+    };
+    // The refutation's lasso is the `send` then the `duplicate` and `lose`
+    // loop: the loop's states are the post-state of the step before the loop
+    // entry (the loop head) and the loop steps' post-states. The one
+    // component of more than one state holds only states of that loop, and
+    // the check denies its reason at its first listed state.
+    let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
+        unreachable!("asserted above");
+    };
+    let entry = counterexample.lasso.as_ref().expect("a lasso").entry;
+    let cycle: Vec<_> = counterexample.prefix[entry - 1..]
+        .iter()
+        .map(|step| step.post_state.clone())
+        .collect();
+    let looping: Vec<_> = certificate
+        .components
+        .iter()
+        .filter(|component| component.states.len() > 1)
+        .collect();
+    assert_eq!(looping.len(), 1);
+    assert!(looping[0]
+        .states
+        .iter()
+        .all(|state| cycle.contains(&state.model_state)));
+    assert_eq!(&at, &looping[0].states[0]);
 }
 
 /// A protocol `P` over `k` whose `run` is `run`, with `members` before it
@@ -1096,17 +1509,19 @@ fn a_protocol_subject_certificate_with_the_bounded_each_translation_is_refused()
                on each (q: M::Cell) { always[0,1] holds(k.v >= 0) }\n"),
     );
     let letters = CellV(|_| true);
-    let request = ProtocolCertificateRequest {
-        temporal_clock_selections: &case.temporal_clock_selections,
-        subject: case.subject("Fill"),
-        item: ModelCheckItem::Clause {
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject("Fill"),
+        &case.temporal_clock_selections,
+        ModelCheckItem::Clause {
             clause: case.clause(),
             letters: &letters,
         },
-        max_store_buffer: None,
-        max_messages: None,
-        max_live_instances: None,
-    };
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package");
     let refused = check_protocol_closure(
         &request,
         &fsl_replay::ClosureCertificate { states: Vec::new() },
@@ -1168,15 +1583,6 @@ fn a_tp3_proof_over_a_protocol_subject_settles_certified() {
     ));
 }
 
-/// A `Claim` over `k: M::Cell` under the infinite-trace profile, with
-/// `activation` (`on origin`, `on each (q: M::Cell)`).
-pub(crate) fn tp3(activation: &str, formula: &str) -> String {
-    format!(
-        "temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" {activation} \
-         {{ {formula} }}\n"
-    )
-}
-
 fn at_least_one(value: i64) -> bool {
     value >= 1
 }
@@ -1190,8 +1596,8 @@ pub(crate) struct CellAtoms {
 
 impl CellAtoms {
     pub(crate) fn of(clause: &CheckedTemporalClause, reads: &[fn(i64) -> bool]) -> Self {
-        let automaton =
-            fsl_eval::automaton::translate(clause, 256).expect("the clause translates");
+        let automaton = fsl_eval::automaton::translate(&clause.evaluator_view(), 256)
+            .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one reading per atom");
         Self {
             atoms: automaton.atoms().to_vec(),
@@ -1318,10 +1724,13 @@ fn walked_before_violation(
         identity.over().expect("an over node"),
         "c",
     )];
-    let context = StateContext::clause(clause, identity.occurrence().clone(), binding);
-    let keys = SafetyStates::clause(clause, &context, SubjectKind::Protocol).expect("translates");
+    let evaluator_clause = clause.evaluator_view();
+    let context = StateContext::clause(&evaluator_clause, identity.occurrence().clone(), binding);
+    let keys = SafetyStates::clause(&evaluator_clause, &context, SubjectKind::Protocol)
+        .expect("translates");
+    let evaluator_clause = clause.evaluator_view();
     let mut monitor = Monitor::bad_prefix(
-        translate_counted(clause, 256).expect("translates"),
+        translate_counted(&evaluator_clause, 256).expect("translates"),
         256,
     )
     .expect("a safety automaton");
@@ -1454,8 +1863,12 @@ fn a_tp3_certificate_is_checked_under_the_request_bounds() {
     assert_eq!(held, reachable_keys(&system));
 
     let limits = ModelCheckLimits::default();
-    let check = |bounds| closure_check_bounded(&case, "Fill", &letters, certificate, &limits, bounds);
-    assert_eq!(check((None, None, None)), TemporalCertificateCheck::Accepted);
+    let check =
+        |bounds| closure_check_bounded(&case, "Fill", &letters, certificate, &limits, bounds);
+    assert_eq!(
+        check((None, None, None)),
+        TemporalCertificateCheck::Accepted
+    );
     assert_eq!(
         check((Some(4), Some(4), Some(3))),
         TemporalCertificateCheck::Accepted
@@ -1510,13 +1923,18 @@ fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
     assert!(certificate
         .states
         .iter()
-        .any(|state| String::from_utf8_lossy(state.automaton_state.as_bytes())
-            .contains("distance-history")));
+        .any(
+            |state| String::from_utf8_lossy(state.automaton_state.as_bytes())
+                .contains("distance-history")
+        ));
 
     let distances: std::collections::BTreeSet<Vec<u64>> =
         certificate.states.iter().map(bucket_distances).collect();
     for expected in [vec![], vec![0], vec![0, 1]] {
-        assert!(distances.contains(&expected), "{expected:?} in {distances:?}");
+        assert!(
+            distances.contains(&expected),
+            "{expected:?} in {distances:?}"
+        );
     }
 
     let subject = case.subject("Fill");

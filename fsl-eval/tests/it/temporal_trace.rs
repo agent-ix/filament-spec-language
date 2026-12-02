@@ -9,6 +9,7 @@
 //! that reads each atom from its source text, the seam the one clause
 //! evaluator (FR-107) fills.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits, Undefined};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
@@ -21,8 +22,7 @@ use fsl_eval::temporal::{
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_clauses, CheckedTemporalClause, FormulaNode, FormulaNodeId, PackageDeclarations,
-    SCALAR_LIMITS_UNLIMITED,
+    check_clauses, CheckedTemporalClause, FormulaNode, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input, SelectedModels};
@@ -37,7 +37,8 @@ const VALUE: &str = "filament.value.complete/v1";
 /// A unit with one `temporal` clause `C` whose formula is `body`.
 pub(crate) struct Fixture {
     pub(crate) text: String,
-    pub(crate) clause: CheckedTemporalClause,
+    pub(crate) clause: filament_checked::model::temporal::CheckedTemporalClause,
+    pub(crate) source_clause: CheckedTemporalClause,
 }
 
 pub(crate) fn fixture(profile: &str, over: &str, activation: &str, body: &str) -> Fixture {
@@ -64,6 +65,7 @@ pub(crate) fn try_fixture_within(
     body: &str,
     limits: fsl_cst::Limits,
 ) -> Result<Fixture, fsl_foundation::diagnostic::LimitExceeded> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"{VALUE}\";\n\
@@ -73,6 +75,7 @@ pub(crate) fn try_fixture_within(
          temporal C using t0 over ({over}) clock \"events\" {activation} {{ {body} }}\n"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -96,7 +99,12 @@ pub(crate) fn try_fixture_within(
         Some(Err(StageFailure::Refused(refusal))) => panic!("{body}: refused: {refusal:?}"),
         other => panic!("{body}: one checked clause, not {other:?}"),
     };
-    Ok(Fixture { text, clause })
+    let evaluator_clause = clause.evaluator_view();
+    Ok(Fixture {
+        text,
+        clause: evaluator_clause,
+        source_clause: clause,
+    })
 }
 
 /// A unit over the `test/counters` model `M` with one infinite-trace `temporal`
@@ -108,6 +116,7 @@ pub(crate) fn modelled(body: &str) -> Fixture {
 
 /// [`modelled`] over a model that declares `operations`.
 fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = counters_document(operations, false);
     let packages = package_input([document.as_slice()]).unwrap();
     let text = format!(
@@ -118,6 +127,7 @@ fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
          temporal C using t0 over (c: M::Counter) clock \"model-steps\" on origin {{ {body} }}\n",
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -145,7 +155,12 @@ fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
         Some(Ok(clause)) if checked.is_empty() => clause,
         other => panic!("{body}: one checked clause, not {other:?}"),
     };
-    Fixture { text, clause }
+    let evaluator_clause = clause.evaluator_view();
+    Fixture {
+        text,
+        clause: evaluator_clause,
+        source_clause: clause,
+    }
 }
 
 /// `c.level` over `Counter`, `on origin`.
@@ -280,8 +295,12 @@ impl TemporalLetters for Letters<'_> {
         if self.refused.contains(&position.index()) {
             return Err(LetterStop::Refused);
         }
-        let Some(FormulaNode::Holds { span }) =
-            self.fixture.clause.formula().nodes().get(atom.index())
+        let Some(FormulaNode::Holds { span }) = self
+            .fixture
+            .source_clause
+            .formula()
+            .nodes()
+            .get(atom.index())
         else {
             panic!("the letter reads only holds atoms");
         };
@@ -890,8 +909,8 @@ fn an_undefined_letter_in_a_prefix_is_undefined_whatever_the_fragment() {
 fn the_weak_whole_increment(
     fixture: &Fixture,
 ) -> filament_semantic_value::fairness::FairnessConstraint {
-    let [constraint] = fixture.clause.fairness() else {
-        panic!("one constraint: {:?}", fixture.clause.fairness());
+    let [constraint] = fixture.source_clause.fairness() else {
+        panic!("one constraint: {:?}", fixture.source_clause.fairness());
     };
     assert_eq!(constraint.kind(), FairnessKind::Weak);
     assert_eq!(constraint.operation().name(), "increment");
@@ -1146,12 +1165,12 @@ fn the_unrolling_follows_the_past_reach_and_reads_past_it_by_congruence() {
     assert_eq!(at(9), TemporalOutcome::Holds);
 }
 
-/// FR-125-AC-6: the letter of `always holds(6 / (2 - c.level) >= 0)` under
+/// FR-327-AC-15: the letter of `always holds(6 / (2 - c.level) >= 0)` under
 /// infinite-trace is defined at positions 0 and 1 and undefined at position
 /// 2, cause division by zero; `eventually[0,1] holds(6 / (2 - c.level) =
 /// 6)` under event-position, `on origin`, reads positions 0 and 1 only and
 /// is true.
-#[trace("TC-537", "FR-125-AC-6")]
+#[trace("TC-847", "FR-327-AC-15")]
 #[test]
 fn the_letter_is_read_up_to_its_first_undefined_position_and_a_bounded_origin_to_its_horizon() {
     let fx = counter(INFINITE, "always holds(6 / (2 - c.level) >= 0)");
@@ -1392,7 +1411,7 @@ fn a_fairness_constraint_over_a_supplied_lasso_names_the_first_constraint() {
         // operation the clause's first constraint names.
         let expected = filament_semantic_value::fairness::FairnessConstraint::new(
             kind,
-            fixture.clause.fairness()[0].operation().clone(),
+            fixture.source_clause.fairness()[0].operation().clone(),
             granularity,
         );
         assert_eq!(constraint, &expected, "{constraints}");

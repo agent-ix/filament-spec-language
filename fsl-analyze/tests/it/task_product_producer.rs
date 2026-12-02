@@ -8,12 +8,14 @@
 use std::collections::BTreeSet;
 
 use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::zone_check::{
     explore_task_symbolic, no_release_task_product_certificate, read_back_unchanged,
     task_product_certificate, SymbolicGraph, SymbolicStop, ZoneCheckLimits,
 };
 use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay::{
     CertificateCheckLimits, CertificateRule, DivergentTarget, QuotientIdentity, Zone,
     ZoneCertificate, ZoneCertificateVerdict,
@@ -23,10 +25,102 @@ use serde_json::{json, Value};
 
 use crate::task_product_certificate::{
     claim_of, no_release, over_utilised, preempting, rejected, releasable, solo, tied, verdict,
-    Certificate,
+    world_for, Certificate,
 };
-use crate::timed_world::{document, world, World, DENSE};
+use crate::timed_world::{document, world, World, DENSE, METER};
 use crate::zone_search::TIMED;
+
+/// These EN-6 correctness fixtures exercise quotient/certificate correctness
+/// with an explicit work allowance above the default. FR-239 permits that
+/// positive bound; the published 100000 default remains unchanged and is
+/// tested separately.
+const TASK_PRODUCT_CORRECTNESS_WORK_BOUND: u64 = 1_000_000;
+
+/// Fixed bounds a test states; every other row keeps its default.
+struct Stated(Vec<(Setting, u64)>);
+
+impl SettingLimits for Stated {
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        self.0.clone()
+    }
+
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        self.0.push((setting, bound));
+        true
+    }
+}
+
+pub(crate) fn budget(bounds: &[(Setting, u64)], cancel: &Cancel) -> Budget {
+    Budget::from_settings(&Stated(bounds.to_vec()), METER, cancel)
+}
+
+/// FR-239 "Task-product symbolic pass": the pass charges each symbolic state
+/// before storing it, so a bound of one state keeps the initial one and stops
+/// at the second.
+#[trace("FR-239-AC-8")]
+#[test]
+fn the_symbolic_pass_charges_each_state_before_storing_it() {
+    let world = world_for(
+        "H",
+        &["a"],
+        "taskset H {\n\
+         task a periodic 2 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo;\n\
+         }\n\
+         schedulable HFp on H under fixed_priority;\n",
+    );
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "HFp").expect("checked task product");
+    let automaton = TaskAutomaton::new(&product);
+    let budget = budget(&[(Setting::ZoneCheckMaxSymbolicStates, 1)], &Cancel::new());
+
+    let stop = explore_task_symbolic(&automaton, &budget).err();
+
+    assert!(
+        matches!(
+            &stop,
+            Some(SymbolicStop::Budget(BudgetStop::Limit(limit)))
+                if limit.setting() == Setting::ZoneCheckMaxSymbolicStates
+                    && limit.configured_bound() == 1
+                    && limit.actual() == 2
+        ),
+        "{stop:?}"
+    );
+    assert_eq!(budget.consumed(Setting::ZoneCheckMaxSymbolicStates), 1);
+}
+
+/// FR-239 "Task-product symbolic pass": each distinct discrete task location
+/// is one automaton state, charged before it is stored.
+#[trace("FR-239-AC-8")]
+#[test]
+fn the_symbolic_pass_charges_each_automaton_state() {
+    let world = world_for(
+        "H",
+        &["a"],
+        "taskset H {\n\
+         task a periodic 2 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo;\n\
+         }\n\
+         schedulable HFp on H under fixed_priority;\n",
+    );
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "HFp").expect("checked task product");
+    let automaton = TaskAutomaton::new(&product);
+    let budget = budget(&[(Setting::ZoneCheckMaxAutomatonStates, 1)], &Cancel::new());
+
+    let stop = explore_task_symbolic(&automaton, &budget).err();
+
+    assert!(
+        matches!(
+            &stop,
+            Some(SymbolicStop::Budget(BudgetStop::Limit(limit)))
+                if limit.setting() == Setting::ZoneCheckMaxAutomatonStates
+                    && limit.configured_bound() == 1
+                    && limit.actual() == 2
+        ),
+        "{stop:?}"
+    );
+}
 
 fn no_release_emitted(
     world: &World,
@@ -349,17 +443,35 @@ fn dbm_cells(zone: &fsl_analyze::zone_check::Dbm) -> Cells {
     cells
 }
 
-fn engine_graph(world: &World, claim: &str) -> (SymbolicGraph, Certificate) {
+fn engine_graph_with_work_bound(
+    world: &World,
+    claim: &str,
+    max_check_work: u64,
+) -> (SymbolicGraph, Certificate) {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, claim).expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
-    let graph = explore_task_symbolic(&automaton, 100_000_000, &Cancel::new())
-        .expect("the engine closes the product");
+    let graph = explore_task_symbolic(
+        &automaton,
+        &budget(
+            &[(Setting::ZoneCheckMaxCheckWork, max_check_work)],
+            &Cancel::new(),
+        ),
+    )
+    .expect("the engine closes the product");
     let occurrence = claim_of(world, claim).occurrence().expect("an occurrence");
     let certificate =
         task_product_certificate(&automaton, &graph, occurrence).expect("a certificate");
     (graph, certificate)
+}
+
+fn engine_graph(world: &World, claim: &str) -> (SymbolicGraph, Certificate) {
+    engine_graph_with_work_bound(
+        world,
+        claim,
+        Setting::ZoneCheckMaxCheckWork.default_bound().unwrap(),
+    )
 }
 
 /// One vertex: key octets and its zone cells.
@@ -487,7 +599,8 @@ fn set(name: &str) -> World {
 fn a_witness_the_wire_decodes_differently_is_not_read_back_unchanged() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (_, certificate) = engine_graph(&world, claim);
+        let (_, certificate) =
+            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
         let occurrence = certificate.obligation.clone();
         assert!(
             read_back_unchanged(&certificate, json!({}), &occurrence).is_some(),
@@ -520,7 +633,8 @@ fn a_witness_the_wire_decodes_differently_is_not_read_back_unchanged() {
 fn the_engine_quotient_equals_the_checker_quotient() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (graph, certificate) = engine_graph(&world, claim);
+        let (graph, certificate) =
+            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
         let scale = &certificate.scale;
         assert_eq!(
             engine_shape(&graph),
@@ -538,15 +652,14 @@ fn the_engine_quotient_equals_the_checker_quotient() {
 fn the_engine_certificate_is_accepted_by_the_checker_from_its_json() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (_, certificate) = engine_graph(&world, claim);
+        let (_, certificate) =
+            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
+        let check_limits = CertificateCheckLimits {
+            max_check_work: TASK_PRODUCT_CORRECTNESS_WORK_BOUND,
+            ..CertificateCheckLimits::default()
+        };
         assert_eq!(
-            verdict(
-                &world,
-                claim,
-                &certificate,
-                CertificateCheckLimits::default()
-            )
-            .expect("the check runs"),
+            verdict(&world, claim, &certificate, check_limits).expect("the check runs"),
             ZoneCertificateVerdict::Accepted,
             "{claim}"
         );
@@ -556,8 +669,7 @@ fn the_engine_certificate_is_accepted_by_the_checker_from_its_json() {
                 .expect("the wire reads");
         assert_eq!(read.to_wire(json!({})).expect("a wire"), wire, "{claim}");
         assert_eq!(
-            verdict(&world, claim, &read, CertificateCheckLimits::default())
-                .expect("the check runs"),
+            verdict(&world, claim, &read, check_limits).expect("the check runs"),
             ZoneCertificateVerdict::Accepted,
             "{claim}"
         );
@@ -655,14 +767,14 @@ fn no_certificate_is_built_for_a_reachable_miss() {
     // The pass stops at the first reachable miss, so the whole quotient is
     // never explored and the concrete search refutes promptly.
     assert!(matches!(
-        explore_task_symbolic(&automaton, 100_000_000, &Cancel::new()),
+        explore_task_symbolic(&automaton, &budget(&[], &Cancel::new())),
         Err(SymbolicStop::Missed)
     ));
 }
 
 /// The engine's pass obeys its work limit and the cancel (the analyze-level
 /// FR-418-AC-20 test is `a_small_max_check_work_settles_limit_reached`).
-#[trace("TC-371")]
+#[trace("TC-371", "FR-239-AC-8", "FR-277-AC-1", "FR-281-AC-12")]
 #[test]
 fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
     let world = preempting();
@@ -670,16 +782,28 @@ fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "QFp").expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
-    assert!(matches!(
-        explore_task_symbolic(&automaton, 10, &Cancel::new()),
-        Err(SymbolicStop::WorkLimit(10))
-    ));
-    let cancel = Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Requested);
-    assert!(matches!(
-        explore_task_symbolic(&automaton, 100_000_000, &cancel),
-        Err(SymbolicStop::Cancelled(_))
-    ));
+    for bound in [0, 1, 10] {
+        let budget = budget(&[(Setting::ZoneCheckMaxCheckWork, bound)], &Cancel::new());
+        assert!(matches!(
+            explore_task_symbolic(&automaton, &budget),
+            Err(SymbolicStop::Budget(BudgetStop::Limit(limit)))
+                if limit.setting() == Setting::ZoneCheckMaxCheckWork
+                    && limit.configured_bound() == bound
+                    && limit.actual() == u128::from(bound) + 1
+        ));
+        assert_eq!(budget.consumed(Setting::ZoneCheckMaxCheckWork), bound);
+    }
+    for cause in [
+        filament_exact::CancelCause::Requested,
+        filament_exact::CancelCause::Deadline,
+    ] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        assert!(matches!(
+            explore_task_symbolic(&automaton, &budget(&[], &cancel)),
+            Err(SymbolicStop::Budget(BudgetStop::Cancelled(source))) if source == cause
+        ));
+    }
 }
 
 /// A receiver reference whose `object_type` is `null` is not an effective-id

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1000 hyper-evaluator coverage for subject-bound reference literals.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Meter;
 use fsl_eval::hyper::{HyperLetters, ParameterBinding};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::CheckedHyperLetters;
 use fsl_eval::temporal::AtomReading;
-use fsl_semantics::check::{
-    check_hyper_clauses, CheckedHyper, FormulaNode, FormulaNodeId, PackageDeclarations,
-};
+use fsl_semantics::check::{check_hyper_clauses, CheckedHyper, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input};
 use ix_trace_rs::trace;
@@ -19,6 +18,7 @@ fn hyper_fixture(
     body: &str,
     operations: Vec<serde_json::Value>,
 ) -> (World, fsl_semantics::check::CheckedHyperClause) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let clause = format!(
         "hyper H using inf over behaviours (c: M::Counter) \
          forall trace a of M forall trace b of M {{ {body} }}"
@@ -33,6 +33,7 @@ fn hyper_fixture(
          function Noop using v(): Boolean pure {{ true }}\n{clause}\n"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "fr-120"),
         "fr-120.native",
         text.as_bytes(),
@@ -63,14 +64,14 @@ fn hyper_fixture(
     (super::world_with_level_bound(operations, "", 5), clause)
 }
 
-fn first_holds_atom(clause: &fsl_semantics::check::CheckedHyperClause) -> FormulaNodeId {
+fn first_holds_atom(clause: &filament_checked::model::hyper::CheckedHyperClause) -> FormulaNodeId {
     clause
-        .body()
+        .formula()
         .nodes()
         .iter()
         .enumerate()
-        .find(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
-        .and_then(|(index, _)| clause.body().node_id(index))
+        .find(|(_, node)| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
+        .and_then(|(index, _)| clause.formula().node_id(index))
         .expect("one holds atom")
 }
 
@@ -83,12 +84,17 @@ fn a_fixed_reference_literal_is_constant_in_hyper_evaluation() {
     // so True requires the fixed literal branch.
     let body = "always holds(c.value @ a <= 3 or c.value @ b <= 3 or c = M::Counter#\"a\")";
     let (mut world, clause) = hyper_fixture(body, Vec::new());
+    let evaluator_clause = clause.evaluator_view();
     let start_a = world.start("reference-literal-fixed-a", &[Obj("a", 4, 0, None)]);
     let start_b = world.start("reference-literal-fixed-b", &[Obj("a", 5, 0, None)]);
     let system_a = system(&world, vec![start_a], &["a", "b"], UNLIMITED);
     let system_b = system(&world, vec![start_b], &["a", "b"], UNLIMITED);
-    let letters = CheckedHyperLetters::new(&world.package, &clause, vec![&system_a, &system_b])
-        .expect("fixed references are admitted in hyper atoms");
+    let letters = CheckedHyperLetters::new(
+        &world.package,
+        &evaluator_clause,
+        vec![&system_a, &system_b],
+    )
+    .expect("fixed references are admitted in hyper atoms");
     let initial_a = system_a.initial();
     let initial_b = system_b.initial();
     assert_eq!(super::int_field(initial_a[0].state(), "a", "value"), "4");
@@ -103,7 +109,12 @@ fn a_fixed_reference_literal_is_constant_in_hyper_evaluation() {
     }];
     let mut meter = Meter::new(UNLIMITED);
     let reading = letters
-        .atom(first_holds_atom(&clause), &bindings, &states, &mut meter)
+        .atom(
+            first_holds_atom(&evaluator_clause),
+            &bindings,
+            &states,
+            &mut meter,
+        )
         .expect("the fixed reference atom evaluates");
     assert_eq!(reading, AtomReading::True);
 }
@@ -120,10 +131,12 @@ fn a_created_reference_literal_uses_its_indexed_hyper_component() {
         "always holds((deref(M::Counter#\"b\").value) @ a = c.value @ b)",
     ] {
         let (mut world, clause) = hyper_fixture(body, vec![spawn.clone()]);
+        let evaluator_clause = clause.evaluator_view();
         let start = world.start("reference-literal-created", &[Obj("a", 0, 0, None)]);
         let system = system(&world, vec![start], &["a", "b"], UNLIMITED);
-        let letters = CheckedHyperLetters::new(&world.package, &clause, vec![&system, &system])
-            .expect("a created reference with an index is admitted");
+        let letters =
+            CheckedHyperLetters::new(&world.package, &evaluator_clause, vec![&system, &system])
+                .expect("a created reference with an index is admitted");
         let initial = system.initial();
         let spawned = system
             .successors(&initial[0])
@@ -143,7 +156,12 @@ fn a_created_reference_literal_uses_its_indexed_hyper_component() {
         }];
         let mut meter = Meter::new(UNLIMITED);
         let reading = letters
-            .atom(first_holds_atom(&clause), &bindings, &states, &mut meter)
+            .atom(
+                first_holds_atom(&evaluator_clause),
+                &bindings,
+                &states,
+                &mut meter,
+            )
             .expect("an absent created-object key is an undefined reading");
         assert!(
             matches!(reading, AtomReading::Undefined(_))

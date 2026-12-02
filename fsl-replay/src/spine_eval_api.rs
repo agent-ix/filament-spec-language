@@ -25,7 +25,11 @@ pub struct SpineEvalObservedValuation {
 impl From<fsl_eval::temporal::ObservedValuation> for SpineEvalObservedValuation {
     fn from(value: fsl_eval::temporal::ObservedValuation) -> Self {
         Self {
-            atoms: value.atoms,
+            atoms: value
+                .atoms
+                .into_iter()
+                .map(|atom| fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()))
+                .collect(),
             readings: value.readings,
             activations: value.activations,
             trace: value.trace,

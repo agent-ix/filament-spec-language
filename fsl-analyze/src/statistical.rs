@@ -36,26 +36,36 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause, Integer, Meter, Rational, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
-use fsl_eval::simulation::{ExpansionStop, SampledStep};
-use fsl_foundation::selection::DefinitionRef;
+use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
 use fsl_replay::statistical::{
-    ClaimForm, Decision, MeasureValue, SampledUndefined, SampledWitness, StatisticalBasis,
-    StatisticalLimit, StatisticalLimits, StatisticalMethod, StatisticalOutcome,
-    StatisticalProvenance, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
-    StatisticalVerdict, TestProvenance, TestResult, TraceRange, UndecidedCause, WitnessValue,
+    ClaimForm, Decision, IdleTailUndecided, MeasureHorizon, MeasureValue, SampledUndefined,
+    SampledWitness, StatisticalBasis, StatisticalLimit, StatisticalLimits, StatisticalMethod,
+    StatisticalOutcome, StatisticalProvenance, StatisticalRefusal, StatisticalStop,
+    StatisticalUnsupported, StatisticalVerdict, TestProvenance, TestResult, TraceRange,
+    UndecidedCause, WitnessValue,
 };
 use fsl_replay::UndefinedEvaluation;
+use ix_trace_rs::implements;
 
 pub use claim::{
     reduce_quantile, require_statistical, Bound, ClaimRefusal, Comparison, MeasureEvent,
     QuantileComparison, StatisticalClaim,
 };
+/// Test support: FSpec FR-420 "Windows on an idle tail", the direction a
+/// formula's truth moves in as positions are appended, which decides a
+/// formula with a clock atom from its sampled positions.
+#[cfg(feature = "test-support")]
+pub use model::idle_clock::{monotone, Monotone};
 pub use model::{
     check_statistical, witness_reader, witness_reader_with_timed_sampling, ModelWitnessReader,
     StatisticalRequest,
 };
+pub(crate) use model::{check_statistical_with_references, StatisticalOutputRefusal};
+#[cfg(feature = "test-support")]
+pub use model::{check_statistical_with_worker_observer, ModelSampleEvent};
 
 use bounds::{int, normal_quantile_upper, quotient, QuantileFailure};
 use claim::Comparison as Cmp;
@@ -190,6 +200,9 @@ pub struct Drawn {
     pub sample: Sample,
     /// The sample's steps, one per position after the first.
     pub steps: Vec<SampledStep>,
+    /// How a timed run ended after its last position; `None` for an untimed
+    /// sample (FSpec FR-410 "Sampled witness").
+    pub end: Option<SampleEnd>,
 }
 
 /// One step of a regeneration walk (FR-190).
@@ -211,6 +224,10 @@ pub enum WalkStep {
         evaluation: UndefinedEvaluation,
         /// The walk's steps from its initial state to the position.
         steps: Vec<SampledStep>,
+        /// Whether the walk is over a timed subject, whose witness ends
+        /// `complete` there: it draws no step from the position and has no
+        /// window to cross or idle in (FSpec FR-410 "Sampled witness").
+        timed: bool,
     },
     /// A contract conjunction evaluated undecided during the step.
     UndecidedSuccessor,
@@ -222,6 +239,9 @@ pub enum WalkStep {
         /// Whether `P` holds at the terminal position.
         holds: bool,
     },
+    /// The behaviour reached a time-lock: it counts 0 in numerator and
+    /// denominator, so its long-run fraction is 0 (FSpec FR-420-AC-19).
+    TimeLocked,
 }
 
 /// Why a sample or a walk could not continue (FR-188 `SampleStop`).
@@ -236,6 +256,8 @@ pub enum SampleHalt {
     },
     /// The expansion stopped.
     Expansion(ExpansionStop),
+    /// A semantic family stopped independently of the meter.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The sampler is not `filament.simulation.sampler/v1`.
     GeneratorMismatch {
         /// The supplied sampler.
@@ -258,11 +280,13 @@ pub enum SampleHalt {
         /// The scheduled identity with no law.
         identity: filament_semantic_value::model_transition::ModelTransition,
     },
-    /// FR-254: a local time-lock was reached before the horizon.
-    TimeLockedSample {
-        /// The state that locally time-locked.
+    /// FR-254: two completions of a dense idle tail read differently.
+    NotStochasticIdleTail {
+        /// The idle tail's first timed state.
         state: fsl_eval::simulation::StateKey,
     },
+    /// FR-254: the completions of a dense idle tail are not decided.
+    IdleTailUndecided(IdleTailUndecided),
     /// FR-254's per-sample step budget was reached.
     MaxSampleSteps {
         /// The request's `max_sample_steps` value.
@@ -297,23 +321,39 @@ pub trait BehaviourSampler {
         traces: &[u64],
     ) -> Vec<(u64, Result<Drawn, SampleHalt>)>;
 
+    /// Stream a bounded batch to the ordered merger. Return `false` from
+    /// `receive` to stop admission before the next logical trace. Model
+    /// samplers use this acknowledgement to prevent discarded samples from
+    /// consuming cumulative model work.
+    #[implements("FR-191-AC-8")]
+    fn sample_batch_with(
+        &mut self,
+        test: &TestSubject,
+        seed: u64,
+        traces: &[u64],
+        cancel: &Cancel,
+        receive: &mut dyn FnMut(u64, Result<Drawn, SampleHalt>) -> bool,
+    ) {
+        let mut batch = self.sample_batch(test, seed, traces);
+        if cancelled(cancel).is_some() {
+            return;
+        }
+        batch.sort_by_key(|(trace, _)| {
+            traces
+                .iter()
+                .position(|requested| requested == trace)
+                .unwrap_or(usize::MAX)
+        });
+        for (trace, result) in batch {
+            if !receive(trace, result) {
+                break;
+            }
+        }
+    }
+
     /// A walk of one behaviour at `trace` under `seed` from `test`'s
     /// initial state, for the regenerative method.
     fn walk(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Self::Walk;
-}
-
-fn serial_sample_batch<S: BehaviourSampler>(
-    sampler: &mut S,
-    test: &TestSubject,
-    seed: u64,
-    traces: &[u64],
-) -> Vec<(u64, Result<Drawn, SampleHalt>)> {
-    traces
-        .first()
-        .copied()
-        .map(|trace| (trace, sampler.sample(test, seed, trace)))
-        .into_iter()
-        .collect()
 }
 
 /// One behaviour sampled step by step (FR-190).
@@ -365,6 +405,8 @@ struct Tally {
     /// The counted samples whose measure is censored, which exceeds every
     /// value.
     censored: u64,
+    /// The common horizon of censored measures, when the producer recorded it.
+    censored_horizon: Option<Option<MeasureHorizon>>,
 }
 
 impl Tally {
@@ -377,23 +419,29 @@ impl Tally {
             sum: int(0),
             measures: BTreeMap::new(),
             censored: 0,
+            censored_horizon: None,
         }
     }
 
     /// Keep one counted sample's `measure`.
+    #[implements("FSpec-FR-410-AC-7")]
     fn measured(&mut self, measure: &MeasureValue) {
         match measure {
             MeasureValue::Value(value) => {
                 let count = self.measures.entry(value.clone()).or_insert(0);
                 *count = count.saturating_add(1);
             }
-            MeasureValue::Censored => self.censored = self.censored.saturating_add(1),
+            MeasureValue::Censored { horizon } => {
+                self.censored = self.censored.saturating_add(1);
+                self.censored_horizon.get_or_insert_with(|| horizon.clone());
+            }
         }
     }
 
     /// The nearest-rank `q`-quantile of the measures kept (ADR-024 WA-3):
     /// the `⌈q · n⌉`-th smallest of the `n` counted. `None` when none was
     /// kept.
+    #[implements("FSpec-FR-410-AC-7")]
     fn quantile(&self, q: &Rational) -> Option<MeasureValue> {
         let kept = self
             .measures
@@ -410,7 +458,9 @@ impl Tally {
                 return Some(MeasureValue::Value(value.clone()));
             }
         }
-        Some(MeasureValue::Censored)
+        Some(MeasureValue::Censored {
+            horizon: self.censored_horizon.clone().unwrap_or(None),
+        })
     }
 
     fn estimate(&self) -> Option<Rational> {
@@ -426,9 +476,16 @@ struct Witnesses {
     max: usize,
     kept: Vec<SampledWitness>,
     undefined: Option<SampledWitness>,
+    found: u64,
 }
 
-fn witness(test: u32, trace: u64, steps: Vec<SampledStep>, value: WitnessValue) -> SampledWitness {
+fn witness(
+    test: u32,
+    trace: u64,
+    steps: Vec<SampledStep>,
+    end: Option<SampleEnd>,
+    value: WitnessValue,
+) -> SampledWitness {
     let path_probability = steps
         .iter()
         .fold(int(1), |product, step| product.mul(&step.probability));
@@ -436,8 +493,10 @@ fn witness(test: u32, trace: u64, steps: Vec<SampledStep>, value: WitnessValue) 
         test,
         trace,
         steps,
+        end,
         path_probability,
         value,
+        wire: None,
     }
 }
 
@@ -447,16 +506,23 @@ impl Witnesses {
             max: usize::try_from(max).unwrap_or(usize::MAX),
             kept: Vec::new(),
             undefined: None,
+            found: 0,
         }
     }
 
     /// Keep `witness` when it is among the first `max` in trace-index order.
+    #[implements("FR-621-AC-15")]
     fn offer(&mut self, witness: SampledWitness) {
+        self.found = self.found.saturating_add(1);
         let at = self.kept.partition_point(|kept| kept.trace < witness.trace);
         if at < self.max {
             self.kept.insert(at, witness);
             self.kept.truncate(self.max);
         }
+    }
+
+    fn found(&self) -> u64 {
+        self.found
     }
 
     /// The undefined witness first (FSpec FR-408-AC-11), then the others in
@@ -619,27 +685,95 @@ fn halted(halt: SampleHalt) -> Result<TestEnd, StatisticalRefusal> {
             TestEnd::Unsupported(StatisticalUnsupported::TotalAboveDrawRange { total })
         }
         SampleHalt::Expansion(stop) => TestEnd::Stopped(StatisticalStop::Expansion(stop)),
+        SampleHalt::FamilyIncomplete(cause) => {
+            TestEnd::Stopped(StatisticalStop::FamilyIncomplete(cause))
+        }
         SampleHalt::Cancelled(cause) => TestEnd::Stopped(StatisticalStop::Cancelled(cause)),
         SampleHalt::AutomatonStates { value } => {
             TestEnd::Stopped(StatisticalStop::AutomatonStates { value })
         }
         SampleHalt::PredicateRefused(outcome) => {
-            return Err(StatisticalRefusal::PredicateRefused(outcome))
+            return Err(StatisticalRefusal::PredicateRefused(outcome));
         }
         SampleHalt::NotStochastic { state, identity } => {
             TestEnd::Unsupported(StatisticalUnsupported::NotStochastic { state, identity })
         }
-        SampleHalt::TimeLockedSample { state } => {
-            TestEnd::Unsupported(StatisticalUnsupported::TimeLockedSample { state })
+        SampleHalt::NotStochasticIdleTail { state } => {
+            TestEnd::Unsupported(StatisticalUnsupported::NotStochasticIdleTail { state })
+        }
+        SampleHalt::IdleTailUndecided(stop) => {
+            TestEnd::Stopped(StatisticalStop::IdleTailUndecided(stop))
         }
         SampleHalt::MaxSampleSteps { value } => TestEnd::Stopped(StatisticalStop::Limit {
             limit: StatisticalLimit::MaxSampleSteps { value },
             value,
         }),
         SampleHalt::GeneratorMismatch { supplied } => {
-            return Err(StatisticalRefusal::GeneratorMismatch { supplied })
+            return Err(StatisticalRefusal::GeneratorMismatch { supplied });
         }
     })
+}
+
+#[implements("FR-191-AC-8")]
+fn merge_sample(
+    index: u32,
+    trace: u64,
+    drawn: Result<Drawn, SampleHalt>,
+    claim: &StatisticalClaim,
+    tally: &mut Tally,
+    witnesses: &mut Witnesses,
+    sequential: &mut Option<Sprt>,
+) -> Result<Option<TestEnd>, StatisticalRefusal> {
+    let Drawn { sample, steps, end } = match drawn {
+        Err(halt) => return halted(halt).map(Some),
+        Ok(drawn) => drawn,
+    };
+    if let Some(value) = violating(claim.bound(), &sample) {
+        witnesses.offer(witness(index, trace, steps, end, value));
+    } else if let Sample::Undefined(evaluation) = &sample {
+        let value = WitnessValue::Undefined(evaluation.clone());
+        witnesses.undefined = Some(witness(index, trace, steps, end, value));
+    }
+    let immediate = match sample {
+        Sample::NotActivated => None,
+        Sample::Event(held) | Sample::Measured { holds: held, .. } => {
+            tally.counted += 1;
+            if let (Sample::Measured { value, .. }, ClaimForm::Quantile) = (&sample, claim.form()) {
+                tally.measured(value);
+            }
+            if held {
+                tally.held += 1;
+            }
+            if let Some(test) = sequential.as_mut() {
+                test.count(held);
+                test.decision().map(|decision| {
+                    TestEnd::Decided(Decided {
+                        decision,
+                        estimate: tally.estimate(),
+                        interval: None,
+                        undefined: None,
+                    })
+                })
+            } else {
+                None
+            }
+        }
+        Sample::Fraction(UnitFraction(value)) => {
+            if sequential.is_some() || claim.form() != ClaimForm::MeanOfFraction {
+                return Err(StatisticalRefusal::FractionForEvent);
+            }
+            tally.counted += 1;
+            tally.sum = tally.sum.add(&value);
+            None
+        }
+        Sample::Undefined(evaluation) => {
+            return Ok(Some(undefined(index, trace, tally.estimate(), evaluation)));
+        }
+        Sample::UndecidedSuccessor => {
+            return Ok(Some(undecided_successor(tally.estimate())));
+        }
+    };
+    Ok(immediate)
 }
 
 fn fault(fault: InternalFault) -> StatisticalRefusal {
@@ -690,6 +824,7 @@ impl Plan<'_> {
 
     /// One Okamoto or SPRT test (FR-189 "Methods"): sample `i` at trace
     /// index `i · m + j`, until the method decides or a budget is reached.
+    #[implements("FR-191-AC-8")]
     fn sampled_test<S: BehaviourSampler>(
         &mut self,
         index: u32,
@@ -722,7 +857,6 @@ impl Plan<'_> {
         // `None` when `N` exceeds every count a test can reach, so only a
         // budget ends the test.
         let fixed = count.as_ref().and_then(Integer::to_u64);
-        let mut speculative = BTreeMap::new();
         // A method with a fixed `N` compares it with the budgets before it
         // draws (FR-191): `N` counted samples need at least `N` draws.
         if let (StatisticalMethod::Okamoto | StatisticalMethod::ClopperPearson, Some(required)) =
@@ -793,15 +927,7 @@ impl Plan<'_> {
             if let Some(cause) = cancelled(self.cancel) {
                 return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
             }
-            let trace = tally
-                .draws
-                .checked_mul(stride)
-                .and_then(|base| base.checked_add(u64::from(index)))
-                .ok_or(StatisticalRefusal::TraceIndexRange {
-                    max_draws: limits.max_draws,
-                    tests: self.tests,
-                })?;
-            if !speculative.contains_key(&trace) {
+            {
                 let remaining = limits.max_draws.saturating_sub(tally.draws).max(1);
                 let batch_len = self
                     .request
@@ -827,77 +953,71 @@ impl Plan<'_> {
                         })?;
                     traces.push(sample_trace);
                 }
-                let batch = sampler.sample_batch(subject, self.request.seed, &traces);
+                let mut end = None;
+                let mut failure = None;
+                let mut expected_index = 0;
+                sampler.sample_batch_with(
+                    subject,
+                    self.request.seed,
+                    &traces,
+                    self.cancel,
+                    &mut |sample_trace, drawn| {
+                        if traces.get(expected_index) != Some(&sample_trace) {
+                            failure = Some(fault(InternalFault::new(
+                                "statistical",
+                                "worker-batch-omitted-or-reordered-a-trace",
+                            )));
+                            return false;
+                        }
+                        expected_index += 1;
+                        tally.draws += 1;
+                        match merge_sample(
+                            index,
+                            sample_trace,
+                            drawn,
+                            claim,
+                            tally,
+                            witnesses,
+                            &mut sequential,
+                        ) {
+                            Ok(Some(sample_end)) => {
+                                end = Some(sample_end);
+                                return false;
+                            }
+                            Err(error) => {
+                                failure = Some(error);
+                                return false;
+                            }
+                            Ok(None) => {}
+                        }
+                        fixed != Some(tally.counted)
+                            && tally.counted < limits.max_samples
+                            && tally.draws < limits.max_draws
+                            && cancelled(self.cancel).is_none()
+                    },
+                );
+                if end.is_none()
+                    && failure.is_none()
+                    && expected_index < traces.len()
+                    && fixed != Some(tally.counted)
+                    && tally.counted < limits.max_samples
+                    && tally.draws < limits.max_draws
+                    && cancelled(self.cancel).is_none()
+                {
+                    return Err(fault(InternalFault::new(
+                        "statistical",
+                        "worker-batch-omitted-a-trace",
+                    )));
+                }
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+                if let Some(sample_end) = end {
+                    return Ok(sample_end);
+                }
                 if let Some(cause) = cancelled(self.cancel) {
                     return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
                 }
-                for (sample_trace, sample) in batch {
-                    if !traces.contains(&sample_trace) {
-                        return Err(fault(InternalFault::new(
-                            "statistical",
-                            "worker-batch-returned-an-unrequested-trace",
-                        )));
-                    }
-                    if speculative.insert(sample_trace, sample).is_some() {
-                        return Err(fault(InternalFault::new(
-                            "statistical",
-                            "worker-batch-returned-a-duplicate-trace",
-                        )));
-                    }
-                }
-            }
-            let drawn = speculative.remove(&trace).ok_or(fault(InternalFault::new(
-                "statistical",
-                "worker-batch-omitted-a-trace",
-            )))?;
-            tally.draws += 1;
-            let Drawn { sample, steps } = match drawn {
-                Err(halt) => return halted(halt),
-                Ok(drawn) => drawn,
-            };
-            if let Some(value) = violating(claim.bound(), &sample) {
-                witnesses.offer(witness(index, trace, steps, value));
-            } else if let Sample::Undefined(evaluation) = &sample {
-                let value = WitnessValue::Undefined(evaluation.clone());
-                witnesses.undefined = Some(witness(index, trace, steps, value));
-            }
-            match sample {
-                Sample::NotActivated => {}
-                Sample::Event(held) | Sample::Measured { holds: held, .. } => {
-                    tally.counted += 1;
-                    if let (Sample::Measured { value, .. }, ClaimForm::Quantile) =
-                        (&sample, claim.form())
-                    {
-                        tally.measured(value);
-                    }
-                    if held {
-                        tally.held += 1;
-                    }
-                    if let Some(test) = sequential.as_mut() {
-                        test.count(held);
-                        if let Some(decision) = test.decision() {
-                            return Ok(TestEnd::Decided(Decided {
-                                decision,
-                                estimate: tally.estimate(),
-                                interval: None,
-                                undefined: None,
-                            }));
-                        }
-                    }
-                }
-                Sample::Fraction(UnitFraction(value)) => {
-                    // Only a mean of a fraction takes fractions; every other
-                    // form's test is Bernoulli, under Okamoto as under SPRT.
-                    if sequential.is_some() || claim.form() != ClaimForm::MeanOfFraction {
-                        return Err(StatisticalRefusal::FractionForEvent);
-                    }
-                    tally.counted += 1;
-                    tally.sum = tally.sum.add(&value);
-                }
-                Sample::Undefined(evaluation) => {
-                    return Ok(undefined(index, trace, tally.estimate(), evaluation));
-                }
-                Sample::UndecidedSuccessor => return Ok(undecided_successor(tally.estimate())),
             }
         }
     }
@@ -942,9 +1062,14 @@ impl Plan<'_> {
                 Err(halt) => return halted(halt),
                 // FR-193: a long-run fraction keeps no witness but an
                 // undefined one.
-                Ok(WalkStep::Undefined { evaluation, steps }) => {
+                Ok(WalkStep::Undefined {
+                    evaluation,
+                    steps,
+                    timed,
+                }) => {
                     let value = WitnessValue::Undefined(evaluation.clone());
-                    witnesses.undefined = Some(witness(index, trace, steps, value));
+                    let end = timed.then_some(SampleEnd::Complete);
+                    witnesses.undefined = Some(witness(index, trace, steps, end, value));
                     return Ok(undefined(
                         index,
                         trace,
@@ -955,7 +1080,7 @@ impl Plan<'_> {
                 Ok(WalkStep::UndecidedSuccessor) => {
                     return Ok(undecided_successor(run.estimate(claim.timed)));
                 }
-                Ok(WalkStep::Terminal { .. }) => {
+                Ok(WalkStep::Terminal { .. } | WalkStep::TimeLocked) => {
                     return self.terminal_behaviours(
                         index,
                         subject,
@@ -1059,13 +1184,19 @@ impl Plan<'_> {
                 tally.draws += 1;
                 match step {
                     Err(halt) => return halted(halt),
-                    Ok(WalkStep::Undefined { evaluation, steps }) => {
+                    Ok(WalkStep::Undefined {
+                        evaluation,
+                        steps,
+                        timed,
+                    }) => {
                         let value = WitnessValue::Undefined(evaluation.clone());
-                        witnesses.undefined = Some(witness(index, trace, steps, value));
+                        let end = timed.then_some(SampleEnd::Complete);
+                        witnesses.undefined = Some(witness(index, trace, steps, end, value));
                         return Ok(undefined(index, trace, None, evaluation));
                     }
                     Ok(WalkStep::UndecidedSuccessor) => return Ok(undecided_successor(None)),
                     Ok(WalkStep::Terminal { holds }) => break int(i64::from(holds)),
+                    Ok(WalkStep::TimeLocked) => break int(0),
                     Ok(WalkStep::Position {
                         holds,
                         weight: Weight(weight),
@@ -1253,6 +1384,7 @@ pub fn check_sampled<S: BehaviourSampler>(
     )
 }
 
+#[implements("FR-621-AC-15")]
 fn check_sampled_with_meter<S: BehaviourSampler>(
     request: SampledRequest<'_>,
     sampler: &mut S,
@@ -1350,6 +1482,7 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
             initial: subject.initial,
             binding: subject.binding.clone(),
             reference: subject.reference.clone(),
+            binding_wire: None,
             traces: TraceRange {
                 first: u64::from(index),
                 step: u64::from(tests),
@@ -1373,19 +1506,20 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
                     stop,
                     partial: Box::new(plan.basis(samples, draws)),
                     provenance: plan.provenance(provenance),
-                })
+                });
             }
             TestEnd::Unsupported(cause) => {
                 return Ok(StatisticalOutcome::Unsupported {
                     cause,
                     provenance: plan.provenance(provenance),
-                })
+                });
             }
         }
     }
     let decision = claim_decision(&results);
     let bound = request.claim.verdict_bound().clone();
     let chosen = least_favourable(&results, request.claim.bound().comparison);
+    let witnesses_found = witnesses.found();
     Ok(StatisticalOutcome::Completed(Box::new(
         StatisticalVerdict {
             decision,
@@ -1397,6 +1531,7 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
             provenance: plan.provenance(provenance),
             tests: results,
             witnesses: witnesses.into_vec(),
+            witnesses_found,
         },
     )))
 }

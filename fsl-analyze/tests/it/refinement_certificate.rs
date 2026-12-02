@@ -17,6 +17,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::{
     check_simulation_certificate, check_step, map_state, open_systems, settle_refinement_safety,
     CertificateLocus, CertificateRule, Certification, CertifiedEdge, CertifiedPosition,
@@ -26,9 +27,12 @@ use fsl_replay::{
     StaleIdentity, StepRejection, StepVerdict, Taken, TemporalCertificateCheck, TerminalValue,
 };
 use fsl_replay::{EvalFailure, MappingRowRef, MappingUndetermined, Undetermined, UndeterminedStep};
+use fsl_replay::{UndefinedEvaluation, UndefinedLocus, UndefinedSite};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
 
+use crate::certificate_rejection_support::state_locus;
+use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::refinement_fixture::{
     cas_refines_counter, cas_state, key, lost_update_refinement, mutated, Variant, World, CAS,
     SPEC, UNLIMITED,
@@ -36,9 +40,12 @@ use crate::refinement_fixture::{
 
 fn request(world: &World) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
-        refinement: world.refinement(),
-        concrete: world.concrete_request(UNLIMITED),
-        abstract_package: world.package(),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
+        refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     }
 }
@@ -56,6 +63,8 @@ fn safety_only() -> World {
 fn run(world: &World) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -66,6 +75,7 @@ fn run(world: &World) -> SafetyOutcome {
             abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
+            retained: None,
         },
         &Cancel::new(),
     )
@@ -222,30 +232,49 @@ fn a_removed_edge_is_rejected() {
     );
 }
 
-/// Removing the target position's sole abstract relation pair makes the
-/// listed concrete edge fail, but the current checker reports only the
-/// `PostDiffers` source edge and not the missing abstract match.
-#[trace("TC-556")]
+/// FR-282-AC-7 (TC-764 step 6): the certificate of a holding safety half is
+/// accepted, and rejected with any one position's relation pair removed: for
+/// an initial position `InitialMismatch` at that position, and otherwise
+/// `PostDiffers` at the first edge in check order whose post position lost
+/// the pair.
+#[trace("TC-556", "TC-764", "FR-282-AC-7")]
 #[test]
-fn a_removed_relation_pair_reports_only_the_concrete_source_edge() {
+fn a_removed_relation_pair_is_rejected_where_its_position_is_first_compared() {
     let world = safety_only();
-    let (mut certificate, _) = certificate(&world);
-    let from = position_of(&world, &certificate, [0, 0, 1, 0, 0]);
-    let edge = edge_of(&certificate, from, "commitA");
-    let target = usize::try_from(
-        certificate.successors[usize::try_from(from).expect("a position")][edge].post,
-    )
-    .expect("a target position");
-    assert_eq!(certificate.positions[target].abstract_states.len(), 1);
-    certificate.positions[target].abstract_states.remove(0);
-
+    let (certificate, _) = certificate(&world);
     assert_eq!(
-        rejected(check(&world, &certificate)),
-        (
-            CertificateRule::PostDiffers,
-            step(from, Some(u64::try_from(edge).expect("an edge")))
-        )
+        check(&world, &certificate),
+        TemporalCertificateCheck::Accepted
     );
+
+    let (mut initial, mut stepped) = (0, 0);
+    for (lost, at) in (0_u64..).zip(0..certificate.positions.len()) {
+        let mut removed = certificate.clone();
+        assert_eq!(removed.positions[at].abstract_states.len(), 1);
+        removed.positions[at].abstract_states.remove(0);
+        let expected = if certificate.initial.contains(&lost) {
+            initial += 1;
+            (CertificateRule::InitialMismatch, step(lost, None))
+        } else {
+            stepped += 1;
+            let (from, edge) = (0_u64..)
+                .zip(&certificate.successors)
+                .find_map(|(from, edges)| {
+                    (0_u64..)
+                        .zip(edges)
+                        .find(|(_, edge)| edge.post == lost)
+                        .map(|(number, _)| (from, number))
+                })
+                .expect("a step reaches a position that is not initial");
+            (CertificateRule::PostDiffers, step(from, Some(edge)))
+        };
+        assert_eq!(
+            rejected(check(&world, &removed)),
+            expected,
+            "the pair of position {lost} removed"
+        );
+    }
+    assert!(initial > 0 && stepped > 0);
 }
 
 /// FR-149-AC-2 (TC-556 step 2): an edge's transition changed, an edge
@@ -353,7 +382,9 @@ fn each_corrupted_field_is_rejected() {
                 Taken::Abstract(_) => Taken::Stutter,
                 Taken::CandidateSteps(_) => Taken::Stutter,
                 Taken::Protocol(_) => Taken::Stutter,
-                Taken::ProtocolTraces(_) | Taken::Failing => Taken::Stutter,
+                Taken::ProtocolTraces(_) | Taken::ProtocolPathRefs(_) | Taken::Failing => {
+                    Taken::Stutter
+                }
             };
             let (rule, _) = rejected(check(&world, &tampered));
             assert_eq!(rule, CertificateRule::PostDiffers);
@@ -471,7 +502,13 @@ fn listed(world: &World) -> SimulationCertificate {
             .into_iter()
             .map(|(transition, post)| {
                 let order = concrete.transition_key(&transition).expect("a key");
-                let key = concrete.state_key(&post).expect("a key").0;
+                let key = concrete
+                    .state_key(
+                        &post,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .expect("a key")
+                    .0;
                 (order, key, Some(transition), post)
             })
             .collect::<Vec<_>>();
@@ -517,10 +554,32 @@ fn listed(world: &World) -> SimulationCertificate {
 /// FR-149-AC-3 (TC-556 step 3): the lost-update model's listed states are
 /// rejected `StepFails` at the `commitB` edge from `(1, 0, f, 0, t)`, with
 /// the verdict `AbstractStepRejected{inc(c), Postcondition}` in the locus.
+///
+/// FR-1051-AC-16, route R-44 (simulation relation): the lost-update model
+/// does not refine the counter, so no simulation relation exists; the
+/// certificate here is forged, listing every reachable concrete state with
+/// its mapped abstract state, each edge with the `Taken` the step check
+/// gives where the step passes and `Stutter` where it fails (so the `commitB`
+/// edge below carries `Stutter`), as if the listing were a relation.
+///
+/// Hand derivation: in `(value 1, tmpA 0, busyA f, tmpB 0, busyB t)` the
+/// writer B began when `value` was 0 (`tmpB = 0`) and A has since committed
+/// (`value = 1`). `commitB` sets `value = tmpB + 1 = 1`, an unchanged
+/// mapped value, while the abstract `inc` must set `value = pre(value) + 1 =
+/// 2`, so its postcondition is false: the edge `commitB` out of that state
+/// has no abstract step and the check rejects the listing at it with
+/// `StepFails`, never accepting a proof of the false refinement. Analysis of
+/// the false refinement is a violation, never `Holds`, so no certificate of
+/// its own exists.
 #[trace("TC-556", "FR-149-AC-3")]
+#[trace("FR-1051-AC-16")]
 #[test]
 fn a_false_relation_is_rejected_with_its_step_verdict() {
     let world = World::with(Variant::LOST_UPDATE, &lost_update_refinement());
+    assert!(
+        matches!(run(&world), SafetyOutcome::Violated { .. }),
+        "analysis violates the lost-update refinement and proves nothing"
+    );
     let certificate = listed(&world);
     let (rule, at) = rejected(check(&world, &certificate));
     assert_eq!(rule, CertificateRule::StepFails);
@@ -577,10 +636,9 @@ fn a_transition_limit_stops_the_check() {
     );
 }
 
-/// FR-149-AC-4 (TC-556 step 4): a certificate naming another refinement is
-/// refused `stale_dependency`/`content-mismatch`, and checking the same
-/// certificate twice gives equal results.
-#[trace("TC-556", "FR-149-AC-4")]
+/// FR-149-AC-12 (TC-556): a certificate naming another refinement than the
+/// claim's is refused `stale_dependency`/`content-mismatch`.
+#[trace("TC-556", "FR-149-AC-4", "FR-149-AC-12")]
 #[test]
 fn another_refinement_is_refused_and_a_check_repeats() {
     let world = safety_only();
@@ -594,7 +652,7 @@ fn another_refinement_is_refused_and_a_check_repeats() {
         &Cancel::new(),
     )
     .expect_err("the certificate names another refinement");
-    assert!(matches!(refusal, SimulationRefusal::Stale { .. }));
+    assert!(matches!(refusal, SimulationRefusal::Undeclared { .. }));
     assert!(refusal
         .to_string()
         .starts_with("stale_dependency/content-mismatch"));
@@ -729,6 +787,8 @@ fn terminal_world() -> World {
 fn run_to(world: &World, max_depth: Option<usize>) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -739,6 +799,7 @@ fn run_to(world: &World, max_depth: Option<usize>) -> SafetyOutcome {
             abstract_protocol_binding: None,
             max_depth,
             limits: ModelCheckLimits::default(),
+            retained: None,
         },
         &Cancel::new(),
     )
@@ -800,12 +861,12 @@ fn a_horizon_at_a_terminal_state_gives_an_accepted_certificate() {
     );
 }
 
-/// FR-149 Behavior "Successors" (TC-556): a position whose expansion leaves
-/// a contract undetermined has unknown successors, so it is rejected
-/// `BadState`. Here `peek`'s precondition is undefined at `value` 2, and
-/// `successors()` drops the transition, so only `BadState` stops a
-/// certificate that leaves it out.
-#[trace("TC-556")]
+/// FR-149 Behavior "Successors" and FR-149-AC-7's `BadState` fixture
+/// (TC-556): a position whose expansion leaves a contract undetermined has
+/// unknown successors, so it is rejected `BadState`. Here `peek`'s
+/// precondition is undefined at `value` 2, and `successors()` drops the
+/// transition, so only `BadState` stops a certificate that leaves it out.
+#[trace("TC-556", "FR-149-AC-7")]
 #[test]
 fn an_undetermined_contract_is_a_bad_state() {
     let (certificate, _) = certificate(&safety_only());
@@ -851,10 +912,14 @@ fn a_cancelled_check_stops() {
 
 fn request_under(world: &World, work: u64) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
-        concrete: world.concrete_request(ScalarLimits {
-            work_units: work,
-            ..UNLIMITED
-        }),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(ScalarLimits {
+                work_units: work,
+                ..UNLIMITED
+            }),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         ..request(world)
     }
 }
@@ -941,7 +1006,11 @@ fn a_subject_with_no_initial_state_settles_no_initial_state() {
         panic!("the safety half holds");
     };
     let empty = SimulationCertificateRequest {
-        concrete: world.request(CAS, Vec::new(), UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.request(CAS, Vec::new(), UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         ..request(&world)
     };
     let record = settle_refinement_safety(
@@ -979,8 +1048,9 @@ fn a_position_reached_only_from_a_later_position_is_malformed() {
 }
 
 /// FR-149-AC-8 (TC-556): the locus of AC-3's rejection and AC-2's, and one
-/// verdict of each other kind, serialize as the wire-form table lists.
-#[trace("TC-556", "FR-149-AC-8")]
+/// verdict of each other kind, serialize as the wire-form table lists, and
+/// FR-120-AC-40: a name identity is written as the bare name.
+#[trace("TC-556", "FR-149-AC-8", "TC-471", "FR-120-AC-40")]
 #[test]
 fn a_rejection_serializes_its_locus_and_verdict() {
     let world = World::with(Variant::LOST_UPDATE, &lost_update_refinement());
@@ -1001,12 +1071,15 @@ fn a_rejection_serializes_its_locus_and_verdict() {
     else {
         panic!("a rejected abstract step");
     };
-    let identity: serde_json::Value = serde_json::from_slice(
+    let mut identity: serde_json::Value = serde_json::from_slice(
         &transition
             .canonical_bytes(quire_canonical::Limits::new(u64::MAX))
             .expect("an identity"),
     )
     .expect("a document");
+    identity["receiver"]["identity"] = serde_json::json!("63");
+    // FSpec FR-181: the operation is written as the `node` URI.
+    identity["operation"] = serde_json::json!("ix://example/counter-spec/Counter/inc");
     assert_eq!(
         wire["verdict"],
         serde_json::json!({
@@ -1039,8 +1112,55 @@ fn a_rejection_serializes_its_locus_and_verdict() {
             serde_json::json!({"kind": "StutterChanged", "position": "2"}),
         ),
         (
-            FailedStep::Fails(RefinementFailure::NoAbstractMatch { position: 3 }),
-            serde_json::json!({"kind": "NoAbstractMatch", "position": "3"}),
+            FailedStep::Fails(RefinementFailure::AbstractClockGuard {
+                position: 5,
+                operation: "Spec::tick".to_owned(),
+            }),
+            serde_json::json!({
+                "kind": "AbstractClockGuard",
+                "position": "5",
+                "operation": "Spec::tick",
+            }),
+        ),
+        (
+            FailedStep::Fails(RefinementFailure::AbstractTimeInvariant {
+                position: 6,
+                model: "Spec".to_owned(),
+            }),
+            serde_json::json!({
+                "kind": "AbstractTimeInvariant",
+                "position": "6",
+                "model": "Spec",
+            }),
+        ),
+        (
+            FailedStep::Fails(RefinementFailure::UndefinedContract {
+                position: 7,
+                clause: "pre".to_owned(),
+            }),
+            serde_json::json!({"kind": "UndefinedContract", "position": "7"}),
+        ),
+        (
+            FailedStep::NoAbstractMatch {
+                position: 3,
+                transition: filament_semantic_value::model_transition::ModelTransition::new(
+                    "\"commitA\"".to_owned(),
+                    None,
+                    Vec::new(),
+                    quire_canonical::Limits::new(u64::MAX),
+                )
+                .expect("the concrete transition identity is valid"),
+            },
+            serde_json::json!({
+                "kind": "NoAbstractMatch",
+                "position": "3",
+                "transition": {
+                    "type": "transition",
+                    "operation": "commitA",
+                    "receiver": null,
+                    "arguments": []
+                }
+            }),
         ),
         (
             FailedStep::Undetermined(UndeterminedStep::new(Undetermined::Mapping(Box::new(
@@ -1076,9 +1196,163 @@ fn a_rejection_serializes_its_locus_and_verdict() {
         ),
     ];
     for (verdict, expected) in kinds {
-        assert_eq!(
-            serde_json::to_value(&verdict).expect("serializes"),
-            expected
+        let wire = serde_json::to_value(&verdict).expect("serializes");
+        assert_eq!(wire, expected);
+        assert_valid(
+            &provider_definition("StepVerdict"),
+            &wire,
+            "a serialized FR-149 step verdict",
         );
     }
+}
+
+/// FR-149-AC-8 (TC-556): an `UndefinedEvaluation` verdict writes its state as
+/// FSpec FR-331's State locus, in a step verdict the provider schema admits.
+#[trace("TC-556", "FR-149-AC-8")]
+#[test]
+fn an_undefined_step_verdict_writes_a_state_locus() {
+    let state_key = fsl_eval::simulation::StateKey::from_canonical_bytes(b"state".to_vec());
+    let verdict = FailedStep::Undefined(Box::new(UndefinedEvaluation {
+        site: UndefinedSite {
+            position: 4,
+            state_key: state_key.clone(),
+            locus: UndefinedLocus::Activation,
+            transition: None,
+            time: None,
+        },
+        cause: UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero),
+    }));
+    let wire = serde_json::to_value(&verdict).expect("a verdict serializes");
+    assert_eq!(
+        wire,
+        serde_json::json!({
+            "kind": "UndefinedEvaluation",
+            "where": {
+                "position": "4",
+                "state_key": state_locus(&state_key),
+                "locus": "activation",
+            },
+            "cause": "kernel",
+        })
+    );
+    assert_valid(
+        &provider_definition("StepVerdict"),
+        &wire,
+        "the undefined verdict",
+    );
+}
+
+/// FR-149-AC-8 (TC-556): the checker's `NoAbstractMatch` verdict writes the
+/// step's position and the concrete transition left unmatched.
+#[trace("TC-556", "FR-149-AC-8")]
+#[test]
+fn an_unmatched_concrete_step_names_its_transition_in_the_checker_diagnostic() {
+    let refinement = lost_update_refinement()
+        .replace(
+            "step Impl::Counter::commitA -> Spec::Counter::inc(self);",
+            "step Impl::Counter::commitA -> any;",
+        )
+        .replace(
+            "step Impl::Counter::commitB -> Spec::Counter::inc(self);",
+            "step Impl::Counter::commitB -> any;",
+        );
+    let world = World::with(Variant::LOST_UPDATE, &refinement);
+    let certificate = listed(&world);
+    let (rule, at) = rejected(check(&world, &certificate));
+    assert_eq!(rule, CertificateRule::StepFails);
+    let CertificateLocus::SimulationStep {
+        position,
+        edge,
+        verdict: Some(verdict),
+    } = &at
+    else {
+        panic!("the unmatched step has a simulation verdict: {at:?}");
+    };
+    let certificate_edge = &certificate.successors[usize::try_from(*position).expect("a position")]
+        [usize::try_from(edge.expect("an edge")).expect("an edge index")];
+    let expected_transition = certificate_edge
+        .transition
+        .as_ref()
+        .expect("the rejected certificate edge names its concrete transition");
+    let expected_post = certificate_edge.post;
+    let FailedStep::NoAbstractMatch {
+        position,
+        transition,
+    } = verdict.as_ref()
+    else {
+        panic!("the checker identifies the missing abstract match: {verdict:?}");
+    };
+    assert_eq!(*position, expected_post);
+    assert_eq!(transition, expected_transition);
+
+    let mut expected_transition_wire: serde_json::Value = serde_json::from_slice(
+        &expected_transition
+            .canonical_bytes(quire_canonical::Limits::new(u64::MAX))
+            .expect("the concrete transition identity encodes"),
+    )
+    .expect("the concrete transition is canonical JSON");
+    expected_transition_wire["receiver"]["identity"] = serde_json::json!("63");
+    // FSpec FR-181: the operation is written as the `node` URI.
+    expected_transition_wire["operation"] =
+        serde_json::json!("ix://example/counter-cas/Counter/commitB");
+    let wire = serde_json::to_value(&at).expect("the checker locus serializes");
+    assert_eq!(
+        wire["verdict"],
+        serde_json::json!({
+            "kind": "NoAbstractMatch",
+            "position": expected_post.to_string(),
+            "transition": expected_transition_wire,
+        }),
+        "the serialized checker diagnostic retains the exact concrete transition"
+    );
+    assert_valid(
+        &provider_definition("StepVerdict"),
+        &wire["verdict"],
+        "the unmatched concrete step verdict",
+    );
+}
+
+/// FR-149-AC-12, FR-1051 "No producer objects" (QSL-3551): the checker reads
+/// the refinement from the checked package. A certificate of the holding
+/// `CasRefinesCounter`, checked against a package whose own refinement of the
+/// same name is the `commitB -> stutter` one (which does not hold), is not
+/// accepted.
+#[trace("TC-556", "FR-149-AC-12")]
+#[test]
+fn a_refinement_the_checked_package_does_not_declare_is_not_accepted() {
+    let producer = safety_only();
+    let (certificate, _) = certificate(&producer);
+    let package = World::new(&mutated(
+        &cas_refines_counter(),
+        "step Impl::Counter::commitB -> Spec::Counter::inc(self);",
+        "step Impl::Counter::commitB -> stutter;",
+    ));
+    assert!(
+        !matches!(run(&package), SafetyOutcome::Holds { .. }),
+        "the package's own refinement does not hold"
+    );
+    assert_eq!(
+        check(&producer, &certificate),
+        TemporalCertificateCheck::Accepted,
+        "the certificate is accepted against its own package"
+    );
+    let request = SimulationCertificateRequest {
+        concrete: fsl_analyze::analyze::checked_subject(
+            &package.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
+        refinement: fsl_replay::RefinementRead::name(package.refinement()).to_owned(),
+        abstract_initial: vec![package.abstract_initial()].into(),
+    };
+    let outcome = check_simulation_certificate(
+        &request,
+        &certificate,
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(
+        !matches!(outcome, Ok(TemporalCertificateCheck::Accepted)),
+        "a refinement the package does not declare was accepted: {outcome:?}"
+    );
 }

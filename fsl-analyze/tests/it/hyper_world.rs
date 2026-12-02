@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 //! ADR-023 section 8's vault as a hyper world: the `test/vault` domain
 //! package (object type `Vault`, secret `h` and public output `l` over
 //! `Int[0, 1]`, population `vaults`, operation `step(i: Int[0, 1])` with frame
@@ -19,16 +23,17 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Meter, ScalarLimits, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::model_check::{
     alias_provisions, alias_system, check_hyper, check_single_existential, retain,
-    HyperCheckRequest, ModelCheckRefusal, RetainedGraph, SingleExistentialRequest,
-    SingleExistentialRun,
+    FingerprintOptions, HyperCheckRequest, ModelCheckRefusal, ProductStateId, RetainedGraph,
+    SingleExistentialRequest, SingleExistentialRun,
 };
 use fsl_eval::fairness::{analyze, EdgeLabel, Graph, Identity, Outcome as FairnessOutcome, Vertex};
 use fsl_eval::hyper::{
     BodySense, CheckedHyperLetters, CheckedStepMatch, HyperFinding, HyperInputs, HyperLetters,
-    HyperProduct, HyperState, HyperTransition, MatchIncomplete, MatchReading, ParameterBinding,
-    Property, StepLabel, StepMatch, WitnessInputs, WitnessProduct,
+    HyperProduct, HyperReconstruction, HyperState, HyperTransition, MatchIncomplete, MatchReading,
+    ParameterBinding, Property, StepLabel, StepMatch, WitnessInputs, WitnessProduct,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -37,7 +42,6 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::Limits;
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::IdentityLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -90,12 +94,16 @@ pub(crate) enum Vault {
     /// [`Self::Busy`] whose `step` leaks as [`Self::Leaky`] does:
     /// `l = (i + h) mod 2`.
     BusyLeaky,
+    /// [`Self::Busy`] whose `step` also requires
+    /// `quotient(1 - self.l + self.h) >= 0`, which has no value at
+    /// `(h, l) = (0, 1)` (needs the `quotient` function of a Kernel world).
+    BusyUndefined,
 }
 
 impl Vault {
     /// Whether the vault has the `busy` field and the `mix` operation.
     fn busy(self) -> bool {
-        matches!(self, Self::Busy | Self::BusyLeaky)
+        matches!(self, Self::Busy | Self::BusyLeaky | Self::BusyUndefined)
     }
 
     fn contracts(self, reset: bool) -> String {
@@ -114,6 +122,13 @@ impl Vault {
             Self::Busy => {
                 "pre Idle using v on V::Vault::step { self.busy = 0 }\n\
                  post Step using v on V::Vault::step { self.l = i and self.busy = self.h }\n\
+                 pre Busy using v on V::Vault::mix { self.busy = 1 }\n\
+                 post Mixed using v on V::Vault::mix { self.busy = 0 }\n"
+            }
+            Self::BusyUndefined => {
+                "pre Idle using v on V::Vault::step { self.busy = 0 }\n\
+                 pre Guard using v on V::Vault::step { quotient(1 - self.l + self.h) >= 0 }\n\
+                 post Step using v on V::Vault::step { ((i = self.h and self.l = 0) or (i != self.h and self.l = 1)) and self.busy = self.h }\n\
                  pre Busy using v on V::Vault::mix { self.busy = 1 }\n\
                  post Mixed using v on V::Vault::mix { self.busy = 0 }\n"
             }
@@ -327,8 +342,10 @@ pub(crate) fn other_document(document: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input(documents.iter().copied()).unwrap();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "hyper"),
         "hyper.native",
         text.as_bytes(),
@@ -344,7 +361,7 @@ pub(crate) fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclaratio
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .expect("the operation clauses parse");
     let mut declarations = PackageDeclarations::assemble(
@@ -445,6 +462,7 @@ pub(crate) struct World {
     pub(crate) text: String,
     pub(crate) package: CheckedPackage,
     pub(crate) clause: CheckedHyperClause,
+    pub(crate) evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
     packages: fsl_semantics::model::intake::PackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: Vec<DocumentRef>,
@@ -584,6 +602,30 @@ impl World {
             vec![KEY.to_owned()],
             declaration,
         )
+    }
+
+    /// [`Self::with_second_model`] with an additional function declaration
+    /// checked under `CheckMode::Kernel`; clauses and contracts remain Linked.
+    pub(crate) fn with_second_model_kernel_function(
+        vault: Vault,
+        starts: &[(i64, i64)],
+        declaration: &str,
+        function: &str,
+    ) -> Self {
+        let snapshots: Vec<_> = starts.iter().map(|start| vec![(KEY, *start)]).collect();
+        let mut world = Self::assemble_with_mode(
+            vault,
+            false,
+            snapshots.clone(),
+            Some(snapshots),
+            Vec::new(),
+            vec![KEY.to_owned()],
+            declaration,
+            function,
+            CheckMode::Kernel,
+        );
+        world.other_universe = Some(vec![KEY.to_owned()]);
+        world
     }
 
     /// [`Self::with_second_model`] from one initial state that holds the
@@ -763,6 +805,7 @@ impl World {
             Some(Ok(CheckedHyper::Behaviours(clause))) if checked.is_empty() => *clause,
             other => panic!("{declaration}: one checked hyper clause, not {other:?}"),
         };
+        let evaluator_clause = clause.evaluator_view();
         let mut snapshots = BTreeMap::new();
         let initial = starts
             .iter()
@@ -784,6 +827,7 @@ impl World {
             text,
             package,
             clause,
+            evaluator_clause,
             packages: package_input(documents.iter().copied()).unwrap(),
             snapshots,
             initial,
@@ -860,6 +904,33 @@ impl World {
         self.run_through(&seams, &seams, limits, cancel)
     }
 
+    /// The run of the clause using the selected fingerprint identity.
+    pub(crate) fn run_fingerprinted(
+        &self,
+        fingerprint: FingerprintOptions,
+    ) -> Result<HyperOutcome, ModelCheckRefusal> {
+        let seams = self.seams();
+        check_hyper(
+            HyperCheckRequest {
+                fingerprint: Some(fingerprint),
+                spill_memory_ceiling_bytes: None,
+                clause: &self.clause,
+                evaluator_clause: &self.evaluator_clause,
+                subjects: (0..self.clause.aliases().len())
+                    .map(|_| self.subject())
+                    .collect(),
+                letters: &seams,
+                matcher: &seams,
+                limits: ModelCheckLimits::default(),
+                meter: UNLIMITED,
+                reductions: Reductions::default(),
+                retained: None,
+                max_depth: self.max_depth,
+            },
+            &Cancel::new(),
+        )
+    }
+
     /// The run of the clause when the request selects `reductions`, with one
     /// subject for each alias of the clause.
     pub(crate) fn run_selecting(
@@ -869,7 +940,10 @@ impl World {
         let seams = self.seams();
         check_hyper(
             HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause: &self.clause,
+                evaluator_clause: &self.evaluator_clause,
                 subjects: (0..self.clause.aliases().len())
                     .map(|_| self.subject())
                     .collect(),
@@ -878,6 +952,7 @@ impl World {
                 limits: ModelCheckLimits::default(),
                 meter: UNLIMITED,
                 reductions,
+                retained: None,
                 max_depth: self.max_depth,
             },
             &Cancel::new(),
@@ -903,9 +978,13 @@ impl World {
         cancel: &Cancel,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
         let seams = self.seams();
+        let evaluator_clause = self.clause.evaluator_view();
         check_single_existential(
             SingleExistentialRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause: &self.clause,
+                evaluator_clause: &evaluator_clause,
                 subject: self.subject(),
                 letters: &seams,
                 limits,
@@ -914,6 +993,57 @@ impl World {
                 meter,
             },
             cancel,
+        )
+    }
+
+    /// The HP-5 run using the selected fingerprint identity.
+    pub(crate) fn run_single_fingerprinted(
+        &self,
+        limits: ModelCheckLimits,
+        fingerprint: FingerprintOptions,
+        seed: Option<u64>,
+    ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
+        let seams = self.seams();
+        let evaluator_clause = self.clause.evaluator_view();
+        check_single_existential(
+            SingleExistentialRequest {
+                fingerprint: Some(fingerprint),
+                spill_memory_ceiling_bytes: None,
+                clause: &self.clause,
+                evaluator_clause: &evaluator_clause,
+                subject: self.subject(),
+                letters: &seams,
+                limits,
+                max_depth: self.max_depth,
+                seed,
+                meter: UNLIMITED,
+            },
+            &Cancel::new(),
+        )
+    }
+
+    /// The run of the clause storing its product states on `retained`.
+    pub(crate) fn run_retaining(
+        &self,
+        retained: &fsl_foundation::budget::Budget,
+    ) -> Result<HyperOutcome, ModelCheckRefusal> {
+        let seams = self.seams();
+        check_hyper(
+            HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                clause: &self.clause,
+                evaluator_clause: &self.evaluator_clause,
+                subjects: vec![self.subject()],
+                letters: &seams,
+                matcher: &seams,
+                limits: ModelCheckLimits::default(),
+                max_depth: self.max_depth,
+                meter: UNLIMITED,
+                reductions: Reductions::default(),
+                retained: Some(retained),
+            },
+            &Cancel::new(),
         )
     }
 
@@ -928,7 +1058,10 @@ impl World {
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         check_hyper(
             HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause: &self.clause,
+                evaluator_clause: &self.evaluator_clause,
                 subjects: vec![self.subject()],
                 letters,
                 matcher,
@@ -936,6 +1069,7 @@ impl World {
                 max_depth: self.max_depth,
                 meter: UNLIMITED,
                 reductions: Reductions::default(),
+                retained: None,
             },
             cancel,
         )
@@ -943,7 +1077,9 @@ impl World {
 
     /// The source text of the body atom `atom`.
     pub(crate) fn atom_text(&self, atom: FormulaNodeId) -> &str {
-        let Some(FormulaNode::Holds { span }) = self.clause.body().nodes().get(atom.index()) else {
+        let source_atom = FormulaNodeId::from_arena_index(atom.index());
+        let Some(FormulaNode::Holds { span }) = self.clause.body().nodes().get(source_atom.index())
+        else {
             panic!("the letter reads only holds atoms");
         };
         &self.text[span.start..span.end]
@@ -989,14 +1125,18 @@ pub(crate) fn per_trace<'s, 'w>(
 impl HyperLetters for Seams<'_> {
     fn atom(
         &self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
         meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
-        CheckedHyperLetters::new(&self.world.package, &self.world.clause, self.per_trace())
-            .map_err(|_| AtomStop::Fault(InternalFault::new("hyper-world", "letters-admit")))?
-            .atom(atom, instance, states, meter)
+        CheckedHyperLetters::new(
+            &self.world.package,
+            &self.world.evaluator_clause,
+            self.per_trace(),
+        )
+        .map_err(|_| AtomStop::Fault(InternalFault::new("hyper-world", "letters-admit")))?
+        .atom(atom, instance, states, meter)
     }
 }
 
@@ -1032,7 +1172,7 @@ impl StepMatch for Seams<'_> {
         steps: &[StepLabel<'_>],
         meter: &mut Meter,
     ) -> Result<MatchReading, MatchIncomplete> {
-        CheckedStepMatch::new(&self.world.package, &self.world.clause)
+        CheckedStepMatch::new(&self.world.package, &self.world.evaluator_clause)
             .universal(instance, steps, meter)
     }
 
@@ -1042,7 +1182,7 @@ impl StepMatch for Seams<'_> {
         steps: &[StepLabel<'_>],
         meter: &mut Meter,
     ) -> Result<MatchReading, MatchIncomplete> {
-        CheckedStepMatch::new(&self.world.package, &self.world.clause)
+        CheckedStepMatch::new(&self.world.package, &self.world.evaluator_clause)
             .existential(instance, steps, meter)
     }
 }
@@ -1107,8 +1247,9 @@ pub(crate) const STARTS: [(i64, i64); 2] = [(0, 0), (1, 0)];
 /// the retained graph itself: the graph, and the automaton's acceptance sets
 /// as the states of the graph each holds.
 pub(crate) struct Explored {
-    pub(crate) graph: RetainedGraph<HyperState, HyperTransition, HyperFinding>,
+    pub(crate) graph: RetainedGraph<HyperState, HyperTransition, HyperFinding, HyperReconstruction>,
     pub(crate) accepting: Vec<Vec<usize>>,
+    pub(crate) states: Vec<HyperState>,
 }
 
 /// The one instance of `NonInterference`'s object parameter `v`: the vault.
@@ -1173,6 +1314,7 @@ impl World {
         replay_hyper_trace_tuple(
             &HyperReplay {
                 clause: &self.clause,
+                evaluator_clause: self.evaluator_clause.clone(),
                 systems: seams_systems.per_trace(),
                 instance: &instance,
                 letters,
@@ -1197,8 +1339,8 @@ impl World {
         let mut product = HyperProduct::new(HyperInputs {
             systems: vec![&system; self.clause.quantifiers().len()],
             instance: &instance,
-            body: self.clause.body(),
-            profile: self.clause.profile(),
+            body: self.evaluator_clause.formula(),
+            profile: self.evaluator_clause.profile(),
             sense: BodySense::Negated,
             letters: &seams,
             matcher: (!self.clause.mu_universal().is_empty()).then_some(&seams as &dyn StepMatch),
@@ -1222,6 +1364,18 @@ impl World {
             || false,
         )
         .expect("the keys encode");
+        let states: Vec<_> = exploration
+            .graph
+            .states()
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                exploration
+                    .graph
+                    .state_at(&product, ProductStateId::from_index(index))
+                    .expect("the retained product path replays")
+            })
+            .collect();
         let automaton = product.automaton();
         let accepting = (0..automaton.acceptance_set_count())
             .map(|set| {
@@ -1230,8 +1384,8 @@ impl World {
                     .states()
                     .iter()
                     .enumerate()
-                    .filter(|(_, state)| {
-                        matches!(&state.state.property,
+                    .filter(|(index, _)| {
+                        matches!(&states[*index].property,
                             Property::After(at) if automaton.is_accepting_in(set, *at))
                     })
                     .map(|(index, _)| index)
@@ -1242,6 +1396,7 @@ impl World {
         Explored {
             graph: exploration.graph,
             accepting,
+            states,
         }
     }
 }
@@ -1249,8 +1404,9 @@ impl World {
 /// The witness-set product of `world`'s HP-3 clause explored in full: the
 /// graph, and the number of states the safety automaton reached.
 pub(crate) struct WitnessExplored {
-    pub(crate) graph: RetainedGraph<HyperState, HyperTransition, HyperFinding>,
+    pub(crate) graph: RetainedGraph<HyperState, HyperTransition, HyperFinding, HyperReconstruction>,
     pub(crate) automaton_states: usize,
+    pub(crate) states: Vec<HyperState>,
 }
 
 impl World {
@@ -1265,8 +1421,8 @@ impl World {
             systems: vec![&system; self.clause.quantifiers().len()],
             universal: self.clause.universals(),
             instance: &instance,
-            body: self.clause.body(),
-            profile: self.clause.profile(),
+            body: self.evaluator_clause.formula(),
+            profile: self.evaluator_clause.profile(),
             letters: &seams,
             universal_match: (!self.clause.mu_universal().is_empty())
                 .then_some(&seams as &dyn StepMatch),
@@ -1290,10 +1446,23 @@ impl World {
             || false,
         )
         .expect("the keys encode");
+        let states = exploration
+            .graph
+            .states()
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                exploration
+                    .graph
+                    .state_at(&product, ProductStateId::from_index(index))
+                    .expect("the retained product path replays")
+            })
+            .collect();
         let automaton_states = product.automaton().reached_states();
         WitnessExplored {
             graph: exploration.graph,
             automaton_states,
+            states,
         }
     }
 }

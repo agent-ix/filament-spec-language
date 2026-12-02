@@ -24,6 +24,7 @@ fn location() -> ExpressionLocation {
 
 fn refusal_document(entry: UnsupportedEntry) -> serde_json::Value {
     let report = ClauseRunReport {
+        binding: None,
         disposition: ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Unsupported(entry))),
         usage: ClauseRunUsage::default(),
         basis: SettlementBasis::Unavailable,

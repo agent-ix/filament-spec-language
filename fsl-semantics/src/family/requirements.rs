@@ -46,8 +46,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{NodeKey, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
 
@@ -662,7 +663,7 @@ fn child<'t>(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use filament_exact::{

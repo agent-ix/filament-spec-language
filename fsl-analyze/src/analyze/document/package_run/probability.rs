@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Probabilistic satisfaction dispatched over the package's own claim forms.
 
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedNodeId;
 use fsl_route::request::ExtentClassification;
 use fsl_route::{EvidenceKind, ItemEvidence};
 use fsl_semantics::check::Capability;
+use ix_trace_rs::implements;
 
 use super::super::{candidate_list, invalid_kind, unknown_option, ItemSelection, ResolvedClaim};
 use super::{ClaimReads, PackageRunError, Resolution};
 
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
+    #[implements("FR-940-AC-39")]
     pub(super) fn probability(
         &self,
         index: RequestIndex,
@@ -35,7 +37,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                         index,
                         Some(name),
                         "unknown-kind",
-                    )))
+                    )));
                 }
             },
             None => Capability::ProbabilisticSatisfaction,
@@ -59,7 +61,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                         index,
                         name,
                         "probabilistic",
-                    )))
+                    )));
                 }
             };
         if probability.evidence == EvidenceKind::Statistical {
@@ -157,8 +159,12 @@ pub(super) fn item<'a>(
         crate::exact_probabilistic::manifest::BACKEND_ID,
         move |cancel| {
             let model = input.input();
-            let Some(claim) = model
-                .probabilistic
+            let Some(probabilistic) = model.source_probabilistic else {
+                return super::super::super::EngineReport::Refused(
+                    super::super::super::Refusal::Failed(super::super::super::items::BROKEN),
+                );
+            };
+            let Some(claim) = probabilistic
                 .claims()
                 .iter()
                 .find(|claim| claim.occurrence() == Some(&occurrence))
@@ -167,9 +173,8 @@ pub(super) fn item<'a>(
                     super::super::super::Refusal::Failed(super::super::super::items::BROKEN),
                 );
             };
-            let mut simulation =
-                super::super::super::request::simulation(&model, &binding, &limits);
-            simulation.expansion.max_candidates = 1_000_000;
+            let simulation =
+                super::super::super::request::probability_simulation(&model, &binding, &limits);
             super::super::super::exact::run_package_exact(
                 crate::exact_probabilistic::ProductRequest {
                     subject: fsl_eval::model_subject::ModelSubject {

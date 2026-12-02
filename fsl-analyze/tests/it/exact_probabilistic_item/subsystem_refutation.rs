@@ -7,6 +7,7 @@
 //! `ok`; the workload draws `ok` 99:1 and every call costs 1.
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use fsl_analyze::analyze::{claim_binding, claim_identity};
 use fsl_replay::{
     ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityWitnessError,
     ProbabilityWitnessReplay, ProductAction, Schedule,
@@ -16,6 +17,52 @@ use serde_json::{json, Value};
 const TRAFFIC: &str = "random Service::call(ok) ~ { true: 99, false: 1 };\n\
                        workload Traffic on M { weight Service::call = 1; }\n";
 const CALLS: &str = "reward calls on Service::call = 1;\n";
+
+// Hand-counted on main from the deterministic expected-reward subsystem
+// charge path (main's SUBSYSTEM_PREFIX_WORK and SUBSYSTEM_REPLAY_WORK): the
+// first witness-production charge follows the 78,890-unit product prefix
+// (including the read beyond decided control, ADR-018 UE-6), and
+// independent replay admits 102,059. Witness production now writes the
+// certificate from the producer's own base objective, so its length is read
+// from the production checkpoints and FR-203-AC-31/32 pin that the phases
+// share one count, not its value; the writer's own charge is hand-counted in
+// `subsystem_certificate_production_uses_the_shared_work_scope`.
+// The prefix was 110,432 while FR-187 weighted steps also
+// encoded each successor's budgeted key to order a draw of one successor;
+// since QSL-3826 (#4353) only the product builder keys a successor, once.
+// The prefix holds two weighted expansions, the initial (down) state and the
+// decided up state read beyond decided control, each with the successors
+// `call(false)` (down, 7,886 units) and `call(true)` (up, 7,885), so the
+// prefix is 110,432 - 2 * (7,886 + 7,885) = 78,890. Independent replay was
+// 165,143 on the same rule: the checker's replay makes four weighted
+// expansions, three for step distributions (`model_distributions_with_budget`)
+// and one for step costs (`reward::step_costs`), so it is
+// 165,143 - 4 * (7,886 + 7,885) = 102,059.
+#[cfg(feature = "test-support")]
+const SUBSYSTEM_PREFIX_WORK: u64 = 78_890;
+#[cfg(feature = "test-support")]
+const SUBSYSTEM_REPLAY_WORK: u64 = 102_059;
+// The item's work ceiling: the prefix 78,890 (above) + 168,995 (main's
+// production) + 102,059 (above) = 349,944, main's 444,570 less the same
+// 6 * 15,771 = 94,626.
+// The expected-reward subject admission runs before the product on its own
+// meter under the same ceiling, so the ceiling is not the shared scope's
+// total.
+#[cfg(feature = "test-support")]
+const SUBSYSTEM_ITEM_WORK: u64 = 78_890 + 168_995 + 102_059;
+
+// Charge totals of the package-supported event-avoidance fixture, counted on
+// main from its product and replay charge paths (main's
+// EVENT_SUBSYSTEM_PREFIX_WORK and EVENT_SUBSYSTEM_REPLAY_WORK); its
+// production is read from the checkpoints as above.
+#[cfg(feature = "test-support")]
+const EVENT_SUBSYSTEM_PREFIX_WORK: u64 = 165_671;
+#[cfg(feature = "test-support")]
+const EVENT_SUBSYSTEM_REPLAY_WORK: u64 = 75_603;
+// Main's total for the fixture, 165,671 + 45,897 (main's production) +
+// 75,603 = 287,171, as the ceiling of the first run.
+#[cfg(feature = "test-support")]
+const EVENT_SUBSYSTEM_ITEM_WORK: u64 = 165_671 + 45_897 + 75_603;
 
 fn architecture(up: bool, declarations: &str) -> prob_world::Model {
     prob_world::Model {
@@ -75,7 +122,13 @@ fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProduct
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
-        let raw = system.state_key(state).unwrap().0;
+        let raw = system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .unwrap()
+            .0;
         ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
     };
     let initial = &system.initial()[0];
@@ -105,7 +158,20 @@ fn call(world: &World, ok: bool) -> ProductAction {
         .find(|action| {
             action.draws.iter().any(|draw| {
                 draw.successors.iter().any(|(_, post)| {
-                    system.state_key(post).unwrap().0 != system.state_key(initial).unwrap().0
+                    system
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .unwrap()
+                        .0
+                        != system
+                            .state_key(
+                                initial,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
+                            .unwrap()
+                            .0
                 }) == ok
             })
         })
@@ -126,9 +192,30 @@ fn call_named(world: &World, name: &str) -> ProductAction {
             }
         }
     }
-    states.sort_by_key(|state| system.state_key(state).unwrap().0);
+    states.sort_by_key(|state| {
+        system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .unwrap()
+            .0
+    });
     states.dedup_by(|left, right| {
-        system.state_key(left).unwrap().0 == system.state_key(right).unwrap().0
+        system
+            .state_key(
+                left,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .unwrap()
+            .0
+            == system
+                .state_key(
+                    right,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .unwrap()
+                .0
     });
     for state in states {
         if let Ok(actions) = system.actions(&state).unwrap() {
@@ -145,8 +232,7 @@ fn call_named(world: &World, name: &str) -> ProductAction {
 
 fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("AtLeast")).unwrap();
+    let item = claim_identity(world.claim("AtLeast")).unwrap();
     let binding = claim_binding(&system, world.claim("AtLeast"))
         .unwrap()
         .unwrap();
@@ -177,9 +263,9 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         },
     ];
     policy.sort_by(|a, b| a.state.cmp(&b.state));
-    let certificate = fsl_replay::long_run_probability_certificate_document(
+    let certificate = fsl_analyze::analyze::long_run_document(
         &system,
-        claims,
+        world.claim("AtLeast"),
         &item,
         values,
         vec![fsl_replay::LongRunProbabilityComponent {
@@ -190,6 +276,7 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         }],
         limits(),
         &Cancel::new(),
+        None,
     )
     .unwrap();
     let subsystem = fsl_replay::ProbabilitySubsystemCertificate::from_long_run(
@@ -272,10 +359,8 @@ fn replay(
     world: &World,
     offered: &ProbabilisticCounterexample,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
+    let subject = world.checker();
+    subject.replay_witness(
         &offered.item,
         offered,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -339,7 +424,13 @@ fn settle_tampered(
         world.request(name, ModelCheckLimits::default()),
         tamper,
     );
-    analyze_items(&Engines::fsl().unwrap(), vec![item], &Cancel::new()).remove(0)
+    analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0)
 }
 
 fn replay_refused(record: &fsl_analyze::analyze::AnalyzeRecord) {
@@ -365,6 +456,327 @@ fn certificate_rejected(
         })
     );
     assert!(record.probabilistic_counterexample.is_none());
+}
+
+/// Subsystem certificate production refuses on the item's shared allowance.
+#[trace("FR-203-AC-29")]
+#[test]
+fn subsystem_certificate_production_uses_the_shared_work_scope() {
+    let world = World::new(&architecture(
+        false,
+        &format!(
+            "{TRAFFIC}{CALLS}{}",
+            claim(
+                "Fails",
+                "Traffic",
+                "expected accumulate calls until holds(s.up) <= 1"
+            ),
+        ),
+    ));
+    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let item = claim_identity(world.claim("Fails")).unwrap();
+    let cancel = Cancel::new();
+    let local_accounting = system.meter_limits();
+    let exact = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    // A base written by hand from the claim: no target, no reward member
+    // read, the workload objective.
+    let base = fsl_replay::ProbabilityCertificateDocument {
+        cyclic_dtmc: true,
+        identity: item,
+        targets: Vec::new(),
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization: fsl_replay::ProbabilityObjective::Workload,
+        timed: None,
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    };
+    // One value row, whose exact value the writer charges to the scope.
+    let binding = claim_binding(&system, world.claim("Fails")).unwrap();
+    let raw = system
+        .state_key(
+            &system.initial()[0],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
+    let initial = ProbabilityProductKey::for_model_state(
+        binding.as_ref().map(|bound| &bound.reference),
+        &raw,
+    )
+    .unwrap();
+    let values = [fsl_replay::ExactProbabilityValue {
+        state: initial,
+        value: Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap(),
+    }];
+    // The writer's work on the scope, counted by hand: it encodes the
+    // members and rows without a meter, then reads its own bytes back
+    // strictly, and the only metered step of that read is each value row's
+    // exact rational, `1 / 2` read as `Divide(1/1, 2/1)`. That division
+    // charges four kernel points of one work unit each (operands,
+    // arithmetic, normalize, result-retain), so one row is 1 * 4 = 4 units.
+    const WRITER_WORK: u64 = 4;
+    let write_at = |work_units| {
+        let mut shared_accounting = local_accounting;
+        shared_accounting.work_units = work_units;
+        let work = filament_exact::WorkScope::new(shared_accounting);
+        let result = fsl_replay::ProbabilitySubsystemCertificate::from_value_bound(
+            &base,
+            fsl_replay::SubsystemBoundKind::Lower,
+            &values,
+            None,
+            fsl_replay::ProbabilityDocumentLimits::for_exact(&exact, local_accounting),
+            &cancel,
+            Some(&work),
+        );
+        (result, work.consumed_work())
+    };
+    for short in [0, WRITER_WORK - 1] {
+        let (result, consumed) = write_at(short);
+        assert!(
+            matches!(
+                &result,
+                Err(fsl_replay::ProbabilityDocumentError::Accounting(incomplete))
+                    if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits
+                        && incomplete.limit == short
+            ),
+            "{short}: {result:?}"
+        );
+        assert_eq!(consumed, short);
+    }
+    let (complete, consumed) = write_at(WRITER_WORK);
+    assert!(complete.is_ok(), "{complete:?}");
+    assert_eq!(consumed, WRITER_WORK);
+}
+
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-31", "FR-203-AC-32")]
+#[test]
+fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
+    let world = World::new(&architecture(
+        false,
+        &format!(
+            "{TRAFFIC}{CALLS}{}",
+            claim(
+                "Fails",
+                "Traffic",
+                "expected accumulate calls until holds(s.up) <= 1"
+            ),
+        ),
+    ));
+    let (source_record, source_checkpoints) =
+        settle_with_work_and_checkpoints(&world, "Fails", SUBSYSTEM_ITEM_WORK);
+    assert_eq!(
+        source_record.terminal().unwrap().value(),
+        &TerminalValue::Refuted
+    );
+    let (production_start, production_end) =
+        phase_span(&source_checkpoints, ExactWorkPhase::WitnessProduction);
+    assert_eq!(production_start, SUBSYSTEM_PREFIX_WORK);
+    assert!(production_end > production_start);
+    assert_phase_work(
+        &source_checkpoints,
+        ExactWorkPhase::WitnessReplay,
+        production_end,
+        production_end + SUBSYSTEM_REPLAY_WORK,
+    );
+    let source_witness = source_record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the sufficient cumulative allowance accepts the source witness");
+
+    let package_world = World::new(&architecture(
+        false,
+        &claim(
+            "ComesUp",
+            "every scheduler",
+            "probability >= 0.5 [ eventually holds(s.up) ]",
+        ),
+    ));
+    let (package_source_record, package_source_checkpoints) =
+        settle_with_work_and_checkpoints(&package_world, "ComesUp", EVENT_SUBSYSTEM_ITEM_WORK);
+    assert_eq!(
+        package_source_record.terminal().unwrap().value(),
+        &TerminalValue::Refuted
+    );
+    let package_witness = package_source_record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the eventuality refutation carries source evidence");
+    assert!(package_witness.evidence().subsystem.is_some());
+    let (event_start, event_production_end) = phase_span(
+        &package_source_checkpoints,
+        ExactWorkPhase::WitnessProduction,
+    );
+    assert_eq!(event_start, EVENT_SUBSYSTEM_PREFIX_WORK);
+    assert!(event_production_end > event_start);
+    let event_total = event_production_end + EVENT_SUBSYSTEM_REPLAY_WORK;
+    assert_phase_work(
+        &package_source_checkpoints,
+        ExactWorkPhase::WitnessReplay,
+        event_production_end,
+        event_total,
+    );
+
+    let (source_production_short, source_production_checkpoints) =
+        settle_with_work_and_checkpoints(&package_world, "ComesUp", event_production_end - 1);
+    assert!(matches!(
+        source_production_short
+            .terminal()
+            .map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(
+            IncompleteCause::LimitReached { .. }
+        ))
+    ));
+    assert_work_limit(&source_production_short, event_production_end - 1);
+    assert!(source_production_short
+        .probabilistic_counterexample
+        .is_none());
+    assert_phase_starts_without_completing(
+        &source_production_checkpoints,
+        ExactWorkPhase::WitnessProduction,
+        EVENT_SUBSYSTEM_PREFIX_WORK,
+    );
+
+    let (source_replay_short, source_replay_checkpoints) =
+        settle_with_work_and_checkpoints(&package_world, "ComesUp", event_total - 1);
+    assert!(matches!(
+        source_replay_short
+            .terminal()
+            .map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(
+            IncompleteCause::LimitReached { .. }
+        ))
+    ));
+    assert_work_limit(&source_replay_short, event_total - 1);
+    assert!(source_replay_short.probabilistic_counterexample.is_none());
+    assert_phase_work(
+        &source_replay_checkpoints,
+        ExactWorkPhase::WitnessProduction,
+        EVENT_SUBSYSTEM_PREFIX_WORK,
+        event_production_end,
+    );
+    assert_phase_starts_without_completing(
+        &source_replay_checkpoints,
+        ExactWorkPhase::WitnessReplay,
+        event_production_end,
+    );
+
+    // The writer is a builder over the producer's own base objective; its
+    // work is inside the witness-production phase pinned above.
+    assert!(source_witness.evidence().subsystem.is_some());
+
+    use fsl_eval::simulation::model::{ModelSimulationRequest, PackageModelInput};
+    use fsl_package::{BarePackage, BareSupply};
+
+    let simulation = package_world.subject().simulation;
+    let emission =
+        fsl_package::emit_checked(&package_world.package, fsl_package::EmitLimits::fixture())
+            .expect("the checked package emits");
+    let package_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        simulation.packages,
+        package_limits,
+    )
+    .expect("the emitted package admits");
+    let mut join_budget = package_limits.native_join_limits().budget();
+    let identities = emission
+        .identity_rows(&admitted, &mut join_budget)
+        .expect("identity rows join");
+    let equality = emission
+        .equality_witness(&admitted, &mut join_budget)
+        .expect("the equality witness joins");
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut join_budget,
+        )
+        .expect("the package owner supply joins");
+    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.normalization)
+        .expect("the owner input admits");
+    let package_system = ModelSystem::new(ModelSimulationRequest {
+        input: owner.input(),
+        ..simulation
+    })
+    .expect("the owner-backed system admits");
+    let package_subject = fsl_replay::ProbabilityCheckSubject::from_package(
+        &owner,
+        package_world.subject_input(),
+        &Cancel::new(),
+    )
+    .expect("the owner-backed subject admits");
+    let exact = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    let owner_claim = package_world.claim("ComesUp");
+    assert_eq!(
+        claim_identity(owner_claim).unwrap(),
+        package_witness.evidence().item,
+        "the package owner retains the source witness's claim identity"
+    );
+    let owner_item = claim_identity(owner_claim).unwrap();
+    let owner_binding = claim_binding(&package_system, owner_claim)
+        .unwrap()
+        .unwrap();
+    let owner_initial = package_system.initial()[0].clone();
+    let owner_raw = package_system
+        .state_key(
+            &owner_initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
+    let owner_initial_key =
+        ProbabilityProductKey::for_model_state(Some(&owner_binding.reference), &owner_raw).unwrap();
+    assert_eq!(package_witness.evidence().item, owner_item);
+    assert_eq!(
+        package_witness.evidence().binding.as_ref(),
+        Some(&owner_binding.reference)
+    );
+    assert_eq!(package_witness.evidence().initial_key, owner_initial_key);
+    let replay_at = |work_units| {
+        let mut accounting = prob_world::UNLIMITED;
+        accounting.work_units = work_units;
+        let work = filament_exact::WorkScope::new(accounting);
+        for _ in 0..event_production_end {
+            work.meter()
+                .charge(filament_exact::Charge::new(
+                    filament_exact::ChargePoint::CollectionMemberTest,
+                ))
+                .expect("the fixed source product and production prefix is admitted");
+        }
+        let result = package_subject.replay_witness_with_work_scope(
+            &package_witness.evidence().item,
+            package_witness.evidence(),
+            &exact,
+            &Cancel::new(),
+            Some(&work),
+        );
+        (result, work.consumed_work())
+    };
+    let owner_bound = event_total - 1;
+    let (owner_short, owner_short_work) = replay_at(owner_bound);
+    assert!(matches!(
+        owner_short,
+        Err(fsl_replay::ProbabilityWitnessError::Limit {
+            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits,
+            },
+            value,
+        }) if value == owner_bound
+    ));
+    assert_eq!(owner_short_work, owner_bound);
+
+    let (owner_complete, owner_complete_work) = replay_at(event_total);
+    assert!(matches!(
+        owner_complete,
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+    assert_eq!(owner_complete_work, event_total);
 }
 
 #[trace("TC-3156", "FR-202-AC-31")]
@@ -406,7 +818,11 @@ fn a_failing_workload_long_run_fraction_is_refuted_by_its_replayed_long_run_cert
     assert!(spelled.get("scheduler").is_none());
     assert_eq!(
         spelled["bound"],
-        json!({"comparison": ">=", "threshold": q(199, 200)})
+        json!({
+            "type": "long-run-fraction",
+            "comparison": "greater-or-equal",
+            "threshold": q(199, 200),
+        })
     );
 
     // Equality at the bound proves; its proof-side document is not a
@@ -416,7 +832,7 @@ fn a_failing_workload_long_run_fraction_is_refuted_by_its_replayed_long_run_cert
     assert!(matches!(terminal.value(), TerminalValue::Proved { .. }));
     let proof = terminal.exact_certificate_document().unwrap().to_vec();
     let mut offered = found.clone();
-    offered.item = fsl_replay::probabilistic_claim_identity(world.claim("AtBound")).unwrap();
+    offered.item = claim_identity(world.claim("AtBound")).unwrap();
     offered.subsystem = Some(Box::new(
         fsl_replay::ProbabilitySubsystemCertificate::from_bytes(&proof, limits(), &Cancel::new())
             .unwrap(),
@@ -845,7 +1261,13 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
         .flat_map(|action| action.draws)
         .flat_map(|draw| draw.successors)
         .map(|(_, post)| {
-            let raw = system.state_key(&post).unwrap().0;
+            let raw = system
+                .state_key(
+                    &post,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .unwrap()
+                .0;
             ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
         })
         .collect::<Vec<_>>();
@@ -1074,15 +1496,12 @@ fn reidentified(
             })
             .collect::<Vec<_>>()
     });
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+    let base = reidentified_base(&doc, world.claim(name));
     let mut offered = found.clone();
-    offered.item = item.clone();
+    offered.item = base.identity.clone();
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::value_bound(
-            &system,
-            world.package.graph().probabilistic_model().claims(),
-            &item,
+        fsl_replay::ProbabilitySubsystemCertificate::from_value_bound(
+            &base,
             if doc["kind"] == "upper" {
                 fsl_replay::SubsystemBoundKind::Upper
             } else {
@@ -1092,6 +1511,7 @@ fn reidentified(
             ranking.as_deref(),
             limits(),
             &Cancel::new(),
+            None,
         )
         .unwrap(),
     ));
@@ -1116,17 +1536,11 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
     let replay_under = |meter: filament_exact::ScalarLimits,
                         limits: &fsl_analyze::exact_probabilistic::ExactProbLimits,
                         cancel: &Cancel| {
-        let mut simulation = world.subject().simulation;
-        simulation.meter = meter;
-        let system = ModelSystem::new(simulation).unwrap();
-        fsl_replay::replay_probabilistic_witness(
-            &world.package,
-            &system,
-            &found.item,
-            &found,
-            limits,
-            cancel,
-        )
+        let subject = world.checker_with(fsl_replay::ProbabilitySubjectInput {
+            meter,
+            ..world.subject_input()
+        });
+        subject.replay_witness(&found.item, &found, limits, cancel)
     };
     let defaults = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     // A handle that cancels itself at its `at`-th meter charge.
@@ -1241,8 +1655,7 @@ fn scheduled_long_run(
     stays_up: bool,
 ) -> ProbabilisticCounterexample {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
+    let item = claim_identity(world.claim(name)).unwrap();
     let (down, up) = keys(world, name);
     let rational = |n: i64| Rational::new(Integer::from(n), Integer::from(1i64)).unwrap();
     let row = |state: &ProbabilityProductKey, value: Rational| fsl_replay::ExactProbabilityValue {
@@ -1299,14 +1712,15 @@ fn scheduled_long_run(
             },
         )
     };
-    let document = fsl_replay::long_run_probability_certificate_document(
+    let document = fsl_analyze::analyze::long_run_document(
         &system,
-        claims,
+        world.claim(name),
         &item,
         values,
         vec![component],
         limits(),
         &Cancel::new(),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -1336,7 +1750,13 @@ fn scheduled_long_run(
 fn call_staying_up(world: &World) -> ProductAction {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let initial = &system.initial()[0];
-    let start = system.state_key(initial).unwrap().0;
+    let start = system
+        .state_key(
+            initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
     let up = system
         .actions(initial)
         .unwrap()
@@ -1345,9 +1765,24 @@ fn call_staying_up(world: &World) -> ProductAction {
         .flat_map(|action| action.draws)
         .flat_map(|draw| draw.successors)
         .map(|(_, post)| post)
-        .find(|post| system.state_key(post).unwrap().0 != start)
+        .find(|post| {
+            system
+                .state_key(
+                    post,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .unwrap()
+                .0
+                != start
+        })
         .expect("one call reaches the up state");
-    let up_key = system.state_key(&up).unwrap().0;
+    let up_key = system
+        .state_key(
+            &up,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
     let action = system
         .actions(&up)
         .unwrap()
@@ -1355,9 +1790,16 @@ fn call_staying_up(world: &World) -> ProductAction {
         .into_iter()
         .find(|action| {
             action.draws.iter().all(|draw| {
-                draw.successors
-                    .iter()
-                    .all(|(_, post)| system.state_key(post).unwrap().0 == up_key)
+                draw.successors.iter().all(|(_, post)| {
+                    system
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .unwrap()
+                        .0
+                        == up_key
+                })
             })
         })
         .expect("a call keeps the service up");
@@ -1513,11 +1955,16 @@ fn take(
 /// component, the down state, of value 0.
 fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
+    let item = claim_identity(world.claim(name)).unwrap();
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
-        let raw = system.state_key(state).unwrap().0;
+        let raw = system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .unwrap()
+            .0;
         ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
     };
     let start = system.initial()[0].clone();
@@ -1531,9 +1978,9 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     };
     let mut values = vec![row(&up_key), row(&down_key)];
     values.sort_by(|a, b| a.state.cmp(&b.state));
-    let document = fsl_replay::long_run_probability_certificate_document(
+    let document = fsl_analyze::analyze::long_run_document(
         &system,
-        claims,
+        world.claim(name),
         &item,
         values,
         vec![fsl_replay::LongRunProbabilityComponent {
@@ -1547,6 +1994,7 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
         }],
         limits(),
         &Cancel::new(),
+        None,
     )
     .unwrap();
     let subsystem = fsl_replay::ProbabilitySubsystemCertificate::from_long_run(
@@ -1578,7 +2026,7 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     }
 }
 
-#[trace("FSpec-TC-362", "FSpec-FR-412-AC-27", "FSpec-FR-411-AC-18")]
+#[trace("FSpec-TC-362", "FSpec-FR-412-AC-27", "FSpec-FR-411-AC-18", "FR-200")]
 #[test]
 fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_component_is_fair() {
     let world = World::new(&toggling(&format!(
@@ -1604,7 +2052,13 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
         let binding = claim_binding(&system, world.claim("Weak"))
             .unwrap()
             .unwrap();
-        let raw = system.state_key(&system.initial()[0]).unwrap().0;
+        let raw = system
+            .state_key(
+                &system.initial()[0],
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .unwrap()
+            .0;
         (
             ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap(),
             (),
@@ -1615,16 +2069,56 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
         ProbabilityCertificateRule::InequalityFails,
         &up,
     );
-    // The fair infimum is not attained by a deterministic policy here, so the
-    // analyzer produces no witness and does not settle the claim refuted.
-    let record = settle(&world, "Weak", ModelCheckLimits::default());
-    assert_ne!(
-        record.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Refuted)
-    );
+    // The deterministic optimum, failing forever, is unfair, so the analyzer
+    // refutes with FR-200's randomized witness: `repair`, which the optimum
+    // leaves out, has probability 2^-k, and k = 2 is the first k whose chain
+    // value (1/4) is below 1/2 (k = 1 gives exactly 1/2).
+    let record = refuted(&world, "Weak");
+    let found = evidence(&record);
+    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let binding = claim_binding(&system, world.claim("Weak"))
+        .unwrap()
+        .unwrap();
+    let key = |state: &fsl_eval::simulation::model::ModelSimState| {
+        let raw = system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .unwrap()
+            .0;
+        ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
+    };
+    let start = system.initial()[0].clone();
+    let (fail_at_start, down) = take(&world, &start, "fail");
+    let (repair_at_start, _) = take(&world, &start, "repair");
+    let (fail_at_down, _) = take(&world, &down, "fail");
+    let (repair_at_down, _) = take(&world, &down, "repair");
+    let mut scheduler = vec![
+        (key(&start), mixed(fail_at_start, repair_at_start)),
+        (key(&down), mixed(fail_at_down, repair_at_down)),
+    ];
+    scheduler.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(found.initial_key, up);
+    assert_eq!(found.scheduler, scheduler);
+    let doc = document(&found);
+    assert_eq!(doc["kind"], "long-run");
+    assert_eq!(doc["objective"]["optimization"], "minimum");
+    assert_eq!(doc["objective"]["fairness"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["components"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["components"][0]["value"], q(1, 4));
+    reproduced(replay(&world, &found));
 }
 
-#[trace("FSpec-TC-362", "FSpec-FR-412-AC-27", "FSpec-FR-411-AC-18")]
+/// FR-200's randomized fair choice at k = 2: the optimum's action has
+/// probability 3/4 and the one action it leaves out 1/4.
+fn mixed(optimum: ProductAction, omitted: ProductAction) -> ProbabilisticSchedulerChoice {
+    let quarters =
+        |numerator: i64| Rational::new(Integer::from(numerator), Integer::from(4_i64)).unwrap();
+    ProbabilisticSchedulerChoice::Randomized(vec![(optimum, quarters(3)), (omitted, quarters(1))])
+}
+
+#[trace("FSpec-TC-362", "FSpec-FR-412-AC-27", "FSpec-FR-411-AC-18", "FR-200")]
 #[test]
 fn an_every_scheduler_long_run_claim_settles_refuted_with_its_scheduler_witness() {
     let world = World::new(&architecture(
@@ -1643,30 +2137,38 @@ fn an_every_scheduler_long_run_claim_settles_refuted_with_its_scheduler_witness(
             ),
         ),
     ));
-    let (down, _) = keys(&world, "Fails");
-    for name in ["Fails", "FairFails"] {
+    let (down, up) = keys(&world, "Fails");
+    // With no fairness set the scheduler keeps the service down. With one, it
+    // mixes in `call(true)`, which the optimum leaves out, at 2^-k: k = 2 is
+    // the first k whose chain value (1/4) is below 1/2.
+    let kept_down = vec![(
+        down.clone(),
+        ProbabilisticSchedulerChoice::Deterministic(call(&world, false)),
+    )];
+    let mut fair = vec![
+        (down.clone(), mixed(call(&world, false), call(&world, true))),
+        (up, mixed(call(&world, false), call(&world, true))),
+    ];
+    fair.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, scheduler, value, constraints) in [
+        ("Fails", kept_down, q(0, 1), 0),
+        ("FairFails", fair, q(1, 4), 1),
+    ] {
         let record = refuted(&world, name);
         let found = evidence(&record);
         assert_eq!(found.initial_key, down, "{name}");
-        // The scheduler keeps the service down, the document is the minimum
-        // over every scheduler and the replay reproduced it.
-        assert_eq!(
-            found.scheduler,
-            vec![(
-                down.clone(),
-                ProbabilisticSchedulerChoice::Deterministic(call(&world, false))
-            )],
-            "{name}"
-        );
+        // The document is the long-run value over the witness's chain and the
+        // replay reproduced it.
+        assert_eq!(found.scheduler, scheduler, "{name}");
         let doc = document(&found);
         assert_eq!(doc["kind"], "long-run", "{name}");
         assert_eq!(doc["objective"]["optimization"], "minimum", "{name}");
         assert_eq!(
             doc["objective"]["fairness"].as_array().unwrap().len(),
-            usize::from(name == "FairFails"),
+            constraints,
             "{name}"
         );
-        assert_eq!(doc["components"][0]["value"], q(0, 1), "{name}");
+        assert_eq!(doc["components"][0]["value"], value, "{name}");
         reproduced(replay(&world, &found));
     }
 }
@@ -1774,11 +2276,10 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
         .unwrap()
         .exact_certificate_document()
         .expect("the accepted FR-201 MDP long-run proof has a document");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Proof")).unwrap();
+    let subject = world.checker();
+    let item = claim_identity(world.claim("Proof")).unwrap();
     assert!(matches!(
-        fsl_replay::check_probability_certificate_document(
-            &system,
+        subject.check_document(
             world.package.graph().probabilistic_model().claims(),
             &item,
             proof_bytes,

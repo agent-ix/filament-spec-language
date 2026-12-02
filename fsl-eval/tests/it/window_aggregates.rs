@@ -3,6 +3,7 @@
 //! under both trace profiles, and hand the temporal evaluator a Boolean per
 //! position.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
     Charge, ChargePoint, ComparisonOperator, EffectiveId, FieldValue, Integer, IntegerInterval,
     LimitKind, Meter, ObjectId, ObjectReference, Presence, Rational, RationalDomain, ScalarLimits,
@@ -25,8 +26,7 @@ use fsl_forms::{BinaryOperator, Expression};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    check_clauses, CheckedExpression, CheckedTemporalClause, FormulaNodeId, PackageDeclarations,
-    SCALAR_LIMITS_UNLIMITED,
+    check_clauses, CheckedExpression, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -545,7 +545,8 @@ const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
 
 /// A temporal clause `always[0,3] holds(c.level <= 9)` over an event
 /// position trace: its one atom is read from an aggregate.
-fn clause() -> CheckedTemporalClause {
+fn clause() -> filament_checked::model::temporal::CheckedTemporalClause {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -555,6 +556,7 @@ fn clause() -> CheckedTemporalClause {
          always[0,3] holds(c.level <= 9) }}\n"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -572,7 +574,7 @@ fn clause() -> CheckedTemporalClause {
     .expect("the unit assembles");
     let mut checked = check_clauses(&package);
     match checked.pop() {
-        Some(Ok(clause)) if checked.is_empty() => clause,
+        Some(Ok(clause)) if checked.is_empty() => clause.evaluator_view(),
         other => panic!("one checked clause, not {other:?}"),
     }
 }
@@ -791,6 +793,7 @@ struct Observed {
 
 impl Observed {
     fn new(xs: &[i64]) -> Self {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let effective = crate::support::ids::effective_id(b"M::E");
         let declaration = ObjectTypeDeclaration::new(
             effective.clone(),
@@ -807,6 +810,7 @@ impl Observed {
              profile v = \"filament.value.complete/v1\";\n\
              function zero using v(): Integer pure { 0 }\n";
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("a", "window"),
             "window.native",
             text.as_bytes(),

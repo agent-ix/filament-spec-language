@@ -9,10 +9,9 @@ use filament_exact::{
     form_collection, CollectionKind, CollectionType, Integer, IntegerInterval, LimitKind, Meter,
     Outcome, ScalarLimits, Value, ValueType,
 };
-use filament_semantic_value::{
-    checking::{CheckMode, CheckingLimits},
-    supplied_stop::{SuppliedLimits, SuppliedRun},
-};
+use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+#[cfg(target_os = "linux")]
+use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
@@ -39,7 +38,9 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
 };
 
 fn package() -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "evaluation-rulings"),
         "unit.native",
         UNIT.as_bytes(),
@@ -177,6 +178,7 @@ fn a_deep_recursion_stops_only_on_the_work_budget() {
 
 /// The process's peak resident set size in bytes, from Linux's
 /// `/proc/self/status` `VmHWM` line.
+#[cfg(target_os = "linux")]
 fn peak_resident_bytes() -> u64 {
     let status = std::fs::read_to_string("/proc/self/status")
         .expect("the peak-memory measurement reads Linux /proc/self/status");
@@ -197,6 +199,7 @@ fn peak_resident_bytes() -> u64 {
 /// NFR-130-AC-2: a recursion 1,000,000 calls deep grows the process's peak
 /// memory by at most 1 KiB per consumed work unit and per live occurrence.
 /// Run alone (`--exact`), on Linux, so no other test moves the peak.
+#[cfg(target_os = "linux")]
 #[trace("TC-1931", "NFR-130-AC-2")]
 #[test]
 fn deep_recursion_memory_stays_within_one_kib_per_work_unit() {

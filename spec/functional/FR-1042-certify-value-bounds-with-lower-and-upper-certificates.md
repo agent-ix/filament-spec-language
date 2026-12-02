@@ -55,6 +55,12 @@ accepts both, so the reported interval is certified at both ends.
   interval iteration) with its lower and upper vectors and, over every
   scheduler, its policy. FR-204 may provide timed expected-elapsed bounds
   with a `timed-product/v1` base.
+- With no fairness set and outside the derived TS-5 case, FR-198's exact
+  policy iteration is not a source of a `Bounds` result: a solve past
+  `max_rational_bits` keeps no value, and the bounds are interval iteration's
+  own, with its `precision_bits` and `sweeps` (FR-198, "Rational budget").
+  [FR-1041](FR-1041-certify-unbounded-fair-eventual-verdicts.md) states the
+  fair bounds.
 
 ## Outputs
 
@@ -136,18 +142,32 @@ accepts both, so the reported interval is certified at both ends.
   SHALL reject `InequalityFails` at that state, even if another action
   would satisfy the bound. Duplicate, extraneous or structurally malformed
   rows SHALL retain FR-201's `Malformed` rejection and member locus.
-- Targets and accepting decided states SHALL carry 1, non-target terminals
-  and rejecting decided states 0, the states of FR-1041's `U` 0, and a
-  measure base's decided states their payoff (FR-1043), and a reward base's
-  target states 0. Every value of a probability base SHALL lie in [0,1];
-  a reward base's values are nonnegative rationals in its comparison unit.
+- At a decided state, the exact value SHALL equal its payoff: 1 for targets
+  and accepting decided states, 0 for non-target terminals, rejecting decided
+  states and states of FR-1041's `U`, the payoff computed from the key for a
+  measure base (FR-1043), and 0 for a reward base's target states. A bound
+  document SHALL contain that payoff directionally: a `lower` value SHALL be
+  at most the decided payoff and an `upper` value SHALL be at least the
+  decided payoff. In particular, a measure bound document need not equal the
+  decided payoff when outward rounding extends beyond it.
+- Exact values of a probability base SHALL lie in [0,1]; exact values of a
+  measure base with payoff `shifted` SHALL lie in `[−level, 1 − level]`.
+  These exact-value ranges do not constrain entries in `lower` or `upper`
+  documents: an outward-rounded entry MAY extend beyond the exact range only
+  when it satisfies the applicable Bellman inequalities and other certificate
+  conditions, the decided-state containment above, and, for the claim-side
+  document, the threshold condition below. A reward base's values are
+  nonnegative rationals in its comparison unit.
 
 ### Conditions
 
 `Q_a(x, s)` is FR-201's one-step value of action `a`; under a workload, the
 single resolved distribution. "Progress" at `s` means a positive-probability
 successor of strictly smaller rank whose value is positive (FSpec FR-412
-`lower`), or, for the fair-minimum upper, whose value is below 1.
+`lower`), or, for the fair-minimum upper, of any value (FSpec FR-412 "Fair
+minimum"): it is required at every state outside `U` whose value is below
+1, and `U`, the targets and the states with `y = 1` need none, so a cycle
+that leads back to a positive state is ranked through its exit.
 
 | Base optimization | `lower` (`x` at most the value) | `upper` (`y` at least the value) |
 | --- | --- | --- |
@@ -156,6 +176,15 @@ successor of strictly smaller rank whose value is positive (FSpec FR-412
 | maximum (with or without fairness) | selected action `σ`: `x(s) <= Q_σ(x, s)` and progress under `σ`; `ranking` | for every action `a`, `Q_a(y, s) <= y(s)` |
 | expected reward, any optimization | `x(s) <= c(s) + Q(x, s)`, under every action for a minimum, under selected action `σ` for a maximum; no `ranking` | `c(s) + Q(y, s) <= y(s)`, under every action for a maximum, under selected action `σ` for a minimum; `ranking` for properness: a successor of positive probability and smaller rank under the workload, `σ`, or every action for a maximum |
 | fair minimum (FR-1041) | for every action `a`, `x(s) <= Q_a(x, s)`, `x = 0` on `U`; no `ranking` | selected action `σ`: `Q_σ(y, s) <= y(s)` and progress under `σ` toward `U`, the targets and the states with `y = 1`; `ranking` |
+
+- For timed expected elapsed time, an every-scheduler `AtLeast` claim SHALL
+  retain the minimum objective and an `AtMost` claim SHALL retain the maximum.
+  A finite lower on the maximum used to refute an `AtMost` claim SHALL carry
+  FR-201's observation-progress ranking and FR-202's admitted continuation
+  policy. Its initial value SHALL NOT be reported as a lower on the minimum.
+  A partial lower on the minimum SHALL instead check the expected-reward
+  lower inequalities under every enabled action, with unnamed successors at
+  zero; its interval's upper end is `+∞`.
 
 - For an `upper` on a minimum or a `lower` on a maximum, the checker
   SHALL independently rebuild every enabled action at each undecided
@@ -210,11 +239,18 @@ successor of strictly smaller rank whose value is positive (FSpec FR-412
 
 ### Pairing, side and results
 
-- The document on the claim's side SHALL meet the threshold inclusively at
+- For a `finite-horizon-measure/v1` base, a `lower` or `upper` document is a
+  bound on the exact values, not an exact-value document; its entries MAY be
+  outside the payoff's exact range only under the conditions above. The
+  document on the claim's side SHALL meet the threshold inclusively at
   the initial key: `lower` for `AtLeast` (and for the `<= c` quantile's
   shifted payoff, at least 0), `upper` for `AtMost` (and for the `>= c`
   quantile's shifted payoff, below 0, or 0 with FR-201's tight-action
-  search finding no activated state). FR-201's checker checks one document
+  search finding no activated state). At exactly 0, a search that reaches an
+  activated state is not a missed threshold: the claim-side document is a
+  rejected certificate, `InequalityFails` at FR-201's locus, the first
+  activated state breadth-first, and EN-5 does not raise the precision for
+  it. FR-201's checker checks one document
   at a time, told whether it is the claim side: the claim-side document
   meets its conditions and the threshold, and a claim-side document of the
   wrong kind is rejected `Malformed` at `kind`; the counterpart meets its
@@ -242,7 +278,9 @@ successor of strictly smaller rank whose value is positive (FSpec FR-412
   explored `lower` whose upper end is 1 still carries one. The claim-side document missing its
   threshold SHALL make EN-5 raise the precision, up to
   `max_precision_bits`, and then settle `Incomplete(PrecisionBudget{lower,
-  upper})` (FR-203). A rejection SHALL settle `inconclusive`,
+  upper})` (FR-203). FR-1041's fair bounds are rounded at
+  `max_precision_bits`, so a fair claim-side miss settles `PrecisionBudget`
+  with no further raise. A rejection SHALL settle `inconclusive`,
   `CertificateRejected{rule, at}` with FR-201's rules and loci. The checker
   SHALL obey the caller's byte, state, edge, work, storage, representation
   and arithmetic limits and cancellation; a stop SHALL settle
@@ -265,7 +303,7 @@ successor of strictly smaller rank whose value is positive (FSpec FR-412
 | FR-1042-AC-7 | FR-201-AC-27's `Steady` long-run claim (exact `1800/1801`) with `max_rational_bits` 4 settles `Incomplete(LimitReached{MaxRationalBits, 4, exact_prob.max_rational_bits})` with no certificate, and not `proved`, `unsupported` or `failed`. A settlement handed a `lower` proof with no counterpart over a fully explored product settles `failed`, `runtime_invariant`/`established-invariant-broken`. | Test (TC-3151) |
 | FR-1042-AC-9 | Over FR-201-AC-35's retry chain (`s` to itself and to `B` with `1/2` each, cost 1 on both; value 2), base `dtmc-expected-reward/v1`: `lower` `s` `15/8` with no ranking and counterpart `upper` `s` `9/4` with ranks `s` 1, `B` 0 prove `expected accumulate R until holds(B) >= 3/2` (`15/8 <= 1 + (1/2)(15/8)`, `1 + (1/2)(9/4) = 17/8 <= 9/4`); `upper` `s` `7/4` is rejected `InequalityFails` at `s`; `upper` without `ranking` is rejected `Malformed` at `ranking`. Over a closed non-`B` zero-cost self-loop reachable beside `B`, an `upper` row 0 there is rejected `RankBroken` at that state. | Test (TC-3151) |
 | FR-1042-AC-10 | Over FR-1043-AC-2's `fast`/`slow` model at level 0.5 (shifted minimum `−1/16`), a `lower` document naming only the initial key at value 0 is rejected `InequalityFails` there: each unnamed successor counts as `−1/2`, so both actions give `−1/2`. | Test (TC-3151) |
-| FR-1042-AC-11 | A `lower` proof found before `max_states` stopped exploration settles `ValueBounds` with `exploration: Partial` and no counterpart: over AC-1's chain with `upper` 1, over FR-1043-AC-2's level-0.4 `shifted` base with `upper` `3/5`, over AC-9's reward chain with `upper` `+∞` written `"infinity"`, and over FR-204-AC-2's `MeanTime` timed profile with a finite lower document whose initial value is 5 ms and `upper` `"infinity"`; each result passes the backend-provider schema. FR-202 replay of that finite timed lower document at `expected elapsed until holds(B) <= 3 ms` settles `refuted` only when replay accepts it, carries the replayed witness, and emits no infinite `ExactValue`. A fully explored `lower` proof over a base whose interval's upper end is 1 settles `proved` only with its counterpart. | Test (TC-3151, TC-639) |
+| FR-1042-AC-11 | A `lower` proof found before `max_states` stopped exploration settles `ValueBounds` with `exploration: Partial` and no counterpart: over AC-1's chain with `upper` 1, over FR-1043-AC-2's level-0.4 `shifted` base with `upper` `3/5`, and over AC-9's reward chain with `upper` `+∞` written `"infinity"`; each result passes the backend-provider schema. Over FR-204-AC-2's no-operation cap-2 `MeanTime` oracle, let G be the checked bound-object clock predicate x >= 1 ms. The every-scheduler minimum is 1 ms: when `max_states` stops exploration after the lower proof is established, `expected elapsed until holds(G) >= 1 ms` settles certified `ValueBounds` with `exploration: Partial`, finite lower 1 ms, upper `"infinity"` and no counterpart; the executable fixture records the producing limit. Separately, FR-201-AC-81's finite maximum-side Lower document has initial value 5 ms and no finite upper: FR-202 replay at `expected elapsed until holds(G) <= 3 ms` settles `refuted` only when replay accepts that finite document and its matching geometric observation continuation, carries the replayed witness, and emits no infinite or fabricated finite `ExactValue`. Fresh independent `fsl-probability-check` invocations accept every emitted finite lower document, and the results pass the backend-provider schema. A fully explored `lower` proof over a base whose interval's upper end is 1 settles `proved` only with its counterpart. | Test |
 | FR-1042-AC-8 | Pre-cancellation, cancellation during either document's check, and exhaustion of each caller limit settle `incomplete` with the actual limit and no truth value; either document with another identity refuses before enumeration, and either with a changed `base` member refuses objective mismatch. | Test (TC-3151) |
 | FR-1042-AC-12 | For a bounded fraction mean over an initial terminal state with a false fraction predicate and window 2, the base's only continuation is terminal stutter and its value is 0. An `upper` minimum document with every value 0 and no policy rows, and a `lower` maximum document with every value 0, the rederived remaining-horizon ranks and no policy rows, are accepted. The checker retains the existing stutter action at each undecided key; no fabricated operation identity or new wire form is required. | Test |
 | FR-1042-AC-13 | At an intermediate state with two enabled post-state choices `a` and `b`, their successors reach event success with probability `1/4` and `3/4`, respectively. With correct successor values and ranks, a minimum `upper` initial bound `1/2` with no hint is accepted selecting `a`, and a maximum `lower` bound `1/2` with no hint is accepted selecting `b`. Initial bounds `1/8` for the upper and `7/8` for the lower reject `InequalityFails` there because no action satisfies. Post-state selection needs no fabricated TransitionIdentity row. | Test |
@@ -280,6 +318,14 @@ successor of strictly smaller rank whose value is positive (FSpec FR-412
 | FR-1042-AC-22 | Over FR-1041-AC-1's `W` under `every scheduler fair strong go`, `probability >= rational(2,5) [eventually holds(delivered)]` has exact value 1/2. With `max_rational_bits` 1 and `max_precision_bits` 16, EN-5 settles `proved`, `ValueBounds` enclosing 1/2 with the lower end meeting 2/5; the `cyclic-mdp-fair-eventual/v1` documents are accepted by fresh independent `fsl-probability-check` invocations, and a one-value mutation is rejected. | Test (TC-3212) |
 | FR-1042-AC-23 | Over FR-1043-AC-5's `Retry` under its workload, `mean of fraction holds(delivered) over [0, 2] >= rational(2,5)` has exact value 5/12. With `max_rational_bits` 1 and `max_precision_bits` 16, EN-5 settles `proved`, `ValueBounds` enclosing 5/12 with the lower end meeting 2/5; both `finite-horizon-measure/v1` fraction documents are accepted by fresh independent `fsl-probability-check` invocations, and a one-value mutation is rejected. | Test (TC-3212) |
 | FR-1042-AC-24 | Over FR-1043-AC-2's `fast`/`slow` model under every scheduler, `quantile 0.4 of (steps from holds(true) until holds(delivered) within 4) <= 2` has shifted value `3/80`. With `max_rational_bits` 1 and `max_precision_bits` 16, EN-5 settles `proved`, `ValueBounds` with interval `[lower, upper]` satisfying `0 <= lower <= 3/80 <= upper`, where `lower` meets the claim-side threshold. The emitted `lower` and `upper` documents each retain `base.profile = "finite-horizon-measure/v1"`, `base.payoff = "shifted"`, `measure = {kind: "steps", window: 4, reward: null, unit: null, comparison: "le", threshold: 2, level: 2/5}`, the source-derived `minimum` optimization and empty fairness set; their initial values equal the reported interval endpoints. Canonical read/encode/read preserves both complete documents, and fresh independent `fsl-probability-check` invocations accept each. In the `lower` document, replacing only the `value` in the row keyed by the initial complete product key `K0` with the valid dyadic `1/16` is rejected `InequalityFails` at `K0`. | Test |
+| FR-1042-AC-25 | Over the acyclic chain under a workload in which the undelivered `s` moves `1/2` each to delivered `g` and to the stopped terminal `f` (value `1/2`), `probability >= rational(2,5) [eventually holds(m.delivered)]` takes the unbounded `reachability/v1` base: `lower` `s` `7/16`, rank 1, and counterpart `upper` `s` `9/16` are accepted; `lower` `5/8` is rejected `InequalityFails` at `s`; the `lower` with `s` at rank 0 is rejected `RankBroken` at `s`; a `lower` without `ranking` is rejected `Malformed` at `ranking`. Where `max_states` stops exploration past a target but admits the graph that stops there, EN-5's `lower` keeps that base, names that graph's states alone and settles `exploration: Partial` with no counterpart. | Test (TC-3151) |
+| FR-1042-AC-26 | Over a graph that fits `max_states`, for AC-1's chain, AC-25's chain and AC-1's chain under `probability >= rational(1,4) [eventually[0,1] holds(m.delivered)]` (value `1/3`), a `lower` that leaves a state of value 0 out of `values` and keeps its `ranking` row is rejected `Malformed` at `ranking`, and the same document without that row is accepted; over the bounded base each remaining rank is the named state's remaining horizon. Where `max_states` stops exploration and the offered certificate leaves a state of that graph out, EN-5's `lower` ranks its named states alone and is accepted. | Test (TC-3151) |
+| FR-1042-AC-27 | Over a `finite-horizon-measure/v1` base, a claim-side document of the wrong kind is rejected `Malformed` at `kind`, whether it covers the whole stopped graph or part of it: a `lower` for `probability <= θ [C]` or for a `>= c` quantile, and an `upper` for `probability >= θ [C]` or for a `<= c` quantile. | Test (TC-3151) |
+| FR-1042-AC-31 | With `max_rational_bits` 1, an every-scheduler `mean of fraction` claim with `<=` that holds, over a `finite-horizon-measure/v1` base, is settled by interval documents with `upper` as the claim-side document: it settles `proved`, `ValueBounds` whose interval encloses the exact mean and whose upper end meets the threshold. | Test (TC-3212) |
+| FR-1042-AC-32 | Over FR-1043-AC-6's cyclic `link` model under every scheduler, with `max_rational_bits` 1 and `max_precision_bits` 16, a `quantile 0.9 of (steps from holds(true) until holds(m.delivered) within 4) >= 2` claim that holds, over a `finite-horizon-measure/v1` base with the `shifted` payoff, is settled by interval documents with `upper` as the claim-side document: it settles `proved`, `ValueBounds` whose interval encloses the exact shifted value `-17/30` and whose upper end is below 0, and fresh `fsl-probability-check` invocations accept the claim-side `upper` and the counterpart `lower`. | Test (TC-3212) |
+| FR-1042-AC-33 | Over AC-25's acyclic chain without a workload, `probability >= rational(2,5) [eventually holds(m.delivered)]` under every scheduler uses the unbounded `reachability/v1` minimum base, and `probability <= rational(3,5) [eventually holds(m.delivered)]` uses its maximum base. The exact value is `1/2` for each. `fsl-probability-check` accepts the minimum claim-side `lower` and its `upper` counterpart, and accepts the maximum claim-side `upper` and its `lower` counterpart. | Test |
+| FR-1042-AC-34 | For an acyclic `state-predicate/v1` base with nontrivial value `1/4`, the `lower` and `upper` value-bounds documents are each accepted by an independent `fsl-probability-check` process; the `lower` retains its required ranking and the `upper` carries none. Changing one value in the `lower` document is rejected. For `bounded-fair-eventual/v1` with value `24/25`, both documents are independently accepted, the `lower` retains the base's remaining-horizon ranking, the `upper` carries no ranking or policy, and the checked fairness set remains part of the complete base objective. Changing one value in the `lower` document is rejected. | Test (TC-3212) |
+| FR-1042-AC-35 | Over FR-1041-AC-8's cyclic retry model `R` with `go`'s weights changed to reach `f`, `g` and `t` with `1/3` each and `t` returning to `s` with `1/3` (fair minimum `x = 1/3 + (1/3)(1/3)x = 3/8` at `s`) under `every scheduler fair strong go`, with `max_rational_bits` 1, `max_precision_bits` 16 and the product fully built (`max_states` 4 or 100), `probability >= rational(1,3)` and `probability >= rational(3,8)` `[eventually holds(g)]` settle `proved`, `ValueBounds` enclosing `3/8` with the lower end meeting the threshold: the fair-minimum `upper` is accepted because every state outside `U` whose value is below 1 has a successor of smaller rank under its action, `t` through `f` although `t` leads back to `s`. That `upper` with `s` alone lowered to value and rank 0 still meets `Q_wait(y) <= y` but is rejected `RankBroken` at `s`, because a zero value does not exempt a state outside `U` from progress; with `t`'s rank alone lowered to 0 it is rejected `RankBroken` at `t`. | Test (TC-3212) |
 
 ## Dependencies
 

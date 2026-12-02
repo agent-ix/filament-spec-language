@@ -5,45 +5,67 @@
 //! Initial states are taken in ascending state-key order, equal keys
 //! coalescing into one node, and successors in transition-identity bytes,
 //! then post-state key bytes, order (FR-101). A node is labelled when it is
-//! taken from the frontier, then expanded. Every edge is retained. A node is
+//! taken from the frontier, then expanded. Edges are retained only when an
+//! item needs graph analysis. A node is
 //! open when the run did not learn all of its outgoing edges:
 //!
 //! - `MaxDepth`: it is at the horizon and has a successor, which the run does
 //!   not follow;
+//! - `ConstraintBoundary`: the selected state constraint is false at it, so it
+//!   is not expanded (FR-158);
 //! - `UndecidedSuccessor`: its expansion evaluated a contract conjunction
-//!   undecided; the successors the expansion did return are retained and
-//!   explored;
+//!   undecided, the successors the expansion did return being retained and
+//!   explored; the selected state constraint is undefined at it; or it has no
+//!   successor and a refused `terminal when` leaves it undecided;
 //! - `NotExpanded`: it was discovered and not expanded, or partly expanded,
 //!   when a limit or a cancellation stopped the run.
+//!
+//! The first node in discovery order where one of the subject's own
+//! expressions (a guard, the `terminal when` predicate, the selected state
+//! constraint) is undefined is kept with the graph, and refutes every
+//! state-graph item (FR-168 "Undefined evaluation").
 //!
 //! The deadlock-freedom item is decided on the same exploration, as FR-126
 //! decides it: the first node in discovery order whose expansion evaluates a
 //! contract conjunction undefined, or that is deadlocked, is its violation,
 //! with the canonical breadth-first path to it.
 
-use std::collections::{BTreeMap, VecDeque};
+use ix_trace_rs::implements;
+use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
+use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{SafetyState, SafetyTranslation};
-use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem, TerminalClass};
-use fsl_eval::simulation::{
-    ExpansionStop, InitialStateRefusal, SubjectSystem, SymmetryGroup, TransitionSystem,
+use fsl_eval::simulation::model::{
+    guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
 };
+use fsl_eval::simulation::{
+    ConstraintValue, ExpansionStop, InitialStateRefusal, StateKey, SubjectSystem, SymmetryGroup,
+    TransitionSystem,
+};
+use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::{
-    ClosureCertificate, CounterexampleKind, ItemRefusal, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelStep, OpenCause, ProductStateRef, RunEnd, RunStats,
-    TemporalCounterexample, UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    ClosureCertificate, CounterexampleKind, GraphUndefined, IncompleteCause, ItemRefusal,
+    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep, OpenCause, ProductStateRef,
+    ReductionCause, RunEnd, RunStats, TemporalCounterexample, UndecidedCause, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
 
 use super::super::ample::Por;
 use super::{
-    Budgets, ExploredStateGraph, GraphEdge, GraphNode, GraphStats, Halt, InstanceView, NodeIndex,
-    PredicateLabel, cancelled, expansion_stop, stopped,
+    cancelled, expansion_stop, stopped, Budgets, ExploredStateGraph, GraphEdge, GraphNode,
+    GraphStats, Halt, InstanceView, NodeIndex, ParentLink, PredicateLabel,
 };
+use crate::model_check::check::{fault, widen, EN1_STATE_OVERHEAD_BYTES};
+use crate::model_check::fingerprint::fingerprint;
+use crate::model_check::initial::{admit_initial, Refused};
+use crate::model_check::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
+use crate::model_check::FingerprintOptions;
 use crate::model_check::ModelCheckRefusal;
-use crate::model_check::check::{fault, widen};
-use crate::model_check::initial::{Refused, admit_initial};
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::Setting;
 
 /// Why keying one initial state failed.
 enum Keying {
@@ -55,14 +77,15 @@ enum Keying {
 
 /// The admitted roots and the declaration-order mapping both phases use.
 pub(super) struct Initial {
-    nodes: Vec<(Vec<u8>, usize, ModelSimState)>,
-    keys: Vec<Vec<u8>>,
+    nodes: Vec<(StateKey, usize, ModelSimState)>,
+    keys: Vec<StateKey>,
     pub(super) starts: Vec<ModelSimState>,
 }
 
 impl Initial {
     /// Admit before sampling or checking symmetry closure. Keep the concrete
     /// starts only when one of those steps needs them.
+    #[implements("FR-101-AC-9")]
     pub(super) fn admit(
         system: &ModelSystem<'_>,
         symmetry: &SymmetryGroup,
@@ -76,16 +99,21 @@ impl Initial {
             system.initial_for_check_with_symmetry(max_states, symmetry),
             max_states,
             |_, start| {
-                let (state, _) = system
-                    .canonicalise(&start, symmetry)
-                    .map_err(Keying::Stop)?;
-                let (key, _) = system
-                    .state_key(&state)
+                if retain_starts {
+                    starts.push(start.clone());
+                }
+                let state = if symmetry.is_trivial() {
+                    start
+                } else {
+                    system
+                        .canonicalise(&start, symmetry)
+                        .map_err(Keying::Stop)?
+                        .0
+                };
+                let key = system
+                    .canonical_state_key(&state)
                     .map_err(|refused| Keying::Refused(refused.into()))?;
                 keys.push(key.clone());
-                if retain_starts {
-                    starts.push(start);
-                }
                 Ok((key, state))
             },
         );
@@ -121,6 +149,7 @@ pub(super) fn empty(end: RunEnd) -> ExploredStateGraph {
     ExploredStateGraph {
         nodes: Vec::new(),
         edges: Vec::new(),
+        transitions: Vec::new(),
         open: BTreeMap::new(),
         end,
         stats: GraphStats::default(),
@@ -128,6 +157,8 @@ pub(super) fn empty(end: RunEnd) -> ExploredStateGraph {
         parent: Vec::new(),
         root: Vec::new(),
         initial: Vec::new(),
+        subject_undefined: None,
+        fingerprint: None,
     }
 }
 
@@ -143,6 +174,15 @@ pub(super) struct Explored {
     pub(super) deadlock: Option<ModelCheckOutcome>,
     pub(super) reduced: bool,
     pub(super) partial_order_reduced: bool,
+    pub(super) fingerprint_key_inputs: u64,
+    pub(super) replay: Option<StateReplay>,
+}
+
+/// Compact roots retained only until fingerprint-mode decisions finish.
+pub(super) struct StateReplay {
+    roots: Vec<Option<ModelSimState>>,
+    symmetry: SymmetryGroup,
+    fingerprint: FingerprintOptions,
 }
 
 /// Phase 1 of one run.
@@ -153,96 +193,342 @@ pub(super) struct Exploration<'r, 'a, 'v> {
     pub(super) cancel: &'r Cancel,
     pub(super) budgets: Budgets,
     pub(super) views: &'r [Vec<InstanceView<'v>>],
+    /// The selected state constraint, which the pre-check resolved.
+    pub(super) constraint: Option<&'r str>,
     pub(super) deadlock_freedom: bool,
     pub(super) por: Option<&'r Por<'r, 'a>>,
     pub(super) declared_symmetry: &'r SymmetryGroup,
     pub(super) symmetry: &'r SymmetryGroup,
+    /// The run's `analysis.retained_bytes` allowance (FR-255).
+    pub(super) retained: &'r Budget,
+    pub(super) workers: usize,
+    /// Inexact identity for subject-state coalescing (FR-126-AC-33).
+    pub(super) fingerprint: Option<FingerprintOptions>,
+    /// Resident frontier/seen-set ceiling; absent means no spill files.
+    pub(super) spill_memory_ceiling_bytes: Option<u64>,
 }
 
 /// The run's working state.
 struct Walk {
     graph: ExploredStateGraph,
-    states: Vec<ModelSimState>,
-    queue: VecDeque<usize>,
+    /// Packed payloads exist only until their node is expanded. The graph
+    /// keeps canonical keys and parent metadata for later counterexample replay.
+    states: Vec<Option<RetainedModelState>>,
+    roots: Vec<Option<ModelSimState>>,
+    /// Number of state-key inputs hashed during this exploration.
+    fingerprint_key_inputs: u64,
+    /// Path-only deadlock checks keep one count per source instead of an edge
+    /// adjacency list.
+    path_only: bool,
+    /// Every admitted transition, including those omitted from a path-only
+    /// graph.
+    transitions: usize,
+    /// Transition identities shared by retained edges and parent links.
+    transition_ids: BTreeMap<Vec<u8>, Vec<usize>>,
+    queue: Frontier,
+    scratch: Option<Scratch>,
     deadlock: Option<DeadlockEvent>,
     horizon_cut: bool,
     reduced: bool,
     partial_order_reduced: bool,
 }
 
+enum RetainedModelState {
+    Packed(fsl_eval::simulation::PackedPayload),
+    Original(ModelSimState),
+}
+
+impl RetainedModelState {
+    #[implements("FR-101-AC-21")]
+    fn retain(system: &ModelSystem<'_>, state: ModelSimState) -> Self {
+        fsl_eval::simulation::TransitionSystem::packed_state(system, &state)
+            .map(Self::Packed)
+            .unwrap_or(Self::Original(state))
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore(self, system: &ModelSystem<'_>) -> Result<ModelSimState, ExpansionStop> {
+        match self {
+            Self::Packed(payload) => {
+                fsl_eval::simulation::TransitionSystem::restore_packed_state(system, &payload)
+                    .unwrap_or_else(|| {
+                        Err(ExpansionStop {
+                            cause: CatalogCode::new(
+                                "runtime_invariant",
+                                "established-invariant-broken",
+                            ),
+                            limit: None,
+                        })
+                    })
+            }
+            Self::Original(state) => Ok(state),
+        }
+    }
+}
+
+impl StateReplay {
+    /// Reconstruct one exact key by replaying only its first-parent path.
+    pub(super) fn key_at(
+        &self,
+        system: &ModelSystem<'_>,
+        graph: &ExploredStateGraph,
+        node: NodeIndex,
+    ) -> Result<StateKey, ModelCheckRefusal> {
+        let Some(_) = graph
+            .nodes
+            .get(node.0)
+            .and_then(|node| node.identity.as_ref())
+        else {
+            return Err(fault("fingerprint-node-has-an-identity"));
+        };
+        let mut path = Vec::new();
+        let mut cursor = node.0;
+        while let Some(parent) = graph.parent.get(cursor).and_then(Option::as_ref) {
+            let (source, transition) = match parent {
+                ParentLink::Edge(edge) => {
+                    let edge = graph
+                        .edges
+                        .get(*edge)
+                        .ok_or_else(|| fault("fingerprint-parent-edge-exists"))?;
+                    (edge.source, edge.transition)
+                }
+                ParentLink::Path { source, transition } => (*source, *transition),
+            };
+            path.push((cursor, transition));
+            cursor = source.0;
+        }
+        let root = graph
+            .root
+            .get(node.0)
+            .copied()
+            .ok_or_else(|| fault("fingerprint-root-index-exists"))?;
+        let mut state = self
+            .roots
+            .get(root)
+            .and_then(Option::as_ref)
+            .cloned()
+            .ok_or_else(|| fault("fingerprint-root-state-retained"))?;
+        for (child, transition_index) in path.into_iter().rev() {
+            let expected = graph
+                .transitions
+                .get(transition_index)
+                .ok_or_else(|| fault("fingerprint-parent-transition-exists"))?;
+            let expansion = system
+                .successors_bounded(&state)
+                .map_err(|_| fault("fingerprint-parent-expansion-replays"))?
+                .0;
+            let mut successors = Vec::with_capacity(expansion.successors.len());
+            for (transition, successor) in expansion.successors {
+                let order = system.shared_transition_key(&transition)?;
+                let (canonical, _) = if self.symmetry.is_trivial() {
+                    (successor, fsl_eval::simulation::Permutation::identity())
+                } else {
+                    system
+                        .canonicalise(&successor, &self.symmetry)
+                        .map_err(|_| fault("fingerprint-parent-canonicalises"))?
+                };
+                let key = system.canonical_state_key(&canonical)?;
+                successors.push((order, key, transition, canonical));
+            }
+            successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+            let target_identity = graph
+                .nodes
+                .get(child)
+                .and_then(|node| node.identity.as_ref())
+                .ok_or_else(|| fault("fingerprint-child-has-an-identity"))?;
+            state = successors
+                .into_iter()
+                .find_map(|(_, key, candidate, canonical)| {
+                    (candidate == *expected
+                        && fingerprint(self.fingerprint, key.as_bytes()) == *target_identity)
+                        .then_some(canonical)
+                })
+                .ok_or_else(|| fault("fingerprint-parent-transition-replays-to-identity"))?;
+        }
+        system.canonical_state_key(&state).map_err(Into::into)
+    }
+}
+
 impl Walk {
     /// Mark `at` and every queued node `NotExpanded`.
     fn halt(&mut self, at: usize) {
-        for node in std::iter::once(at).chain(self.queue.iter().copied()) {
-            self.graph
-                .open
-                .insert(NodeIndex(node), OpenCause::NotExpanded);
+        for node in 0..self.states.len() {
+            if self.states[node].is_some() {
+                self.graph
+                    .open
+                    .insert(NodeIndex(node), OpenCause::NotExpanded);
+            }
         }
+        self.graph
+            .open
+            .insert(NodeIndex(at), OpenCause::NotExpanded);
+    }
+
+    /// Keep `at` as the node where one of the subject's expressions is
+    /// undefined. Nodes are expanded in discovery order, so the first one
+    /// kept is the earliest.
+    fn subject_undefined(
+        &mut self,
+        at: usize,
+        state_key: StateKey,
+        locus: Option<ExpressionLocation>,
+        transition: Option<ModelTransition>,
+        cause: UndefinedCause,
+    ) {
+        self.graph.subject_undefined.get_or_insert_with(|| {
+            (
+                NodeIndex(at),
+                GraphUndefined {
+                    predicate: None,
+                    transition,
+                    state_key: state_key.clone(),
+                    locus,
+                    cause,
+                },
+            )
+        });
+    }
+
+    /// The deadlock-freedom item's violation by an undefined evaluation at
+    /// node `at`.
+    fn undefined_violation(
+        &self,
+        at: usize,
+        state_key: StateKey,
+        locus: UndefinedLocus,
+        transition: Option<ModelTransition>,
+        cause: UndefinedCause,
+    ) -> DeadlockEvent {
+        let node = &self.graph.nodes[at];
+        DeadlockEvent::Violated(
+            Box::new(CounterexampleKind::UndefinedEvaluation(
+                UndefinedEvaluation {
+                    site: UndefinedSite {
+                        position: node.depth,
+                        state_key: state_key.clone(),
+                        locus,
+                        transition,
+                        time: None,
+                    },
+                    cause,
+                },
+            )),
+            at,
+        )
     }
 
     fn insert(
         &mut self,
-        state: ModelSimState,
+        state: RetainedModelState,
         key: fsl_eval::simulation::StateKey,
+        identity: Option<Vec<u8>>,
         depth: usize,
-        parent: Option<usize>,
+        parent: Option<ParentLink>,
         root: usize,
-    ) -> usize {
+    ) -> Result<usize, SpillStorageError> {
         let node = self.graph.nodes.len();
         self.graph.nodes.push(GraphNode {
-            key,
+            key: identity.is_none().then_some(key),
+            identity: identity.clone(),
             depth: widen(depth),
             labels: Vec::new(),
         });
         self.graph.outgoing.push(Vec::new());
         self.graph.parent.push(parent);
         self.graph.root.push(root);
-        self.states.push(state);
-        self.queue.push_back(node);
-        node
+        self.states.push(Some(state));
+        self.queue.push_back(node, &mut self.scratch)?;
+        Ok(node)
     }
 }
 
 impl Exploration<'_, '_, '_> {
     /// Explore the subject.
+    #[implements("FR-167-AC-8")]
     pub(super) fn run(&self, initial: Initial) -> Result<Explored, ModelCheckRefusal> {
         let mut walk = Walk {
             graph: empty(RunEnd::Completed),
             states: Vec::new(),
-            queue: VecDeque::new(),
+            roots: Vec::new(),
+            fingerprint_key_inputs: 0,
+            path_only: self.deadlock_freedom && self.views.iter().all(Vec::is_empty),
+            transitions: 0,
+            transition_ids: BTreeMap::new(),
+            queue: Frontier::new(self.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
+            scratch: None,
             deadlock: None,
             horizon_cut: false,
             reduced: !self.symmetry.is_trivial(),
             partial_order_reduced: false,
         };
-        let Initial {
-            nodes,
-            keys,
-            starts: _,
-        } = initial;
-        let mut known = BTreeMap::new();
+        walk.graph.fingerprint = self.fingerprint;
+        let Initial { nodes, keys, .. } = initial;
+        walk.roots = vec![None; keys.len()];
+        let mut known = SeenSet::new();
         for (key, index, state) in nodes {
-            let node = walk.insert(
-                state,
-                fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                0,
-                None,
-                index,
-            );
-            known.insert(key, node);
+            if self.fingerprint.is_some() {
+                if let Some(root) = walk.roots.get_mut(index) {
+                    *root = Some(state.clone());
+                }
+            }
+            let identity = self.record_identity(key.as_bytes(), &mut walk);
+            if known
+                .get(&identity)
+                .map_err(ModelCheckRefusal::SpillStorage)?
+                .is_some()
+            {
+                continue;
+            }
+            let node = walk
+                .insert(
+                    RetainedModelState::retain(self.system, state),
+                    key.clone(),
+                    self.fingerprint.map(|_| identity.clone()),
+                    0,
+                    None,
+                    index,
+                )
+                .map_err(ModelCheckRefusal::SpillStorage)?;
+            known
+                .insert(
+                    &identity,
+                    node,
+                    self.spill_memory_ceiling_bytes.map(|bytes| bytes / 64),
+                    &mut walk.scratch,
+                )
+                .map_err(ModelCheckRefusal::SpillStorage)?;
         }
         let of_initial = keys
             .iter()
             .map(|key| {
+                let identity = self.identity(key.as_bytes());
                 known
-                    .get(key)
-                    .copied()
+                    .get(&identity)
+                    .map_err(ModelCheckRefusal::SpillStorage)?
                     .map(NodeIndex)
                     .ok_or_else(|| fault("every-initial-state-has-a-node"))
             })
             .collect::<Result<Vec<_>, _>>()?;
         walk.graph.initial = of_initial;
-        while let Some(at) = walk.queue.pop_front() {
+        if self
+            .spill_memory_ceiling_bytes
+            .is_some_and(|ceiling| ceiling < 64)
+        {
+            let ceiling = self.spill_memory_ceiling_bytes.expect("checked above");
+            let halt = stopped(ModelCheckLimit::SpillMemoryBytes, ceiling);
+            walk.halt(0);
+            walk.graph.end = halt.end();
+            known.close().map_err(ModelCheckRefusal::SpillStorage)?;
+            walk.queue
+                .close()
+                .map_err(ModelCheckRefusal::SpillStorage)?;
+            return self.finish(walk);
+        }
+        while let Some(at) = walk
+            .queue
+            .pop_front()
+            .map_err(ModelCheckRefusal::SpillStorage)?
+        {
             match self.visit(&mut walk, at, &mut known)? {
                 Ok(()) => {}
                 Err(halt) => {
@@ -252,19 +538,40 @@ impl Exploration<'_, '_, '_> {
                 }
             }
         }
+        known.close().map_err(ModelCheckRefusal::SpillStorage)?;
+        walk.queue
+            .close()
+            .map_err(ModelCheckRefusal::SpillStorage)?;
         self.finish(walk)
     }
 
     /// Label and expand node `at`.
+    #[implements(
+        "FR-101-AC-1",
+        "FR-126-AC-32",
+        "FR-167-AC-7",
+        "FR-168-AC-11",
+        "FR-168-AC-12",
+        "FR-168-AC-13",
+        "FR-168-AC-16"
+    )]
     fn visit(
         &self,
         walk: &mut Walk,
         at: usize,
-        known: &mut BTreeMap<Vec<u8>, usize>,
+        known: &mut SeenSet,
     ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
         if let Some(halt) = cancelled(self.cancel) {
             return Ok(Err(halt));
         }
+        let state = walk.states[at]
+            .take()
+            .ok_or_else(|| fault("a-state-is-expanded-at-most-once"))?;
+        let state = match state.restore(self.system) {
+            Ok(state) => state,
+            Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+        };
+        let state_key = self.system.canonical_state_key(&state)?;
         let mut keys = Vec::new();
         let mut predicates = Vec::new();
         for view in self.views.iter().flatten() {
@@ -275,10 +582,7 @@ impl Exploration<'_, '_, '_> {
                 }
             }
         }
-        let readings = match self
-            .system
-            .state_graph_predicates(&walk.states[at], &predicates)
-        {
+        let readings = match self.system.state_graph_predicates(&state, &predicates) {
             Ok(readings) => readings,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
@@ -293,34 +597,106 @@ impl Exploration<'_, '_, '_> {
             })
             .collect();
         walk.graph.nodes[at].labels = labels;
-        let expansion = match self.system.successors(&walk.states[at]) {
+        if let Some(name) = self.constraint {
+            match self.system.constraint_value(&state, name) {
+                Ok(ConstraintValue::Holds) => {}
+                // FR-158 "Boundary states": stored and labelled, never
+                // expanded, and never a deadlock.
+                Ok(ConstraintValue::Boundary) => {
+                    walk.graph
+                        .open
+                        .insert(NodeIndex(at), OpenCause::ConstraintBoundary);
+                    return Ok(Ok(()));
+                }
+                Ok(ConstraintValue::Undefined { cause, .. }) => {
+                    walk.graph
+                        .open
+                        .insert(NodeIndex(at), OpenCause::UndecidedSuccessor);
+                    walk.subject_undefined(
+                        at,
+                        state_key.clone(),
+                        self.system.state_clause_locus(name),
+                        None,
+                        cause.clone(),
+                    );
+                    if self.deadlock_freedom && walk.deadlock.is_none() {
+                        let locus = UndefinedLocus::Constraint(name.to_owned());
+                        walk.deadlock = Some(walk.undefined_violation(
+                            at,
+                            state_key.clone(),
+                            locus,
+                            None,
+                            cause,
+                        ));
+                    }
+                    return Ok(Ok(()));
+                }
+                Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                    return Ok(Err(Halt {
+                        cause: IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                        limit: None,
+                    }));
+                }
+                Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+            }
+        }
+        let expansion = match self.system.successors(&state) {
             Ok(expansion) => expansion,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
-        let undefined = expansion
-            .findings
-            .iter()
-            .find_map(ModelFinding::undefined_contract);
-        let undecided = expansion
-            .findings
-            .iter()
-            .any(ModelFinding::is_refused_contract);
+        let (undefined, undecided) = match guard_stop(&expansion.findings) {
+            Some(GuardStop::Undefined(GuardSite::Contract(contract))) => (Some(contract), false),
+            Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
+                // A model expansion records no protocol finding.
+                return Err(fault("a-model-expansion-has-no-protocol-finding"));
+            }
+            Some(GuardStop::Refused) => (None, true),
+            None => (None, false),
+        };
         if undefined.is_some() || undecided {
             walk.graph
                 .open
                 .insert(NodeIndex(at), OpenCause::UndecidedSuccessor);
         }
-        if self.deadlock_freedom && walk.deadlock.is_none() {
-            match self.deadlock_event(
-                walk,
+        // An undefined conjunction, a guard or a postcondition, is no
+        // disabled transition: it refutes (ADR-018 UE-6).
+        if let Some(contract) = &undefined {
+            let locus = self.system.state_clause_locus(&contract.clause);
+            walk.subject_undefined(
                 at,
-                undefined,
-                undecided,
-                !expansion.successors.is_empty(),
-            )? {
-                Ok(event) => walk.deadlock = event,
-                Err(halt) => return Ok(Err(halt)),
+                state_key.clone(),
+                locus,
+                contract.guard_of.clone(),
+                contract.cause.clone(),
+            );
+        }
+        let pending = self.deadlock_freedom && walk.deadlock.is_none();
+        // FR-124: `terminal when` is read only where no transition is
+        // enabled, which an undecided contract leaves unknown.
+        let terminal = if expansion.successors.is_empty() && undefined.is_none() && !undecided {
+            match self.system.terminal_class(&state, false) {
+                Ok(class) => Some(class),
+                Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
+        } else {
+            None
+        };
+        match &terminal {
+            // A refused declaration may intend the state, so the node stays
+            // undecided, whatever another reads (FR-124, FR-167).
+            Some(TerminalClass::Undecided { .. }) => {
+                walk.graph
+                    .open
+                    .insert(NodeIndex(at), OpenCause::UndecidedSuccessor);
+            }
+            Some(TerminalClass::Undefined { model, cause }) => {
+                let locus = self.system.terminal_locus(model);
+                walk.subject_undefined(at, state_key.clone(), locus, None, cause.clone());
+            }
+            _ => {}
+        }
+        if pending {
+            walk.deadlock = deadlock_event(walk, at, state_key, undefined, undecided, terminal);
         }
         let depth = self.depth_of(walk, at)?;
         if self.horizon.is_some_and(|horizon| depth >= horizon) {
@@ -333,31 +709,59 @@ impl Exploration<'_, '_, '_> {
             }
             return Ok(Ok(()));
         }
-        let mut successors = Vec::with_capacity(expansion.successors.len());
-        for (transition, state) in expansion.successors {
-            let order = self.system.transition_key(&transition)?;
-            let (state, permutation) = match self.system.canonicalise(&state, self.symmetry) {
-                Ok(canonical) => canonical,
+        let keyed = super::super::check::parallel_map(
+            expansion.successors,
+            self.workers,
+            |(transition, state)| {
+                let result: Result<Result<_, ExpansionStop>, ModelCheckRefusal> = (|| {
+                    let order = self.system.shared_transition_key(transition)?;
+                    let (state, permutation) = if self.symmetry.is_trivial() {
+                        (
+                            (*state).clone(),
+                            fsl_eval::simulation::Permutation::identity(),
+                        )
+                    } else {
+                        match self.system.canonicalise(state, self.symmetry) {
+                            Ok(canonical) => canonical,
+                            Err(stop) => return Ok(Err(stop)),
+                        }
+                    };
+                    let key = self.system.canonical_state_key(&state)?;
+                    Ok(Ok((order, key, (*transition).clone(), state, permutation)))
+                })(
+                );
+                result
+            },
+        );
+        let mut successors = Vec::with_capacity(keyed.len());
+        for result in keyed {
+            match result? {
+                Ok((order, key, transition, state, permutation)) => {
+                    let identity = self.record_identity(key.as_bytes(), walk);
+                    successors.push((order, key, identity, transition, state, permutation));
+                }
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
-            };
-            let (key, _) = self.system.state_key(&state)?;
-            successors.push((order, key, transition, state, permutation));
+            }
         }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         let root = walk.graph.root[at];
         let selected = if let Some(por) = self.por {
             let mut enabled: Vec<_> = successors
                 .iter()
-                .map(|(_, _, transition, _, _)| transition.clone())
+                .map(|(_, _, _, transition, _, _)| (*transition).clone())
                 .collect();
             enabled.sort();
-            let fresh = |transition: &ModelTransition| {
-                successors
-                    .iter()
-                    .find(|(_, _, candidate, _, _)| candidate == transition)
-                    .is_some_and(|(_, key, _, _, _)| !known.contains_key(key))
-            };
-            match por.ample(&walk.states[at], &enabled, &fresh) {
+            let mut freshness = BTreeMap::new();
+            for (_, _, identity, transition, _, _) in &successors {
+                let fresh = known
+                    .get(identity)
+                    .map_err(ModelCheckRefusal::SpillStorage)?
+                    .is_none();
+                freshness.insert(transition.clone(), fresh);
+            }
+            let fresh =
+                |transition: &ModelTransition| freshness.get(transition).copied().unwrap_or(false);
+            match por.ample(&state, &enabled, &fresh) {
                 Ok(selected) => Some(selected),
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
@@ -371,22 +775,33 @@ impl Exploration<'_, '_, '_> {
             walk.reduced = true;
             walk.partial_order_reduced = true;
         }
-        for (_, key, transition, state, permutation) in successors {
+        for (order, key, identity, transition, state, permutation) in successors {
             if selected
                 .as_ref()
                 .is_some_and(|chosen| !chosen.contains(&transition))
             {
                 continue;
             }
-            if walk.graph.edges.len() >= self.limits.limits.max_transitions {
+            if walk.transitions >= self.limits.limits.max_transitions {
                 return Ok(Err(stopped(
                     ModelCheckLimit::MaxTransitions,
                     widen(self.limits.limits.max_transitions),
                 )));
             }
-            let edge = walk.graph.edges.len();
-            let target = match known.get(&key) {
-                Some(node) => *node,
+            let edge = walk.transitions;
+            let existing_target = known
+                .get(&identity)
+                .map_err(ModelCheckRefusal::SpillStorage)?;
+            // Path-only deadlock runs need a transition only for a state's
+            // first-discovery parent link. Do not retain distinct identities
+            // for back, self, or other non-tree edges.
+            let transition_id = if !walk.path_only || existing_target.is_none() {
+                Some(intern_transition(&mut *walk, &transition, &order))
+            } else {
+                None
+            };
+            let target = match existing_target {
+                Some(node) => node,
                 None => {
                     if walk.graph.nodes.len() >= self.limits.limits.max_states {
                         return Ok(Err(stopped(
@@ -394,92 +809,88 @@ impl Exploration<'_, '_, '_> {
                             widen(self.limits.limits.max_states),
                         )));
                     }
-                    let node = walk.insert(
-                        state,
-                        fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                        depth.saturating_add(1),
-                        Some(edge),
-                        root,
-                    );
-                    known.insert(key, node);
+                    if let Some(halt) = self.retain_successor(key.as_bytes().len()) {
+                        return Ok(Err(halt));
+                    }
+                    let parent = if walk.path_only {
+                        ParentLink::Path {
+                            source: NodeIndex(at),
+                            transition: transition_id.expect("new path node has a transition"),
+                        }
+                    } else {
+                        ParentLink::Edge(edge)
+                    };
+                    let node = walk
+                        .insert(
+                            RetainedModelState::retain(self.system, state),
+                            key.clone(),
+                            self.fingerprint.map(|_| identity.clone()),
+                            depth.saturating_add(1),
+                            Some(parent),
+                            root,
+                        )
+                        .map_err(ModelCheckRefusal::SpillStorage)?;
+                    known
+                        .insert(
+                            &identity,
+                            node,
+                            self.spill_memory_ceiling_bytes.map(|bytes| bytes / 64),
+                            &mut walk.scratch,
+                        )
+                        .map_err(ModelCheckRefusal::SpillStorage)?;
                     node
                 }
             };
-            walk.graph.edges.push(GraphEdge {
-                source: NodeIndex(at),
-                transition,
-                target: NodeIndex(target),
-                permutation,
-            });
-            walk.graph.outgoing[at].push(edge);
+            walk.transitions += 1;
+            if !walk.path_only {
+                walk.graph.edges.push(GraphEdge {
+                    source: NodeIndex(at),
+                    transition: transition_id.expect("retained edge has a transition"),
+                    target: NodeIndex(target),
+                    permutation: (!self.symmetry.is_trivial()).then_some(permutation),
+                });
+                walk.graph.outgoing[at].push(edge);
+            }
         }
         Ok(Ok(()))
+    }
+
+    /// Charge a successor the expansion returned to the run's
+    /// `analysis.retained_bytes` allowance before the graph stores it (FR-255
+    /// "Retained bytes"): the fixed entry overhead and its key. The node and
+    /// index share the key's immutable byte allocation.
+    #[implements("FR-255-AC-44")]
+    fn retain_successor(&self, key_len: usize) -> Option<Halt> {
+        let bytes = retained_successor_bytes(key_len);
+        match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
+            Ok(()) => None,
+            Err(BudgetStop::Limit(limit)) => Some(stopped(
+                ModelCheckLimit::AnalysisRetainedBytes,
+                limit.configured_bound(),
+            )),
+            Err(BudgetStop::Cancelled(source)) => Some(Halt {
+                cause: IncompleteCause::Cancelled { source },
+                limit: None,
+            }),
+            Err(BudgetStop::Accounting(_)) => Some(Halt {
+                cause: IncompleteCause::ResourceExhausted,
+                limit: None,
+            }),
+        }
     }
 
     fn depth_of(&self, walk: &Walk, at: usize) -> Result<usize, ModelCheckRefusal> {
         usize::try_from(walk.graph.nodes[at].depth).map_err(|_| fault("node-depth-fits-usize"))
     }
 
-    /// The deadlock-freedom item's event at node `at`, if `at` decides it:
-    /// an undefined contract conjunction, then a refused one, then the
-    /// state's FR-124 class (ADR-018 DL-7, UE-6, V-6).
-    fn deadlock_event(
-        &self,
-        walk: &Walk,
-        at: usize,
-        undefined: Option<fsl_eval::simulation::model::UndefinedContract>,
-        undecided: bool,
-        has_successor: bool,
-    ) -> Result<Result<Option<DeadlockEvent>, Halt>, ModelCheckRefusal> {
-        let site = |locus, transition| UndefinedSite {
-            position: walk.graph.nodes[at].depth,
-            state_key: walk.graph.nodes[at].key.clone(),
-            locus,
-            transition,
-            time: None,
-        };
-        if let Some(contract) = undefined {
-            return Ok(Ok(Some(DeadlockEvent::Violated(
-                Box::new(CounterexampleKind::UndefinedEvaluation(
-                    UndefinedEvaluation {
-                        site: site(UndefinedLocus::Contract(contract.clause), contract.guard_of),
-                        cause: contract.cause,
-                    },
-                )),
-                at,
-            ))));
-        }
-        if undecided {
-            return Ok(Ok(Some(DeadlockEvent::Undecided)));
-        }
-        let class = match self.system.terminal_class(&walk.states[at], has_successor) {
-            Ok(class) => class,
-            Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
-        };
-        Ok(Ok(match class {
-            TerminalClass::NotTerminal | TerminalClass::Intended => None,
-            TerminalClass::Deadlocked => Some(DeadlockEvent::Violated(
-                Box::new(CounterexampleKind::Deadlock),
-                at,
-            )),
-            TerminalClass::Undefined { model, cause } => Some(DeadlockEvent::Violated(
-                Box::new(CounterexampleKind::UndefinedEvaluation(
-                    UndefinedEvaluation {
-                        site: site(UndefinedLocus::Terminal(model), None),
-                        cause,
-                    },
-                )),
-                at,
-            )),
-            TerminalClass::Undecided { .. } => Some(DeadlockEvent::Undecided),
-        }))
-    }
-
     /// The graph's statistics and the deadlock-freedom item's outcome.
+    #[implements("FR-126-AC-26")]
     fn finish(&self, mut walk: Walk) -> Result<Explored, ModelCheckRefusal> {
         walk.graph.stats = GraphStats {
+            #[cfg(feature = "test-support")]
+            generated_model_initial_states: self.system.generated_initial_count(),
             nodes: widen(walk.graph.nodes.len()),
-            edges: widen(walk.graph.edges.len()),
+            edges: widen(walk.transitions),
             depth: walk
                 .graph
                 .nodes
@@ -488,23 +899,60 @@ impl Exploration<'_, '_, '_> {
                 .max()
                 .unwrap_or(0),
         };
+        let replay = self.fingerprint.map(|fingerprint| StateReplay {
+            roots: walk.roots.clone(),
+            symmetry: self.symmetry.clone(),
+            fingerprint,
+        });
         let deadlock = if self.deadlock_freedom {
-            Some(self.deadlock(&walk)?)
+            Some(self.deadlock(&walk, replay.as_ref())?)
         } else {
             None
         };
+        if let Some(scratch) = &mut walk.scratch {
+            scratch.remove()?;
+        }
         Ok(Explored {
             graph: walk.graph,
             deadlock,
             reduced: walk.reduced,
             partial_order_reduced: walk.partial_order_reduced,
+            fingerprint_key_inputs: walk.fingerprint_key_inputs,
+            replay,
         })
     }
 
+    #[implements("FR-126-AC-33")]
+    fn identity(&self, key: &[u8]) -> Vec<u8> {
+        self.fingerprint
+            .map_or_else(|| key.to_vec(), |options| fingerprint(options, key))
+    }
+
+    #[implements("FR-126-AC-33")]
+    fn record_identity(&self, key: &[u8], walk: &mut Walk) -> Vec<u8> {
+        if self.fingerprint.is_some() {
+            walk.fingerprint_key_inputs = walk.fingerprint_key_inputs.saturating_add(1);
+        }
+        self.identity(key)
+    }
+
     /// The deadlock-freedom item's outcome, as FR-126 decides it.
-    fn deadlock(&self, walk: &Walk) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    #[implements("FR-126-AC-26")]
+    fn deadlock(
+        &self,
+        walk: &Walk,
+        replay: Option<&StateReplay>,
+    ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         let graph = &walk.graph;
+        #[allow(
+            clippy::needless_update,
+            reason = "fsl-replay may be built with its test-support counts while this crate is not"
+        )]
         let stats = RunStats {
+            #[cfg(feature = "test-support")]
+            generated_model_initial_states: graph.stats.generated_model_initial_states,
+            #[cfg(feature = "test-support")]
+            constructed_protocol_initial_states: 0,
             product_states: graph.stats.nodes,
             product_edges: graph.stats.edges,
             stutter_edges: 0,
@@ -513,12 +961,19 @@ impl Exploration<'_, '_, '_> {
             bound_limited: 0,
             message_bound_limited: 0,
             instance_limited: 0,
+            ..RunStats::default()
         };
         Ok(match &walk.deadlock {
             Some(DeadlockEvent::Violated(kind, at)) => ModelCheckOutcome::Violated {
                 counterexample: Box::new(TemporalCounterexample {
                     initial_state: graph.root[*at],
-                    prefix: graph.path_to(NodeIndex(*at)),
+                    prefix: graph.path_to_with(NodeIndex(*at), |node| {
+                        if let Some(replay) = replay {
+                            replay.key_at(self.system, graph, node)
+                        } else {
+                            Ok(graph.nodes[node.0].represented_key())
+                        }
+                    })?,
                     over_binding: None,
                     fairness: Vec::new(),
                     kind: kind.as_ref().clone(),
@@ -538,6 +993,13 @@ impl Exploration<'_, '_, '_> {
                 RunEnd::Stopped { cause, limit } => ModelCheckOutcome::Stopped {
                     cause: cause.clone(),
                     limit: *limit,
+                    stats,
+                },
+                // FR-158: a boundary state settles before any bound.
+                RunEnd::Completed if graph.boundary_states() > 0 => ModelCheckOutcome::Reduction {
+                    cause: ReductionCause::ConstraintReached {
+                        boundary_states: graph.boundary_states(),
+                    },
                     stats,
                 },
                 RunEnd::Completed if walk.horizon_cut => ModelCheckOutcome::BoundReached {
@@ -564,11 +1026,79 @@ impl Exploration<'_, '_, '_> {
     }
 }
 
+fn intern_transition(walk: &mut Walk, transition: &ModelTransition, key: &[u8]) -> usize {
+    if let Some(candidates) = walk.transition_ids.get(key) {
+        if let Some(id) = candidates
+            .iter()
+            .copied()
+            .find(|id| walk.graph.transitions[*id] == *transition)
+        {
+            return id;
+        }
+    }
+    let id = walk.graph.transitions.len();
+    walk.graph.transitions.push(transition.clone());
+    walk.transition_ids
+        .entry(key.to_vec())
+        .or_default()
+        .push(id);
+    id
+}
+
+fn retained_successor_bytes(key_len: usize) -> u64 {
+    widen(key_len).saturating_add(EN1_STATE_OVERHEAD_BYTES)
+}
+
+/// The deadlock-freedom item's event at node `at`, if `at` decides it: an
+/// undefined contract conjunction, then a refused one, then the node's
+/// FR-124 class when it is terminal (ADR-018 DL-7, UE-6, V-6).
+#[implements("FR-168-AC-16")]
+fn deadlock_event(
+    walk: &Walk,
+    at: usize,
+    state_key: StateKey,
+    undefined: Option<UndefinedContract>,
+    undecided: bool,
+    terminal: Option<TerminalClass>,
+) -> Option<DeadlockEvent> {
+    if let Some(contract) = undefined {
+        let locus = UndefinedLocus::Contract(contract.clause);
+        return Some(walk.undefined_violation(
+            at,
+            state_key.clone(),
+            locus,
+            contract.guard_of,
+            contract.cause,
+        ));
+    }
+    if undecided {
+        return Some(DeadlockEvent::Undecided);
+    }
+    match terminal? {
+        TerminalClass::NotTerminal | TerminalClass::Intended => None,
+        TerminalClass::Deadlocked => Some(DeadlockEvent::Violated(
+            Box::new(CounterexampleKind::Deadlock),
+            at,
+        )),
+        TerminalClass::Undefined { model, cause } => Some(walk.undefined_violation(
+            at,
+            state_key,
+            UndefinedLocus::Terminal(model),
+            None,
+            cause,
+        )),
+        TerminalClass::Undecided { .. } => Some(DeadlockEvent::Undecided),
+    }
+}
+
 /// FR-126's closure certificate of a deadlock-freedom proof: every explored
 /// model state under the item's carried root, sorted.
 fn deadlock_certificate(
     graph: &ExploredStateGraph,
 ) -> Result<ClosureCertificate, ModelCheckRefusal> {
+    if graph.fingerprint.is_some() {
+        return Ok(ClosureCertificate { states: Vec::new() });
+    }
     let key = SafetyTranslation::deadlock_freedom()
         .map_err(|_| ModelCheckRefusal::Item(ItemRefusal::DeadlockContext))?
         .key(SafetyState::Carried)?;
@@ -576,7 +1106,7 @@ fn deadlock_certificate(
         .nodes
         .iter()
         .map(|node| ProductStateRef {
-            model_state: node.key.clone(),
+            model_state: node.represented_key(),
             automaton_state: key.clone(),
         })
         .collect();
@@ -587,26 +1117,81 @@ fn deadlock_certificate(
 
 impl ExploredStateGraph {
     /// The canonical breadth-first path's steps to `node`.
-    pub(super) fn path_to(&self, node: NodeIndex) -> Vec<ModelStep> {
+    #[implements(
+        "FR-167-AC-3",
+        "FR-168-AC-1",
+        "FR-168-AC-2",
+        "FR-168-AC-5",
+        "FR-168-AC-11",
+        "FR-168-AC-12",
+        "FR-168-AC-13"
+    )]
+    pub(super) fn path_to_with(
+        &self,
+        node: NodeIndex,
+        mut key_at: impl FnMut(NodeIndex) -> Result<StateKey, ModelCheckRefusal>,
+    ) -> Result<Vec<ModelStep>, ModelCheckRefusal> {
         let mut steps = Vec::new();
         let mut cursor = node.0;
-        while let Some(edge) = self.parent.get(cursor).copied().flatten() {
-            let Some(edge) = self.edges.get(edge) else {
-                break;
+        while let Some(parent) = self.parent.get(cursor).and_then(Option::as_ref) {
+            let (source, transition) = match parent {
+                ParentLink::Edge(edge) => {
+                    let Some(edge) = self.edges.get(*edge) else {
+                        break;
+                    };
+                    (
+                        edge.source,
+                        self.transition(edge)
+                            .expect("retained edge has an interned transition")
+                            .clone(),
+                    )
+                }
+                ParentLink::Path { source, transition } => {
+                    (*source, self.transitions[*transition].clone())
+                }
             };
             steps.push(ModelStep {
-                transition: edge.transition.clone(),
-                post_state: self.nodes[cursor].key.clone(),
+                transition,
+                post_state: key_at(NodeIndex(cursor))?,
                 delay: None,
             });
-            cursor = edge.source.0;
+            cursor = source.0;
         }
         steps.reverse();
-        steps
+        Ok(steps)
+    }
+
+    /// The boundary states of the selected state constraint the run stored
+    /// (FR-158).
+    pub(super) fn boundary_states(&self) -> u64 {
+        widen(
+            self.open
+                .values()
+                .filter(|cause| **cause == OpenCause::ConstraintBoundary)
+                .count(),
+        )
     }
 
     /// The initial-state index of `node`'s breadth-first tree root.
     pub(super) fn root_of(&self, node: NodeIndex) -> usize {
         self.root.get(node.0).copied().unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::retained_successor_bytes;
+    use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
+
+    #[test]
+    #[trace("FR-255-AC-44")]
+    fn retained_successor_charge_counts_shared_key_bytes_once() {
+        let key_len = 1024;
+        assert_eq!(
+            retained_successor_bytes(key_len),
+            EN1_STATE_OVERHEAD_BYTES + key_len as u64
+        );
     }
 }

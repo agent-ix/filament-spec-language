@@ -10,7 +10,7 @@ use fsl_replay::{
     StateEnvironment,
 };
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 const ROOT: &str = "test/refinement-root";
@@ -108,6 +108,7 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
     let source = fsl_foundation::SourceIdentity::new("test", "root");
     let selection = QualifiedName::new(vec![Identifier::new("entry").unwrap()]).unwrap();
     let located = fsl_replay::call_site(
+        &fsl_cst::ParserContext::new(),
         source.clone(),
         fsl_replay::CallSiteUnit::new(ROOT, "root.native", program.as_bytes()),
         documents.iter().map(Vec::as_slice),
@@ -198,6 +199,18 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
             .collect(),
         replay_target: RequestTargetWire::function(selection, located.site.declaration.clone()),
         source: ReplaySource::Input(Vec::new()),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "actual-refinement-replay".into(),
         state_environment: StateEnvironment::default(),

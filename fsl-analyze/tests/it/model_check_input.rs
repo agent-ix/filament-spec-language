@@ -14,6 +14,240 @@ use crate::counter::{document, package_with_clauses, subject, Documents, CONTRAC
 const DIRECT_DENSE: &str =
     "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n";
 
+/// FR-230-AC-63's model-union clock carrier, with `p.Armed` as a clock place.
+fn phase_clock_document() -> Vec<u8> {
+    use fsl_semantics::model::intake::meaning;
+    use serde_json::{json, Value};
+
+    let phase = crate::timed_world::ident("Phase");
+    let variant = |name: &str, payload: bool| {
+        let identity = crate::timed_world::ident(&format!("variant/Phase-{name}"));
+        let mut value = json!({
+            "identity": identity,
+            "name": name,
+            "origin": {"source": {"sourceIdentity": crate::timed_world::ident("spec"),
+                "path": "phase.fspec", "startLine": 1, "startColumn": 1}},
+        });
+        if payload {
+            value["payloadType"] = json!("ix://filament/native/Clock");
+        }
+        value
+    };
+    let mut document: Value =
+        serde_json::from_slice(&crate::timed_world::document(&[], &[("arm", &["p"])]))
+            .expect("domain document");
+    let value_type = document["constructs"]
+        .as_array_mut()
+        .expect("constructs")
+        .iter_mut()
+        .find(|construct| construct["kind"]["name"] == "value_type")
+        .expect("value type construct");
+    value_type["kind"]["name"] = json!("variant_type");
+    value_type["construct"]["shape"] = json!("enumeration");
+    value_type["construct"]["members"] = json!({"variants": "required"});
+    value_type["construct"]["meaning"] = json!(meaning::VARIANT_TYPE);
+    document["types"][0] = crate::timed_world::wire_type(
+        &phase,
+        "variant_type",
+        json!({"variants": [variant("Armed", true), variant("Idle", false)]}),
+    );
+    let call_fields = document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Call fields");
+    call_fields
+        .iter_mut()
+        .find(|field| field["name"] == "phase")
+        .expect("legacy phase field")["typeRef"] = json!("ix://filament/native/Integer");
+    call_fields.push(crate::timed_world::wire_field("p", &phase));
+    document.to_string().into_bytes()
+}
+
+/// The package route joins a guarded union clock through its admitted model
+/// union row, preserving its identity, predicate presence and reset value.
+#[trace("TC-2958", "FR-940-AC-29", "FR-230-AC-63")]
+#[test]
+fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
+    use filament_exact::{Integer, Rational};
+    use fsl_eval::simulation::model::TimedSystem;
+    use serde_json::json;
+
+    let document = phase_clock_document();
+    let clauses = format!(
+        "{DIRECT_DENSE}pre Armed using v on M::Call::arm {{ \
+         present(self.p.Armed) and value(self.p.Armed) >= 1 ms }}\n\
+         post Reset using v on M::Call::arm {{ \
+         self.p = M::Phase::Armed(0 ms) }}\n"
+    );
+    let phase = crate::timed_world::ident("Phase");
+    for (case, should_enable) in [("Idle", false), ("Armed", true)] {
+        let initial_union = json!({"variant": {"type": phase, "case": case}});
+        let world = crate::timed_world::world_holding(
+            &document,
+            "",
+            &clauses,
+            &json!({"p": initial_union}),
+        );
+        let request = world.request();
+        let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
+            .expect("emit source checked package");
+        let admitted = fsl_package::admit_checked_package(
+            emission.package().bytes(),
+            request.packages,
+            V2ReadLimits::fixture(),
+        )
+        .expect("admit producer bytes");
+        let identities = emission
+            .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
+            .expect("identity rows include the model-union join");
+        let clock_union = emission
+            .selected_model_union_rows()
+            .iter()
+            .find(|row| {
+                row.cases.iter().any(|case| {
+                    matches!(
+                        &case.payload,
+                        filament_contract_model::SelectedModelUnionPayload::Clock {
+                            payload_type
+                        } if payload_type.as_ref() == "ix://filament/native/Clock"
+                    )
+                })
+            })
+            .expect("the emitted identity table retains the union's Clock case");
+        let equality = emission
+            .equality_witness(&admitted, &mut V2ReadLimits::fixture().native_join_budget())
+            .expect("equality witness");
+        let handoff = Handoff {
+            admitted,
+            identities,
+            equality,
+        };
+        let package = bare(&handoff);
+        let package_world = package
+            .world()
+            .expect("the admitted Clock union is reconstructed in the package type world");
+        assert!(
+            package_world
+                .types()
+                .composite(clock_union.type_handle.clone())
+                .is_some(),
+            "the model-union identity row reconstructs Phase"
+        );
+        let input = PackageModelInput::of(
+            &package,
+            request.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("dense union clock tables and clauses are admitted");
+        let source_system = world.system();
+        let mut package_request = request.clone();
+        package_request.input = input.input();
+        let package_system = ModelSystem::new(package_request).expect("package model system");
+        let source = TimedSystem::new(&source_system, "M").expect("source timed model");
+        let package = TimedSystem::new(&package_system, crate::timed_world::PACKAGE)
+            .expect("package timed model");
+
+        assert_eq!(source.model().clocks(), package.model().clocks());
+        assert_eq!(source.places().len(), 1);
+        assert_eq!(package.places().len(), 1);
+        assert_eq!(
+            source.clock_place_identity(0),
+            package.clock_place_identity(0),
+            "the package joins the same Armed clock-place identity"
+        );
+        let source_initial_states = source.initial();
+        let [source_initial] = source_initial_states.as_slice() else {
+            panic!("one source initial state")
+        };
+        let package_initial_states = package.initial();
+        let [package_initial] = package_initial_states.as_slice() else {
+            panic!("one package initial state")
+        };
+        assert_eq!(source_initial.clocks(), package_initial.clocks());
+        assert_eq!(
+            source
+                .system()
+                .state_key(
+                    source_initial.discrete(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .expect("source state key"),
+            package
+                .system()
+                .state_key(
+                    package_initial.discrete(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .expect("package state key"),
+            "the clock remains in timed state, not a Value::Clock payload"
+        );
+
+        let delay =
+            Rational::new(Integer::from(1_i64), Integer::from(1_i64)).expect("one millisecond");
+        let source_delayed = source
+            .delay(source_initial, &delay)
+            .expect("source delay check")
+            .expect("the clock remains in dense time");
+        let package_delayed = package
+            .delay(package_initial, &delay)
+            .expect("package delay check")
+            .expect("the clock remains in dense time");
+        assert_eq!(source_delayed.clocks(), package_delayed.clocks());
+        if should_enable {
+            assert_eq!(
+                source_delayed.clocks().values(),
+                std::slice::from_ref(&delay)
+            );
+        }
+
+        let arm = |timed: &TimedSystem<'_, '_>,
+                   state: &fsl_eval::simulation::model::TimedState,
+                   route: &str| {
+            timed
+                .steps(state)
+                .unwrap_or_else(|stop| panic!("{route} guarded operation expansion: {stop:?}"))
+                .into_iter()
+                .find(|(step, _)| step.operation().contains("Call/arm"))
+        };
+        let source_step = arm(&source, &source_delayed, "source");
+        let package_step = arm(&package, &package_delayed, "package");
+        assert_eq!(
+            source_step.is_some(),
+            should_enable,
+            "source guard for {case}"
+        );
+        assert_eq!(
+            package_step.is_some(),
+            should_enable,
+            "package guard for {case}"
+        );
+        if should_enable {
+            let (_, source_reset) = source_step.expect("Armed source guard is enabled");
+            let (_, package_reset) = package_step.expect("Armed package guard is enabled");
+            assert_eq!(source_reset.clocks(), package_reset.clocks());
+            assert!(source_reset.clocks().values()[0].is_zero());
+            assert_eq!(
+                source
+                    .system()
+                    .state_key(
+                        source_reset.discrete(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .expect("source reset state key"),
+                package
+                    .system()
+                    .state_key(
+                        package_reset.discrete(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .expect("package reset state key"),
+                "reset selects the same Armed place at exactly 0 ms"
+            );
+        }
+    }
+}
+
+mod mutation;
+
 /// Dense delay tables preserve the original clock identities and exact valuations.
 #[trace("FR-940-AC-6", "FR-120")]
 #[test]
@@ -136,13 +370,18 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     }
 }
 
-/// Unsupported timed definitions do not publish partially reconstructed tables.
+/// A derived time unit is a timed definition the direct dense reader does not
+/// reconstruct, so it publishes no partial table; a clock guard over a direct
+/// unit is read, as the package route's timed guards are.
 #[trace("FR-940-AC-6")]
 #[test]
-fn package_direct_dense_reader_refuses_derived_units_and_timed_guards() {
-    for body in [
-        crate::timed_world::DENSE.to_owned(),
-        format!("{DIRECT_DENSE}pre Guard using v on M::Call::send {{ self.x >= 1 ms }}\n"),
+fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
+    for (body, direct) in [
+        (crate::timed_world::DENSE.to_owned(), false),
+        (
+            format!("{DIRECT_DENSE}pre Guard using v on M::Call::send {{ self.x >= 1 ms }}\n"),
+            true,
+        ),
     ] {
         let world = crate::timed_world::world(
             &crate::timed_world::document(&["x"], &[("send", &[])]),
@@ -170,13 +409,19 @@ fn package_direct_dense_reader_refuses_derived_units_and_timed_guards() {
             equality,
         };
         let bare = bare(&handoff);
-        assert!(matches!(
-            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default()),
-            Err(fsl_eval::simulation::model::PendingPackageForm::Form {
-                form: fsl_package::UnreadModelForm::TimedModel,
-                ..
-            })
-        ));
+        let read =
+            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default());
+        if direct {
+            assert!(read.is_ok(), "the direct guard is read: {:?}", read.err());
+        } else {
+            assert!(matches!(
+                read,
+                Err(fsl_eval::simulation::model::PendingPackageForm::Form {
+                    form: fsl_package::UnreadModelForm::TimedModel,
+                    ..
+                })
+            ));
+        }
         assert!(
             PackageModelInput::of_timed_trace(
                 &bare,
@@ -287,17 +532,11 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         .graph()
         .state_graph_claim("Reach")
         .expect("Reach");
+    let read = input.state_graph_claim(reach.occurrence().expect("occurrence"), 1000);
     assert!(
-        matches!(
-            input.state_graph_claim(reach.occurrence().expect("occurrence"), 1000),
-            Err(fsl_eval::simulation::model::PendingClauseForm::Read(
-                fsl_package::BareClauseRefusal::Pending {
-                    fact: "dense-state-graph-predicate",
-                    ..
-                }
-            ))
-        ),
-        "the bounded package CLI route keeps data-bearing predicates explicitly pending"
+        read.is_ok(),
+        "the package route reads a data-bearing state-graph predicate: {:?}",
+        read.err()
     );
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("timed source");
@@ -314,7 +553,13 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         .iter()
         .map(|node| fsl_replay::CertNode {
             state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                system.state_key(&node.state).expect("state key").0,
+                system
+                    .state_key(
+                        &node.state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .expect("state key")
+                    .0,
             ),
             automaton_state: 0,
             zone: fsl_replay::Zone::universe(2),
@@ -365,23 +610,36 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
         let envelope = fsl_replay::GraphEvidenceEnvelope::new(
             obligation.clone(),
+            ItemObligation {
+                subject: fsl_replay::SubjectIdentity::of(&fsl_eval::model_subject::ModelSubject {
+                    simulation: request.clone(),
+                    proof_bounds: Vec::new(),
+                }),
+                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+                reductions: Default::default(),
+            },
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),
             request.meter,
             Vec::new(),
             fsl_foundation::BackendId::new("en-1"),
-            GraphEvidence::Trap {
-                stem: ModelPath {
-                    initial: 0,
-                    steps: Vec::new(),
+            crate::fixture_ids::evidence_document(
+                &world.package,
+                request.clone(),
+                claim,
+                &GraphEvidence::Trap {
+                    stem: ModelPath {
+                        initial: 0,
+                        steps: Vec::new(),
+                    },
+                    closure: TrapClosure::StateGraph,
+                    over: vec![instance.clone()],
                 },
-                closure: TrapClosure::StateGraph,
-                over: Some(instance.clone()),
-            },
+            ),
         )
         .with_zone_certificate(certificate);
-        let mut wire = crate::model_settle::request(
+        let mut wire = crate::model_settle_support::request(
             &world.package,
             &[],
             &world.document,
@@ -422,7 +680,8 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
     assert_eq!(
         fsl_replay::check_zone_certificate(
             fsl_replay::ZoneCertificateRequest {
-                simulation: request.clone(),
+                subject: fsl_replay::checked_subject(&(request.clone()), Vec::new())
+                    .expect("the zone subject names its package"),
                 model: "M",
                 max_clocks: DEFAULT_MAX_CLOCKS,
                 item: fsl_replay::CertifiedItem::StateGraph {
@@ -431,11 +690,6 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
                 },
             },
             &valid.obligation,
-            |obligation| match &obligation.kind {
-                ObligationKind::StateGraphAuthored(occurrence) =>
-                    fsl_replay::CertificateItem::StateGraph(occurrence),
-                _ => fsl_replay::CertificateItem::Other,
-            },
             &valid,
             fsl_replay::CertificateCheckLimits::default(),
             &Cancel::new()
@@ -536,7 +790,15 @@ fn initial_keys(system: &ModelSystem<'_>) -> Vec<Vec<u8>> {
     system
         .initial()
         .iter()
-        .map(|state| system.state_key(state).expect("a state key").0)
+        .map(|state| {
+            system
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .expect("a state key")
+                .0
+        })
         .collect()
 }
 
@@ -637,7 +899,13 @@ fn terminal_classes(
     let mut seen: Vec<Vec<u8>> = Vec::new();
     let mut classes = Vec::new();
     while let Some(state) = queue.pop_front() {
-        let key = system.state_key(&state).expect("a state key").0;
+        let key = system
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("a state key")
+            .0;
         if seen.contains(&key) {
             continue;
         }
@@ -766,7 +1034,13 @@ fn a_package_route_input_reads_a_terminal_declaration_as_the_source_does() {
 /// states, in breadth-first order, with each state's successor keys.
 fn reachable(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, Vec<Vec<u8>>)> {
     let key = |state: &<ModelSystem<'_> as TransitionSystem>::State| {
-        system.state_key(state).expect("a state key").0
+        system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("a state key")
+            .0
     };
     let mut queue: std::collections::VecDeque<_> = system.initial().into_iter().collect();
     let mut seen = Vec::new();
@@ -899,6 +1173,8 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
     ) -> Result<String, String> {
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: fsl_eval::model_subject::ModelSubject {
@@ -920,9 +1196,9 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
     let mut verdicts = Vec::new();
     for node in package.graph().temporal_clauses() {
         let key = node.identity();
-        let clause = input
-            .temporal_clause(
-                &fsl_foundation::source::provenance::OccurrenceKey::new(
+        let (package_source_clause, _package_evaluator_clause) = input
+            .temporal_clause_with_source(
+                &filament_semantic_value::provenance::OccurrenceKey::new(
                     key.clone(),
                     node.claim().clone(),
                 ),
@@ -931,7 +1207,7 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
             .unwrap_or_else(|refusal| panic!("{}: {refusal}", node.clause().name()));
         let source_letters = source_system.clause_letters(node).expect("source letters");
         let package_letters = package_system
-            .package_clause_letters(&clause, &key)
+            .package_clause_letters(&package_source_clause, &key)
             .expect("package letters");
         let from_source = run(
             &source.simulation,
@@ -943,7 +1219,7 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
         let from_package = run(
             &over_bytes,
             ModelCheckItem::Clause {
-                clause: &clause,
+                clause: &package_source_clause,
                 letters: &package_letters,
             },
         );
@@ -981,6 +1257,8 @@ fn the_model_checker_decides_deadlock_freedom_over_the_package_route_as_over_sou
         let run = |simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>| {
             check_model(
                 ModelCheckRequest {
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
                     workers: 1,
                     temporal_clock_selections: &[],
                     subject: fsl_eval::model_subject::ModelSubject {
@@ -1062,12 +1340,13 @@ fn a_package_route_undefined_terminal_replays_as_the_source_undefined_terminal()
 /// routes, which must agree; the source replay's settlement.
 fn deadlock_parity(world: &crate::model_world::World, settles: &str) -> String {
     use filament_exact::Cancel;
+    use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::{
         analyze_items, deadlock_model_item, derived_model_item, AnalyzeLimits, Engine, Engines,
         PackageDeadlockSubject, RunInput, TemporalItem,
     };
     use fsl_route::request::{DerivedLimits, ItemKind};
-    let written = crate::derived_request::written(
+    let written = crate::derived_request_support::written(
         &world.subject(&["c"], UNLIMITED),
         &DerivedLimits::default(),
     );
@@ -1083,7 +1362,7 @@ fn deadlock_parity(world: &crate::model_world::World, settles: &str) -> String {
         deadlock_model_item(
             &run,
             &world.binding(&["c"]),
-            AnalyzeLimits::unbounded(),
+            AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &world.provision,
             derived.occurrence(),
             &form,
@@ -1104,7 +1383,7 @@ fn deadlock_parity(world: &crate::model_world::World, settles: &str) -> String {
             &handoff.bytes,
             handoff.supply(),
             world.binding(&["c"]),
-            AnalyzeLimits::unbounded(),
+            AnalyzeLimits::published(DeadlineSupply::Unbounded),
             derived.occurrence(),
             &form,
         )
@@ -1117,7 +1396,12 @@ fn deadlock_parity(world: &crate::model_world::World, settles: &str) -> String {
         .expect("one engine");
     let settled = |item: fsl_analyze::analyze::ModelItem<'_>| {
         let item = derived_model_item(derived, obligation, item).expect("the join admits");
-        let mut records = analyze_items(&engines, vec![item], &Cancel::new());
+        let mut records = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
         format!("{:?}", records.remove(0))
     };
     let from_source = settled(source_item());
@@ -1184,6 +1468,7 @@ fn a_package_route_deadlock_item_joins_a_terminal_declaration_as_the_source_does
 #[trace("TC-1142", "FR-411-AC-5")]
 #[test]
 fn a_package_route_run_over_another_terminal_declaration_is_refused_as_the_source_is() {
+    use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::DerivedItemMismatch;
     use fsl_analyze::analyze::{
         derived_model_item, AnalyzeLimits, PackageDeadlockSubject, TemporalItem,
@@ -1194,7 +1479,7 @@ fn a_package_route_run_over_another_terminal_declaration_is_refused_as_the_sourc
         "{CONTRACT}terminal Done using v on M when {{ self.value = 3 }};\n"
     ));
     let none = counter_with(CONTRACT);
-    let written = crate::derived_request::written(
+    let written = crate::derived_request_support::written(
         &when.subject(&["c"], UNLIMITED),
         &DerivedLimits::default(),
     );
@@ -1219,7 +1504,7 @@ fn a_package_route_run_over_another_terminal_declaration_is_refused_as_the_sourc
             &handoff.bytes,
             handoff.supply(),
             world.binding(&["c"]),
-            AnalyzeLimits::unbounded(),
+            AnalyzeLimits::published(DeadlineSupply::Unbounded),
             derived.occurrence(),
             &form,
         )
@@ -1360,4 +1645,127 @@ fn a_package_route_terminal_self_is_the_populations_canonical_member() {
     };
     assert_eq!(classes(&over_bytes), classes(&over_source));
     assert!(classes(&over_source).contains(&TerminalClass::Intended));
+}
+
+/// Digital-clock replay refuses the two state-graph forms its integer-clock
+/// graph does not preserve (FSL FR-243), whatever evidence it is given, and
+/// still reads `possible`.
+#[trace("TC-2412")]
+#[test]
+fn digital_replay_refuses_always_possible_and_unique_path() {
+    use fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
+    use fsl_replay::ModelTraceRefusal;
+    use fsl_replay::{
+        GraphEvidence, ModelPath, NotDigitisable, NotDigitisableRule, ReplayRefusal, TrapClosure,
+    };
+    let world = crate::timed_world::world(
+        &crate::timed_world::document(&["x"], &[("send", &["phase"])]),
+        "",
+        &format!(
+            "{DIRECT_DENSE}\
+            pre Enabled using v on M::Call::send {{ self.phase = 0 }}\n\
+            post SetPhase using v on M::Call::send {{ self.phase = 1 }}\n\
+            possible Reach using v over (c: M::Call) {{ c.phase = 1 }}\n\
+            always possible Back using v over (c: M::Call) {{ c.phase = 0 }}\n\
+            unique path Only using v over (c: M::Call) from (c.phase = 0) to (c.phase = 1);\n"
+        ),
+    );
+    let request = world.request();
+    let instance = fsl_eval::model_subject::ModelInstance {
+        population: request.universes[0].population.clone(),
+        key: "c".to_owned(),
+    };
+    let replay = |name: &str| {
+        let claim = world
+            .package
+            .graph()
+            .state_graph_claim(name)
+            .expect("claim");
+        let occurrence = claim.occurrence().expect("occurrence").clone();
+        let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
+        let envelope = fsl_replay::GraphEvidenceEnvelope::new(
+            obligation.clone(),
+            fsl_route::deadlock::ItemObligation {
+                subject: fsl_replay::SubjectIdentity::of(&fsl_eval::model_subject::ModelSubject {
+                    simulation: request.clone(),
+                    proof_bounds: Vec::new(),
+                }),
+                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+                reductions: Default::default(),
+            },
+            occurrence.clone(),
+            occurrence.node().clone(),
+            Vec::new(),
+            request.meter,
+            Vec::new(),
+            fsl_foundation::BackendId::new("en-1"),
+            crate::fixture_ids::evidence_document(
+                &world.package,
+                request.clone(),
+                claim,
+                &GraphEvidence::Trap {
+                    stem: ModelPath {
+                        initial: 0,
+                        steps: Vec::new(),
+                    },
+                    closure: TrapClosure::StateGraph,
+                    over: vec![instance.clone()],
+                },
+            ),
+        );
+        let mut wire = crate::model_settle_support::request(
+            &world.package,
+            &[],
+            &world.document,
+            world.snapshots.iter(),
+            &world.unit,
+        );
+        wire.replay_target = fsl_replay::RequestTargetWire::default();
+        wire.obligation_identity = obligation;
+        wire.backend = "en-1".to_owned();
+        wire.accounting_limits = request.meter;
+        wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
+        let replayed = fsl_replay::replay_model_graph(
+            wire,
+            &fsl_replay::ModelTraceSubject {
+                timed: Some(fsl_replay::TimedReplay {
+                    model: "M".to_owned(),
+                    exploration: Default::default(),
+                    max_clocks: DEFAULT_MAX_CLOCKS,
+                    digital: true,
+                }),
+                initial: request.initial.clone(),
+                universes: request.universes.clone(),
+                expansion: request.expansion,
+                stutter_closure: false,
+            },
+            fsl_replay::ReplayLimits::default(),
+        );
+        (claim.span(), replayed)
+    };
+    for (name, rule) in [
+        ("Back", NotDigitisableRule::AlwaysPossible),
+        ("Only", NotDigitisableRule::UniquePath),
+    ] {
+        let (span, replayed) = replay(name);
+        let expected = NotDigitisable { rule, span };
+        assert!(
+            matches!(
+                &replayed,
+                Err(ReplayRefusal::ModelTrace(refusal))
+                    if matches!(**refusal, ModelTraceRefusal::NotDigitisable(declined)
+                        if declined == expected)
+            ),
+            "{name}: {replayed:?}"
+        );
+    }
+    let (_, replayed) = replay("Reach");
+    assert!(
+        !matches!(
+            &replayed,
+            Err(ReplayRefusal::ModelTrace(refusal))
+                if matches!(**refusal, ModelTraceRefusal::NotDigitisable(_))
+        ),
+        "`possible` is read under digital timing: {replayed:?}"
+    );
 }

@@ -10,8 +10,10 @@ use filament_exact::{
     ReservationDenied, Value, VariantId,
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, TypeEnvironment};
-use fsl_foundation::{IdentityLimits, Setting};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::Setting;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
+use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Limits, NodeRef, Sink, Writer};
 
 use super::super::{ModelKeyBudget, ModelKeyError};
@@ -20,10 +22,14 @@ use super::Typing;
 use crate::simulation::EncodingRefusal;
 
 struct Scope<'a> {
-    budget: RefCell<AdmittedBudget<'a>>,
-    cancel: &'a Cancel,
+    admission: Option<Admission<'a>>,
     identity: IdentityLimits,
     refused: RefCell<Option<ModelKeyError>>,
+}
+
+struct Admission<'a> {
+    budget: RefCell<AdmittedBudget<'a>>,
+    cancel: &'a Cancel,
 }
 
 enum AdmittedBudget<'a> {
@@ -56,18 +62,36 @@ impl ModelKeyBudget for AdmittedBudget<'_> {
     }
 }
 
-impl Scope<'_> {
+impl<'a> Scope<'a> {
+    fn admitted(identity: IdentityLimits, budget: AdmittedBudget<'a>, cancel: &'a Cancel) -> Self {
+        Self {
+            admission: Some(Admission {
+                budget: RefCell::new(budget),
+                cancel,
+            }),
+            identity,
+            refused: RefCell::new(None),
+        }
+    }
+
     fn poll(&self) -> Result<(), ModelKeyError> {
-        self.cancel.poll();
-        match self.cancel.tripped() {
+        let Some(admission) = &self.admission else {
+            return Ok(());
+        };
+        admission.cancel.poll();
+        match admission.cancel.tripped() {
             Some(cause) => Err(ModelKeyError::Cancelled(cause)),
             None => Ok(()),
         }
     }
 
     fn work(&self, units: u64) -> Result<(), ModelKeyError> {
+        let Some(admission) = &self.admission else {
+            return Ok(());
+        };
         self.poll()?;
-        self.budget
+        admission
+            .budget
             .borrow_mut()
             .work(units)
             .map_err(|_| ModelKeyError::Denied)?;
@@ -96,12 +120,27 @@ impl Scope<'_> {
     }
 
     fn admit(&self, bytes: usize) -> Result<(), ModelKeyError> {
+        let Some(admission) = &self.admission else {
+            return Ok(());
+        };
         self.poll()?;
-        self.budget
+        admission
+            .budget
             .borrow_mut()
             .reserve(bytes)
             .map_err(|_| ModelKeyError::Denied)?;
         self.poll()
+    }
+
+    fn admit_integer(&self, value: &Integer) -> Result<(), ModelKeyError> {
+        let Some(admission) = &self.admission else {
+            return Ok(());
+        };
+        admission
+            .budget
+            .borrow_mut()
+            .integer(value)
+            .map_err(|_| ModelKeyError::Denied)
     }
 
     fn bytes(&self, size: usize) -> Result<(), ModelKeyError> {
@@ -167,10 +206,7 @@ impl Scope<'_> {
         offset: usize,
     ) -> Result<String, ModelKeyError> {
         self.poll()?;
-        self.budget
-            .borrow_mut()
-            .integer(value)
-            .map_err(|_| ModelKeyError::Denied)?;
+        self.admit_integer(value)?;
         let mut budget = DecimalProvision(self);
         let text = value
             .try_to_decimal_string_with_budget(max_bytes, &mut budget)
@@ -251,6 +287,9 @@ impl Scope<'_> {
     }
 
     fn text_equal(&self, left: &str, right: &str) -> Result<bool, ModelKeyError> {
+        if self.admission.is_none() {
+            return Ok(left == right);
+        }
         self.work(1)?;
         if left.len() != right.len() {
             return Ok(false);
@@ -811,12 +850,15 @@ impl fsl_foundation::node_wire::NodeIdentitySink for Bounded<'_, '_> {
 
 impl ValueSink for Bounded<'_, '_> {
     fn reference(&mut self, value: &filament_exact::ObjectReference) -> Result<(), Self::Error> {
-        let entered = match &mut *self.scope.budget.borrow_mut() {
+        let Some(admission) = &self.scope.admission else {
+            return projection::project_reference(self, value);
+        };
+        let entered = match &mut *admission.budget.borrow_mut() {
             AdmittedBudget::Run(budget) => budget.begin_reference(value),
             AdmittedBudget::Existing(_) => Ok(()),
         };
         if let Err(error) = entered {
-            if let AdmittedBudget::Run(budget) = &mut *self.scope.budget.borrow_mut() {
+            if let AdmittedBudget::Run(budget) = &mut *admission.budget.borrow_mut() {
                 budget.end_reference();
             }
             return Err(error);
@@ -825,7 +867,7 @@ impl ValueSink for Bounded<'_, '_> {
             .scope
             .work(1)
             .and_then(|()| projection::project_reference(self, value));
-        if let AdmittedBudget::Run(budget) = &mut *self.scope.budget.borrow_mut() {
+        if let AdmittedBudget::Run(budget) = &mut *admission.budget.borrow_mut() {
             budget.end_reference();
         }
         result
@@ -993,6 +1035,9 @@ impl ValueSink for Bounded<'_, '_> {
         fields: &'t BTreeMap<DeclarationKey, Vec<StateField>>,
         key: &DeclarationKey,
     ) -> Result<Option<&'t [StateField]>, Self::Error> {
+        if self.scope.admission.is_none() {
+            return Ok(fields.get(key).map(Vec::as_slice));
+        }
         for (candidate, fields) in fields {
             self.scope.work(1)?;
             if self.scope.declaration_equal(candidate, key)? {
@@ -1006,6 +1051,9 @@ impl ValueSink for Bounded<'_, '_> {
         object: &'v StateObject,
         key: &DeclarationKey,
     ) -> Result<Option<std::borrow::Cow<'v, Value>>, Self::Error> {
+        if self.scope.admission.is_none() {
+            return Ok(object.fields.get(key).map(std::borrow::Cow::Borrowed));
+        }
         for (candidate, value) in &object.fields {
             self.scope.work(1)?;
             if self.scope.declaration_equal(candidate, key)? {
@@ -1023,11 +1071,7 @@ impl ValueSink for Bounded<'_, '_> {
     }
     fn clock_count(&mut self, value: &Integer) -> Result<Option<u64>, Self::Error> {
         self.scope.work(1)?;
-        self.scope
-            .budget
-            .borrow_mut()
-            .integer(value)
-            .map_err(|_| ModelKeyError::Denied)?;
+        self.scope.admit_integer(value)?;
         self.scope.poll()?;
         if value.magnitude_bits() > 64 {
             return Ok(None);
@@ -1043,12 +1087,7 @@ pub(crate) fn with_reservation<T>(
     cancel: &Cancel,
     action: impl FnOnce(&mut dyn quire_canonical::Reservation) -> T,
 ) -> Result<T, ModelKeyError> {
-    let scope = Scope {
-        budget: RefCell::new(AdmittedBudget::Existing(budget)),
-        cancel,
-        identity,
-        refused: RefCell::new(None),
-    };
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
     scope.poll()?;
     let result = action(&mut Provision(&scope));
     scope.poll()?;
@@ -1064,15 +1103,32 @@ pub(crate) fn node_bytes(
     budget: &mut dyn ModelKeyBudget,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ModelKeyError> {
-    let scope = Scope {
-        budget: RefCell::new(AdmittedBudget::Existing(budget)),
-        cancel,
-        identity,
-        refused: RefCell::new(None),
-    };
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
     scope.canonical(|writer| node.encode_into(writer))
 }
 
+/// Emit the same original clock-place projection through this existing scope;
+/// no retained Enc tree or default String is constructed first.
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+pub(crate) fn clock_place_bytes(
+    object: &filament_exact::ObjectReference,
+    field: &DeclarationKey,
+    path: &[fsl_semantics::source::PlaceStep],
+    slots: &[usize],
+    identity: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    scope.poll()?;
+    let mut sink = Bounded::new(&scope);
+    let result = projection::project_clock_place(&mut sink, object, field, path, slots);
+    scope.poll()?;
+    result?;
+    sink.finish_bytes()
+}
+
+#[implements("FR-120-AC-16")]
 pub(crate) fn value_bytes(
     value: &Value,
     typing: Typing<'_>,
@@ -1080,18 +1136,14 @@ pub(crate) fn value_bytes(
     budget: &mut dyn super::RunValueBudget,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ModelKeyError> {
-    let scope = Scope {
-        budget: RefCell::new(AdmittedBudget::Run(budget)),
-        cancel,
-        identity,
-        refused: RefCell::new(None),
-    };
+    let scope = Scope::admitted(identity, AdmittedBudget::Run(budget), cancel);
     let mut sink = Bounded::new(&scope);
     projection::project_value(&mut sink, value, typing, None, false)?;
     scope.poll()?;
     sink.finish_bytes()
 }
 
+#[implements("FR-120-AC-4")]
 pub(crate) fn model_bytes(
     model: &StateModel,
     state: &ModelState,
@@ -1100,19 +1152,41 @@ pub(crate) fn model_bytes(
     budget: &mut dyn ModelKeyBudget,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ModelKeyError> {
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    project_model_bytes(&scope, model, state, typing)
+}
+
+/// Encode a raw model identity under its byte ceiling.
+#[implements("FR-120-AC-4")]
+pub(crate) fn unmetered_model_bytes(
+    model: &StateModel,
+    state: &ModelState,
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope {
-        budget: RefCell::new(AdmittedBudget::Existing(budget)),
-        cancel,
+        admission: None,
         identity,
         refused: RefCell::new(None),
     };
-    let mut sink = Bounded::new(&scope);
+    project_model_bytes(&scope, model, state, typing)
+}
+
+#[implements("FR-120-AC-4")]
+fn project_model_bytes(
+    scope: &Scope<'_>,
+    model: &StateModel,
+    state: &ModelState,
+    typing: Typing<'_>,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let mut sink = Bounded::new(scope);
     scope.work(1)?;
     projection::project_model_state(&mut sink, model, state, typing)?;
     scope.poll()?;
     sink.finish_bytes()
 }
 
+#[implements("FR-196-AC-25")]
 pub(crate) fn pending_bytes(
     scheduled: &super::super::ScheduledIdentity,
     random: &[Value],
@@ -1121,27 +1195,62 @@ pub(crate) fn pending_bytes(
     budget: &mut dyn ModelKeyBudget,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ModelKeyError> {
-    let scope = Scope {
-        budget: RefCell::new(AdmittedBudget::Existing(budget)),
-        cancel,
-        identity,
-        refused: RefCell::new(None),
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    let parsed = pending_operation(&scope, &scheduled.operation)?;
+    let field = |name| match parsed.root().get(name).map(|node| node.node()) {
+        Some(quire_canonical::Node::String(value)) => Ok(value),
+        _ => Err(ModelKeyError::Unsupported(
+            "scheduled operation declaration",
+        )),
     };
-    scope.bytes(scheduled.operation.len())?;
-    scope
-        .work(u64::try_from(scheduled.operation.len()).map_err(|_| ModelKeyError::SizeOverflow)?)?;
-    scope.admit(scheduled.operation.len())?;
+    let operation = super::DeclarationRecord {
+        package: field("package")?,
+        node: field("node")?,
+    };
+    let mut sink = Bounded::new(&scope);
+    ValueSink::begin_array(&mut sink, ArrayOrder::Retained)?;
+    projection::project_declaration(&mut sink, operation)?;
+    projection::project_reference(&mut sink, &scheduled.receiver)?;
+    ValueSink::begin_array(&mut sink, ArrayOrder::Retained)?;
+    for value in &scheduled.arguments {
+        scope.work(1)?;
+        projection::project_value(&mut sink, value, typing, None, false)?;
+    }
+    ValueSink::end_array(&mut sink)?;
+    ValueSink::end_array(&mut sink)?;
+    let schedule = sink.finish_bytes()?;
+    pending_from_schedule(&scope, &schedule, random, typing)
+}
+
+fn pending_document(
+    scope: &Scope<'_>,
+    bytes: &[u8],
+) -> Result<quire_canonical::Document, ModelKeyError> {
+    scope.bytes(bytes.len())?;
+    scope.work(u64::try_from(bytes.len()).map_err(|_| ModelKeyError::SizeOverflow)?)?;
+    scope.admit(bytes.len())?;
     let parsed = quire_canonical::read_with_reservation(
-        scheduled.operation.as_bytes(),
-        identity.input_bytes,
-        &mut Provision(&scope),
+        bytes,
+        scope.identity.input_bytes,
+        &mut Provision(scope),
     );
     scope.poll()?;
     if let Some(error) = scope.refused.borrow_mut().take() {
         return Err(error);
     }
-    let parsed =
-        parsed.map_err(|_| ModelKeyError::Unsupported("scheduled operation declaration"))?;
+    parsed.map_err(|error| match error {
+        quire_canonical::ReadError::Allocation { requested } => {
+            ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
+        }
+        _ => ModelKeyError::Unsupported("scheduled canonical document"),
+    })
+}
+
+fn pending_operation(
+    scope: &Scope<'_>,
+    text: &str,
+) -> Result<quire_canonical::Document, ModelKeyError> {
+    let parsed = pending_document(scope, text.as_bytes())?;
     let quire_canonical::Node::Object(members) = parsed.root().node() else {
         return Err(ModelKeyError::Unsupported(
             "scheduled operation declaration",
@@ -1162,33 +1271,76 @@ pub(crate) fn pending_bytes(
         package: field("package")?,
         node: field("node")?,
     };
-    if scope.canonical(|writer| operation.encode_into(writer))? != scheduled.operation.as_bytes() {
+    if scope.canonical(|writer| operation.encode_into(writer))? != text.as_bytes() {
         return Err(ModelKeyError::Unsupported(
             "scheduled operation declaration",
         ));
     }
-    let mut sink = Bounded::new(&scope);
-    ValueSink::begin_array(&mut sink, ArrayOrder::Retained)?;
-    StructuralSink::text(&mut sink, "drawn")?;
-    ValueSink::begin_array(&mut sink, ArrayOrder::Retained)?;
-    projection::project_declaration(&mut sink, operation)?;
-    projection::project_reference(&mut sink, &scheduled.receiver)?;
-    ValueSink::begin_array(&mut sink, ArrayOrder::Retained)?;
-    for value in &scheduled.arguments {
-        scope.work(1)?;
-        projection::project_value(&mut sink, value, typing, None, false)?;
-    }
-    ValueSink::end_array(&mut sink)?;
-    ValueSink::end_array(&mut sink)?;
+    Ok(parsed)
+}
+
+/// Both typed-data and complete-transition schedules use this one drawn body.
+#[implements("FR-196-AC-25")]
+fn pending_from_schedule(
+    scope: &Scope<'_>,
+    schedule: &[u8],
+    random: &[Value],
+    typing: Typing<'_>,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let schedule = pending_document(scope, schedule)?;
+    let mut sink = Bounded::new(scope);
     ValueSink::begin_array(&mut sink, ArrayOrder::Retained)?;
     for value in random {
         scope.work(1)?;
         projection::project_value(&mut sink, value, typing, None, false)?;
     }
     ValueSink::end_array(&mut sink)?;
-    ValueSink::end_array(&mut sink)?;
-    scope.poll()?;
-    sink.finish_bytes()
+    let alternative = sink.finish_bytes()?;
+    let alternative = pending_document(scope, &alternative)?;
+    scope.canonical(|writer| {
+        writer.begin_array()?;
+        writer.string("drawn")?;
+        schedule.root().encode_into(writer)?;
+        alternative.root().encode_into(writer)?;
+        writer.end_array()
+    })
+}
+
+#[implements("FR-196-AC-25")]
+pub(crate) fn pending_transition_bytes(
+    scheduled: &filament_semantic_value::model_transition::ModelTransition,
+    random: &[Value],
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    let operation = pending_operation(&scope, scheduled.operation())?;
+    let receiver = scheduled
+        .receiver()
+        .map(|text| pending_document(&scope, text.as_bytes()))
+        .transpose()?;
+    let mut arguments = Vec::new();
+    scope.reserve(&mut arguments, scheduled.arguments().len())?;
+    for argument in scheduled.arguments() {
+        arguments.push(pending_document(&scope, argument.as_bytes())?);
+    }
+    let schedule = scope.canonical(|writer| {
+        writer.begin_array()?;
+        operation.root().encode_into(writer)?;
+        match &receiver {
+            Some(receiver) => receiver.root().encode_into(writer)?,
+            None => writer.null()?,
+        }
+        writer.begin_array()?;
+        for argument in &arguments {
+            argument.root().encode_into(writer)?;
+        }
+        writer.end_array()?;
+        writer.end_array()
+    })?;
+    pending_from_schedule(&scope, &schedule, random, typing)
 }
 
 #[cfg(test)]
@@ -1211,12 +1363,11 @@ pub(super) fn value_for_test(value: &Value, typing: Typing<'_>) -> Result<Vec<u8
     }
     let cancel = Cancel::new();
     let mut budget = Admit;
-    let scope = Scope {
-        budget: RefCell::new(AdmittedBudget::Existing(&mut budget)),
-        cancel: &cancel,
-        identity: IdentityLimits::default(),
-        refused: RefCell::new(None),
-    };
+    let scope = Scope::admitted(
+        IdentityLimits::default(),
+        AdmittedBudget::Existing(&mut budget),
+        &cancel,
+    );
     let mut sink = Bounded::new(&scope);
     projection::project_value(&mut sink, value, typing, None, false)?;
     sink.finish_bytes()
@@ -1277,6 +1428,367 @@ mod tests {
         }
     }
 
+    fn admitted() -> Admission {
+        Admission {
+            storage_limit: usize::MAX,
+            work_limit: u64::MAX,
+            ..Admission::default()
+        }
+    }
+
+    fn clock_place_fixture() -> (
+        filament_exact::ObjectReference,
+        DeclarationKey,
+        Vec<fsl_semantics::source::PlaceStep>,
+        Vec<usize>,
+    ) {
+        use fsl_semantics::source::PlaceStep;
+        let shape = fsl_semantics::check::CollectionShape {
+            ordered: true,
+            unique: false,
+            min: 0,
+            max: Some(10),
+            map: false,
+        };
+        (
+            scheduled_fixture().0.receiver,
+            DeclarationKey {
+                package: "fixture".into(),
+                node: "Cell/timers".into(),
+            },
+            vec![
+                PlaceStep::Field("timers".into()),
+                PlaceStep::Slot(shape),
+                PlaceStep::Union("active".into()),
+                PlaceStep::Field("nested".into()),
+                PlaceStep::Slot(shape),
+            ],
+            vec![2, 7],
+        )
+    }
+
+    #[trace("FR-120-AC-4", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    #[test]
+    fn admitted_clock_place_projection_preserves_original_field_and_resolved_slots() {
+        let (object, field, path, slots) = clock_place_fixture();
+        let cancel = Cancel::new();
+        let mut budget = admitted();
+        let actual = clock_place_bytes(
+            &object,
+            &field,
+            &path,
+            &slots,
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+        )
+        .unwrap();
+        let legacy = super::super::clock_place_enc(&object, &field, &path, &slots)
+            .canonical_text(Limits::new(u64::MAX))
+            .unwrap();
+        assert_eq!(actual, legacy.as_bytes());
+        let value: serde_json::Value = serde_json::from_slice(&actual).unwrap();
+        let original_object: serde_json::Value = serde_json::from_str(
+            &super::super::reference_enc(&object)
+                .canonical_text(Limits::new(u64::MAX))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({"type":"clock_place","object":original_object,
+            "field":{"package":"fixture","node":"Cell/timers"},
+            "path":[{"type":"field","name":"timers"},{"type":"slot","index":"2"},
+                    {"type":"union","case":"active"},{"type":"field","name":"nested"},{"type":"slot","index":"7"}]})
+        );
+        let first = budget.storage;
+        assert!(first > actual.len());
+        let again = clock_place_bytes(
+            &object,
+            &field,
+            &path,
+            &slots,
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(again, actual);
+        assert_eq!(
+            budget.storage,
+            first * 2,
+            "the same cumulative caller funds both identities"
+        );
+        let changed = clock_place_bytes(
+            &object,
+            &field,
+            &path,
+            &[2, 8],
+            IdentityLimits::default(),
+            &mut admitted(),
+            &cancel,
+        )
+        .unwrap();
+        assert_ne!(
+            changed, actual,
+            "resolved slots are part of the original source identity"
+        );
+    }
+
+    #[trace("FR-120-AC-4", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    #[test]
+    fn admitted_clock_place_projection_retains_denial_byte_and_original_cancel_causes() {
+        let (object, field, path, slots) = clock_place_fixture();
+        let cancel = Cancel::new();
+        let mut storage = Admission {
+            work_limit: u64::MAX,
+            ..Admission::default()
+        };
+        assert_eq!(
+            clock_place_bytes(
+                &object,
+                &field,
+                &path,
+                &slots,
+                IdentityLimits::default(),
+                &mut storage,
+                &cancel
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert_eq!(storage.storage, 0);
+        let mut work = Admission {
+            storage_limit: usize::MAX,
+            ..Admission::default()
+        };
+        assert_eq!(
+            clock_place_bytes(
+                &object,
+                &field,
+                &path,
+                &slots,
+                IdentityLimits::default(),
+                &mut work,
+                &cancel
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert_eq!(
+            work.storage, 0,
+            "unpaid source projection work precedes arena allocation"
+        );
+        let mut integer = Admission {
+            deny_integer: true,
+            ..admitted()
+        };
+        assert_eq!(
+            clock_place_bytes(
+                &object,
+                &field,
+                &path,
+                &slots,
+                IdentityLimits::default(),
+                &mut integer,
+                &cancel
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert!(matches!(
+            clock_place_bytes(
+                &object,
+                &field,
+                &path,
+                &slots,
+                IdentityLimits::default().with_input_bytes(8),
+                &mut admitted(),
+                &cancel
+            ),
+            Err(ModelKeyError::Encoding(EncodingRefusal::Limit(_)))
+        ));
+        let cancelled = Cancel::new();
+        cancelled.cancel(filament_exact::CancelCause::Deadline);
+        let mut budget = admitted();
+        assert_eq!(
+            clock_place_bytes(
+                &object,
+                &field,
+                &path,
+                &slots,
+                IdentityLimits::default(),
+                &mut budget,
+                &cancelled
+            ),
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        );
+        assert_eq!(budget.storage, 0);
+        let cancelled = Cancel::new();
+        let mut budget = Admission {
+            cancel_after_storage: Some(cancelled.clone()),
+            ..admitted()
+        };
+        assert_eq!(
+            clock_place_bytes(
+                &object,
+                &field,
+                &path,
+                &slots,
+                IdentityLimits::default(),
+                &mut budget,
+                &cancelled
+            ),
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
+        );
+    }
+
+    fn scheduled_fixture() -> (
+        super::super::super::ScheduledIdentity,
+        filament_semantic_value::model_transition::ModelTransition,
+    ) {
+        let scheduled = super::super::super::ScheduledIdentity {
+            operation: r#"{"node":"Cell/choose","package":"fixture"}"#.into(),
+            receiver: filament_exact::ObjectReference::new(
+                crate::test_ids::universe_id([1]),
+                crate::test_ids::effective_id([2]),
+                filament_exact::ObjectId::new("cell").unwrap(),
+            ),
+            arguments: vec![Value::Integer(Integer::from(7_i64))],
+        };
+        let receiver = super::super::reference_enc(&scheduled.receiver)
+            .canonical_text(Limits::new(u64::MAX))
+            .unwrap();
+        let argument =
+            String::from_utf8(value_for_test(&scheduled.arguments[0], Typing::none()).unwrap())
+                .unwrap();
+        let transition = filament_semantic_value::model_transition::ModelTransition::new(
+            scheduled.operation.clone(),
+            Some(receiver),
+            vec![argument],
+            Limits::new(u64::MAX),
+        )
+        .unwrap();
+        (scheduled, transition)
+    }
+
+    #[trace("FR-196-AC-25")]
+    #[test]
+    fn complete_pending_transition_preserves_data_bytes_and_distinct_clock_selectors() {
+        let (data, transition) = scheduled_fixture();
+        let cancel = Cancel::new();
+        let random = [Value::Boolean(true)];
+        let original = pending_bytes(
+            &data,
+            &random,
+            Typing::none(),
+            IdentityLimits::default(),
+            &mut admitted(),
+            &cancel,
+        )
+        .unwrap();
+        let complete_data = pending_transition_bytes(
+            &transition,
+            &random,
+            Typing::none(),
+            IdentityLimits::default(),
+            &mut admitted(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            complete_data, original,
+            "the original data-only drawn bytes must be unchanged"
+        );
+        let wire: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        assert_eq!(wire[0], "drawn");
+        assert_eq!(
+            wire[1][2][0],
+            serde_json::json!({"type":"integer","value":"7"})
+        );
+        assert_eq!(
+            wire[2][0],
+            serde_json::json!({"type":"boolean","value":true})
+        );
+        let mut pending = Vec::new();
+        for field in ["x", "y"] {
+            let selector = serde_json::json!({"type":"clock_place","field":{"package":"fixture","node":field},"object":wire[1][1],"path":[]});
+            let mut arguments = transition.arguments().to_vec();
+            arguments.push(
+                String::from_utf8(
+                    quire_canonical::to_vec(
+                        &quire_canonical::read(&serde_json::to_vec(&selector).unwrap(), u64::MAX)
+                            .unwrap(),
+                        Limits::new(u64::MAX),
+                    )
+                    .unwrap(),
+                )
+                .unwrap(),
+            );
+            let selected = filament_semantic_value::model_transition::ModelTransition::new(
+                transition.operation().into(),
+                transition.receiver().map(str::to_owned),
+                arguments,
+                Limits::new(u64::MAX),
+            )
+            .unwrap();
+            let bytes = pending_transition_bytes(
+                &selected,
+                &random,
+                Typing::none(),
+                IdentityLimits::default(),
+                &mut admitted(),
+                &cancel,
+            )
+            .unwrap();
+            let actual: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(actual[1][2][0], wire[1][2][0]);
+            assert_eq!(actual[1][2][1], selector);
+            assert_eq!(actual[2], wire[2]);
+            pending.push(bytes);
+        }
+        assert_ne!(
+            pending[0], pending[1],
+            "a selected clock remains part of pending identity"
+        );
+    }
+
+    #[trace("FR-196-AC-25", "FR-921-AC-29")]
+    #[test]
+    fn complete_pending_transition_retains_budget_denial_and_cancellation() {
+        let (_, transition) = scheduled_fixture();
+        let cancel = Cancel::new();
+        assert_eq!(
+            pending_transition_bytes(
+                &transition,
+                &[],
+                Typing::none(),
+                IdentityLimits::default(),
+                &mut Admission {
+                    work_limit: u64::MAX,
+                    ..Admission::default()
+                },
+                &cancel
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        assert_eq!(
+            pending_transition_bytes(
+                &transition,
+                &[],
+                Typing::none(),
+                IdentityLimits::default(),
+                &mut admitted(),
+                &cancel
+            ),
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        );
+    }
+
     #[test]
     #[trace("TC-471", "FR-120-AC-4")]
     fn denied_model_projection_growth_leaves_actual_buffers_empty() {
@@ -1285,12 +1797,11 @@ mod tests {
             work_limit: u64::MAX,
             ..Admission::default()
         };
-        let scope = Scope {
-            budget: RefCell::new(AdmittedBudget::Existing(&mut budget)),
-            cancel: &cancel,
-            identity: IdentityLimits::default(),
-            refused: RefCell::new(None),
-        };
+        let scope = Scope::admitted(
+            IdentityLimits::default(),
+            AdmittedBudget::Existing(&mut budget),
+            &cancel,
+        );
         let mut sink = Bounded::new(&scope);
         assert_eq!(sink.begin_object(), Err(ModelKeyError::Denied));
         assert_eq!(sink.stack.capacity(), 0);
@@ -1306,12 +1817,11 @@ mod tests {
             work_limit: u64::MAX,
             ..Admission::default()
         };
-        let scope = Scope {
-            budget: RefCell::new(AdmittedBudget::Existing(&mut budget)),
-            cancel: &cancel,
-            identity: IdentityLimits { input_bytes: 0 },
-            refused: RefCell::new(None),
-        };
+        let scope = Scope::admitted(
+            IdentityLimits { input_bytes: 0 },
+            AdmittedBudget::Existing(&mut budget),
+            &cancel,
+        );
         let mut sink = Bounded::new(&scope);
         assert!(matches!(
             sink.begin_object(),
@@ -1336,12 +1846,11 @@ mod tests {
             deny_integer: true,
             ..Admission::default()
         };
-        let scope = Scope {
-            budget: RefCell::new(AdmittedBudget::Existing(&mut budget)),
-            cancel: &cancel,
-            identity: IdentityLimits::default(),
-            refused: RefCell::new(None),
-        };
+        let scope = Scope::admitted(
+            IdentityLimits::default(),
+            AdmittedBudget::Existing(&mut budget),
+            &cancel,
+        );
         assert_eq!(
             scope.decimal(&integer, usize::MAX, 0),
             Err(ModelKeyError::Denied)
@@ -1373,12 +1882,11 @@ mod tests {
             work_limit: u64::MAX,
             ..Admission::default()
         };
-        let scope = Scope {
-            budget: RefCell::new(AdmittedBudget::Existing(&mut budget)),
-            cancel: &cancel,
-            identity: IdentityLimits::default(),
-            refused: RefCell::new(None),
-        };
+        let scope = Scope::admitted(
+            IdentityLimits::default(),
+            AdmittedBudget::Existing(&mut budget),
+            &cancel,
+        );
         assert_eq!(scope.node_equal(&left, &equal), Ok(true));
         assert_eq!(scope.node_equal(&left, &other), Ok(false));
         drop(scope);
@@ -1389,12 +1897,11 @@ mod tests {
             cancel_after_storage: Some(cancel.clone()),
             ..Admission::default()
         };
-        let scope = Scope {
-            budget: RefCell::new(AdmittedBudget::Existing(&mut budget)),
-            cancel: &cancel,
-            identity: IdentityLimits::default(),
-            refused: RefCell::new(None),
-        };
+        let scope = Scope::admitted(
+            IdentityLimits::default(),
+            AdmittedBudget::Existing(&mut budget),
+            &cancel,
+        );
         assert_eq!(
             scope.node_equal(&left, &equal),
             Err(ModelKeyError::Cancelled(
@@ -1454,12 +1961,11 @@ mod tests {
                         cancel_on_integer: cancelled.then(|| cancel.clone()),
                         ..Admission::default()
                     };
-                    let scope = Scope {
-                        budget: RefCell::new(AdmittedBudget::Existing(&mut budget)),
-                        cancel: &cancel,
-                        identity: IdentityLimits::default(),
-                        refused: RefCell::new(None),
-                    };
+                    let scope = Scope::admitted(
+                        IdentityLimits::default(),
+                        AdmittedBudget::Existing(&mut budget),
+                        &cancel,
+                    );
                     let mut sink = Bounded::new(&scope);
                     let error =
                         projection::project_value(&mut sink, &source, Typing::none(), None, false)
@@ -1512,12 +2018,11 @@ mod tests {
             work_limit: u64::MAX,
             ..Admission::default()
         };
-        let scope = Scope {
-            budget: RefCell::new(AdmittedBudget::Existing(&mut denied)),
-            cancel: &cancel,
-            identity: IdentityLimits::default(),
-            refused: RefCell::new(None),
-        };
+        let scope = Scope::admitted(
+            IdentityLimits::default(),
+            AdmittedBudget::Existing(&mut denied),
+            &cancel,
+        );
         assert_eq!(
             scope.canonical(events),
             Err(ModelKeyError::Denied),
@@ -1534,12 +2039,11 @@ mod tests {
             work_limit: u64::MAX,
             ..Admission::default()
         };
-        let scope = Scope {
-            budget: RefCell::new(AdmittedBudget::Existing(&mut admitted)),
-            cancel: &cancel,
-            identity: IdentityLimits::default(),
-            refused: RefCell::new(None),
-        };
+        let scope = Scope::admitted(
+            IdentityLimits::default(),
+            AdmittedBudget::Existing(&mut admitted),
+            &cancel,
+        );
         assert_eq!(scope.canonical(events).unwrap(), br#"{"items":[null]}"#);
     }
 }

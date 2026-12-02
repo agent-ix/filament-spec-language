@@ -5,9 +5,9 @@
 //! re-export that is not `pub` fails to compile here.
 
 use fsl_replay::{
-    DeclaredDomain, DependencyInput, DomainKey, DomainKind, EmptyFiniteBound, EmptyInterval,
-    FiniteBound, FiniteBoundKind, Identifier, Integer, IntegerInterval, ProofBound, QualifiedName,
-    SourceIdentity, call_site,
+    call_site, DeclaredDomain, DependencyInput, DomainKey, DomainKind, EmptyFiniteBound,
+    EmptyInterval, FiniteBound, FiniteBoundKind, Identifier, Integer, IntegerInterval, ProofBound,
+    QualifiedName, SourceIdentity,
 };
 use ix_trace_rs::trace;
 
@@ -28,6 +28,7 @@ const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
 fn a_declared_domain_is_built_through_the_facade_alone() {
     let name = QualifiedName::new(vec![Identifier::new("p").unwrap()]).unwrap();
     let site = call_site(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "unit.native", UNIT.as_bytes()),
         [],

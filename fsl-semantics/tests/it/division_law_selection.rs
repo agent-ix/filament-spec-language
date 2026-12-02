@@ -8,9 +8,10 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    CheckCause, CheckRefusal, CheckedGraph, CheckingLimitKind, Obligation, PackageDeclarations,
+    CheckCause, CheckingLimitKind, Obligation, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const VALUE: &str = "profile v = \"filament.value.complete/v1\";\n";
@@ -78,8 +79,10 @@ fn law_header(alias: &str, law: &str) -> String {
 /// The assembled declarations of a unit with `headers` and `declarations`,
 /// with no caller-supplied division law; `Err` renders an assembly refusal.
 fn assemble(headers: &str, declarations: &str) -> Result<PackageDeclarations, String> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("language \"ix:native\" edition \"1-draft\";\n{headers}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "division-law"),
         "division-law.native",
         text.as_bytes(),
@@ -110,7 +113,7 @@ fn check(
     headers: &str,
     declarations: &str,
     mode: CheckMode,
-) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     assemble(headers, declarations)
         .unwrap_or_else(|refusal| panic!("assembly succeeds: {refusal}"))
         .check(
@@ -121,7 +124,7 @@ fn check(
 }
 
 /// `(code, cause)` of each refusal.
-fn pairs(refusals: &[CheckRefusal]) -> Vec<(String, Option<&'static str>)> {
+fn pairs(refusals: &[SemanticCheckRefusal]) -> Vec<(String, Option<&'static str>)> {
     refusals
         .iter()
         .map(|refusal| {
@@ -133,7 +136,7 @@ fn pairs(refusals: &[CheckRefusal]) -> Vec<(String, Option<&'static str>)> {
         .collect()
 }
 
-fn only_nonzero(refusals: &[CheckRefusal]) {
+fn only_nonzero(refusals: &[SemanticCheckRefusal]) {
     assert_eq!(refusals.len(), 1, "{refusals:?}");
     assert!(
         matches!(
@@ -412,7 +415,7 @@ fn div_and_rem_carry_their_interval_and_nonzero_obligation_under_each_law() {
 }
 
 /// `true` when `refusals` is one `unproved-range` refusal.
-fn only_range(refusals: &[CheckRefusal]) -> bool {
+fn only_range(refusals: &[SemanticCheckRefusal]) -> bool {
     refusals.len() == 1
         && matches!(
             refusals[0].cause.as_ref(),

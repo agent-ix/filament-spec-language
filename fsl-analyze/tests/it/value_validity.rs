@@ -14,12 +14,12 @@
 //! The vectors place a clause at occurrence role `claim`; the tests build
 //! that key on the function's node, as the vector states it.
 
+use crate::value_validity_support::{package_of, package_with_source_mode};
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
 
 use filament_exact::{Cancel, Integer, IntegerInterval, Origin, Role, Value};
-use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as LocationOrigin,
 };
@@ -38,8 +38,7 @@ use fsl_replay::{
     OccurrenceKey, ProofBasis, TerminalValue,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, NodeTag, PackageDeclarations};
-use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+use fsl_semantics::check::{Capability, NodeTag};
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
 
@@ -357,60 +356,8 @@ fn marked_scalar_key(package: &CheckedPackage, model: &Json) -> OccurrenceKey {
 
 // ---- compiling and running ----
 
-pub(crate) fn package_of(declarations: &str) -> CheckedPackage {
-    package_with_source(declarations).0
-}
-
-pub(crate) fn package_with_source(declarations: &str) -> (CheckedPackage, Vec<u8>) {
-    // Value-validity cases exercise undefinedness in the complete-V1
-    // evaluator. Kernel leaves the Nonzero obligation for that runtime path;
-    // Linked refusal is covered by the checker acceptance tests.
-    package_with_source_mode(declarations, CheckMode::Kernel)
-}
-
 fn package_of_mode(declarations: &str, mode: CheckMode) -> CheckedPackage {
     package_with_source_mode(declarations, mode).0
-}
-
-fn package_with_source_mode(declarations: &str, mode: CheckMode) -> (CheckedPackage, Vec<u8>) {
-    let text = format!(
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.value.complete/v1\";\n{declarations}\n"
-    );
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("a", "u"),
-        "unit.native",
-        text.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 reads the unit");
-    assert!(parsed.is_admissible(), "{:?}\n{text}", parsed.diagnostics());
-    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "package".to_owned(),
-        unit,
-        Vec::new(),
-        Vec::new(),
-    )
-    .expect("the assembler builds the package declarations");
-    declarations.integer_division = Some(
-        admit_integer_division(
-            &[DefinitionRole::IntegerDivisionEuclidean.reference()],
-            None,
-        )
-        .expect("Euclidean division is admitted"),
-    );
-    let package = CheckedPackage::link(
-        declarations
-            .check(
-                mode,
-                CheckingLimits::default(),
-                &fsl_eval::value::S6aRewardEvaluator,
-            )
-            .unwrap_or_else(|e| panic!("the package checks: {e:?}\n{text}")),
-    );
-    (package, text.into_bytes())
 }
 
 fn wire_of(package: &CheckedPackage, function: &str) -> filament_exact::NodeKey {
@@ -498,6 +445,7 @@ fn run_in(
         engines,
         vec![value_item(index(), package, key, request)],
         &guarded(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0)
 }
@@ -956,6 +904,7 @@ fn recursive_function_body_evaluations_consume_the_item_case_budget() {
             }),
         )],
         &guarded(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
     assert!(matches!(
@@ -1073,6 +1022,7 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
             }),
         )],
         &guarded(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
     // This is an inconclusive ValueValidity result, not a Kani proof with
@@ -1089,6 +1039,37 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
     assert_eq!(item["result"], "inconclusive", "{item}");
     assert_eq!(item["category"], "inconclusive", "{item}");
     assert_eq!(item["cause"]["kind"], "kani-vacuous-proof", "{item}");
+}
+
+/// FR-255-AC-47: a direct `evaluate` runs under the published default case
+/// budget (`DEFAULT_MAX_CASES`, `value_check.max_cases`'s default), not an
+/// unbounded one; a budget of no cases reports `CaseLimit` without
+/// evaluating, and one case admits the single body evaluation.
+#[trace("FR-255-AC-47")]
+#[test]
+fn a_value_evaluation_over_its_case_budget_reports_the_case_limit() {
+    let package = package_of("function subject using v(x: Int[0, 3]): Boolean pure { x >= 0 }");
+    let key = key_of(
+        &package,
+        "subject",
+        &serde_json::json!({"role": "claim", "ordinal": 0}),
+    );
+    let target = ValueTarget::select(&package, "subject", &key).unwrap();
+    let at = [integer(1)];
+    let cancel = Cancel::new();
+    assert_eq!(fsl_replay::value_check::DEFAULT_MAX_CASES, 1_048_576);
+    assert!(matches!(
+        target.evaluate(&at, &cancel).unwrap(),
+        Verdict::Holds
+    ));
+    assert!(matches!(
+        target.evaluate_with_case_budget(&at, &cancel, 0).unwrap(),
+        (Verdict::CaseLimit, 0)
+    ));
+    assert!(matches!(
+        target.evaluate_with_case_budget(&at, &cancel, 1).unwrap(),
+        (Verdict::Holds, 1)
+    ));
 }
 
 /// The mutation kills at the replay: a replay compares the violation it
@@ -1303,6 +1284,7 @@ fn a_huge_domain_and_a_huge_budget_are_enumerated_lazily() {
         &Engines::fsl().unwrap(),
         vec![value_item(index(), &package, &breaks, request)],
         &cancel,
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
     assert!(
@@ -1334,6 +1316,7 @@ fn a_cancelled_run_is_incomplete_cancelled_and_evaluates_nothing() {
         &Engines::fsl().unwrap(),
         vec![value_item(index(), &package, &key, request)],
         &cancel,
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     assert!(matches!(
         terminal(&records[0]),
@@ -1379,6 +1362,7 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
             }),
         )],
         &guarded(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
     assert!(matches!(
@@ -1433,6 +1417,7 @@ fn the_production_registry_holds_the_arm_and_an_absent_provider_is_refused() {
         &Engines::default(),
         vec![value_item(index(), &package, &key, request)],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     let Settlement::Disposed(disposed) = &records[0].settlement else {
         panic!("a disposition")
@@ -1525,12 +1510,154 @@ fn negotiated_refusals_run_no_arm() {
         });
         let item: AnalyzeItem<'_> =
             value_item(index(), &package, &key, request).disposed(disposition, None);
-        let records = analyze_items(&Engines::fsl().unwrap(), vec![item], &guarded());
+        let records = analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![item],
+            &guarded(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
         let Settlement::Disposed(disposed) = &records[0].settlement else {
             panic!()
         };
         assert_eq!(disposed.kind, kind);
     }
+}
+
+/// TC-1284 / FSpec TC-192 DIV-07: Contract Codegen settles the missing-bound
+/// request as `requires-bound`; routing gives it no target, and the analyzer
+/// records the disposition without running a value-check arm.
+#[trace("TC-1284", "FR-495-AC-7", "FSpec-TC-192")]
+#[test]
+fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
+    use filament_contract_codegen::{
+        negotiate_item, BackendDescriptor, BackendProfile, Candidate, Candidates, CapabilityKind,
+        Disposition as CodegenDisposition, ExtentClassification, ExtentDomain, ItemRequirements,
+        Mode as CodegenMode, ProviderOrigin as CodegenProviderOrigin, RequestItem, RequestedKind,
+    };
+    use fsl_foundation::bound::DomainKind;
+    use fsl_route::routing::Disposition;
+    use fsl_route::{
+        BackendDescriptor as FslBackendDescriptor, Candidate as FslCandidate, Mode, ProviderOrigin,
+        Registry,
+    };
+    use std::collections::BTreeSet;
+
+    let backend = "kani";
+    let (package, _) = package_with_source_mode(
+        "function q using v(a: Integer, b: Integer): Integer pure \
+         { if b != 0 then a div b else 0 }",
+        CheckMode::Linked,
+    );
+    let descriptor = FslBackendDescriptor::new(
+        FslCandidate::new(fsl_foundation::BackendId::new(backend)),
+        ProviderOrigin::Linked,
+        [(
+            fsl_semantics::check::Capability::ValueValidity,
+            Mode::Bounded,
+        )],
+        Some(BTreeSet::from([DomainKind::Integer])),
+        None,
+    )
+    .expect("the bounded integer backend registers");
+    let mut registry = Registry::new();
+    registry
+        .register(descriptor)
+        .expect("one backend registration");
+    let items = fsl_route::request::items_from_requirements(
+        package.graph().requirements(),
+        &registry,
+        None,
+    );
+    let division = items
+        .iter()
+        .find(|item| {
+            item.unbounded().len() == 2
+                && item
+                    .unbounded()
+                    .iter()
+                    .all(|(_, kind)| *kind == DomainKind::Integer)
+        })
+        .expect("the division requirement carries both Integer parameter domains");
+    assert_eq!(
+        division.kind(),
+        fsl_semantics::check::Capability::ValueValidity
+    );
+    assert_eq!(
+        division.extent(),
+        fsl_route::request::ExtentClassification::Unbounded {
+            finite_bound_available: true
+        }
+    );
+    let fsl_route::CandidateOutcome::Candidates(candidates) = division.candidates() else {
+        panic!("the request builder computes the bounded candidate set");
+    };
+    let [candidate] = candidates.candidates() else {
+        panic!("one bounded candidate: {candidates:?}");
+    };
+    let request = RequestItem {
+        kind: RequestedKind::Known(CapabilityKind::ValueValidity),
+        extent: Some(ExtentClassification {
+            extent: CodegenMode::Unbounded,
+            finite_bound_available: true,
+            domains: division
+                .unbounded()
+                .iter()
+                .map(|(domain, kind)| ExtentDomain {
+                    domain: domain.clone(),
+                    kind: *kind,
+                })
+                .collect(),
+            bounds: Vec::new(),
+        }),
+        named_backend: None,
+        candidates: Candidates::Set(vec![Candidate {
+            identity: candidate.id().to_string(),
+        }]),
+        kani_form: None,
+        requirements: ItemRequirements::default(),
+    };
+    let manifest = [BackendDescriptor {
+        identity: backend.to_owned(),
+        advertised: vec![(CapabilityKind::ValueValidity, CodegenMode::Bounded)],
+        origin: CodegenProviderOrigin::Linked,
+        domains: Some([DomainKind::Integer].into_iter().collect()),
+        bounds: None,
+        profile: BackendProfile::default(),
+    }];
+
+    let settled = negotiate_item(&manifest, &request).expect("one candidate settles the item");
+    assert_eq!(
+        serde_json::to_value(&settled).expect("the disposition serializes")["disposition"],
+        "requires-bound"
+    );
+    let disposition = match settled {
+        CodegenDisposition::RequiresBound { .. } => Disposition::RequiresBound,
+        other => panic!("the missing-bound request settles requires-bound, got {other:?}"),
+    };
+    assert_eq!(
+        fsl_route::routing::route(std::slice::from_ref(&disposition)),
+        [None]
+    );
+
+    let occurrence = division.occurrence().clone();
+    let target = ValueTarget::select(&package, "q", &occurrence);
+    let request = target.map(|target| ValueRequest {
+        target,
+        max_cases: None,
+        reported: None,
+    });
+    let item: AnalyzeItem<'_> =
+        value_item(index(), &package, &occurrence, request).disposed(disposition, None);
+    let records = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![item],
+        &guarded(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    let Settlement::Disposed(disposed) = &records[0].settlement else {
+        panic!("a requires-bound disposition is settled without evaluating a value arm");
+    };
+    assert_eq!(disposed.kind, DispositionKind::RequiresBound);
 }
 
 /// The arm names an undefined subexpression by the `expression` occurrence
@@ -1879,10 +2006,12 @@ fn provider_run(engines: &Engines, package: &CheckedPackage, key: &OccurrenceKey
                     Some(&fsl_foundation::BackendId::new(SMT)),
                 ),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
+                read: fsl_package::V2ReadLimits::bounded(0),
                 selection: target,
             },
         )],
         &guarded(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0)
 }
@@ -1915,10 +2044,12 @@ fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
                     Some(&backend),
                 ),
                 emit: fsl_package::EmitLimits::new(0),
+                read: fsl_package::V2ReadLimits::bounded(0),
                 selection: ValueTarget::select(&package, "q", &key),
             },
         )],
         &guarded(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
     let Settlement::Disposed(disposed) = &record.settlement else {
@@ -2042,10 +2173,12 @@ fn an_unnamed_single_candidate_item_is_sent_without_backend_at_its_request_posit
                     None,
                 ),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
+                read: fsl_package::V2ReadLimits::bounded(0),
                 selection: ValueTarget::select(&package, "q", &key),
             },
         )],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     assert_eq!(records[0].request_index, at);
     assert!(
@@ -2307,10 +2440,12 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
                     Some(&fsl_foundation::BackendId::new(SMT)),
                 ),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
+                read: fsl_package::V2ReadLimits::bounded(0),
                 selection: target,
             },
         )],
         &cancel,
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
     assert!(matches!(
@@ -2340,4 +2475,37 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
         record.settlement
     );
     assert!(record.value_check.is_none());
+}
+
+/// Regression pin on the source route's spelling: a value-check
+/// counterexample over a source `enum` parameter writes it in FR-181's typed
+/// enum form, named by the declaration identity text. The route reads the
+/// member through the scope's enum member index, which holds every source enum
+/// member.
+#[test]
+fn a_source_enum_parameter_counterexample_is_spelled() {
+    let package = package_of(
+        "enum Color { red, blue }\n\
+         function subject using v(c: Color): Boolean pure { c != Color::red }",
+    );
+    let key = key_of(
+        &package,
+        "subject",
+        &serde_json::json!({"role": "claim", "ordinal": 0}),
+    );
+    let record = run(&package, &key, "subject", None);
+    assert!(matches!(terminal(&record), TerminalValue::Refuted));
+    let found = record.value_check.as_ref().expect("a counterexample");
+    let [parameter] = found.parameters.as_slice() else {
+        panic!("one parameter: {:?}", found.parameters);
+    };
+    let expected = serde_json::json!({"type": "assignments", "values": [{
+        "parameter": fsl_foundation::node_wire::node_key_to_json(parameter)
+            .expect("a parameter node"),
+        "value": {"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
+            "member": "red"},
+    }]});
+    let item = serde_json::to_value(item_of(&record, &package))
+        .expect("the item has a wire representation");
+    assert_eq!(item["counterexample"], expected);
 }

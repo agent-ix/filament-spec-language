@@ -6,7 +6,9 @@
 //! placeholders before admission. Body terms retain typed semantic content;
 //! they no longer derive identities from canonical preimages or digests.
 
-use fsl_foundation::source::node_table::{DebugTable, DebugWith, NodeKeyDebug, With, standalone};
+use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
+use fsl_foundation::walk::{drop_owned, fold, Entered, Fold, Kids};
+use ix_trace_rs::implements;
 use quire_canonical::FixedShape;
 use serde::Serialize;
 
@@ -1012,15 +1014,6 @@ impl GroupTerm {
 }
 
 impl TupleMember {
-    /// Call `visit` with every Leaf of this member, in order, without
-    /// allocating.
-    pub(crate) fn for_each_leaf(&self, visit: &mut impl FnMut(&LeafTerm)) {
-        match self {
-            Self::Leaf(leaf) => visit(leaf),
-            Self::Group(group) => group.leaves().for_each(visit),
-        }
-    }
-
     /// Every Leaf of this member, in order.
     pub fn leaves(&self) -> Vec<&LeafTerm> {
         match self {
@@ -1038,13 +1031,6 @@ impl TupleMember {
 }
 
 impl TupleTerm {
-    /// Call `visit` with every Leaf of this Tuple, in order.
-    pub(crate) fn for_each_leaf(&self, visit: &mut impl FnMut(&LeafTerm)) {
-        for member in &self.members {
-            member.for_each_leaf(visit);
-        }
-    }
-
     /// `{term: "aggregate", members}` over Tuple members.
     pub(crate) fn new(members: Vec<TupleMember>) -> Self {
         Self { members }
@@ -1074,51 +1060,11 @@ impl BindingValue {
         ))]))
     }
 
-    /// Call `visit` with every Leaf this value holds, in order.
-    pub(crate) fn for_each_leaf(&self, visit: &mut impl FnMut(&LeafTerm)) {
-        match self {
-            Self::Leaf(leaf) => visit(leaf),
-            Self::Group(group) => group.leaves().for_each(visit),
-            Self::Tuple(tuple) => tuple.for_each_leaf(visit),
-            Self::Aggregate(aggregate) => {
-                for member in &aggregate.members {
-                    member.for_each_leaf(visit);
-                }
-            }
-            Self::ExecutionPoint(_) => {}
-        }
-    }
-
     /// Every Leaf this value holds, in order.
     pub fn leaves(&self) -> Vec<&LeafTerm> {
-        match self {
-            Self::Leaf(leaf) => vec![leaf],
-            Self::Group(group) => group.leaves().collect(),
-            Self::Tuple(tuple) => tuple.leaves(),
-            Self::Aggregate(aggregate) => aggregate
-                .members
-                .iter()
-                .flat_map(MemberTerm::leaves)
-                .collect(),
-            Self::ExecutionPoint(_) => Vec::new(),
-        }
-    }
-
-    fn map_refs(&self, map: &mut impl FnMut(&NodeRef) -> NodeRef) -> Self {
-        match self {
-            Self::Leaf(leaf) => Self::Leaf(leaf.map_refs(map)),
-            Self::Group(group) => Self::Group(group.map_refs(map)),
-            Self::Tuple(tuple) => Self::Tuple(tuple.map_refs(map)),
-            Self::Aggregate(aggregate) => Self::Aggregate(AggregateTerm {
-                members: aggregate
-                    .members
-                    .iter()
-                    .map(|member| member.map_refs(map))
-                    .collect(),
-                temporal_profile: aggregate.temporal_profile,
-            }),
-            Self::ExecutionPoint(point) => Self::ExecutionPoint(point.clone()),
-        }
+        let mut leaves = Vec::new();
+        visit_leaves(Nested::Value(self), &mut |leaf| leaves.push(leaf));
+        leaves
     }
 }
 
@@ -1155,31 +1101,214 @@ impl MemberTerm {
 
     /// Call `visit` with every Leaf this Member holds, in order.
     pub(crate) fn for_each_leaf(&self, visit: &mut impl FnMut(&LeafTerm)) {
-        match self {
-            Self::Leaf(leaf) => visit(leaf),
-            Self::Group(group) => group.leaves().for_each(visit),
-            Self::Binding(binding) => binding.value.for_each_leaf(visit),
-        }
+        visit_leaves(Nested::Member(self), &mut |leaf| visit(leaf));
     }
 
     /// Every Leaf this Member holds, in order.
     pub fn leaves(&self) -> Vec<&LeafTerm> {
-        match self {
-            Self::Leaf(leaf) => vec![leaf],
-            Self::Group(group) => group.leaves().collect(),
-            Self::Binding(binding) => binding.value.leaves(),
-        }
+        let mut leaves = Vec::new();
+        visit_leaves(Nested::Member(self), &mut |leaf| leaves.push(leaf));
+        leaves
     }
 
     fn map_refs(&self, map: &mut impl FnMut(&NodeRef) -> NodeRef) -> Self {
-        match self {
-            Self::Leaf(leaf) => Self::Leaf(leaf.map_refs(map)),
-            Self::Group(group) => Self::Group(group.map_refs(map)),
-            Self::Binding(binding) => Self::Binding(Binding {
-                binder: binding.binder.as_ref().map(&mut *map),
-                ..Binding::new(binding.name.clone(), binding.value.map_refs(map))
-            }),
+        match rebuild(Nested::Member(self), map) {
+            Rebuilt::Member(member) => member,
+            Rebuilt::Value(_) => unreachable!("a member rebuilds as a member"),
         }
+    }
+}
+
+/// A term of the aggregate nesting `BindingValue::Aggregate` ->
+/// `MemberTerm::Binding` -> `BindingValue`, the only cycle among the terms:
+/// the node of the walks below, which run on the heap stack of [`fold`] so a
+/// term nested any deep costs no native stack.
+#[derive(Clone, Copy)]
+enum Nested<'a> {
+    Value(&'a BindingValue),
+    Member(&'a MemberTerm),
+}
+
+/// Call `visit` with every Leaf of `root`, in order.
+fn visit_leaves<'a>(root: Nested<'a>, visit: &mut impl FnMut(&'a LeafTerm)) {
+    let Ok(()) = fold(
+        &mut LeafVisit {
+            visit,
+            marker: std::marker::PhantomData,
+        },
+        root,
+    );
+}
+
+struct LeafVisit<'v, 'a, V> {
+    marker: std::marker::PhantomData<&'a ()>,
+    visit: &'v mut V,
+}
+
+impl<'a, V: FnMut(&'a LeafTerm)> Fold for LeafVisit<'_, 'a, V> {
+    type Node = Nested<'a>;
+    type Frame = ();
+    type Out = ();
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: Nested<'a>,
+        kids: &mut Kids<'_, '_, Nested<'a>>,
+    ) -> Result<Entered<(), ()>, Self::Err> {
+        match node {
+            Nested::Value(BindingValue::Leaf(leaf)) | Nested::Member(MemberTerm::Leaf(leaf)) => {
+                (self.visit)(leaf);
+            }
+            Nested::Value(BindingValue::Group(group))
+            | Nested::Member(MemberTerm::Group(group)) => {
+                group.leaves().for_each(&mut *self.visit);
+            }
+            Nested::Value(BindingValue::Tuple(tuple)) => {
+                tuple.leaves().into_iter().for_each(&mut *self.visit);
+            }
+            Nested::Value(BindingValue::Aggregate(aggregate)) => {
+                kids.extend(aggregate.members.iter().map(Nested::Member));
+                return Ok(Entered::Open(()));
+            }
+            Nested::Value(BindingValue::ExecutionPoint(_)) => {}
+            Nested::Member(MemberTerm::Binding(binding)) => {
+                kids.push(Nested::Value(&binding.value));
+                return Ok(Entered::Open(()));
+            }
+        }
+        Ok(Entered::Done(()))
+    }
+
+    fn exit(&mut self, (): (), _: &mut [()]) -> Result<(), Self::Err> {
+        Ok(())
+    }
+}
+
+/// A rebuilt [`Nested`] term.
+enum Rebuilt {
+    Value(BindingValue),
+    Member(MemberTerm),
+}
+
+impl Default for Rebuilt {
+    fn default() -> Self {
+        Self::Value(BindingValue::Group(GroupTerm::new(Vec::new())))
+    }
+}
+
+/// `root` with every node reference it names replaced by `map`'s image,
+/// calling `map` in the order the recursive rebuild did: a binding's binder,
+/// then its value.
+fn rebuild(root: Nested<'_>, map: &mut impl FnMut(&NodeRef) -> NodeRef) -> Rebuilt {
+    let Ok(rebuilt) = fold(
+        &mut Rebuild {
+            map,
+            marker: std::marker::PhantomData,
+        },
+        root,
+    );
+    rebuilt
+}
+
+struct Rebuild<'m, 'a, M> {
+    marker: std::marker::PhantomData<&'a ()>,
+    map: &'m mut M,
+}
+
+/// What an open term keeps for `exit`: an aggregate's temporal profile, or a
+/// binding's name and mapped binder.
+enum Held {
+    Aggregate(Option<crate::check::TemporalProfile>),
+    Binding(String, Option<NodeRef>),
+}
+
+impl<'a, M: FnMut(&NodeRef) -> NodeRef> Fold for Rebuild<'_, 'a, M> {
+    type Node = Nested<'a>;
+    type Frame = Held;
+    type Out = Rebuilt;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: Nested<'a>,
+        kids: &mut Kids<'_, '_, Nested<'a>>,
+    ) -> Result<Entered<Held, Rebuilt>, Self::Err> {
+        let map = &mut *self.map;
+        Ok(match node {
+            Nested::Value(BindingValue::Leaf(leaf)) => {
+                Entered::Done(Rebuilt::Value(BindingValue::Leaf(leaf.map_refs(map))))
+            }
+            Nested::Value(BindingValue::Group(group)) => {
+                Entered::Done(Rebuilt::Value(BindingValue::Group(group.map_refs(map))))
+            }
+            Nested::Value(BindingValue::Tuple(tuple)) => {
+                Entered::Done(Rebuilt::Value(BindingValue::Tuple(tuple.map_refs(map))))
+            }
+            Nested::Value(BindingValue::ExecutionPoint(point)) => {
+                Entered::Done(Rebuilt::Value(BindingValue::ExecutionPoint(point.clone())))
+            }
+            Nested::Value(BindingValue::Aggregate(aggregate)) => {
+                kids.extend(aggregate.members.iter().map(Nested::Member));
+                Entered::Open(Held::Aggregate(aggregate.temporal_profile))
+            }
+            Nested::Member(MemberTerm::Leaf(leaf)) => {
+                Entered::Done(Rebuilt::Member(MemberTerm::Leaf(leaf.map_refs(map))))
+            }
+            Nested::Member(MemberTerm::Group(group)) => {
+                Entered::Done(Rebuilt::Member(MemberTerm::Group(group.map_refs(map))))
+            }
+            Nested::Member(MemberTerm::Binding(binding)) => {
+                let binder = binding.binder.as_ref().map(&mut *map);
+                kids.push(Nested::Value(&binding.value));
+                Entered::Open(Held::Binding(binding.name.clone(), binder))
+            }
+        })
+    }
+
+    fn exit(&mut self, held: Held, kids: &mut [Rebuilt]) -> Result<Rebuilt, Self::Err> {
+        Ok(match held {
+            Held::Aggregate(temporal_profile) => {
+                Rebuilt::Value(BindingValue::Aggregate(AggregateTerm {
+                    members: kids
+                        .iter_mut()
+                        .map(|kid| match std::mem::take(kid) {
+                            Rebuilt::Member(member) => member,
+                            Rebuilt::Value(_) => unreachable!("an aggregate holds members"),
+                        })
+                        .collect(),
+                    temporal_profile,
+                }))
+            }
+            Held::Binding(name, binder) => {
+                let Some(Rebuilt::Value(value)) = kids.first_mut().map(std::mem::take) else {
+                    unreachable!("a binding holds a value");
+                };
+                Rebuilt::Member(MemberTerm::Binding(Binding {
+                    name,
+                    value,
+                    binder,
+                }))
+            }
+        })
+    }
+}
+
+impl Drop for AggregateTerm {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        // `MemberTerm::Binding` -> `BindingValue::Aggregate` is the one cycle
+        // among the terms: take nested members apart from a heap stack, not
+        // one native frame per level.
+        drop_owned(std::mem::take(&mut self.members), |member, pending| {
+            if let MemberTerm::Binding(Binding {
+                value: BindingValue::Aggregate(mut aggregate),
+                ..
+            }) = member
+            {
+                pending.append(&mut std::mem::take(&mut aggregate.members));
+            }
+        });
     }
 }
 
@@ -1665,6 +1794,14 @@ fn map_member(
     }
 }
 
+/// A quantity literal's `n/d` spelling, the denominator written even when it
+/// is 1: the form a [`LiteralValue::ClockBound`] and a claim's quantity
+/// literals take.
+#[must_use]
+pub fn quantity_spelling(value: &Rational) -> String {
+    format!("{}/{}", value.numerator(), value.denominator())
+}
+
 /// A literal's `value_kind` and `value`, typed together so the two cannot
 /// disagree. FR-092 fixes each spelling.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -1690,6 +1827,10 @@ pub enum LiteralValue {
     /// the denominator is 1 and otherwise `"n/d"` in lowest terms (FSpec
     /// FR-322 "Scalar literal values").
     Quantity(Rational),
+    /// `quantity`: the bound of a `clock_constraint`, spelled `"n/d"` also
+    /// for a whole value, as the timed-model writer spells the bound of a
+    /// guard's constraint, so that equal constraints are one node.
+    ClockBound(Rational),
     /// `text`: the text as a JSON string.
     Text(String),
     /// `string`: the exact scalar sequence as a JSON string, with no
@@ -2101,5 +2242,271 @@ pub use guarantee::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
 };
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod ref_tests;
+
+#[cfg(test)]
+mod stack_safe_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::PathSegment;
+    use ix_trace_rs::trace;
+
+    fn key(index: usize) -> NodeKey {
+        NodeKey::new(
+            "fixture".to_owned(),
+            vec![PathSegment::Text(format!("n{index}"))],
+            0,
+        )
+        .expect("a fixture key is a valid structural identity")
+    }
+
+    fn leaf(index: usize) -> LeafTerm {
+        LeafTerm::reference(key(index))
+    }
+
+    /// The old recursive bodies of the three walks, on both terms of the
+    /// cycle.
+    fn value_for_each_leaf_recursive(value: &BindingValue, visit: &mut impl FnMut(&LeafTerm)) {
+        match value {
+            BindingValue::Leaf(leaf) => visit(leaf),
+            BindingValue::Group(group) => group.leaves().for_each(visit),
+            BindingValue::Tuple(tuple) => tuple.leaves().into_iter().for_each(visit),
+            BindingValue::Aggregate(aggregate) => {
+                for member in &aggregate.members {
+                    member_for_each_leaf_recursive(member, visit);
+                }
+            }
+            BindingValue::ExecutionPoint(_) => {}
+        }
+    }
+
+    fn member_for_each_leaf_recursive(member: &MemberTerm, visit: &mut impl FnMut(&LeafTerm)) {
+        match member {
+            MemberTerm::Leaf(leaf) => visit(leaf),
+            MemberTerm::Group(group) => group.leaves().for_each(visit),
+            MemberTerm::Binding(binding) => value_for_each_leaf_recursive(&binding.value, visit),
+        }
+    }
+
+    fn value_leaves_recursive(value: &BindingValue) -> Vec<&LeafTerm> {
+        match value {
+            BindingValue::Leaf(leaf) => vec![leaf],
+            BindingValue::Group(group) => group.leaves().collect(),
+            BindingValue::Tuple(tuple) => tuple.leaves(),
+            BindingValue::Aggregate(aggregate) => aggregate
+                .members
+                .iter()
+                .flat_map(member_leaves_recursive)
+                .collect(),
+            BindingValue::ExecutionPoint(_) => Vec::new(),
+        }
+    }
+
+    fn member_leaves_recursive(member: &MemberTerm) -> Vec<&LeafTerm> {
+        match member {
+            MemberTerm::Leaf(leaf) => vec![leaf],
+            MemberTerm::Group(group) => group.leaves().collect(),
+            MemberTerm::Binding(binding) => value_leaves_recursive(&binding.value),
+        }
+    }
+
+    fn value_map_refs_recursive(
+        value: &BindingValue,
+        map: &mut impl FnMut(&NodeRef) -> NodeRef,
+    ) -> BindingValue {
+        match value {
+            BindingValue::Leaf(leaf) => BindingValue::Leaf(leaf.map_refs(map)),
+            BindingValue::Group(group) => BindingValue::Group(group.map_refs(map)),
+            BindingValue::Tuple(tuple) => BindingValue::Tuple(tuple.map_refs(map)),
+            BindingValue::Aggregate(aggregate) => BindingValue::Aggregate(AggregateTerm {
+                members: aggregate
+                    .members
+                    .iter()
+                    .map(|member| member_map_refs_recursive(member, map))
+                    .collect(),
+                temporal_profile: aggregate.temporal_profile,
+            }),
+            BindingValue::ExecutionPoint(point) => BindingValue::ExecutionPoint(point.clone()),
+        }
+    }
+
+    fn member_map_refs_recursive(
+        member: &MemberTerm,
+        map: &mut impl FnMut(&NodeRef) -> NodeRef,
+    ) -> MemberTerm {
+        match member {
+            MemberTerm::Leaf(leaf) => MemberTerm::Leaf(leaf.map_refs(map)),
+            MemberTerm::Group(group) => MemberTerm::Group(group.map_refs(map)),
+            MemberTerm::Binding(binding) => MemberTerm::Binding(Binding {
+                binder: binding.binder.as_ref().map(&mut *map),
+                ..Binding::new(
+                    binding.name.clone(),
+                    value_map_refs_recursive(&binding.value, map),
+                )
+            }),
+        }
+    }
+
+    /// Every value of nesting up to `depth`, and every member.
+    fn shapes(depth: usize) -> (Vec<BindingValue>, Vec<MemberTerm>) {
+        let group = GroupTerm::new(vec![
+            GroupMember::Leaf(leaf(1)),
+            GroupMember::Binding(Binding::new("g", leaf(2))),
+        ]);
+        let mut values = vec![
+            BindingValue::Leaf(leaf(3)),
+            BindingValue::Group(group.clone()),
+            BindingValue::Tuple(TupleTerm::new(vec![
+                TupleMember::Leaf(leaf(4)),
+                TupleMember::Group(group.clone()),
+            ])),
+        ];
+        let mut members = vec![MemberTerm::Leaf(leaf(5)), MemberTerm::Group(group)];
+        if depth > 0 {
+            let (inner_values, inner_members) = shapes(depth - 1);
+            for value in &inner_values {
+                members.push(MemberTerm::binding("b", value.clone()));
+                members.push(MemberTerm::Binding(Binding {
+                    binder: Some(NodeRef::Admitted(key(7))),
+                    ..Binding::new("c", value.clone())
+                }));
+            }
+            let mut lists: Vec<Vec<MemberTerm>> = vec![vec![]];
+            for first in &inner_members {
+                lists.push(vec![first.clone()]);
+                for second in inner_members.iter().take(4) {
+                    lists.push(vec![first.clone(), second.clone()]);
+                }
+            }
+            for list in lists {
+                values.push(BindingValue::Aggregate(AggregateTerm::new(list)));
+            }
+        }
+        (values, members)
+    }
+
+    fn remapped(log: &mut Vec<NodeRef>) -> impl FnMut(&NodeRef) -> NodeRef + '_ {
+        move |target| {
+            log.push(target.clone());
+            NodeRef::Admitted(key(900))
+        }
+    }
+
+    fn corpus() -> (Vec<BindingValue>, Vec<MemberTerm>) {
+        let (values, members) = shapes(2);
+        assert!(
+            values.len() > 10 && members.len() > 10,
+            "{} {}",
+            values.len(),
+            members.len()
+        );
+        (values, members)
+    }
+
+    /// FR-356-AC-11: `for_each_leaf` of a value and a member visits the
+    /// leaves the recursive body visited, in order.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_node_key_leaves_for_each_leaf_matches_recursive() {
+        let (values, members) = corpus();
+        for value in &values {
+            let (mut walked, mut recursed) = (Vec::new(), Vec::new());
+            let wrapped = MemberTerm::binding("w", value.clone());
+            wrapped.for_each_leaf(&mut |leaf| walked.push(leaf.clone()));
+            member_for_each_leaf_recursive(&wrapped, &mut |leaf| recursed.push(leaf.clone()));
+            assert!(walked == recursed);
+        }
+        for member in &members {
+            let (mut walked, mut recursed) = (Vec::new(), Vec::new());
+            member.for_each_leaf(&mut |leaf| walked.push(leaf.clone()));
+            member_for_each_leaf_recursive(member, &mut |leaf| recursed.push(leaf.clone()));
+            assert!(walked == recursed);
+        }
+    }
+
+    /// FR-356-AC-11: `leaves` returns what the recursive body returned.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_node_key_leaves_leaves_matches_recursive() {
+        let (values, members) = corpus();
+        for value in &values {
+            assert!(value.leaves() == value_leaves_recursive(value));
+        }
+        for member in &members {
+            assert!(member.leaves() == member_leaves_recursive(member));
+        }
+    }
+
+    /// FR-356-AC-11: `map_refs` returns the term the recursive body built
+    /// and calls the mapping on the same references in the same order (a
+    /// binding's binder before its value).
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_node_key_leaves_map_refs_matches_recursive() {
+        let (values, members) = corpus();
+        for value in &values {
+            let (mut walked_log, mut recursed_log) = (Vec::new(), Vec::new());
+            let wrapped = MemberTerm::binding("w", value.clone());
+            let walked = wrapped.map_refs(&mut remapped(&mut walked_log));
+            let recursed = member_map_refs_recursive(&wrapped, &mut remapped(&mut recursed_log));
+            assert!(walked == recursed && walked_log == recursed_log);
+        }
+        for member in &members {
+            let (mut walked_log, mut recursed_log) = (Vec::new(), Vec::new());
+            let walked = member.map_refs(&mut remapped(&mut walked_log));
+            let recursed = member_map_refs_recursive(member, &mut remapped(&mut recursed_log));
+            assert!(walked == recursed && walked_log == recursed_log);
+        }
+    }
+
+    /// FR-356-AC-11: `for_each_leaf`, `leaves` and `map_refs` of an
+    /// aggregate nested 100,000 levels (value, binding, value, ...) run on
+    /// a 512 KiB stack and see every leaf.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_node_key_leaves_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let mut value = BindingValue::Leaf(leaf(0));
+            for index in 0..DEPTH {
+                value = BindingValue::Aggregate(AggregateTerm::new(vec![
+                    MemberTerm::binding("x", value),
+                    MemberTerm::Leaf(leaf(index)),
+                ]));
+            }
+            let member = MemberTerm::binding("w", value);
+            let mut visited = 0_usize;
+            member.for_each_leaf(&mut |_| visited += 1);
+            assert_eq!(visited, DEPTH + 1);
+            assert_eq!(member.leaves().len(), DEPTH + 1);
+            let mut mapped = 0_usize;
+            let rebuilt = member.map_refs(&mut |target| {
+                mapped += 1;
+                target.clone()
+            });
+            assert_eq!(mapped, DEPTH + 1);
+            assert_eq!(rebuilt.leaves().len(), DEPTH + 1);
+            drop(member);
+            drop(rebuilt);
+        });
+    }
+
+    /// FR-356-AC-8: a member term nested 1,000,000 levels (binding, aggregate,
+    /// binding, ...) drops on a 512 KiB stack.
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_drop_member_term() {
+        const DEPTH: usize = 1_000_000;
+        on_small_stack(|| {
+            let mut value = BindingValue::Leaf(leaf(0));
+            for index in 0..DEPTH {
+                value = BindingValue::Aggregate(AggregateTerm::new(vec![
+                    MemberTerm::binding("x", value),
+                    MemberTerm::Leaf(leaf(index)),
+                ]));
+            }
+            drop(MemberTerm::binding("w", value));
+        });
+    }
+}

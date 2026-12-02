@@ -229,7 +229,7 @@ identity-preimage spellings.
 | `Map<K, V>` | `composite_type` / `map` | itself | `key` binding referencing `K`'s node (a package map's key is the native String, which lowers to the bare Text scalar node of FSpec FR-322), then `value` binding referencing `V` (FSpec FR-322 "Derived type forms and forwarding"; filament-exact FR-386) |
 | bounded map `Map<K, V>[min,max]` | `bounded_domain` / `collection_bounds` | `Map<K, V>` | `min`, `max` bindings |
 | `Quantity<u, C>` | `scalar_type` / `carried_quantity` | itself | `unit`, `carrier` and `rounding` bindings; its structural path is `[scalar_type, carried_quantity, U, C, "rounding", T, mode]` with `U` the unit node, `C` the carrier node, `T` the text type of the `rounding` literal and `mode` its rounding mode (FSpec FR-322 "Derived type forms and forwarding") |
-| `Quantity<u>[min,max]` with both endpoints and nominal unit `u` | `scalar_type` / `bounded_quantity` | itself | `unit = reference(U)`, `min = literal(R,min)`, `max = literal(R,max)` in that order; `R` is the rational scalar type, and the endpoints are reduced exact rational magnitudes in `U`, inclusive with `min <= max` |
+| `Quantity<u>[min,max]` with both endpoints (the identity-body form, not the source spelling of FR-088) and nominal unit `u` | `scalar_type` / `bounded_quantity` | itself | `unit = reference(U)`, `min = literal(R,min)`, `max = literal(R,max)` in that order; `R` is the rational scalar type, and the endpoints are reduced exact rational magnitudes in `U`, inclusive with `min <= max` |
 | declared record | `composite_type` / `record` | itself | fields in declaration order; an optional field has an `optional` group |
 | declared tuple | `composite_type` / `tuple` | itself | element references in position order |
 

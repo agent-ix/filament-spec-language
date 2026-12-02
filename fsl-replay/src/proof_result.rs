@@ -24,7 +24,7 @@ use crate::statistical::{Decision, StatisticalVerdict};
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::Std001Code;
 use filament_exact::NodeKey;
-use filament_exact::{CancelCause, Integer, Rational};
+use filament_exact::{CancelCause, Integer, ObjectReference, Rational};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use fsl_eval::simulation::{Permutation, SymmetryClass};
@@ -36,13 +36,19 @@ use fsl_foundation::RequestIndex;
 use fsl_semantics::check::HyperUnsupported;
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
+use ix_trace_rs::implements;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
+mod cross_check;
 mod plugin;
 mod plugin_read;
 mod plugin_replay;
 mod tool_failure;
+pub use cross_check::{
+    CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
+    RecordedWarning, SmtCrossCheckTool,
+};
 pub use plugin::{read_plugin_cause_kind, FslOnlyCause, PluginResultRefusal, ValueFault};
 pub(crate) use plugin_read::{child, first_undefined, name_order};
 pub use plugin_read::{
@@ -63,6 +69,8 @@ pub(crate) const REPLAY_REFUSED_KIND: &str = "replay-refused";
 pub(crate) const PREMISE_UNPROVED_KIND: &str = "premise-unproved";
 /// The wire spelling of `provider-answer-unconfirmed`, a producer-only cause.
 pub(crate) const PROVIDER_ANSWER_UNCONFIRMED_KIND: &str = "provider-answer-unconfirmed";
+/// The wire spelling of `proof-not-certified`, a producer-only cause.
+pub(crate) const PROOF_NOT_CERTIFIED_KIND: &str = "proof-not-certified";
 /// The wire spelling of `transfer-not-preserving`, a planner-only cause.
 pub(crate) const TRANSFER_NOT_PRESERVING_KIND: &str = "transfer-not-preserving";
 /// The wire spelling of `kani-vacuous-proof`.
@@ -188,6 +196,179 @@ pub enum ProofBasis {
     },
 }
 
+impl ProofBasis {
+    /// Construct the exact basis from the checker's accepted native values and
+    /// original covered binding/instance rows. Rejected checks yield no basis.
+    #[implements("FR-203-AC-8", "FR-125-AC-9")]
+    pub fn from_exact_probability(
+        check: &crate::ExactProbabilityCertificateCheck,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self> {
+        if matches!(
+            check,
+            crate::ExactProbabilityCertificateCheck::AcceptedVacuous(_)
+                | crate::ExactProbabilityCertificateCheck::AcceptedInfinite(_)
+        ) {
+            return Some(Self::Exhaustive);
+        }
+        let crate::ExactProbabilityCertificateCheck::Accepted(accepted) = check else {
+            return None;
+        };
+        let value = ExactRational::new(accepted.value().clone());
+        let entries = match accepted.initial_values() {
+            Some(coverage) => {
+                if coverage.is_empty()
+                    || coverage.first().map(|(initial, _)| *initial) != Some(0)
+                    || coverage
+                        .windows(2)
+                        .any(|pair| pair[1].0 != pair[0].0 && pair[1].0 != pair[0].0 + 1)
+                {
+                    return None;
+                }
+                let entries = coverage
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(position, (initial, value))| {
+                        value.as_ref().map(|value| ExactEntry {
+                            initial: *initial,
+                            binding: accepted
+                                .initial_bindings()
+                                .and_then(|bindings| bindings.get(position))
+                                .cloned()
+                                .flatten(),
+                            instance: accepted
+                                .initial_instances()
+                                .and_then(|instances| instances.get(position))
+                                .cloned()
+                                .flatten(),
+                            value: ExactOrBounds::Exact {
+                                value: ExactRational::new(value.clone()),
+                            },
+                            extremum,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                if entries.is_empty() {
+                    return None;
+                }
+                entries
+            }
+            None => vec![ExactEntry {
+                initial: 0,
+                binding,
+                instance: None,
+                value: ExactOrBounds::Exact {
+                    value: value.clone(),
+                },
+                extremum,
+            }],
+        };
+        if !accepted.initial_entries_match(&entries) {
+            return None;
+        }
+        Some(Self::ExactValue {
+            value,
+            entries,
+            reductions: Vec::new(),
+        })
+    }
+
+    /// Construct a complete interval from accepted opposite-side documents.
+    #[implements("FR-1042-AC-11", "FR-125-AC-9")]
+    pub fn from_probability_bounds(
+        claim: &crate::ExactProbabilityCertificateCheck,
+        counterpart: &crate::ExactProbabilityCertificateCheck,
+        method: BoundsMethod,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self> {
+        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
+        let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
+            return None;
+        };
+        if claim.initial_values().is_some() || counterpart.initial_values().is_some() {
+            return None;
+        }
+        let (lower, upper) = match (claim.bound()?, counterpart.bound()?) {
+            (SubsystemBoundKind::Lower, SubsystemBoundKind::Upper) => (claim, counterpart),
+            (SubsystemBoundKind::Upper, SubsystemBoundKind::Lower) => (counterpart, claim),
+            _ => return None,
+        };
+        let side_kind = match claim.side() {
+            crate::ProbabilityBoundSide::AtLeast => SubsystemBoundKind::Lower,
+            crate::ProbabilityBoundSide::AtMost => SubsystemBoundKind::Upper,
+        };
+        if claim.bound()? != side_kind || lower.value() > upper.value() {
+            return None;
+        }
+        let (lower_value, upper_value) = (
+            ExactRational::new(lower.value().clone()),
+            ExactBound::Finite(ExactRational::new(upper.value().clone())),
+        );
+        Some(Self::ValueBounds {
+            lower: lower_value.clone(),
+            upper: upper_value.clone(),
+            method,
+            exploration: BoundsExploration::Complete,
+            entries: vec![ExactEntry {
+                initial: 0,
+                binding,
+                instance: None,
+                value: ExactOrBounds::Bounds {
+                    lower: lower_value,
+                    upper: upper_value,
+                },
+                extremum,
+            }],
+            reductions: Vec::new(),
+        })
+    }
+
+    /// Construct a partial interval from an accepted lower document and the
+    /// objective's original least upper bound.
+    #[implements("FR-1042-AC-11", "FR-125-AC-9")]
+    pub fn from_partial_probability_bounds(
+        claim: &crate::ExactProbabilityCertificateCheck,
+        upper: ExactBound,
+        method: BoundsMethod,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self> {
+        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
+        let Accepted(claim) = claim else {
+            return None;
+        };
+        if claim.bound()? != SubsystemBoundKind::Lower {
+            return None;
+        }
+        if let ExactBound::Finite(upper) = &upper {
+            if claim.value() > upper.value() {
+                return None;
+            }
+        }
+        let lower = ExactRational::new(claim.value().clone());
+        let entry_upper = upper.clone();
+        Some(Self::ValueBounds {
+            lower: lower.clone(),
+            upper,
+            method,
+            exploration: BoundsExploration::Partial,
+            entries: vec![ExactEntry {
+                initial: 0,
+                binding,
+                instance: None,
+                value: ExactOrBounds::Bounds {
+                    lower,
+                    upper: entry_upper,
+                },
+                extremum,
+            }],
+            reductions: Vec::new(),
+        })
+    }
+}
+
 /// The extremum an exact probabilistic item computes over scheduler choices.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -198,13 +379,16 @@ pub enum Extremum {
     Max,
 }
 
-/// A claim's bound object instance in a terminal exact entry.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ExactBinding {
-    /// The population declaration identity.
-    pub population: String,
-    /// The authored object key.
-    pub key: String,
+/// Spell an entry's binding as the FR-181 reference a counterexample's
+/// `binding` is written as (FR-741 "Binding"), or null.
+#[implements("FR-125-AC-9", "FR-1042-AC-11", "FR-267-AC-32")]
+fn written_binding<S: serde::Serializer>(
+    reference: &Option<ObjectReference>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    crate::outcome::binding_wire(reference.as_ref())
+        .map_err(serde::ser::Error::custom)?
+        .serialize(serializer)
 }
 
 /// One value for an initial state and optional `over` binding.
@@ -212,11 +396,14 @@ pub struct ExactBinding {
 pub struct ExactEntry {
     /// The initial state's index in subject order.
     pub initial: u32,
-    /// The bound instance, absent when the claim has no `over` parameter.
-    pub binding: Option<ExactBinding>,
+    /// The `over` object as its FR-181 reference, absent when the claim has no
+    /// `over` parameter.
+    #[serde(serialize_with = "written_binding")]
+    pub binding: Option<ObjectReference>,
     /// The `on each` object the entry is read for (FR-741 "Binding"), null
     /// for an `on origin` claim.
-    pub instance: Option<ExactBinding>,
+    #[serde(serialize_with = "written_binding")]
+    pub instance: Option<ObjectReference>,
     /// The exact value or its certified interval.
     pub value: ExactOrBounds,
     /// The scheduler extremum, absent for a workload.
@@ -432,6 +619,27 @@ pub enum Certification {
     Trusted,
 }
 
+/// Which proofs a request admits as `proved` (FSL FR-1052), the one
+/// definition every route that can settle `proved` takes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CertificationPolicy {
+    /// Every certification settles `proved` (ADR-018 PC-1).
+    #[default]
+    AdmitAny,
+    /// Only a `certified` proof settles `proved`.
+    RequireCertified,
+}
+
+impl CertificationPolicy {
+    /// Whether a proof of `certification` may not settle `proved`.
+    pub const fn withholds(self, certification: Certification) -> bool {
+        match (self, certification) {
+            (Self::AdmitAny, _) | (Self::RequireCertified, Certification::Certified) => false,
+            (Self::RequireCertified, Certification::Uncertified | Certification::Trusted) => true,
+        }
+    }
+}
+
 impl Certification {
     /// The required FSpec FR-331 certification member's spelling.
     pub const fn as_str(self) -> &'static str {
@@ -499,9 +707,11 @@ impl SettlementBasis {
     }
 }
 
-/// FR-331's `incomplete` cause: which charge point the run failed to complete.
+/// FR-331's reason a run has no completed result.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum IncompleteCause {
+    /// A family-specific semantic cause reported an incomplete result.
+    FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The run exceeded its configured time budget.
     TimedOut,
     /// The run was cancelled before it produced a result.
@@ -526,13 +736,18 @@ pub enum IncompleteCause {
     /// FSpec FR-331: a bounded task-automaton search stopped at a choice it
     /// cannot resolve (continuous demand or jitter, or a full job queue).
     /// Wire cause `bounded-search-incomplete` with reason
-    /// `unresolved-dynamics`; it always accompanies `task_search` evidence.
+    /// `unresolved-dynamics`; a task search carries `task_search` evidence.
+    /// A digital state graph that stops at a protocol expression with no
+    /// value also settles it without frontier evidence.
     UnresolvedDynamics,
     /// FSpec FR-331: an exhaustive result closed without an accepted core
     /// certificate, including an HP-1 relation or an FR-418 task product.
     /// Wire cause `bounded-search-incomplete` with reason
     /// `certificate-unchecked`; it carries no frontier evidence.
     CertificateUnchecked,
+    /// FSpec FR-331: the required exact region MDP route cannot be built.
+    /// Wire cause `route-unavailable` with reason `region-mdp`.
+    RouteUnavailableRegionMdp,
     /// FR-203: dyadic refinement exhausted its precision while the initial
     /// value still straddled the claim threshold.
     PrecisionBudget {
@@ -541,17 +756,49 @@ pub enum IncompleteCause {
         /// The upper endpoint.
         upper: Box<ExactRational>,
     },
+    /// A statistical sample's reading over a dense idle tail is not decided
+    /// over every completion (FR-254; FSpec FR-420 "Undecided completions").
+    IdleTailUndecided(crate::statistical::IdleTailUndecided),
 }
 
 impl IncompleteCause {
     /// The cause's FR-331 wire spelling.
+    #[implements("FSpec-FR-331-AC-74")]
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::FamilySemanticIncomplete(_) => "family-semantic-incomplete",
             Self::TimedOut => "timed-out",
             Self::Cancelled { .. } => "cancelled",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
             Self::PrecisionBudget { .. } => "precision-budget",
+            Self::IdleTailUndecided(_) => crate::statistical::IdleTailUndecided::CAUSE,
+            Self::RouteUnavailableRegionMdp => "route-unavailable",
             Self::UnresolvedDynamics | Self::CertificateUnchecked => "bounded-search-incomplete",
+        }
+    }
+
+    /// Bytes this cause adds beyond its fixed-size terminal value.
+    #[implements("FR-069-AC-4")]
+    fn measured_bytes(&self) -> usize {
+        match self {
+            Self::FamilySemanticIncomplete(cause) => cause
+                .code
+                .len()
+                .saturating_add(cause.cause.len())
+                .saturating_add(cause.fields.as_ref().map_or(0, |fields| {
+                    fields.iter().fold(0usize, |bytes, (key, value)| {
+                        bytes.saturating_add(key.len()).saturating_add(value.len())
+                    })
+                })),
+            Self::TimedOut
+            | Self::Cancelled { .. }
+            | Self::ResourceExhausted
+            | Self::LimitReached { .. }
+            | Self::UnresolvedDynamics
+            | Self::CertificateUnchecked
+            | Self::RouteUnavailableRegionMdp
+            | Self::PrecisionBudget { .. }
+            | Self::IdleTailUndecided(_) => 0,
         }
     }
 }
@@ -653,7 +900,7 @@ pub enum UnavailabilityCause {
         /// The selected claim's checked-package `{declaration, occurrence}`
         /// (FR-498); `None` for a claim checked outside an assembled
         /// package, which keeps the span as its locus.
-        claim: Option<fsl_foundation::source::provenance::OccurrenceKey>,
+        claim: Option<filament_semantic_value::provenance::OccurrenceKey>,
         /// The member path of the unsupported part of the claim (FSL FR-498):
         /// FSL's own; the FSpec FR-331 wire locus stays `{node, occurrence}`.
         member: Option<fsl_semantics::check::ClaimMemberPath>,
@@ -677,16 +924,18 @@ pub enum UnavailabilityCause {
         /// The scaled total.
         total: Integer,
     },
-    /// A free delay raced in a timed statistical sample (FR-254).
+    /// A free delay is not stochastic for an exact EN-5 claim or races in a
+    /// timed statistical sample.
     NotStochastic {
-        /// The canonical timed-state key.
-        state: fsl_eval::simulation::StateKey,
+        /// The canonical timed-state or exact digital product key.
+        state: NotStochasticState,
         /// The typed transition identity whose delay is free.
         identity: filament_semantic_value::model_transition::ModelTransition,
     },
-    /// A timed statistical sample reached a local time-lock (FR-254).
-    TimeLockedSample {
-        /// The canonical timed-state key.
+    /// Two completions of a dense idle tail read differently (FR-254).
+    /// Wire cause `not-stochastic` with `idle_tail` and no `identity`.
+    NotStochasticIdleTail {
+        /// The canonical timed-state key at the idle tail's first position.
         state: fsl_eval::simulation::StateKey,
     },
     /// FR-192: `min(α', β')` has no normal-quantile bound for the
@@ -726,9 +975,27 @@ pub enum UnavailabilityCause {
         /// The reason.
         reason: crate::contract_check::ContractCheckUnsupported,
     },
+    /// FSpec FR-485-AC-20: an operation-contract item reads the populations
+    /// of a second model, which the state record does not carry.
+    ContractCrossModelState {
+        /// The claim form.
+        form: crate::contract_check::ContractForm,
+        /// The context model's name, then each other model's the item reads,
+        /// in ascending declaration key.
+        models: Vec<String>,
+    },
     /// ADR-036 PA-21 (FSL FR-575): a protocol analysis met a construct
     /// outside the `bounded-static` profile, spelled by its slug.
     ProtocolAnalysis(crate::protocol_analysis::UnsupportedCause),
+}
+
+/// The state key carried by the existing `not-stochastic` cause.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NotStochasticState {
+    /// FR-254's canonical timed model-state key.
+    Model(fsl_eval::simulation::StateKey),
+    /// FR-203-AC-17's canonical EN-5 digital product key.
+    Product(crate::ProbabilityProductKey),
 }
 
 /// One wire failure in FR-220's `WeakAccessShape.failures` list.
@@ -813,8 +1080,7 @@ impl UnavailabilityCause {
                 .cause(),
             Self::NotMarkov(_) => "not-markov",
             Self::TotalAboveDrawRange { .. } => "total-above-draw-range",
-            Self::NotStochastic { .. } => "not-stochastic",
-            Self::TimeLockedSample { .. } => "time-locked-sample",
+            Self::NotStochastic { .. } | Self::NotStochasticIdleTail { .. } => "not-stochastic",
             Self::ConfidenceBeyondPrecision => "confidence-beyond-precision",
             Self::WeakAccessShape { .. } => "weak-access-shape",
             Self::RecoveryView { .. } => "recovery-view",
@@ -823,7 +1089,9 @@ impl UnavailabilityCause {
             Self::ZeroDelayCycle { .. } => "zero-delay-cycle",
             Self::TimedFormShape { .. } => "timed-form-shape",
             Self::PunctualInterval { .. } => "punctual-interval",
-            Self::ValueCheck { .. } | Self::ContractCheck { .. } => {
+            Self::ValueCheck { .. }
+            | Self::ContractCheck { .. }
+            | Self::ContractCrossModelState { .. } => {
                 NegotiationOutcome::UnsupportedRequestedCapability
                     .code()
                     .cause()
@@ -842,7 +1110,7 @@ impl UnavailabilityCause {
             | Self::NotMarkov(_)
             | Self::TotalAboveDrawRange { .. }
             | Self::NotStochastic { .. }
-            | Self::TimeLockedSample { .. }
+            | Self::NotStochasticIdleTail { .. }
             | Self::ConfidenceBeyondPrecision
             | Self::WeakAccessShape { .. }
             | Self::RecoveryView { .. }
@@ -859,6 +1127,7 @@ impl UnavailabilityCause {
             | Self::StatisticalRequest(_)
             | Self::ValueCheck { .. }
             | Self::ContractCheck { .. }
+            | Self::ContractCrossModelState { .. }
             | Self::ProtocolAnalysis(_) => Some("unsupported_projection"),
         }
     }
@@ -884,6 +1153,7 @@ impl UnavailabilityCause {
             | TemporalOutcome::InsufficientData(_)
             | TemporalOutcome::Pending
             | TemporalOutcome::Incomplete(_)
+            | TemporalOutcome::FamilyIncomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => None,
         }
     }
@@ -896,6 +1166,15 @@ impl UnavailabilityCause {
 /// (ADR-013 C-09) and a second spelling of it must be unrepresentable.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum InconclusiveCause {
+    /// The primary SMT solver and its independent cross-check disagree.
+    CrossCheckDisagreement {
+        /// The cross-checking tool.
+        tool: String,
+        /// The primary solver's verdict.
+        primary: CrossCheckVerdict,
+        /// The independent solver's verdict.
+        cross_check: CrossCheckVerdict,
+    },
     /// FR-059's recording assessment found an undecided obligation or an
     /// open/contradicted closure premise without a run limit.
     OpenHistory,
@@ -926,6 +1205,16 @@ pub enum InconclusiveCause {
     UndecidedSuccessor,
     /// The subject supplies no initial state.
     NoInitialState,
+    /// FR-126-AC-33: inexact fingerprint exploration completed without a
+    /// candidate, so this collision-risk bound cannot establish a proof.
+    FingerprintCollisionBound {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact run seed used by HMAC-SHA-256.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
+    },
     /// A liveness lasso exists only after memory-origin fairness constraints
     /// are omitted. It is diagnostic evidence, never a refutation or proof.
     RefutedIgnoringConstraints,
@@ -979,7 +1268,7 @@ pub enum InconclusiveCause {
     /// `replay.input_bytes` bound: the refusal's code
     /// (`stage_limit_exceeded`), its cause (`input-bytes-exceeded`) and the
     /// setting that raises the bound (`replay.input_bytes`), as
-    /// [`Self::LimitReached`] names its limit (FR-940-AC-22).
+    /// `LimitReached` names its limit (FR-940-AC-22).
     ReplayRefusedAtBound {
         /// The refusal's catalog code.
         code: Code,
@@ -989,6 +1278,17 @@ pub enum InconclusiveCause {
         setting: &'static str,
         /// The original numeric byte bound and full attempted input size.
         exceeded: crate::BoundExceeded,
+    },
+    /// A replay re-read stopped at a stage limit other than
+    /// `replay.input_bytes` (an `i2.*` reader or native-join limit): the
+    /// refusal's code, and the limit itself, which names its setting, its
+    /// configured bound and the count the refused charge would have reached
+    /// (FR-255-AC-58, FR-255 Behavior 1).
+    ReplayRefusedAtLimit {
+        /// The refusal's catalog code.
+        code: Code,
+        /// The limit reached.
+        limit: Box<fsl_foundation::diagnostic::LimitExceeded>,
     },
     /// A requested package or refinement identity differs from the current
     /// package or refinement identity (FR-149, FR-282, FR-331).
@@ -1009,7 +1309,8 @@ pub enum InconclusiveCause {
     /// vacuous.
     NoAdmittedBehaviour,
     /// FR-235 (ADR-026 CT-2): EN-6 found a violating symbolic lasso, but no
-    /// concrete timed lasso through it was found.
+    /// concrete timed lasso through it was found; or a finite trap stem that
+    /// cannot show its final delay (FSpec FR-712).
     LassoNotConcretized,
     /// AMC-rtb's high-mode criterion failed; the test is sufficient and
     /// not necessary, so it decides nothing (ADR-026 RT-6).
@@ -1124,6 +1425,16 @@ pub enum InconclusiveCause {
         /// The `premises` index of the first `component-guarantee` entry the
         /// request does not hold or does not settle `proved`.
         premise: u64,
+    },
+    /// FSpec FR-331 `proof-not-certified{basis, certification}`: the request
+    /// requires certified proofs and no core check stands behind this one.
+    /// Only the certified-proof requirement constructs it (FSL FR-1052).
+    ProofNotCertified {
+        /// The basis of the proof; none for a planner result, which has no
+        /// basis object.
+        basis: Option<Box<ProofBasis>>,
+        /// Who stands behind the proof.
+        certification: Certification,
     },
     /// ADR-036 PA-20 (FSL FR-573): a protocol analysis that settled
     /// `inconclusive` for a cause other than its horizon, which settles
@@ -1246,13 +1557,34 @@ impl InconclusiveCause {
                     exceeded: *exceeded,
                 }
             }
+            ReplayRefusal::Package(admission)
+            | ReplayRefusal::PackageWithIdentity {
+                refusal: admission, ..
+            } => match admission.limit() {
+                Some(limit) => Self::ReplayRefusedAtLimit {
+                    code: refusal.code(),
+                    limit: Box::new(limit),
+                },
+                None => Self::ReplayRefused(refusal.code()),
+            },
+            ReplayRefusal::Recompile {
+                refusal: compile, ..
+            } => match &**compile {
+                crate::spine::CompileRefusal::Limit(limit) => Self::ReplayRefusedAtLimit {
+                    code: refusal.code(),
+                    limit: Box::new(limit.clone()),
+                },
+                _ => Self::ReplayRefused(refusal.code()),
+            },
             _ => Self::ReplayRefused(refusal.code()),
         }
     }
 
     /// The cause's FR-331 wire spelling.
+    #[implements("FR-290-AC-16")]
     pub const fn as_str(&self) -> &'static str {
         match self {
+            Self::CrossCheckDisagreement { .. } => "cross-check-disagreement",
             Self::OpenHistory => "open-history",
             Self::KaniVacuousProof => KANI_VACUOUS_PROOF_KIND,
             Self::BoundReached { .. } => "bound-reached",
@@ -1260,6 +1592,7 @@ impl InconclusiveCause {
             Self::HypothesesNotEstablished { .. } => "hypotheses-not-established",
             Self::UndecidedSuccessor => "undecided-successor",
             Self::NoInitialState => "no-initial-state",
+            Self::FingerprintCollisionBound { .. } => "fingerprint-collision-bound",
             Self::RefutedIgnoringConstraints => "refuted-ignoring-constraints",
             Self::NoInstance => "no-instance",
             Self::TemporalPending => "pending",
@@ -1271,7 +1604,9 @@ impl InconclusiveCause {
             Self::ProtocolAssumptionNotEstablished(_) => "protocol-assumption-not-established",
             Self::CertificateRejected { .. } => "certificate-rejected",
             Self::ReplayParity(_) => REPLAY_PARITY_KIND,
-            Self::ReplayRefused(_) | Self::ReplayRefusedAtBound { .. } => REPLAY_REFUSED_KIND,
+            Self::ReplayRefused(_)
+            | Self::ReplayRefusedAtBound { .. }
+            | Self::ReplayRefusedAtLimit { .. } => REPLAY_REFUSED_KIND,
             Self::StaleDependency { .. } => "stale-dependency",
             Self::ScalarAgrees(_) => "scalar-agrees",
             Self::SolverInconclusive { .. } => "solver-inconclusive",
@@ -1290,14 +1625,17 @@ impl InconclusiveCause {
             Self::PremiseUnproved { .. } => PREMISE_UNPROVED_KIND,
             Self::TransferNotPreserving { .. } => TRANSFER_NOT_PRESERVING_KIND,
             Self::ProviderAnswerUnconfirmed { .. } => PROVIDER_ANSWER_UNCONFIRMED_KIND,
+            Self::ProofNotCertified { .. } => PROOF_NOT_CERTIFIED_KIND,
             Self::ProtocolAnalysis(cause) => cause.as_str(),
         }
     }
 
     /// Bytes this cause adds to an encoded record beyond its fixed size:
     /// the nested witness records and failure of a parity disagreement.
+    #[implements("FR-069-AC-4")]
     fn measured_bytes(&self) -> usize {
         match self {
+            Self::CrossCheckDisagreement { tool, .. } => tool.len(),
             Self::KaniVacuousProof
             | Self::OpenHistory
             | Self::BoundReached { .. }
@@ -1305,6 +1643,7 @@ impl InconclusiveCause {
             | Self::HypothesesNotEstablished { .. }
             | Self::UndecidedSuccessor
             | Self::NoInitialState
+            | Self::FingerprintCollisionBound { .. }
             | Self::RefutedIgnoringConstraints
             | Self::NoInstance
             | Self::TemporalPending
@@ -1330,6 +1669,7 @@ impl InconclusiveCause {
             | Self::PremiseUnproved { .. }
             | Self::TransferNotPreserving { .. }
             | Self::ProviderAnswerUnconfirmed { .. }
+            | Self::ProofNotCertified { .. }
             | Self::ProtocolAnalysis(_) => 0,
             Self::SymmetryBroken { population, cause } => {
                 let SymmetryBrokenCause::InitialStatesNotClosed { generator, .. } = cause;
@@ -1350,7 +1690,9 @@ impl InconclusiveCause {
             }
             Self::WellDefinednessUnchecked { .. } => 0,
             Self::ReplayParity(cause) => cause.measured_bytes(),
-            Self::ReplayRefused(_) | Self::ReplayRefusedAtBound { .. } => 0,
+            Self::ReplayRefused(_)
+            | Self::ReplayRefusedAtBound { .. }
+            | Self::ReplayRefusedAtLimit { .. } => 0,
             Self::ScalarAgrees(agreement) => agreement.measured_bytes(),
         }
     }
@@ -1425,12 +1767,28 @@ pub enum TerminalValue {
     Inconclusive(InconclusiveCause),
     /// A backend result of `failed`: the tool itself failed.
     Failed,
+    /// FR-331's provider-defined failure while reading or writing model-check
+    /// spill storage.
+    SpillStorageFailed(SpillStorageFailure),
     /// FR-291: a `failed` result whose cause is a plugin-run failure.
     ToolFailed(ToolFailure),
     /// FR-192: a completed statistical run's `measured` result, on its own
     /// axis with no truth and no basis; never proof evidence (ADR-024
     /// SV-1, SV-10).
     Measured(Box<StatisticalVerdict>),
+}
+
+/// FR-331's stable cause for a model-check scratch-store failure.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpillStorageFailure {
+    /// The affected frontier or seen set.
+    pub store: &'static str,
+    /// The failed create/read/write/flush/verify/close/remove operation.
+    pub operation: &'static str,
+    /// Stable platform-neutral storage error category.
+    pub category: &'static str,
+    /// The affected segment, if the operation names one.
+    pub segment: Option<u64>,
 }
 
 impl ReportedInconclusiveCause {
@@ -1489,7 +1847,9 @@ impl TerminalValue {
             Self::Declined { .. } => Category::Refusal,
             Self::Unsupported(_) => Category::Unsupported,
             Self::Incomplete(_) => Category::Incomplete,
-            Self::Failed | Self::ToolFailed(_) => Category::InternalFailure,
+            Self::Failed | Self::SpillStorageFailed(_) | Self::ToolFailed(_) => {
+                Category::InternalFailure
+            }
             // FR-192 (ADR-024 RU-2): a rejected measurement fails the
             // pipeline as a violation does.
             Self::Measured(verdict) => match verdict.decision {
@@ -1527,6 +1887,7 @@ impl TerminalValue {
             | Self::Unsupported(_)
             | Self::Incomplete(_)
             | Self::Failed
+            | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_)
             | Self::Measured(_) => None,
         }
@@ -1586,9 +1947,10 @@ impl TerminalValue {
             | Self::Refuted
             | Self::Declined { .. }
             | Self::Unsupported(_)
-            | Self::Incomplete(_)
             | Self::Failed
+            | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_) => 0,
+            Self::Incomplete(cause) => cause.measured_bytes(),
             Self::Measured(verdict) => verdict.measured_bytes(),
         }
     }
@@ -1599,7 +1961,7 @@ impl TerminalValue {
 /// (ADR-013 O-24), and a consumer joins on the index, never on text.
 ///
 /// filament:canonical
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct TerminalRecord {
     request_index: RequestIndex,
     /// The producing backend, present when this record was settled from a
@@ -1608,6 +1970,11 @@ pub struct TerminalRecord {
     /// and are completed with the envelope's manifest identity on read.
     backend: Option<BackendId>,
     value: TerminalValue,
+    /// What the SMT backend reported of its independent cross-check: a run
+    /// on a `proved` record alone, or the warning that none ran (FR-290).
+    cross_check: Option<CrossCheckRun>,
+    /// Non-semantic warnings retained from the model-check settlement.
+    warnings: Vec<RecordedWarning>,
     replay: Option<ReplayResult>,
     protocol_analysis_key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
     protocol_analysis_root: Option<crate::RuntimeValuePath>,
@@ -1629,9 +1996,85 @@ pub struct TerminalRecord {
     /// The `detail` of `diagnostic` for a record an engine settled, naming
     /// what the refusal concerns (a replayed trace step's position).
     diagnostic_detail: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Backend spelling retained while the actual reference runtime was live.
+    /// The original native cause remains in `value` for settlement and replay.
+    backend_transition: Option<crate::ReferenceOutput>,
+    backend_verdict: Option<crate::ReferenceOutput>,
+    backend_basis: Option<crate::ReferenceOutput>,
 }
 
+impl PartialEq for TerminalRecord {
+    fn eq(&self, other: &Self) -> bool {
+        self.request_index == other.request_index
+            && self.backend == other.backend
+            && self.value == other.value
+            && self.cross_check == other.cross_check
+            && self.replay == other.replay
+            && self.protocol_analysis_key == other.protocol_analysis_key
+            && self.protocol_analysis_root == other.protocol_analysis_root
+            && self.diagnostic == other.diagnostic
+            && self.exact_certificate == other.exact_certificate
+            && self.exact_certificate_document == other.exact_certificate_document
+            && self.exact_counterpart_document == other.exact_counterpart_document
+            && self.disposition_detail == other.disposition_detail
+            && self.disposed == other.disposed
+            && self.diagnostic_detail == other.diagnostic_detail
+    }
+}
+
+impl Eq for TerminalRecord {}
+
 impl TerminalRecord {
+    /// Retain the backend transition spelling of the original native cause.
+    #[must_use]
+    #[implements("FR-940-AC-61")]
+    pub fn with_backend_transition(mut self, transition: crate::ReferenceOutput) -> Self {
+        self.backend_transition = Some(transition);
+        self
+    }
+
+    /// The backend spelling prepared against the cause's actual runtime.
+    pub fn backend_transition(&self) -> Option<&crate::ReferenceOutput> {
+        self.backend_transition.as_ref()
+    }
+
+    /// Retain the complete backend verdict prepared by the original runtime.
+    #[must_use]
+    pub fn with_backend_verdict(mut self, verdict: crate::ReferenceOutput) -> Self {
+        self.backend_verdict = Some(verdict);
+        self
+    }
+
+    /// Borrow the complete backend verdict without rebuilding its references.
+    pub fn backend_verdict(&self) -> Option<&crate::ReferenceOutput> {
+        self.backend_verdict.as_ref()
+    }
+
+    /// Retain the complete basis spelling prepared against its actual runtime.
+    #[must_use]
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
+    pub fn with_backend_basis(mut self, basis: crate::ReferenceOutput) -> Self {
+        self.backend_basis = Some(basis);
+        self
+    }
+
+    /// Borrow the backend basis without changing the native proof value.
+    pub fn backend_basis(&self) -> Option<&crate::ReferenceOutput> {
+        self.backend_basis.as_ref()
+    }
+
+    /// Preserve a backend output refusal's existing catalog diagnostic and
+    /// member pointer beside the settlement that classified its typed cause.
+    #[must_use]
+    pub fn with_reference_output_error(mut self, error: &crate::ReferenceOutputError) -> Self {
+        self.diagnostic = Some(error.catalog_code());
+        self.diagnostic_detail = Some(serde_json::Map::from_iter([(
+            "pointer".to_owned(),
+            serde_json::Value::String(error.pointer().to_owned()),
+        )]));
+        self
+    }
+
     /// Build a refuted terminal record from a replay result that reproduced
     /// a violation.  The backend identity is required evidence for the
     /// producing provider; a replay that did not settle `violation` is
@@ -1714,7 +2157,12 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: false,
+            cross_check: None,
+            warnings: Vec::new(),
         })
     }
 
@@ -1735,6 +2183,7 @@ impl TerminalRecord {
     ///
     /// A record is produced only from the matching certified settlement;
     /// callers cannot label an uncertified result as an accepted SMT proof.
+    #[implements("FR-290-AC-16")]
     pub fn proved_by_smt_proof(
         request_index: RequestIndex,
         backend: BackendId,
@@ -1751,11 +2200,11 @@ impl TerminalRecord {
         {
             return None;
         }
-        Some(Self::with_backend(
-            request_index,
-            backend,
-            settlement.value().clone(),
-        ))
+        // A cross-check the table refuses yields no record: the caller faults
+        // rather than settling a proof whose cross-check was lost.
+        Self::with_backend(request_index, backend, settlement.value().clone())
+            .settled_beside_handed_cross_check(settlement)
+            .ok()
     }
 
     /// A `proved` record for a supplied finite trace that replayed step by step
@@ -1771,20 +2220,6 @@ impl TerminalRecord {
         )
     }
 
-    /// A proof established by a first-party engine after it fully explored
-    /// its finite closed decision product, without an independently checked
-    /// certificate.
-    pub fn proved_by_exhaustive_engine(request_index: RequestIndex, backend: BackendId) -> Self {
-        Self::with_backend(
-            request_index,
-            backend,
-            TerminalValue::Proved {
-                basis: ProofBasis::Exhaustive,
-                certification: Certification::Uncertified,
-            },
-        )
-    }
-
     /// FR-203: a `proved` record with basis `ExactValue` for an exact
     /// probability the EN-5 certificate checker accepted. The accepted check
     /// is the only evidence taken: its value is the record's value, and a
@@ -1796,9 +2231,11 @@ impl TerminalRecord {
         backend: BackendId,
         check: &crate::probability_certificate::ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
-        binding: Option<ExactBinding>,
+        binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        if let crate::ExactProbabilityCertificateCheck::AcceptedVacuous(accepted) = check {
+        if let crate::ExactProbabilityCertificateCheck::AcceptedVacuous(accepted)
+        | crate::ExactProbabilityCertificateCheck::AcceptedInfinite(accepted) = check
+        {
             let mut record = Self::with_backend(
                 request_index,
                 backend,
@@ -1815,67 +2252,12 @@ impl TerminalRecord {
         else {
             return None;
         };
-        let value = ExactRational::new(accepted.value().clone());
-        let entries = match accepted.initial_values() {
-            Some(coverage) => {
-                if coverage.is_empty()
-                    || coverage.first().map(|(initial, _)| *initial) != Some(0)
-                    || coverage
-                        .windows(2)
-                        .any(|pair| pair[1].0 != pair[0].0 && pair[1].0 != pair[0].0 + 1)
-                {
-                    return None;
-                }
-                let entries = coverage
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(position, (initial, value))| {
-                        value.as_ref().map(|value| ExactEntry {
-                            initial: *initial,
-                            binding: accepted
-                                .initial_bindings()
-                                .and_then(|bindings| bindings.get(position))
-                                .cloned()
-                                .flatten(),
-                            instance: accepted
-                                .initial_instances()
-                                .and_then(|instances| instances.get(position))
-                                .cloned()
-                                .flatten(),
-                            value: ExactOrBounds::Exact {
-                                value: ExactRational::new(value.clone()),
-                            },
-                            extremum,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                if entries.is_empty() {
-                    return None;
-                }
-                entries
-            }
-            None => vec![ExactEntry {
-                initial: 0,
-                binding,
-                instance: None,
-                value: ExactOrBounds::Exact {
-                    value: value.clone(),
-                },
-                extremum,
-            }],
-        };
-        if !accepted.initial_entries_match(&entries) {
-            return None;
-        }
+        let basis = ProofBasis::from_exact_probability(check, extremum, binding)?;
         let mut record = Self::with_backend(
             request_index,
             backend,
             TerminalValue::Proved {
-                basis: ProofBasis::ExactValue {
-                    value: value.clone(),
-                    entries,
-                    reductions: Vec::new(),
-                },
+                basis,
                 certification: Certification::Certified,
             },
         );
@@ -1898,52 +2280,22 @@ impl TerminalRecord {
         counterpart: &crate::ExactProbabilityCertificateCheck,
         method: BoundsMethod,
         extremum: Option<Extremum>,
-        binding: Option<ExactBinding>,
+        binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
-        let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
+        let basis =
+            ProofBasis::from_probability_bounds(claim, counterpart, method, extremum, binding)?;
+        let (
+            crate::ExactProbabilityCertificateCheck::Accepted(claim),
+            crate::ExactProbabilityCertificateCheck::Accepted(counterpart),
+        ) = (claim, counterpart)
+        else {
             return None;
         };
-        if claim.initial_values().is_some() || counterpart.initial_values().is_some() {
-            return None;
-        }
-        let (lower, upper) = match (claim.bound()?, counterpart.bound()?) {
-            (SubsystemBoundKind::Lower, SubsystemBoundKind::Upper) => (claim, counterpart),
-            (SubsystemBoundKind::Upper, SubsystemBoundKind::Lower) => (counterpart, claim),
-            _ => return None,
-        };
-        let side_kind = match claim.side() {
-            crate::ProbabilityBoundSide::AtLeast => SubsystemBoundKind::Lower,
-            crate::ProbabilityBoundSide::AtMost => SubsystemBoundKind::Upper,
-        };
-        if claim.bound()? != side_kind || lower.value() > upper.value() {
-            return None;
-        }
-        let (lower_value, upper_value) = (
-            ExactRational::new(lower.value().clone()),
-            ExactBound::Finite(ExactRational::new(upper.value().clone())),
-        );
         let mut record = Self::with_backend(
             request_index,
             backend,
             TerminalValue::Proved {
-                basis: ProofBasis::ValueBounds {
-                    lower: lower_value.clone(),
-                    upper: upper_value.clone(),
-                    method,
-                    exploration: BoundsExploration::Complete,
-                    entries: vec![ExactEntry {
-                        initial: 0,
-                        binding,
-                        instance: None,
-                        value: ExactOrBounds::Bounds {
-                            lower: lower_value,
-                            upper: upper_value,
-                        },
-                        extremum,
-                    }],
-                    reductions: Vec::new(),
-                },
+                basis,
                 certification: Certification::Certified,
             },
         );
@@ -1961,43 +2313,18 @@ impl TerminalRecord {
         upper: ExactBound,
         method: BoundsMethod,
         extremum: Option<Extremum>,
-        binding: Option<ExactBinding>,
+        binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
-        let Accepted(claim) = claim else {
+        let basis =
+            ProofBasis::from_partial_probability_bounds(claim, upper, method, extremum, binding)?;
+        let crate::ExactProbabilityCertificateCheck::Accepted(claim) = claim else {
             return None;
         };
-        if claim.bound()? != SubsystemBoundKind::Lower {
-            return None;
-        }
-        if let ExactBound::Finite(upper) = &upper {
-            if claim.value() > upper.value() {
-                return None;
-            }
-        }
-        let lower = ExactRational::new(claim.value().clone());
-        let entry_upper = upper.clone();
         let mut record = Self::with_backend(
             request_index,
             backend,
             TerminalValue::Proved {
-                basis: ProofBasis::ValueBounds {
-                    lower: lower.clone(),
-                    upper,
-                    method,
-                    exploration: BoundsExploration::Partial,
-                    entries: vec![ExactEntry {
-                        initial: 0,
-                        binding,
-                        instance: None,
-                        value: ExactOrBounds::Bounds {
-                            lower,
-                            upper: entry_upper,
-                        },
-                        extremum,
-                    }],
-                    reductions: Vec::new(),
-                },
+                basis,
                 certification: Certification::Certified,
             },
         );
@@ -2071,6 +2398,18 @@ impl TerminalRecord {
             .then(|| Self::with_backend(request_index, backend, TerminalValue::Refuted))
     }
 
+    /// FR-922-AC-6: settle an expected-elapsed refutation only from the
+    /// checker's own acceptance of the refuting chain.
+    pub fn refuted_by_timed_chain(
+        request_index: RequestIndex,
+        backend: BackendId,
+        item: &crate::ObligationIdentity,
+        reproduced: &crate::ReproducedTimedChain,
+    ) -> Option<Self> {
+        (item == reproduced.item())
+            .then(|| Self::with_backend(request_index, backend, TerminalValue::Refuted))
+    }
+
     /// FSpec FR-483: a `refuted` record whose `contract-counterexample` the
     /// native replay reproduced. The token is the only evidence accepted.
     pub fn refuted_by_contract(
@@ -2109,6 +2448,32 @@ impl TerminalRecord {
         record.protocol_analysis_key = key;
         record.protocol_analysis_root = root;
         record
+    }
+
+    /// Settle a proof that is not `certified` `inconclusive`,
+    /// `proof-not-certified`, for a request that requires certified proofs.
+    /// Every other record is unchanged.
+    #[implements(
+        "FR-1052-AC-1",
+        "FR-1052-AC-2",
+        "FR-1052-AC-3",
+        "FR-1052-AC-4",
+        "FR-1052-AC-5"
+    )]
+    pub fn require_certified(&mut self) {
+        let TerminalValue::Proved {
+            basis,
+            certification,
+        } = &self.value
+        else {
+            return;
+        };
+        if CertificationPolicy::RequireCertified.withholds(*certification) {
+            self.value = TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
+                basis: Some(Box::new(basis.clone())),
+                certification: *certification,
+            });
+        }
     }
 
     /// Build a tested record with the producing backend identity.
@@ -2162,7 +2527,12 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
+            cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2210,7 +2580,12 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
+            cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2239,8 +2614,36 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
+            cross_check: None,
+            warnings: Vec::new(),
         }
+    }
+
+    /// Settle an item whose output needs an unavailable package graph.
+    /// The original stop code determines its category; the diagnostic keeps
+    /// the stop's typed cause and detail without retaining unavailable ids.
+    #[implements("FR-621-AC-30")]
+    pub fn disposition_unavailable_graph(
+        request_index: RequestIndex,
+        code: Code,
+        diagnostic: CatalogCode,
+        detail: serde_json::Map<String, serde_json::Value>,
+    ) -> Self {
+        let mut record = Self::disposition_invalid_request(request_index, diagnostic, detail);
+        record.value = match code.category() {
+            Category::Incomplete => TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+            Category::Unsupported => TerminalValue::Unsupported(UnavailabilityCause::Disposition),
+            Category::InternalFailure => TerminalValue::Failed,
+            _ => TerminalValue::Declined {
+                cause: ProofRefusalCause::InvalidInput,
+                code: DeclineCode::Fsl(code),
+            },
+        };
+        record
     }
 
     /// Build a failed record settled before an engine ran, with no producing
@@ -2259,7 +2662,12 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
+            cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2321,6 +2729,19 @@ impl TerminalRecord {
         diagnostic: CatalogCode,
     ) -> Self {
         Self::failed(request_index, backend).with_diagnostic(Some(diagnostic))
+    }
+
+    /// Build a failed record with FR-331's typed spill-storage cause.
+    pub fn spill_storage_failed(
+        request_index: RequestIndex,
+        backend: BackendId,
+        cause: SpillStorageFailure,
+    ) -> Self {
+        Self::with_backend(
+            request_index,
+            backend,
+            TerminalValue::SpillStorageFailed(cause),
+        )
     }
 
     /// The record of a settled state-graph instance (FR-169) produced by
@@ -2436,7 +2857,12 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: Some(detail),
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: false,
+            cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2465,7 +2891,12 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: Some(detail),
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: false,
+            cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2492,7 +2923,12 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
+            cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2532,7 +2968,12 @@ impl TerminalRecord {
             },
             disposition_detail: disposed.then(serde_json::Map::new),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed,
+            cross_check: None,
+            warnings: Vec::new(),
             exact_certificate: None,
             exact_certificate_document: None,
             exact_counterpart_document: None,
@@ -2566,7 +3007,12 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: false,
+            cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2605,6 +3051,22 @@ impl TerminalRecord {
     /// The FR-331 result value this record carries.
     pub fn value(&self) -> &TerminalValue {
         &self.value
+    }
+
+    /// The non-semantic FR-331 warnings, including an absent cross-check.
+    #[implements("FR-226-AC-6")]
+    pub fn warnings(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
+        self.warnings
+            .iter()
+            .cloned()
+            .chain(self.cross_check_warning())
+    }
+
+    /// Retain the warnings established by the model-check settlement.
+    #[implements("FR-226-AC-6")]
+    pub(crate) fn with_warnings(mut self, warnings: Vec<RecordedWarning>) -> Self {
+        self.warnings = warnings;
+        self
     }
 
     /// The producing backend evidence, when this record came from a public
@@ -2764,29 +3226,39 @@ pub struct BackendProviderSource {
 /// The reader's own measurement of `source`'s encoded size (FR-069-AC-4):
 /// the provider and record backend identities' byte lengths, a fixed
 /// per-item allowance for the index and terminal value, and the retained
-/// replay and nested cause bytes. No caller-declared number can understate
-/// an oversized item list past the bound (B3).
-fn measured_encoded_bytes(source: &BackendProviderSource) -> usize {
-    source.backend_identity.len()
-        + source
-            .items
-            .iter()
-            .map(|record| {
-                std::mem::size_of::<RequestIndex>()
-                    + std::mem::size_of::<TerminalValue>()
-                    + record.value().measured_bytes()
-                    + record.backend().map_or(0, |backend| backend.as_str().len())
-                    + record
-                        .replay_result()
-                        .map_or(0, crate::result::measured_encoded_bytes)
+/// replay, cross-check, warning and nested cause bytes. No caller-declared number can
+/// understate an oversized item list past the bound (B3).
+#[implements("FR-069-AC-4", "FR-226-AC-6")]
+fn measured_encoded_bytes(source: &BackendProviderSource) -> u128 {
+    source.items.iter().fold(
+        u128::try_from(source.backend_identity.len()).unwrap_or(u128::MAX),
+        |bytes, record| {
+            let retained = [
+                std::mem::size_of::<RequestIndex>(),
+                std::mem::size_of::<TerminalValue>(),
+                record.value().measured_bytes(),
+                record.backend().map_or(0, |backend| backend.as_str().len()),
+                record.cross_check_bytes(),
+                record
+                    .replay_result()
+                    .map_or(0, crate::result::measured_encoded_bytes),
+            ]
+            .into_iter()
+            .fold(bytes, |bytes, part| {
+                bytes.saturating_add(u128::try_from(part).unwrap_or(u128::MAX))
+            });
+            record.warnings.iter().fold(retained, |bytes, warning| {
+                bytes.saturating_add(warning.measured_bytes())
             })
-            .sum::<usize>()
+        },
+    )
 }
 
 /// FR-069's reader: read every item of `source` into its
 /// [`ProofResultEnvelope`], refusing before any `results`/`dispositions`/
 /// `counterexamples`/`accounting` member is read if the encoded size is over
 /// the configured reader bound (FR-069-AC-4).
+#[implements("FR-069-AC-4", "FR-226-AC-6")]
 #[ix_trace_rs::string_edge]
 pub fn read_backend_provider_envelope(
     source: &BackendProviderSource,
@@ -2794,7 +3266,14 @@ pub fn read_backend_provider_envelope(
 ) -> Result<Vec<ProofResultEnvelope>, ProofResultRefusal> {
     // The bound check happens strictly first: nothing below this point
     // touches `source.items` until it has passed.
-    BoundExceeded::check(measured_encoded_bytes(source), limits)?;
+    let actual = measured_encoded_bytes(source);
+    if actual > u128::from(limits.input_bytes) {
+        return Err(BoundExceeded {
+            bound: limits.input_bytes,
+            actual,
+        }
+        .into());
+    }
 
     let backend = BackendId::new(source.backend_identity.clone());
     for record in &source.items {
@@ -2974,11 +3453,228 @@ mod tests {
     use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use ix_trace_rs::trace;
 
+    #[trace("FR-621-AC-30")]
+    #[test]
+    fn an_unavailable_graph_disposition_retains_the_stop_category_and_cause() {
+        for (code, cause, expected) in [
+            (
+                Code::MissingDeclaration,
+                "missing-selection",
+                Category::Refusal,
+            ),
+            (
+                Code::StageLimitExceeded,
+                "output-bytes-exceeded",
+                Category::Incomplete,
+            ),
+            (
+                Code::UnsupportedConstruct,
+                "not-yet-implemented",
+                Category::Unsupported,
+            ),
+        ] {
+            let diagnostic = CatalogCode::new(code.as_str(), cause);
+            let record = TerminalRecord::disposition_unavailable_graph(
+                RequestIndex::new(3),
+                code,
+                diagnostic,
+                serde_json::Map::new(),
+            );
+            assert_eq!(record.value().category(), expected);
+            assert_eq!(record.request_index(), RequestIndex::new(3));
+            assert_eq!(record.diagnostic(), Some(diagnostic));
+            assert!(record.settled_by_disposition());
+            assert!(record.backend().is_none());
+        }
+    }
+
     fn source(items: Vec<TerminalRecord>) -> BackendProviderSource {
         BackendProviderSource {
             backend_identity: "kani-backend-1".to_owned(),
             items,
         }
+    }
+
+    /// FR-069-AC-4: semantic-incomplete terminal causes retain owned catalog
+    /// field bytes in the reader measurement and enforce the exact boundary.
+    #[trace("FR-069-AC-4")]
+    #[test]
+    fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
+        use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+
+        let terminal = |fields: Option<std::collections::BTreeMap<String, String>>| {
+            TerminalRecord::incomplete(
+                RequestIndex::new(0),
+                BackendId::new("kani-backend-1"),
+                IncompleteCause::FamilySemanticIncomplete(Box::new(SemanticIncomplete {
+                    code: "semantic_incomplete".to_owned(),
+                    cause: "missing-value".to_owned(),
+                    fields,
+                    occurrence_index: Some(2),
+                })),
+            )
+        };
+        let bare = source(vec![terminal(None)]);
+        let result = source(vec![terminal(Some(std::collections::BTreeMap::from([(
+            "field".to_owned(),
+            "Aλ".to_owned(),
+        )])))]);
+        let measured = measured_encoded_bytes(&result);
+        let expected_field_bytes = "field".len() + "Aλ".len();
+        assert_eq!(
+            measured - measured_encoded_bytes(&bare),
+            u128::try_from(expected_field_bytes).expect("small field payload")
+        );
+
+        let exact = ReplayLimits::default()
+            .with_input_bytes(u64::try_from(measured).expect("small semantic incomplete result"));
+        assert!(read_backend_provider_envelope(&result, exact).is_ok());
+        let one_short = ReplayLimits::default().with_input_bytes(
+            u64::try_from(measured - 1).expect("small semantic incomplete result"),
+        );
+        assert_eq!(
+            read_backend_provider_envelope(&result, one_short),
+            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: one_short.input_bytes,
+                actual: measured,
+            }))
+        );
+    }
+
+    /// A completed verdict with no test and no witness.
+    fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict {
+        use crate::statistical::{
+            Confidence, Coverage, StatisticalBasis, StatisticalMethod, StatisticalProvenance,
+        };
+        use filament_exact::{Integer, Rational};
+        use filament_semantic_value::selection::DefinitionRef;
+
+        let half = Rational::new(Integer::one(), Integer::from(2_u64)).unwrap();
+        StatisticalVerdict {
+            decision,
+            bound: crate::statistical::VerdictBound {
+                form: crate::statistical::ClaimForm::Probability,
+                comparison: crate::statistical::BoundComparison::GreaterOrEqual,
+                threshold: half.clone(),
+                level: None,
+            },
+            estimate: None,
+            interval: None,
+            quantile: None,
+            basis: StatisticalBasis {
+                method: StatisticalMethod::Okamoto,
+                delay_grid_bits: None,
+                confidence: Confidence::new(half.clone(), half.clone(), half.clone()).unwrap(),
+                samples: 0,
+                draws: 0,
+                tests: 0,
+                alpha_per_test: half.clone(),
+                beta_per_test: half,
+                coverage: Coverage::FiniteSample,
+            },
+            provenance: StatisticalProvenance {
+                seed: 0,
+                sampler: DefinitionRef::new("test", "sampler").unwrap(),
+                timed_horizon: None,
+                delay_grid_bits: None,
+                max_sample_steps: None,
+                tests: Vec::new(),
+            },
+            tests: Vec::new(),
+            witnesses: Vec::new(),
+            witnesses_found: 0,
+        }
+    }
+
+    /// The spelled JSON a verdict holds per witness counts toward the
+    /// reader bound: a bound that admits the verdict without it refuses the
+    /// same verdict with it, naming exactly its bytes.
+    #[trace("TC-178", "FR-069-AC-4")]
+    #[test]
+    fn a_spelled_witness_counts_toward_the_reader_bound() {
+        use crate::statistical::{Decision, SampledWitness, WitnessValue};
+
+        let witness = |wire: Option<serde_json::Value>| SampledWitness {
+            test: 0,
+            trace: 0,
+            steps: Vec::new(),
+            path_probability: filament_exact::Rational::new(
+                filament_exact::Integer::one(),
+                filament_exact::Integer::one(),
+            )
+            .expect("one"),
+            value: WitnessValue::Event(false),
+            end: None,
+            wire: wire.map(Ok),
+        };
+        let provider = |wire: Option<serde_json::Value>| {
+            let mut verdict = verdict_of(Decision::Rejected);
+            verdict.witnesses = vec![witness(wire)];
+            source(vec![TerminalRecord::from_value(
+                RequestIndex::new(0),
+                TerminalValue::Measured(Box::new(verdict)),
+            )])
+        };
+        // `{"text":"` and `"}` are 11 bytes around 4096 more.
+        let spelled = serde_json::json!({"text": "x".repeat(4096)});
+        let bare = provider(None);
+        let limits = ReplayLimits::default().with_input_bytes(
+            u64::try_from(measured_encoded_bytes(&bare)).expect("a small record"),
+        );
+
+        assert!(read_backend_provider_envelope(&bare, limits).is_ok());
+        assert_eq!(
+            read_backend_provider_envelope(&provider(Some(spelled)), limits),
+            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: limits.input_bytes,
+                actual: u128::from(limits.input_bytes) + 4107,
+            }))
+        );
+    }
+
+    /// The spelled `over` binding a verdict holds per test counts toward the
+    /// reader bound as well.
+    #[trace("TC-178", "FR-069-AC-4")]
+    #[test]
+    fn a_spelled_test_binding_counts_toward_the_reader_bound() {
+        use crate::statistical::{Decision, TestProvenance, TraceRange};
+
+        let provider = |binding_wire: Option<serde_json::Value>| {
+            let mut verdict = verdict_of(Decision::Rejected);
+            verdict.provenance.tests = (0..2)
+                .map(|index| TestProvenance {
+                    index,
+                    initial: 0,
+                    binding: None,
+                    reference: None,
+                    binding_wire: binding_wire.clone(),
+                    traces: TraceRange {
+                        first: 0,
+                        step: 2,
+                        count: 0,
+                    },
+                })
+                .collect();
+            source(vec![TerminalRecord::from_value(
+                RequestIndex::new(0),
+                TerminalValue::Measured(Box::new(verdict)),
+            )])
+        };
+        // `{"text":"` and `"}` are 11 bytes around 4096 more, once per test.
+        let spelled = serde_json::json!({"text": "x".repeat(4096)});
+        let bare = provider(None);
+        let limits = ReplayLimits::default().with_input_bytes(
+            u64::try_from(measured_encoded_bytes(&bare)).expect("a small record"),
+        );
+
+        assert!(read_backend_provider_envelope(&bare, limits).is_ok());
+        assert_eq!(
+            read_backend_provider_envelope(&provider(Some(spelled)), limits),
+            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: limits.input_bytes,
+                actual: u128::from(limits.input_bytes) + 2 * 4107,
+            }))
+        );
     }
 
     fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
@@ -3279,47 +3975,7 @@ mod tests {
                     .expect("FR-331 ResultValue entry is a string")
             })
             .collect();
-        let measured = |decision| {
-            use crate::statistical::{
-                Confidence, Coverage, StatisticalBasis, StatisticalMethod, StatisticalProvenance,
-            };
-            use fsl_foundation::selection::DefinitionRef;
-
-            let half = Rational::new(Integer::one(), Integer::from(2_u64)).unwrap();
-            TerminalValue::Measured(Box::new(StatisticalVerdict {
-                decision,
-                bound: crate::statistical::VerdictBound {
-                    form: crate::statistical::ClaimForm::Probability,
-                    comparison: crate::statistical::BoundComparison::GreaterOrEqual,
-                    threshold: half.clone(),
-                    level: None,
-                },
-                estimate: None,
-                interval: None,
-                quantile: None,
-                basis: StatisticalBasis {
-                    method: StatisticalMethod::Okamoto,
-                    delay_grid_bits: None,
-                    confidence: Confidence::new(half.clone(), half.clone(), half.clone()).unwrap(),
-                    samples: 0,
-                    draws: 0,
-                    tests: 0,
-                    alpha_per_test: half.clone(),
-                    beta_per_test: half,
-                    coverage: Coverage::FiniteSample,
-                },
-                provenance: StatisticalProvenance {
-                    seed: 0,
-                    sampler: DefinitionRef::new("test", "sampler").unwrap(),
-                    timed_horizon: None,
-                    delay_grid_bits: None,
-                    max_sample_steps: None,
-                    tests: Vec::new(),
-                },
-                tests: Vec::new(),
-                witnesses: Vec::new(),
-            }))
-        };
+        let measured = |decision| TerminalValue::Measured(Box::new(verdict_of(decision)));
         let cases = [
             (
                 "proved",
@@ -3649,7 +4305,7 @@ mod tests {
     #[test]
     fn retained_witness_path_cannot_bypass_envelope_bound() {
         use filament_exact::{Origin, Role, Value};
-        use fsl_foundation::source::provenance::OccurrenceKey;
+        use filament_semantic_value::provenance::OccurrenceKey;
         use fsl_foundation::witness::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
         let occurrence = OccurrenceKey::new(
@@ -3755,7 +4411,7 @@ mod tests {
     #[test]
     fn retained_field_growth_increases_measured_size() {
         use filament_exact::{Integer, Origin, Role, Value};
-        use fsl_foundation::source::provenance::OccurrenceKey;
+        use filament_semantic_value::provenance::OccurrenceKey;
         use fsl_foundation::witness::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
         fn replay_source(replay: ReplayResult) -> BackendProviderSource {
@@ -3811,7 +4467,11 @@ mod tests {
                 crate::spine::default_accounting(0),
             ),
         ));
-        let mut cases: Vec<(&str, usize, usize)> = Vec::new();
+        let mut cases: Vec<(&str, u128, u128)> = Vec::new();
+        fn replay_size(replay: &ReplayResult) -> u128 {
+            u128::try_from(crate::result::measured_encoded_bytes(replay))
+                .expect("a retained usize byte count fits u128")
+        }
         let mut check = |name, before: &BackendProviderSource, after: &BackendProviderSource| {
             cases.push((
                 name,
@@ -3947,8 +4607,8 @@ mod tests {
         };
         cases.push((
             "input resolved regions Vec",
-            crate::result::measured_encoded_bytes(&input(Vec::new())),
-            crate::result::measured_encoded_bytes(&input(vec![region])),
+            replay_size(&input(Vec::new())),
+            replay_size(&input(vec![region])),
         ));
 
         let disagreeing = |cause: &str, is_witness: bool| {
@@ -3993,8 +4653,8 @@ mod tests {
         ] {
             cases.push((
                 name,
-                crate::result::measured_encoded_bytes(&disagreeing("x", is_witness)),
-                crate::result::measured_encoded_bytes(&disagreeing("xx", is_witness)),
+                replay_size(&disagreeing("x", is_witness)),
+                replay_size(&disagreeing("xx", is_witness)),
             ));
         }
 
@@ -4030,11 +4690,7 @@ mod tests {
                     )
                 }
             };
-            cases.push((
-                name,
-                crate::result::measured_encoded_bytes(&replay("9")),
-                crate::result::measured_encoded_bytes(&replay("99")),
-            ));
+            cases.push((name, replay_size(&replay("9")), replay_size(&replay("99"))));
         }
 
         for (name, before, after) in cases {
@@ -4239,6 +4895,41 @@ mod tests {
         });
         assert_eq!(json["upper"], "infinity");
         assert_eq!(json["exploration"], "partial");
+    }
+
+    #[trace("FR-1042-AC-11", "FR-125-AC-9", "FR-267-AC-32")]
+    #[test]
+    fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
+        let reference = |identity| {
+            ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new(identity).unwrap(),
+            )
+        };
+        let mut entry = ExactEntry {
+            initial: 0,
+            binding: Some(reference("m")),
+            instance: Some(reference("é")),
+            value: ExactOrBounds::Bounds {
+                lower: ExactRational::new(Rational::from_integer(1_i64.into())),
+                upper: ExactBound::Infinity,
+            },
+            extremum: Some(Extremum::Min),
+        };
+        let written = serde_json::to_value(&entry).unwrap();
+        assert_eq!(written["binding"]["identity"], "6d");
+        assert_eq!(written["instance"]["identity"], "c3a9");
+        for member in ["binding", "instance"] {
+            assert_eq!(written[member]["type"], "reference");
+            assert!(!written[member]["universe"].is_null());
+            assert!(!written[member]["object_type"].is_null());
+        }
+        entry.binding = None;
+        entry.instance = None;
+        let unbound = serde_json::to_value(&entry).unwrap();
+        assert!(unbound["binding"].is_null());
+        assert!(unbound["instance"].is_null());
     }
 }
 

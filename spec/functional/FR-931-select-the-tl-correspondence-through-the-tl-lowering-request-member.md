@@ -25,6 +25,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-095
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-267
+    type: depends_on
 ---
 # FR-931: Select the TL correspondence of a lowering through the tl_lowering request member
 
@@ -48,7 +50,13 @@ A `native-run/1` request (FR-026, FR-312) carrying a program unit, or a selected
 
 ## Outputs
 
-The run result document's `tl_lowering` record, or a request refusal.
+The `native-tl-lowering-result/1` document (ADR-037): `format` and the one
+member `tl_lowering`, the lowering record, declared once as
+`fsl_command::command::TlLoweringDocument`. An optional record member is
+omitted when absent and never written as `null`. A refused request writes the
+`native-run-result/2` command error (FR-267) instead. The strict reader
+`fsl_command::command::read_tl_lowering_result` returns either form, the
+record or the command error.
 
 ## Behavior
 
@@ -64,7 +72,8 @@ The run result document's `tl_lowering` record, or a request refusal.
 - `clause` SHALL name a temporal clause of the program unit by its declared
   name. A name that names no temporal clause SHALL refuse
   `missing_declaration`/`missing-name` naming `tl_lowering.clause` and the
-  name, exit 20.
+  name, exit 20, with `details` `{"member": "tl_lowering.clause", "name":
+  <the name>}`.
 
 ### The correspondence
 
@@ -74,7 +83,8 @@ The run result document's `tl_lowering` record, or a request refusal.
   byte for byte; these are the TL targets of FR-045's support table. Any other
   string SHALL refuse `unknown_profile`/`unsupported-selection`, exit 20,
   naming `tl_lowering.correspondence` and the value, before the unit is
-  compiled.
+  compiled; its `details` are `{"member": "tl_lowering.correspondence",
+  "value": <the value>}`.
 - The member fixes the surrounding-execution closure under which FR-527
   classifies the clause: `mltl.online-prefix/v1` classifies it under an open
   surrounding execution, and `mltl.closed-trace/v1`,
@@ -388,10 +398,15 @@ binder level (FSpec FR-440 "Binder levels") and so reuse a slot under
 different names. Printed this way, the binders keep their scopes:
 re-parsing the atom text binds every local read to the same binding site
 it was printed from, so every binder gets back its name, its level and
-its type, and so its parameter node id. FSL refuses a binder that shadows
-another visible binding (FSpec shared grammar, "lexical binders ... cannot
-shadow"), so a checked expression contains no shadowed name and the
-printed text needs no renaming to stay unambiguous. The grammar has no
+its type, and so its parameter node id. Under FSL FR-016 and FSpec FR-038, a
+`let` or quantifier binder may shadow a visible parameter for bare reads in
+its body; its initializer or domain is resolved before that binder is active.
+For this rule, temporal-clause `over`, trigger and capture binders are
+parameter-kind bindings and may be shadowed by a `let` or quantifier binder in
+a `holds` expression. Other active local binders, aliases and native
+declarations remain unshadowable. Because the printer emits each binding site's
+declared name and reparsing applies the same lexical scopes, shadowing does not
+require renaming to preserve binding sites. The grammar has no
 wildcard pattern: `_` is an ordinary identifier, so an arm written
 `Rect(_, h)` binds a binder named `_` and prints `Rect(_, h)`. Every binder
 the author wrote has a declared name, because every binding production binds
@@ -573,7 +588,7 @@ field order; a reference literal as `Q#"key"`.
 | --- | --- | --- |
 | FR-931-AC-1 | For the event-position clause `Low` (`on origin { always [0, 3] holds(c.versionNumber <= 2) }`), `tl_lowering` `{"clause": "Low"}` and `{"clause": "Low", "correspondence": "mltl.closed-trace/v1"}` each return `disposition` `supported`, `correspondence` `mltl.closed-trace/v1`, `formula` `G[0,3] p0` and an `atoms` entry for `p0`, exit 0; the two records are byte-equal. | Test (TC-2601) |
 | FR-931-AC-2 | For `Low`, `"correspondence": "mltl.online-prefix/v1"` returns `supported` under `mltl.online-prefix/v1`; `"correspondence": "mltl.origin-complete-history/v1"` returns `unsupported`, `classified` `mltl.closed-trace/v1`, `dimensions` `["direction"]`, no `formula`, exit 21. For a past-only clause `on origin { historically [0, 2] holds(c.versionNumber <= 2) }` the default is `mltl.origin-complete-history/v1`. The timed form of `Low`, over the ConfigVersion model timed by `dimension Time; unit ms : Time = rational(1, 1); time Config dense unit ms;` (FR-233-AC-5), under `filament.temporal.timed/v1` with no `clock` member (its default binding `model-time`, FR-233) and the body `always [0 ms, 3 ms] holds(c.versionNumber <= 2)`, checks and returns `unsupported` with no `classified` and no `formula`, exit 21. | Test (TC-2601) |
-| FR-931-AC-3 | `"correspondence": "mltl.closed-trace/v2"` refuses `unknown_profile`/`unsupported-selection` naming `tl_lowering.correspondence` and the value, exit 20; `"correspondence": 1`, `"correspondence": null`, a missing `clause`, an unknown member `formula`, `cross_evaluate` with both `trace` and `initial`, with neither, with `max_steps` 0, with a `timestamped` trace, and with a `lasso` trace (refused after classification, because `Low`'s default target reads a finite trace) each refuse `invalid-request` at stage `request`, exit 20, naming the member; `"clause": "Nothing"` refuses `missing_declaration`/`missing-name` naming `tl_lowering.clause`. No refusal writes a result document. | Test (TC-2602) |
+| FR-931-AC-3 | `"correspondence": "mltl.closed-trace/v2"` refuses `unknown_profile`/`unsupported-selection` naming `tl_lowering.correspondence` and the value, exit 20; `"correspondence": 1`, `"correspondence": null`, a missing `clause`, an unknown member `formula`, `cross_evaluate` with both `trace` and `initial`, with neither, with `max_steps` 0, with a `timestamped` trace, and with a `lasso` trace (refused after classification, because `Low`'s default target reads a finite trace) each refuse `invalid-request` at stage `request`, exit 20, naming the member; `"clause": "Nothing"` refuses `missing_declaration`/`missing-name` naming `tl_lowering.clause`. No refusal writes a result document. The first refusal's `details` are `{"member": "tl_lowering.correspondence", "value": "mltl.closed-trace/v2"}` and `"Nothing"`'s are `{"member": "tl_lowering.clause", "name": "Nothing"}`, and `read_native_run_result` and `read_tl_lowering_result` each read either as a command error. | Test (TC-2602) |
 | FR-931-AC-4 | `Low` with `cross_evaluate` `{"initial": S, "max_steps": 2}`, `S` AC-6's snapshot (config versions `a` and `b`, each with `versionNumber` 0, anchored at an initialization as FR-120 requires of an initial state, over the ConfigVersion model with `versionNumber: Int[0, 3]` and AC-6's `bump`, so each application enumerates at most 16 candidates), returns `cross_evaluation` with `traces` at least 2, `positions` at least `traces`, `agree` true and `faults` `[]`, exit 0; FR-757-AC-2's deliberately mis-mapped atom table (`p0` mapped to the negated leaf, supplied at the `fsl-command` library entry, never through the request) renders through the same record writer as one `correspondence-loss` fault naming `Low`, the trace index, the position and both verdicts, `agree` false, exit 30. | Test (TC-2603) |
 | FR-931-AC-5 | Only `fsl-command`'s manifest among the FSL workspace crates names `tl-syntax` or `tl-mltl` (ADR-011). | Inspection (TC-2603) |
 | FR-931-AC-6 | `Low` with `cross_evaluate` `{"initial": S, "max_steps": 2}`, `S` a snapshot anchored at an initialization holding config versions `a` and `b`, each with `versionNumber` 0, over the ConfigVersion model with `versionNumber: Int[0, 3]`, whose model steps `bump` (`versionNumber + 1`): the run evaluates both instances, `a` then `b`, and each behaviour of 1 and of 2 steps as its own closed trace of 2 and 3 states, so `traces` is the number of instances, 2, times the number of 1- and 2-step paths from `S` in FR-120's order, `positions` at least `traces`, and `agree` true, exit 0. | Test (TC-2962) |
@@ -589,6 +604,8 @@ field order; a reference literal as `Q#"key"`.
 | FR-931-AC-16 | Over a variant of the `Low` unit whose `c` also has a field `xs: Sequence<Int[0, 9]>[0, 4]` and which declares `type Small = Int[0, 4]` (its `SourceOwner` identity `I`), each request returns `supported` with an `atoms` entry, exit 0, never the no-printer refusal, and the leaves print: `holds(count<Small>(x in c.xs: x>1) >= 1)` as `holds(count<ix://I/Small>(x in c.xs: x > 1) >= 1)`; `holds(count<Int[0, 4]>(x in c.xs: x > 1) >= 1)` as itself, a text different from the `Small` one; `holds(sum<Int[0, 36]>(x in c.xs: x) <= 9)` as itself; `holds(fold<Integer>(acc, x in c.xs: acc+x, identity: 0) <= 9)` as `holds(fold<Integer>(acc, x in c.xs: acc + x, identity: 0) <= 9)`; and `holds(reduce<Integer>(acc, x in c.xs: acc+x) <= 9)` as `holds(reduce<Integer>(acc, x in c.xs: acc + x) <= 9)`. The same requests over the unit's checked package selected as `package` (FR-1039), with the source removed, give byte-equal `atoms`: in that package the `count<Small>` application's `type_argument` member carries `alias` `{"package": "I", "node": "ix://I/Small"}` beside the `Int[0, 4]` node and the `count<Int[0, 4]>` application's carries no `alias` (FSpec FR-322 "Named type arguments", FSpec FR-322-AC-491), and the package route prints `count<ix://I/Small>` from that `alias`. With `type Small = Tiny; type Tiny = Int[0, 4];` both routes print `count<ix://I/Small>`. A copy of the package with the `alias` member removed prints `count<Int[0, 4]>` on the package route and settles every request with the same `disposition`, `formula` and `classification`. | Test (TC-2601) |
 | FR-931-AC-17 | Over FR-931-AC-12's unit, whose model gives `versionNumber` the type `Int[0, 3]`, each request returns `supported` with an `atoms` entry, exit 0, never the no-printer refusal, and the leaves print: `holds(only(x in Config::P where x.versionNumber = 0: x.versionNumber) = 0)` as `holds(only<Int[0, 3]>(x in ix://example/config-version/P where x.versionNumber = 0: x.versionNumber) = 0)`; `holds(only(x in Config::P: x.versionNumber) = 0)` as `holds(only<Int[0, 3]>(x in ix://example/config-version/P: x.versionNumber) = 0)`, with no `where`; and `holds(count(x in Config::P where x.versionNumber = 0) >= 1)` as `holds(count<T>(x in ix://example/config-version/P where x.versionNumber = 0) >= 1)`, with `T` the FR-003 spelling of the result type the checked `count` node records, whatever its bound. The same unit with the alias renamed to `K` throughout gives byte-equal `atoms`, and so does each unit's checked package selected as `package` (FR-1039) with the source removed. | Test (TC-2601) |
 | FR-931-AC-18 | Route-neutral lowering input. Each of FR-931-AC-1's two requests, FR-931-AC-2's three `Low` requests and its past-only clause's default, and FR-931-AC-9's requests without `cross_evaluate` (clause `C`, its `mltl.origin-complete-history/v1` request and the two `dimensions` `["infinite-trace"]` clauses), sent over the unit's checked package selected as `package` `{"file": P, "equality": E}` (FR-1039, `E` its FR-517 handoff's `equality.json`) with the source removed, returns the record the source route returns, byte-equal, with the same exit code (0 or 21). A unit declaring `Low` and a second clause `Low2` of the same body (one `temporal_clause` node, two `temporal_clause_names` rows) gives the record of `Low` with `clause` `Low2` for `{"clause": "Low2"}` on both routes. `{"clause": "Missing"}` and, for a unit that also declares `invariant Inv using v on Config::ConfigVersion { self.versionNumber <= 3 }`, `{"clause": "Inv"}` and, for a unit that also declares FR-940-AC-16's hyper clause `Equal`, `{"clause": "Equal"}` each refuse `missing_declaration`/`missing-name` naming `tl_lowering.clause` and the name, exit 20, on both routes. FR-931-AC-9's lasso request with `cross_evaluate` over `{"file": P, "equality": E}` refuses `invalid-request` at stage `request` with `details` `{"member": "tl_lowering.cross_evaluate", "requires": "directory"}`, exit 20, and over the unit's FR-517 handoff `{"directory": D}` returns the source route's record, `cross_evaluation` included, byte-equal, exit 0. | Test (TC-2601) |
+| FR-931-AC-19 | For a `Low` temporal clause whose `over` parameter is `c: Config::ConfigVersion`, a `holds` leaf containing `let c = c.versionNumber in c = 2` is supported. Its printed atom is `holds(let c = c.versionNumber in c = 2)`. Re-parsing that atom resolves `c.versionNumber` in the initializer to the `over` parameter and the bare `c` in the body to the `let` binder; the resulting reads retain those same binding sites. The source and checked-package routes return byte-equal records and atom text. | Test (TC-2601) |
+| FR-931-AC-20 | Each of AC-1's `Low` request (formula `G[0,3] p0`, `p0` `holds(c.versionNumber <= 2)`), AC-2's `unsupported` request (`classified` `mltl.closed-trace/v1`, `dimensions` `["direction"]`), AC-8's classification-loss lowering, AC-4's cross-evaluation request (`agree` true, `faults` `[]`) and AC-18's package-route request, written as a result and strictly read by `read_tl_lowering_result`, returns the record form with label `native-tl-lowering-result/1` and a value equal to the one written, and writing it again gives the same canonical bytes. The reader returns the command-error form for AC-3's refusal of `mltl.closed-trace/v2`, refuses a `native-run-result/2` clause-run document, and `read_native_run_result` refuses the label as an unsupported format naming `native-tl-lowering-result/1`. It refuses a record member given as a JSON array (`classification` as `[correspondence, fragment]`), an unknown member, `"formula": null` naming `tl_lowering.formula`, a `null` in place of any other optional member, and a `supported` record with no `formula`. | Test (TC-2601) |
 
 ## Dependencies
 

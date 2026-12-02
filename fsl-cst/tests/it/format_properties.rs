@@ -16,6 +16,7 @@ use fsl_cst::grammar::generate::{covering_derivations, Derivation};
 use fsl_cst::{Limits, ParsedSource, Production};
 use fsl_foundation::source::SourceIdentity;
 use fsl_proptest_policy as prop;
+use ix_trace_rs::trace;
 use proptest::prelude::*;
 
 const GAPS: &[&str] = &[
@@ -30,7 +31,9 @@ fn identity() -> SourceIdentity {
 }
 
 fn parse(source: &str) -> Option<ParsedSource> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     fsl_cst::parse(
+        &qsl3309_parser_context,
         identity(),
         "unit.native",
         source.as_bytes(),
@@ -87,6 +90,23 @@ fn significant(parsed: &ParsedSource) -> Vec<Vec<u8>> {
         .filter(|token| token.class() == TokenClass::Token)
         .map(|token| token.spelling().to_vec())
         .collect()
+}
+
+fn formatted_significant(source_text: &str) -> Option<Vec<Vec<u8>>> {
+    if let Some(parsed) = parse(source_text) {
+        return Some(significant(&parsed));
+    }
+
+    // The negative-control formatter removes this required header keyword.
+    // Restore it only to let the parser apply the complete grammar's token
+    // coalescing rules, then exclude the synthetic token from the comparison.
+    let repaired = format!("language{source_text}");
+    let mut tokens = significant(&parse(&repaired)?);
+    if tokens.first()?.as_slice() != b"language" {
+        return None;
+    }
+    tokens.remove(0);
+    Some(tokens)
 }
 
 /// Render a derivation with its layout replaced. `None` when the derivation does not lex.
@@ -175,9 +195,9 @@ fn real_format(parsed: &ParsedSource) -> Option<String> {
     fsl_cst::format::format(parsed).ok()
 }
 
-/// A formatter that drops the first `;`.
+/// A formatter that drops the always-present `language` keyword.
 fn dropping_format(parsed: &ParsedSource) -> Option<String> {
-    real_format(parsed).map(|formatted| formatted.replacen(';', "", 1))
+    real_format(parsed).map(|formatted| formatted.replacen("language", "", 1))
 }
 
 enum Verdict {
@@ -196,13 +216,40 @@ fn check(source: &str, law: Law, format: Formatter) -> Verdict {
     let Some(once) = format(&parsed) else {
         return Verdict::Broken(format!("formatter refused an admissible unit:\n{source}"));
     };
-    let Some(reparsed) = parse(&once) else {
-        return Verdict::Broken(format!("formatted unit does not read:\n{once}"));
-    };
     let broken = |what: &str, detail: String| {
         Verdict::Broken(format!(
             "{what}\n{detail}\n--- unit ---\n{source}\n--- format(unit) ---\n{once}"
         ))
+    };
+    if law == Law::Tokens {
+        let (before, Some(after)) = (significant(&parsed), formatted_significant(&once)) else {
+            return broken("formatted token stream could not be lexed", String::new());
+        };
+        if before == after {
+            return Verdict::Held;
+        }
+        let at = before
+            .iter()
+            .zip(&after)
+            .position(|(a, b)| a != b)
+            .unwrap_or(before.len().min(after.len()));
+        return broken(
+            "significant tokens changed",
+            format!(
+                "first differing token index {at}: {:?} vs {:?}\nbefore: {}\nafter: {}",
+                before
+                    .get(at)
+                    .map(|t| String::from_utf8_lossy(t).into_owned()),
+                after
+                    .get(at)
+                    .map(|t| String::from_utf8_lossy(t).into_owned()),
+                text(&before),
+                text(&after)
+            ),
+        );
+    }
+    let Some(reparsed) = parse(&once) else {
+        return Verdict::Broken(format!("formatted unit does not read:\n{once}"));
     };
     match law {
         Law::Idempotent => {
@@ -223,32 +270,7 @@ fn check(source: &str, law: Law, format: Formatter) -> Verdict {
                 )
             }
         }
-        Law::Tokens => {
-            let (before, after) = (significant(&parsed), significant(&reparsed));
-            if before == after {
-                Verdict::Held
-            } else {
-                let at = before
-                    .iter()
-                    .zip(&after)
-                    .position(|(a, b)| a != b)
-                    .unwrap_or(before.len().min(after.len()));
-                broken(
-                    "significant tokens changed",
-                    format!(
-                        "first differing token index {at}: {:?} vs {:?}\nbefore: {}\nafter: {}",
-                        before
-                            .get(at)
-                            .map(|t| String::from_utf8_lossy(t).into_owned()),
-                        after
-                            .get(at)
-                            .map(|t| String::from_utf8_lossy(t).into_owned()),
-                        text(&before),
-                        text(&after)
-                    ),
-                )
-            }
-        }
+        Law::Tokens => unreachable!("token property is checked before reparsing"),
         Law::Comments => {
             let (before, after) = (comments(&parsed), comments(&reparsed));
             if before == after {
@@ -309,24 +331,28 @@ fn run_law(suite: &'static str, law: Law) {
 
 /// Provenance: QSL-2058 P1(a).
 #[test]
+#[trace("FR-003-AC-14")]
 fn format_is_idempotent_on_generated_units() {
     run_law("format_is_idempotent_on_generated_units", Law::Idempotent);
 }
 
 /// Provenance: QSL-2058 P1(b).
 #[test]
+#[trace("FR-003-AC-14")]
 fn format_keeps_the_significant_token_stream() {
     run_law("format_keeps_the_significant_token_stream", Law::Tokens);
 }
 
 /// Provenance: QSL-2058 P1(c).
 #[test]
+#[trace("FR-003-AC-14")]
 fn format_keeps_comments_in_order() {
     run_law("format_keeps_comments_in_order", Law::Comments);
 }
 
 /// Provenance: QSL-2058 P1(d).
 #[test]
+#[trace("FR-003-AC-14")]
 fn reparse_of_formatted_unit_has_the_same_production_tree() {
     run_law(
         "reparse_of_formatted_unit_has_the_same_production_tree",
@@ -359,6 +385,12 @@ const FAMILIES: &[Production] = &[
 /// Provenance: QSL-2058. Every production the parser can build is reached by a
 /// generated unit, the named families included, and the four laws hold on every
 /// one of those units (an exhaustive sweep, so coverage is not left to sampling).
+#[trace(
+    "FSpec-FR-339-AC-1",
+    "FSpec-FR-339-AC-2",
+    "FR-003-AC-14",
+    "FR-091-AC-48"
+)]
 #[test]
 fn generated_units_reach_every_production_family() {
     let derivations = covering_derivations();
@@ -405,6 +437,7 @@ fn generated_units_reach_every_production_family() {
 /// Provenance: QSL-2058 negative. A formatter that drops one token fails the
 /// token property, and the failure shrinks to the plain layout of one derivation.
 #[test]
+#[trace("FR-003-AC-14")]
 fn dropped_token_is_caught() {
     let derivations = covering_derivations();
     let mut config = prop::config(256);
@@ -424,7 +457,11 @@ fn dropped_token_is_caught() {
         },
     );
     match outcome {
-        Err(proptest::test_runner::TestError::Fail(_, minimal)) => {
+        Err(proptest::test_runner::TestError::Fail(why, minimal)) => {
+            assert!(
+                why.message().contains("significant tokens changed"),
+                "negative control failed before token comparison: {why}"
+            );
             assert!(
                 minimal.drop.is_none() && minimal.gaps.iter().all(|gap| *gap == 0),
                 "layout did not shrink: {minimal:?}"

@@ -17,6 +17,8 @@ use fsl_replay::{
 use fsl_replay::{IncompleteCause, ModelCheckLimit};
 use ix_trace_rs::trace;
 
+mod false_claim;
+
 fn r(numerator: i64, denominator: i64) -> Rational {
     Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("a nonzero divisor")
 }

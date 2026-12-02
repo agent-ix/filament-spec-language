@@ -3,12 +3,14 @@
 
 use alloc::{string::String, vec::Vec};
 use filament_exact::Cancel;
+use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
     diagnostic::{StageFailure, Staged},
-    source::provenance::{OccurrenceKey, SourceRegion},
+    source::provenance::SourceRegion,
 };
 
-use crate::{EntryBudget, InspectCause, InspectLimits, View, check_cancel};
+use crate::{check_cancel, EntryBudget, InspectCause, InspectLimits, View};
 
 /// An outcome document and source loci resolved from its producing values.
 #[derive(Clone, Debug)]
@@ -227,18 +229,38 @@ pub fn inspect_trace<'a>(
 #[derive(Clone, Debug)]
 pub struct StateGraphView<'a, S, T, F> {
     /// Retained states in producer order.
-    pub states: Vec<&'a fsl_analyze::model_check::RetainedState<S, F>>,
+    pub states: Vec<RetainedNodeView<'a, S, F>>,
     /// Retained edges in producer order, including duplicates.
     pub transitions: Vec<&'a fsl_analyze::model_check::RetainedEdge<T>>,
+    /// Distinct transition identities indexed by each edge's transition id.
+    pub transition_identities: &'a [T],
     /// The producer's exact completion status.
     pub outcome: &'a fsl_eval::simulation::Outcome,
     /// Whether the producer stopped before exhausting the graph.
     pub partial: bool,
 }
 
+/// The inspection-visible portion of a retained state.
+#[derive(Clone, Debug)]
+pub struct RetainedNodeView<'a, S, F> {
+    /// Live payload, when the producer has not released it.
+    pub state: Option<&'a S>,
+    /// Canonical state key bytes, absent when the producer retained only a
+    /// fingerprint identity.
+    pub key: Option<&'a [u8]>,
+    /// Breadth-first depth.
+    pub depth: usize,
+    /// Findings recorded at this state.
+    pub findings: &'a [F],
+    /// Whether expansion completed.
+    pub expanded: bool,
+    /// First-discovery edge, absent for initial states.
+    pub parent: Option<usize>,
+}
+
 /// Inspect a graph retained by an exploration; no exploration is rerun.
-pub fn inspect_state_graph<'a, S, T, F>(
-    exploration: Option<&'a fsl_analyze::model_check::GraphExploration<S, T, F>>,
+pub fn inspect_state_graph<'a, S, T, F, R>(
+    exploration: Option<&'a fsl_analyze::model_check::GraphExploration<S, T, F, R>>,
     limits: InspectLimits,
     cancel: &Cancel,
 ) -> Result<Staged<View<'a, S, T, F>>, StageFailure<InspectCause>> {
@@ -252,7 +274,14 @@ pub fn inspect_state_graph<'a, S, T, F>(
     let mut states = Vec::with_capacity(exploration.graph.states().len());
     for state in exploration.graph.states() {
         budget.charge(cancel)?;
-        states.push(state);
+        states.push(RetainedNodeView {
+            state: state.state.as_ref(),
+            key: state.key.as_deref(),
+            depth: state.depth,
+            findings: &state.findings,
+            expanded: state.expanded,
+            parent: state.parent,
+        });
     }
     let mut transitions = Vec::with_capacity(exploration.graph.edges().len());
     for edge in exploration.graph.edges() {
@@ -266,6 +295,7 @@ pub fn inspect_state_graph<'a, S, T, F>(
     Ok(Staged::new(View::StateGraph(StateGraphView {
         states,
         transitions,
+        transition_identities: exploration.graph.transitions(),
         outcome: &exploration.outcome,
         partial,
     })))
@@ -278,6 +308,8 @@ pub struct ModelCheckStateGraphView<'a> {
     pub states: Vec<&'a fsl_analyze::model_check::GraphNode>,
     /// Retained transitions in the producer's order.
     pub transitions: Vec<&'a fsl_analyze::model_check::GraphEdge>,
+    /// Distinct transition identities indexed by each edge's transition id.
+    pub transition_identities: &'a [ModelTransition],
     /// Open nodes and their reasons, preserving the producer's partial frontier.
     pub open: &'a alloc::collections::BTreeMap<
         fsl_analyze::model_check::NodeIndex,
@@ -317,6 +349,7 @@ pub fn inspect_model_check_graph<'a>(
         ModelCheckStateGraphView {
             states,
             transitions,
+            transition_identities: run.graph.transitions(),
             open: &run.graph.open,
             end: &run.graph.end,
             partial,
@@ -401,6 +434,7 @@ mod tests {
             profile v = \"filament.value.complete/v1\";\n\
             function seven using v(x: Int[0, 9], y: Int[0, 9]): Boolean pure { x < y }\n";
         let site = fsl_replay::call_site(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("tests", "inspect"),
             fsl_replay::CallSiteUnit::new(String::from("fixture"), "inspect.native", source),
             [],

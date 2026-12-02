@@ -6,12 +6,12 @@
 use filament_exact::Value;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::UndefinedReason;
-use fsl_eval::simulation::model::{PackageModelInput, operation_identity_text};
+use fsl_eval::simulation::model::{operation_identity_text, PackageModelInput};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::ObjectKey;
 use fsl_replay::{
-    ConcreteStep, EvalFailure, HistoryValues, MappingFailure, MappingRowRef, PackageRefinement,
-    RefinementPosition, StepArgument, StepVerdict, Taken, Undetermined, check_step, map_state,
+    check_step, map_state, ConcreteStep, EvalFailure, HistoryValues, MappingFailure, MappingRowRef,
+    PackageRefinement, RefinementPosition, StepArgument, StepVerdict, Taken, Undetermined,
 };
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -19,8 +19,8 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
 
 use crate::ring_world::{
-    MapWorld, QUEUE, RING, RingSpec, RingWorld, UNLIMITED, Variant, custom_state, key,
-    ring_is_queue, ring_state, twin_refinement,
+    custom_state, key, ring_is_queue, ring_state, twin_refinement, MapWorld, RingSpec, RingWorld,
+    Variant, QUEUE, RING, UNLIMITED,
 };
 
 const ITEMS_ROW: &str = "items = seq(i in 0 .. self.size - 1: only(s in R::slots where s.ring = self and s.index + 0 = (self.head + i) mod 2: s.value));";
@@ -295,7 +295,10 @@ fn a_reference_field_lifts_to_the_declared_type_among_two_rows() {
             "cell_first {cell_first}"
         );
         let cells = &mapped.visible.populations[&key(QUEUE, "cells")];
-        assert_eq!(cells.keys().collect::<Vec<_>>(), ["r"]);
+        assert_eq!(
+            cells.keys().map(|key| key.as_ref()).collect::<Vec<_>>(),
+            ["r"]
+        );
     }
 }
 
@@ -940,9 +943,7 @@ fn an_internal_fault_replaces_the_row_outcome_a_state_would_give() {
             .expect("a reference"),
     );
     state
-        .populations
-        .get_mut(&key(RING, "slots"))
-        .and_then(|slots| slots.get_mut("s1"))
+        .object_mut(&key(RING, "slots"), "s1")
         .expect("the slot s1")
         .fields
         .insert(key(RING, "Slot/ring"), ghost);
@@ -1126,8 +1127,9 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
             .clone();
         let view = fsl_package::AnalysisView::refinement(&bare, &refinement_node)
             .expect("the admitted refinement view");
-        let refinement = PackageRefinement::read(view, &bare, &input)
-            .expect("the package refinement reads its target_type rows");
+        let refinement =
+            PackageRefinement::read(view, &bare, &input, fsl_replay::OpenArgumentRows::Refuse)
+                .expect("the package refinement reads its target_type rows");
 
         let concrete = world.concrete_system(UNLIMITED);
         let abstracted = world.abstract_system(UNLIMITED);

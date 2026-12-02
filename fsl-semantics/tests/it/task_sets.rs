@@ -10,9 +10,9 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    CheckCause, CheckedGraph, ScheduleClaim, SchedulingPolicy, TaskSetDefect, TemporalCause,
-    TimedConstruct, Wcet,
+    CheckCause, ScheduleClaim, SchedulingPolicy, TaskSetDefect, TemporalCause, TimedConstruct, Wcet,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -55,7 +55,9 @@ fn unit_text(declarations: &str) -> String {
     format!("{UNITS}{declarations}")
 }
 
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<fsl_semantics::check::CheckRefusal>> {
+fn check(
+    declarations: &str,
+) -> Result<CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     admit_and_assemble_with_profiles(&document(), PROFILES, &unit_text(declarations))
         .expect("S2 keeps the task-set forms")
         .check(
@@ -430,7 +432,7 @@ fn causes(declarations: &str) -> Vec<TemporalCause> {
         .expect_err("S3 refuses")
         .into_iter()
         .map(|refusal| match *refusal.cause {
-            CheckCause::Temporal(cause) => *cause,
+            CheckCause::Temporal(cause) => cause.into_inner(),
             other => panic!("a temporal refusal: {other:?}"),
         })
         .collect()

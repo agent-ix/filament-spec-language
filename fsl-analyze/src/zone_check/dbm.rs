@@ -11,6 +11,7 @@
 
 use core::cmp::Ordering;
 
+use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_traits::Zero;
 
@@ -191,6 +192,13 @@ pub struct Dbm {
     bounds: Vec<Bound>,
 }
 
+/// The effect of intersecting a closed matrix with one constraint.
+pub(super) enum ConstraintEffect {
+    Implied,
+    Empty,
+    Tightens,
+}
+
 impl Dbm {
     /// The zone holding only the valuation with every clock 0; `dim`
     /// counts the reference clock.
@@ -204,6 +212,31 @@ impl Dbm {
     /// The dimension: the clock count plus the reference clock.
     pub fn dim(&self) -> usize {
         self.dim
+    }
+
+    /// Close a nonempty canonical cell without changing its numerical bounds.
+    /// Empty strict cells have no closure edge. The caller reserves the whole
+    /// destination matrix, then `admit` checks each scalar before copying it.
+    #[implements("FR-196-AC-29", "FR-203-AC-29")]
+    pub(crate) fn closed_nonempty<E>(
+        &self,
+        mut admit: impl FnMut(&Bound) -> Result<(), E>,
+    ) -> Result<Option<Self>, E> {
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let mut bounds = Vec::with_capacity(self.bounds.len());
+        for bound in &self.bounds {
+            admit(bound)?;
+            bounds.push(match bound {
+                Bound::Finite { value, .. } => Bound::le(value.clone()),
+                Bound::Infinite => Bound::Infinite,
+            });
+        }
+        Ok(Some(Self {
+            dim: self.dim,
+            bounds,
+        }))
     }
 
     /// Reindex this closed zone to a list of clocks in the old zone. The
@@ -265,7 +298,7 @@ impl Dbm {
                     (false, true) => -amount,
                     _ => BigInt::zero(),
                 };
-                self.set(i, j, shift(&before.at(i, j), &delta));
+                self.set(i, j, shift(before.at(i, j), &delta));
             }
         }
         Ok(())
@@ -287,8 +320,8 @@ impl Dbm {
                 continue;
             }
             self.set(i, 0, Bound::Infinite);
-            for j in 0..self.dim {
-                if !selected[j] {
+            for (j, is_selected) in selected.iter().enumerate() {
+                if !is_selected {
                     self.set(i, j, Bound::Infinite);
                 }
             }
@@ -362,21 +395,22 @@ impl Dbm {
 
     /// Whether the zone is empty: some diagonal entry is tighter than
     /// `(0, <=)`, a negative cycle in the closed matrix.
+    #[implements("FR-238-AC-2", "FR-238-AC-3")]
     pub fn is_empty(&self) -> bool {
         let zero = Bound::zero_le();
         (0..self.dim).any(|k| *self.at(k, k) < zero)
     }
 
     /// Intersect with `x_i - x_j ≺ b`.
+    #[implements("FR-238-AC-2", "FR-238-AC-3")]
     pub fn constrain(&mut self, i: usize, j: usize, b: Bound) -> Result<(), DbmError> {
-        self.in_range(i)?;
-        self.in_range(j)?;
-        if self.is_empty() || b >= *self.at(i, j) {
-            return Ok(());
-        }
-        if b.sum(self.at(j, i)) < Bound::zero_le() {
-            self.set_empty();
-            return Ok(());
+        match self.constraint_effect(i, j, &b)? {
+            ConstraintEffect::Implied => return Ok(()),
+            ConstraintEffect::Empty => {
+                self.set_empty();
+                return Ok(());
+            }
+            ConstraintEffect::Tightens => {}
         }
         self.set(i, j, b);
         // Only paths through the new edge can shorten, so closing over its
@@ -389,6 +423,26 @@ impl Dbm {
             }
         }
         Ok(())
+    }
+
+    /// Classify a constraint before an optional matrix copy. An already
+    /// empty matrix stays unchanged, as it does in `constrain`.
+    #[implements("FR-238-AC-2", "FR-238-AC-3")]
+    pub(super) fn constraint_effect(
+        &self,
+        i: usize,
+        j: usize,
+        b: &Bound,
+    ) -> Result<ConstraintEffect, DbmError> {
+        self.in_range(i)?;
+        self.in_range(j)?;
+        if self.is_empty() || b >= self.at(i, j) {
+            return Ok(ConstraintEffect::Implied);
+        }
+        if b.sum(self.at(j, i)) < Bound::zero_le() {
+            return Ok(ConstraintEffect::Empty);
+        }
+        Ok(ConstraintEffect::Tightens)
     }
 
     /// The zone with clock `i` renamed to `image[i - 1] + 1` for each `i`

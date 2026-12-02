@@ -20,12 +20,13 @@ use fsl_forms::{
     BinaryOperator, BinderQuery, ExprId, ExprNode, Expression, ExpressionForm, ExpressionSpans,
     QuantifiedClockBoundForm, QuantifierKind,
 };
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_foundation::Span;
 
 use super::reading::free_occurrences;
 use super::{
-    ClockConstraint, ClockId, ClockOp, Clocks, DataLiteral, Dnf, ElementBinding, FamilyDraft,
-    Located, PartBudget, ResetDraft, SlotRef, self_path, timed,
+    self_path, timed, ClockConstraint, ClockId, ClockOp, Clocks, DataLiteral, Dnf, ElementBinding,
+    FamilyDraft, Located, PartBudget, ResetDraft, SlotRef,
 };
 use crate::check::check::reserved_slot_cause;
 use crate::check::lowering::{CollectionShape, PlaceStep};
@@ -311,20 +312,20 @@ pub(super) fn invariant_bound(
         .ok_or_else(|| timed(located.outside(quantifier.body)))?;
     Ok((
         binding.clone(),
-        ClockConstraint {
-            parameter: None,
+        ClockConstraint::from_parts(
             clock,
-            via: Vec::new(),
-            slots: vec![SlotRef::Family],
-            binding: Some(binding),
-            op: if form.strict {
+            Vec::new(),
+            vec![SlotRef::Family],
+            Some(binding),
+            if form.strict {
                 ClockOp::Less
             } else {
                 ClockOp::LessOrEqual
             },
-            bound: clocks.quantity(&form.bound).map_err(timed)?,
-            span: form.span,
-        },
+            clocks.quantity(&form.bound).map_err(timed)?,
+            form.span,
+            None,
+        ),
     ))
 }
 
@@ -412,99 +413,170 @@ fn slot(
     clocks: &Clocks<'_>,
     budget: &mut PartBudget,
 ) -> Result<(Dnf, Dnf), CheckCause> {
-    // `present(e)`: the presence of the element place at this slot, which
-    // a clock constraint of `e` beside it relies on (FR-930 "Shared
-    // binder"). `present(e) implies W` holds where the slot is absent, and
-    // otherwise where `W` does, so `W`'s parts keep the slot present.
-    if let Some(presence) = binder_presence_literal(located, id, quantifier, binding, clocks) {
-        return Ok(presence);
-    }
-    if let Some(ExprNode::Binary {
-        operator: BinaryOperator::Implies,
-        left,
-        right,
-    }) = located.node(id)
-    {
-        if let Some((present, absent)) =
-            binder_presence_literal(located, *left, quantifier, binding, clocks)
+    fold(
+        &mut SlotWalk {
+            located,
+            quantifier,
+            binding,
+            clocks,
+            budget,
+        },
+        id,
+    )
+}
+
+/// The walk of [`slot`]: one node of the quantifier body at a time, so the
+/// depth of the body is not the depth of the native stack.
+struct SlotWalk<'a, 'f, 'q, 'c, 'm> {
+    located: &'a Located<'f>,
+    quantifier: &'a Quantifier<'q>,
+    binding: &'a ElementBinding,
+    clocks: &'a Clocks<'c>,
+    budget: &'a mut PartBudget<'m>,
+}
+
+/// What an open node of the body keeps until its operands are read.
+enum SlotFrame {
+    Not,
+    /// `and`, `or` or `implies` of two operands.
+    Operator(BinaryOperator),
+    /// `present(e) implies W`: the presence and absence of the slot, whose
+    /// parts `W` keeps present.
+    Guarded(Dnf, Dnf),
+}
+
+impl Fold for SlotWalk<'_, '_, '_, '_, '_> {
+    type Node = ExprId;
+    type Frame = SlotFrame;
+    type Out = (Dnf, Dnf);
+    type Err = CheckCause;
+
+    fn enter(
+        &mut self,
+        id: ExprId,
+        kids: &mut Kids<'_, '_, ExprId>,
+    ) -> Result<Entered<SlotFrame, (Dnf, Dnf)>, CheckCause> {
+        let (located, quantifier, binding, clocks) =
+            (self.located, self.quantifier, self.binding, self.clocks);
+        // `present(e)`: the presence of the element place at this slot, which
+        // a clock constraint of `e` beside it relies on (FR-930 "Shared
+        // binder"). `present(e) implies W` holds where the slot is absent, and
+        // otherwise where `W` does, so `W`'s parts keep the slot present.
+        if let Some(presence) = binder_presence_literal(located, id, quantifier, binding, clocks) {
+            return Ok(Entered::Done(presence));
+        }
+        if let Some(ExprNode::Binary {
+            operator: BinaryOperator::Implies,
+            left,
+            right,
+        }) = located.node(id)
         {
-            let (positive, negative) = slot(located, *right, quantifier, binding, clocks, budget)?;
-            return Ok((
-                [absent, budget.product(&present, &positive)?].concat(),
-                budget.product(&present, &negative)?,
-            ));
-        }
-    }
-    if !located.reads_clock(id) {
-        let literal = element_literal(located, id, quantifier, binding)?;
-        return Ok((
-            vec![(vec![(literal.clone(), true)], Vec::new())],
-            vec![(vec![(literal, false)], Vec::new())],
-        ));
-    }
-    match located.node(id) {
-        Some(ExprNode::Not(operand)) => {
-            let (positive, negative) =
-                slot(located, *operand, quantifier, binding, clocks, budget)?;
-            Ok((negative, positive))
-        }
-        Some(ExprNode::Binary {
-            operator:
-                operator @ (BinaryOperator::And | BinaryOperator::Or | BinaryOperator::Implies),
-            left,
-            right,
-        }) => {
-            let (lp, ln) = slot(located, *left, quantifier, binding, clocks, budget)?;
-            let (rp, rn) = slot(located, *right, quantifier, binding, clocks, budget)?;
-            Ok(match operator {
-                BinaryOperator::And => (budget.product(&lp, &rp)?, [ln, rn].concat()),
-                BinaryOperator::Or => ([lp, rp].concat(), budget.product(&ln, &rn)?),
-                _ => ([ln, rp].concat(), budget.product(&lp, &rn)?),
-            })
-        }
-        Some(ExprNode::Binary {
-            operator,
-            left,
-            right,
-        }) => {
-            let span = located.span(id);
-            let (clock, op, constant) = match (
-                element_clock(located, *left, quantifier, clocks),
-                element_clock(located, *right, quantifier, clocks),
-            ) {
-                (Some(_), Some(_)) => return Err(timed(TemporalCause::ClockComparison { span })),
-                (Some(clock), None) => (clock, ClockOp::of(*operator), *right),
-                (None, Some(clock)) => {
-                    (clock, ClockOp::of(*operator).map(ClockOp::mirrored), *left)
-                }
-                (None, None) => return Err(timed(located.outside(id))),
-            };
-            let Some(op) = op else {
-                return Err(timed(located.outside(id)));
-            };
-            if located.reads_clock(constant) {
-                return Err(timed(TemporalCause::ClockComparison { span }));
+            if let Some((present, absent)) =
+                binder_presence_literal(located, *left, quantifier, binding, clocks)
+            {
+                kids.push(*right);
+                return Ok(Entered::Open(SlotFrame::Guarded(present, absent)));
             }
-            let bound = located.constant(constant, clocks).map_err(timed)?;
-            let constraint = |op: ClockOp| ClockConstraint {
-                parameter: None,
-                clock,
-                via: Vec::new(),
-                slots: vec![binding.slot],
-                binding: Some(binding.clone()),
-                op,
-                bound: bound.clone(),
-                span,
-            };
-            Ok((
-                vec![(Vec::new(), vec![constraint(op)])],
-                op.negated()
-                    .into_iter()
-                    .map(|negated| (Vec::new(), vec![constraint(negated)]))
-                    .collect(),
-            ))
         }
-        _ => Err(timed(located.outside(id))),
+        if !located.reads_clock(id) {
+            let literal = element_literal(located, id, quantifier, binding)?;
+            return Ok(Entered::Done((
+                vec![(vec![(literal.clone(), true)], Vec::new())],
+                vec![(vec![(literal, false)], Vec::new())],
+            )));
+        }
+        match located.node(id) {
+            Some(ExprNode::Not(operand)) => {
+                kids.push(*operand);
+                Ok(Entered::Open(SlotFrame::Not))
+            }
+            Some(ExprNode::Binary {
+                operator:
+                    operator @ (BinaryOperator::And | BinaryOperator::Or | BinaryOperator::Implies),
+                left,
+                right,
+            }) => {
+                kids.push(*left);
+                kids.push(*right);
+                Ok(Entered::Open(SlotFrame::Operator(*operator)))
+            }
+            Some(ExprNode::Binary {
+                operator,
+                left,
+                right,
+            }) => {
+                let span = located.span(id);
+                let (clock, op, constant) = match (
+                    element_clock(located, *left, quantifier, clocks),
+                    element_clock(located, *right, quantifier, clocks),
+                ) {
+                    (Some(_), Some(_)) => {
+                        return Err(timed(TemporalCause::ClockComparison { span }))
+                    }
+                    (Some(clock), None) => (clock, ClockOp::of(*operator), *right),
+                    (None, Some(clock)) => {
+                        (clock, ClockOp::of(*operator).map(ClockOp::mirrored), *left)
+                    }
+                    (None, None) => return Err(timed(located.outside(id))),
+                };
+                let Some(op) = op else {
+                    return Err(timed(located.outside(id)));
+                };
+                if located.reads_clock(constant) {
+                    return Err(timed(TemporalCause::ClockComparison { span }));
+                }
+                let bound = located.constant(constant, clocks).map_err(timed)?;
+                let constraint = |op: ClockOp| {
+                    ClockConstraint::from_parts(
+                        clock,
+                        Vec::new(),
+                        vec![binding.slot],
+                        Some(binding.clone()),
+                        op,
+                        bound.clone(),
+                        span,
+                        None,
+                    )
+                };
+                Ok(Entered::Done((
+                    vec![(Vec::new(), vec![constraint(op)])],
+                    op.negated()
+                        .into_iter()
+                        .map(|negated| (Vec::new(), vec![constraint(negated)]))
+                        .collect(),
+                )))
+            }
+            _ => Err(timed(located.outside(id))),
+        }
+    }
+
+    fn exit(
+        &mut self,
+        frame: SlotFrame,
+        kids: &mut [(Dnf, Dnf)],
+    ) -> Result<(Dnf, Dnf), CheckCause> {
+        match frame {
+            SlotFrame::Not => {
+                let (positive, negative) = std::mem::take(&mut kids[0]);
+                Ok((negative, positive))
+            }
+            SlotFrame::Guarded(present, absent) => {
+                let (positive, negative) = std::mem::take(&mut kids[0]);
+                Ok((
+                    [absent, self.budget.product(&present, &positive)?].concat(),
+                    self.budget.product(&present, &negative)?,
+                ))
+            }
+            SlotFrame::Operator(operator) => {
+                let (lp, ln) = std::mem::take(&mut kids[0]);
+                let (rp, rn) = std::mem::take(&mut kids[1]);
+                Ok(match operator {
+                    BinaryOperator::And => (self.budget.product(&lp, &rp)?, [ln, rn].concat()),
+                    BinaryOperator::Or => ([lp, rp].concat(), self.budget.product(&ln, &rn)?),
+                    _ => ([ln, rp].concat(), self.budget.product(&lp, &rn)?),
+                })
+            }
+        }
     }
 }
 
@@ -753,7 +825,7 @@ pub(super) fn reset(
     }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
 
@@ -789,5 +861,402 @@ mod tests {
             divided.iter().all(|span| span.end > span.start),
             "{divided:?}"
         );
+    }
+
+    // ---- stack-safe `slot` (FR-356-AC-11, TC-902) ----
+
+    use super::super::stack_safe_fixture::{located, Fixture, Tree};
+    use crate::small_stack::on_small_stack;
+    use ix_trace_rs::trace;
+
+    /// How deep the deep test nests: a native frame per level overflows the
+    /// 512 KiB stack long before it.
+    const DEEP: usize = 100_000;
+
+    /// A body of the quantifier: leaves and the operators over them.
+    #[derive(Clone)]
+    enum Shape {
+        /// `present(e)`.
+        Present,
+        /// A node that reads no clock.
+        Data,
+        /// A node that reads a clock no constraint takes.
+        Bad,
+        Not(Box<Shape>),
+        Operator(BinaryOperator, Box<Shape>, Box<Shape>),
+        /// A comparison of two operands: the clock constraint arm.
+        Compare(BinaryOperator, Side, Side),
+    }
+
+    /// An operand of a comparison.
+    #[derive(Clone, Copy)]
+    enum Side {
+        /// The element `e`, a clock.
+        Clock,
+        /// An integer constant.
+        Constant,
+        /// A boolean: no clock and no constant.
+        Other,
+    }
+
+    /// Every shape of up to `depth` levels.
+    fn shapes(depth: usize) -> Vec<Shape> {
+        let mut all = vec![Shape::Present, Shape::Data, Shape::Bad];
+        for _ in 0..depth {
+            let below = all.clone();
+            for inner in &below {
+                all.push(Shape::Not(Box::new(inner.clone())));
+                for operator in [
+                    BinaryOperator::And,
+                    BinaryOperator::Or,
+                    BinaryOperator::Implies,
+                ] {
+                    for other in &below {
+                        all.push(Shape::Operator(
+                            operator,
+                            Box::new(inner.clone()),
+                            Box::new(other.clone()),
+                        ));
+                    }
+                }
+            }
+        }
+        // The comparisons are enumerated beside the operator shapes, not
+        // inside them: crossed with every shape of two levels they would
+        // number in the tens of millions.
+        let mut compares = Vec::new();
+        for operator in [
+            BinaryOperator::Less,
+            BinaryOperator::GreaterOrEqual,
+            BinaryOperator::Equal,
+            BinaryOperator::Add,
+        ] {
+            for left in [Side::Clock, Side::Constant, Side::Other] {
+                for right in [Side::Clock, Side::Constant, Side::Other] {
+                    compares.push(Shape::Compare(operator, left, right));
+                }
+            }
+        }
+        let leaves = [Shape::Present, Shape::Data, Shape::Bad];
+        for compare in &compares {
+            all.push(compare.clone());
+            all.push(Shape::Not(Box::new(compare.clone())));
+            for operator in [
+                BinaryOperator::And,
+                BinaryOperator::Or,
+                BinaryOperator::Implies,
+            ] {
+                for leaf in &leaves {
+                    for (left, right) in [(compare, leaf), (leaf, compare)] {
+                        all.push(Shape::Operator(
+                            operator,
+                            Box::new(left.clone()),
+                            Box::new(right.clone()),
+                        ));
+                    }
+                }
+                // A comparison against a comparison of the same body.
+                all.push(Shape::Operator(
+                    operator,
+                    Box::new(compare.clone()),
+                    Box::new(compares[0].clone()),
+                ));
+            }
+        }
+        all
+    }
+
+    /// Push `shape` into `tree`, noting the nodes that read a clock.
+    fn push(shape: &Shape, tree: &mut Tree, reads: &mut Vec<ExprId>) -> ExprId {
+        match shape {
+            Shape::Present => {
+                let binder = tree.name("e");
+                tree.push(ExprNode::Present(binder))
+            }
+            Shape::Data => tree.push(ExprNode::Boolean(true)),
+            Shape::Bad => {
+                let id = tree.push(ExprNode::Boolean(false));
+                reads.push(id);
+                id
+            }
+            Shape::Not(operand) => {
+                let operand = push(operand, tree, reads);
+                let id = tree.push(ExprNode::Not(operand));
+                reads.push(id);
+                id
+            }
+            Shape::Compare(operator, left, right) => {
+                let side = |side: &Side, tree: &mut Tree| match side {
+                    Side::Clock => tree.name("e"),
+                    Side::Constant => {
+                        tree.push(ExprNode::Integer(filament_exact::Integer::from(5_i64)))
+                    }
+                    Side::Other => tree.push(ExprNode::Boolean(true)),
+                };
+                let left = side(left, tree);
+                let right = side(right, tree);
+                let id = tree.push(ExprNode::Binary {
+                    operator: *operator,
+                    left,
+                    right,
+                });
+                reads.push(id);
+                id
+            }
+            Shape::Operator(operator, left, right) => {
+                let left = push(left, tree, reads);
+                let right = push(right, tree, reads);
+                let id = tree.push(ExprNode::Binary {
+                    operator: *operator,
+                    left,
+                    right,
+                });
+                reads.push(id);
+                id
+            }
+        }
+    }
+
+    /// Run `body` over the quantifier body `form`, whose nodes `reads` read
+    /// a clock, with a budget of `limit` parts.
+    fn over_body<R>(
+        form: &ExpressionForm,
+        reads: &[ExprId],
+        limit: u64,
+        body: impl FnOnce(
+            &Located<'_>,
+            &Quantifier<'_>,
+            &ElementBinding,
+            &Clocks<'_>,
+            &mut PartBudget<'_>,
+        ) -> R,
+    ) -> R {
+        let fixture = Fixture::new();
+        let mut located = located(form);
+        located.first = vec![None; form.expression.len()];
+        for read in reads {
+            located.first[read.index()] = Some(Span {
+                start: 1000 + read.index(),
+                end: 1000 + read.index(),
+            });
+        }
+        let place = fixture.slot_place("g");
+        let shape = match &place.path[1] {
+            PlaceStep::Slot(shape) => *shape,
+            _ => unreachable!("a slot place"),
+        };
+        let quantifier = Quantifier {
+            query: BinderQuery::Forall,
+            binder: "e",
+            path: vec!["g".to_owned()],
+            shape,
+            body: form.expression.root_id(),
+            span: Span { start: 0, end: 0 },
+        };
+        let binding = ElementBinding::new("e".to_owned(), vec!["g".to_owned()], SlotRef::Held(0));
+        fixture.with_clocks(&[], vec![place], |clocks| {
+            let mut meter =
+                filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+            let locate = |_: Span| None;
+            let mut budget = PartBudget {
+                limit,
+                used: 0,
+                meter: &mut meter,
+                locate: &locate,
+            };
+            body(&located, &quantifier, &binding, clocks, &mut budget)
+        })
+    }
+
+    /// The body of `slot` before it was made stack-safe.
+    fn slot_recursive(
+        located: &Located<'_>,
+        id: ExprId,
+        quantifier: &Quantifier<'_>,
+        binding: &ElementBinding,
+        clocks: &Clocks<'_>,
+        budget: &mut PartBudget,
+    ) -> Result<(Dnf, Dnf), CheckCause> {
+        if let Some(presence) = binder_presence_literal(located, id, quantifier, binding, clocks) {
+            return Ok(presence);
+        }
+        if let Some(ExprNode::Binary {
+            operator: BinaryOperator::Implies,
+            left,
+            right,
+        }) = located.node(id)
+        {
+            if let Some((present, absent)) =
+                binder_presence_literal(located, *left, quantifier, binding, clocks)
+            {
+                let (positive, negative) =
+                    slot_recursive(located, *right, quantifier, binding, clocks, budget)?;
+                return Ok((
+                    [absent, budget.product(&present, &positive)?].concat(),
+                    budget.product(&present, &negative)?,
+                ));
+            }
+        }
+        if !located.reads_clock(id) {
+            let literal = element_literal(located, id, quantifier, binding)?;
+            return Ok((
+                vec![(vec![(literal.clone(), true)], Vec::new())],
+                vec![(vec![(literal, false)], Vec::new())],
+            ));
+        }
+        match located.node(id) {
+            Some(ExprNode::Not(operand)) => {
+                let (positive, negative) =
+                    slot_recursive(located, *operand, quantifier, binding, clocks, budget)?;
+                Ok((negative, positive))
+            }
+            Some(ExprNode::Binary {
+                operator:
+                    operator @ (BinaryOperator::And | BinaryOperator::Or | BinaryOperator::Implies),
+                left,
+                right,
+            }) => {
+                let (lp, ln) = slot_recursive(located, *left, quantifier, binding, clocks, budget)?;
+                let (rp, rn) =
+                    slot_recursive(located, *right, quantifier, binding, clocks, budget)?;
+                Ok(match operator {
+                    BinaryOperator::And => (budget.product(&lp, &rp)?, [ln, rn].concat()),
+                    BinaryOperator::Or => ([lp, rp].concat(), budget.product(&ln, &rn)?),
+                    _ => ([ln, rp].concat(), budget.product(&lp, &rn)?),
+                })
+            }
+            Some(ExprNode::Binary {
+                operator,
+                left,
+                right,
+            }) => {
+                let span = located.span(id);
+                let (clock, op, constant) = match (
+                    element_clock(located, *left, quantifier, clocks),
+                    element_clock(located, *right, quantifier, clocks),
+                ) {
+                    (Some(_), Some(_)) => {
+                        return Err(timed(TemporalCause::ClockComparison { span }))
+                    }
+                    (Some(clock), None) => (clock, ClockOp::of(*operator), *right),
+                    (None, Some(clock)) => {
+                        (clock, ClockOp::of(*operator).map(ClockOp::mirrored), *left)
+                    }
+                    (None, None) => return Err(timed(located.outside(id))),
+                };
+                let Some(op) = op else {
+                    return Err(timed(located.outside(id)));
+                };
+                if located.reads_clock(constant) {
+                    return Err(timed(TemporalCause::ClockComparison { span }));
+                }
+                let bound = located.constant(constant, clocks).map_err(timed)?;
+                let constraint = |op: ClockOp| {
+                    ClockConstraint::from_parts(
+                        clock,
+                        Vec::new(),
+                        vec![binding.slot],
+                        Some(binding.clone()),
+                        op,
+                        bound.clone(),
+                        span,
+                        None,
+                    )
+                };
+                Ok((
+                    vec![(Vec::new(), vec![constraint(op)])],
+                    op.negated()
+                        .into_iter()
+                        .map(|negated| (Vec::new(), vec![constraint(negated)]))
+                        .collect(),
+                ))
+            }
+            _ => Err(timed(located.outside(id))),
+        }
+    }
+
+    /// FR-356-AC-11: the stack-safe `slot` returns what the recursive body
+    /// does, error order and budget exhaustion included, on every body of up
+    /// to two levels.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_slot_matches_recursive() {
+        let all = shapes(2);
+        let mut causes = std::collections::BTreeSet::new();
+        let (mut accepted, mut refused) = (0, 0);
+        for limit in [u64::MAX, 4] {
+            for shape in &all {
+                let mut tree = Tree::new();
+                let mut reads = Vec::new();
+                push(shape, &mut tree, &mut reads);
+                let form = tree.form();
+                let root = form.expression.root_id();
+                let old = over_body(&form, &reads, limit, |l, q, b, c, budget| {
+                    let result = slot_recursive(l, root, q, b, c, budget);
+                    format!("{result:?} {}", budget.used)
+                });
+                let new = over_body(&form, &reads, limit, |l, q, b, c, budget| {
+                    let result = slot(l, root, q, b, c, budget);
+                    format!("{result:?} {}", budget.used)
+                });
+                assert_eq!(old, new);
+                for kind in [
+                    "ClockComparison",
+                    "ClockBoundNotConstant",
+                    "ClockReadOutsideConstraint",
+                ] {
+                    if matches!(shape, Shape::Compare(..)) && old.contains(kind) {
+                        causes.insert(kind);
+                    }
+                }
+                if old.starts_with("Ok") {
+                    accepted += 1;
+                } else {
+                    refused += 1;
+                }
+            }
+        }
+        assert!(accepted > 1000 && refused > 1000, "{accepted} {refused}");
+        // The comparison arm was reached, and refused in its own ways.
+        assert!(causes.len() >= 2, "{causes:?}");
+    }
+
+    /// FR-356-AC-11: `slot` of a body 100,000 levels deep, `not` throughout
+    /// and a `present(e) implies` every 10,000 levels, runs on a 512 KiB
+    /// stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_slot_deep() {
+        on_small_stack(|| {
+            let mut tree = Tree::new();
+            let mut reads = Vec::new();
+            let mut at = tree.push(ExprNode::Boolean(true));
+            let mut guards = 0;
+            for level in 0..DEEP {
+                at = if level % 10_000 == 9_999 {
+                    let binder = tree.name("e");
+                    let present = tree.push(ExprNode::Present(binder));
+                    guards += 1;
+                    let id = tree.push(ExprNode::Binary {
+                        operator: BinaryOperator::Implies,
+                        left: present,
+                        right: at,
+                    });
+                    reads.push(id);
+                    id
+                } else {
+                    let id = tree.push(ExprNode::Not(at));
+                    reads.push(id);
+                    id
+                };
+            }
+            assert_eq!(guards, 10);
+            let form = tree.form();
+            let root = form.expression.root_id();
+            over_body(&form, &reads, u64::MAX, |l, q, b, c, budget| {
+                let (positive, negative) = slot(l, root, q, b, c, budget).expect("a readable body");
+                assert!(!positive.is_empty() && !negative.is_empty());
+            });
+        });
     }
 }

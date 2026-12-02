@@ -6,36 +6,40 @@
 //! settled by FR-625's map with basis `exhaustive`, its counterexample
 //! replayed by FR-237's timed replay. A subject or claim that is not closed
 //! is declined `invalid-input` before any search, naming the strict
-//! constraint or interval.
+//! constraint or interval, and a closed claim digitisation does not preserve
+//! is declined with `not_digitisable` (FR-243).
 
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{DEFAULT_MAX_CLOCKS, ModelSystem, TimedSystem};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::simulation::model::{
+    ModelSystem, TimedSubjectRefusal, TimedSystem, DEFAULT_MAX_CLOCKS,
+};
 use fsl_foundation::RequestIndex;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
-    CertificateRequest, DeclineCode, ModelCheckItem, ProofRefusalCause, ReplayTargetMembers,
-    RequestTargetWire, TimedReplay, settle_model_check,
+    settle_model_check, CertificateRequest, DeclineCode, NotDigitisable, ProofRefusalCause,
+    ReplayTargetMembers, RequestTargetWire, TimedReplay,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::Capability;
-use serde_json::{Map, json};
+use ix_trace_rs::implements;
+use serde_json::{json, Map};
 
-use super::clause_item::{CLAUSE_TRANSCRIPT, ReplayInputs, ReplayShape, clause_name, replay_over};
-use super::items::{BROKEN, CLAUSE_FAMILY, NOT_YET, admission};
+use super::clause_item::{clause_name, replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
+use super::items::{admission, BROKEN, CLAUSE_FAMILY, NOT_YET};
 use super::timed_item::{certificate_simulation, subject_refusal, timed_model};
 use super::{
     AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SourceProvision, SubjectBinding,
     TemporalItem,
 };
 use crate::model_check::digital::{
-    DigitalLimits, DigitalRefusal, DigitalRequest, Strict, check_digital,
+    check_digital, DigitalLimits, DigitalRefusal, DigitalRequest, Strict,
 };
 use crate::model_check::manifest as en1;
 
 /// FR-243's digital-clock item for the authored clause at `key` over the
 /// timed subject of `package`, or `None` when the package holds no such
 /// clause or no timed model.
+#[implements("FR-1051-AC-4")]
 pub(super) fn digital_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -53,7 +57,13 @@ pub(super) fn digital_clause_item<'a>(
         .find(|node| node.identity() == *key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
     clause_name(node).ok()?;
-    let (binding, form, input) = (binding.clone(), form.clone(), analysis.model.clone());
+    let (binding, form, input, invocation) = (
+        binding.clone(),
+        form.clone(),
+        analysis.model.clone(),
+        analysis.invocation.clone(),
+    );
+    let output_claim = key.clone();
     Some(
         AnalyzeItem::new(
             index,
@@ -114,19 +124,20 @@ pub(super) fn digital_clause_item<'a>(
                         digital: true,
                     }),
                     stutter_closure: false,
+                    invocation: invocation.as_ref(),
                 };
                 // The closure checker reads no digital-clock product: the
                 // proof settles `uncertified` with no certificate (FR-625).
+                let Some(subject) =
+                    super::checked_subject(&simulation(), form.proof_bounds.clone())
+                else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
+                let claim = fsl_replay::node_occurrence(node);
                 let certificate = CertificateRequest {
                     temporal_clock_selections: &[],
-                    subject: ModelSubject {
-                        simulation: simulation(),
-                        proof_bounds: form.proof_bounds.clone(),
-                    },
-                    item: ModelCheckItem::Clause {
-                        clause: node.clause(),
-                        letters: &letters,
-                    },
+                    subject,
+                    item: fsl_replay::CheckItem::Clause { claim: &claim },
                     smt_encoding: form.smt_encoding.unwrap_or_default(),
                 };
                 let record = settle_model_check(
@@ -157,7 +168,14 @@ pub(super) fn digital_clause_item<'a>(
                     .as_ref()
                     .and_then(|found| found.over_binding.as_ref())
                     .and_then(|instance| letters.instance_reference(instance));
-                EngineReport::Clause(Box::new(record), over, outcome.non_zeno)
+                super::reference_output::clause(
+                    &system,
+                    Box::new(record),
+                    over,
+                    outcome.non_zeno,
+                    Some(&output_claim),
+                    cancel,
+                )
             },
         )
         .claimed(key.clone()),
@@ -178,6 +196,12 @@ fn digital_refusal(refusal: &DigitalRefusal) -> Refusal {
                         json!({"start": span.start, "end": span.end}),
                     );
                 }
+                Strict::PackageConstraint(node) => {
+                    detail.insert(
+                        "strict_constraint".to_owned(),
+                        json!({"package_node": node.to_string()}),
+                    );
+                }
                 Strict::Interval(interval) => {
                     detail.insert("strict_interval".to_owned(), json!(interval));
                 }
@@ -189,7 +213,28 @@ fn digital_refusal(refusal: &DigitalRefusal) -> Refusal {
                 detail,
             )
         }
+        DigitalRefusal::NotDigitisable(declined) => not_digitisable(*declined),
         DigitalRefusal::UnsupportedForm => Refusal::Unsupported(NOT_YET),
+        DigitalRefusal::Instances(refusal) => {
+            subject_refusal(&TimedSubjectRefusal::NotSimulated(refusal.clone()))
+        }
         DigitalRefusal::Atom(_) | DigitalRefusal::Fault(_) => Refusal::Failed(BROKEN),
     }
+}
+
+/// FR-243: an item digitisation does not preserve declines `invalid-input`
+/// with FSpec FR-272's `not_digitisable` member, before any search.
+#[implements("FR-243-AC-5", "FR-243-AC-6", "FR-243-AC-7")]
+pub(super) fn not_digitisable(declined: NotDigitisable) -> Refusal {
+    let Ok(member) = serde_json::to_value(declined) else {
+        return Refusal::Failed(BROKEN);
+    };
+    let mut detail = Map::new();
+    detail.insert(NotDigitisable::MEMBER.to_owned(), member);
+    Refusal::declined_with_detail(
+        ProofRefusalCause::InvalidInput,
+        DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+        NotDigitisable::CATALOG,
+        detail,
+    )
 }

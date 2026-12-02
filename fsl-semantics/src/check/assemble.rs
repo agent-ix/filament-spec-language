@@ -28,7 +28,7 @@
 //! A predicate is a function of kind `Predicate` and assembles as a function.
 
 use filament_checked::node::AuthoredBound;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use filament_exact::{
     Cancel, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType, EffectiveId,
@@ -36,6 +36,7 @@ use filament_exact::{
     Presence, QuantityCarrier, RoundingMode, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_forms::{
     AliasForm, BuiltinType, DeclarationForm, DeclaredName, DimensionEquivalenceForm, DimensionForm,
     EnumForm, ExprNode, Expression, FunctionDeclaration, ObjectMemberForm, OperationBodyForm,
@@ -45,27 +46,28 @@ use fsl_forms::{
 };
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::{Code, IdentityLimits, Setting, SettingLimits, Span};
+use fsl_foundation::{Code, Setting, SettingLimits, Span};
+use ix_trace_rs::implements;
 
 use super::check::{
     EnumBinding, ModelRecords, PackageDeclarations, ResolvedSignature, VariantTypeDeclaration,
 };
 use super::check::{UntypedKind, UntypedMember};
 use super::layer::LayerAdmission;
-use super::lowering::{AdmittedModel, model_declaration_key, strongly_connected};
+use super::lowering::{model_declaration_key, strongly_connected, AdmittedModel};
 use super::model_gate::{self, ModelGateRefusal};
-use super::model_spelling::{ModelName, ModelSpellings, PackageNames, Spelled, package_names};
+use super::model_spelling::{package_names, ModelName, ModelSpellings, PackageNames, Spelled};
 use super::node_key::{NodeKeyRefusal, NodeTag, SourceOwner};
 use super::operation_body::OperationBodyDeclaration;
 use super::operation_clause::OperationClauseDeclaration;
 use super::refusal::{AliasKind, TimedConstruct};
 use super::state_clause::{
-    AttemptDeclaration, ClauseOperation, StateClauseDeclaration, population_of,
+    population_of, AttemptDeclaration, ClauseOperation, StateClauseDeclaration,
 };
 use super::state_graph_claim::StateGraphDeclaration;
 use super::terminal::{TerminalClauseDeclaration, TerminalClauseKind};
 use super::type_form::{
-    TypeFormError, TypeFormFault, TypeNames, native_scalar_named, parse_rounding_mode, resolve_form,
+    native_scalar_named, parse_rounding_mode, resolve_form, TypeFormError, TypeFormFault, TypeNames,
 };
 use super::type_invariant::{TypeInvariantDeclaration, TypeSlot};
 use crate::library::{ImportView, LibraryName};
@@ -81,15 +83,15 @@ pub use equivalence::{
     DimensionEquivalence, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
 };
 
-use super::CheckedGraph;
 use super::navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
+use super::FslCheckedGraph;
 use crate::model::domain_package::{
-    AliasTypeRecord, DomainPackage, DomainPackageRecord, FieldMemberRecord, MapTypeRecord,
-    Multiplicity, NativeValueType, OperationMemberRecord, OptionTypeRecord, RelationshipEnd,
-    ScalarValueDomain, SequenceTypeRecord, ValueTypeRef, unaliased,
+    unaliased, AliasTypeRecord, DomainPackage, DomainPackageRecord, FieldMemberRecord,
+    MapTypeRecord, Multiplicity, NativeValueType, OperationMemberRecord, OptionTypeRecord,
+    RelationshipEnd, ScalarValueDomain, SequenceTypeRecord, ValueTypeRef,
 };
 use crate::model::intake::{
-    SelectedModel, SelectedModels, SelectedModelsParts, member_identity_name, type_identity_segment,
+    member_identity_name, type_identity_segment, SelectedModel, SelectedModels, SelectedModelsParts,
 };
 use crate::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use crate::value::enumeration::{
@@ -97,7 +99,7 @@ use crate::value::enumeration::{
 };
 use crate::value::environment_stage::stage_limit;
 use crate::value::layer::{HeaderLayer, LayerForm};
-use crate::value::semantic_node::{NominalRefusal, OwnerSelection, identity_limit};
+use crate::value::semantic_node::{identity_limit, NominalRefusal, OwnerSelection};
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, DeclarationCause, EnvironmentFailure, FieldDeclaration,
@@ -1003,7 +1005,7 @@ struct Unit {
     /// `check::temporal_clause` checker to resolve at S3.
     temporal_clauses: Vec<super::temporal_clause::TemporalDeclaration>,
     /// Each `abstraction` declaration (FR-304), in source order, for
-    /// `CheckedGraph::abstraction` to check at S3.
+    /// `FslCheckedGraph::abstraction` to check at S3.
     abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
     /// Each `guarantee` declaration (FSpec FR-490), in source order.
     guarantees: Vec<fsl_forms::GuaranteeDeclarationForm>,
@@ -1283,6 +1285,8 @@ struct Names {
     types: BTreeMap<String, Vec<ValueType>>,
     /// The unit's declared units by name, for `Quantity<u>`.
     units: BTreeMap<String, filament_exact::UnitId>,
+    /// Duplicate source unit names and the span of each candidate declaration.
+    ambiguous_units: BTreeMap<String, Vec<Span>>,
 }
 
 impl Names {
@@ -1343,6 +1347,19 @@ impl TypeNames for UnitNames<'_> {
         }
     }
 
+    #[implements("FR-091-AC-44")]
+    fn ambiguous_unit_name(&self, name: &str) -> Option<&[Span]> {
+        if let Some(spans) = self.names.ambiguous_units.get(name) {
+            return Some(spans);
+        }
+        if self.names.units.contains_key(name) {
+            return None;
+        }
+        self.spellings
+            .has_ambiguous_unit_member(self.unit, name)
+            .then_some(&[])
+    }
+
     fn unit_packages(&self, name: &str) -> Vec<String> {
         self.spellings.declaring_packages(self.unit, name)
     }
@@ -1401,13 +1418,13 @@ pub(crate) fn variant_type_declarations(
         .map_err(VariantTypeFault::Handle)?;
         let mut cases = Vec::with_capacity(variant_type.members.len());
         for entry in view.declarations().iter().filter(|entry| {
-            entry.visible && entry.preimage.owner_effective_type == Some(identity.clone())
+            entry.visible() && entry.owner_effective_type() == Some(identity.clone())
         }) {
-            match by_key.get(&entry.preimage.original).copied() {
+            match by_key.get(entry.original()).copied() {
                 Some(DomainPackageRecord::Variant(case)) => {
-                    cases.push((entry.effective_id.clone(), case.case.clone()))
+                    cases.push((entry.effective_id(), case.case.clone()))
                 }
-                Some(_) | None => return Err(broken(&entry.preimage.original.node)),
+                Some(_) | None => return Err(broken(&entry.original().node)),
             }
         }
         if cases.len() != variant_type.members.len() {
@@ -1557,7 +1574,7 @@ fn source_name_collisions(
             selections
                 .profiles
                 .iter()
-                .map(|selection| (selection.alias.as_str(), selection.span)),
+                .map(|selection| (selection.selection.alias.as_str(), selection.span)),
         )
         .chain(
             selections
@@ -2119,9 +2136,9 @@ fn model_object_types(
             .declarations()
             .iter()
             .filter(|entry| {
-                entry.visible && entry.preimage.owner_effective_type == Some(effective_type.clone())
+                entry.visible() && entry.owner_effective_type() == Some(effective_type.clone())
             })
-            .filter_map(|entry| match records.get(&entry.preimage.original) {
+            .filter_map(|entry| match records.get(entry.original()) {
                 Some(DomainPackageRecord::FieldMember(field)) => Some(field),
                 Some(_) | None => None,
             })
@@ -2497,9 +2514,9 @@ fn record_renames(
             .declarations()
             .iter()
             .filter(|entry| {
-                entry.visible && entry.preimage.owner_effective_type == Some(effective_type.clone())
+                entry.visible() && entry.owner_effective_type() == Some(effective_type.clone())
             })
-            .filter_map(|entry| match records.get(&entry.preimage.original) {
+            .filter_map(|entry| match records.get(entry.original()) {
                 Some(DomainPackageRecord::FieldMember(field)) => Some(field),
                 Some(_) | None => None,
             })
@@ -2625,225 +2642,344 @@ fn model_value_type(
     variant_shapes: &BTreeMap<&DeclarationKey, EnumShape>,
     units: &BTreeMap<String, filament_exact::UnitId>,
 ) -> Result<ValueType, Unmapped> {
-    // A package sequence type is the sequence of its items (FSpec FR-154),
-    // a chain of them nested sequences, and a package alias the type it
-    // aliases; one that returns to a type it passed is broken.
-    let (items, sequences) =
-        unaliased(value_type, |key| records.get(key).copied()).ok_or(Unmapped::Broken)?;
-    if !std::ptr::eq(items, value_type) {
+    fsl_foundation::walk::fold(
+        &mut MappedType {
+            records,
+            identities,
+            meaning_handles,
+            variant_shapes,
+            units,
+        },
+        (value_type, multiplicity),
+    )
+}
+
+/// The checked type of a native reference, named directly or through a
+/// package value type's target.
+#[implements("FR-056-AC-43", "FR-056-AC-63")]
+fn model_native_value_type(
+    native: NativeValueType,
+    units: &BTreeMap<String, filament_exact::UnitId>,
+) -> Result<ValueType, Unmapped> {
+    Ok(match native {
+        NativeValueType::Boolean => ValueType::Boolean,
+        NativeValueType::Integer => ValueType::Integer,
+        NativeValueType::Uuid => ValueType::Uuid,
+        NativeValueType::Timestamp => ValueType::Timestamp,
+        NativeValueType::Duration => ValueType::Quantity(
+            units
+                .get("s")
+                .ok_or_else(|| Unmapped::QuantityName("s".to_owned()))?
+                .clone(),
+        ),
+        NativeValueType::Bytes => ValueType::Bytes,
+        NativeValueType::JsonObject => ValueType::JsonObject,
+        NativeValueType::Float32 => {
+            ValueType::Float(FloatType::new(IeeeWidth::Binary32, RoundingMode::Exact))
+        }
+        NativeValueType::Float64 => {
+            ValueType::Float(FloatType::new(IeeeWidth::Binary64, RoundingMode::Exact))
+        }
+        NativeValueType::String => ValueType::String,
+        NativeValueType::Rational | NativeValueType::Decimal | NativeValueType::Text => {
+            return Err(Unmapped::Untyped(String::new()));
+        }
+    })
+}
+
+/// The inputs of [`model_value_type`]'s walk over the package type graph
+/// (FR-356 Behavior 5: no native recursion per level of the type).
+struct MappedType<'a> {
+    records: &'a BTreeMap<&'a DeclarationKey, &'a DomainPackageRecord>,
+    identities: &'a BTreeMap<DeclarationKey, EffectiveId>,
+    meaning_handles: &'a BTreeMap<DeclarationKey, NodeKey>,
+    variant_shapes: &'a BTreeMap<&'a DeclarationKey, EnumShape>,
+    units: &'a BTreeMap<String, filament_exact::UnitId>,
+}
+
+/// What an open node of [`MappedType`] keeps until its children finish.
+enum MappedFrame<'a> {
+    /// A sequence or alias chain: its one child is the unaliased type, and
+    /// `sequences` nested sequences wrap it.
+    Wrapped {
+        sequences: usize,
+        multiplicity: Multiplicity,
+    },
+    /// A package option type: its one child is the payload.
+    Option { multiplicity: Multiplicity },
+    /// A package map type: the children are the key type (unless the key is
+    /// a native `Text`, which is `key`) and then the value type.
+    Map {
+        map: &'a MapTypeRecord,
+        multiplicity: Multiplicity,
+        key: Option<ValueType>,
+        bound: Option<CardinalityBound>,
+        awaiting_key: bool,
+    },
+}
+
+/// A package map type's declared entry-count bound.
+fn map_bound(map: &MapTypeRecord) -> Result<Option<CardinalityBound>, Unmapped> {
+    match map.upper {
+        Some(upper) => Ok(Some(
+            CardinalityBound::new(map.lower, upper).map_err(|_| Unmapped::Broken)?,
+        )),
+        None => Ok(None),
+    }
+}
+
+impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
+    type Node = (&'a ValueTypeRef, Multiplicity);
+    type Frame = MappedFrame<'a>;
+    type Out = ValueType;
+    type Err = Unmapped;
+
+    #[implements("FR-056-AC-63")]
+    fn enter(
+        &mut self,
+        (value_type, multiplicity): Self::Node,
+        kids: &mut fsl_foundation::walk::Kids<'_, '_, Self::Node>,
+    ) -> Result<fsl_foundation::walk::Entered<Self::Frame, ValueType>, Unmapped> {
+        use fsl_foundation::walk::Entered;
+
+        let Self {
+            records,
+            identities,
+            meaning_handles,
+            variant_shapes,
+            units,
+        } = *self;
         let single = Multiplicity {
             lower: 1,
             upper: Some(1),
             ordered: false,
             unique: true,
         };
-        let mut element = model_value_type(
-            items,
-            single,
-            records,
-            identities,
-            meaning_handles,
-            variant_shapes,
-            units,
-        )?;
-        for _ in 0..sequences {
-            element =
-                ValueType::collection(CollectionType::new(CollectionKind::Sequence, element, None));
+        // A package sequence type is the sequence of its items (FSpec FR-154),
+        // a chain of them nested sequences, and a package alias the type it
+        // aliases; one that returns to a type it passed is broken.
+        let (items, sequences) =
+            unaliased(value_type, |key| records.get(key).copied()).ok_or(Unmapped::Broken)?;
+        if !std::ptr::eq(items, value_type) {
+            kids.push((items, single));
+            return Ok(Entered::Open(MappedFrame::Wrapped {
+                sequences,
+                multiplicity,
+            }));
         }
-        return with_multiplicity(element, multiplicity);
-    }
-    let element = match value_type {
-        ValueTypeRef::Clock => return Err(Unmapped::Unsupported),
-        ValueTypeRef::Resolved(value_type) => {
-            return with_multiplicity((**value_type).clone(), multiplicity);
-        }
-        ValueTypeRef::Native(native) => match native {
-            NativeValueType::Boolean => ValueType::Boolean,
-            NativeValueType::Integer => ValueType::Integer,
-            NativeValueType::Uuid => ValueType::Uuid,
-            NativeValueType::Timestamp => ValueType::Timestamp,
-            NativeValueType::Duration => ValueType::Quantity(
+        let element = match value_type {
+            ValueTypeRef::Clock => return Err(Unmapped::Unsupported),
+            ValueTypeRef::Resolved(value_type) => {
+                return Ok(Entered::Done(with_multiplicity(
+                    (**value_type).clone(),
+                    multiplicity,
+                )?));
+            }
+            ValueTypeRef::Native(native) => model_native_value_type(*native, units)?,
+            ValueTypeRef::Unit(name) => ValueType::Quantity(
                 units
-                    .get("s")
-                    .ok_or_else(|| Unmapped::QuantityName("s".to_owned()))?
+                    .get(name)
+                    .ok_or_else(|| Unmapped::QuantityName(name.clone()))?
                     .clone(),
             ),
-            NativeValueType::Bytes => ValueType::Bytes,
-            NativeValueType::JsonObject => ValueType::JsonObject,
-            NativeValueType::Float32 => {
-                ValueType::Float(FloatType::new(IeeeWidth::Binary32, RoundingMode::Exact))
-            }
-            NativeValueType::Float64 => {
-                ValueType::Float(FloatType::new(IeeeWidth::Binary64, RoundingMode::Exact))
-            }
-            // FR-056 admits these native names at the domain-package boundary,
-            // but the current checked-model value algebra has no corresponding
-            // element types. Preserve them in intake; do not coerce either to
-            // text or an integer during assembly.
-            NativeValueType::String => ValueType::String,
-            // Bare, these have no checked type: the member is admitted and
-            // refused where used (FR-056-AC-43).
-            NativeValueType::Rational | NativeValueType::Decimal | NativeValueType::Text => {
-                return Err(Unmapped::Untyped(String::new()));
-            }
-        },
-        ValueTypeRef::Unit(name) => ValueType::Quantity(
-            units
-                .get(name)
-                .ok_or_else(|| Unmapped::QuantityName(name.clone()))?
-                .clone(),
-        ),
-        ValueTypeRef::Package(key) => match records.get(key) {
-            Some(DomainPackageRecord::ObjectType(_)) => {
-                ValueType::Reference(identities.get(key).ok_or(Unmapped::Broken)?.clone())
-            }
-            Some(
-                DomainPackageRecord::RecordValueType(_)
-                | DomainPackageRecord::TupleValueType(_)
-                | DomainPackageRecord::EventType(_),
-            ) => ValueType::Composite(meaning_handles.get(key).ok_or(Unmapped::Broken)?.clone()),
-            Some(DomainPackageRecord::ScalarType(scalar)) => match &scalar.domain {
-                ScalarValueDomain::Integer { lower, upper } => ValueType::Int(
-                    IntegerInterval::new(Integer::from(*lower), Integer::from(*upper))
-                        .map_err(|_| Unmapped::Unsupported)?,
-                ),
-                ScalarValueDomain::Text(text) => ValueType::Text(*text),
-                ScalarValueDomain::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
-                ScalarValueDomain::Rational {
-                    domain: Some(domain),
-                    unit: None,
-                } => ValueType::Rational(domain.clone()),
-                ScalarValueDomain::Rational {
-                    domain: Some(domain),
-                    unit: Some(name),
-                } => {
-                    let unit = units
-                        .get(name)
-                        .ok_or_else(|| Unmapped::QuantityName(name.clone()))?
-                        .clone();
-                    ValueType::carried_quantity(CarriedQuantityType::new(
-                        unit,
-                        QuantityCarrier::Rational(domain.clone()),
-                    ))
+            ValueTypeRef::Package(key) => match records.get(key) {
+                Some(DomainPackageRecord::ObjectType(_)) => {
+                    ValueType::Reference(identities.get(key).ok_or(Unmapped::Broken)?.clone())
                 }
-                // FR-505-AC-6: a Rational value type with no constraints
-                // has no checked type, as a bare native Rational has none.
-                ScalarValueDomain::Rational { domain: None, .. } => {
-                    return Err(Unmapped::Untyped(String::new()));
+                Some(
+                    DomainPackageRecord::RecordValueType(_)
+                    | DomainPackageRecord::TupleValueType(_)
+                    | DomainPackageRecord::EventType(_),
+                ) => {
+                    ValueType::Composite(meaning_handles.get(key).ok_or(Unmapped::Broken)?.clone())
                 }
-                ScalarValueDomain::Native(NativeValueType::Uuid) => ValueType::Uuid,
-                ScalarValueDomain::Native(NativeValueType::Timestamp) => ValueType::Timestamp,
-                ScalarValueDomain::Native(NativeValueType::Bytes) => ValueType::Bytes,
-                ScalarValueDomain::Native(NativeValueType::JsonObject) => ValueType::JsonObject,
-                // A value type bound to native Decimal by `target` carries no
-                // policy, so it has no checked type, as the bare native has none.
-                ScalarValueDomain::Native(NativeValueType::Decimal) => {
-                    return Err(Unmapped::Untyped(String::new()));
-                }
-                ScalarValueDomain::Native(_) => return Err(Unmapped::Unsupported),
-            },
-            Some(DomainPackageRecord::OptionType(option)) => {
-                let (inner, sequences) = unaliased(&option.inner, |key| records.get(key).copied())
-                    .ok_or(Unmapped::Unsupported)?;
-                // Option cannot directly wrap another option or a clock
-                // place, including through aliases. A sequence boundary is
-                // a real value type boundary, so Sequence<Option<T>> remains
-                // valid as the payload of a different option.
-                if sequences == 0
-                    && (matches!(inner, ValueTypeRef::Clock)
-                        || matches!(inner, ValueTypeRef::Package(key)
-                            if matches!(records.get(key), Some(DomainPackageRecord::OptionType(_)))))
-                {
-                    return Err(Unmapped::Unsupported);
-                }
-                ValueType::option(model_value_type(
-                    &option.inner,
-                    Multiplicity {
-                        lower: 1,
-                        upper: Some(1),
-                        ordered: false,
-                        unique: true,
-                    },
-                    records,
-                    identities,
-                    meaning_handles,
-                    variant_shapes,
-                    units,
-                )?)
-            }
-            Some(DomainPackageRecord::MapType(map)) => {
-                // A package map type declares its key type, value type and
-                // entry-count bound (FSpec FR-154 "Map types").
-                let element = |value_type: &ValueTypeRef| {
-                    model_value_type(
-                        value_type,
-                        Multiplicity {
-                            lower: 1,
-                            upper: Some(1),
-                            ordered: false,
-                            unique: true,
-                        },
-                        records,
-                        identities,
-                        meaning_handles,
-                        variant_shapes,
-                        units,
-                    )
-                };
-                // A native `Text` key (no bounds, no profile) is keyed by its
-                // exact Unicode scalar sequence as a `String` key is (FSpec
-                // FR-154 "Map types", FR-144): it is the key type only, a
-                // member typed bare `Text` still has no type. Float keys are
-                // still rejected by `MapType`'s canonical key rules.
-                let mut named = &map.keys;
-                for _ in 0..=records.len() {
-                    match named {
-                        ValueTypeRef::Package(alias) => match records.get(alias) {
-                            Some(DomainPackageRecord::AliasType(alias)) => named = &alias.target,
-                            _ => break,
-                        },
-                        _ => break,
-                    }
-                }
-                let key_type = if matches!(named, ValueTypeRef::Native(NativeValueType::Text)) {
-                    ValueType::String
-                } else if matches!(
-                    named,
-                    ValueTypeRef::Native(NativeValueType::Float32 | NativeValueType::Float64)
-                ) {
-                    return Err(Unmapped::Unsupported);
-                } else {
-                    element(&map.keys)?
-                };
-                let bound = match map.upper {
-                    Some(upper) => Some(
-                        filament_exact::CardinalityBound::new(map.lower, upper)
-                            .map_err(|_| Unmapped::Broken)?,
+                Some(DomainPackageRecord::ScalarType(scalar)) => match &scalar.domain {
+                    ScalarValueDomain::Integer { lower, upper } => ValueType::Int(
+                        IntegerInterval::new(Integer::from(*lower), Integer::from(*upper))
+                            .map_err(|_| Unmapped::Unsupported)?,
                     ),
-                    None => None,
-                };
-                ValueType::Map(std::sync::Arc::new(
-                    filament_exact::MapType::new(key_type, element(&map.values)?, bound)
-                        .map_err(|_| Unmapped::Unsupported)?,
-                ))
-            }
-            // FR-360 item 3: a payload-free variant type is its enum type,
-            // never a `Reference`. Payload-bearing variants use their union
-            // composite handle instead.
-            Some(DomainPackageRecord::Enum(_)) => match variant_shapes.get(key) {
-                Some(shape) => ValueType::Enum(shape.clone()),
-                None => ValueType::Composite(
-                    meaning_handles
-                        .get(key)
-                        .ok_or(Unmapped::Unsupported)?
-                        .clone(),
-                ),
+                    ScalarValueDomain::Text(text) => ValueType::Text(*text),
+                    ScalarValueDomain::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
+                    ScalarValueDomain::Rational {
+                        domain: Some(domain),
+                        unit: None,
+                    } => ValueType::Rational(domain.clone()),
+                    ScalarValueDomain::Rational {
+                        domain: Some(domain),
+                        unit: Some(name),
+                    } => {
+                        let unit = units
+                            .get(name)
+                            .ok_or_else(|| Unmapped::QuantityName(name.clone()))?
+                            .clone();
+                        ValueType::carried_quantity(CarriedQuantityType::new(
+                            unit,
+                            QuantityCarrier::Rational(domain.clone()),
+                        ))
+                    }
+                    // FR-505-AC-6: a Rational value type with no constraints
+                    // has no checked type, as a bare native Rational has none.
+                    ScalarValueDomain::Rational { domain: None, .. } => {
+                        return Err(Unmapped::Untyped(String::new()));
+                    }
+                    ScalarValueDomain::Native(native) => model_native_value_type(*native, units)?,
+                },
+                Some(DomainPackageRecord::OptionType(option)) => {
+                    let (inner, sequences) =
+                        unaliased(&option.inner, |key| records.get(key).copied())
+                            .ok_or(Unmapped::Unsupported)?;
+                    // Option cannot directly wrap another option or a clock
+                    // place, including through aliases. A sequence boundary is
+                    // a real value type boundary, so Sequence<Option<T>> remains
+                    // valid as the payload of a different option.
+                    if sequences == 0
+                        && (matches!(inner, ValueTypeRef::Clock)
+                            || matches!(inner, ValueTypeRef::Package(key)
+                                if matches!(records.get(key), Some(DomainPackageRecord::OptionType(_)))))
+                    {
+                        return Err(Unmapped::Unsupported);
+                    }
+                    kids.push((&option.inner, single));
+                    return Ok(Entered::Open(MappedFrame::Option { multiplicity }));
+                }
+                Some(DomainPackageRecord::MapType(map)) => {
+                    // A package map type declares its key type, value type and
+                    // entry-count bound (FSpec FR-154 "Map types").
+                    //
+                    // A native `Text` key (no bounds, no profile) is keyed by its
+                    // exact Unicode scalar sequence as a `String` key is (FSpec
+                    // FR-154 "Map types", FR-144): it is the key type only, a
+                    // member typed bare `Text` still has no type. Float keys are
+                    // still rejected by `MapType`'s canonical key rules.
+                    let mut named = &map.keys;
+                    let mut native_key = None;
+                    for _ in 0..=records.len() {
+                        match named {
+                            ValueTypeRef::Native(native) => {
+                                native_key = Some(*native);
+                                break;
+                            }
+                            ValueTypeRef::Package(alias) => match records.get(alias) {
+                                Some(DomainPackageRecord::AliasType(alias)) => {
+                                    named = &alias.target
+                                }
+                                Some(DomainPackageRecord::ScalarType(scalar)) => {
+                                    if let ScalarValueDomain::Native(native) = &scalar.domain {
+                                        native_key = Some(*native);
+                                    }
+                                    break;
+                                }
+                                _ => break,
+                            },
+                            _ => break,
+                        }
+                    }
+                    if matches!(native_key, Some(NativeValueType::Text)) {
+                        let bound = map_bound(map)?;
+                        kids.push((&map.values, single));
+                        return Ok(Entered::Open(MappedFrame::Map {
+                            map,
+                            multiplicity,
+                            key: Some(ValueType::String),
+                            bound,
+                            awaiting_key: false,
+                        }));
+                    } else if matches!(
+                        native_key,
+                        Some(NativeValueType::Float32 | NativeValueType::Float64)
+                    ) {
+                        return Err(Unmapped::Unsupported);
+                    }
+                    // The bound is read after the key type resolved and before
+                    // the value type does, as the recursive body did.
+                    kids.push((&map.keys, single));
+                    kids.push((&map.values, single));
+                    return Ok(Entered::Open(MappedFrame::Map {
+                        map,
+                        multiplicity,
+                        key: None,
+                        bound: None,
+                        awaiting_key: true,
+                    }));
+                }
+                // FR-360 item 3: a payload-free variant type is its enum type,
+                // never a `Reference`. Payload-bearing variants use their union
+                // composite handle instead.
+                Some(DomainPackageRecord::Enum(_)) => match variant_shapes.get(key) {
+                    Some(shape) => ValueType::Enum(shape.clone()),
+                    None => ValueType::Composite(
+                        meaning_handles
+                            .get(key)
+                            .ok_or(Unmapped::Unsupported)?
+                            .clone(),
+                    ),
+                },
+                Some(_) => return Err(Unmapped::Unsupported),
+                None => return Err(Unmapped::Broken),
             },
-            Some(_) => return Err(Unmapped::Unsupported),
-            None => return Err(Unmapped::Broken),
-        },
-    };
-    with_multiplicity(element, multiplicity)
+        };
+        Ok(Entered::Done(with_multiplicity(element, multiplicity)?))
+    }
+
+    fn after_child(
+        &mut self,
+        frame: &mut Self::Frame,
+        _child: &ValueType,
+    ) -> Result<fsl_foundation::walk::Flow, Unmapped> {
+        if let MappedFrame::Map {
+            map,
+            bound,
+            awaiting_key,
+            ..
+        } = frame
+        {
+            if *awaiting_key {
+                *awaiting_key = false;
+                *bound = map_bound(map)?;
+            }
+        }
+        Ok(fsl_foundation::walk::Flow::Continue)
+    }
+
+    fn exit(&mut self, frame: Self::Frame, kids: &mut [ValueType]) -> Result<ValueType, Unmapped> {
+        // The child values are moved out; `Boolean` is the cheap stand-in.
+        let last = kids.len().saturating_sub(1);
+        let mut take = |at: usize| std::mem::replace(&mut kids[at], ValueType::Boolean);
+        match frame {
+            MappedFrame::Wrapped {
+                sequences,
+                multiplicity,
+            } => {
+                let mut element = take(0);
+                for _ in 0..sequences {
+                    element = ValueType::collection(CollectionType::new(
+                        CollectionKind::Sequence,
+                        element,
+                        None,
+                    ));
+                }
+                with_multiplicity(element, multiplicity)
+            }
+            MappedFrame::Option { multiplicity } => {
+                with_multiplicity(ValueType::option(take(0)), multiplicity)
+            }
+            MappedFrame::Map {
+                multiplicity,
+                key,
+                bound,
+                ..
+            } => {
+                let key_type = match key {
+                    Some(key) => key,
+                    None => take(0),
+                };
+                let values = take(last);
+                let map = filament_exact::MapType::new(key_type, values, bound)
+                    .map_err(|_| Unmapped::Unsupported)?;
+                with_multiplicity(ValueType::Map(std::sync::Arc::new(map)), multiplicity)
+            }
+        }
+    }
 }
 
 /// A single clock place, read through aliases without crossing a collection.
@@ -2851,16 +2987,17 @@ fn clock_place_type(
     value_type: &ValueTypeRef,
     records: &BTreeMap<&DeclarationKey, &DomainPackageRecord>,
 ) -> bool {
-    match unaliased(value_type, |key| records.get(key).copied()) {
-        Some((ValueTypeRef::Clock, _)) => true,
-        Some((ValueTypeRef::Package(key), 0)) => match records.get(key) {
-            Some(DomainPackageRecord::SequenceType(sequence)) => {
-                clock_place_type(&sequence.items, records)
-            }
-            Some(DomainPackageRecord::MapType(map)) => clock_place_type(&map.values, records),
-            _ => false,
-        },
-        _ => false,
+    let mut current = value_type;
+    loop {
+        match unaliased(current, |key| records.get(key).copied()) {
+            Some((ValueTypeRef::Clock, _)) => return true,
+            Some((ValueTypeRef::Package(key), 0)) => match records.get(key) {
+                Some(DomainPackageRecord::SequenceType(sequence)) => current = &sequence.items,
+                Some(DomainPackageRecord::MapType(map)) => current = &map.values,
+                _ => return false,
+            },
+            _ => return false,
+        }
     }
 }
 
@@ -3458,6 +3595,7 @@ fn named_aliases(unit: &Unit, form: &TypeForm) -> Vec<usize> {
 }
 
 /// A resolution error as an assembler error.
+#[implements("FR-091-AC-44")]
 fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
     let cause = match error.fault {
         TypeFormFault::MissingName(name) => AssemblyCause::UnresolvedTypeName { name },
@@ -3467,6 +3605,11 @@ fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
         TypeFormFault::UnresolvedUnitName { name, packages } => {
             AssemblyCause::UnresolvedUnitName { name, packages }
         }
+        TypeFormFault::AmbiguousUnitName { name, candidates } => AssemblyCause::AmbiguousTypeName {
+            name,
+            candidates,
+            native: false,
+        },
         TypeFormFault::AmbiguousName(name) => AssemblyCause::AmbiguousTypeName {
             candidates: unit.candidates(&name),
             native: native_scalar_named(&name).is_some(),
@@ -3509,7 +3652,7 @@ fn resolve_source_object_members(
     object_types: &mut [ObjectTypeDeclaration],
     operations: &mut OperationTable,
     errors: &mut Vec<AssemblyError>,
-) {
+) -> BTreeMap<DeclarationKey, Span> {
     let SourceObjectTypeContext {
         unit,
         names,
@@ -3518,6 +3661,7 @@ fn resolve_source_object_members(
     } = context;
     let mut normalized_fields = BTreeMap::new();
     let mut normalized_operations = BTreeMap::new();
+    let mut operation_spans = BTreeMap::new();
     let reference_models = models
         .iter()
         .filter(|model| !model.alias.is_empty())
@@ -3646,10 +3790,9 @@ fn resolve_source_object_members(
                         .map(|value_type| source_member_type(&value_type)),
                     None => None,
                 };
-                normalized_operations.insert(
-                    source_member_declaration_key(owner, &operation.name.name),
-                    (normalized_parameters, normalized_result),
-                );
+                let member = source_member_declaration_key(owner, &operation.name.name);
+                operation_spans.insert(member.clone(), operation.span);
+                normalized_operations.insert(member, (normalized_parameters, normalized_result));
             }
             let effect = existing_operations
                 .iter()
@@ -3696,10 +3839,12 @@ fn resolve_source_object_members(
             );
         }
     }
+    operation_spans
 }
 
 /// A source member separates exactly one outer collection into multiplicity.
-fn source_member_type(value_type: &ValueType) -> (ValueTypeRef, Multiplicity) {
+#[implements("FR-569-AC-15")]
+pub(super) fn source_member_type(value_type: &ValueType) -> (ValueTypeRef, Multiplicity) {
     let (element, multiplicity) = match value_type {
         ValueType::Collection(collection) => {
             let (ordered, unique) = match collection.kind() {
@@ -3963,6 +4108,20 @@ pub fn model_operation_table<'v>(
 /// Assemble the data declarations of an already normalized selected model.
 /// The caller supplies the authenticated declaration span and retains its
 /// existing unit environment; this does not normalize the model again.
+fn verified_union_matches_resolved(held: &CompositeShape, declared: &CompositeShape) -> bool {
+    let (CompositeShape::Union(held), CompositeShape::Union(declared)) = (held, declared) else {
+        return false;
+    };
+    held.len() == declared.len()
+        && held.iter().zip(declared).all(|(held, declared)| {
+            held.member().is_some()
+                && declared.member().is_none()
+                && held.identifier() == declared.identifier()
+                && held.positions() == declared.positions()
+        })
+}
+
+#[implements("FR-940-AC-29")]
 pub(crate) fn dense_model_data_environment(
     view: &crate::model::normalize::EffectiveView,
     span: Span,
@@ -4007,11 +4166,17 @@ pub(crate) fn dense_model_data_environment(
         .map(|declaration| (declaration.key(), declaration.clone()))
         .collect();
     for declaration in declared.composites {
-        if composites
-            .get(&declaration.key())
-            .is_some_and(|held| held.shape() != declaration.shape())
-        {
-            return Err(unread(declaration.name().to_owned()));
+        if let Some(held) = composites.get(&declaration.key()) {
+            if held.shape() != declaration.shape() {
+                if verified_union_matches_resolved(held.shape(), declaration.shape()) {
+                    // Dense-model assembly carries the same union topology
+                    // with resolved names. Retain the admitted package
+                    // declaration, whose verified members are required to
+                    // construct runtime union values.
+                    continue;
+                }
+                return Err(unread(declaration.name().to_owned()));
+            }
         }
         composites.insert(declaration.key(), declaration);
     }
@@ -4103,16 +4268,28 @@ fn relax_widening(
         chain.push(next);
     }
     let mut changed = false;
-    for object_type in object_types
-        .iter_mut()
+    let same_declaration_types: Vec<_> = object_types
+        .iter()
         .filter(|ty| ty.name() == declaration)
-    {
+        .flat_map(|ty| ty.attributes())
+        .filter(|field| {
+            field.redefines().is_some_and(|link| chain.contains(link))
+                && (field.value_type() != &value_type || field.presence() != presence)
+        })
+        .map(|field| (field.value_type().clone(), field.presence()))
+        .collect();
+    for object_type in object_types.iter_mut() {
+        let same_declaration = object_type.name() == declaration;
         let attributes = object_type
             .attributes()
             .iter()
             .map(|field| {
+                let matches_failed_shape = same_declaration_types.iter().any(|(kind, required)| {
+                    field.value_type() == kind && field.presence() == *required
+                });
                 if let Some(link) = field.redefines().filter(|link| {
-                    chain.contains(link)
+                    (same_declaration && chain.contains(link)
+                        || (!same_declaration && **link == *widened && matches_failed_shape))
                         && (field.value_type() != &value_type || field.presence() != presence)
                 }) {
                     changed = true;
@@ -4157,45 +4334,72 @@ fn differs_only_in_cardinality(child: &ValueType, target: &ValueType) -> bool {
 /// presence or reference widening stays declared and still refuses. The
 /// target is matched by the key of the redefined member.
 fn declare_cardinality_narrowing(object_types: &mut [ObjectTypeDeclaration]) {
-    for _ in 0..=object_types.len() {
-        let mut changed = false;
-        for index in 0..object_types.len() {
-            let mut attributes = Vec::with_capacity(object_types[index].attributes().len());
-            let mut touched = false;
-            for field in object_types[index].attributes() {
-                let target = field.redefines().and_then(|target| {
-                    object_types
-                        .iter()
-                        .find(|ty| ty.key() == target.owner)
-                        .and_then(|ty| ty.attributes().iter().find(|f| f.name() == target.name))
-                });
-                match target {
-                    Some(target)
-                        if differs_only_in_cardinality(field.value_type(), target.value_type()) =>
-                    {
-                        touched = true;
-                        let mut retargeted = FieldDeclaration::new(
-                            field.name(),
-                            target.value_type().clone(),
-                            field.presence(),
-                        );
-                        if let Some(link) = field.redefines() {
-                            retargeted = retargeted.with_redefines(link.clone());
-                        }
-                        attributes.push(retargeted);
-                    }
-                    _ => attributes.push(field.clone()),
-                }
-            }
-            if touched {
-                changed = true;
-                let ty = &object_types[index];
-                object_types[index] = ObjectTypeDeclaration::new(ty.key(), ty.name(), attributes)
-                    .with_supertypes(ty.supertypes().to_vec());
+    let mut fields = object_types
+        .iter()
+        .map(|object_type| object_type.attributes().to_vec())
+        .collect::<Vec<_>>();
+    let mut first_field_by_key = HashMap::new();
+    for (owner, object_type) in object_types.iter().enumerate() {
+        for (field, declaration) in object_type.attributes().iter().enumerate() {
+            first_field_by_key
+                .entry((object_type.key().clone(), declaration.name().to_owned()))
+                .or_insert((owner, field));
+        }
+    }
+
+    let mut children = fields
+        .iter()
+        .map(|owner_fields| vec![Vec::new(); owner_fields.len()])
+        .collect::<Vec<_>>();
+    for (owner, owner_fields) in fields.iter().enumerate() {
+        for (field, declaration) in owner_fields.iter().enumerate() {
+            let Some(target) = declaration.redefines() else {
+                continue;
+            };
+            if let Some(&(target_owner, target_field)) =
+                first_field_by_key.get(&(target.owner.clone(), target.name.clone()))
+            {
+                children[target_owner][target_field].push((owner, field));
             }
         }
-        if !changed {
-            break;
+    }
+
+    let mut pending = fields
+        .iter()
+        .enumerate()
+        .flat_map(|(owner, declarations)| (0..declarations.len()).map(move |field| (owner, field)))
+        .collect::<VecDeque<_>>();
+    let mut changed_owners = vec![false; object_types.len()];
+    while let Some((owner, field)) = pending.pop_front() {
+        let Some(target) = fields[owner][field]
+            .redefines()
+            .and_then(|target| first_field_by_key.get(&(target.owner.clone(), target.name.clone())))
+            .map(|&(target_owner, target_field)| &fields[target_owner][target_field])
+        else {
+            continue;
+        };
+        let declaration = &fields[owner][field];
+        if differs_only_in_cardinality(declaration.value_type(), target.value_type()) {
+            let mut retargeted = FieldDeclaration::new(
+                declaration.name(),
+                target.value_type().clone(),
+                declaration.presence(),
+            );
+            if let Some(link) = declaration.redefines() {
+                retargeted = retargeted.with_redefines(link.clone());
+            }
+            fields[owner][field] = retargeted;
+            changed_owners[owner] = true;
+            pending.extend(children[owner][field].iter().copied());
+        }
+    }
+
+    for (index, (object_type, attributes)) in object_types.iter_mut().zip(fields).enumerate() {
+        if changed_owners[index] {
+            let updated =
+                ObjectTypeDeclaration::new(object_type.key(), object_type.name(), attributes)
+                    .with_supertypes(object_type.supertypes().to_vec());
+            *object_type = updated;
         }
     }
 }
@@ -4322,7 +4526,7 @@ pub struct AdmittedImport {
     /// The library's import view, read from its emitted v2 bytes.
     pub view: ImportView,
     /// The library's checked graph.
-    pub graph: Arc<CheckedGraph>,
+    pub graph: Arc<FslCheckedGraph>,
 }
 
 fsl_foundation::debug_with_struct!(AdmittedImport, "AdmittedImport" { identity: plain, view: with, graph: with });
@@ -4617,6 +4821,9 @@ impl PackageDeclarations {
         )
     }
 
+    #[implements("FR-091-AC-44")]
+    #[implements("FR-104-AC-15")]
+    #[implements("FR-276-AC-2")]
     fn assemble_with_execution_points_and_cancel_and_owners(
         package_name: String,
         unit: ParsedUnit,
@@ -5001,7 +5208,7 @@ impl PackageDeclarations {
             selections
                 .profiles
                 .iter()
-                .map(|profile| (profile.alias.as_str(), profile.span, None))
+                .map(|profile| (profile.selection.alias.as_str(), profile.span, None))
                 .chain(
                     selections
                         .imports
@@ -5090,7 +5297,7 @@ impl PackageDeclarations {
             if !selections
                 .profiles
                 .iter()
-                .any(|profile| profile.alias == using.alias)
+                .any(|profile| profile.selection.alias == using.alias)
             {
                 errors.push(AssemblyError {
                     cause: AssemblyCause::UndeclaredAlias {
@@ -5107,7 +5314,7 @@ impl PackageDeclarations {
             if !selections
                 .profiles
                 .iter()
-                .any(|profile| profile.alias == using.alias)
+                .any(|profile| profile.selection.alias == using.alias)
             {
                 errors.push(AssemblyError {
                     cause: AssemblyCause::UndeclaredAlias {
@@ -5123,7 +5330,7 @@ impl PackageDeclarations {
             if !selections
                 .profiles
                 .iter()
-                .any(|profile| profile.alias == abstraction.profile.alias)
+                .any(|profile| profile.selection.alias == abstraction.profile.alias)
             {
                 errors.push(AssemblyError {
                     cause: AssemblyCause::UndeclaredAlias {
@@ -5156,16 +5363,16 @@ impl PackageDeclarations {
                 match selections
                     .profiles
                     .iter()
-                    .find(|profile| profile.alias == using.alias)
+                    .find(|profile| profile.selection.alias == using.alias)
                 {
                     Some(profile) => {
-                        if super::integer_division_role(&profile.identity).is_some() {
+                        if super::integer_division_role(&profile.selection.identity).is_some() {
                             errors.push(AssemblyError {
                                 span: using.span,
                                 cause: AssemblyCause::Profile(Box::new(super::ProfileRefusal {
                                     alias: using.alias.clone(),
                                     identity_span: using.span,
-                                    selected: profile.identity.clone(),
+                                    selected: profile.selection.identity.clone(),
                                     required_role: crate::value::definition::DefinitionRole::Root,
                                     root: crate::value::definition::DefinitionRole::Root
                                         .reference(),
@@ -5176,7 +5383,8 @@ impl PackageDeclarations {
                         }
                         function_selections.insert(index, profile.clone());
                         // FR-110 "Layer selection".
-                        if let Some(layer) = HeaderLayer::from_identity(&profile.identity) {
+                        if let Some(layer) = HeaderLayer::from_identity(&profile.selection.identity)
+                        {
                             let selected_admission =
                                 LayerAdmission::new(layer, &predicates, selects_model);
                             if selects_model && selected_admission.body_needs_model_family(function)
@@ -5319,6 +5527,14 @@ impl PackageDeclarations {
             filament_semantic_value::quantity::UnitTable::default()
         };
 
+        let mut ambiguous_units: BTreeMap<String, Vec<Span>> = BTreeMap::new();
+        for declared in &unit.units {
+            ambiguous_units
+                .entry(declared.name.name.clone())
+                .or_default()
+                .push(declared.name.span);
+        }
+        ambiguous_units.retain(|_, candidates| candidates.len() > 1);
         let mut names = Names {
             unit_table: std::cell::RefCell::new(runtime_units),
             units: quantities
@@ -5327,6 +5543,7 @@ impl PackageDeclarations {
                     super::check::declared_unit_ids(&assembled.graph, &package_unit_ids)
                 })
                 .unwrap_or_default(),
+            ambiguous_units,
             ..Names::default()
         };
 
@@ -5453,6 +5670,25 @@ impl PackageDeclarations {
                 );
             }
         }
+        let ambiguous_quantity_uses: Vec<(String, Vec<Span>)> = errors
+            .iter()
+            .filter_map(|error| match &error.cause {
+                AssemblyCause::AmbiguousTypeName {
+                    name,
+                    candidates,
+                    native: false,
+                } if names.ambiguous_units.get(name) == Some(candidates) => {
+                    Some((name.clone(), candidates.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        errors.retain(|error| match &error.cause {
+            AssemblyCause::DuplicateQuantityName { name, spans } => !ambiguous_quantity_uses
+                .iter()
+                .any(|(used_name, candidates)| name == used_name && spans == candidates),
+            _ => true,
+        });
         if !errors.is_empty() {
             return refuse(errors);
         }
@@ -5563,8 +5799,9 @@ impl PackageDeclarations {
                 }
             }
         }
+        let mut source_operation_spans = BTreeMap::new();
         if errors.is_empty() {
-            resolve_source_object_members(
+            source_operation_spans = resolve_source_object_members(
                 SourceObjectTypeContext {
                     unit: &unit,
                     names: &names,
@@ -5651,6 +5888,11 @@ impl PackageDeclarations {
             unit.objects
                 .iter()
                 .map(|object| (object.name.name.clone(), object.name.span)),
+        );
+        declared_type_spans.extend(
+            unit.aliases
+                .iter()
+                .map(|alias| (alias.name.name.clone(), alias.name.span)),
         );
         // FR-094: generated roots for selected model declarations are located
         // at the source `model` selection that admits their package.
@@ -5858,8 +6100,7 @@ impl PackageDeclarations {
             &predicates,
             &execution_points,
         );
-        let state_graph_claims =
-            state_graph_claims(unit.state_graph_claims, &resolve, &admitted, &predicates);
+        let state_graph_claims = state_graph_claims(unit.state_graph_claims, &resolve, &predicates);
         let operation_bodies = operation_bodies(unit.operation_bodies, &resolve, &predicates);
         let protocol_attempts = protocol_attempts(
             &unit.protocols,
@@ -5991,7 +6232,7 @@ impl PackageDeclarations {
         package.alias_names = selections
             .profiles
             .iter()
-            .map(|profile| (profile.alias.clone(), AliasKind::Profile))
+            .map(|profile| (profile.selection.alias.clone(), AliasKind::Profile))
             .chain(
                 selections
                     .models
@@ -6090,7 +6331,7 @@ impl PackageDeclarations {
         // condition's expression tree.
         let mut declared_site_spans = BTreeMap::new();
         for (index, clause) in unit.temporal_clauses.iter().enumerate() {
-            use super::lowering::{TemporalSite, temporal_site};
+            use super::lowering::{temporal_site, TemporalSite};
             let form = &clause.form;
             let temporal_owner = package.source_owners.get(&form.name.name).cloned();
             let mut temporal_sites = vec![TemporalSite::Claim, TemporalSite::Over];
@@ -6194,7 +6435,7 @@ impl PackageDeclarations {
             let super::hyper_clause::HyperDeclaration::Behaviours(form) = declaration else {
                 continue;
             };
-            use super::hyper_clause::lowering::{Site, hyper_site};
+            use super::hyper_clause::lowering::{hyper_site, Site};
             declared_type_spans.insert(hyper_site(behaviours, Site::Claim), form.name.span);
             declared_type_spans.insert(hyper_site(behaviours, Site::Body), form.span);
             for (id, node) in form.body.iter() {
@@ -6232,7 +6473,7 @@ impl PackageDeclarations {
         // each mode's clause and each transition's clause; a hybrid claim's
         // nodes at its declared name and its `over` parameter's name.
         for (model, declaration) in package.hybrids.iter().enumerate() {
-            use super::lowering::{HybridSite, hybrid_site};
+            use super::lowering::{hybrid_site, HybridSite};
             let form = &declaration.form;
             declared_type_spans.insert(hybrid_site(HybridSite::Model(model)), form.name.span);
             for (mode, written) in form.modes.iter().enumerate() {
@@ -6247,7 +6488,7 @@ impl PackageDeclarations {
             }
         }
         for (claim, declaration) in package.hybrid_claims.iter().enumerate() {
-            use super::lowering::{HybridSite, hybrid_site};
+            use super::lowering::{hybrid_site, HybridSite};
             let form = &declaration.form;
             declared_type_spans.insert(hybrid_site(HybridSite::Claim(claim)), form.name.span);
             declared_type_spans.insert(hybrid_site(HybridSite::Over(claim)), form.over.name.span);
@@ -6257,7 +6498,7 @@ impl PackageDeclarations {
         // tree; the constant `true` an omitted `from` stands for is located
         // at the claim.
         for (index, declaration) in package.state_graph_claims.iter().enumerate() {
-            use super::state_graph_claim::{Site, state_graph_site};
+            use super::state_graph_claim::{state_graph_site, Site};
             let form = &declaration.form;
             declared_type_spans.insert(state_graph_site(index, Site::Claim), form.name.span);
             if let Some(over) = &form.over {
@@ -6285,6 +6526,7 @@ impl PackageDeclarations {
             }
         }
         package.declared_site_spans = declared_site_spans;
+        package.source_operation_spans = source_operation_spans;
         // FR-381: a template's operation anchor occurrence is recorded at
         // the template's name.
         declared_type_spans.extend(unit.protocols.iter().flat_map(|protocol| {
@@ -6300,14 +6542,14 @@ impl PackageDeclarations {
         if let Some(definition) = selections
             .profiles
             .iter()
-            .find_map(|profile| super::profile::protocol_profile(&profile.identity))
+            .find_map(|profile| super::profile::protocol_profile(&profile.selection.identity))
         {
             package.protocol_profile = Some(definition);
         }
         package.header_layers = selections
             .profiles
             .iter()
-            .filter_map(|profile| HeaderLayer::from_identity(&profile.identity))
+            .filter_map(|profile| HeaderLayer::from_identity(&profile.selection.identity))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -6355,9 +6597,11 @@ impl PackageDeclarations {
             .profiles
             .iter()
             .map(|profile| super::temporal_clause::TemporalSelection {
-                profile: super::profile::TemporalProfile::from_identity(&profile.identity),
-                identity: profile.identity.clone(),
-                alias: profile.alias.clone(),
+                profile: super::profile::TemporalProfile::from_identity(
+                    &profile.selection.identity,
+                ),
+                identity: profile.selection.identity.clone(),
+                alias: profile.selection.alias.clone(),
                 span: profile.span,
             })
             .collect();
@@ -6379,7 +6623,7 @@ impl PackageDeclarations {
 struct Resolve<'a> {
     source: &'a RawSourceRef,
     source_owners: &'a BTreeMap<String, RawSourceRef>,
-    profiles: &'a [fsl_foundation::selection::ProfileSelection],
+    profiles: &'a [fsl_foundation::selection::AuthoredProfileSelection],
     /// The package-owned type names each unit's model aliases spell.
     spellings: &'a ModelSpellings,
     types: &'a TypeEnvironment,
@@ -6418,7 +6662,7 @@ fn state_clauses(
         let error = |cause, span| AssemblyError { cause, span };
         let selection = profiles
             .iter()
-            .find(|profile| profile.alias == form.profile.alias)
+            .find(|profile| profile.selection.alias == form.profile.alias)
             .cloned();
         match &selection {
             None => errors.push(error(
@@ -6429,7 +6673,7 @@ fn state_clauses(
             )),
             // FR-110 "Layer selection".
             Some(selection) => {
-                if let Some(layer) = HeaderLayer::from_identity(&selection.identity) {
+                if let Some(layer) = HeaderLayer::from_identity(&selection.selection.identity) {
                     errors.extend(
                         LayerAdmission::new(layer, predicates, selects_model).state_clause(&form),
                     );
@@ -6583,7 +6827,7 @@ fn refinement_declarations(
         let selection = resolve
             .profiles
             .iter()
-            .find(|profile| profile.alias == form.profile.alias)
+            .find(|profile| profile.selection.alias == form.profile.alias)
             .cloned();
         match selection {
             Some(selection) => declarations.push(super::RefinementDeclaration { form, selection }),
@@ -6614,7 +6858,7 @@ fn hybrid_declarations(
         let selection = resolve
             .profiles
             .iter()
-            .find(|profile| profile.alias == form.profile.alias)
+            .find(|profile| profile.selection.alias == form.profile.alias)
             .cloned();
         match selection {
             Some(selection) => declarations.push(super::HybridDeclaration { form, selection }),
@@ -6664,7 +6908,7 @@ fn hybrid_claims(
         let selection = resolve
             .profiles
             .iter()
-            .find(|profile| profile.alias == clause.form.profile.alias)
+            .find(|profile| profile.selection.alias == clause.form.profile.alias)
             .cloned();
         match selection {
             Some(selection) => claims.push(super::HybridClaimDeclaration {
@@ -6689,20 +6933,20 @@ fn hybrid_claims(
 
 /// FR-165 "Forms": each state-graph claim's `using` alias resolved to one of
 /// the unit's profile selections and its `over` type to an object type of an
-/// admitted domain package, whose population must be exactly one or none. A
-/// predicate form outside the selected layer's admitted set refuses as a
-/// state clause body's does (FR-110).
+/// admitted domain package. The claim names no context population, so any
+/// number of populations may overlap the type, and a request's universes
+/// instantiate it (FR-125). A predicate form outside the selected layer's
+/// admitted set refuses as a state clause body's does (FR-110).
+#[implements("FR-165-AC-8")]
 fn state_graph_claims(
     forms: Vec<fsl_forms::StateGraphClaimForm>,
     resolve: &Resolve<'_>,
-    models: &[AdmittedModel],
     predicates: &BTreeSet<&str>,
 ) -> Result<Vec<StateGraphDeclaration>, AssemblyRefusal> {
     let Resolve {
         source_owners,
         profiles,
         spellings,
-        types,
         ..
     } = *resolve;
     let mut errors = Vec::new();
@@ -6724,7 +6968,7 @@ fn state_graph_claims(
         names.insert(form.name.name.clone(), form.name.span);
         let selection = profiles
             .iter()
-            .find(|profile| profile.alias == form.profile.alias)
+            .find(|profile| profile.selection.alias == form.profile.alias)
             .cloned();
         match &selection {
             None => errors.push(error(
@@ -6734,7 +6978,7 @@ fn state_graph_claims(
                 form.profile.span,
             )),
             Some(selection) => {
-                if let Some(layer) = HeaderLayer::from_identity(&selection.identity) {
+                if let Some(layer) = HeaderLayer::from_identity(&selection.selection.identity) {
                     errors.extend(
                         LayerAdmission::new(layer, predicates, selects_model)
                             .state_graph_claim(&form),
@@ -6742,8 +6986,8 @@ fn state_graph_claims(
                 }
             }
         }
-        let (context, context_population) = match &form.over {
-            None => (None, None),
+        let context = match &form.over {
+            None => None,
             Some(over_parameter) => {
                 let over = &over_parameter.value_type;
                 let TypeFormHead::Name(name) = &over.head else {
@@ -6766,20 +7010,7 @@ fn state_graph_claims(
                     ));
                     continue;
                 };
-                let context_population = match population_of(models, context.clone(), types) {
-                    Ok(domain) => domain,
-                    Err(populations) => {
-                        errors.push(error(
-                            AssemblyCause::AmbiguousPopulation {
-                                context: name.name.clone(),
-                                populations,
-                            },
-                            over.span,
-                        ));
-                        continue;
-                    }
-                };
-                (Some(context), context_population)
+                Some(context)
             }
         };
         let Some(selection) = selection else {
@@ -6790,7 +7021,6 @@ fn state_graph_claims(
             form,
             selection,
             context,
-            context_population,
         });
     }
     if errors.is_empty() {
@@ -6805,6 +7035,7 @@ fn state_graph_claims(
 /// declaration of the unit; a second declaration for one alias refuses at
 /// itself, naming every declaration of the alias. A `when` predicate's
 /// `self` is the one object type the model's populations range over.
+#[implements("FR-480-AC-22")]
 fn terminal_declarations(
     forms: Vec<TerminalDeclarationForm>,
     resolve: &Resolve<'_>,
@@ -6823,7 +7054,7 @@ fn terminal_declarations(
         let error = |cause, span| AssemblyError { cause, span };
         let selection = profiles
             .iter()
-            .find(|profile| profile.alias == form.profile.alias)
+            .find(|profile| profile.selection.alias == form.profile.alias)
             .cloned();
         if selection.is_none() {
             errors.push(error(
@@ -6849,16 +7080,22 @@ fn terminal_declarations(
             ));
             continue;
         };
+        // Two units may bind one alias to two packages, so a second
+        // declaration is one for the same alias on the same package
+        // (FR-480-AC-22).
+        let same_model = |other: &TerminalDeclarationForm| {
+            other.model.name == form.model.name
+                && spellings
+                    .selection(source_owners.get(&other.name.name), &other.model.name)
+                    .map(|other| &other.identity)
+                    == package.map(|package| &package.identity)
+        };
         let spans: Vec<Span> = forms
             .iter()
-            .filter(|other| other.model.name == form.model.name)
+            .filter(|other| same_model(other))
             .map(|other| other.span)
             .collect();
-        if forms
-            .iter()
-            .take(index)
-            .any(|earlier| earlier.model.name == form.model.name)
-        {
+        if forms.iter().take(index).any(same_model) {
             errors.push(error(
                 AssemblyCause::AmbiguousTerminal {
                     model: alias.to_owned(),
@@ -7179,7 +7416,7 @@ fn operation_bodies(
         let error = |cause, span| AssemblyError { cause, span };
         let selection = profiles
             .iter()
-            .find(|profile| profile.alias == form.profile.alias)
+            .find(|profile| profile.selection.alias == form.profile.alias)
             .cloned();
         match &selection {
             None => errors.push(error(
@@ -7190,7 +7427,7 @@ fn operation_bodies(
             )),
             // FR-110 "Layer selection".
             Some(selection) => {
-                if let Some(layer) = HeaderLayer::from_identity(&selection.identity) {
+                if let Some(layer) = HeaderLayer::from_identity(&selection.selection.identity) {
                     errors.extend(
                         LayerAdmission::new(layer, predicates, selects_model).operation_body(&form),
                     );
@@ -7430,8 +7667,11 @@ fn aggregate_parts(
         .chain(std::iter::once((AggregatePart::Threshold, &atom.threshold)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod dimensionless_tests;
+
+#[cfg(test)]
+mod stack_safe_tests;

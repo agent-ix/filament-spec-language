@@ -67,14 +67,22 @@ fn compose(
         dependencies,
         limits,
     )?;
-    let parsed = fsl_cst::parse(identity.clone(), path, bytes, limits.source)
-        .expect("the original fixture passed S1");
+    let parser_context = fsl_cst::ParserContext::new();
+    let parsed = fsl_cst::parse(
+        &parser_context,
+        identity.clone(),
+        path,
+        bytes,
+        limits.source,
+    )
+    .expect("the original fixture passed S1");
     let formatted = fsl_cst::format::format_with_limit(&parsed, usize::MAX)
         .expect("the admitted private fixture formats");
     let mut formatted_limits = limits;
     formatted_limits.source.source_bytes = limits.source.source_bytes.max(formatted.len());
     let formatted_identity = identity;
     let reparsed = fsl_cst::parse(
+        &parser_context,
         formatted_identity.clone(),
         path,
         formatted.as_bytes(),
@@ -1268,7 +1276,7 @@ fn run_clause_reports_missing_import_when_no_package_bytes_are_supplied() {
     });
     // No snapshot bytes are inserted either: the request never gets past
     // compile, so nothing would be read even if a snapshot were named.
-    request.packages = BTreeMap::new();
+    request.packages = fsl_semantics::model::intake::PackageInput::new();
     let report = run_clause(request).unwrap();
     match &report.disposition {
         ClauseDisposition::Compile(refusal) => {
@@ -1419,7 +1427,7 @@ fn run_clause_reports_the_document_order_first_unknown_member_not_the_alphabetic
 fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     let document = domain_document();
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
-    let model_selection = fsl_semantics::model::domain_package::DomainPackageRef {
+    let model_selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: PACKAGE_IDENTITY.to_owned(),
     };
 
@@ -3620,7 +3628,7 @@ mod extracted {
 
         let (mut missing, _) = no_cycle_request(&[("a", None)]);
         missing.source = ClauseRunSource::Extracted(extracted());
-        missing.packages = BTreeMap::new();
+        missing.packages = fsl_semantics::model::intake::PackageInput::new();
         let report = run_clause(missing).expect("a well-formed request always reports");
         assert_eq!(report.disposition.stage(), ClauseRunStage::Compile);
     }
@@ -3772,10 +3780,10 @@ fn state_clause_kind(node: &fsl_semantics::check::SemanticNode) -> &'static str 
     assert_eq!(operation.identity(), "filament.op.state.clause");
     match operation.member() {
         Some(fsl_semantics::value::Member::StateClause { clause, .. }) => match clause {
-            fsl_forms::StateClauseKind::Invariant => "invariant",
-            fsl_forms::StateClauseKind::Constraint => "constraint",
-            fsl_forms::StateClauseKind::Precondition => "precondition",
-            fsl_forms::StateClauseKind::Postcondition => "postcondition",
+            filament_semantic_value::temporal::StateClauseKind::Invariant => "invariant",
+            filament_semantic_value::temporal::StateClauseKind::Constraint => "constraint",
+            filament_semantic_value::temporal::StateClauseKind::Precondition => "precondition",
+            filament_semantic_value::temporal::StateClauseKind::Postcondition => "postcondition",
         },
         other => panic!("state_clause member must be StateClause, got {other:?}"),
     }
@@ -4182,7 +4190,7 @@ fn s4_state_package_emission_is_stable_across_compiles() {
 /// `resolve_declaration`, the model correspondence FR-088-AC-2 built during
 /// checking, independently of whatever anchor/frame/field-read this test
 /// is itself checking.
-fn config_version_node_key(graph: &fsl_semantics::check::CheckedGraph) -> NodeKey {
+fn config_version_node_key(graph: &fsl_semantics::CheckedGraph) -> NodeKey {
     let expected_declaration = filament_checked::key::DeclarationKey {
         package: CONFIG_VERSION_PACKAGE_IDENTITY.to_owned(),
         node: config_version_type(),
@@ -4203,7 +4211,7 @@ fn config_version_node_key(graph: &fsl_semantics::check::CheckedGraph) -> NodeKe
 /// identical content to one key, so every `Boolean`-typed expression in the
 /// unit -- including a `state_clause`'s own `semantic_type` (FR-105's
 /// Outputs table) -- shares this one node.
-fn boolean_scalar_type_node_key(graph: &fsl_semantics::check::CheckedGraph) -> NodeKey {
+fn boolean_scalar_type_node_key(graph: &fsl_semantics::CheckedGraph) -> NodeKey {
     graph
         .semantic_graph()
         .nodes()
@@ -4218,7 +4226,7 @@ fn boolean_scalar_type_node_key(graph: &fsl_semantics::check::CheckedGraph) -> N
 /// Every `state`/`state_clause` node of `graph`, each paired with its
 /// FR-105 clause kind ([`state_clause_kind`]).
 fn state_clause_nodes(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> Vec<(&fsl_semantics::check::SemanticNode, &'static str)> {
     graph
         .semantic_graph()
@@ -4254,7 +4262,7 @@ fn state_clause_condition(
 /// `CheckedGraph::state_clause`'s own identity (FR-104's in-process record),
 /// never inferred from the body shape this file is checking.
 fn named_clause_node<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     name: &str,
 ) -> &'g fsl_semantics::check::SemanticNode {
     let identity = graph
@@ -4268,7 +4276,7 @@ fn named_clause_node<'g>(
 }
 
 /// The one `state`/`<form>` node of `graph` (`operation_anchor` or `frame`).
-fn single_state_node_key(graph: &fsl_semantics::check::CheckedGraph, form: &str) -> NodeKey {
+fn single_state_node_key(graph: &fsl_semantics::CheckedGraph, form: &str) -> NodeKey {
     let keys: Vec<NodeKey> = graph
         .semantic_graph()
         .nodes()
@@ -4287,7 +4295,7 @@ fn single_state_node_key(graph: &fsl_semantics::check::CheckedGraph, form: &str)
 /// application-node preimage: every nested application is its own node,
 /// named from its parent by reference), or `None` for any other leaf.
 fn resolve_expression<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     leaf: &fsl_semantics::check::LeafTerm,
 ) -> Option<&'g fsl_semantics::check::BodyTerm> {
     let fsl_semantics::check::LeafTerm::Reference { target } = leaf else {
@@ -4302,7 +4310,7 @@ fn resolve_expression<'g>(
 /// the first application `matches` accepts. The expression graph is
 /// content-addressed, so it is acyclic and the walk terminates.
 fn find_application<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     leaves: Vec<&fsl_semantics::check::LeafTerm>,
     matches: &dyn Fn(&fsl_semantics::check::ApplicationTerm) -> bool,
 ) -> Option<&'g fsl_semantics::check::ApplicationTerm> {
@@ -4322,7 +4330,7 @@ fn find_application<'g>(
 /// reaches_field` subterm FR-105-AC-2 requires, nested inside the
 /// equality/negation the clause's own condition wraps it in.
 fn find_application_by_operator<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     term: &fsl_semantics::check::MemberTerm,
     operator: fsl_semantics::check::Operator,
 ) -> Option<&'g fsl_semantics::check::ApplicationTerm> {
@@ -4333,7 +4341,7 @@ fn find_application_by_operator<'g>(
 /// naming `field_name` -- the member FR-093 gives `deref(self).f`
 /// (FR-105's condition-lowering rule).
 fn find_field_read_member<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     term: &fsl_semantics::check::MemberTerm,
     field_name: &str,
 ) -> Option<&'g fsl_semantics::value::Member> {
@@ -4358,7 +4366,7 @@ fn wire_node_id(key: impl std::borrow::Borrow<NodeKey>) -> serde_json::Value {
 /// `generated`), sorted, read from `CheckedGraph::occurrences` (ADR-013
 /// O-07): the in-process record `check` built. Not filtered by role, so a
 /// stray occurrence in an unexpected role fails the comparison.
-fn occurrences_of(graph: &fsl_semantics::check::CheckedGraph, key: NodeKey) -> Vec<(String, u64)> {
+fn occurrences_of(graph: &fsl_semantics::CheckedGraph, key: NodeKey) -> Vec<(String, u64)> {
     let mut occurrences: Vec<(String, u64)> = graph
         .occurrences()
         .filter(|(node, _, _)| *node == key)
@@ -4417,7 +4425,7 @@ fn emitted_dependencies_of(compiled: &ComposedUnit, key: NodeKey) -> Vec<serde_j
 /// argument), each member resolved to its `value`/`parameter` node's key
 /// and bound name, in aggregate order.
 fn clause_parameters(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     clause: &fsl_semantics::check::SemanticNode,
 ) -> Vec<(NodeKey, String)> {
     let fsl_semantics::check::BodyTerm::Application(fsl_semantics::check::ApplicationTerm {
@@ -5276,6 +5284,7 @@ mod pre_call_invocation;
 mod protocol_premises;
 pub(super) mod receiver_frames;
 mod refinement;
+mod run_identity;
 mod state_clause_replay;
 mod temporal;
 mod witness;
@@ -5315,4 +5324,82 @@ fn tc_792_a_reference_completion_is_not_a_clause_truth() {
         .get("truth")
         .is_none_or(serde_json::Value::is_null));
     assert!(disposition.get("outcome").is_none());
+}
+
+/// FSpec FR-154 "Unit bounds": a function claim's composite argument that
+/// violates a bound refuses before the call; the bound itself evaluates.
+#[test]
+#[trace("TC-1702", "FR-650-AC-24")]
+fn a_function_claim_argument_beyond_its_unit_bound_refuses() {
+    let evaluate = |magnitude: &str| {
+        let model = crate::spine::bounded_record_fixture(
+            "function span using v(r: M::Span): Boolean pure { true }",
+        );
+        let label = DocumentRef {
+            authority: "test".to_owned(),
+            identity: "snap".to_owned(),
+        };
+        let bytes = json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": document_identity_json(&label),
+            "observation": "current",
+            "anchor": {"kind": "initialization", "name": "init"},
+            "model": {"identity": "acme/orders"},
+            "populations": [],
+        })
+        .to_string()
+        .into_bytes();
+        let mut request = request(ClauseRunSelection::Function {
+            name: "span".to_owned(),
+            arguments: vec![ClauseArgument {
+                parameter: "r".to_owned(),
+                value: ClauseArgumentValue::Form(json!({"record": {
+                    "type": "ix://acme/orders/Span",
+                    "fields": {"d": {"kind": "quantity", "unit": "ms",
+                        "magnitude": {"kind": "rational",
+                            "numerator": magnitude, "denominator": "1"}}},
+                }})),
+            }],
+            snapshot: label,
+            snapshot_path: None,
+        });
+        request.source = ClauseRunSource::Program {
+            identity: source(),
+            path: "bounded.native".to_owned(),
+            bytes: model.source.into_bytes(),
+        };
+        request.packages = model.packages;
+        request.snapshots.insert(
+            fsl_semantics::model::observation::document_reference(&bytes)
+                .expect("a document names itself"),
+            bytes,
+        );
+        run_clause(request)
+            .expect("the fixture compiles")
+            .disposition
+    };
+    let within = evaluate("3");
+    assert!(
+        matches!(
+            within,
+            ClauseDisposition::Evaluate(super::CallOutcome::Completed(super::CallValue::Boolean(
+                true
+            )))
+        ),
+        "{within:?}"
+    );
+    let beyond = evaluate("4");
+    let ClauseDisposition::ArgumentRefusal(refusal) = beyond else {
+        panic!("4 ms refuses before the call: {beyond:?}");
+    };
+    assert_eq!(refusal.code(), fsl_foundation::Code::InvalidRuntimeInput);
+    let crate::spine::RunRefusal::Argument {
+        position: 0,
+        defect,
+    } = refusal.as_ref()
+    else {
+        panic!("an argument refusal at position 0: {refusal:?}");
+    };
+    assert_eq!(defect.cause, "invalid-value");
+    assert_eq!(defect.path, "/record/fields/d");
 }

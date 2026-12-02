@@ -18,7 +18,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_proptest_policy as prop;
-use fsl_semantics::check::{CheckCause, CheckRefusal, PackageDeclarations};
+use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
 use proptest::prelude::*;
@@ -39,8 +39,10 @@ enum Verdict {
 }
 
 fn check(declarations: &str) -> Verdict {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "interval-soundness"),
         "interval.native",
         text.as_bytes(),
@@ -68,7 +70,7 @@ fn check(declarations: &str) -> Verdict {
     }
 }
 
-fn cause_of(refusals: &[CheckRefusal]) -> String {
+fn cause_of(refusals: &[SemanticCheckRefusal]) -> String {
     let first = refusals.first().expect("a refusal");
     match &*first.cause {
         CheckCause::InternalFault(_) => format!("internal fault: {refusals:?}"),

@@ -17,9 +17,11 @@
 
 use std::collections::BTreeMap;
 
+use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
+use ix_trace_rs::implements;
 
-use super::{Binder, Binders, Lowering, fault};
+use super::{fault, Binder, Binders, Lowering};
 use crate::check::claims::BinderSite;
 use crate::check::family::OccurrenceRole;
 use crate::check::ir::CheckedNode;
@@ -27,7 +29,7 @@ use crate::check::node_key::{
     BindingValue, BodyTerm, FrameDeletesScoped, FrameField, FrameModifies, FrameScope, GroupTerm,
     LeafTerm, MemberTerm, NodeRef, NodeTag, Operation, Operator,
 };
-use crate::check::refusal::{CheckCause, CheckRefusal, ExecutionPointRefusal, KeyFault};
+use crate::check::refusal::{CheckCause, ExecutionPointRefusal, KeyFault, SemanticCheckRefusal};
 use crate::check::state_clause::{ClauseOperation, PopulationDomain};
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::member_identity_name;
@@ -37,7 +39,7 @@ use filament_checked::key::DeclarationKey;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as LocationOrigin,
 };
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 
 /// The operation a `pre` or `post` clause names, as lowering reads it.
 pub(crate) struct AnchorInput<'a> {
@@ -118,8 +120,6 @@ pub(crate) struct StateClauseInput<'a> {
     pub(crate) context: EffectiveId,
     /// The operation a `pre` or `post` clause names.
     pub(crate) anchor: Option<AnchorInput<'a>>,
-    /// The operation member exactly as written in `on M::T::op`.
-    pub(crate) authored_operation_name: Option<&'a str>,
     /// `self`, then `result` when bound, then the operation's parameters,
     /// in slot order.
     pub(crate) parameters: &'a [(String, ValueType)],
@@ -261,7 +261,7 @@ impl Lowering<'_> {
     pub(crate) fn time_source_anchor(
         &mut self,
         anchor: &AnchorInput<'_>,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let binding = self.operation_anchor(anchor, None, anchor.location)?;
         self.record(
             binding.anchor.clone(),
@@ -277,38 +277,30 @@ impl Lowering<'_> {
     pub(crate) fn align_skip_anchor(
         &mut self,
         anchor: &AnchorInput<'_>,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         self.time_source_anchor(anchor)
     }
 
     /// Lower and key the state clause `clause`, recording its `claim`
     /// occurrence at its root and, for a `pre` or `post` clause, one
     /// `anchor` occurrence of the operation's anchor node.
+    #[implements("FR-531-AC-65")]
     pub(crate) fn state_clause(
         &mut self,
         clause: &StateClauseInput<'_>,
-    ) -> Result<LoweredClause, CheckRefusal> {
+    ) -> Result<LoweredClause, SemanticCheckRefusal> {
         let location = clause.location;
         if let Some(point) = &clause.execution_point {
-            let authored = clause.authored_operation_name;
-            let resolved = clause.anchor.as_ref().map(|anchor| anchor.operation.name());
-            check_execution_point(clause.kind, authored, point)
-                .and_then(|()| {
-                    let is_operation_point = matches!(
-                        point.point(),
-                        filament_contract_model::ExecutionPoint::Pre { .. }
-                            | filament_contract_model::ExecutionPoint::Post { .. }
-                    );
-                    if is_operation_point && authored != resolved {
-                        Err(ExecutionPointRefusal::OperationMismatch)
-                    } else {
-                        Ok(())
-                    }
-                })
-                .map_err(|refusal| CheckRefusal {
+            // The accepted point names an operation member, not the
+            // qualified `M::T::op` spelling retained for `operation::param`
+            // reads in the clause body.
+            let operation_name = clause.anchor.as_ref().map(|anchor| anchor.operation.name());
+            check_execution_point(clause.kind, operation_name, point).map_err(|refusal| {
+                SemanticCheckRefusal {
                     location: clause.name_location.clone(),
                     cause: Box::new(CheckCause::ExecutionPointBinding(refusal)),
-                })?;
+                }
+            })?;
         }
         let mut scope = Vec::with_capacity(clause.parameters.len());
         for (level, (name, value_type)) in clause.parameters.iter().enumerate() {
@@ -333,8 +325,8 @@ impl Lowering<'_> {
             .map(|binder| super::require_admitted(binder.parameter.clone(), location))
             .collect::<Result<_, _>>()?;
         let mut binders = Binders::new(clause.body_slots, &scope);
-        let condition = self.expression(clause.body, &mut binders)?;
-        let condition = match condition {
+        let captured_condition = self.captured_expression(clause.body, &mut binders)?;
+        let condition = match captured_condition.term {
             LeafTerm::Reference { target } => target,
             LeafTerm::Literal { .. } | LeafTerm::DependencyReference { .. } => {
                 return Err(fault(
@@ -389,7 +381,13 @@ impl Lowering<'_> {
                 ],
             ),
         )?;
-        self.record(key.clone(), OccurrenceRole::Claim, location.clone());
+        let claim_record = self.selected_record(key.clone(), OccurrenceRole::Claim, location)?;
+        self.capture_owner(
+            claim_record,
+            vec![(UseSlot::StateCondition, captured_condition.edge)],
+            None,
+            location,
+        )?;
         let mut population_objects = Vec::with_capacity(clause.population_types.len());
         for object in clause.population_types {
             let object = self.object_node(object.clone(), location)?;
@@ -418,7 +416,7 @@ impl Lowering<'_> {
     pub(crate) fn protocol_attempt(
         &mut self,
         input: &AttemptInput<'_>,
-    ) -> Result<LoweredAttempt, CheckRefusal> {
+    ) -> Result<LoweredAttempt, SemanticCheckRefusal> {
         let binding = self.operation_anchor(&input.anchor, None, input.location)?;
         self.record(
             binding.anchor.clone(),
@@ -463,7 +461,7 @@ impl Lowering<'_> {
         anchor: &AnchorInput<'_>,
         point: Option<&AcceptedPoint>,
         location: &Location,
-    ) -> Result<OperationBinding, CheckRefusal> {
+    ) -> Result<OperationBinding, SemanticCheckRefusal> {
         let (declaring, frame) = self.frame_node(anchor, location)?;
         let frame_origin = self.frame_occurrence(
             anchor.declaring.clone(),
@@ -520,7 +518,7 @@ impl Lowering<'_> {
         &mut self,
         anchor: &AnchorInput<'_>,
         location: &Location,
-    ) -> Result<(NodeKey, NodeKey), CheckRefusal> {
+    ) -> Result<(NodeKey, NodeKey), SemanticCheckRefusal> {
         let declaring = self.object_node(anchor.declaring.clone(), location)?;
         let effect = anchor.operation.effect();
         let mut modifies =
@@ -592,7 +590,7 @@ impl Lowering<'_> {
     pub(crate) fn register_frame_occurrences(
         &mut self,
         operations: &[AnchorInput<'_>],
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         let mut distinct: BTreeMap<(EffectiveId, String), &AnchorInput<'_>> = BTreeMap::new();
         for anchor in operations {
             distinct
@@ -624,7 +622,7 @@ impl Lowering<'_> {
         &mut self,
         entry: &DeclarationKey,
         location: &Location,
-    ) -> Result<(NodeKey, Option<String>), CheckRefusal> {
+    ) -> Result<(NodeKey, Option<String>), SemanticCheckRefusal> {
         let (_, model) = self.model_owner(entry, location)?;
         match model.record(entry) {
             Some(DomainPackageRecord::Relationship(_)) => {
@@ -642,7 +640,7 @@ impl Lowering<'_> {
         &mut self,
         field: &DeclarationKey,
         location: &Location,
-    ) -> Result<(NodeKey, String), CheckRefusal> {
+    ) -> Result<(NodeKey, String), SemanticCheckRefusal> {
         let (_, model) = self.model_owner(field, location)?;
         let Some(DomainPackageRecord::FieldMember(member)) = model.record(field) else {
             return Err(fault(location, KeyFault::UnnamedRecordKind(field.clone())));
@@ -661,7 +659,7 @@ impl Lowering<'_> {
         &mut self,
         objects: &[DeclarationKey],
         location: &Location,
-    ) -> Result<Vec<NodeKey>, CheckRefusal> {
+    ) -> Result<Vec<NodeKey>, SemanticCheckRefusal> {
         let mut nodes = Vec::with_capacity(objects.len());
         for object in objects {
             nodes.push(self.model_node(object, location)?);
@@ -672,7 +670,7 @@ impl Lowering<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod execution_point_tests {
     use super::*;
     use filament_contract_model::{AnchorName, ExecutionPoint, ExecutionPointName};

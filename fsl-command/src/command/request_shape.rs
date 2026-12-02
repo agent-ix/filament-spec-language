@@ -7,13 +7,14 @@
 //! cannot disagree. The table of formats each entry family reads and every
 //! message template are in this module.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::Code;
 use serde_json::value::RawValue;
 
-use super::{ExportSelection, Result, RunCause};
+use super::{CompleteRunSelection, ExportSelection, Result, RunCause};
 
 /// The entry families of FR-1047's table of request entries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,11 +122,11 @@ fn missing_message(missing: &[Missing], shape: Option<&str>) -> String {
 /// FR-1015: the member `export` carries.
 const ORDINARY_SHAPE: &str = "export reads a native-run/1 request whose request holds an export object with at least profile and obligations";
 /// FR-1022: the member `export_evidence` carries.
-const EVIDENCE_SHAPE: &str = "export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact";
+const EVIDENCE_SHAPE: &str = "export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export";
 
 /// One missing entry: a required member, or a one-of group none of whose
 /// members is present.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 enum Missing {
     Member(String),
     Group(Vec<String>),
@@ -229,14 +230,17 @@ const PROGRAM_OR_PACKAGE: Entry = Entry::OneOf(&[
     field("package", Shape::Leaf(PACKAGE_FILE)),
 ]);
 
+/// The run reading's run members: its `call` / `clause` / `items` group.
+const RUN_MEMBERS: &[Field] = &[
+    field("call", Shape::Object(CALL)),
+    field("clause", Shape::Leaf("{}")),
+    field("items", Shape::Leaf("{}")),
+];
+
 const RUN: &[Entry] = &[
     models(),
     PROGRAM_OR_PACKAGE,
-    Entry::OneOf(&[
-        field("call", Shape::Object(CALL)),
-        field("clause", Shape::Leaf("{}")),
-        field("items", Shape::Leaf("{}")),
-    ]),
+    Entry::OneOf(RUN_MEMBERS),
     libraries(),
 ];
 
@@ -524,6 +528,13 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
     if missing.is_empty() {
         return Ok(());
     }
+    // FR-1047 "A selected source with no run member": the typed reader's own
+    // refusals come first, and it then gives [`no_run_member`].
+    if missing == [run_group()]
+        && request.contains_key("program") != request.contains_key("package")
+    {
+        return Ok(());
+    }
     let selected = match family {
         Family::Export(ExportSelection::Ordinary) => Some(("/request/export", ORDINARY_SHAPE)),
         Family::Export(ExportSelection::Evidence) => {
@@ -539,7 +550,8 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
     });
     // An unknown, wrong-kind or repeated member is refused for that defect
     // by the reader that owns it, ahead of any missing member.
-    if envelope_defect(&document, bytes, whole_document) || another_defect(family, format, &request)
+    if envelope_defect(&document, bytes, whole_document)
+        || another_defect(family, format, &request, sentence.is_some())
     {
         return Ok(());
     }
@@ -605,11 +617,27 @@ fn repeats_a_name(bytes: &[u8]) -> bool {
 /// Whether the request's typed reader refuses it for a defect other than a
 /// missing member (an unknown member or a wrong kind): that refusal belongs
 /// to the reader, not to this requirement.
+#[implements("FR-1047-AC-17")]
 fn another_defect(
     family: Family,
     format: WireFormat,
     request: &BTreeMap<String, &RawValue>,
+    lacks_export_member: bool,
 ) -> bool {
+    reading_error(family, format, request, lacks_export_member)
+        .is_some_and(|error| !is_missing_member(&error))
+}
+
+/// What the typed reader of `family` and `format` says of `request`. An
+/// export entry's selected member is not its to read. A request that lacks
+/// it has a defect only in a member that [`member_defect`] refuses.
+#[implements("FR-1047-AC-17")]
+fn reading_error(
+    family: Family,
+    format: WireFormat,
+    request: &BTreeMap<String, &RawValue>,
+    lacks_export_member: bool,
+) -> Option<serde_json::Error> {
     use super::wire;
     use fsl_foundation::serde_object::Object;
     let mut members = request.clone();
@@ -617,20 +645,17 @@ fn another_defect(
         members.remove("export");
         members.remove("export_evidence");
     }
-    let Ok(text) = serde_json::to_string(&members) else {
-        return false;
-    };
-    let error = match (format, family) {
-        (WireFormat::RunRequest, Family::Export(_)) if members.contains_key("package") => {
-            serde_json::from_str::<Object<wire::Request>>(&text).err()
-        }
-        (WireFormat::RunRequest, Family::Export(_)) => {
-            serde_json::from_str::<Object<wire::CompileRequest>>(&text).err()
-        }
-        (WireFormat::RunRequest, _) => serde_json::from_str::<Object<wire::Request>>(&text).err(),
-        (WireFormat::CompileRequest, _) => {
-            serde_json::from_str::<Object<wire::CompileRequest>>(&text).err()
-        }
+    let text = serde_json::to_string(&members).ok()?;
+    let run = || serde_json::from_str::<Object<wire::Request>>(&text).err();
+    let compile = || serde_json::from_str::<Object<wire::CompileRequest>>(&text).err();
+    match (format, family) {
+        (WireFormat::RunRequest, Family::Export(_)) if lacks_export_member => members
+            .iter()
+            .find_map(|(name, value)| member_defect(name, value)),
+        (WireFormat::RunRequest, Family::Export(_)) if members.contains_key("package") => run(),
+        (WireFormat::RunRequest, Family::Export(_)) => compile(),
+        (WireFormat::RunRequest, _) => run(),
+        (WireFormat::CompileRequest, _) => compile(),
         (WireFormat::AnalyzeRequest, _) => {
             serde_json::from_str::<Object<wire::AnalyzeRequest>>(&text).err()
         }
@@ -638,12 +663,64 @@ fn another_defect(
             serde_json::from_str::<Object<wire::MonitorRequest>>(&text).err()
         }
         _ => None,
-    };
-    error.is_some_and(|error| !is_missing_member(&error))
+    }
+}
+
+/// The refusal of one member that neither the run reading nor the export
+/// entry's compile reading admits. Each reads the member alone, so that a
+/// member only the other reading carries cannot hide it.
+#[implements("FR-1047-AC-17")]
+fn member_defect(name: &str, value: &RawValue) -> Option<serde_json::Error> {
+    use super::wire;
+    use fsl_foundation::serde_object::Object;
+    let text = serde_json::to_string(&BTreeMap::from([(name, value)])).ok()?;
+    let refusal = |error: serde_json::Error| (!is_missing_member(&error)).then_some(error);
+    let run = serde_json::from_str::<Object<wire::Request>>(&text)
+        .err()
+        .and_then(refusal)?;
+    let compile = serde_json::from_str::<Object<wire::CompileRequest>>(&text)
+        .err()
+        .and_then(refusal)?;
+    // A bad value of a member only the compile reading carries is that
+    // reading's to describe.
+    if is_unknown_member(&run, name) && !is_unknown_member(&compile, name) {
+        Some(compile)
+    } else {
+        Some(run)
+    }
+}
+
+/// Serde's derived readers report a member they do not carry as
+/// ``unknown field `name` ``.
+#[ix_trace_rs::string_edge]
+fn is_unknown_member(error: &serde_json::Error, name: &str) -> bool {
+    error
+        .to_string()
+        .starts_with(&format!("unknown field `{name}`"))
+}
+
+/// FR-1047-AC-17: the refusal of a request that lacks the selected export
+/// member and that [`admit`] left to its own defect. `None` when the envelope
+/// itself cannot be read this way.
+#[implements("FR-1047-AC-17")]
+pub(super) fn lacking_export_member_defect(
+    selection: ExportSelection,
+    bytes: &[u8],
+) -> Option<RunCause> {
+    let document: BTreeMap<String, &RawValue> = serde_json::from_slice(bytes).ok()?;
+    let request = object(document.get("request")?)?;
+    reading_error(
+        Family::Export(selection),
+        WireFormat::RunRequest,
+        &request,
+        true,
+    )
+    .map(RunCause::Json)
 }
 
 /// Serde's derived readers report an absent required member as
 /// ``missing field `name` ``; every other error is another defect.
+#[ix_trace_rs::string_edge]
 fn is_missing_member(error: &serde_json::Error) -> bool {
     error.classify() == serde_json::error::Category::Data
         && error.to_string().starts_with("missing field `")
@@ -653,6 +730,26 @@ fn missing_members(missing: &[Missing], shape: Option<&str>) -> RunCause {
     RunCause::MissingMembers {
         message: missing_message(missing, shape),
         missing: missing.iter().map(Missing::detail).collect(),
+    }
+}
+
+/// The missing entry of a request that carries none of [`RUN_MEMBERS`].
+fn run_group() -> Missing {
+    Missing::Group(
+        RUN_MEMBERS
+            .iter()
+            .map(|field| format!("/request/{}", token(field.name)))
+            .collect(),
+    )
+}
+
+/// FR-1047-AC-10, FR-100-AC-25: the refusal of a request that selects a
+/// source and no run member: the run group as its one missing entry, under
+/// FR-100's message.
+pub(super) fn no_run_member() -> RunCause {
+    RunCause::MissingMembers {
+        message: RunCause::CompleteRunSelection(CompleteRunSelection::NoCall).to_string(),
+        missing: vec![run_group().detail()],
     }
 }
 

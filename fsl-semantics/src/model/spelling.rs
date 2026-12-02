@@ -255,16 +255,10 @@ fn render(
             }
             ValueType::BoundedQuantity(quantity) => {
                 let unit = unit_spelling(quantity.unit(), spellings);
-                let bound = |value: Option<&filament_exact::Quantity>| {
-                    value.map_or_else(
-                        || "*".to_owned(),
-                        |value| format!("{} {unit}", rational_literal(value.magnitude())),
-                    )
-                };
-                output.push_str(&format!(
-                    "Quantity<{unit}>[{}, {}]",
-                    bound(quantity.min()),
-                    bound(quantity.max())
+                output.push_str(&bounded_quantity_spelling(
+                    &unit,
+                    quantity.min().map(filament_exact::Quantity::magnitude),
+                    quantity.max().map(filament_exact::Quantity::magnitude),
                 ));
             }
             ValueType::Option(inner) => {
@@ -335,7 +329,7 @@ fn effective_identity(key: &EffectiveId) -> String {
 }
 
 fn unit_spelling(unit: &UnitId, spellings: Option<&SourceSpellings>) -> String {
-    let name = |key: &NodeKey| {
+    unit_spelling_by(unit, &|key: &NodeKey| {
         spellings
             .and_then(|names| names.unit_name(key))
             .map_or_else(
@@ -348,7 +342,13 @@ fn unit_spelling(unit: &UnitId, spellings: Option<&SourceSpellings>) -> String {
                 },
                 str::to_owned,
             )
-    };
+    })
+}
+
+/// The spelling of `unit`, a declared unit by its name and a compound one by
+/// its terms, `name` spelling each unit node: the one unit spelling every
+/// type spelling uses.
+pub(crate) fn unit_spelling_by(unit: &UnitId, name: &dyn Fn(&NodeKey) -> String) -> String {
     match unit.domain() {
         UnitDomain::Declared => unit.declared_key().map(name).unwrap_or_default(),
         UnitDomain::Compound => unit
@@ -393,6 +393,28 @@ fn carrier_spelling(carrier: &QuantityCarrier) -> String {
             rounding.as_str()
         ),
     }
+}
+
+/// `Quantity<unit>[min, max]`, each bound a quantity literal in `unit` and `*`
+/// for an absent one: the one spelling of a bounded quantity type. A unit
+/// with no declared key spells as the empty text, and its bounds as bare
+/// magnitudes.
+pub fn bounded_quantity_spelling(
+    unit: &str,
+    min: Option<&filament_exact::Rational>,
+    max: Option<&filament_exact::Rational>,
+) -> String {
+    let bound = |value: Option<&filament_exact::Rational>| {
+        value.map_or_else(
+            || "*".to_owned(),
+            |value| {
+                format!("{} {unit}", rational_literal(value))
+                    .trim_end()
+                    .to_owned()
+            },
+        )
+    };
+    format!("Quantity<{unit}>[{}, {}]", bound(min), bound(max))
 }
 
 fn rational_literal(value: &filament_exact::Rational) -> String {

@@ -14,9 +14,9 @@
 //! - [`deep_input`]: complete-V1 units nested 1 to 100,000 levels deep,
 //!   built from fuzzer bytes and compiled through S1 to S4, for the
 //!   `fuzz/` deep-input target (FR-356-AC-7).
-//! - [`model`]: a Semantic IR 2.0.0 document with N object types and a
-//!   population, carried through model intake (`admit` ->
-//!   `read_domain_package`), then normalization and population admission.
+//! - [`model`]: Semantic IR 2.0.0 documents carried through model intake and
+//!   normalization, including the package-typed widening-redefinition shape
+//!   used by the model assembly and normalization benchmark.
 //! - [`recursion`]: N self-recursive functions, N recursive components.
 //! - [`rss`]: the process's peak resident set size, for the probe.
 //! - [`world`]: a parametrised one-type domain package, native unit and
@@ -32,6 +32,9 @@
 //! measured result, reported by the probe, not a harness failure.
 
 #![forbid(unsafe_code)]
+
+#[cfg(test)]
+mod criterion_filter;
 
 /// `count` as the `u64` criterion's throughput and the probe's counts take.
 ///
@@ -49,10 +52,12 @@ pub mod deep_input;
 pub mod kernel;
 pub mod mc;
 pub mod model;
+pub mod package;
 pub mod parse;
 #[cfg(feature = "property-generators")]
 pub mod prop;
 pub mod recursion;
 pub mod rss;
 pub mod text_cluster;
+pub mod timed_idle;
 pub mod world;

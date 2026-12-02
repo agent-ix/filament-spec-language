@@ -10,10 +10,12 @@
 //! soundness is never read: [`SolverMethod`] has no such field.
 
 use filament_exact::{Integer, NonZeroInteger, Rational};
+use ix_trace_rs::implements;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
 
+use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::hybrid_replay::{
     check_certificate, exact_replay, static_replay, Acceptance, CertificateOutcome, Decisive,
     ExactReal, ExactRecord, ExactReplay, HybridCertificate, HybridCertificateRule,
@@ -27,7 +29,8 @@ use crate::proof_result::{
 };
 use crate::result::{DisagreementCause, HybridTraceDisagreement};
 use filament_exact::LimitKind;
-use fsl_semantics::check::{CheckedGraph, CheckedHybridClaim, HybridClock, HybridHorizon};
+use fsl_semantics::check::{CheckedHybridClaim, HybridClock, HybridHorizon};
+use fsl_semantics::CheckedGraph;
 
 mod locus;
 mod process_request;
@@ -41,8 +44,9 @@ pub use process_request::{
     HybridProcessRequest, HybridProcessRequestRefusal, HybridProcessStage,
 };
 pub use provider::{
-    HybridAnswer, HybridEntryRefusal, HybridProvider, HybridSolveRequest, HybridVerdict,
-    OptionRefusal, UnsupportedConstruct,
+    exact_hybrid_plan_initial_state, HybridAnswer, HybridEntryRefusal, HybridPlanAnswer,
+    HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest, HybridPlanVerdict,
+    HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal, UnsupportedConstruct,
 };
 
 /// The kind of method a provider ran. FSL decides soundness from the kind
@@ -391,17 +395,8 @@ impl SolverResult {
             settled.certificate = certificate.map(CertificateRecord::unchecked);
             return Ok(settled);
         }
-        let exhausted = |meter: &HybridReplayMeter| {
-            HybridSettlement::without_counterexample(TerminalValue::Incomplete(
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::EvaluationMeter {
-                        counter: LimitKind::WorkUnits,
-                    },
-                    value: meter.work_units,
-                    required: None,
-                },
-            ))
-        };
+        let exhausted =
+            |meter: &HybridReplayMeter| HybridSettlement::without_counterexample(work_stop(meter));
         let static_outcome = match static_replay(graph, claim, trace, meter) {
             Ok(outcome) => outcome,
             Err(HybridReplayRefusal::ResourceExhausted { .. }) => return Ok(exhausted(meter)),
@@ -462,9 +457,11 @@ impl SolverResult {
     }
 
     /// Check the certificate of a proof that settled `proved` (FR-750
-    /// "Dispatch"): accepted, the record is `certified`; rejected, it stays
-    /// as FR-250 settled it. A proof settled any other way records its
-    /// certificate unchecked.
+    /// "Dispatch"): accepted, the item is `certified`; rejected, it settles
+    /// `inconclusive`, `certificate-rejected`, and a check the work meter
+    /// stops settles `incomplete`, whoever proved it. An item settled any
+    /// other way records its certificate unchecked.
+    #[implements("FR-751-AC-1", "FR-751-AC-2", "FR-751-AC-8")]
     fn certify_proof(
         &self,
         graph: &CheckedGraph,
@@ -495,6 +492,14 @@ impl SolverResult {
                 settled.certificate = Some(CertificateRecord::accepted(certificate));
             }
             CertificateOutcome::Rejected(rejection) => {
+                settled.value = if rejection.rule == HybridCertificateRule::WorkLimit {
+                    work_stop(meter)
+                } else {
+                    TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+                        rule: CertificateRule::Hybrid(rejection.rule),
+                        at: CertificateLocus::CertificatePointer(rejection.at.clone()),
+                    })
+                };
                 settled.certificate = Some(CertificateRecord::rejected(
                     certificate,
                     rejection.rule,
@@ -619,6 +624,7 @@ enum Witnessed {
     WorkLimit(String),
 }
 
+#[ix_trace_rs::string_edge]
 fn run_witness(
     graph: &CheckedGraph,
     claim: &CheckedHybridClaim,
@@ -648,6 +654,18 @@ fn run_witness(
             }
         },
     )
+}
+
+/// The value of an item whose work meter stopped a replay or a certificate
+/// check.
+fn work_stop(meter: &HybridReplayMeter) -> TerminalValue {
+    TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        limit: ModelCheckLimit::EvaluationMeter {
+            counter: LimitKind::WorkUnits,
+        },
+        value: meter.work_units,
+        required: None,
+    })
 }
 
 impl HybridSettlement {
@@ -686,15 +704,7 @@ impl HybridSettlement {
         certificate: Option<&HybridCertificate>,
         meter: &mut HybridReplayMeter,
     ) -> Result<Self, HybridReplayRefusal> {
-        let exhausted = |meter: &HybridReplayMeter| {
-            Self::without_counterexample(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: LimitKind::WorkUnits,
-                },
-                value: meter.work_units,
-                required: None,
-            }))
-        };
+        let exhausted = |meter: &HybridReplayMeter| Self::without_counterexample(work_stop(meter));
         let unchecked = certificate.map(CertificateRecord::unchecked);
         let settle = |value, certificate| Self {
             value,
@@ -878,12 +888,8 @@ impl SolverBudget {
         steps: Option<u64>,
     ) -> Result<Self, BudgetRefusal> {
         let time_seconds = time.map(Self::round_up_seconds).transpose()?;
-        match steps {
-            Some(0) => return Err(BudgetRefusal::NotPositive(STEPS_MEMBER)),
-            Some(count) if count > MAX_COUNT => {
-                return Err(BudgetRefusal::OutOfDomain(STEPS_MEMBER))
-            }
-            _ => {}
+        if let Some(count) = steps {
+            Self::admit_count(count, STEPS_MEMBER)?;
         }
         Ok(Self {
             time_seconds,
@@ -907,6 +913,40 @@ impl SolverBudget {
             .to_u64()
             .filter(|seconds| *seconds <= MAX_COUNT)
             .ok_or(BudgetRefusal::OutOfDomain(TIME_MEMBER))
+    }
+
+    /// `count`, when it is a `PositiveCount` the member `member` can carry.
+    fn admit_count(count: u64, member: &'static str) -> Result<u64, BudgetRefusal> {
+        match count {
+            0 => Err(BudgetRefusal::NotPositive(member)),
+            count if count > MAX_COUNT => Err(BudgetRefusal::OutOfDomain(member)),
+            count => Ok(count),
+        }
+    }
+
+    /// The budget with each member the request leaves unset taking the
+    /// caller's bound.
+    ///
+    /// # Errors
+    ///
+    /// [`BudgetRefusal`] naming the member whose caller bound is 0 or above
+    /// the `PositiveCount` maximum; no bound is changed to fit.
+    #[implements("FR-255-AC-49")]
+    pub fn under_caller(
+        self,
+        time_seconds: Option<u64>,
+        steps: Option<u64>,
+    ) -> Result<Self, BudgetRefusal> {
+        let time_seconds = time_seconds
+            .map(|bound| Self::admit_count(bound, TIME_MEMBER))
+            .transpose()?;
+        let steps = steps
+            .map(|bound| Self::admit_count(bound, STEPS_MEMBER))
+            .transpose()?;
+        Ok(Self {
+            time_seconds: self.time_seconds.or(time_seconds),
+            steps: self.steps.or(steps),
+        })
     }
 
     /// The step budget the request sets.
@@ -1041,7 +1081,8 @@ mod tests {
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
     use fsl_foundation::{RequestIndex, SourceIdentity};
-    use fsl_semantics::check::{CheckedGraph, CheckedHybridClaim, PackageDeclarations};
+    use fsl_semantics::check::{CheckedHybridClaim, PackageDeclarations};
+    use fsl_semantics::CheckedGraph;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1236,7 +1277,9 @@ mod tests {
     /// FR-447's `Braking` and `SlowEnough`, with the declared initial set
     /// empty because the `Moving` condition is outside its invariant.
     fn no_initial_state_fixture() -> (CheckedGraph, CheckedHybridClaim) {
+        let parser_context = fsl_cst::ParserContext::new();
         let parsed = fsl_cst::parse(
+            &parser_context,
             SourceIdentity::new("agent-ix", "qsl-1035"),
             "program.native",
             NO_INITIAL_STATE_SOURCE.as_bytes(),

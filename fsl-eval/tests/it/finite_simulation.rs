@@ -15,14 +15,14 @@ use filament_exact::NodeKey;
 use filament_exact::{Integer, IntegerInterval, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::{
     explore_request, replay, sample_request, sample_request_until, Expansion, ExpansionStop, Limit,
     Limits, NotSimulated, Outcome, ReplayError, SampleRequest, StopReason, Trace, TransitionSystem,
 };
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{LimitExceeded, LimitKind};
-use fsl_foundation::selection::DefinitionRef;
-use fsl_foundation::IdentityLimits;
 use fsl_semantics::family::ClassifyFailure;
 use ix_trace_rs::trace;
 use quire_canonical::{Document, FixedShape};
@@ -1043,7 +1043,7 @@ fn requires_bound_refuses_before_any_transition_system_call() {
             .expect("one unbounded domain");
         assert_eq!(
             domain_key,
-            &fsl_foundation::bound::DomainKey::Node {
+            &filament_semantic_value::bound::DomainKey::Node {
                 node: node.clone(),
                 path: Vec::new()
             }

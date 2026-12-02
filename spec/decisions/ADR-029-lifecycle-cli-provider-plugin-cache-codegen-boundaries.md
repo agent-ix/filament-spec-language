@@ -136,7 +136,7 @@ reached through the registry.
 | Prove | Negotiate, generate, run a backend, replay counterexamples, settle terminal records | Driver, with CG, IR and RT, and providers | `lower`, `generate`, `prove` | `prove` |
 | Replay | Re-execute a counterexample through S6a | FSL library: layer 6 `replay` | `replay` | `replay` |
 | Generate | Emit an AOT crate or a runtime monitor from S5 IR | Driver, with CG and RT | `lower`, `generate` | `generate` |
-| Inspect | See a package, a node, an outcome, a counterexample, a trace or a state graph | FSL library: layer P (§9) | `inspect`, `render` | `inspect` |
+| Inspect | See a package, a node, an outcome, a counterexample, a trace or a state graph | FSL library: layer P (§9) | `inspect`, `render` | `inspect` (a handoff verification only; no view, FR-297) |
 
 **LC-2 One request and outcome shape.** Every library operation takes a
 typed request, explicit limits and a cancellation handle, and returns
@@ -314,8 +314,9 @@ Every existing local exit mapping is deleted when this function lands.
 `inspect` and `version`. `check` calls `check_fences` when its arguments
 name a spec artifact inventory and the module manifests that type it, and
 `select` then `check` when they name a unit source. Every verb takes
-`--format json|text`, and
-`inspect` also takes `dot` for graph views. An unknown verb, option, profile
+`--format json|text`.
+`inspect` takes a checked-package handoff directory (FR-665) and writes none
+of the §9 views (FR-297), so it takes no `dot`. An unknown verb, option, profile
 or provider refuses before any stage runs and names the argument (FSpec
 FR-301-AC-3, exit 20). `version` prints the application version. The CLI
 reads every input from the paths its arguments name, or from stdin, and

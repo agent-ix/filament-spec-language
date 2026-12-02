@@ -18,12 +18,7 @@ use super::abstraction::fixture as abstraction_fixture;
 use super::child_composite::fixture as ledger_fixture;
 #[path = "../../../../fsl-semantics/tests/support/receiver_frames.rs"]
 pub(super) mod fixture;
-#[path = "../../../../fsl-semantics/tests/support/tc235_k2.rs"]
-#[allow(
-    dead_code,
-    reason = "this focused test uses the model-form package records"
-)]
-mod k2_fixture;
+use super::tc235_k2 as k2_fixture;
 
 struct Emitted {
     wire: Value,
@@ -809,6 +804,7 @@ fn a_scope_or_a_scoped_delete_changes_the_node_id() {
 #[trace("TC-573", "FR-154-AC-4")]
 #[test]
 fn the_two_scopes_of_one_field_differ_in_the_node_and_both_at_once_refuse_at_intake() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_checked::key::DeclarationKey;
     use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause};
     use fsl_semantics::model::refusal::ModelRefusalCause;
@@ -826,6 +822,7 @@ fn the_two_scopes_of_one_field_differ_in_the_node_and_both_at_once_refuse_at_int
     });
     let UnitParts { unit, packages, .. } = unit_of(&["own"], &[("own", both)]);
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:tc-573"),
         "program.native",
         unit.as_bytes(),
@@ -1055,9 +1052,8 @@ fn both_scopes_of_one_field_refuse_conflicting_binding_in_either_order() {
 #[test]
 fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type() {
     use filament_checked::key::DeclarationKey;
-    use fsl_semantics::model::domain_package::{
-        DomainPackageRecord, DomainPackageRef, OperationEffect,
-    };
+    use filament_checked::model::domain_package::DomainPackageRef;
+    use fsl_semantics::model::domain_package::{DomainPackageRecord, OperationEffect};
     use fsl_semantics::model::index::ModelIndex;
     use fsl_semantics::model::intake::{admit, read_domain_package};
     use fsl_semantics::model::normalize::ModelRefusalCause;

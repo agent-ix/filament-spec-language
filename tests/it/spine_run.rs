@@ -86,14 +86,14 @@ fn front_end_package_is_independent_of_provider_registry() {
         source.clone(),
         "spine-compile.native",
         &program,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     );
     let populated_result = crate::support::front_end::emitted(
         source,
         "spine-compile.native",
         &program,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     );
     assert_eq!(empty_result.is_ok(), populated_result.is_ok());
@@ -259,7 +259,7 @@ fn matching_map_key_guards_evaluate_present_and_absent_keys() {
 /// FR-267-AC-3: the clause-run transition changes command failures to the
 /// closed /2 envelope, including failures before the source can compile.
 #[test]
-#[trace("TC-742", "FR-267-AC-3")]
+#[trace("TC-742", "FR-267-AC-3", "FR-267-AC-37")]
 fn unknown_edition_uses_native_run_result_two_command_error() {
     let program = std::fs::read_to_string(SEVEN_FIXTURE)
         .unwrap()
@@ -278,6 +278,7 @@ fn unknown_edition_uses_native_run_result_two_command_error() {
     assert_eq!(error["format"], "native-run-result/2");
     assert_eq!(error["stage"], "profile");
     assert_eq!(error["code"], "unknown_edition");
+    assert_eq!(error["cause"], "unsupported-selection");
     assert_eq!(error["basis"], "unavailable");
     let members = error
         .as_object()
@@ -287,7 +288,7 @@ fn unknown_edition_uses_native_run_result_two_command_error() {
         .collect::<Vec<_>>();
     assert_eq!(
         members,
-        ["basis", "code", "details", "format", "message", "stage"]
+        ["basis", "cause", "code", "details", "format", "message", "stage"]
     );
     let read = fsl_replay::spine::read_native_run_result(&output.stderr).unwrap();
     let fsl_replay::spine::NativeRunResult::CommandError(read) = read else {
@@ -303,6 +304,39 @@ fn unknown_edition_uses_native_run_result_two_command_error() {
         read.details().get("path").unwrap().node(),
         quire_canonical::Node::String("program.native")
     ));
+    let literal = program.find("\"9-draft\"").unwrap();
+    assert_eq!(error["details"]["span"]["start"]["byte"], literal);
+
+    let edits: &[fn(&mut Value)] = &[
+        |details| {
+            details.as_object_mut().unwrap().remove("span");
+        },
+        |details| details["extra"] = json!(1),
+        |details| details["message"] = json!(1),
+        |details| details["source"] = json!("agent-ix"),
+        |details| details["span"]["end"]["byte"] = json!("1"),
+        |details| details["upstream"] = json!({}),
+    ];
+    for edit in edits {
+        let mut changed = error.clone();
+        edit(&mut changed["details"]);
+        let bytes = serde_json::to_vec(&changed).unwrap();
+        assert!(
+            fsl_replay::spine::read_native_run_result(&bytes).is_err(),
+            "{changed}"
+        );
+    }
+    let mut absent = error.clone();
+    absent.as_object_mut().unwrap().remove("cause");
+    let mut other = error.clone();
+    other["cause"] = json!("wrong-selection-role");
+    for changed in [absent, other] {
+        let bytes = serde_json::to_vec(&changed).unwrap();
+        assert!(
+            fsl_replay::spine::read_native_run_result(&bytes).is_err(),
+            "{changed}"
+        );
+    }
 }
 
 /// FR-267-AC-10: command errors have their own closed shape and cannot be
@@ -312,7 +346,7 @@ fn unknown_edition_uses_native_run_result_two_command_error() {
 fn native_result_two_reader_refuses_invalid_command_error_members() {
     let valid = json!({
         "format": "native-run-result/2", "stage": "profile",
-        "code": "unknown_edition", "message": "unknown edition in program.native",
+        "code": "unknown_edition", "cause": "unsupported-selection", "message": "unknown edition in program.native",
         "details": {"phase": "profile", "code": "unknown_edition", "path": "program.native"},
         "basis": "unavailable"
     });
@@ -425,6 +459,7 @@ fn tc_450_step_3_unknown_edition_refuses_at_profile() {
     assert!(output.stdout.is_empty());
     let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(failure["code"], "unknown_edition", "{failure}");
+    assert_eq!(failure["cause"], "unsupported-selection", "{failure}");
     assert_eq!(failure["stage"], "profile");
     let message = failure["message"].as_str().unwrap();
     assert!(message.contains("program.native"), "{failure}");
@@ -444,8 +479,8 @@ fn tc_450_step_3_unknown_edition_refuses_at_profile() {
 /// alone still carries a `native-rule-model/1` model and a `call`, but those
 /// two later-order checks are exercised in isolation by
 /// `tc_450_step_4_native_model_refuses_alone` and
-/// `tc_450_step_4_no_call_refuses_alone` below, since the base request here
-/// always carries a model that would refuse first.
+/// `tc_450_step_5_no_call_refuses_before_dependent_reads` below, since the
+/// base request here always carries a model that would refuse first.
 #[test]
 #[trace("TC-450", "FR-100-AC-3")]
 fn tc_450_step_4_native_only_members_refuse_before_any_model_is_read() {
@@ -453,7 +488,7 @@ fn tc_450_step_4_native_only_members_refuse_before_any_model_is_read() {
     let base = |directory: &Path| {
         std::fs::write(directory.join("program.native"), &program).unwrap();
         json!({"format":"native-run/1","request":{
-            "models":[{"format":"native-rule-model/1","source":{
+        "models":[{"format":"native-rule-model/1","source":{
                 "file":"missing-model.json","authority":"agent-ix","identity":"acme/model",
                 "document":"M","formal_revision":1}}],
             "program":{"source":program_source()},
@@ -537,7 +572,7 @@ fn tc_450_step_4_native_model_refuses_alone() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("program.native"), &program).unwrap();
     let job = json!({"format":"native-run/1","request":{
-        "models":[{"format":"native-rule-model/1","source":{
+            "models":[{"format":"native-rule-model/1","source":{
             "file":"missing-model.json","authority":"agent-ix","identity":"acme/model",
             "document":"M","formal_revision":1}}],
         "program":{"source":program_source()},
@@ -561,34 +596,102 @@ fn tc_450_step_4_native_model_refuses_alone() {
     );
 }
 
-/// FR-100-AC-3 (TC-450 step 4, FND-005): a `1-draft` request with no `call`,
-/// no models and every other named member absent refuses `invalid-request`
-/// "... selects no call" at stage `request`, exit 20, empty stdout.
+/// FR-100-AC-3 and FR-100-AC-25 (TC-450 step 5): program- and package-selected
+/// requests with no `call` or FR-031 clause-run form refuse before opening
+/// model, library or package files, with the exact no-call message.
 #[test]
-#[trace("TC-450", "FR-100-AC-3")]
-fn tc_450_step_4_no_call_refuses_alone() {
+#[trace("TC-450", "FR-100-AC-3", "FR-100-AC-25")]
+fn tc_450_step_5_no_call_refuses_before_dependent_reads() {
     let program = std::fs::read(SEVEN_FIXTURE).unwrap();
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("program.native"), &program).unwrap();
-    let job = json!({"format":"native-run/1","request":{
-        "models":[],
+    let selections = json!({
+        "models":[{"format":"native-model-unit/1","source":{
+            "file":"missing-model.json","authority":"agent-ix","identity":"unused/model",
+            "document":"UnusedModel","formal_revision":1
+        }}],
+        "libraries":[{"identity":"unused/library","source":{
+            "file":"missing-library.native","authority":"agent-ix","identity":"unused/library",
+            "document":"UnusedLibrary","formal_revision":1
+        }}]
+    });
+    let assert_no_call_refusal = |request: Value| {
+        let job = json!({"format":"native-run/1","request":request});
+        std::fs::write(
+            directory.path().join("request.json"),
+            serde_json::to_vec(&job).unwrap(),
+        )
+        .unwrap();
+        let output = run(directory.path());
+        assert_eq!(output.status.code(), Some(20));
+        assert!(output.stdout.is_empty());
+        let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(failure["code"], "invalid-request", "{failure}");
+        assert_eq!(failure["stage"], "request", "{failure}");
+        assert_eq!(
+            failure["message"],
+            "a 1-draft program runs through the spine; the request selects no call",
+            "{failure}"
+        );
+    };
+
+    assert_no_call_refusal(json!({
+        "models":selections["models"],
+        "libraries":selections["libraries"],
         "program":{"source":program_source()},
-    }});
-    std::fs::write(
-        directory.path().join("request.json"),
-        serde_json::to_vec(&job).unwrap(),
-    )
-    .unwrap();
-    let output = run(directory.path());
-    assert_eq!(output.status.code(), Some(20));
-    assert!(output.stdout.is_empty());
-    let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(failure["code"], "invalid-request", "{failure}");
-    assert_eq!(failure["stage"], "request", "{failure}");
-    assert_eq!(
-        failure["message"], "a 1-draft program runs through the spine; the request selects no call",
-        "{failure}"
-    );
+    }));
+    assert_no_call_refusal(json!({
+        "models":[],
+        "package":{"file":"missing-package.json"},
+    }));
+}
+
+/// FR-1039-AC-13 (TC-3019): a package member conflict takes precedence over
+/// the no-call refusal and is reported before any selected file is opened.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-13")]
+fn package_member_conflicts_precede_no_call_before_file_reads() {
+    let directory = tempfile::tempdir().unwrap();
+    for (member, expected) in [
+        (
+            json!({
+                "libraries":[{"identity":"unused/library","source":{
+                    "file":"missing-library.native","authority":"agent-ix",
+                    "identity":"unused/library","document":"UnusedLibrary",
+                    "formal_revision":1
+                }}]
+            }),
+            "libraries",
+        ),
+        (json!({"refinement_internals": []}), "refinement_internals"),
+    ] {
+        let mut request = json!({
+            "models":[{"format":"native-model-unit/1","source":{
+                "file":"missing-model.json","authority":"agent-ix",
+                "identity":"unused/model","document":"UnusedModel",
+                "formal_revision":1
+            }}],
+            "package":{"file":"missing-package.json"}
+        });
+        for (key, value) in member.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        std::fs::write(
+            directory.path().join("request.json"),
+            serde_json::to_vec(&json!({"format":"native-run/1","request":request})).unwrap(),
+        )
+        .unwrap();
+        let output = run(directory.path());
+        assert_eq!(output.status.code(), Some(20));
+        assert!(output.stdout.is_empty());
+        let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(failure["code"], "invalid-request", "{failure}");
+        assert_eq!(failure["stage"], "request", "{failure}");
+        assert!(
+            failure["message"].as_str().unwrap().contains(expected),
+            "{failure}"
+        );
+    }
 }
 
 /// FR-100-AC-4 (TC-451 step 1): `lt` binds `b` before `a` by declared name;
@@ -624,7 +727,10 @@ fn tc_451_step_1_arguments_bind_by_declared_name() {
     spine_run_request(
         directory.path(),
         &program,
-        call("flag", json!([{"parameter": "b", "value": {"type": "boolean", "value": true}}])),
+        call(
+            "flag",
+            json!([{"parameter": "b", "value": {"type": "boolean", "value": true}}]),
+        ),
     );
     let output = run(directory.path());
     assert_eq!(output.status.code(), Some(0));
@@ -638,7 +744,10 @@ fn tc_451_step_1_arguments_bind_by_declared_name() {
     spine_run_request(
         directory.path(),
         &program,
-        call("id", json!([{"parameter": "x", "value": {"type": "integer", "value": "4"}}])),
+        call(
+            "id",
+            json!([{"parameter": "x", "value": {"type": "integer", "value": "4"}}]),
+        ),
     );
     let output = run(directory.path());
     assert_eq!(output.status.code(), Some(0));
@@ -657,9 +766,18 @@ fn tc_451_step_1_arguments_bind_by_declared_name() {
 fn tc_451_step_2_wrong_value_kind_refuses_at_call() {
     let program = std::fs::read(RUN_FIXTURE).unwrap();
     for (function, arguments) in [
-        ("flag", json!([{"parameter": "b", "value": {"type": "integer", "value": "2"}}])),
-        ("id", json!([{"parameter": "x", "value": {"type": "integer", "value": "12"}}])),
-        ("px", json!([{"parameter": "p", "value": {"type": "integer", "value": "1"}}])),
+        (
+            "flag",
+            json!([{"parameter": "b", "value": {"type": "integer", "value": "2"}}]),
+        ),
+        (
+            "id",
+            json!([{"parameter": "x", "value": {"type": "integer", "value": "12"}}]),
+        ),
+        (
+            "px",
+            json!([{"parameter": "p", "value": {"type": "integer", "value": "1"}}]),
+        ),
     ] {
         let directory = tempfile::tempdir().unwrap();
         spine_run_request(directory.path(), &program, call(function, arguments));
@@ -684,7 +802,10 @@ fn tc_451_step_2_wrong_value_kind_refuses_at_call() {
 fn tc_451_step_3_argument_binding_names_the_parameter() {
     let program = std::fs::read(RUN_FIXTURE).unwrap();
     for (arguments, parameter) in [
-        (json!([{"parameter": "y", "value": {"type": "integer", "value": "4"}}]), "y"),
+        (
+            json!([{"parameter": "y", "value": {"type": "integer", "value": "4"}}]),
+            "y",
+        ),
         (
             json!([{"parameter": "x", "value": {"type": "integer", "value": "1"}}, {"parameter": "x", "value": {"type": "integer", "value": "2"}}]),
             "x",
@@ -731,7 +852,10 @@ fn tc_451_step_6_compile_refusals_carry_their_own_stage() {
         spine_run_request(
             directory.path(),
             &program,
-            call(function, json!([{"parameter": "x", "value": {"type": "integer", "value": "1"}}])),
+            call(
+                function,
+                json!([{"parameter": "x", "value": {"type": "integer", "value": "1"}}]),
+            ),
         );
         let output = run(directory.path());
         assert_eq!(
@@ -784,7 +908,8 @@ fn tc_451_step_5_function_shape_and_lookup_refusals() {
 }
 
 /// FR-100-AC-6 (TC-451 step 7): `seven` with `call.accounting` `{"work_units": 0}` writes outcome
-/// `{"kind": "incomplete", "limit": "work_units"}`, exit 22.
+/// `{"kind": "incomplete", "limit": "work_units"}` with its value and setting,
+/// exit 22.
 #[test]
 #[trace("TC-451", "FR-100-AC-6")]
 fn tc_451_step_7_zero_work_units_is_incomplete() {
@@ -803,7 +928,10 @@ fn tc_451_step_7_zero_work_units_is_incomplete() {
     let document: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         document["outcome"],
-        json!({"kind": "incomplete", "limit": "work_units"})
+        json!({
+            "kind": "incomplete", "limit": "work_units", "value": "0",
+            "setting": "accounting.work_units"
+        })
     );
 }
 
@@ -859,7 +987,10 @@ fn command_library_outcomes_carry_the_exit_function_codes() {
         assert_eq!(result.exit_code, 22);
         assert_eq!(
             result.value.as_value()["outcome"],
-            json!({"kind": "incomplete", "limit": "work_units"})
+            json!({
+                "kind": "incomplete", "limit": "work_units", "value": "0",
+                "setting": "accounting.work_units"
+            })
         );
         return;
     }
@@ -934,7 +1065,10 @@ fn native_run_integer_bits_limit_reaches_evaluation() {
     let document: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         document["outcome"],
-        json!({"kind": "incomplete", "limit": "integer_bits"})
+        json!({
+            "kind": "incomplete", "limit": "integer_bits", "value": "0",
+            "setting": "accounting.integer_bits"
+        })
     );
 }
 
@@ -1116,7 +1250,7 @@ fn tc_786_run_exit_statuses_come_from_the_exit_function() {
             crate::TEST_PACKAGE_NAME.to_owned(),
             "program.native",
             &program,
-            &std::collections::BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
             &Call {
@@ -1213,7 +1347,10 @@ fn child_result_is_read_under_single_threaded_libtest() {
     spine_run_request(directory.path(), &program, call("seven", json!([])));
     let single = run_child(directory.path(), "request.json", Some("1"));
     assert!(single.starts_with("child-result 0 "), "{single}");
-    assert!(single.contains("\"type\":\"integer\",\"value\":\"7\""), "{single}");
+    assert!(
+        single.contains("\"type\":\"integer\",\"value\":\"7\""),
+        "{single}"
+    );
     assert_eq!(run_child(directory.path(), "request.json", None), single);
 }
 
@@ -1277,7 +1414,10 @@ const RECURSION: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// stdout and stderr as JSON (`Value::Null` when empty).
 fn run_recursion(n: i64, members: Value) -> (Option<i32>, Value, Value) {
     let directory = tempfile::tempdir().unwrap();
-    let mut request = call("d", json!([{"parameter": "n", "value": {"type": "integer", "value": n.to_string()}}]));
+    let mut request = call(
+        "d",
+        json!([{"parameter": "n", "value": {"type": "integer", "value": n.to_string()}}]),
+    );
     for (member, value) in members.as_object().expect("an object") {
         request[member] = value.clone();
     }
@@ -1304,7 +1444,10 @@ fn native_run_live_occurrence_limit_stops_deep_recursion() {
     assert_eq!(code, Some(22), "{stderr}");
     assert_eq!(
         document["outcome"],
-        json!({"kind": "incomplete", "limit": "evaluation.live_occurrences"})
+        json!({
+            "kind": "incomplete", "limit": "evaluation.live_occurrences", "value": "1048576",
+            "setting": "evaluation.live_occurrences"
+        })
     );
     let (code, document, stderr) = run_recursion(
         1_000_000,
@@ -1332,7 +1475,10 @@ fn native_run_live_occurrence_limit_defaults_and_refusals() {
     assert_eq!(code, Some(22));
     assert_eq!(
         document["outcome"],
-        json!({"kind": "incomplete", "limit": "evaluation.live_occurrences"})
+        json!({
+            "kind": "incomplete", "limit": "evaluation.live_occurrences", "value": "0",
+            "setting": "evaluation.live_occurrences"
+        })
     );
 }
 
@@ -1377,7 +1523,10 @@ fn native_run_live_occurrence_limit_default_and_zero_are_accepted() {
     );
 
     let directory = tempfile::tempdir().unwrap();
-    let mut selected = call("d", json!([{"parameter": "n", "value": {"type": "integer", "value": "1"}}]));
+    let mut selected = call(
+        "d",
+        json!([{"parameter": "n", "value": {"type": "integer", "value": "1"}}]),
+    );
     selected["evaluation"] = json!({"live_occurrences": 0});
     spine_run_request(directory.path(), RECURSION.as_bytes(), selected);
     let prepared = fsl_command::command::prepare_run(

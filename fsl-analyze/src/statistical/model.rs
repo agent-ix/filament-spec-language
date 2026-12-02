@@ -20,29 +20,31 @@ use std::cell::RefCell;
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
-use fsl_eval::automaton::{
-    bounded_formula_verdict, translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId,
-};
+use filament_semantic_value::selection::DefinitionRef;
+use fsl_eval::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
-    advance_timed, ModelSimState, ModelSystem, PredicateReading, TimedAdvance, TimedRaceStep,
-    TimedRaceStop, TimedSampleStop, TimedState, TimedStop, TimedSystem, TransitionId,
+    advance_timed, step_rewards, ModelSimState, ModelSimulationRequest, ModelSystem,
+    NoClaimInstances, PredicateReading, TimedAdvance, TimedRaceStep, TimedRaceStop,
+    TimedSampleStop, TimedState, TimedStop, TimedSystem, TransitionId, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop, SampledPosition,
-    SampledStep, StepAt, SymmetryGroup, TotalAboveDrawRange, TransitionSystem,
+    ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop,
+    SampledDisagreement, SampledPosition, SampledReplayRefusal, SampledStep, StepAt, SymmetryGroup,
+    TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
-use fsl_eval::temporal::{AtomReading, TemporalOutcome, UndefinedCause};
-use fsl_foundation::selection::DefinitionRef;
+use fsl_eval::temporal::UndefinedCause;
 use fsl_package::CheckedPackage;
 use fsl_replay::statistical::{
-    ClaimForm, Confidence, MeasureValue, StatisticalLimits, StatisticalMethod, StatisticalOutcome,
-    StatisticalRefusal, TestProvenance, TimedSampling, WitnessReadStop, WitnessReader,
-    WitnessReading, WitnessValue,
+    ClaimForm, Confidence, MeasureHorizon, MeasureValue, OnEachRead, RecordedReading,
+    SampledWitness, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal,
+    TestProvenance, TimedSampling, WitnessReadStop, WitnessReader, WitnessReading, WitnessValue,
 };
 use fsl_replay::{
     ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
@@ -50,9 +52,10 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{
     Bound as CheckedBound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
-    CheckedTemporalFormula, Event, FractionMeasure, ProbForm, ProbScheduler, TemporalProfile,
-    Weighting, Workload,
+    CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler,
+    TemporalProfile, Weighting,
 };
+use ix_trace_rs::implements;
 
 use super::claim::{reduce_quantile, Bound, Comparison, MeasureEvent, QuantileComparison};
 use super::{
@@ -65,6 +68,11 @@ use crate::exact_probabilistic::{FormulaState, MonitorVerdict};
 use crate::model_check::admit;
 use crate::model_check::false_extension::false_extension_rejects;
 use fsl_route::reductions::SymmetryDeclaration;
+
+pub mod idle_clock;
+mod window;
+
+use window::{ReplayHalt, Replayed};
 
 /// FR-189's statistical request over a model subject.
 pub struct StatisticalRequest<'a> {
@@ -101,13 +109,40 @@ fn fault(invariant: &'static str) -> StatisticalRefusal {
     StatisticalRefusal::Internal(InternalFault::new("statistical", invariant))
 }
 
+/// FR-875 "Profile boundary": read the instance set of an `on each` claim
+/// requested with statistical evidence. No sample is drawn.
+#[implements("FR-875-AC-1", "FR-875-AC-5")]
+fn read_on_each(
+    simulation: ModelSimulationRequest<'_>,
+    claim: &CheckedProbabilisticClaim,
+    cancel: &Cancel,
+) -> OnEachRead {
+    if let Err(error) = crate::analyze::claim_identity(claim) {
+        return OnEachRead::Document(error.into());
+    }
+    let admitted = ModelSystem::new_with_cancel(simulation, cancel);
+    if let Some(cause) = cancel.tripped() {
+        return OnEachRead::Cancelled(cause);
+    }
+    let system = match admitted {
+        Ok(system) => system,
+        Err(failure) => return OnEachRead::Admission(Box::new(failure)),
+    };
+    match crate::analyze::on_each_has_instance(&system, claim, cancel) {
+        Ok(crate::analyze::OnEachInstances::NoInitialState) => OnEachRead::NoInitialState,
+        Ok(crate::analyze::OnEachInstances::NoInstance) => OnEachRead::NoInstance,
+        Ok(crate::analyze::OnEachInstances::Some) => OnEachRead::Unimplemented,
+        Err(error) => OnEachRead::Document(error),
+    }
+}
+
 /// FR-189: decide `request`'s claim over its subject, polling `cancel`
 /// before each draw and each step.
 ///
 /// The claim is refused before the subject is read when only exact evidence
 /// decides it ([`require_statistical`]) or the method does not decide its
 /// form; the subject is then admitted, its tests listed, and the claim
-/// decided by [`check_sampled`] over FR-188's behaviours.
+/// decided by the sampled-checking route over FR-188's behaviours.
 ///
 /// # Errors
 ///
@@ -117,11 +152,136 @@ fn fault(invariant: &'static str) -> StatisticalRefusal {
 /// [`StatisticalRefusal::Admission`] when the subject does not admit;
 /// [`StatisticalRefusal::RequiresBound`] when the `over` type's population has
 /// no universe; [`StatisticalRefusal::Workers`] for zero workers;
-/// [`StatisticalRefusal::GeneratorMismatch`]; and every refusal
-/// of [`check_sampled`].
+/// [`StatisticalRefusal::GeneratorMismatch`]; and every refusal returned by
+/// sampled checking.
+#[implements("FR-191-AC-8")]
 pub fn check_statistical(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
+) -> Result<StatisticalOutcome, StatisticalRefusal> {
+    check_statistical_inner(request, cancel, None, None)
+}
+
+/// Backend output keeps the engine's native refusal distinct from a typed
+/// reference conversion refusal made against that engine's actual runtime.
+pub(crate) enum StatisticalOutputRefusal {
+    Statistical(StatisticalRefusal),
+    Reference(fsl_replay::ReferenceOutputError),
+    Wire(fsl_replay::CounterexampleWireError),
+}
+
+#[implements("FR-940-AC-61", "FR-741-AC-1")]
+pub(crate) fn check_statistical_with_references(
+    request: StatisticalRequest<'_>,
+    cancel: &Cancel,
+) -> Result<
+    (
+        StatisticalOutcome,
+        crate::analyze::reference_output::StatisticalOutput,
+    ),
+    StatisticalOutputRefusal,
+> {
+    use crate::analyze::reference_output::StatisticalOutput;
+    use fsl_replay::ReferenceOutputKind;
+    let mut converted = Ok(StatisticalOutput::default());
+    let mut write = |system: &ModelSystem<'_>, outcome: &mut StatisticalOutcome| {
+        let verdict = if let StatisticalOutcome::Completed(verdict) = &*outcome {
+            match fsl_replay::statistical_verdict_wire(verdict) {
+                Ok(wire) => Some(wire),
+                Err(cause) => {
+                    converted = Err(StatisticalOutputRefusal::Wire(cause));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        converted = crate::analyze::reference_output::with_system(system, cancel, |scope| {
+            let mut output = StatisticalOutput::default();
+            if let Some(verdict) = &verdict {
+                output.verdict =
+                    Some(scope.retain_output(verdict, ReferenceOutputKind::StatisticalVerdict)?);
+            }
+            if let StatisticalOutcome::Unsupported { cause, .. } = &*outcome {
+                use fsl_replay::statistical::StatisticalUnsupported;
+                output.transition = match cause {
+                    StatisticalUnsupported::NotMarkov(cause) => {
+                        Some(scope.retain_transition(&cause.drawn_transition)?)
+                    }
+                    StatisticalUnsupported::NotStochastic { identity, .. } => {
+                        Some(scope.retain_transition(identity)?)
+                    }
+                    StatisticalUnsupported::TotalAboveDrawRange { .. }
+                    | StatisticalUnsupported::NotStochasticIdleTail { .. } => None,
+                };
+            }
+            Ok(output)
+        })
+        .map(Option::unwrap_or_default)
+        .map_err(StatisticalOutputRefusal::Reference);
+    };
+    let outcome = check_statistical_inner(request, cancel, None, Some(&mut write))
+        .map_err(StatisticalOutputRefusal::Statistical)?;
+    converted.map(|output| (outcome, output))
+}
+
+/// The model-sample event visible to the test-only worker observer.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[implements("FR-191-AC-8")]
+pub enum ModelSampleEvent {
+    /// A worker began processing the named trace.
+    Started,
+    /// The model route entered the sample's evaluator before ordered charges.
+    Evaluating,
+    /// A worker finished drawing the named trace.
+    Finished,
+}
+
+#[derive(Clone, Copy)]
+#[implements("FR-191-AC-8")]
+enum WorkerSampleEvent {
+    Started,
+    Evaluating,
+    Finished,
+}
+
+type WorkerSampleObserver = Arc<dyn Fn(u64, WorkerSampleEvent) + Send + Sync>;
+
+/// Run a model claim while reporting sample-worker start and finish events.
+/// This test-support entry observes the model route's worker task lifecycle;
+/// production callers use [`check_statistical`].
+#[cfg(feature = "test-support")]
+pub fn check_statistical_with_worker_observer<F>(
+    request: StatisticalRequest<'_>,
+    cancel: &Cancel,
+    observer: F,
+) -> Result<StatisticalOutcome, StatisticalRefusal>
+where
+    F: Fn(u64, ModelSampleEvent) + Send + Sync + 'static,
+{
+    let observer = Arc::new(observer);
+    let adapter: WorkerSampleObserver = Arc::new(move |trace, event| {
+        observer(
+            trace,
+            match event {
+                WorkerSampleEvent::Started => ModelSampleEvent::Started,
+                WorkerSampleEvent::Evaluating => ModelSampleEvent::Evaluating,
+                WorkerSampleEvent::Finished => ModelSampleEvent::Finished,
+            },
+        )
+    });
+    check_statistical_inner(request, cancel, Some(adapter), None)
+}
+
+type StatisticalOutputObserver<'a> = dyn FnMut(&ModelSystem<'_>, &mut StatisticalOutcome) + 'a;
+
+#[implements("FR-191-AC-8")]
+fn check_statistical_inner(
+    request: StatisticalRequest<'_>,
+    cancel: &Cancel,
+    worker_observer: Option<WorkerSampleObserver>,
+    output: Option<&mut StatisticalOutputObserver<'_>>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
     let StatisticalRequest {
         subject,
@@ -135,6 +295,12 @@ pub fn check_statistical(
         symmetry,
         timed_sampling,
     } = request;
+    // The one gate for an `on each` claim, before any check that assumes a
+    // claim a sample can decide.
+    if matches!(claim.activation, ClaimActivation::Each { .. }) {
+        let read = read_on_each(subject.simulation, claim, cancel);
+        return Err(StatisticalRefusal::OnEach(Box::new(read)));
+    }
     if workers == 0 {
         return Err(StatisticalRefusal::Workers);
     }
@@ -150,9 +316,19 @@ pub fn check_statistical(
         .source_package()
         .ok_or_else(|| fault("the-statistical-check-reads-source-forms"))?;
     let scope = filament_exact::WorkScope::new(scalar_limits);
+    let worker_reading = reading.worker_copy();
+    let worker_factory = WorkerFactory {
+        simulation: subject.simulation.clone(),
+        scope: scope.clone(),
+        claim,
+        reading: worker_reading.into_reading(),
+        sampler: sampler.clone(),
+        timed_sampling,
+        cancel: cancel.clone(),
+    };
     let system =
-        ModelSystem::new_with_work_scope(subject.simulation, scope, cancel).map_err(|failure| {
-            match failure {
+        ModelSystem::new_with_work_scope(subject.simulation.clone(), scope.clone(), cancel)
+            .map_err(|failure| match failure {
                 fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
                     StatisticalRefusal::Admission(Box::new(failure))
                 }
@@ -161,8 +337,7 @@ pub fn check_statistical(
                 ) => StatisticalRefusal::PredicateRefused(
                     fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete),
                 ),
-            }
-        })?;
+            })?;
     let group = if symmetry.is_empty() {
         None
     } else {
@@ -180,33 +355,167 @@ pub fn check_statistical(
     if let Some(group) = group {
         tests = orbit_representatives(&system, &group, &shared.initial, tests)?;
     }
-    let mut model = ModelSampler {
-        shared: Rc::new(RefCell::new(shared)),
-    };
     let clause_meter = system.fresh_meter().with_cancel(cancel.clone());
-    check_sampled_with_meter(
-        SampledRequest {
-            claim: &statistical,
-            tests: &tests,
-            method,
-            seed,
+    let request = SampledRequest {
+        claim: &statistical,
+        tests: &tests,
+        method,
+        seed,
+        workers,
+        sampler: &sampler,
+        limits,
+        max_witnesses,
+        timed_sampling,
+    };
+    let mut outcome = if workers <= 1 {
+        let mut model = ModelSampler {
+            shared: Rc::new(RefCell::new(shared)),
+            worker_observer,
             workers,
-            sampler: &sampler,
-            limits,
-            max_witnesses,
-            timed_sampling,
-        },
-        &mut model,
-        cancel,
-        clause_meter,
-    )
+            worker_factory,
+            worker_pool: None,
+        };
+        check_sampled_with_meter(request, &mut model, cancel, clause_meter)?
+    } else {
+        std::thread::scope(|thread_scope| {
+            let mut worker_senders = Vec::new();
+            let mut worker_results = Vec::new();
+            let worker_count = workers.min(model_worker_ceiling());
+            let initial = shared.initial.clone();
+            let bindings = shared.bindings.clone();
+            let sample_truths = Arc::clone(&shared.sample_truths);
+            for _ in 0..worker_count {
+                let (worker_sender, worker_receiver) = std::sync::mpsc::sync_channel(1);
+                let (result_sender, result_receiver) = std::sync::mpsc::channel();
+                worker_senders.push(worker_sender);
+                worker_results.push(result_receiver);
+                let simulation = worker_factory.simulation.clone();
+                let scope = worker_factory.scope.clone();
+                let claim = worker_factory.claim;
+                let reading = worker_factory.reading.worker_copy();
+                let sampler = worker_factory.sampler.clone();
+                let timed_sampling = worker_factory.timed_sampling;
+                let worker_cancel = worker_factory.cancel.clone();
+                let observer = worker_observer.clone();
+                let initial = initial.clone();
+                let bindings = bindings.clone();
+                let sample_truths = Arc::clone(&sample_truths);
+                thread_scope.spawn(move || {
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let system =
+                            ModelSystem::new_probability_worker(simulation, scope, &worker_cancel)
+                                .ok();
+                        let mut shared = system.as_ref().and_then(|system| {
+                            open_worker(
+                                system,
+                                claim,
+                                reading.into_reading(),
+                                &sampler,
+                                timed_sampling,
+                                &worker_cancel,
+                                initial,
+                                bindings,
+                                sample_truths,
+                            )
+                            .ok()
+                        });
+                        while let Ok(command) = worker_receiver.recv() {
+                            let WorkerCommand::Sample {
+                                index,
+                                test,
+                                seed,
+                                trace,
+                                admission,
+                            } = command;
+                            if let Some(system) = &system {
+                                system.set_probability_admission(Some(admission));
+                            }
+                            if let Some(observer) = &observer {
+                                observer(trace, WorkerSampleEvent::Started);
+                            }
+                            let mut evaluating = || {
+                                if let Some(observer) = &observer {
+                                    observer(trace, WorkerSampleEvent::Evaluating);
+                                }
+                            };
+                            let result = match shared.as_mut() {
+                                Some(shared) => shared.sample(&test, seed, trace, &mut evaluating),
+                                None => Err(broken()),
+                            };
+                            let result = match (result, worker_cancel.cause()) {
+                                (Err(_), Some(cause)) => Err(SampleHalt::Cancelled(cause)),
+                                (result, _) => result,
+                            };
+                            if let Some(observer) = &observer {
+                                observer(trace, WorkerSampleEvent::Finished);
+                            }
+                            let (acknowledge, acknowledged) = std::sync::mpsc::channel();
+                            if result_sender
+                                .send(WorkerResponse {
+                                    index,
+                                    trace,
+                                    result,
+                                    acknowledge,
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                            // The acknowledgement only releases the sample; a
+                            // stopped batch ends the batch, not the worker: the
+                            // pool serves the run's later batches (each binding
+                            // test), so a worker leaves only when the run
+                            // drops its sender or stops listening.
+                            let listening = acknowledged.recv().is_ok();
+                            if let Some(system) = &system {
+                                system.set_probability_admission(None);
+                            }
+                            if !listening {
+                                break;
+                            }
+                        }
+                    }));
+                });
+            }
+            let mut model = ModelSampler {
+                shared: Rc::new(RefCell::new(shared)),
+                worker_observer,
+                workers,
+                worker_factory,
+                worker_pool: Some(WorkerPool {
+                    senders: worker_senders,
+                    results: worker_results,
+                }),
+            };
+            check_sampled_with_meter(request, &mut model, cancel, clause_meter)
+        })?
+    };
+    if let StatisticalOutcome::Completed(verdict) = &mut outcome {
+        // A witness's values are spelled here, where the subject's
+        // declarations are held.
+        use fsl_replay::WitnessDeclarations;
+        let spelling = fsl_replay::SampledSpelling::new(&system);
+        for test in &mut verdict.provenance.tests {
+            test.binding_wire = test.reference.as_ref().and_then(|reference| {
+                spelling.typed_value(&filament_exact::Value::Reference(reference.clone()))
+            });
+        }
+        for witness in &mut verdict.witnesses {
+            witness.wire = Some(fsl_replay::sampled_witness_wire(witness, &spelling));
+        }
+    }
+    if let Some(output) = output {
+        output(&system, &mut outcome);
+    }
+    Ok(outcome)
 }
 
 /// The sampler state over an admitted `system`, and the claim's tests in
 /// subject order: one per (initial state, `over` binding) pair.
+#[implements("FR-191-AC-8")]
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    package: &'s CheckedPackage,
+    _package: &'s CheckedPackage,
     claim: &'c CheckedProbabilisticClaim,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
@@ -216,16 +525,16 @@ fn open<'s, 'a, 'c>(
     let ProbScheduler::Workload(name) = &claim.scheduler else {
         return Err(fault("a-statistical-claim-is-under-a-workload"));
     };
-    let workload = package
-        .graph()
-        .probabilistic_model()
+    let workload = system
+        .input()
+        .probabilistic
         .workload(name)
         .ok_or_else(|| fault("claim-workload-is-declared"))?;
     let timed_system = if TemporalProfile::from_identity(claim.profile.identity())
         == Some(TemporalProfile::Timed)
     {
         Some(
-            TimedSystem::new(system, &claim.subject.alias)
+            TimedSystem::for_subject(system, &claim.subject)
                 .map_err(|_| fault("timed-claim-subject-is-admitted"))?,
         )
     } else {
@@ -261,9 +570,66 @@ fn open<'s, 'a, 'c>(
         initial,
         bindings,
         truths: BTreeMap::new(),
+        sample_truths: Arc::new(Mutex::new(BTreeMap::new())),
         cancel,
     };
     Ok((shared, tests))
+}
+
+/// Open a private worker sampler using the request's already admitted test
+/// metadata. Initial states and bindings are shared logical inputs; rebuilding
+/// them for each worker would charge the same setup work once per worker.
+#[implements("FR-191-AC-8")]
+#[allow(clippy::too_many_arguments)] // each argument is a distinct shared input; a struct would add churn
+fn open_worker<'s, 'a, 'c>(
+    system: &'s ModelSystem<'a>,
+    claim: &'c CheckedProbabilisticClaim,
+    reading: Reading<'c>,
+    sampler: &DefinitionRef,
+    timed_sampling: TimedSampling,
+    cancel: &'s Cancel,
+    initial: Vec<ModelSimState>,
+    bindings: Vec<Binding>,
+    sample_truths: SampleTruths,
+) -> Result<Shared<'s, 'a, 'c>, StatisticalRefusal> {
+    let ProbScheduler::Workload(name) = &claim.scheduler else {
+        return Err(fault("a-statistical-claim-is-under-a-workload"));
+    };
+    let workload = system
+        .input()
+        .probabilistic
+        .workload(name)
+        .ok_or_else(|| fault("claim-workload-is-declared"))?;
+    let timed_system = if TemporalProfile::from_identity(claim.profile.identity())
+        == Some(TemporalProfile::Timed)
+    {
+        Some(
+            TimedSystem::new(system, &claim.subject.alias)
+                .map_err(|_| fault("timed-claim-subject-is-admitted"))?,
+        )
+    } else {
+        None
+    };
+    let generator =
+        ProbabilisticSampler::new(system, workload, sampler).map_err(|stop| match stop {
+            SampleStop::GeneratorMismatch { supplied } => {
+                StatisticalRefusal::GeneratorMismatch { supplied }
+            }
+            _ => fault("a-sampler-refuses-only-its-generator"),
+        })?;
+    Ok(Shared {
+        generator,
+        system,
+        reading,
+        workload,
+        timed_system,
+        timed_sampling,
+        initial,
+        bindings,
+        truths: BTreeMap::new(),
+        sample_truths,
+        cancel,
+    })
 }
 
 /// The least key that exchanges with `key` under a transposition fixing the
@@ -293,7 +659,10 @@ fn block_key(
             .permute(canonical.0, &swap)
             .map_err(|_| fault("a-canonical-state-permutes"))?;
         let swapped = system
-            .state_key(&swapped)
+            .state_key(
+                &swapped,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| fault("a-permuted-state-has-a-key"))?;
         if swapped.0 == canonical.1 {
             return Ok(member.clone());
@@ -327,7 +696,10 @@ fn orbit_representatives(
             .ok_or_else(|| fault("a-test-starts-at-an-initial-state"))?;
         let key_of = |state: &ModelSimState| {
             system
-                .state_key(state)
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map(|(key, _)| key)
                 .map_err(|_| fault("an-initial-state-has-a-key"))
         };
@@ -367,11 +739,15 @@ fn orbit_representatives(
         .collect())
 }
 
+/// Cached predicate readings keyed by binding index and canonical state bytes.
+type SampleTruths = Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>;
+
 /// A test's `over` binding, and the reference its predicates read.
 type Binding = (Option<ModelInstance>, Option<ObjectReference>);
 
 /// Each `over` binding of `claim`, in instance order, with the reference
 /// its predicates read; one unbound test for a claim with no `over`.
+#[implements("FR-125-AC-9")]
 fn bindings(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -383,20 +759,40 @@ fn bindings(
         return Err(fault("over-is-an-object-type"));
     };
     let instances = system
-        .instances(&over.value_type)
-        .map_err(|refusal| match refusal {
-            NotSimulated::RequiresBound(bound) => StatisticalRefusal::RequiresBound(bound),
-            _ => fault("over-instances-classify"),
-        })?;
+        .claim_instances(&over.value_type)
+        .map_err(instancing_refusal)?;
     instances
-        .into_iter()
+        .as_slice()
+        .iter()
+        .cloned()
         .map(|instance| {
             let reference = system
-                .bound_reference(object.clone(), &instance)
+                .written_reference(object.clone(), &instance)
                 .map_err(StatisticalRefusal::Internal)?;
             Ok((Some(instance), Some(reference)))
         })
         .collect()
+}
+
+/// The refusal of a claim with no admitted instance: the bound by its own
+/// refusal, every other cause by the one `instance_stop` mapping (no initial
+/// state is the request having no test).
+fn instancing_refusal(failure: NoClaimInstances) -> StatisticalRefusal {
+    use crate::analyze::items::{instance_stop, InstanceStop};
+    use fsl_replay::InconclusiveCause;
+    if let NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(bound)) = failure {
+        return StatisticalRefusal::RequiresBound(bound);
+    }
+    if let NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict)) = failure {
+        return StatisticalRefusal::Admission(Box::new(conflict.admission_failure()));
+    }
+    match instance_stop(failure) {
+        InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => StatisticalRefusal::NoTest,
+        InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => StatisticalRefusal::NoInstance,
+        InstanceStop::Inconclusive(_) | InstanceStop::Refused(_) => {
+            fault("over-instances-classify")
+        }
+    }
 }
 
 /// What a sample of the claim reads, and how its reading is judged.
@@ -426,6 +822,96 @@ enum Reading<'c> {
         predicate: &'c CheckedPredicate,
         weight: Option<&'c Weighting>,
     },
+}
+
+impl<'c> Reading<'c> {
+    #[implements("FR-191-AC-8")]
+    fn worker_copy(&self) -> WorkerReading<'c> {
+        match self {
+            Self::Formula {
+                formula,
+                profile,
+                horizon,
+                timed_horizon,
+                ..
+            } => WorkerReading::Formula {
+                formula,
+                profile: *profile,
+                horizon: *horizon,
+                timed_horizon: timed_horizon.clone(),
+            },
+            Self::Measure { measure, judge } => WorkerReading::Measure {
+                measure: Measure {
+                    reward: measure.reward,
+                    from: measure.from,
+                    until: measure.until,
+                    within: measure.within,
+                    timed_within: measure.timed_within.clone(),
+                    elapsed: measure.elapsed,
+                },
+                judge: match judge {
+                    MeasureJudge::Compare { threshold, claim } => MeasureJudge::Compare {
+                        threshold: threshold.clone(),
+                        claim: *claim,
+                    },
+                    MeasureJudge::Quantile(event) => MeasureJudge::Quantile(event.clone()),
+                },
+            },
+            Self::Fraction { fraction, event } => WorkerReading::Fraction {
+                fraction,
+                event: event.clone(),
+            },
+            Self::LongRun { predicate, weight } => WorkerReading::LongRun {
+                predicate,
+                weight: *weight,
+            },
+        }
+    }
+}
+
+/// Transferable description from which a worker builds its private reading.
+enum WorkerReading<'c> {
+    Formula {
+        formula: &'c CheckedTemporalFormula,
+        profile: TemporalProfile,
+        horizon: u64,
+        timed_horizon: Option<Rational>,
+    },
+    Measure {
+        measure: Measure<'c>,
+        judge: MeasureJudge,
+    },
+    Fraction {
+        fraction: &'c FractionMeasure,
+        event: Option<CheckedBound>,
+    },
+    LongRun {
+        predicate: &'c CheckedPredicate,
+        weight: Option<&'c Weighting>,
+    },
+}
+
+impl<'c> WorkerReading<'c> {
+    #[implements("FR-191-AC-8")]
+    fn into_reading(self) -> Reading<'c> {
+        match self {
+            Self::Formula {
+                formula,
+                profile,
+                horizon,
+                timed_horizon,
+            } => Reading::Formula {
+                formula,
+                profile,
+                horizon,
+                timed_horizon,
+                compiled: None,
+            },
+            Self::Measure { measure, judge } => Reading::Measure { measure, judge },
+            Self::Fraction { fraction, event } => Reading::Fraction { fraction, event },
+            Self::LongRun { predicate, weight } => Reading::LongRun { predicate, weight },
+        }
+    }
 }
 
 /// A bounded event's FR-126 monitor, and the predicate of each of its atoms
@@ -471,15 +957,28 @@ fn compile<'c>(
     formula: &'c CheckedTemporalFormula,
     profile: TemporalProfile,
 ) -> Result<Compiled<'c>, SampleHalt> {
-    let automaton = translate_body(formula.formula(), profile, DEFAULT_MAX_AUTOMATON_STATES)
-        .map_err(automaton_halt)?;
+    let evaluator_formula = formula.formula().evaluator_view();
+    let evaluator_profile = fsl_semantics::evaluator::temporal_profile(profile);
+    let automaton = translate_body(
+        &evaluator_formula,
+        evaluator_profile,
+        DEFAULT_MAX_AUTOMATON_STATES,
+    )
+    .map_err(automaton_halt)?;
     let reads = automaton
         .atoms()
         .iter()
         .map(|atom| {
             formula
                 .condition(atom.index())
-                .map(|predicate| (UndefinedLocus::Atom(*atom), predicate))
+                .map(|predicate| {
+                    (
+                        UndefinedLocus::Atom(
+                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                        ),
+                        predicate,
+                    )
+                })
                 .ok_or_else(broken)
         })
         .collect::<Result<_, _>>()?;
@@ -499,6 +998,9 @@ struct Measure<'c> {
     until: &'c CheckedPredicate,
     within: u64,
     timed_within: Option<Rational>,
+    /// Whether the measure is `elapsed`, which FSpec FR-407 "Elapsed" reads
+    /// by its own rule.
+    elapsed: bool,
 }
 
 /// How a measured sample becomes the sample the statistics count.
@@ -532,13 +1034,14 @@ fn measure_of(measure: &BoundedMeasure) -> Option<Measure<'_>> {
             from,
             until,
             within,
-            ..
+            timed_within,
         } => Some(Measure {
             reward: Some(reward),
             from,
             until,
             within: *within,
-            timed_within: None,
+            timed_within: timed_within.clone(),
+            elapsed: false,
         }),
         BoundedMeasure::Elapsed {
             from,
@@ -551,18 +1054,20 @@ fn measure_of(measure: &BoundedMeasure) -> Option<Measure<'_>> {
             until,
             within: 0,
             timed_within: Some(within.clone()),
+            elapsed: true,
         }),
         BoundedMeasure::Steps {
             from,
             until,
             within,
-            ..
+            timed_within,
         } => Some(Measure {
             reward: None,
             from,
             until,
             within: *within,
-            timed_within: None,
+            timed_within: timed_within.clone(),
+            elapsed: false,
         }),
         BoundedMeasure::Fraction(_) => None,
     }
@@ -664,7 +1169,7 @@ fn reduce(
         ),
         // `require_statistical` refused every exact-only form.
         ProbForm::Reach { .. } | ProbForm::ExpectedReward { .. } | ProbForm::MeanTime { .. } => {
-            return Err(StatisticalRefusal::ExactOnlyForm)
+            return Err(StatisticalRefusal::ExactOnlyForm);
         }
     };
     let is_timed =
@@ -701,6 +1206,10 @@ struct Shared<'s, 'a, 'c> {
     /// grows with the states a run visits; no FR-191 budget bounds it, a known
     /// memory cost over a large reachable space.
     truths: BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>,
+    /// One sample cache for the run, shared by parallel model workers. The
+    /// ordered work admission is acquired before this lock, so a later ticket
+    /// cannot block the earlier ticket that may populate its cache entry.
+    sample_truths: SampleTruths,
     cancel: &'s Cancel,
 }
 
@@ -708,6 +1217,47 @@ struct Shared<'s, 'a, 'c> {
 /// layer-5 evaluator.
 struct ModelSampler<'s, 'a, 'c> {
     shared: Rc<RefCell<Shared<'s, 'a, 'c>>>,
+    worker_observer: Option<WorkerSampleObserver>,
+    workers: usize,
+    worker_factory: WorkerFactory<'a, 'c>,
+    worker_pool: Option<WorkerPool>,
+}
+
+struct WorkerPool {
+    senders: Vec<std::sync::mpsc::SyncSender<WorkerCommand>>,
+    results: Vec<std::sync::mpsc::Receiver<WorkerResponse>>,
+}
+
+enum WorkerCommand {
+    Sample {
+        index: usize,
+        test: TestSubject,
+        seed: u64,
+        trace: u64,
+        admission: filament_exact::WorkScopeAdmission,
+    },
+}
+
+struct WorkerResponse {
+    index: usize,
+    trace: u64,
+    result: Result<Drawn, SampleHalt>,
+    acknowledge: std::sync::mpsc::Sender<()>,
+}
+
+#[implements("FR-191-AC-8")]
+fn model_worker_ceiling() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+}
+
+struct WorkerFactory<'a, 'c> {
+    simulation: ModelSimulationRequest<'a>,
+    scope: filament_exact::WorkScope,
+    claim: &'c CheckedProbabilisticClaim,
+    reading: Reading<'c>,
+    sampler: DefinitionRef,
+    timed_sampling: TimedSampling,
+    cancel: Cancel,
 }
 
 /// A predicate reading at a position: the truths, in read order, or the
@@ -719,12 +1269,28 @@ type Truths = Result<Vec<bool>, Box<UndefinedEvaluation>>;
 enum Ended {
     Halt(SampleHalt),
     Undecided,
+    /// A contract conjunction had no value at the state the step expanded
+    /// (ADR-018 UE-6): the caller knows the position and names the site.
+    Contract(Box<UndefinedContract>),
+}
+
+/// The undefined evaluation of `contract` at the state `key` at `position`
+/// (ADR-018 UE-6): the clause, with the guarded transition for a
+/// precondition.
+#[implements("FR-189-AC-21")]
+fn contract_evaluation(
+    position: u64,
+    key: &fsl_eval::simulation::StateKey,
+    contract: UndefinedContract,
+) -> UndefinedEvaluation {
+    UndefinedEvaluation::of_contract(position, key.clone(), contract)
 }
 
 impl From<SampleStop> for Ended {
     fn from(stop: SampleStop) -> Self {
         Self::Halt(match stop {
             SampleStop::UndecidedSuccessor => return Self::Undecided,
+            SampleStop::UndefinedContract(contract) => return Self::Contract(Box::new(contract)),
             SampleStop::GeneratorMismatch { supplied } => {
                 SampleHalt::GeneratorMismatch { supplied }
             }
@@ -755,11 +1321,11 @@ fn broken() -> SampleHalt {
 
 /// A step's reward `name`, as a magnitude in the reward's own unit.
 fn magnitude(step: &SampledStep, name: &Identifier) -> Result<Rational, SampleHalt> {
-    let (_, value) = step
-        .rewards
-        .iter()
-        .find(|(reward, _)| reward == name)
-        .ok_or_else(broken)?;
+    // A step records only the rewards its operation declares: any other is
+    // 0 on it (FSpec FR-405).
+    let Some((_, value)) = step.rewards.iter().find(|(reward, _)| reward == name) else {
+        return Ok(Rational::from_integer(Integer::zero()));
+    };
     match value {
         Value::Integer(integer) => Ok(Rational::from_integer(integer.clone())),
         Value::Quantity(quantity) => Ok(quantity.magnitude().clone()),
@@ -768,15 +1334,37 @@ fn magnitude(step: &SampledStep, name: &Identifier) -> Result<Rational, SampleHa
 }
 
 /// One behaviour being drawn: its position, its steps, and where its next
-/// step draws.
+/// step draws; or, replaying a witness, the recorded steps still to take.
 struct Cursor {
     position: SampledPosition,
     steps: Vec<SampledStep>,
     seed: u64,
     trace: u64,
+    /// A witness's replayed positions after the current one, each with the
+    /// recorded step that reaches it: the cursor takes its steps from these
+    /// and runs no sampler (FSpec FR-410 "Witness replay").
+    record: Option<std::collections::VecDeque<(SampledPosition, SampledStep)>>,
+    /// Whether the reading asked for a step past the record.
+    exhausted: bool,
 }
 
 impl Shared<'_, '_, '_> {
+    /// The claim's declared finite horizon for a censored measure.
+    #[implements("FSpec-FR-410-AC-7")]
+    pub(super) fn measure_horizon(&self, measure: &Measure<'_>) -> Option<MeasureHorizon> {
+        match &measure.timed_within {
+            Some(value) => self
+                .timed_system
+                .as_ref()
+                .filter(|timed| !timed.is_free_delay())
+                .map(|timed| MeasureHorizon::Time {
+                    value: value.clone(),
+                    unit: timed.source().unit.clone(),
+                }),
+            None => Some(MeasureHorizon::Steps(measure.within)),
+        }
+    }
+
     /// The binding index of `test`, and the test's start.
     fn start(&self, test: &TestSubject) -> Result<(usize, ModelSimState), SampleHalt> {
         let binding = self
@@ -797,13 +1385,26 @@ impl Shared<'_, '_, '_> {
             steps: Vec::new(),
             seed,
             trace,
+            record: None,
+            exhausted: false,
         })
     }
 
     /// Take `cursor`'s next step, after polling the cancellation handle.
+    #[implements("FR-191-AC-8")]
     fn advance(&mut self, cursor: &mut Cursor) -> Result<(), Ended> {
         if let Some(cause) = self.cancel.cause() {
             return Err(SampleHalt::Cancelled(cause).into());
+        }
+        if let Some(record) = &mut cursor.record {
+            // A reading past the record ends here; the caller reports it.
+            let Some((position, taken)) = record.pop_front() else {
+                cursor.exhausted = true;
+                return Err(Ended::Undecided);
+            };
+            cursor.position = position;
+            cursor.steps.push(taken);
+            return Ok(());
         }
         let step = u64::try_from(cursor.steps.len()).map_err(|_| broken())?;
         let at = StepAt {
@@ -811,7 +1412,12 @@ impl Shared<'_, '_, '_> {
             trace: cursor.trace,
             step,
         };
-        let (position, taken) = self.generator.step(&cursor.position, at)?;
+        let system = self.system;
+        let generator = &mut self.generator;
+        let step = system
+            .with_probability_admission(|| generator.step(&cursor.position, at).map_err(Box::new))
+            .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?;
+        let (position, taken) = step.map_err(|stop| *stop)?;
         cursor.position = position;
         cursor.steps.push(taken);
         Ok(())
@@ -819,6 +1425,7 @@ impl Shared<'_, '_, '_> {
 
     /// The predicates `reads` names at `position`, with the
     /// binding `binding` bound, at the sample's position `at`.
+    #[implements("FR-191-AC-8")]
     fn read(
         &mut self,
         binding: usize,
@@ -827,25 +1434,30 @@ impl Shared<'_, '_, '_> {
         reads: &[(UndefinedLocus, &CheckedPredicate)],
     ) -> Result<Truths, SampleHalt> {
         let key = (binding, position.key().as_bytes().to_vec());
-        let readings = match self.truths.get(&key) {
-            Some(known) => known.clone(),
-            None => {
-                let over = self
-                    .bindings
-                    .get(binding)
-                    .and_then(|(_, over)| over.as_ref());
-                let predicates: Vec<(&CheckedPredicate, Option<&ObjectReference>)> = reads
-                    .iter()
-                    .map(|(_, predicate)| (*predicate, over))
-                    .collect();
-                let readings = self
-                    .system
-                    .state_predicates(position.state(), &predicates)
-                    .map_err(SampleHalt::Expansion)?;
-                self.truths.insert(key, readings.clone());
-                readings
-            }
-        };
+        let over = self
+            .bindings
+            .get(binding)
+            .and_then(|(_, over)| over.as_ref());
+        let predicates: Vec<(&CheckedPredicate, Option<&ObjectReference>)> = reads
+            .iter()
+            .map(|(_, predicate)| (*predicate, over))
+            .collect();
+        let system = self.system;
+        let readings = system
+            .with_probability_admission(|| {
+                let mut cache = self
+                    .sample_truths
+                    .lock()
+                    .expect("sample truth cache lock is not poisoned");
+                if let Some(known) = cache.get(&key) {
+                    return Ok(known.clone());
+                }
+                let readings = system.state_predicates(position.state(), &predicates)?;
+                cache.insert(key, readings.clone());
+                Ok(readings)
+            })
+            .map_err(SampleHalt::Expansion)?
+            .map_err(SampleHalt::Expansion)?;
         let mut truths = Vec::with_capacity(readings.len());
         for ((locus, _), reading) in reads.iter().zip(readings) {
             match reading {
@@ -861,11 +1473,11 @@ impl Shared<'_, '_, '_> {
                             time: None,
                         },
                         cause,
-                    })))
+                    })));
                 }
                 // As EN-5 returns it (FR-196 `PredicateRefused`).
                 PredicateReading::Refused(outcome) => {
-                    return Err(SampleHalt::PredicateRefused(outcome))
+                    return Err(SampleHalt::PredicateRefused(outcome));
                 }
             }
         }
@@ -884,452 +1496,165 @@ fn compares(bound: &CheckedBound, value: &MeasureValue) -> bool {
     match (bound, value) {
         (CheckedBound::AtMost(c), MeasureValue::Value(value)) => value <= c,
         (CheckedBound::AtLeast(c), MeasureValue::Value(value)) => value >= c,
-        (CheckedBound::AtMost(_), MeasureValue::Censored) => false,
-        (CheckedBound::AtLeast(_), MeasureValue::Censored) => true,
+        (CheckedBound::AtMost(_), MeasureValue::Censored { .. }) => false,
+        (CheckedBound::AtLeast(_), MeasureValue::Censored { .. }) => true,
+    }
+}
+
+/// The sample a bounded measure's reading counts: its value, censored where
+/// it was activated and never ended, or not activated.
+#[implements("FSpec-FR-410-AC-7")]
+fn judged(
+    judge: &MeasureJudge,
+    value: Option<MeasureValue>,
+    active: bool,
+    horizon: Option<MeasureHorizon>,
+) -> Sample {
+    let value = match (value, judge) {
+        (Some(value), _) => value,
+        (None, _) if active => MeasureValue::Censored { horizon },
+        // ADR-024 PF-4, ST-6: a quantile is conditioned on activation.
+        (None, MeasureJudge::Quantile(_)) => return Sample::NotActivated,
+        // PF-3's probability is over every behaviour, and FR-189 gives the
+        // comparison no value on one that never activates: it is counted on
+        // the side that violates the bound, so it never helps the claim be
+        // accepted.
+        (None, MeasureJudge::Compare { claim, .. }) => {
+            return Sample::Event(match claim {
+                Comparison::AtLeast => false,
+                Comparison::AtMost | Comparison::Below => true,
+            });
+        }
+    };
+    match judge {
+        MeasureJudge::Compare { threshold, .. } => Sample::Event(compares(threshold, &value)),
+        MeasureJudge::Quantile(event) => Sample::Measured {
+            holds: event.holds(&value),
+            value,
+        },
+    }
+}
+
+/// A sample whose tick step has an undecided successor.
+fn undecided() -> Drawn {
+    Drawn {
+        sample: Sample::UndecidedSuccessor,
+        steps: Vec::new(),
+        end: None,
     }
 }
 
 impl<'c> Shared<'_, '_, 'c> {
     /// Draw and read one sample of `test` at `trace` (FR-189 "Per sample").
-    fn sample(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Result<Drawn, SampleHalt> {
+    #[implements("FR-191-AC-8")]
+    fn sample(
+        &mut self,
+        test: &TestSubject,
+        seed: u64,
+        trace: u64,
+        evaluating: &mut dyn FnMut(),
+    ) -> Result<Drawn, SampleHalt> {
         let (binding, start) = self.start(test)?;
-        if let Reading::Formula {
-            formula,
-            timed_horizon: Some(horizon),
-            ..
-        } = &self.reading
-        {
-            return self.timed_formula(test, binding, seed, trace, formula, horizon);
-        }
-        if let Reading::Measure { measure, .. } = &self.reading {
-            if let Some(horizon) = &measure.timed_within {
-                return self.timed_elapsed(test, binding, seed, trace, horizon);
-            }
-        }
-        if let Reading::Fraction { fraction, .. } = &self.reading {
-            if fraction.weight == Some(Weighting::Delay) {
-                return self.timed_fraction(test, binding, seed, trace);
-            }
+        // A timed formula, measure or delay-weighted fraction reads a time
+        // window.
+        if let Some(window) = self.timed_window() {
+            evaluating();
+            return self.timed_sample(test, binding, seed, trace, &window);
         }
         let mut cursor = match self.cursor(start, seed, trace) {
             Ok(cursor) => cursor,
             Err(Ended::Halt(halt)) => return Err(halt),
-            Err(Ended::Undecided) => return Err(broken()),
+            Err(Ended::Undecided | Ended::Contract(_)) => return Err(broken()),
         };
+        evaluating();
+        self.read_untimed(binding, &mut cursor)
+    }
+
+    /// FSpec FR-410 "Witness replay": read the claim on `positions`, the
+    /// positions the replay of an untimed record of `test` reaches, taking
+    /// each step from `steps` and running no sampler. `None` where the
+    /// reading needs a step past the record.
+    #[implements("FSpec-FR-331-AC-70")]
+    fn read_record(
+        &mut self,
+        test: &TestSubject,
+        positions: &[SampledPosition],
+        steps: &[SampledStep],
+    ) -> Result<Option<Drawn>, SampleHalt> {
+        let (binding, _) = self.start(test)?;
+        let (first, rest) = positions.split_first().ok_or_else(broken)?;
+        let mut cursor = Cursor {
+            position: first.clone(),
+            steps: Vec::new(),
+            seed: 0,
+            trace: 0,
+            record: Some(rest.iter().cloned().zip(steps.iter().cloned()).collect()),
+            exhausted: false,
+        };
+        let drawn = self.read_untimed(binding, &mut cursor)?;
+        Ok((!cursor.exhausted).then_some(drawn))
+    }
+
+    /// A long-run fraction's undefined witness read on the last position of
+    /// its replayed record, `at` steps from the start (FR-190): `P` at the
+    /// position, then the contract conjunctions of the step the walk would
+    /// take from it, expanded and not drawn.
+    fn read_walk_end(
+        &mut self,
+        test: &TestSubject,
+        position: &SampledPosition,
+        at: u64,
+    ) -> Result<Option<UndefinedEvaluation>, SampleHalt> {
+        let Reading::LongRun { predicate, .. } = &self.reading else {
+            return Err(broken());
+        };
+        let predicate = *predicate;
+        let (binding, _) = self.start(test)?;
+        let reads = [(
+            UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
+            predicate,
+        )];
+        if let Err(evaluation) = self.read(binding, position, at, &reads)? {
+            return Ok(Some(*evaluation));
+        }
+        match self.generator.is_terminal(position) {
+            Ok(_) | Err(SampleStop::UndecidedSuccessor) => Ok(None),
+            Err(SampleStop::UndefinedContract(contract)) => {
+                Ok(Some(contract_evaluation(at, position.key(), contract)))
+            }
+            Err(stop) => match Ended::from(stop) {
+                Ended::Halt(halt) => Err(halt),
+                Ended::Undecided | Ended::Contract(_) => Ok(None),
+            },
+        }
+    }
+
+    /// The claim read on `cursor`'s behaviour, whose next step the cursor
+    /// takes.
+    fn read_untimed(&mut self, binding: usize, cursor: &mut Cursor) -> Result<Drawn, SampleHalt> {
         let read = match &self.reading {
-            Reading::Formula { .. } => self.formula(binding, &mut cursor),
-            Reading::Measure { .. } => self.measure(binding, &mut cursor),
-            Reading::Fraction { .. } => self.fraction(binding, &mut cursor),
+            Reading::Formula { .. } => self.formula(binding, cursor),
+            Reading::Measure { .. } => self.measure(binding, cursor),
+            Reading::Fraction { .. } => self.fraction(binding, cursor),
             Reading::LongRun { .. } => Err(Ended::Halt(broken())),
         };
         let sample = match read {
             Ok(Read::Sample(sample)) => sample,
             Ok(Read::Undefined(evaluation)) => Sample::Undefined(*evaluation),
             Err(Ended::Undecided) => Sample::UndecidedSuccessor,
+            // The step out of the cursor's position failed: that state is the
+            // one whose guard has no value.
+            Err(Ended::Contract(contract)) => Sample::Undefined(contract_evaluation(
+                u64::try_from(cursor.steps.len()).map_err(|_| broken())?,
+                cursor.position.key(),
+                *contract,
+            )),
             Err(Ended::Halt(halt)) => return Err(halt),
         };
         Ok(Drawn {
             sample,
-            steps: cursor.steps,
-        })
-    }
-
-    /// A delay-weighted fraction integrates each position through the next
-    /// timestamp, clipping the final residence interval to the horizon.
-    fn timed_fraction(
-        &self,
-        test: &TestSubject,
-        binding: usize,
-        seed: u64,
-        trace: u64,
-    ) -> Result<Drawn, SampleHalt> {
-        let Reading::Fraction { fraction, event } = &self.reading else {
-            return Err(broken());
-        };
-        let horizon = fraction.timed_window.as_ref().ok_or_else(broken)?;
-        let timed = self.timed_system.as_ref().ok_or_else(broken)?;
-        let initial = timed
-            .initial()
-            .into_iter()
-            .nth(usize::try_from(test.initial).unwrap_or(usize::MAX))
-            .ok_or_else(broken)?;
-        if let Some(cause) = self.cancel.cause() {
-            return Err(SampleHalt::Cancelled(cause));
-        }
-        let sample = fsl_eval::simulation::model::sample_timed(
-            timed,
-            &initial,
-            self.workload,
-            fsl_eval::simulation::ChoicePoint {
-                seed,
-                trace,
-                step: 0,
-                choice: 0,
-            },
-            self.timed_sampling.q,
-            horizon,
-            self.timed_sampling.max_sample_steps,
-        )
-        .map_err(|stop| match stop {
-            TimedSampleStop::Race(TimedRaceStop::NotStochastic { state, identity }) => {
-                SampleHalt::NotStochastic { state, identity }
-            }
-            TimedSampleStop::TimeLockedSample { state } => SampleHalt::TimeLockedSample { state },
-            TimedSampleStop::MaxSampleSteps => SampleHalt::MaxSampleSteps {
-                value: self.timed_sampling.max_sample_steps,
-            },
-            _ => broken(),
-        })?;
-        let over = self
-            .bindings
-            .get(binding)
-            .and_then(|(_, over)| over.as_ref());
-        let mut held = Rational::from_integer(Integer::zero());
-        let mut total = held.clone();
-        let mut last_site = None;
-        for (position, state) in sample.states.iter().enumerate() {
-            let stamp = sample.stamps.get(position).ok_or_else(broken)?;
-            let end = sample.stamps.get(position + 1).unwrap_or(horizon);
-            let weight = end.sub(stamp);
-            let site = UndefinedSite {
-                position: u64::try_from(position).unwrap_or(u64::MAX),
-                state_key: self
-                    .system
-                    .state_key(state.discrete())
-                    .map_err(|_| broken())?
-                    .1,
-                locus: UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
-                transition: None,
-                time: Some(Box::new(fsl_replay::TimedPoint {
-                    stamp: stamp.clone(),
-                    clocks: state.clocks().values().to_vec(),
-                })),
-            };
-            let readings = self
-                .system
-                .state_predicates(state.discrete(), &[(&fraction.predicate, over)])
-                .map_err(SampleHalt::Expansion)?;
-            match readings.first().ok_or_else(broken)? {
-                PredicateReading::True => held = held.add(&weight),
-                PredicateReading::False => {}
-                PredicateReading::Undefined { cause, .. } => {
-                    return Ok(Drawn {
-                        sample: Sample::Undefined(UndefinedEvaluation {
-                            site,
-                            cause: cause.clone(),
-                        }),
-                        steps: sample.steps,
-                    })
-                }
-                PredicateReading::Refused(outcome) => {
-                    return Err(SampleHalt::PredicateRefused(outcome.clone()))
-                }
-            }
-            total = total.add(&weight);
-            last_site = Some(site);
-        }
-        let reading = match held.div(&total) {
-            Some(value) => match event {
-                Some(bound) => Sample::Event(compares(bound, &MeasureValue::Value(value))),
-                None => Sample::Fraction(UnitFraction::try_from(value).map_err(|_| broken())?),
-            },
-            None => Sample::Undefined(UndefinedEvaluation {
-                site: last_site.ok_or_else(broken)?,
-                cause: UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero),
-            }),
-        };
-        Ok(Drawn {
-            sample: reading,
-            steps: sample.steps,
-        })
-    }
-
-    fn timed_formula(
-        &self,
-        test: &TestSubject,
-        binding: usize,
-        seed: u64,
-        trace: u64,
-        formula: &CheckedTemporalFormula,
-        horizon: &Rational,
-    ) -> Result<Drawn, SampleHalt> {
-        let timed = self.timed_system.as_ref().ok_or_else(broken)?;
-        let initial = timed
-            .initial()
-            .into_iter()
-            .nth(usize::try_from(test.initial).unwrap_or(usize::MAX))
-            .ok_or_else(broken)?;
-        let sample = fsl_eval::simulation::model::sample_timed(
-            timed,
-            &initial,
-            self.workload,
-            fsl_eval::simulation::ChoicePoint {
-                seed,
-                trace,
-                step: 0,
-                choice: 0,
-            },
-            self.timed_sampling.q,
-            horizon,
-            self.timed_sampling.max_sample_steps,
-        )
-        .map_err(|stop| match stop {
-            TimedSampleStop::Race(TimedRaceStop::NotStochastic { state, identity }) => {
-                SampleHalt::NotStochastic { state, identity }
-            }
-            TimedSampleStop::TimeLockedSample { state } => SampleHalt::TimeLockedSample { state },
-            TimedSampleStop::MaxSampleSteps => SampleHalt::MaxSampleSteps {
-                value: self.timed_sampling.max_sample_steps,
-            },
-            _ => broken(),
-        })?;
-        // A sample ends at its last transition at or before the horizon. For
-        // the bounded event reader, extend the constant final state to the
-        // inclusive horizon and add a past-horizon marker so open windows
-        // settle there. These evaluator positions are not sampled witness
-        // steps.
-        let mut formula_states = sample.states.clone();
-        let mut formula_stamps = sample.stamps.clone();
-        let state_at_horizon = if sample.stamp < *horizon {
-            let wait = horizon.sub(&sample.stamp);
-            let state = timed
-                .delay(&sample.state, &wait)
-                .map_err(|_| broken())?
-                .ok_or_else(broken)?;
-            formula_states.push(state.clone());
-            formula_stamps.push(horizon.clone());
-            state
-        } else {
-            sample.state.clone()
-        };
-        formula_states.push(state_at_horizon);
-        formula_stamps.push(horizon.add(&Rational::from_integer(Integer::one())));
-        let mut failure = None;
-        let mut first_undefined = None;
-        let mut atoms = |atom: fsl_semantics::check::FormulaNodeId, position: usize| {
-            let Some(state) = formula_states.get(position) else {
-                failure = Some(broken());
-                return AtomReading::Undefined(UndefinedCause::Kernel(
-                    filament_exact::Undefined::DivisionByZero,
-                ));
-            };
-            let Some(predicate) = formula.condition(atom.index()) else {
-                failure = Some(broken());
-                return AtomReading::Undefined(UndefinedCause::Kernel(
-                    filament_exact::Undefined::DivisionByZero,
-                ));
-            };
-            let over = self
-                .bindings
-                .get(binding)
-                .and_then(|(_, over)| over.as_ref());
-            let readings = match self
-                .system
-                .state_predicates(state.discrete(), &[(predicate, over)])
-            {
-                Ok(readings) => readings,
-                Err(stop) => {
-                    failure = Some(SampleHalt::Expansion(stop));
-                    return AtomReading::Undefined(UndefinedCause::Kernel(
-                        filament_exact::Undefined::DivisionByZero,
-                    ));
-                }
-            };
-            match readings.first() {
-                Some(PredicateReading::True) => AtomReading::True,
-                Some(PredicateReading::False) => AtomReading::False,
-                Some(PredicateReading::Undefined { cause, .. }) => {
-                    first_undefined.get_or_insert((position, atom));
-                    AtomReading::Undefined(cause.clone())
-                }
-                Some(PredicateReading::Refused(outcome)) => {
-                    failure = Some(SampleHalt::PredicateRefused(outcome.clone()));
-                    AtomReading::Undefined(UndefinedCause::Kernel(
-                        filament_exact::Undefined::DivisionByZero,
-                    ))
-                }
-                None => {
-                    failure = Some(broken());
-                    AtomReading::Undefined(UndefinedCause::Kernel(
-                        filament_exact::Undefined::DivisionByZero,
-                    ))
-                }
-            }
-        };
-        let outcome = bounded_formula_verdict(formula.formula(), &formula_stamps, &mut atoms)
-            .map_err(|_| broken())?;
-        if let Some(failure) = failure {
-            return Err(failure);
-        }
-        let value = match outcome {
-            TemporalOutcome::Holds => Sample::Event(true),
-            TemporalOutcome::Violated { .. } => Sample::Event(false),
-            TemporalOutcome::Undefined(undefined) => {
-                let (position, atom) = first_undefined.ok_or_else(broken)?;
-                let state = formula_states.get(position).ok_or_else(broken)?;
-                let stamp = formula_stamps.get(position).ok_or_else(broken)?;
-                Sample::Undefined(UndefinedEvaluation {
-                    site: UndefinedSite {
-                        position: undefined.at.index(),
-                        state_key: self
-                            .system
-                            .state_key(state.discrete())
-                            .map_err(|_| broken())?
-                            .1,
-                        locus: UndefinedLocus::Atom(atom),
-                        transition: None,
-                        time: Some(Box::new(fsl_replay::TimedPoint {
-                            stamp: stamp.clone(),
-                            clocks: state.clocks().values().to_vec(),
-                        })),
-                    },
-                    cause: undefined.cause,
-                })
-            }
-            TemporalOutcome::Pending
-            | TemporalOutcome::InsufficientData(_)
-            | TemporalOutcome::MissingFairnessPremise { .. }
-            | TemporalOutcome::Incomplete(_)
-            | TemporalOutcome::WindowLimitReached(_) => return Err(broken()),
-        };
-        Ok(Drawn {
-            sample: value,
-            steps: sample.steps,
-        })
-    }
-
-    /// Read a dense-time elapsed window from the exact timestamps of one
-    /// sampled trace (FR-254-AC-3).
-    fn timed_elapsed(
-        &self,
-        test: &TestSubject,
-        binding: usize,
-        seed: u64,
-        trace: u64,
-        horizon: &Rational,
-    ) -> Result<Drawn, SampleHalt> {
-        let Reading::Measure { measure, judge } = &self.reading else {
-            return Err(broken());
-        };
-        let timed = self.timed_system.as_ref().ok_or_else(broken)?;
-        let initial = timed
-            .initial()
-            .into_iter()
-            .nth(usize::try_from(test.initial).unwrap_or(usize::MAX))
-            .ok_or_else(broken)?;
-        let sample = fsl_eval::simulation::model::sample_timed(
-            timed,
-            &initial,
-            self.workload,
-            fsl_eval::simulation::ChoicePoint {
-                seed,
-                trace,
-                step: 0,
-                choice: 0,
-            },
-            self.timed_sampling.q,
-            horizon,
-            self.timed_sampling.max_sample_steps,
-        )
-        .map_err(|stop| match stop {
-            TimedSampleStop::Race(TimedRaceStop::NotStochastic { state, identity }) => {
-                SampleHalt::NotStochastic { state, identity }
-            }
-            TimedSampleStop::TimeLockedSample { state } => SampleHalt::TimeLockedSample { state },
-            TimedSampleStop::MaxSampleSteps => SampleHalt::MaxSampleSteps {
-                value: self.timed_sampling.max_sample_steps,
-            },
-            _ => broken(),
-        })?;
-        let over = self
-            .bindings
-            .get(binding)
-            .and_then(|(_, over)| over.as_ref());
-        let reads = [measure.from, measure.until];
-        let mut active_since = None;
-        let mut elapsed = None;
-        for (position, state) in sample.states.iter().enumerate() {
-            let readings = self
-                .system
-                .state_predicates(state.discrete(), &[(reads[0], over), (reads[1], over)])
-                .map_err(SampleHalt::Expansion)?;
-            let stamp = sample.stamps.get(position).ok_or_else(broken)?;
-            let [from_reading, until_reading] = readings.as_slice() else {
-                return Err(broken());
-            };
-            let mut truths = [false; 2];
-            for (index, reading) in [from_reading, until_reading].into_iter().enumerate() {
-                match reading {
-                    PredicateReading::True => truths[index] = true,
-                    PredicateReading::False => {}
-                    PredicateReading::Undefined { cause, .. } => {
-                        return Ok(Drawn {
-                            sample: Sample::Undefined(UndefinedEvaluation {
-                                site: UndefinedSite {
-                                    position: u64::try_from(position).unwrap_or(u64::MAX),
-                                    state_key: self
-                                        .system
-                                        .state_key(state.discrete())
-                                        .map_err(|_| broken())?
-                                        .1,
-                                    locus: UndefinedLocus::ClaimPredicate(if index == 0 {
-                                        ClaimPredicate::From
-                                    } else {
-                                        ClaimPredicate::Until
-                                    }),
-                                    transition: None,
-                                    time: Some(Box::new(fsl_replay::TimedPoint {
-                                        stamp: stamp.clone(),
-                                        clocks: state.clocks().values().to_vec(),
-                                    })),
-                                },
-                                cause: cause.clone(),
-                            }),
-                            steps: sample.steps,
-                        });
-                    }
-                    PredicateReading::Refused(outcome) => {
-                        return Err(SampleHalt::PredicateRefused(outcome.clone()))
-                    }
-                }
-            }
-            if truths[0] && active_since.is_none() {
-                active_since = Some(stamp.clone());
-            }
-            if truths[1] {
-                if let Some(start) = &active_since {
-                    elapsed = Some(MeasureValue::Value(stamp.sub(start)));
-                    break;
-                }
-            }
-        }
-        let value = match (elapsed, active_since.is_some(), judge) {
-            (Some(value), _, _) => value,
-            (None, true, _) => MeasureValue::Censored,
-            (None, false, MeasureJudge::Quantile(_)) => {
-                return Ok(Drawn {
-                    sample: Sample::NotActivated,
-                    steps: sample.steps,
-                })
-            }
-            (None, false, MeasureJudge::Compare { claim, .. }) => {
-                let violating = matches!(claim, Comparison::AtMost | Comparison::Below);
-                return Ok(Drawn {
-                    sample: Sample::Event(violating),
-                    steps: sample.steps,
-                });
-            }
-        };
-        let reading = match judge {
-            MeasureJudge::Compare { threshold, .. } => Sample::Event(compares(threshold, &value)),
-            MeasureJudge::Quantile(event) => Sample::Measured {
-                holds: event.holds(&value),
-                value,
-            },
-        };
-        Ok(Drawn {
-            sample: reading,
-            steps: sample.steps,
+            steps: std::mem::take(&mut cursor.steps),
+            end: None,
         })
     }
 
@@ -1371,7 +1696,7 @@ impl<'c> Shared<'_, '_, 'c> {
                 FormulaState::Decided(verdict) => {
                     return Ok(Read::Sample(Sample::Event(
                         verdict == MonitorVerdict::Accept,
-                    )))
+                    )));
                 }
                 FormulaState::Running(next) => next,
             };
@@ -1442,33 +1767,15 @@ impl<'c> Shared<'_, '_, 'c> {
                 break;
             }
         }
-        let Reading::Measure { judge, .. } = &self.reading else {
+        let Reading::Measure { measure, judge } = &self.reading else {
             return Err(broken().into());
         };
-        let value = match (value, judge) {
-            (Some(value), _) => value,
-            (None, _) if active => MeasureValue::Censored,
-            // ADR-024 PF-4, ST-6: a quantile is conditioned on activation.
-            (None, MeasureJudge::Quantile(_)) => return Ok(Read::Sample(Sample::NotActivated)),
-            // PF-3's probability is over every behaviour, and FR-189 gives
-            // the comparison no value on one that never activates: it is
-            // counted on the side that violates the bound, so it never helps
-            // the claim be accepted.
-            (None, MeasureJudge::Compare { claim, .. }) => {
-                let violating = match claim {
-                    Comparison::AtLeast => false,
-                    Comparison::AtMost | Comparison::Below => true,
-                };
-                return Ok(Read::Sample(Sample::Event(violating)));
-            }
-        };
-        Ok(Read::Sample(match judge {
-            MeasureJudge::Compare { threshold, .. } => Sample::Event(compares(threshold, &value)),
-            MeasureJudge::Quantile(event) => Sample::Measured {
-                holds: event.holds(&value),
-                value,
-            },
-        }))
+        Ok(Read::Sample(judged(
+            judge,
+            value,
+            active,
+            self.measure_horizon(measure),
+        )))
     }
 
     /// A fraction of the positions `[0, h]` (ADR-024 PF-2): unweighted over
@@ -1536,21 +1843,208 @@ impl<'c> Shared<'_, '_, 'c> {
 impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
     type Walk = ModelWalk<'s, 'a, 'c>;
 
+    #[implements("FR-191-AC-8")]
     fn sample_batch_width(&self) -> usize {
-        1
+        self.workers.min(model_worker_ceiling())
     }
 
+    #[implements("FR-191-AC-8")]
     fn sample(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Result<Drawn, SampleHalt> {
-        self.shared.borrow_mut().sample(test, seed, trace)
+        if let Some(observer) = &self.worker_observer {
+            observer(trace, WorkerSampleEvent::Started);
+        }
+        let observer = self.worker_observer.clone();
+        let mut evaluating = || {
+            if let Some(observer) = &observer {
+                observer(trace, WorkerSampleEvent::Evaluating);
+            }
+        };
+        let result = self
+            .shared
+            .borrow_mut()
+            .sample(test, seed, trace, &mut evaluating);
+        if let Some(observer) = &self.worker_observer {
+            observer(trace, WorkerSampleEvent::Finished);
+        }
+        result
     }
 
+    #[implements("FR-191-AC-8")]
     fn sample_batch(
         &mut self,
         test: &TestSubject,
         seed: u64,
         traces: &[u64],
     ) -> Vec<(u64, Result<Drawn, SampleHalt>)> {
-        super::serial_sample_batch(self, test, seed, traces)
+        let mut results = Vec::with_capacity(traces.len());
+        let cancel = self.worker_factory.cancel.clone();
+        self.sample_batch_with(test, seed, traces, &cancel, &mut |trace, result| {
+            results.push((trace, result));
+            true
+        });
+        results
+    }
+
+    #[implements("FR-191-AC-8")]
+    fn sample_batch_with(
+        &mut self,
+        test: &TestSubject,
+        seed: u64,
+        traces: &[u64],
+        cancel: &Cancel,
+        receive: &mut dyn FnMut(u64, Result<Drawn, SampleHalt>) -> bool,
+    ) {
+        if traces.is_empty() {
+            return;
+        }
+        let workers = self.sample_batch_width().min(traces.len());
+        let ordered = self.worker_factory.scope.ordered_batch(traces.len());
+        if workers == 1 {
+            for (index, trace) in traces.iter().copied().enumerate() {
+                if cancel.tripped().is_some() || self.worker_factory.cancel.tripped().is_some() {
+                    ordered.cancel();
+                    break;
+                }
+                let ticket = ordered.ticket(index);
+                let mut shared = self.shared.borrow_mut();
+                shared
+                    .system
+                    .set_probability_admission(Some(ticket.admission()));
+                if let Some(observer) = &self.worker_observer {
+                    observer(trace, WorkerSampleEvent::Started);
+                }
+                let observer = self.worker_observer.clone();
+                let mut evaluating = || {
+                    if let Some(observer) = &observer {
+                        observer(trace, WorkerSampleEvent::Evaluating);
+                    }
+                };
+                let result = shared.sample(test, seed, trace, &mut evaluating);
+                let result = match (result, cancel.cause()) {
+                    (Err(_), Some(cause)) => Err(SampleHalt::Cancelled(cause)),
+                    (result, _) => result,
+                };
+                if let Some(observer) = &self.worker_observer {
+                    observer(trace, WorkerSampleEvent::Finished);
+                }
+                let keep_going = receive(trace, result);
+                shared.system.set_probability_admission(None);
+                drop(shared);
+                drop(ticket);
+                if !keep_going {
+                    ordered.cancel();
+                    break;
+                }
+            }
+            return;
+        }
+        let Some(pool) = &self.worker_pool else {
+            ordered.cancel();
+            for trace in traces {
+                if !receive(*trace, Err(broken())) {
+                    break;
+                }
+            }
+            return;
+        };
+        let worker_count = pool.senders.len();
+        if worker_count == 0 {
+            ordered.cancel();
+            return;
+        }
+        for (chunk_index, chunk) in traces.chunks(worker_count).enumerate() {
+            if cancel.tripped().is_some() || self.worker_factory.cancel.tripped().is_some() {
+                ordered.cancel();
+                return;
+            }
+            let first = chunk_index * worker_count;
+            let mut tickets = std::iter::repeat_with(|| None)
+                .take(chunk.len())
+                .collect::<Vec<_>>();
+            let mut sent = vec![false; chunk.len()];
+            let mut failed_send = None;
+            for (local, trace) in chunk.iter().copied().enumerate() {
+                let index = first + local;
+                let ticket = ordered.ticket(index);
+                let command = WorkerCommand::Sample {
+                    index,
+                    test: test.clone(),
+                    seed,
+                    trace,
+                    admission: ticket.admission(),
+                };
+                if pool.senders[local].send(command).is_err() {
+                    drop(ticket);
+                    failed_send = Some(local);
+                    ordered.cancel();
+                    break;
+                }
+                tickets[local] = Some(ticket);
+                sent[local] = true;
+            }
+            let sent_count = sent.iter().take_while(|sent| **sent).count();
+            for local in 0..sent_count {
+                let index = first + local;
+                let response = match pool.results[local].recv() {
+                    Ok(response) => response,
+                    Err(_) => {
+                        ordered.cancel();
+                        for ticket in &mut tickets[local..] {
+                            ticket.take();
+                        }
+                        let _ = receive(traces[local], Err(broken()));
+                        for results in &pool.results[local + 1..sent_count] {
+                            if let Ok(response) = results.recv() {
+                                let _ = response.acknowledge.send(());
+                            }
+                        }
+                        return;
+                    }
+                };
+                if response.index != index || traces.get(index) != Some(&response.trace) {
+                    let _ = response.acknowledge.send(());
+                    ordered.cancel();
+                    for ticket in &mut tickets[local..] {
+                        ticket.take();
+                    }
+                    let _ = receive(traces[local], Err(broken()));
+                    for results in &pool.results[local + 1..sent_count] {
+                        if let Ok(response) = results.recv() {
+                            let _ = response.acknowledge.send(());
+                        }
+                    }
+                    return;
+                }
+                let keep_going = receive(response.trace, response.result);
+                let acknowledged = response.acknowledge.send(()).is_ok();
+                tickets[local].take();
+                if !keep_going || !acknowledged {
+                    ordered.cancel();
+                    for ticket in &mut tickets[local + 1..] {
+                        ticket.take();
+                    }
+                    for results in &pool.results[local + 1..sent_count] {
+                        if let Ok(response) = results.recv() {
+                            let _ = response.acknowledge.send(());
+                        }
+                    }
+                    if keep_going && !acknowledged {
+                        if let Some(trace) = chunk.get(local + 1) {
+                            let _ = receive(*trace, Err(broken()));
+                        }
+                    }
+                    return;
+                }
+            }
+            if let Some(failed_send) = failed_send {
+                let trace = chunk[failed_send];
+                let _ = receive(trace, Err(broken()));
+                for ticket in &mut tickets {
+                    ticket.take();
+                }
+                return;
+            }
+        }
     }
 
     fn walk(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Self::Walk {
@@ -1602,35 +2096,37 @@ struct TimedWalking {
     stamp: Rational,
     /// Positions read.
     taken: u64,
-    /// Delay advanced to an invariant boundary before the next race, owed to
-    /// the weight of the step leaving the current position.
-    owed: Rational,
 }
 
-/// The halt of a refused timed advance.
-fn timed_halt(stop: TimedSampleStop) -> SampleHalt {
-    match stop {
+/// The end of a refused timed advance: an undecided successor where an
+/// exponential delay's interval holds no grid multiple, else a halt.
+fn timed_halt(stop: TimedSampleStop) -> Ended {
+    Ended::Halt(match stop {
+        TimedSampleStop::Race(TimedRaceStop::NoGridDelay) => return Ended::Undecided,
         TimedSampleStop::Race(TimedRaceStop::NotStochastic { state, identity }) => {
             SampleHalt::NotStochastic { state, identity }
         }
-        TimedSampleStop::TimeLockedSample { state } => SampleHalt::TimeLockedSample { state },
         TimedSampleStop::Race(TimedRaceStop::Timed(TimedStop::Expansion(stop))) => {
             SampleHalt::Expansion(stop)
         }
         _ => broken(),
-    }
+    })
 }
 
 impl ModelWalk<'_, '_, '_> {
-    /// The next position of a delay-weighted walk: `P` at the position, then
+    /// The next position of a timed long-run walk: `P` at the position, then
     /// the next race, the position weighed by the delay of the step that
-    /// leaves it.
+    /// leaves it, or by 1 for an unweighted fraction. A time-lock ends the
+    /// behaviour with value 0 (FSpec FR-420-AC-19).
+    #[implements("FSpec-FR-420-AC-19")]
+    #[implements("FR-191-AC-8")]
     fn timed_step(&mut self) -> Result<WalkStep, Ended> {
         let mut shared = self.shared.borrow_mut();
-        let Reading::LongRun { predicate, .. } = &shared.reading else {
+        let Reading::LongRun { predicate, weight } = &shared.reading else {
             return Err(broken().into());
         };
         let predicate = *predicate;
+        let weighting = (*weight).cloned();
         let Shared {
             system,
             workload,
@@ -1662,12 +2158,14 @@ impl ModelWalk<'_, '_, '_> {
                     steps: Vec::new(),
                     stamp: Rational::from_integer(Integer::zero()),
                     taken: 0,
-                    owed: Rational::from_integer(Integer::zero()),
                 }
             }
         };
         let discrete = system
-            .state_key(walk.state.discrete())
+            .state_key(
+                walk.state.discrete(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| broken())?;
         let key = (walk.binding, discrete.0.to_vec());
         let readings = match truths.get(&key) {
@@ -1677,7 +2175,10 @@ impl ModelWalk<'_, '_, '_> {
                     .get(walk.binding)
                     .and_then(|(_, over)| over.as_ref());
                 let readings = system
-                    .state_predicates(walk.state.discrete(), &[(predicate, over)])
+                    .with_probability_admission(|| {
+                        system.state_predicates(walk.state.discrete(), &[(predicate, over)])
+                    })
+                    .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?
                     .map_err(SampleHalt::Expansion)?;
                 truths.insert(key, readings.clone());
                 readings
@@ -1702,10 +2203,11 @@ impl ModelWalk<'_, '_, '_> {
                         cause: cause.clone(),
                     },
                     steps: walk.steps,
-                })
+                    timed: true,
+                });
             }
             PredicateReading::Refused(outcome) => {
-                return Err(SampleHalt::PredicateRefused(outcome.clone()).into())
+                return Err(SampleHalt::PredicateRefused(outcome.clone()).into());
             }
         };
         if let Some(cause) = cancel.cause() {
@@ -1718,33 +2220,62 @@ impl ModelWalk<'_, '_, '_> {
                 step: u64::try_from(walk.steps.len()).map_err(|_| broken())?,
                 choice: 0,
             };
-            match advance_timed(timed, &walk.state, workload, at, timed_sampling.q)
-                .map_err(timed_halt)?
-            {
+            let advance = system
+                .with_probability_admission(|| {
+                    advance_timed(timed, &walk.state, workload, at, timed_sampling.q)
+                })
+                .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?;
+            let advance = match advance {
+                Ok(advance) => advance,
+                // The behaviour ends in a time-lock and counts 0 (FR-420-AC-19).
+                Err(TimedSampleStop::TimeLockedSample { .. }) => {
+                    self.timed = Some(walk);
+                    return Ok(WalkStep::TimeLocked);
+                }
+                Err(stop) => return Err(timed_halt(stop)),
+            };
+            match advance {
                 TimedAdvance::Terminal => {
                     self.timed = Some(walk);
                     return Ok(WalkStep::Terminal { holds });
                 }
-                TimedAdvance::Race { elapsed, steps } => {
-                    walk.owed = elapsed;
+                TimedAdvance::Race(steps) => {
                     walk.pending = steps.into();
                 }
             }
         }
         let leaving = walk.pending.pop_front().ok_or_else(broken)?;
-        let weight = leaving.delay.add(&walk.owed);
-        walk.owed = Rational::from_integer(Integer::zero());
-        walk.stamp = walk.stamp.add(&weight);
+        // Every weighting walks the timed run, so that it meets a time-lock
+        // (FR-420-AC-19); an unweighted position weighs 1.
+        let rewards = match &weighting {
+            Some(Weighting::Reward(_)) => system
+                .with_probability_admission(|| {
+                    step_rewards(timed, &walk.state, &leaving.transition)
+                })
+                .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?
+                .map_err(|stop| match stop {
+                    TimedSampleStop::Step(stop) => Ended::from(*stop),
+                    other => timed_halt(other),
+                })?,
+            _ => Vec::new(),
+        };
+        walk.stamp = walk.stamp.add(&leaving.delay);
         let post = timed.state_key(&leaving.state).map_err(|_| broken())?;
-        walk.steps.push(SampledStep {
+        let step = SampledStep {
             transition: TransitionId::Operation(leaving.transition),
-            delay: Some(leaving.delay),
+            delay: Some(leaving.delay.clone()),
             post_state: post.clone(),
-            choices: leaving.choices,
+            draws: leaving.draws,
             random: Vec::new(),
             probability: leaving.probability,
-            rewards: Vec::new(),
-        });
+            rewards,
+        };
+        let weight = match &weighting {
+            Some(Weighting::Delay) => leaving.delay,
+            Some(Weighting::Reward(name)) => magnitude(&step, name)?,
+            None => Rational::from_integer(Integer::one()),
+        };
+        walk.steps.push(step);
         let returned = walk.pending.is_empty() && post == walk.initial;
         walk.state = leaving.state;
         walk.taken = walk.taken.checked_add(1).ok_or_else(broken)?;
@@ -1762,7 +2293,7 @@ impl ModelWalk<'_, '_, '_> {
             return Err(broken().into());
         };
         let (predicate, weight) = (*predicate, *weight);
-        if matches!(weight, Some(Weighting::Delay)) {
+        if shared.timed_system.is_some() {
             drop(shared);
             return self.timed_step();
         }
@@ -1795,6 +2326,7 @@ impl ModelWalk<'_, '_, '_> {
                 return Ok(WalkStep::Undefined {
                     evaluation: *evaluation,
                     steps: cursor.steps,
+                    timed: false,
                 });
             }
         };
@@ -1806,7 +2338,24 @@ impl ModelWalk<'_, '_, '_> {
             trace: self.trace,
             step: walk.taken,
         };
-        let (position, step) = shared.generator.step(&walk.position, at)?;
+        let (position, step) = match shared.generator.step(&walk.position, at) {
+            Ok(stepped) => stepped,
+            Err(SampleStop::UndefinedContract(contract)) => {
+                // The state the walk expands has a guard with no value; the
+                // witness's steps are the walk again, to that position.
+                let evaluation = contract_evaluation(walk.taken, walk.position.key(), contract);
+                let mut cursor = shared.cursor(walk.start.clone(), self.seed, self.trace)?;
+                for _ in 0..walk.taken {
+                    shared.advance(&mut cursor)?;
+                }
+                return Ok(WalkStep::Undefined {
+                    evaluation,
+                    steps: cursor.steps,
+                    timed: false,
+                });
+            }
+            Err(stop) => return Err(stop.into()),
+        };
         let weight = match weight {
             None => Rational::from_integer(Integer::one()),
             Some(Weighting::Reward(name)) => magnitude(&step, name)?,
@@ -1830,7 +2379,7 @@ impl RegenerationWalk for ModelWalk<'_, '_, '_> {
     fn step(&mut self) -> Result<WalkStep, SampleHalt> {
         match self.step_or_end() {
             Ok(step) => Ok(step),
-            Err(Ended::Undecided) => Ok(WalkStep::UndecidedSuccessor),
+            Err(Ended::Undecided | Ended::Contract(_)) => Ok(WalkStep::UndecidedSuccessor),
             Err(Ended::Halt(halt)) => Err(halt),
         }
     }
@@ -1908,6 +2457,9 @@ impl From<SampleHalt> for WitnessReadStop {
                 SampleStop::TotalAboveDrawRange(TotalAboveDrawRange { total })
             }
             SampleHalt::Expansion(stop) => SampleStop::Expansion(stop),
+            SampleHalt::FamilyIncomplete(cause) => {
+                return Self::FamilyIncomplete(cause);
+            }
             SampleHalt::GeneratorMismatch { supplied } => {
                 SampleStop::GeneratorMismatch { supplied }
             }
@@ -1919,7 +2471,8 @@ impl From<SampleHalt> for WitnessReadStop {
                 return Self::PredicateRefused(Box::new(outcome));
             }
             SampleHalt::NotStochastic { .. }
-            | SampleHalt::TimeLockedSample { .. }
+            | SampleHalt::NotStochasticIdleTail { .. }
+            | SampleHalt::IdleTailUndecided(_)
             | SampleHalt::MaxSampleSteps { .. } => {
                 return Self::Sample(Box::new(SampleStop::Expansion(ExpansionStop {
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
@@ -1932,81 +2485,99 @@ impl From<SampleHalt> for WitnessReadStop {
 }
 
 impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
-    fn read(
+    fn read_replayed(
         &mut self,
         test: &TestProvenance,
-        seed: u64,
-        trace: u64,
-        steps: u64,
-    ) -> Result<WitnessReading, WitnessReadStop> {
+        witness: &SampledWitness,
+        positions: &[SampledPosition],
+    ) -> Result<RecordedReading, WitnessReadStop> {
         let subject = TestSubject {
             initial: test.initial,
             binding: test.binding.clone(),
             reference: test.reference.clone(),
         };
-        let long_run = matches!(self.shared.borrow().reading, Reading::LongRun { .. });
-        if long_run {
-            // A long-run fraction keeps only an undefined witness: walk to
-            // the recorded position.
-            let mut walk = ModelWalk {
-                shared: Rc::clone(&self.shared),
-                test: subject,
-                seed,
-                trace,
-                walk: None,
-                timed: None,
-            };
-            for _ in 0..=steps {
-                match walk.step_or_end() {
-                    Ok(WalkStep::Undefined { evaluation, steps }) => {
-                        return Ok(WitnessReading {
-                            value: Some(WitnessValue::Undefined(evaluation)),
-                            steps,
-                        })
-                    }
-                    Ok(WalkStep::Position { .. }) => {}
-                    Ok(WalkStep::UndecidedSuccessor | WalkStep::Terminal { .. })
-                    | Err(Ended::Undecided) => break,
-                    Err(Ended::Halt(halt)) => return Err(halt.into()),
+        let mut shared = self.shared.borrow_mut();
+        if matches!(shared.reading, Reading::LongRun { .. }) {
+            // A long-run fraction keeps only an undefined witness: the first
+            // replayed position where its walk meets an undefined value.
+            for (at, position) in (0_u64..).zip(positions) {
+                if let Some(evaluation) = shared.read_walk_end(&subject, position, at)? {
+                    let taken = usize::try_from(at).map_err(|_| WitnessReadStop::from(broken()))?;
+                    return Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
+                        value: Some(WitnessValue::Undefined(evaluation)),
+                        steps: witness.steps.get(..taken).unwrap_or_default().to_vec(),
+                        end: None,
+                    })));
                 }
             }
-            return Ok(WitnessReading {
+            return Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
                 value: None,
-                steps: Vec::new(),
-            });
+                steps: witness.steps.clone(),
+                end: None,
+            })));
         }
-        let Drawn { sample, steps } = self.shared.borrow_mut().sample(&subject, seed, trace)?;
+        let Some(Drawn { sample, steps, end }) =
+            shared.read_record(&subject, positions, &witness.steps)?
+        else {
+            return Ok(RecordedReading::Disagrees(SampledDisagreement::End));
+        };
         let value = match sample {
             Sample::Undefined(evaluation) => Some(WitnessValue::Undefined(evaluation)),
             other => violating(&self.bound, &other),
         };
-        Ok(WitnessReading { value, steps })
+        Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
+            value,
+            steps,
+            end,
+        })))
     }
 
-    fn read_timed(
+    fn read_recorded(
         &mut self,
         test: &TestProvenance,
         seed: u64,
         trace: u64,
-        record: &fsl_eval::simulation::model::TimedSample,
-    ) -> Result<WitnessReading, WitnessReadStop> {
+        q: u32,
+        witness: &SampledWitness,
+    ) -> Result<RecordedReading, WitnessReadStop> {
         let subject = TestSubject {
             initial: test.initial,
             binding: test.binding.clone(),
             reference: test.reference.clone(),
         };
-        let Drawn { sample, steps } = self
-            .shared
-            .borrow_mut()
-            .sample(&subject, seed, trace)
-            .map_err(WitnessReadStop::from)?;
-        if steps != record.steps {
-            return Err(WitnessReadStop::TimedUnsupported);
-        }
+        let end = witness
+            .end
+            .as_ref()
+            .ok_or_else(|| WitnessReadStop::Record(Box::new(SampledReplayRefusal::MissingEnd)))?;
+        let shared = self.shared.borrow();
+        let window = shared
+            .timed_window()
+            .ok_or_else(|| WitnessReadStop::from(broken()))?;
+        let (binding, _) = shared.start(&subject)?;
+        let record = TimedRecord {
+            steps: &witness.steps,
+            end,
+        };
+        let replayed = shared
+            .replay_timed(&subject, binding, seed, trace, q, record, &window)
+            .map_err(|halt| match halt {
+                ReplayHalt::Refused(refusal) => WitnessReadStop::Record(Box::new(refusal)),
+                ReplayHalt::Halt(halt) => WitnessReadStop::from(halt),
+            })?;
+        let Drawn { sample, steps, end } = match replayed {
+            Replayed::Read(drawn) => *drawn,
+            Replayed::Disagrees(disagreement) => {
+                return Ok(RecordedReading::Disagrees(disagreement));
+            }
+        };
         let value = match sample {
             Sample::Undefined(evaluation) => Some(WitnessValue::Undefined(evaluation)),
             other => violating(&self.bound, &other),
         };
-        Ok(WitnessReading { value, steps })
+        Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
+            value,
+            steps,
+            end,
+        })))
     }
 }

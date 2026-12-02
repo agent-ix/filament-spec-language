@@ -15,14 +15,16 @@ under each limit and an undecided expansion, the deadlock-freedom item on
 the same exploration, the reduction pre-check, the manifests, and
 determinism.
 
-Scope: FR-167-AC-1 to FR-167-AC-6.
+Scope: FR-167-AC-1 to FR-167-AC-8.
 
 ## Test Procedure
 
 Fixtures: ADR-022 §7.1, §7.2 and §7.3's units; the undecided subject,
-§7.1's subject with universe `{a}` and the postcondition clause `post Half
-using v on Config::ConfigVersion::attemptUpdate { 2 div (2 -
-self.versionNumber) >= 0 }`, undecided at the expansion of `va = 1`,
+§7.1's subject with universe `{a}` and the postcondition clause `post Guard
+using v on Config::ConfigVersion::attemptUpdate { quotient(2 -
+self.versionNumber) >= 1 }`, calling `function quotient using
+v(divisor: Integer): Integer pure { 2 div divisor }`, whose body is checked
+under `Kernel` (FR-495-AC-3), undecided at the expansion of `va = 1`,
 whose candidate post-state has `va = 2`; an
 undefined guard is not this fixture, because it refutes (FR-168); a subject with no initial
 state; a subject with an unbounded population root.
@@ -39,6 +41,13 @@ state; a subject with an unbounded population root.
 5. Step 1's §7.2 request twice.
 6. ADR-021 §7.1's `config_history` subject, the `ReachesTwo` instance `c = a`,
    first without symmetry and then with its admitted symmetry declaration.
+7. Over §7.1's subject with universe `{a}`, explore FR-167-AC-7's
+   constraint `Low` from `va = 0` and from `va = 1`; request `Absent`,
+   `Bounded` and `Advance` as the constraint.
+8. Over §7.1's subject with four independent objects and one initial state,
+   run `workers` 1, 2, 4 and 64; repeat with `max_states` 3; also run with
+   `workers` 0. The four-worker run has four successors to canonicalise at
+   its first frontier state.
 
 Tag the tests `#[trace("TC-592", "FR-167-AC-n")]`.
 
@@ -64,3 +73,11 @@ Tag the tests `#[trace("TC-592", "FR-167-AC-n")]`.
 - Step 6: 27 states without symmetry and 18 states under the stabiliser of
   `c = a`; every retained edge's target is canonical and its permutation
   maps the concrete successor to that target, with labels for `c = a`.
+- Step 7: 2 nodes and 1 edge, then 1 node and none; `va = 1` open
+  `ConstraintBoundary`; `NoDecision`, end `Completed`; each name refused
+  before expansion.
+- Step 8: byte-equal graph and item results for `workers` 1, 2, 4 and 64;
+  the four-worker expansion uses four workers. With `max_states` 3, all
+  worker counts stop at three nodes and two edges, with nodes 0, 1 and 2 open
+  `NotExpanded` and `limit` `MaxStates` 3. `workers` 0 is refused before
+  reading a predicate or successor.

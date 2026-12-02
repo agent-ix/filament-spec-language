@@ -9,8 +9,10 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Integer, NodeKey, PathSegment};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, FiniteBoundKind, ProofBound};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, FiniteBoundKind, ProofBound};
 use fsl_foundation::RequestIndex;
 use fsl_route::request::{
     items_from_requirements, BoundRefusal, ExtentClassification, RequirementItem,

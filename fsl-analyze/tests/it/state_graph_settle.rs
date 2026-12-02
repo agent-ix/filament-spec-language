@@ -15,22 +15,33 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::Category;
-use fsl_analyze::model_check::{check_and_settle_state_graph, StateGraphItem, StateGraphRequest};
+use fsl_analyze::analyze::{
+    analyze_items, AlterEvidence, AnalyzeLimits, DeadlineSupply, Engines, PackageStateGraphSubject,
+};
+use fsl_analyze::model_check::{
+    check_and_settle_state_graph, check_state_graph, StateGraphItem, StateGraphRequest,
+};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSimState;
+use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
+use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    settle_state_graph, AppliedReduction, CertificateLocus, CertificateRule, Certification,
-    DisagreementCause, Execution, GraphReplayResult, GraphReplaySettlement, GraphWitness,
+    combine_instance_records, settle_state_graph, AppliedReduction, CertificateLocus,
+    CertificateRule, Certification, ClauseIdentity, ClauseRootRefusal, DisagreementCause,
+    Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement, GraphWitness,
     HyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits,
     ModelPath, OpenCause, ProofBasis, ReachedLimit, ResultLabel, RunEnd, SettlementBasis,
     StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome, StateGraphMethod,
-    StateGraphOutcome, StateGraphRecord, TerminalValue, Truth, Verdict, WitnessSource,
-    DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue, Truth, Verdict,
+    WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
+use crate::certificate_rejection_support::state_locus;
+use crate::component_certificate::assert_written_rejection;
 use crate::counter::UNLIMITED;
 use crate::graph_world::{
     config_kernel_world, config_kernel_world_over, config_version, config_world, config_world_over,
@@ -39,6 +50,7 @@ use crate::graph_world::{
 };
 use crate::state_graph::{no_samples, reachable, run, AB};
 use crate::state_graph_certificate::{config, ranks_of, state_where, with_ranks, GUARDED};
+use crate::terminal_two_models::handoff_package;
 
 /// The method of a run under `limits` with no horizon and the default seed.
 fn method(limits: ModelCheckLimits) -> StateGraphMethod {
@@ -46,6 +58,7 @@ fn method(limits: ModelCheckLimits) -> StateGraphMethod {
         limits,
         max_depth: None,
         seed: DEFAULT_WITNESS_SEED,
+        state_constraint: false,
     }
 }
 
@@ -183,8 +196,12 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         reductions: Default::default(),
         deadlock_freedom: false,
         max_depth: None,
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         limits: no_samples(),
+        workers: 1,
         seed: None,
+        retained: None,
     };
     let settled = check_and_settle_state_graph(request, &Cancel::new(), |_| {
         Ok(GraphReplayResult {
@@ -211,11 +228,139 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         .all(|record| record.method == EXPLICIT_STATE));
 }
 
+/// FR-621-AC-25(k): the request's state constraint is carried into its proof
+/// records, and the selector chooses q's constrained record over p's.
+#[trace("TC-3219", "FR-621-AC-25")]
+#[test]
+fn the_state_graph_request_constraint_reaches_instance_record_selection() {
+    let claims = "constraint AllStates using v on Config::ConfigVersion at current { self.versionNumber >= 0 }\n\
+         always possible AlwaysReachesTwo using v over (c: Config::ConfigVersion) { c.versionNumber = 2 }\n";
+    let world = config_world(claims, &[(0, 0)]);
+    let settle = |state_constraint: bool| {
+        let mut request = world.request(AB, vec![world.item("AlwaysReachesTwo")], no_samples());
+        if state_constraint {
+            request.reductions.constraint = Some("AllStates".to_owned());
+        }
+        check_and_settle_state_graph(request, &Cancel::new(), |_| {
+            Ok(GraphReplayResult {
+                settlement: GraphReplaySettlement::Reproduced,
+                evaluated_predicates: Vec::new(),
+                closure_nodes: None,
+                first_target: None,
+                unique_path: false,
+            })
+        })
+        .expect("the requested state-graph run settles")
+        .records[0][0]
+            .clone()
+    };
+    let p = settle(false);
+    let q = settle(true);
+
+    assert_eq!(
+        p.value,
+        TerminalValue::Proved {
+            basis: ProofBasis::Exhaustive,
+            certification: Certification::Certified,
+        }
+    );
+    assert_eq!(
+        q.value,
+        TerminalValue::Proved {
+            basis: ProofBasis::Exhaustive,
+            certification: Certification::Uncertified,
+        }
+    );
+    assert!(!p.state_constraint, "p's request has no state constraint");
+    assert!(q.state_constraint, "q's request selects AllStates");
+    assert_eq!(
+        combine_instance_records(&[p, q]),
+        1,
+        "FR-621-AC-25(k) selects q's state-constrained record"
+    );
+}
+
+/// FR-167-AC-8: worker count preserves results, including the state-limit
+/// frontier where only the first two successors fit.
+#[trace("TC-592", "FR-167-AC-8")]
+#[test]
+fn state_graph_worker_counts_preserve_ordered_results() {
+    let keys = ["a", "b", "c", "d"];
+    let world = config_world_over("", REACHES_TWO, &keys, &[vec![0, 0, 0, 0]]);
+    let request = || StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        subject: world.subject(&keys, UNLIMITED),
+        temporal_clock_selections: Vec::new(),
+        items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
+        reductions: Default::default(),
+        deadlock_freedom: false,
+        max_depth: None,
+        limits: no_samples(),
+        workers: 1,
+        seed: None,
+        retained: None,
+    };
+    let sequential = check_state_graph(request(), &Cancel::new()).expect("one worker runs");
+    for workers in [2, 4, 64] {
+        let mut parallel = request();
+        parallel.workers = workers;
+        let parallel = check_state_graph(parallel, &Cancel::new()).expect("workers run");
+        assert_eq!(parallel, sequential, "{workers} workers");
+    }
+    let limited_request = |workers| {
+        let mut limits = no_samples();
+        limits.limits.max_states = 3;
+        let mut request = request();
+        request.limits = limits;
+        request.workers = workers;
+        request
+    };
+    let limited = check_state_graph(limited_request(1), &Cancel::new())
+        .expect("the one-worker state budget stops normally");
+    assert_eq!(limited.graph.nodes.len(), 3);
+    assert_eq!(limited.graph.edges.len(), 2);
+    assert_eq!(
+        limited.graph.end,
+        RunEnd::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(ReachedLimit {
+                limit: ModelCheckLimit::MaxStates,
+                value: 3,
+            }),
+        }
+    );
+    let not_expanded: Vec<_> = limited
+        .graph
+        .open
+        .iter()
+        .filter(|(_, cause)| **cause == OpenCause::NotExpanded)
+        .map(|(node, _)| node.index())
+        .collect();
+    assert_eq!(not_expanded, vec![0, 1, 2]);
+    for workers in [2, 4, 64] {
+        let parallel = check_state_graph(limited_request(workers), &Cancel::new())
+            .expect("the parallel state budget stops normally");
+        assert_eq!(
+            parallel, limited,
+            "{workers} workers preserve the stop frontier"
+        );
+    }
+    let mut zero = request();
+    zero.workers = 0;
+    assert!(matches!(
+        check_state_graph(zero, &Cancel::new()),
+        Err(fsl_analyze::model_check::ModelCheckRefusal::Workers)
+    ));
+}
+
 #[test]
 #[trace("FR-259", "FR-1046-AC-7")]
 fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let request = || StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         subject: world.subject(AB, UNLIMITED),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
@@ -223,7 +368,9 @@ fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
         deadlock_freedom: false,
         max_depth: None,
         limits: no_samples(),
+        workers: 1,
         seed: None,
+        retained: None,
     };
     let baseline = run(request());
     assert_eq!(baseline.items[0].len(), 2, "two actual native instances");
@@ -231,7 +378,7 @@ fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
     let error = check_and_settle_state_graph(request(), &Cancel::new(), |instance| {
         assert!(instance.over.is_some(), "a real population instance");
         calls.set(calls.get() + 1);
-        Err(crate::model_settle::allocation_refusal(7333))
+        Err(crate::model_settle_support::allocation_refusal(7333))
     })
     .unwrap_err();
     assert_eq!(
@@ -263,7 +410,7 @@ fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
 /// independently selected typed clock row.
 #[test]
 fn state_graph_identity_readback_uses_the_explicit_temporal_selection() {
-    let world = crate::graph_world::temporal_config_world_ordered();
+    let world = crate::graph_world::temporal_config_world();
     let claim = world.claim("ReachesTwo");
     let mut selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let hyper = &world.package.graph().hyper_clauses()[0];
@@ -339,6 +486,110 @@ fn state_graph_identity_readback_uses_the_explicit_temporal_selection() {
         hyper_readback.is_ok(),
         "an explicit selection resolves the hyper whole-package read-back: {hyper_readback:?}"
     );
+}
+
+/// The identity a lookup finds on a held strict read of the package's own
+/// emission is the one the lookup finds on its own read-back, for a temporal
+/// clause, a state-graph claim and a hyper clause. Tagged for the temporal
+/// clause's resolution only: it does not assert the triples FR-410-AC-3 and
+/// FR-488-AC-14 state. A run lends its read only
+/// for the same package, clock selections and limits: otherwise the lookup
+/// reads back and a caller `i2.*` bound still refuses, and a cancelled handle
+/// stops either path.
+#[trace("TC-1079", "FR-337-AC-5")]
+#[test]
+fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
+    let world = crate::graph_world::temporal_config_world();
+    let claim = world.claim("ReachesTwo");
+    let package = &world.package;
+    let temporal = package.graph().temporal_clauses()[0].clause();
+    let hyper = &package.graph().hyper_clauses()[0];
+    let mut selections = crate::fill::tcb_01_event_position_selection(package);
+    for quantifier in hyper.quantifiers() {
+        let mut selection = fsl_package::TemporalClockSelection::new(
+            package.graph().source().clone(),
+            hyper.span(),
+            fsl_package::ClockConfiguration::EventPosition {
+                sequence_authority: "test-hyper-events".into(),
+            },
+        );
+        selection.trace = Some(quantifier.variable.as_str().into());
+        selections.push(selection);
+    }
+    let emit = EmitLimits::fixture();
+    let emission = fsl_package::emit_checked_with_temporal_selections(package, &selections, emit)
+        .expect("the package emits");
+    let read = fsl_package::read_evaluation_emission(
+        package,
+        &emission,
+        fsl_semantics::library::LibraryName::new(package.graph().package_name())
+            .expect("the package name is a library name"),
+        world.packages(),
+        emit.read_limits(),
+        emit,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("the emission reads back");
+    let cancel = Cancel::new();
+
+    let clause_read_back = ClauseIdentity::resolve(
+        package,
+        world.packages(),
+        temporal,
+        &selections,
+        &cancel,
+        emit,
+    )
+    .expect("the temporal clause resolves");
+    assert_eq!(
+        ClauseIdentity::resolve_in(package, &read, temporal),
+        Ok(clause_read_back.clone())
+    );
+    assert_eq!(
+        StateGraphIdentity::resolve_in(&read, claim),
+        StateGraphIdentity::resolve(package, world.packages(), claim, &selections, &cancel, emit,)
+    );
+    assert_eq!(
+        HyperIdentity::resolve_in(package, &read, hyper),
+        HyperIdentity::resolve(package, world.packages(), hyper, &selections, &cancel, emit,)
+    );
+
+    let packages = world.packages();
+    let held = fsl_package::SourceRead::new(&read, packages, &selections);
+    assert!(held
+        .admitted_for(package, packages, &selections, emit)
+        .is_some());
+    assert!(held.admitted_for(package, packages, &[], emit).is_none());
+    let size = emission.package().bytes().len();
+    let under = EmitLimits::fixture().with_read(fsl_package::V2ReadLimits {
+        artifact_bytes: size - 1,
+        ..emit.read_limits()
+    });
+    assert!(held
+        .admitted_for(package, packages, &selections, under)
+        .is_none());
+
+    let mut subject = world.subject(&["a"], UNLIMITED);
+    subject.simulation.input.source_read = Some(held);
+    let resolve = |simulation: &_, cancel: &Cancel| {
+        ClauseIdentity::resolve_for_run(simulation, package, temporal, &selections, cancel)
+    };
+    subject.simulation.emit = emit;
+    let reads = fsl_package::test_support::strict_read_count();
+    assert_eq!(resolve(&subject.simulation, &cancel), Ok(clause_read_back));
+    assert_eq!(fsl_package::test_support::strict_read_count(), reads);
+    let cancelled = Cancel::new();
+    cancelled.cancel(CancelCause::Requested);
+    assert!(matches!(
+        resolve(&subject.simulation, &cancelled),
+        Err(ClauseRootRefusal::Cancelled(_))
+    ));
+    subject.simulation.emit = under;
+    assert!(matches!(
+        resolve(&subject.simulation, &cancel),
+        Err(ClauseRootRefusal::Limit(limit))
+            if limit.setting() == fsl_foundation::Setting::I2InputBytes
+    ));
 }
 
 /// FR-169-AC-17 (TC-594 step 7): the state-graph engine's reduced outcomes
@@ -888,6 +1139,7 @@ fn undefined_and_altered_count_certificates_never_settle_proved() {
         },
         sampled: Vec::new(),
         walks_stopped: 0,
+        boundary_states: 0,
     };
     let mut replays = 0;
     assert_rejected(
@@ -935,6 +1187,7 @@ fn undefined_and_altered_count_certificates_never_settle_proved() {
         },
         sampled: Vec::new(),
         walks_stopped: 0,
+        boundary_states: 0,
     };
     assert_rejected(
         &settle(
@@ -1016,6 +1269,7 @@ fn a_bad_state_certificate_settles_certificate_rejected() {
         },
         sampled: Vec::new(),
         walks_stopped: 0,
+        boundary_states: 0,
     };
     let mut replays = 0;
     assert_rejected(
@@ -1203,10 +1457,19 @@ fn a_replayed_trap_and_path_pair_refute() {
 /// `inconclusive`, `BoundReached{depth: 3}`, execution `completed`, truth
 /// `pending`, the record stating horizon 3 as a method parameter and no
 /// limit reached. A run `max_states` stopped settles `incomplete`,
-/// `LimitReached`, naming `max_states`; a node whose guard has no value,
-/// with no decisive evidence, settles `inconclusive`, `UndecidedSuccessor`;
-/// a subject with no initial state settles `inconclusive`,
-/// `NoInitialState`.
+/// `LimitReached`, naming `max_states`; an undecided node with no decisive
+/// evidence settles `inconclusive`, `UndecidedSuccessor`; a subject with no
+/// initial state settles `inconclusive`, `NoInitialState`.
+///
+/// The undecided node is a refused guard: §7.1's `Advance` steps
+/// `versionNumber` through 0, 1 and 2, and `Guard` calls `narrow`, whose
+/// result type `Int[0, 2]` refuses `narrow(3)`. At `versionNumber = 2` the
+/// guard is refused, no conjunction is false and none has no value, so that
+/// node's successor stays unknown (FR-187-AC-8, ADR-018 V-6): `ReachesThree`
+/// has no witness and no trap, and the run ends `NoDecision` with
+/// `UndecidedSuccessor`. A guard with no value
+/// instead refutes the item (FR-187-AC-7, ADR-018 UE-6), which `ue6_routes`
+/// asserts.
 #[trace("TC-594", "FR-169-AC-1", "FR-169-AC-4")]
 #[test]
 fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
@@ -1224,6 +1487,7 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
     let horizon = Settling {
         method: StateGraphMethod {
             max_depth: Some(3),
+            state_constraint: false,
             ..method(no_samples())
         },
         ..Settling::of(no_samples())
@@ -1288,8 +1552,9 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
     );
 
     let guarded = config_kernel_world_over(
-        "post Guard using v on Config::ConfigVersion::attemptUpdate { \
-         quotient(2 - self.versionNumber) >= 1 }\n",
+        "function narrow using v(n: Integer): Int[0, 2] pure { n }\n\
+         pre Guard using v on Config::ConfigVersion::attemptUpdate { \
+         narrow(self.versionNumber + 1) >= 0 }\n",
         REACHES_THREE,
         &["a"],
         &[vec![0]],
@@ -1328,6 +1593,90 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
     );
     assert_eq!(replays, 1, "only the trap carries evidence");
+}
+
+/// FR-169-AC-19: a completed `NoDecision` with a `ConstraintBoundary` open
+/// cause settles `inconclusive`, `ConstraintReached` with the run's boundary
+/// states, ahead of a search horizon, and `UndecidedSuccessor` comes before
+/// it; no evidence is replayed.
+#[trace("TC-594", "FR-169-AC-19")]
+#[test]
+fn a_boundary_open_cause_settles_constraint_reached_after_an_undecided_one() {
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let result = run(world.request(AB, vec![world.item("ReachesTwo")], no_samples()));
+    let reached = InconclusiveCause::ConstraintReached { boundary_states: 2 };
+    let mut replays = 0;
+    for (open, cause) in [
+        (vec![OpenCause::ConstraintBoundary], reached.clone()),
+        (
+            vec![OpenCause::MaxDepth, OpenCause::ConstraintBoundary],
+            reached,
+        ),
+        (
+            vec![OpenCause::ConstraintBoundary, OpenCause::UndecidedSuccessor],
+            InconclusiveCause::UndecidedSuccessor,
+        ),
+    ] {
+        let instance = StateGraphInstanceOutcome {
+            outcome: StateGraphOutcome::NoDecision {
+                end: RunEnd::Completed,
+                open: open.iter().copied().collect(),
+            },
+            boundary_states: 2,
+            ..result.items[0][0].clone()
+        };
+        let record = settle(
+            &world,
+            AB,
+            "ReachesTwo",
+            &instance,
+            no_samples(),
+            &mut replays,
+        );
+        assert_eq!(record.value, TerminalValue::Inconclusive(cause), "{open:?}");
+        assert_eq!(
+            (record.label, record.basis),
+            (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
+        );
+    }
+    assert_eq!(replays, 0);
+}
+
+/// FR-255-AC-44: a one-byte retention allowance stops a state-graph run
+/// before it stores the first successor its expansion returns.
+#[trace("FR-255-AC-44")]
+#[test]
+fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor() {
+    use fsl_foundation::Setting;
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let run_with = |bound: Option<u64>| {
+        let mut engines = fsl_analyze::analyze::EngineBounds::default();
+        if let Some(bound) = bound {
+            assert!(engines.set(Setting::AnalysisRetainedBytes, bound));
+        }
+        let retained = engines.item_budget(UNLIMITED, &Cancel::new());
+        let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
+        request.retained = Some(&retained);
+        (run(request), retained)
+    };
+    let (stopped, retained) = run_with(Some(1));
+    assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), 0);
+    assert_eq!(
+        stopped.graph.end,
+        RunEnd::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(ReachedLimit {
+                limit: ModelCheckLimit::AnalysisRetainedBytes,
+                value: 1,
+            }),
+        }
+    );
+    assert_eq!(stopped.graph.nodes.len(), 1, "only the one initial state");
+    assert!(stopped.graph.edges.is_empty());
+    let (again, _) = run_with(Some(1));
+    assert_eq!(stopped.graph.end, again.graph.end);
+    let (published, _) = run_with(None);
+    assert_eq!(published.graph.end, RunEnd::Completed);
 }
 
 /// FR-169-AC-1, AC-5: a `Witnessed` outcome whose replay settles
@@ -1447,7 +1796,10 @@ fn a_malformed_state_graph_certificate_settles_inconclusive() {
     let result = run(world.request(AB, vec![world.item("ReachesTwo")], no_samples()));
     let mut malformed = result.items[0][0].clone();
     let StateGraphOutcome::Witnessed { certificate, .. } = &mut malformed.outcome else {
-        panic!("the run returns a witnessed certificate: {:?}", malformed.outcome);
+        panic!(
+            "the run returns a witnessed certificate: {:?}",
+            malformed.outcome
+        );
     };
     let duplicate_state = certificate.closure[0].clone();
     certificate.closure[1] = duplicate_state.clone();
@@ -1482,7 +1834,10 @@ fn a_certificate_with_the_other_forms_list_settles_inconclusive() {
     let result = run(world.request(AB, vec![world.item("ReachesTwo")], no_samples()));
     let mut malformed = result.items[0][0].clone();
     let StateGraphOutcome::Witnessed { certificate, .. } = &mut malformed.outcome else {
-        panic!("the run returns a witnessed certificate: {:?}", malformed.outcome);
+        panic!(
+            "the run returns a witnessed certificate: {:?}",
+            malformed.outcome
+        );
     };
     let closure_state_zero = certificate.closure[0].clone();
     certificate.counts.push((0, 1, 0));
@@ -1517,17 +1872,26 @@ fn each_malformed_certificate_variant_settles_before_replay() {
     let result = run(world.request(AB, vec![world.item("ReachesTwo")], no_samples()));
     let original = &result.items[0][0];
     let StateGraphOutcome::Witnessed { certificate, .. } = &original.outcome else {
-        panic!("the run returns a witnessed certificate: {:?}", original.outcome);
+        panic!(
+            "the run returns a witnessed certificate: {:?}",
+            original.outcome
+        );
     };
     let mut variants = Vec::new();
 
     let mut swapped = certificate.clone();
     swapped.closure.swap(0, 1);
-    variants.push((swapped, CertificateLocus::ModelKey(certificate.closure[0].clone())));
+    variants.push((
+        swapped,
+        CertificateLocus::ModelKey(certificate.closure[0].clone()),
+    ));
 
     let mut invalid_key = certificate.clone();
     invalid_key.closure[0] = StateKey::from_canonical_bytes(b"not-a-state-key".to_vec());
-    variants.push((invalid_key.clone(), CertificateLocus::ModelKey(invalid_key.closure[0].clone())));
+    variants.push((
+        invalid_key.clone(),
+        CertificateLocus::ModelKey(invalid_key.closure[0].clone()),
+    ));
 
     let mut out_of_range = certificate.clone();
     let rank_index = u64::try_from(out_of_range.closure.len()).expect("closure length");
@@ -1537,17 +1901,36 @@ fn each_malformed_certificate_variant_settles_before_replay() {
     let mut descending = certificate.clone();
     descending.ranks.reverse();
     let offending = usize::try_from(descending.ranks[1].0).expect("rank index");
-    variants.push((descending, CertificateLocus::ModelKey(certificate.closure[offending].clone())));
+    variants.push((
+        descending,
+        CertificateLocus::ModelKey(certificate.closure[offending].clone()),
+    ));
 
     for (candidate, locus) in variants {
         let instance = with_certificate(original, candidate);
         let mut replays = 0;
-        let record = settle(&world, AB, "ReachesTwo", &instance, no_samples(), &mut replays);
+        let record = settle(
+            &world,
+            AB,
+            "ReachesTwo",
+            &instance,
+            no_samples(),
+            &mut replays,
+        );
         assert_eq!(replays, 0);
-        assert_eq!(record.value, TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: CertificateRule::Malformed, at: locus,
-        }));
-        assert_eq!((record.label, record.basis), (ResultLabel::Inconclusive, SettlementBasis::Unsettled));
+        let (form, written) = written_locus(&locus);
+        assert_eq!(
+            record.value,
+            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+                rule: CertificateRule::Malformed,
+                at: locus,
+            })
+        );
+        assert_eq!(
+            (record.label, record.basis),
+            (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
+        );
+        assert_written_rejection(record.value, "malformed", form, &written);
     }
 
     let sequenced = job_world(true, false);
@@ -1561,9 +1944,38 @@ fn each_malformed_certificate_variant_settles_before_replay() {
     bad_count.counts[0].1 = 3;
     let instance = with_certificate(original, bad_count);
     let mut replays = 0;
-    let record = settle(&sequenced, &["j"], "InOneWay", &instance, no_samples(), &mut replays);
+    let record = settle(
+        &sequenced,
+        &["j"],
+        "InOneWay",
+        &instance,
+        no_samples(),
+        &mut replays,
+    );
     assert_eq!(replays, 0);
-    assert_rejected(&record, CertificateRule::Malformed, certificate.closure[count_index].clone());
+    assert_rejected(
+        &record,
+        CertificateRule::Malformed,
+        certificate.closure[count_index].clone(),
+    );
+    assert_written_rejection(
+        record.value,
+        "malformed",
+        "StateLocus",
+        &state_locus(&certificate.closure[count_index]),
+    );
+}
+
+/// The FSpec FR-331 form of a state-graph rejection locus and its spelling.
+fn written_locus(locus: &CertificateLocus) -> (&'static str, serde_json::Value) {
+    match locus {
+        CertificateLocus::ModelKey(key) => ("StateLocus", state_locus(key)),
+        CertificateLocus::Entry { index } => (
+            "EntryLocus",
+            serde_json::json!({"entry": index.to_string()}),
+        ),
+        other => panic!("not a state-graph locus: {other:?}"),
+    }
 }
 
 /// FR-169-AC-15 (TC-644): each wrong-form list shape settles as malformed;
@@ -1575,27 +1987,54 @@ fn wrong_form_list_variants_settle_rejected_and_empty_lists_settle_proved() {
     let result = run(world.request(AB, vec![world.item("ReachesTwo")], no_samples()));
     let original = &result.items[0][0];
     let StateGraphOutcome::Witnessed { certificate, .. } = &original.outcome else {
-        panic!("the run returns a witnessed certificate: {:?}", original.outcome);
+        panic!(
+            "the run returns a witnessed certificate: {:?}",
+            original.outcome
+        );
     };
     let mut wrong_form = certificate.clone();
     wrong_form.counts.push((0, 1, 0));
     let mut out_of_range = certificate.clone();
     out_of_range.counts.push((9, 1, 0));
     for (candidate, locus) in [
-        (wrong_form, CertificateLocus::ModelKey(certificate.closure[0].clone())),
+        (
+            wrong_form,
+            CertificateLocus::ModelKey(certificate.closure[0].clone()),
+        ),
         (out_of_range, CertificateLocus::Entry { index: 9 }),
     ] {
         let instance = with_certificate(original, candidate);
         let mut replays = 0;
-        let record = settle(&world, AB, "ReachesTwo", &instance, no_samples(), &mut replays);
+        let record = settle(
+            &world,
+            AB,
+            "ReachesTwo",
+            &instance,
+            no_samples(),
+            &mut replays,
+        );
         assert_eq!(replays, 0);
-        assert_eq!(record.value, TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: CertificateRule::Malformed, at: locus,
-        }));
-        assert_eq!((record.label, record.basis), (ResultLabel::Inconclusive, SettlementBasis::Unsettled));
+        assert_eq!(
+            record.value,
+            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+                rule: CertificateRule::Malformed,
+                at: locus,
+            })
+        );
+        assert_eq!(
+            (record.label, record.basis),
+            (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
+        );
     }
     let mut replays = 0;
-    let record = settle(&world, AB, "ReachesTwo", original, no_samples(), &mut replays);
+    let record = settle(
+        &world,
+        AB,
+        "ReachesTwo",
+        original,
+        no_samples(),
+        &mut replays,
+    );
     assert_eq!(record.label, ResultLabel::Proved);
     assert!(matches!(
         record.value,
@@ -1615,12 +2054,30 @@ fn wrong_form_list_variants_settle_rejected_and_empty_lists_settle_proved() {
     wrong_form.ranks.push((0, 0));
     let instance = with_certificate(original, wrong_form);
     let mut replays = 0;
-    let record = settle(&sequenced, &["j"], "InOneWay", &instance, no_samples(), &mut replays);
+    let record = settle(
+        &sequenced,
+        &["j"],
+        "InOneWay",
+        &instance,
+        no_samples(),
+        &mut replays,
+    );
     assert_eq!(replays, 0);
-    assert_rejected(&record, CertificateRule::Malformed, certificate.closure[0].clone());
+    assert_rejected(
+        &record,
+        CertificateRule::Malformed,
+        certificate.closure[0].clone(),
+    );
 
     let mut replays = 0;
-    let record = settle(&sequenced, &["j"], "InOneWay", original, no_samples(), &mut replays);
+    let record = settle(
+        &sequenced,
+        &["j"],
+        "InOneWay",
+        original,
+        no_samples(),
+        &mut replays,
+    );
     assert_eq!(record.label, ResultLabel::Proved);
     assert!(matches!(
         record.value,
@@ -1799,4 +2256,230 @@ fn a_cancelled_request_settles_incomplete_before_any_replay() {
     );
     assert_eq!(record.execution, Execution::ResourceIncomplete);
     assert_eq!(replays, 0);
+}
+
+/// Replace the evidence of the instance at `key` with a witness whose path
+/// takes no step: it ends at the start, where `versionNumber` is not 2, so
+/// its replay disagrees with the record it was to support.
+fn alter(evidence: &mut GraphEvidence, key: &str) {
+    if evidence.over().iter().any(|instance| instance.key == key) {
+        *evidence = GraphEvidence::Witness {
+            paths: vec![(
+                WitnessPath::Path(ModelPath {
+                    initial: 0,
+                    steps: Vec::new(),
+                }),
+                WitnessSource::Explored,
+            )],
+            over: evidence.over().to_vec(),
+        };
+    }
+}
+
+fn alter_a(evidence: &mut GraphEvidence) {
+    alter(evidence, "a");
+}
+
+fn alter_b(evidence: &mut GraphEvidence) {
+    alter(evidence, "b");
+}
+
+/// FR-621-AC-24: `attemptUpdate` takes `versionNumber` from 0 to 1 to 2 and
+/// back, and is disabled at 3, so `ReachesTwo` is proved of an instance that
+/// starts at 0 and refuted of one that starts at 3. With one instance's
+/// evidence altered, a refutation of the other decides the item in either
+/// order, and beside a proof the disagreeing replay does.
+#[trace("TC-3219", "FR-621-AC-24", "FR-628-AC-4")]
+#[test]
+fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
+    let item = |starts: (i64, i64), altered: AlterEvidence| {
+        let world = config_world(REACHES_TWO, &[starts]);
+        let handoff = handoff_package(&world.package, world.packages());
+        let bare = handoff.bare();
+        let input =
+            PackageModelInput::of(&bare, world.packages(), ModelNormalizationLimits::default())
+                .expect("the package read");
+        let occurrence = world
+            .claim("ReachesTwo")
+            .occurrence()
+            .expect("claim occurrence");
+        let item = PackageStateGraphSubject::new(
+            &input,
+            &handoff.bytes,
+            handoff.supply(),
+            world.binding(AB),
+            AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            occurrence,
+        )
+        .expect("the package route rebuilds the claim")
+        .altering_evidence(altered)
+        .item(RequestIndex::new(0));
+        let record = analyze_items(
+            &Engines::fsl().expect("the linked engines admit"),
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .into_iter()
+        .next()
+        .expect("one record");
+        let report = record.state_graph.as_ref().expect("a state-graph record");
+        let decided = report.counterexample.as_ref().map(|counterexample| {
+            // The item-level binding is the evidence's, typed key and all.
+            assert_eq!(
+                serde_json::to_value(&report.instance).expect("serializes"),
+                counterexample["instance"]
+            );
+            counterexample["instance"]["key"]["identity"]
+                .as_str()
+                .expect("a key")
+                .to_owned()
+        });
+        (report.record.value.clone(), decided)
+    };
+    for (altered, other) in [(alter_a as AlterEvidence, "62"), (alter_b, "61")] {
+        assert_eq!(
+            item((3, 3), altered),
+            (TerminalValue::Refuted, Some(other.to_owned()))
+        );
+    }
+    for (starts, altered) in [((3, 0), alter_a as AlterEvidence), ((0, 3), alter_b)] {
+        let (value, decided) = item(starts, altered);
+        assert!(
+            matches!(
+                value,
+                TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
+                    DisagreementCause::Verdicts { .. }
+                ))
+            ),
+            "{starts:?}: {value:?}"
+        );
+        assert_eq!(decided, None);
+    }
+}
+
+/// FR-255-AC-1: the claim-root read of a state-graph settlement takes the
+/// subject's `i2.input_bytes`. One byte under the emitted package, it settles
+/// `Incomplete(LimitReached)` naming `i2.input_bytes` and that bound, not
+/// `failed`.
+#[trace("TC-3242", "FR-255-AC-1")]
+#[test]
+fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let result = run(world.request(AB, vec![world.item("ReachesTwo")], no_samples()));
+    let instance = &result.items[0][0];
+    let size = fsl_package::emit_checked_with_temporal_selections(
+        &world.package,
+        &crate::fill::tcb_01_event_position_selection(&world.package),
+        EmitLimits::fixture(),
+    )
+    .expect("the package emits")
+    .package()
+    .bytes()
+    .len();
+    let settle_under = |bound: usize| {
+        let mut subject = world.subject(AB, UNLIMITED);
+        subject.simulation.emit = EmitLimits::fixture().with_read(fsl_package::V2ReadLimits {
+            artifact_bytes: bound,
+            ..fsl_package::V2ReadLimits::bounded(0)
+        });
+        settle_state_graph(
+            instance,
+            &method(no_samples()),
+            &subject,
+            world.claim("ReachesTwo"),
+            &crate::fill::tcb_01_event_position_selection(&world.package),
+            &Cancel::new(),
+            |_| {
+                Ok(GraphReplayResult {
+                    settlement: GraphReplaySettlement::Reproduced,
+                    evaluated_predicates: Vec::new(),
+                    closure_nodes: None,
+                    first_target: None,
+                    unique_path: false,
+                })
+            },
+        )
+    };
+    assert_ne!(
+        settle_under(size).value,
+        TerminalValue::Failed,
+        "a bound at the size reads"
+    );
+    let record = settle_under(size - 1);
+    assert_eq!(
+        record.value,
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::I2InputBytes,
+            value: (size - 1) as u64,
+            required: None,
+        })
+    );
+    assert_eq!(
+        record.limit_reached,
+        Some(ReachedLimit {
+            limit: ModelCheckLimit::I2InputBytes,
+            value: (size - 1) as u64,
+        })
+    );
+    assert_eq!(ModelCheckLimit::I2InputBytes.setting(), "i2.input_bytes");
+}
+
+/// FSpec FR-393 and FR-181: the evidence of a bound instance, over a path
+/// with transitions, is one `ItemEvidence` entry of the pinned schema. Every
+/// object reference in it, the instance key and each receiver, spells its
+/// identity as the lowercase hex of its UTF-8 bytes, and the item-level
+/// binding writes the same value.
+#[trace("TC-3219", "FR-628-AC-4", "FR-621-AC-24")]
+#[test]
+fn graph_evidence_over_an_object_reference_validates() {
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let result = run(world.request(AB, vec![world.item("ReachesTwo")], no_samples()));
+    let instance = &result.items[0][0];
+    let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
+        panic!("witnessed: {:?}", instance.outcome);
+    };
+    let bound = instance.over.as_ref().expect("an object parameter");
+    let evidence = GraphEvidence::Witness {
+        paths: paths
+            .iter()
+            .map(|found| (WitnessPath::Path(found.path.clone()), found.source.clone()))
+            .collect(),
+        over: Vec::new(),
+    };
+    let claim = world.claim("ReachesTwo").occurrence();
+    let one = fsl_replay::graph_evidence_wire(
+        &evidence,
+        StateGraphPropertyForm::Possible,
+        Some("c"),
+        Some(bound),
+        claim,
+    )
+    .expect("the evidence spells");
+    let two = fsl_replay::graph_evidence_wire_for_parameters(
+        &evidence,
+        StateGraphPropertyForm::Possible,
+        &[("c", bound), ("d", bound)],
+        claim,
+    )
+    .expect("the evidence spells");
+    assert_eq!(one["instance"]["key"]["identity"], "61", "{one}");
+    assert_eq!(
+        one["paths"][0]["path"]["steps"][0]["transition"]["receiver"]["identity"], "61",
+        "{one}"
+    );
+    assert_eq!(two["instance"][1]["key"], one["instance"]["key"], "{two}");
+    let item = fsl_replay::StateGraphInstance::new(Some("c"), Some(bound)).expect("the key spells");
+    assert_eq!(
+        serde_json::to_value(item).expect("serializes"),
+        one["instance"]
+    );
+    let compiled = crate::provider_schema_support::provider_definition("ItemEvidence");
+    for evidence in [one, two] {
+        crate::provider_schema_support::assert_valid(
+            &compiled,
+            &serde_json::json!([evidence]),
+            "the evidence",
+        );
+    }
 }

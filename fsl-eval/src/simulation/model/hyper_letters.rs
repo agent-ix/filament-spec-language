@@ -16,18 +16,20 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_eval::CallFailure;
 use filament_exact::{Meter, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedHyperClause, FormulaNode, FormulaNodeId};
+use ix_trace_rs::implements;
 
-use super::ModelEvaluator;
-use super::contracts::{Verdict, verdict};
+use super::contracts::{verdict, Verdict};
 use super::letters::{LettersRefusal, Observed};
 use super::reference_bindings::{ReferenceBindings, ReferenceLiteralKey};
 use super::walk::{rows_of, stop};
-use super::{BROKEN, ClauseOutcome, ModelSimState, ModelSystem, state_document};
+use super::ModelEvaluator;
+use super::{state_document, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::hyper::{HyperLetters, HyperSlot, ParameterBinding};
 use crate::model_subject::{AtomStop, ModelInstance};
 use crate::simulation::StateKey;
@@ -126,9 +128,9 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
         }
         let mut overlapping = Vec::new();
         for slot in clause.atom_slots() {
-            let object = parameter_type(clause, slot.parameter)?;
+            let object = parameter_type(clause, slot.parameter())?;
             let system = systems
-                .get(slot.trace)
+                .get(slot.trace())
                 .ok_or(LettersRefusal::ComponentsMismatch)?;
             system
                 .model
@@ -177,9 +179,9 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
         }
         let observation = system
             .model
-            .observation(&state.state, state_document())
+            .observation(state.state(), state_document())
             .map_err(|_| AtomStop::Unobservable(stop(BROKEN)))?;
-        let rows = rows_of(system, &state.state).map_err(AtomStop::Unobservable)?;
+        let rows = rows_of(system, state.state()).map_err(AtomStop::Unobservable)?;
         let observed = Rc::new(Observed { observation, rows });
         *cache.borrow_mut() = Some((key, Rc::clone(&observed)));
         Ok(observed)
@@ -200,9 +202,9 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
             .ok_or_else(|| fault("a-slot-is-a-slot-of-the-clause"))?;
         let system = self
             .systems
-            .get(slot.trace)
+            .get(slot.trace())
             .ok_or_else(|| fault("a-component-has-a-system"))?;
-        let object = parameter_type(self.clause, slot.parameter)
+        let object = parameter_type(self.clause, slot.parameter())
             .map_err(|_| fault("a-parameter-is-a-parameter-of-the-clause"))?;
         let overlapping = self
             .overlapping
@@ -240,20 +242,27 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
 }
 
 /// The reference literals whose subject binding affects this hyper clause.
+#[implements("FR-1000-AC-11")]
 pub(super) fn reference_literals(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     clause: &CheckedHyperClause,
 ) -> BTreeSet<ReferenceLiteralKey> {
     let mut literals = BTreeSet::new();
-    for (index, formula) in clause.body().nodes().iter().enumerate() {
-        if !matches!(formula, FormulaNode::Holds { .. }) {
+    for (index, formula) in clause.formula().nodes().iter().enumerate() {
+        if !matches!(
+            formula,
+            filament_checked::model::temporal::FormulaNode::Holds
+        ) {
             continue;
         }
-        let atom = FormulaNodeId::from_arena_index(index);
-        let Some((condition, _)) = clause.condition(atom) else {
+        let Some(condition) = clause.condition(FormulaNodeId::from_arena_index(index)) else {
             continue;
         };
-        super::reference_bindings::collect_literals(graph, condition, &mut literals);
+        super::reference_bindings::collect_hyper_literals(
+            graph,
+            condition.body().root(),
+            &mut literals,
+        );
     }
     literals
 }
@@ -264,7 +273,9 @@ fn parameter_type(
     index: usize,
 ) -> Result<filament_exact::EffectiveId, LettersRefusal> {
     clause
-        .parameter_object_type(index)
+        .parameters()
+        .get(index)
+        .map(|parameter| parameter.object())
         .cloned()
         .ok_or(LettersRefusal::OverTypeUndeclared)
 }
@@ -283,6 +294,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
     /// of its system; and [`AtomStop::Fault`] when `atom` is no `holds` atom
     /// of the clause, `states` or `instance` do not fit the clause, an
     /// instance key names no reference, or the evaluator faults.
+    #[implements("FR-090-AC-27")]
     fn atom(
         &self,
         atom: FormulaNodeId,
@@ -303,14 +315,14 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
             let parameter = self
                 .clause
                 .parameters()
-                .get(slot.parameter)
+                .get(slot.parameter())
                 .ok_or_else(|| fault("a-parameter-is-a-parameter-of-the-clause"))?;
             let binding = instance
                 .iter()
-                .find(|binding| binding.parameter == parameter.name)
+                .find(|binding| binding.parameter == parameter.name())
                 .ok_or_else(|| fault("the-instance-binds-every-parameter"))?;
             let component = observed
-                .get(slot.trace)
+                .get(slot.trace())
                 .ok_or_else(|| fault("a-component-has-a-state"))?;
             slots.push(self.slot(index, component, &binding.instance)?);
         }
@@ -341,6 +353,8 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
                     Ok(AtomReading::Undefined(cause))
                 } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
                     Err(AtomStop::Incomplete(incomplete))
+                } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
+                    Err(AtomStop::FamilyIncomplete(cause))
                 } else {
                     Err(AtomStop::Refused(outcome))
                 }

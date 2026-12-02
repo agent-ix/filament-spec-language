@@ -1,19 +1,20 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-381's recorded outputs over a protocol that checks as a whole, and the
 //! commit-dominance rule over the compiled causal edge relation (TC-1057,
 //! TC-1058).
 
 use filament_semantic_value::checking::CheckMode;
-use fsl_forms::ProtocolNodeKind;
+use filament_semantic_value::protocol::ProtocolNodeKind;
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::trace;
 
 use super::{
-    BASE, ambiguous_population_model, assemble, assemble_against, changed, checked, edit,
-    obligation_causes, only, other, refusals,
+    ambiguous_population_model, assemble, assemble_against, changed, checked, edit,
+    obligation_causes, only, other, refusals, BASE,
 };
 use crate::check::protocol_clause::ProtocolNodeId;
 use crate::check::{
-    CaptureOwner, CaptureStage, CheckCause, CheckedActivation, CheckedCommit, CheckedGraph,
+    CaptureOwner, CaptureStage, CheckCause, CheckedActivation, CheckedCommit, FslCheckedGraph,
     ObligationCause, ProtocolAnchorCause,
 };
 
@@ -82,7 +83,7 @@ fn the_refund_template_checks_and_records_every_stage() {
 }
 
 /// The frame records keyed at `frame` in `graph`.
-fn frame_records(graph: &CheckedGraph, frame: &filament_exact::NodeKey) -> usize {
+fn frame_records(graph: &FslCheckedGraph, frame: &filament_exact::NodeKey) -> usize {
     graph
         .requirements()
         .keys()

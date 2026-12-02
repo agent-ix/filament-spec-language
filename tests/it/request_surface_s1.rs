@@ -96,7 +96,10 @@ fn run_applies_request_extension_definitions() {
     let result = fsl_command::command::run(&request, &crate::negotiation::Fr290)
         .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     assert_eq!(result.exit_code, 0, "{}", result.value);
-    assert!(result.value.to_string().contains("\"type\":\"integer\",\"value\":\"7\""));
+    assert!(result
+        .value
+        .to_string()
+        .contains("\"type\":\"integer\",\"value\":\"7\""));
 }
 
 /// FR-660: source-only check admits the extension form supplied in its check
@@ -349,9 +352,9 @@ fn assert_document_refusal(
     assert_eq!(record.code(), Some("invalid_runtime_input"));
     assert_eq!(record.cause(), Some(cause));
     let fields = record.fields().expect("the refusal carries fields");
-    assert_eq!(fields.get("member").map(String::as_str), field_member);
-    assert_eq!(fields.get("field").map(String::as_str), field);
-    let Some(fsl_replay::spine::RefusalLocusRead::Document {
+    assert_eq!(fields.get("member").as_deref(), field_member);
+    assert_eq!(fields.get("field").as_deref(), field);
+    let Some(fsl_replay::spine::RefusalLocus::Document {
         document: Some(Some(identity)),
         path: Some(Some(path)),
         pointer: actual_pointer,
@@ -585,7 +588,8 @@ fn the_run_command_writes_a_strictly_readable_markdown_extraction_record() {
     let fsl_replay::spine::NativeRunResult::Clause(record) = read else {
         panic!("expected a clause result");
     };
-    assert_eq!(record.extraction(), Some(extraction));
+    let decoded_extraction = serde_json::to_value(record.extraction()).unwrap();
+    assert_eq!(&decoded_extraction, extraction);
 }
 
 /// FR-031-AC-8 (TC-109): a compile refusal's body span is mapped into exact
@@ -1389,7 +1393,7 @@ fn check_argv_refuses_each_malformed_grammar() {
     let cases: [(&[&str], &str); 11] = [
         (
             &["check", "--markdown", "spec.md"],
-            "check expects [--markdown] [--extensions <file>] [--format json] a source, or <authority> <name> <source> (--markdown requires the labels)",
+            "check expects [--markdown] [--extensions <file>] [--format json] a source, or --fences --root <path> --module-root <path> --alias <name> <artifact>...",
         ),
         (
             &["check", "--bogus", "spec.md"],
@@ -1425,11 +1429,11 @@ fn check_argv_refuses_each_malformed_grammar() {
         ),
         (
             &["check"],
-            "check expects [--markdown] [--extensions <file>] [--format json] a source, or <authority> <name> <source> (--markdown requires the labels)",
+            "check expects [--markdown] [--extensions <file>] [--format json] a source, or --fences --root <path> --module-root <path> --alias <name> <artifact>...",
         ),
         (
             &["check", "agent-ix", "doc"],
-            "check expects [--markdown] [--extensions <file>] [--format json] a source, or <authority> <name> <source> (--markdown requires the labels)",
+            "check expects [--markdown] [--extensions <file>] [--format json] a source, or --fences --root <path> --module-root <path> --alias <name> <artifact>...",
         ),
     ];
     for (arguments, message) in cases {

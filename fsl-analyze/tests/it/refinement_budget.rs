@@ -33,6 +33,8 @@ fn meter(work: u64) -> ScalarLimits {
 fn run(world: &RingWorld, work: u64) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(meter(work)),
@@ -43,6 +45,7 @@ fn run(world: &RingWorld, work: u64) -> SafetyOutcome {
             abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
+            retained: None,
         },
         &Cancel::new(),
     )
@@ -84,9 +87,12 @@ fn budget() -> u64 {
 /// The certificate request of `world` under the work-unit budget `work`.
 fn certified(world: &RingWorld, work: u64) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
-        refinement: world.refinement(),
-        concrete: world.concrete_request(meter(work)),
-        abstract_package: world.package(),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(meter(work)),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
+        refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     }
 }
@@ -322,7 +328,14 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
     let world = heavy();
     let systems = systems(&world, b);
     let (transition, reached, _) = put(&world, &systems);
-    let state_key = systems.concrete.state_key(&reached).expect("a key").1;
+    let state_key = systems
+        .concrete
+        .state_key(
+            &reached,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("a key")
+        .1;
     let recorded = RefinementFailure::AbstractStepRejected {
         position: 1,
         transition: ModelTransition::new(
@@ -350,8 +363,13 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
         final_delay: None,
         closure_stutters: Vec::new(),
     };
-    let settlement =
-        replay_refinement_trace(world.refinement(), &systems, &payload).expect("the trace replays");
+    let settlement = replay_refinement_trace(
+        world.refinement(),
+        &systems,
+        &payload,
+        &fsl_replay::ModelCheckLimits::default(),
+    )
+    .expect("the trace replays");
     let RefinementTraceSettlement::Stopped(limit) = settlement else {
         panic!("the replay stops: {settlement:?}");
     };
@@ -370,7 +388,14 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
         &ModelCheckLimits::default(),
         &certified(&world, b),
         &Cancel::new(),
-        |payload| replay_refinement_trace(world.refinement(), &systems, payload),
+        |payload| {
+            replay_refinement_trace(
+                world.refinement(),
+                &systems,
+                payload,
+                &fsl_replay::ModelCheckLimits::default(),
+            )
+        },
     );
     assert_eq!(
         record.value,
@@ -405,6 +430,8 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
         let before = fsl_analyze::model_check::keyed_initial_states();
         let outcome = check_refinement(
             RefinementCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 refinement: world.refinement(),
                 concrete: ModelSubject {
                     simulation,
@@ -415,6 +442,7 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
                 abstract_protocol_binding: None,
                 max_depth: Some(0),
                 limits,
+                retained: None,
             },
             &Cancel::new(),
         )

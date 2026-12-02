@@ -348,7 +348,8 @@ fn two_conjuncts_budget() -> Meter {
     let world = secure(EQUAL_INPUTS);
     let (zero, _) = steps(&world);
     let mut meter = Meter::new(UNLIMITED);
-    CheckedStepMatch::new(world.package(), world.clause())
+    let evaluator_clause = world.clause().evaluator_view();
+    CheckedStepMatch::new(world.package(), &evaluator_clause)
         .universal(
             &[binding(&world)],
             &[StepLabel::Operation(&zero), StepLabel::Operation(&zero)],
@@ -365,7 +366,7 @@ fn binding(world: &World) -> fsl_eval::hyper::ParameterBinding {
     let parameter = &world.clause().parameters()[0];
     let instance = system
         .instances(&filament_exact::ValueType::Reference(
-            parameter.population.object(),
+            parameter.object.clone(),
         ))
         .expect("lists")
         .into_iter()
@@ -527,7 +528,8 @@ fn a_conjunct_before_the_calling_one_moves_the_refused_tuple() {
         [one, zero],
         [one, one],
     ] {
-        CheckedStepMatch::new(leading.package(), leading.clause())
+        let evaluator_clause = leading.clause().evaluator_view();
+        CheckedStepMatch::new(leading.package(), &evaluator_clause)
             .universal(&[binding(&leading)], &labels, &mut measured)
             .expect("complete");
     }
@@ -639,7 +641,8 @@ fn the_meter_is_charged_for_the_nine_tuples_and_nothing_else() {
             StepLabel::Operation(&one),
             StepLabel::Stutter,
         ];
-        let matcher = CheckedStepMatch::new(world.package(), world.clause());
+        let evaluator_clause = world.clause().evaluator_view();
+        let matcher = CheckedStepMatch::new(world.package(), &evaluator_clause);
         let mut expected = Meter::new(UNLIMITED);
         let bound = [binding_for(&world, key)];
         for first in labels {
@@ -710,9 +713,10 @@ fn a_monitor_over_the_state_limit_is_too_large() {
 fn the_hyper_body_table_is_the_constructors_table() {
     let world = World::build(&["v"], false, &with_body("", "", MONITORED), &SECURE);
     let limits = SmtEncodingLimits::default();
+    let evaluator_clause = world.clause().evaluator_view();
     let table = MonitorTable::over(
-        world.clause().body(),
-        world.clause().profile(),
+        evaluator_clause.formula(),
+        evaluator_clause.profile(),
         limits.max_monitor_atoms,
         limits.max_monitor_states,
     )
@@ -919,6 +923,33 @@ fn an_unknown_alias_is_the_same_fault_in_both_calls() {
     let fault = identity.expect_err("a fault");
     assert!(matches!(fault, SmtEncodingRefusal::Fault(_)), "{fault:?}");
     assert_eq!(query.expect_err("a fault"), fault);
+}
+
+/// FR-315-AC-59: a universe key that no initial state admits is not an
+/// instance; with an empty `initial` list every universe key is accepted,
+/// since the item settles `NoInitialState`.
+#[trace("TC-3219", "FR-315-AC-59")]
+#[test]
+fn a_key_no_initial_state_admits_is_no_instance_binding() {
+    let mut world = World::new(&["v"], false, &non_interference(EQUAL_INPUTS, ""));
+    world.universe.push("w".to_owned());
+    let identify = |world: &World, key: &str| {
+        HyperProductIdentity::of(&HyperQueryRequest {
+            clause: world.clause(),
+            subjects: &[world.subject()],
+            instance: &instance(key),
+            meter: &mut Meter::new(UNLIMITED),
+            encoding: SmtEncodingLimits::default(),
+        })
+    };
+    identify(&world, "v").expect("`v` is identified");
+    let refusal = identify(&world, "w").expect_err("no initial state admits `w`");
+    assert_eq!(refusal.code(), Some("instance-binding"), "{refusal}");
+    assert!(refusal.to_string().contains("`v`"), "{refusal}");
+
+    let empty = world.without_initial_states();
+    identify(&empty, "v").expect("an empty initial list accepts the key");
+    identify(&empty, "w").expect("and every other key of the universe");
 }
 
 // ---------------------------------------------------------------------------

@@ -22,6 +22,7 @@
 //! both is undefined. `Witnessed` and `Holds` need a run that completed with
 //! no open node.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeSet, VecDeque};
 
 use fsl_eval::simulation::model::PredicateReading;
@@ -32,19 +33,23 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{PredicateRole, StateGraphForm};
 
-use super::{ExploredStateGraph, InstanceView, NodeIndex};
+use super::explore::StateReplay;
+use super::{ExploredStateGraph, GraphNode, InstanceView, NodeIndex};
 use crate::model_check::check::fault;
 use crate::model_check::ModelCheckRefusal;
+use fsl_eval::simulation::model::ModelSystem;
 
 /// Decide `form` for `view` over `graph`, with `sampled`, phase 0's witness
 /// per initial state (empty when phase 0 drew none for the instance).
-pub(super) fn decide(
+pub(super) fn decide_with_replay(
     graph: &ExploredStateGraph,
     form: &StateGraphForm,
     view: &InstanceView<'_>,
     sampled: &[Option<GraphWitness>],
+    system: Option<&ModelSystem<'_>>,
+    replay: Option<&StateReplay>,
 ) -> Result<StateGraphOutcome, ModelCheckRefusal> {
-    let reader = Reader::new(graph, view);
+    let reader = Reader::new(graph, view, system, replay);
     match form {
         StateGraphForm::Possible { .. } => reader.possible(sampled),
         StateGraphForm::AlwaysPossible { .. } => reader.always_possible(),
@@ -63,10 +68,17 @@ struct Reader<'g> {
     incoming: Vec<Vec<usize>>,
     /// Whether a predicate of the instance read refused at each node.
     refused: Vec<bool>,
+    system: Option<&'g ModelSystem<'g>>,
+    replay: Option<&'g StateReplay>,
 }
 
 impl<'g> Reader<'g> {
-    fn new(graph: &'g ExploredStateGraph, view: &'g InstanceView<'g>) -> Self {
+    fn new(
+        graph: &'g ExploredStateGraph,
+        view: &'g InstanceView<'g>,
+        system: Option<&'g ModelSystem<'g>>,
+        replay: Option<&'g StateReplay>,
+    ) -> Self {
         let mut incoming = vec![Vec::new(); graph.nodes.len()];
         for edge in &graph.edges {
             if let Some(sources) = incoming.get_mut(edge.target.0) {
@@ -89,6 +101,23 @@ impl<'g> Reader<'g> {
             view,
             incoming,
             refused,
+            system,
+            replay,
+        }
+    }
+
+    fn key_at(&self, node: NodeIndex) -> Result<StateKey, ModelCheckRefusal> {
+        let graph_node = self
+            .graph
+            .nodes
+            .get(node.0)
+            .ok_or_else(|| fault("state-graph-node-exists"))?;
+        if let Some(key) = &graph_node.key {
+            return Ok(key.clone());
+        }
+        match (self.system, self.replay) {
+            (Some(system), Some(replay)) => replay.key_at(system, self.graph, node),
+            _ => Err(fault("fingerprint-violation-has-replay-context")),
         }
     }
 
@@ -123,29 +152,46 @@ impl<'g> Reader<'g> {
         }
     }
 
-    /// The first node in discovery order where a predicate of the claim is
-    /// undefined, with where and why.
-    fn first_undefined(&self) -> Option<(usize, GraphUndefined)> {
-        (0..self.count()).find_map(|node| {
-            self.graph.nodes[node].labels.iter().find_map(|label| {
+    /// The first node in discovery order where a predicate of the claim, or
+    /// one of the subject's expressions, is undefined, with where and why. A
+    /// node where both are reports the predicate.
+    #[implements("FR-168-AC-11", "FR-168-AC-12", "FR-168-AC-13")]
+    fn first_undefined(&self) -> Result<Option<(usize, GraphUndefined)>, ModelCheckRefusal> {
+        let predicate = self.first_undefined_predicate()?;
+        let subject = self
+            .graph
+            .subject_undefined
+            .as_ref()
+            .filter(|(node, _)| predicate.as_ref().is_none_or(|(at, _)| node.0 < *at))
+            .map(|(node, undefined)| (node.0, undefined.clone()));
+        Ok(subject.or(predicate))
+    }
+
+    /// [`Self::first_undefined`] over the claim's predicates alone.
+    fn first_undefined_predicate(
+        &self,
+    ) -> Result<Option<(usize, GraphUndefined)>, ModelCheckRefusal> {
+        for node in 0..self.count() {
+            for label in &self.graph.nodes[node].labels {
                 if label.item != self.view.item || label.instance != self.view.instance {
-                    return None;
+                    continue;
                 }
                 let PredicateReading::Undefined { cause, location } = &label.reading else {
-                    return None;
+                    continue;
                 };
-                Some((
+                return Ok(Some((
                     node,
                     GraphUndefined {
                         predicate: Some(label.role),
                         transition: None,
-                        state_key: self.graph.nodes[node].key.clone(),
+                        state_key: self.key_at(NodeIndex(node))?,
                         locus: location.clone(),
                         cause: cause.clone(),
                     },
-                ))
-            })
-        })
+                )));
+            }
+        }
+        Ok(None)
     }
 
     fn nodes_where(&self, role: PredicateRole) -> Vec<usize> {
@@ -204,20 +250,26 @@ impl<'g> Reader<'g> {
         }
     }
 
-    fn step(&self, edge: usize) -> ModelStep {
+    fn step(&self, edge: usize) -> Result<ModelStep, ModelCheckRefusal> {
         let edge = &self.graph.edges[edge];
-        ModelStep {
-            transition: edge.transition.clone(),
-            post_state: self.graph.nodes[edge.target.0].key.clone(),
+        Ok(ModelStep {
+            transition: self
+                .graph
+                .transition(edge)
+                .expect("retained edge has an interned transition")
+                .clone(),
+            post_state: self.key_at(edge.target)?,
             delay: None,
-        }
+        })
     }
 
     /// The canonical breadth-first path to `node`.
     fn stem(&self, node: usize) -> Result<ModelPath, ModelCheckRefusal> {
         Ok(ModelPath {
             initial: initial_index(self.graph.root_of(NodeIndex(node)))?,
-            steps: self.graph.path_to(NodeIndex(node)),
+            steps: self
+                .graph
+                .path_to_with(NodeIndex(node), |node| self.key_at(node))?,
         })
     }
 
@@ -249,7 +301,7 @@ impl<'g> Reader<'g> {
         reaching.extend(self.open_nodes());
         let e_plus = self.backward(&reaching, |_| true);
         let d_p = self.backward(&targets, |node| !self.is_open(node));
-        let undefined = self.first_undefined();
+        let undefined = self.first_undefined()?;
         let mut witnesses = Vec::with_capacity(self.graph.initial.len());
         let mut trap: Option<(usize, usize)> = None;
         for (index, node) in self.graph.initial.iter().enumerate() {
@@ -262,7 +314,7 @@ impl<'g> Reader<'g> {
                 witnesses.push(GraphWitness {
                     path: ModelPath {
                         initial: initial_index(index)?,
-                        steps: self.descend(node, &d_p, |_| true),
+                        steps: self.descend(node, &d_p, |_| true)?,
                     },
                     source: WitnessSource::Explored,
                 });
@@ -439,11 +491,14 @@ impl<'g> Reader<'g> {
     /// The certificate's closure: every explored node's key, sorted, and
     /// each node's index in it.
     fn closure(&self) -> Result<(Vec<StateKey>, Vec<u64>), ModelCheckRefusal> {
+        if self.graph.fingerprint.is_some() {
+            return Ok((Vec::new(), vec![0; self.count()]));
+        }
         let mut closure: Vec<StateKey> = self
             .graph
             .nodes
             .iter()
-            .map(|node| node.key.clone())
+            .map(GraphNode::represented_key)
             .collect();
         closure.sort();
         closure.dedup();
@@ -453,7 +508,7 @@ impl<'g> Reader<'g> {
             .iter()
             .map(|node| {
                 closure
-                    .binary_search(&node.key)
+                    .binary_search(&node.represented_key())
                     .ok()
                     .and_then(|at| u64::try_from(at).ok())
                     .ok_or_else(|| fault("closure-holds-every-node"))
@@ -512,7 +567,7 @@ impl<'g> Reader<'g> {
         node: usize,
         distance: &[usize],
         admit: impl Fn(usize) -> bool,
-    ) -> Vec<ModelStep> {
+    ) -> Result<Vec<ModelStep>, ModelCheckRefusal> {
         self.descend_edges(node, distance, &admit)
             .into_iter()
             .map(|edge| self.step(edge))
@@ -552,8 +607,14 @@ impl<'g> Reader<'g> {
             .second_path(&first, d_y, h_edge)
             .ok_or_else(|| fault("count-2-node-has-a-second-path"))?;
         Ok(Evidence::PairOf {
-            first: first.iter().map(|edge| self.step(*edge)).collect(),
-            second: second.iter().map(|edge| self.step(*edge)).collect(),
+            first: first
+                .iter()
+                .map(|edge| self.step(*edge))
+                .collect::<Result<_, _>>()?,
+            second: second
+                .iter()
+                .map(|edge| self.step(*edge))
+                .collect::<Result<_, _>>()?,
         })
     }
 
@@ -623,7 +684,7 @@ impl<'g> Reader<'g> {
         node: usize,
         evidence: Evidence,
     ) -> Result<StateGraphOutcome, ModelCheckRefusal> {
-        if let Some((at, undefined)) = self.first_undefined() {
+        if let Some((at, undefined)) = self.first_undefined()? {
             if at <= node {
                 return self.undefined(at, undefined);
             }
@@ -650,7 +711,7 @@ impl<'g> Reader<'g> {
         if let Some((node, evidence)) = trap {
             return self.settle_with(node, evidence);
         }
-        if let Some((at, undefined)) = self.first_undefined() {
+        if let Some((at, undefined)) = self.first_undefined()? {
             return self.undefined(at, undefined);
         }
         Ok(if self.complete() {
@@ -765,7 +826,7 @@ mod tests {
         ExploredStateGraph, GraphEdge, GraphNode, GraphStats, InstanceView, NodeIndex,
         PredicateLabel,
     };
-    use super::{decide, Reader, FAR};
+    use super::{decide_with_replay, Reader, FAR};
 
     /// Item `item`'s one instance, `possible` with an unwritten target.
     fn view(item: usize) -> InstanceView<'static> {
@@ -786,7 +847,8 @@ mod tests {
     fn a_refused_reading_opens_its_node_for_its_own_instance_only() {
         let graph = ExploredStateGraph {
             nodes: vec![GraphNode {
-                key: StateKey::from_canonical_bytes(b"0".to_vec()),
+                key: Some(StateKey::from_canonical_bytes(b"0".to_vec())),
+                identity: None,
                 depth: 0,
                 labels: vec![PredicateLabel {
                     item: 0,
@@ -796,6 +858,7 @@ mod tests {
                 }],
             }],
             edges: Vec::new(),
+            transitions: Vec::new(),
             open: BTreeMap::new(),
             end: RunEnd::Completed,
             stats: GraphStats::default(),
@@ -803,6 +866,8 @@ mod tests {
             parent: vec![None],
             root: vec![0],
             initial: vec![NodeIndex(0)],
+            subject_undefined: None,
+            fingerprint: None,
         };
         let form = StateGraphForm::Possible {
             target: CheckedStatePredicate::ConstantTrue,
@@ -815,7 +880,7 @@ mod tests {
             source: WitnessSource::Explored,
         }];
         assert_eq!(
-            decide(&graph, &form, &view(0), &[]).expect("decides"),
+            decide_with_replay(&graph, &form, &view(0), &[], None, None).expect("decides"),
             StateGraphOutcome::WitnessedUnchecked {
                 paths: paths.clone(),
                 end: RunEnd::Completed,
@@ -824,7 +889,7 @@ mod tests {
         );
         let StateGraphOutcome::Witnessed {
             paths: witnessed, ..
-        } = decide(&graph, &form, &view(1), &[]).expect("decides")
+        } = decide_with_replay(&graph, &form, &view(1), &[], None, None).expect("decides")
         else {
             panic!("item 1 is witnessed");
         };
@@ -844,13 +909,17 @@ mod tests {
             .expect("a transition")
         };
         let mut outgoing = vec![Vec::new(); count];
+        let transitions: Vec<_> = (0..edges.len()).map(transition).collect();
         for (index, (source, _)) in edges.iter().enumerate() {
             outgoing[*source].push(index);
         }
         ExploredStateGraph {
             nodes: (0..count)
                 .map(|node| GraphNode {
-                    key: StateKey::from_canonical_bytes(node.to_string().into_bytes()),
+                    key: Some(StateKey::from_canonical_bytes(
+                        node.to_string().into_bytes(),
+                    )),
+                    identity: None,
                     depth: 0,
                     labels: Vec::new(),
                 })
@@ -860,11 +929,12 @@ mod tests {
                 .enumerate()
                 .map(|(index, (source, target))| GraphEdge {
                     source: NodeIndex(*source),
-                    transition: transition(index),
+                    transition: index,
                     target: NodeIndex(*target),
-                    permutation: fsl_eval::simulation::Permutation::identity(),
+                    permutation: None,
                 })
                 .collect(),
+            transitions,
             open: BTreeMap::new(),
             end: RunEnd::Completed,
             stats: GraphStats::default(),
@@ -872,6 +942,8 @@ mod tests {
             parent: vec![None; count],
             root: vec![0; count],
             initial: vec![NodeIndex(0)],
+            subject_undefined: None,
+            fingerprint: None,
         }
     }
 
@@ -923,7 +995,7 @@ mod tests {
     /// that is not a `to` node. Returns the number of nodes compared.
     fn agrees(graph: &ExploredStateGraph, to: &[usize]) -> usize {
         let view = view(0);
-        let reader = Reader::new(graph, &view);
+        let reader = Reader::new(graph, &view, None, None);
         let h_edge = |edge: usize| !to.contains(&graph.edges[edge].source.0);
         let d_y = reader.backward_over(to, &h_edge);
         let mut compared = 0;

@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Weighted long-run proofs checked from actual named draw rewards.
 
-use super::long_run_certificate::{availability_with_claims, limits, produce};
+use super::long_run_certificate::{availability_with_claims, produce};
+use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
 };
 use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_probability_certificate_document, read_weighted_long_run_probability_certificate,
+    read_weighted_long_run_probability_certificate,
     write_weighted_long_run_probability_certificate, ExactProbabilityCertificateCheck,
-    ModelCheckLimits, ProbabilityDocumentError, ProbabilityDocumentLimits,
+    ModelCheckLimits, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
+    ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimits,
     WeightedLongRunProbabilityDocument,
 };
 use ix_trace_rs::trace;
@@ -20,8 +24,181 @@ use ix_trace_rs::trace;
 fn ratio(n: i64, d: i64) -> Rational {
     Rational::new(Integer::from(n), Integer::from(d)).unwrap()
 }
+
+/// FR-199-AC-6: Reward weights affect the MEC optimum, and the checker
+/// independently validates each weighted policy certificate.
+#[trace("TC-2177", "FR-199-AC-6")]
+#[test]
+fn every_scheduler_reward_weighting_checks_minimum_and_maximum_mec_values() {
+    use fsl_replay::LongRunOptimization;
+
+    let world = World::new(&prob_world::avail2(
+        "reward cost on Server::tick = 1;\n\
+         reward cost on Server::repair_fast = 1;\n\
+         reward cost on Server::repair_slow = 3;\n\
+         probabilistic Minimum using inf on M over (s: M::Server) under every scheduler on origin { long_run_fraction holds(s.up) weighted by cost >= rational(1000,1003) }\n\
+         probabilistic Maximum using inf on M over (s: M::Server) under every scheduler on origin { long_run_fraction holds(s.up) weighted by cost <= rational(1800,1801) }\n",
+    ));
+
+    for (name, optimization, value) in [
+        ("Minimum", LongRunOptimization::Minimum, ratio(1000, 1003)),
+        ("Maximum", LongRunOptimization::Maximum, ratio(1800, 1801)),
+    ] {
+        let bytes = produce(&world, name);
+        let document =
+            read_weighted_long_run_probability_certificate(&bytes, limits(), &Cancel::new())
+                .expect("the every-scheduler result carries weighted MEC evidence");
+        assert_eq!(document.certificate.optimization, optimization, "{name}");
+        assert_eq!(document.certificate.components.len(), 1, "{name}");
+        assert_eq!(document.certificate.components[0].value, value, "{name}");
+        assert!(accepted(&world, name, &document), "{name}");
+    }
+}
+
+/// A zero-weight accepting recurrence remains an available scheduler
+/// alternative even when the same MEC contains a positive-weight rejecting
+/// recurrence.
+#[trace("TC-2177", "FR-199-AC-6")]
+#[test]
+fn checker_rejects_weighted_maximum_that_hides_zero_weight_accepting_class() {
+    assert_forged_mixed_zero_weight_maximum_rejected(false);
+}
+
+/// A zero-weight accepting recurrence is still checked when the forged
+/// selected policy sends its state transiently to a weighted rejecting class.
+#[trace("TC-2177", "FR-199-AC-6")]
+#[test]
+fn checker_rejects_weighted_maximum_with_transient_zero_weight_accepting_state() {
+    assert_forged_mixed_zero_weight_maximum_rejected(true);
+}
+
+fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
+    use fsl_replay::{LongRunOptimization, LongRunPolicyChoice, ProductAction, Schedule};
+
+    let package = "test/weighted-longrun-mixed-zero-mec";
+    let world = World::new(&Model {
+        package,
+        object: "Server",
+        population: "servers",
+        key: "s",
+        integers: Vec::new(),
+        fields: vec![("at_a", prob_world::BOOLEAN.to_owned())],
+        operations: vec![
+            Operation { name: "stay_a", parameters: vec![], modifies: vec![], deletes: false },
+            Operation { name: "to_b", parameters: vec![], modifies: vec!["at_a"], deletes: false },
+            Operation { name: "to_a", parameters: vec![], modifies: vec!["at_a"], deletes: false },
+            Operation { name: "stay_b", parameters: vec![], modifies: vec![], deletes: false },
+        ],
+        body: "pre AtA using v on M::Server::stay_a { self.at_a }\n\
+                pre ToB using v on M::Server::to_b { self.at_a }\n\
+                post AtB using v on M::Server::to_b { self.at_a = false }\n\
+                pre ToA using v on M::Server::to_a { not self.at_a }\n\
+                post AtAAgain using v on M::Server::to_a { self.at_a = true }\n\
+                pre AtBStay using v on M::Server::stay_b { not self.at_a }\n\
+                reward cost on Server::stay_a = 0;\n\
+                reward cost on Server::to_b = 0;\n\
+                reward cost on Server::to_a = 0;\n\
+                reward cost on Server::stay_b = 1;\n\
+                probabilistic Maximum using inf on M over (s: M::Server) under every scheduler on origin { long_run_fraction holds(s.at_a) weighted by cost <= rational(999,1000) }\n\
+                probabilistic Minimum using inf on M over (s: M::Server) under every scheduler on origin { long_run_fraction holds(true) weighted by cost >= rational(999,1000) }\n".to_owned(),
+        initial: serde_json::json!({"at_a":{"boolean":true}}),
+    });
+    let bytes = produce(&world, "Minimum");
+    let mut forged =
+        read_weighted_long_run_probability_certificate(&bytes, limits(), &Cancel::new())
+            .expect("analyzer supplies a structurally valid weighted certificate");
+    assert_eq!(
+        forged.certificate.optimization,
+        LongRunOptimization::Minimum
+    );
+    forged.certificate.optimization = LongRunOptimization::Maximum;
+    forged.certificate.identity = claim_identity(world.claim("Maximum")).unwrap();
+    assert_eq!(forged.certificate.components.len(), 1);
+
+    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let target_shell = fsl_analyze::analyze::weighted_long_run_document(
+        &system,
+        world.claim("Maximum"),
+        &forged.certificate.identity,
+        vec![],
+        vec![],
+        limits(),
+        &Cancel::new(),
+        None,
+    )
+    .expect("the maximum claim has a checked weighted objective");
+    forged.certificate.predicate_states = target_shell.certificate.predicate_states;
+    let a_key = forged.certificate.predicate_states[0].clone();
+    let state_a = system.initial().remove(0);
+    let actions_a = system
+        .actions_with_cancel(&state_a, &Cancel::new())
+        .unwrap()
+        .unwrap();
+    let action_a = actions_a
+        .iter()
+        .find(|action| action.identity.operation.contains("stay_a"))
+        .unwrap();
+    let action_to_b = actions_a
+        .iter()
+        .find(|action| action.identity.operation.contains("to_b"))
+        .unwrap();
+    let state_b = action_to_b.draws[0].successors[0].1.clone();
+    let actions_b = system
+        .actions_with_cancel(&state_b, &Cancel::new())
+        .unwrap()
+        .unwrap();
+    let action_b = actions_b
+        .iter()
+        .find(|action| action.identity.operation.contains("stay_b"))
+        .unwrap();
+
+    let component = &mut forged.certificate.components[0];
+    component.value = ratio(0, 1);
+    component.gain = ratio(0, 1);
+    for bias in &mut component.bias {
+        bias.value = ratio(0, 1);
+    }
+    for value in &mut forged.certificate.values {
+        value.value = ratio(0, 1);
+    }
+    let policy = component
+        .policy
+        .as_mut()
+        .expect("scheduler certificate has a policy");
+    let row_a = policy.iter_mut().find(|row| row.state == a_key).unwrap();
+    let selected_a = if transient_at_a {
+        action_to_b
+    } else {
+        action_a
+    };
+    row_a.choice = LongRunPolicyChoice::Deterministic(ProductAction::Identity(
+        Schedule::of(&system, &selected_a.identity).unwrap(),
+    ));
+    let row_b = policy.iter_mut().find(|row| row.state != a_key).unwrap();
+    row_b.choice = LongRunPolicyChoice::Deterministic(ProductAction::Identity(
+        Schedule::of(&system, &action_b.identity).unwrap(),
+    ));
+
+    let encoded =
+        write_weighted_long_run_probability_certificate(&forged, limits(), &Cancel::new())
+            .expect("the false proof remains structurally encodable");
+    let result = check(&world, "Maximum", &encoded, &Cancel::new(), limits()).unwrap();
+    assert!(
+        matches!(
+            &result,
+            ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::InequalityFails,
+                at: ProbabilityCertificateLocus::ProductState(key),
+            }) if *key == a_key
+        ),
+        "false weighted maximum must fail at the zero-weight accepting product state: {result:?}"
+    );
+}
+
 fn claim(name: &str, predicate: &str, bound: &str) -> String {
-    format!("probabilistic {name} using inf on M over (s: M::Server) under Steady on origin {{ long_run_fraction holds({predicate}) weighted by duration {bound} }}\n")
+    format!(
+        "probabilistic {name} using inf on M over (s: M::Server) under Steady on origin {{ long_run_fraction holds({predicate}) weighted by duration {bound} }}\n"
+    )
 }
 fn availability() -> World {
     availability_with_claims(
@@ -43,10 +220,9 @@ fn check(
     cancel: &Cancel,
     limits: ProbabilityDocumentLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
-    check_probability_certificate_document(
-        &system,
+    let subject = world.checker();
+    let identity = claim_identity(world.claim(name)).unwrap();
+    subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         bytes,
@@ -76,8 +252,7 @@ fn rebound(
         Err(ProbabilityDocumentError::IdentityMismatch)
     );
     let mut rebound = document.clone();
-    rebound.certificate.identity =
-        fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+    rebound.certificate.identity = claim_identity(world.claim(name)).unwrap();
     let bytes = write_weighted_long_run_probability_certificate(&rebound, limits(), &Cancel::new())
         .unwrap();
     let canonical =
@@ -177,12 +352,44 @@ fn periodic_model(initial: i64, a_rewards: &str, b_reward: &str, terminal: bool)
             deletes: false,
         },
     ];
-    let mut model = Model {package,object:"Server",population:"servers",key:"s",
-        integers:vec![("Phase",0,3),("Weight",1,6)],fields:vec![("phase",format!("ix://{package}/Phase"))],operations,
-        body: format!("pre A using v on M::Server::a {{ self.phase = 0 }}\npost NextA using v on M::Server::a {{ self.phase = 1 }}\npre B using v on M::Server::b {{ self.phase = 1 }}\npost NextB using v on M::Server::b {{ self.phase = 0 }}\npre Enter using v on M::Server::enter {{ self.phase = 2 }}\npost Entered using v on M::Server::enter {{ (heads and self.phase = 0) or (not heads and self.phase = 3) }}\npre Stay using v on M::Server::stay {{ self.phase = 3 }}\nrandom Server::a(d) ~ {{ {a_rewards} }};\nrandom Server::enter(heads) ~ {{ true: 1, false: 3 }};\nreward duration on Server::a = d;\nreward duration on Server::b = {b_reward};\nreward duration on Server::stay = 1;\nworkload Steady on M {{ weight Server::a = 1; weight Server::b = 1; weight Server::enter = 1; weight Server::stay = 1; }}\n{}{}",
-            if terminal { "terminal End using v on M when { self.phase = 3 };\n" } else {""},
-            [claim("Fraction","s.phase = 0 or s.phase = 3",if initial == 2 {">= rational(11,12)"} else {">= rational(2,3)"}), claim("Upper","s.phase = 0 or s.phase = 3",if initial == 2 {"<= rational(11,12)"} else {"<= rational(2,3)"})].concat()),
-        initial:serde_json::json!({"phase":{"integer":initial.to_string()}}),
+    let mut model = Model {
+        package,
+        object: "Server",
+        population: "servers",
+        key: "s",
+        integers: vec![("Phase", 0, 3), ("Weight", 1, 6)],
+        fields: vec![("phase", format!("ix://{package}/Phase"))],
+        operations,
+        body: format!(
+            "pre A using v on M::Server::a {{ self.phase = 0 }}\npost NextA using v on M::Server::a {{ self.phase = 1 }}\npre B using v on M::Server::b {{ self.phase = 1 }}\npost NextB using v on M::Server::b {{ self.phase = 0 }}\npre Enter using v on M::Server::enter {{ self.phase = 2 }}\npost Entered using v on M::Server::enter {{ (heads and self.phase = 0) or (not heads and self.phase = 3) }}\npre Stay using v on M::Server::stay {{ self.phase = 3 }}\nrandom Server::a(d) ~ {{ {a_rewards} }};\nrandom Server::enter(heads) ~ {{ true: 1, false: 3 }};\nreward duration on Server::a = d;\nreward duration on Server::b = {b_reward};\nreward duration on Server::stay = 1;\nworkload Steady on M {{ weight Server::a = 1; weight Server::b = 1; weight Server::enter = 1; weight Server::stay = 1; }}\n{}{}",
+            if terminal {
+                "terminal End using v on M when { self.phase = 3 };\n"
+            } else {
+                ""
+            },
+            [
+                claim(
+                    "Fraction",
+                    "s.phase = 0 or s.phase = 3",
+                    if initial == 2 {
+                        ">= rational(11,12)"
+                    } else {
+                        ">= rational(2,3)"
+                    }
+                ),
+                claim(
+                    "Upper",
+                    "s.phase = 0 or s.phase = 3",
+                    if initial == 2 {
+                        "<= rational(11,12)"
+                    } else {
+                        "<= rational(2,3)"
+                    }
+                )
+            ]
+            .concat()
+        ),
+        initial: serde_json::json!({"phase":{"integer":initial.to_string()}}),
     };
     if terminal {
         model.body = model.body.replace(
@@ -279,6 +486,7 @@ fn reachable_zero_weight_components_take_their_unweighted_fraction() {
             world.request("Fraction", ModelCheckLimits::default()),
         )],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     assert!(
         !matches!(records[0].settlement, Settlement::Disposed(_)),
@@ -295,13 +503,11 @@ fn reachable_zero_weight_components_take_their_unweighted_fraction() {
 #[trace("TC-1402", "FR-201-AC-34")]
 #[test]
 fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
-    use fsl_replay::{
-        check_long_run_probability_certificate_observing, LongRunProbabilityPhase as Phase,
-    };
+    use fsl_replay::{LongRunProbabilityPhase as Phase, PhaseProbe};
     let world = availability();
     let bytes = produce(&world, "Lower");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("Lower")).unwrap();
+    let subject = world.checker();
+    let identity = claim_identity(world.claim("Lower")).unwrap();
     for phase in [
         Phase::Admission,
         Phase::Key,
@@ -313,40 +519,36 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         Phase::Membership,
         Phase::Arithmetic,
     ] {
-        let mut reached = false;
+        let mut probe = PhaseProbe::watching();
         assert!(matches!(
-            check_long_run_probability_certificate_observing(
-                &system,
-                world.package.graph().probabilistic_model().claims(),
-                &identity,
-                &bytes,
-                limits(),
-                &Cancel::new(),
-                &mut |p| reached |= p == phase
-            )
-            .unwrap(),
+            subject
+                .check_long_run_observing(
+                    world.package.graph().probabilistic_model().claims(),
+                    &identity,
+                    &bytes,
+                    limits(),
+                    &Cancel::new(),
+                    &mut probe
+                )
+                .unwrap(),
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
-        assert!(reached, "{phase:?}");
+        assert!(probe.has_reached(phase), "{phase:?}");
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
-            let mut reached = false;
+            let mut probe = PhaseProbe::stopping_at(phase, cause);
             assert_eq!(
-                check_long_run_probability_certificate_observing(
-                    &system,
+                subject.check_long_run_observing(
                     world.package.graph().probabilistic_model().claims(),
                     &identity,
                     &bytes,
                     limits(),
                     &cancel,
-                    &mut |p| if p == phase {
-                        reached = true;
-                        cancel.cancel(cause);
-                    }
+                    &mut probe
                 ),
                 Err(ProbabilityDocumentError::Cancelled(cause))
             );
-            assert!(reached);
+            assert!(probe.has_reached(phase));
         }
     }
     // The row-sum phase must be observed after component membership, rather
@@ -357,27 +559,19 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         Some(CancelCause::Deadline),
     ] {
         let cancel = Cancel::new();
-        let mut membership = false;
-        let mut reached = false;
-        let result = check_long_run_probability_certificate_observing(
-            &system,
+        let mut probe = match cause {
+            Some(cause) => PhaseProbe::stopping_after(Phase::Membership, Phase::Arithmetic, cause),
+            None => PhaseProbe::watching(),
+        };
+        let result = subject.check_long_run_observing(
             world.package.graph().probabilistic_model().claims(),
             &identity,
             &bytes,
             limits(),
             &cancel,
-            &mut |phase| {
-                if phase == Phase::Membership {
-                    membership = true;
-                }
-                if membership && phase == Phase::Arithmetic {
-                    reached = true;
-                    if let Some(cause) = cause {
-                        cancel.cancel(cause);
-                    }
-                }
-            },
+            &mut probe,
         );
+        let reached = probe.has_reached_after(Phase::Membership, Phase::Arithmetic);
         assert!(reached);
         match cause {
             Some(cause) => assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause))),
@@ -460,6 +654,7 @@ fn actual_weight_representation_and_numeric_arithmetic_limits_are_separate() {
 }
 
 #[trace("TC-1402", "FR-201-AC-34")]
+#[trace("TC-3241", "FR-203-AC-34")]
 #[test]
 fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() {
     for initial in [0, 2] {
@@ -481,6 +676,7 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
                 world.request("Fraction", ModelCheckLimits::default()),
             )],
             &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
         );
         assert!(matches!(
             records[0].terminal().unwrap().value(),
@@ -501,13 +697,45 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
             world.request("Fraction", ModelCheckLimits::default()),
         )],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
-    let Settlement::Disposed(disposed) = &records[0].settlement else {
-        panic!("{:?}", records[0]);
-    };
-    assert_eq!(disposed.kind, DispositionKind::Unsupported);
-    assert!(records[0].terminal().is_none());
+    assert_eq!(
+        records[0]
+            .terminal()
+            .expect("no instance is a terminal record")
+            .value(),
+        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    );
     assert!(records[0].exact_probabilistic.is_none());
+}
+
+/// The checker's reading of the producer's empty weighted document for
+/// `name`: the checker rereads the subject with its own code.
+fn checker_reading(
+    world: &World,
+    name: &str,
+    system: &ModelSystem<'_>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let item = claim_identity(world.claim(name)).unwrap();
+    let document = fsl_analyze::analyze::weighted_long_run_document(
+        system,
+        world.claim(name),
+        &item,
+        vec![],
+        vec![],
+        limits(),
+        &Cancel::new(),
+        None,
+    )?;
+    let bytes =
+        write_weighted_long_run_probability_certificate(&document, limits(), &Cancel::new())?;
+    world.checker().check_document(
+        world.package.graph().probabilistic_model().claims(),
+        &item,
+        &bytes,
+        limits(),
+        &Cancel::new(),
+    )
 }
 
 fn deferred_reward_model(transient: bool, undefined: bool) -> Model {
@@ -544,17 +772,10 @@ fn admitted_object_parameter_draws_do_not_coerce_negative_weight_to_zero() {
         let world = World::new(&deferred_reward_model(transient, false));
         let system = ModelSystem::new(world.subject().simulation)
             .expect("object-domain reward is deferred by FR187 admission");
-        let identity = fsl_replay::probabilistic_claim_identity(world.claim("Fraction")).unwrap();
+        // The producer writes the objective it reads; the checker's own
+        // subject refuses the negative reachable weight.
         assert_eq!(
-            fsl_replay::weighted_long_run_probability_certificate_document(
-                &system,
-                world.package.graph().probabilistic_model().claims(),
-                &identity,
-                vec![],
-                vec![],
-                limits(),
-                &Cancel::new()
-            ),
+            checker_reading(&world, "Fraction", &system),
             Err(ProbabilityDocumentError::Unsupported)
         );
         let records = analyze_items(
@@ -564,6 +785,7 @@ fn admitted_object_parameter_draws_do_not_coerce_negative_weight_to_zero() {
                 world.request("Fraction", ModelCheckLimits::default()),
             )],
             &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
         );
         let Settlement::Disposed(disposed) = &records[0].settlement else {
             panic!("{:?}", records[0]);
@@ -584,17 +806,9 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
         );
         let system = ModelSystem::new(world.subject().simulation)
             .expect("object-domain reward is deferred by FR187 admission");
-        let identity = fsl_replay::probabilistic_claim_identity(world.claim("Fraction")).unwrap();
+        // The checker's own subject keeps the undefined weight's typed stop.
         assert!(matches!(
-            fsl_replay::weighted_long_run_probability_certificate_document(
-                &system,
-                world.package.graph().probabilistic_model().claims(),
-                &identity,
-                vec![],
-                vec![],
-                limits(),
-                &Cancel::new()
-            ),
+            checker_reading(&world, "Fraction", &system),
             Err(ProbabilityDocumentError::Build(_))
         ));
         let records = analyze_items(
@@ -604,6 +818,7 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
                 world.request("Fraction", ModelCheckLimits::default()),
             )],
             &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
         );
         assert!(records[0].exact_probabilistic.is_none());
         assert!(!matches!(
@@ -611,17 +826,19 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
             Some(fsl_replay::TerminalValue::Proved { .. } | fsl_replay::TerminalValue::Refuted)
         ));
     }
-    let source="reward duration on Coin::drop = 1;\nprobabilistic Fraction using inf on M over (c: M::Coin) under Even on origin { long_run_fraction holds(c.v = 0) weighted by duration >= rational(1,2) }\n";
+    let source = "reward duration on Coin::drop = 1;\nprobabilistic Fraction using inf on M over (c: M::Coin) under Even on origin { long_run_fraction holds(c.v = 0) weighted by duration >= rational(1,2) }\n";
     let world = World::new(&prob_world::coin(source));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("Fraction")).unwrap();
+    let identity = claim_identity(world.claim("Fraction")).unwrap();
     assert!(
-        matches!(fsl_replay::weighted_long_run_probability_certificate_document(&system,world.package.graph().probabilistic_model().claims(),&identity,vec![],vec![],limits(),&Cancel::new()),Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
+        matches!(fsl_analyze::analyze::weighted_long_run_document(&system,world.claim("Fraction"),&identity,vec![],vec![],limits(),&Cancel::new(),None),Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
     );
 }
 
 fn quantity_availability(tick: &str, repair: &str) -> World {
-    let extra=format!("dimension Time;\nunit ms : Time = rational(1,1);\nunit s : Time = rational(1000,1) * ms;\ndimension Length;\nunit m : Length = rational(1,1);\nreward duration on Server::tick = {tick};\nreward duration on Server::repair = {repair};\n");
+    let extra = format!(
+        "dimension Time;\nunit ms : Time = rational(1,1);\nunit s : Time = rational(1000,1) * ms;\ndimension Length;\nunit m : Length = rational(1,1);\nreward duration on Server::tick = {tick};\nreward duration on Server::repair = {repair};\n"
+    );
     availability_with_claims(
         claim("Lower", "s.phase = 0", ">= rational(600,601)"),
         &extra,
@@ -696,26 +913,54 @@ fn checked_weight_units_and_equivalent_expressions_are_not_display_aliases() {
     assert!(accepted(&compound, "Lower", &compound_doc));
 }
 
-/// FR-199-AC-4 (TC-2177): a component whose every cycle has weight 0 takes
-/// its unweighted fraction, `1800/1801` for the availability model, and its
-/// certificate passes the independent check.
-#[trace("TC-2177", "FR-199-AC-4")]
+/// FR-199-AC-4 and AC-5 (TC-2177): a component whose every cycle has weight 0
+/// takes its unweighted fraction, `1800/1801` for the availability model, and
+/// its certificate passes the independent check; a positive-weight document
+/// rebound to that claim is rejected.
+#[trace("TC-2177", "FR-199-AC-4", "FR-199-AC-5")]
 #[test]
 fn zero_weight_certificate_checks() {
+    let zero_claim = || claim("Zero", "s.phase = 0", ">= rational(999,1000)");
     let world = availability_with_claims(
-        claim("Zero", "s.phase = 0", ">= rational(1800,1801)"),
+        zero_claim(),
         "reward duration on Server::tick = 0;\nreward duration on Server::repair = 0;\n",
     );
     let bytes = produce(&world, "Zero");
     let document =
         read_weighted_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
-    assert!(document
-        .certificate
-        .components
-        .iter()
-        .all(|component| component.value == ratio(1800, 1801)));
-    assert!(matches!(
-        check(&world, "Zero", &bytes, &Cancel::new(), limits()),
-        Ok(ExactProbabilityCertificateCheck::Accepted(_))
-    ));
+    assert_eq!(document.certificate.components.len(), 1);
+    assert_eq!(document.certificate.components[0].value, ratio(1800, 1801));
+    assert!(accepted(&world, "Zero", &document));
+
+    // The positive weights differ, so their gain-bias pair is not the
+    // unweighted one, while their fraction still meets the claim's bound: only
+    // the weights the checker derives from the checked rewards can reject it.
+    let positive = availability_with_claims(
+        zero_claim(),
+        "reward duration on Server::tick = 1000;\nreward duration on Server::repair = 1001;\n",
+    );
+    let positive_document = read_weighted_long_run_probability_certificate(
+        &produce(&positive, "Zero"),
+        limits(),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(positive_document.certificate.components.len(), 1);
+    let component = &positive_document.certificate.components[0];
+    assert_eq!(component.value, ratio(1_800_000, 1_801_001));
+    assert!(accepted(&positive, "Zero", &positive_document));
+
+    let offered = rebound(&world, "Zero", &positive_document);
+    let offered_bytes =
+        write_weighted_long_run_probability_certificate(&offered, limits(), &Cancel::new())
+            .unwrap();
+    assert_eq!(
+        check(&world, "Zero", &offered_bytes, &Cancel::new(), limits()),
+        Ok(ExactProbabilityCertificateCheck::Rejected(
+            ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::InequalityFails,
+                at: ProbabilityCertificateLocus::ProductState(component.bias[0].state.clone()),
+            }
+        ))
+    );
 }

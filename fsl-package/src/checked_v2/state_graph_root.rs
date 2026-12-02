@@ -15,6 +15,8 @@
 //! (another role, another ordinal) is [`ClauseRootUnresolved`], a lookup
 //! result and not a package refusal.
 
+use ix_trace_rs::implements;
+
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedPackageV2,
     CheckedSemanticNodeV2, CheckedTerm, ClaimForm,
@@ -23,8 +25,8 @@ use filament_contract_model::{
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_semantics::check::wire_id::WireGraph;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 
 use super::ClauseRootUnresolved;
 
@@ -139,24 +141,36 @@ fn kind_of(node: &CheckedSemanticNodeV2) -> Option<StateGraphKind> {
     }
 }
 
+#[implements("FR-621-AC-31")]
 fn reference(
-    graph: &WireGraph,
     node: &CheckedSemanticNodeV2,
     name: &str,
+    resolve: &impl Fn(&CheckedNodeId) -> Result<NodeKey, WireIdError>,
 ) -> Result<Option<NodeKey>, InternalFault> {
     match slot(node, name) {
-        Some(Slot::Reference(id)) => graph.key(id).map(Some).map_err(|_| BODY_FAULT),
+        Some(Slot::Reference(id)) => resolve(id).map(Some).map_err(|_| BODY_FAULT),
         Some(Slot::Empty) => Ok(None),
         Some(Slot::Other) | None => Err(BODY_FAULT),
     }
 }
 
 /// The claim declared by `node`'s `claim` occurrence `ordinal`.
+#[implements("FR-621-AC-31")]
 fn root(
     graph: &WireGraph,
     node: &CheckedSemanticNodeV2,
     id: &NodeKey,
     ordinal: u64,
+) -> Result<StateGraphRoot, InternalFault> {
+    root_reading(node, id, ordinal, &|id| graph.key(id))
+}
+
+#[implements("FR-621-AC-31")]
+fn root_reading(
+    node: &CheckedSemanticNodeV2,
+    id: &NodeKey,
+    ordinal: u64,
+    resolve: &impl Fn(&CheckedNodeId) -> Result<NodeKey, WireIdError>,
 ) -> Result<StateGraphRoot, InternalFault> {
     Ok(StateGraphRoot {
         occurrence: OccurrenceKey::new(
@@ -167,10 +181,38 @@ fn root(
             ),
         ),
         kind: kind_of(node).ok_or(BODY_FAULT)?,
-        over: reference(graph, node, "over")?,
-        from: reference(graph, node, "from")?,
-        target: reference(graph, node, "target")?.ok_or(BODY_FAULT)?,
+        over: reference(node, "over", resolve)?,
+        from: reference(node, "from", resolve)?,
+        target: reference(node, "target", resolve)?.ok_or(BODY_FAULT)?,
     })
+}
+
+#[implements("FR-621-AC-31", "FR-277-AC-16")]
+pub(crate) fn emitted_identity(
+    graph: &WireGraph,
+    holder: usize,
+    node: &CheckedSemanticNodeV2,
+) -> Result<Option<crate::EmissionIdentity>, InternalFault> {
+    if !is_state_graph(node) {
+        return Ok(None);
+    }
+    if !node
+        .occurrences
+        .iter()
+        .any(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
+    {
+        return Ok(None);
+    }
+    graph.keys().get(holder).ok_or(NODE_ID_FAULT)?;
+    let resolve = |id: &CheckedNodeId| graph.key_in_row(holder, id);
+    kind_of(node).ok_or(BODY_FAULT)?;
+    let over = reference(node, "over", &resolve)?;
+    reference(node, "from", &resolve)?;
+    reference(node, "target", &resolve)?.ok_or(BODY_FAULT)?;
+    Ok(Some(crate::EmissionIdentity::new(
+        crate::EmissionIdentityKind::StateGraph,
+        over,
+    )))
 }
 
 /// Every declaration of every state-graph claim of `package`: one

@@ -6,6 +6,8 @@
 //! [`ModelSystem`]'s own expansion calls; there is no second contract
 //! evaluator.
 
+use ix_trace_rs::implements;
+
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, Integer, NodeKey, ObjectReference, Value};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -17,7 +19,9 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use super::walk::{rows_of, sorted_contract_findings, stop, walk_of, Applied, Budget, Row, Walk};
+use super::walk::{
+    rows_of, sorted_contract_findings, stop, walk_of, Applied, CandidateCount, Row, Walk,
+};
 use super::{contracts, frames, Application, ModelFinding, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::ExpansionStop;
 
@@ -89,7 +93,7 @@ impl<'a> ModelSystem<'a> {
     /// The `semantic` member of `state`'s key (FR-120 "State, state key and
     /// anchor"), the member a protocol state's key shares (ADR-027 PS-8).
     pub(crate) fn semantic_enc(&self, state: &ModelSimState) -> super::encode::Enc {
-        super::encode::semantic_enc(&self.model, &state.state, self.typing())
+        super::encode::semantic_enc(&self.model, state.state(), self.typing())
     }
 
     /// Every value of `value_type` over the objects of `state`, in FR-120's
@@ -104,9 +108,9 @@ impl<'a> ModelSystem<'a> {
         &self,
         value_type: &filament_exact::ValueType,
         state: &ModelSimState,
-        budget: &mut Budget,
+        budget: &mut CandidateCount,
     ) -> Result<Option<Vec<filament_exact::Value>>, ExpansionStop> {
-        let references: Vec<_> = rows_of(self, &state.state)?
+        let references: Vec<_> = rows_of(self, state.state())?
             .into_iter()
             .map(|row| row.reference)
             .collect();
@@ -165,8 +169,8 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// The candidate budget of one expansion (FR-120 "Post-states").
-    pub(crate) fn budget(&self) -> Budget {
-        Budget::scoped(self.limits.max_candidates, self)
+    pub(crate) fn budget(&self) -> CandidateCount {
+        CandidateCount::scoped(self.limits.max_candidates, self)
     }
 
     /// FR-120's synthesized observation of `state` (FR-120 "Frame and
@@ -217,6 +221,16 @@ impl<'a> ModelSystem<'a> {
         contracts::invariant_alone(&walk_of(self, state, None)?, name)
     }
 
+    /// The same native invariant evaluations without claiming an observation anchor.
+    #[implements("FR-752-AC-22")]
+    pub(super) fn invariant_values(
+        &self,
+        state: &ModelSimState,
+        selected: Option<&str>,
+    ) -> Result<Vec<(ObjectReference, contracts::Verdict)>, ExpansionStop> {
+        contracts::invariant_values(&walk_of(self, state, None)?, selected)
+    }
+
     /// The application `operation` names at `row`, by its declaring type
     /// and name in the row's effective view.
     pub(super) fn application_at(
@@ -226,12 +240,12 @@ impl<'a> ModelSystem<'a> {
     ) -> Option<&Application> {
         if !self
             .types
-            .conforms(row.type_id(), operation.receiver.clone())
+            .conforms(row.type_id().clone(), operation.receiver.clone())
         {
             return None;
         }
         self.applications
-            .get(&row.type_id())?
+            .get(row.type_id())?
             .iter()
             .find(|application| {
                 application.declaring == operation.declaring && application.name == operation.name
@@ -250,7 +264,7 @@ impl<'a> ModelSystem<'a> {
         observed: &ModelSimState,
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
-        budget: &mut Budget,
+        budget: &mut CandidateCount,
     ) -> Result<Applications, ExpansionStop> {
         self.apply_operation_matching(observed, operation, select, None, budget)
     }
@@ -262,7 +276,7 @@ impl<'a> ModelSystem<'a> {
         observed: &ModelSimState,
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
-        budget: &mut Budget,
+        budget: &mut CandidateCount,
     ) -> Result<Recommendations, ExpansionStop> {
         let walk = walk_of(self, observed, None)?;
         let mut contract = Vec::new();
@@ -305,7 +319,7 @@ impl<'a> ModelSystem<'a> {
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
         selected_transitions: Option<&std::collections::BTreeSet<ModelTransition>>,
-        budget: &mut Budget,
+        budget: &mut CandidateCount,
     ) -> Result<Applications, ExpansionStop> {
         let walk = walk_of(self, observed, None)?;
         self.apply_walk(&walk, operation, select, selected_transitions, budget, None)
@@ -320,7 +334,7 @@ impl<'a> ModelSystem<'a> {
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
         selected_transitions: Option<&std::collections::BTreeSet<ModelTransition>>,
-        budget: &mut Budget,
+        budget: &mut CandidateCount,
         mut charged: Option<&mut Vec<(ModelTransition, u64)>>,
     ) -> Result<Applications, ExpansionStop> {
         let mut contract = Vec::new();
@@ -363,7 +377,7 @@ impl<'a> ModelSystem<'a> {
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
         selected_transitions: Option<&std::collections::BTreeSet<ModelTransition>>,
-        budget: &mut Budget,
+        budget: &mut CandidateCount,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
         let mut contract = Vec::new();
         let mut successors = Vec::new();
@@ -407,7 +421,7 @@ impl<'a> ModelSystem<'a> {
         select: &dyn Fn(NodeKey) -> bool,
     ) -> Result<FirstApplication, ExpansionStop> {
         let walk: Walk<'_, '_> = walk_of(self, observed, None)?;
-        for row in rows_of(self, &observed.state)? {
+        for row in rows_of(self, observed.state())? {
             let Some(application) = self.application_at(&row, operation) else {
                 continue;
             };
@@ -496,7 +510,7 @@ fn departure(base: &ModelState, state: &ModelState) -> Option<Departure> {
         if population != other || before.len() != after.len() {
             return None;
         }
-        for ((key, before), (other, after)) in before.iter().zip(after) {
+        for ((key, before), (other, after)) in before.iter().zip(after.iter()) {
             if key != other || before.type_identity != after.type_identity {
                 return None;
             }
@@ -508,7 +522,7 @@ fn departure(base: &ModelState, state: &ModelState) -> Option<Departure> {
                     (Some(left), Some(right)) if identical(left, right) => {}
                     _ => departed.push((
                         population.clone(),
-                        key.clone(),
+                        key.to_string(),
                         field.clone(),
                         Held::of(held)?,
                     )),
@@ -532,7 +546,7 @@ impl<'b> ObservedIdentities<'b> {
     /// No identity yet of an observation of `base`.
     pub(crate) fn new(base: &'b ModelSimState) -> Self {
         Self {
-            base: &base.state,
+            base: base.state(),
             known: RefCell::new(BTreeMap::new()),
         }
     }
@@ -615,7 +629,7 @@ impl<'a> ModelSystem<'a> {
     /// `state` as an observation the application memo identifies by its
     /// model key bytes and anchor.
     pub(crate) fn observed<'s>(&self, state: Cow<'s, ModelSimState>) -> Observed<'s> {
-        let key = super::encode::model_key(&self.model, &state.state, self.typing());
+        let key = super::encode::model_key(&self.model, state.state(), self.typing());
         let identity = self
             .canonical()
             .to_vec(
@@ -649,7 +663,8 @@ impl<'a> ModelSystem<'a> {
                 system: self,
                 state: observed.state(),
                 observation: Observation::clone(observation),
-                rows: rows_of(self, &observed.state().state)?,
+                rows: rows_of(self, observed.state().state())?,
+                selected_cache: RefCell::new(BTreeMap::new()),
                 enforcement: None,
                 // Protocol attempts have no timed-profile selector authority.
                 // check_protocol_bounds runs the model's requires-bound
@@ -657,6 +672,7 @@ impl<'a> ModelSystem<'a> {
                 clock_selectors: None,
                 post_presence: None,
                 candidate_visitor: None,
+                omitted_preconditions: None,
                 visitor_stopped: std::cell::Cell::new(false),
                 retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
             }),
@@ -702,7 +718,7 @@ impl<'a> ModelSystem<'a> {
         state: Cow<'s, ModelSimState>,
         identities: &ObservedIdentities<'_>,
     ) -> Observed<'s> {
-        let Some(departure) = departure(identities.base, &state.state) else {
+        let Some(departure) = departure(identities.base, state.state()) else {
             return self.observed(state);
         };
         let key = (format!("{:?}", state.anchor()), departure);
@@ -753,7 +769,7 @@ impl<'a> ModelSystem<'a> {
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
         selected_transitions: Option<&BTreeSet<ModelTransition>>,
-        budget: &mut Budget,
+        budget: &mut CandidateCount,
     ) -> Result<Arc<Applications>, ExpansionStop> {
         let at = (attempt.to_owned(), selected_transitions.cloned(), false);
         if let Some((AppliedKind::Applications(found, _), charged)) =
@@ -814,7 +830,7 @@ impl<'a> ModelSystem<'a> {
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
         selected_transitions: Option<&BTreeSet<ModelTransition>>,
-        budget: &mut Budget,
+        budget: &mut CandidateCount,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
         let at = (attempt.to_owned(), selected_transitions.cloned(), true);
         if let Some((AppliedKind::Enabled(found), charged)) =
@@ -849,6 +865,12 @@ impl<'a> ModelSystem<'a> {
             .observations
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Forget every memoized application, so a later expansion meets the
+    /// state's cuts and findings again.
+    pub(crate) fn forget_applications(&self) {
+        self.lock_applied().clear();
     }
 
     /// The remembered application `at` of the observed state `identity`.
@@ -892,7 +914,7 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::json;
 
-    use super::super::walk::{rows_of, Budget};
+    use super::super::walk::{rows_of, CandidateCount};
     use super::{Applications, OperationRef};
     use crate::simulation::expansion::ExpansionLimit;
     use crate::simulation::sampled::world::{initial, Model, Operation, World};
@@ -947,16 +969,16 @@ mod tests {
         let world = World::new(&cells());
         let system = world.system();
         let state = initial(&system);
-        let [row] = <[_; 1]>::try_from(rows_of(&system, &state.state).expect("rows"))
+        let [row] = <[_; 1]>::try_from(rows_of(&system, state.state()).expect("rows"))
             .unwrap_or_else(|_| panic!("one cell"));
         let operation = OperationRef {
-            declaring: row.type_id(),
+            declaring: row.type_id().clone(),
             name: "set",
-            receiver: row.type_id(),
+            receiver: row.type_id().clone(),
         };
         let select = |_| true;
 
-        let mut every = Budget::new(u64::MAX);
+        let mut every = CandidateCount::new(u64::MAX);
         let all = system
             .apply_operation_matching(&state, &operation, &select, None, &mut every)
             .expect("applies");
@@ -968,7 +990,7 @@ mod tests {
         assert_eq!(transitions.len(), 4, "one successor per argument");
         let selected: BTreeSet<ModelTransition> = transitions[1..3].iter().cloned().collect();
 
-        let mut alone = Budget::new(u64::MAX);
+        let mut alone = CandidateCount::new(u64::MAX);
         let fresh = system
             .apply_operation_matching(&state, &operation, &select, Some(&selected), &mut alone)
             .expect("applies");
@@ -983,11 +1005,11 @@ mod tests {
                 &operation,
                 &select,
                 None,
-                &mut Budget::new(u64::MAX),
+                &mut CandidateCount::new(u64::MAX),
             )
             .expect("applies");
 
-        let mut exact = Budget::new(charge);
+        let mut exact = CandidateCount::new(charge);
         let restricted = system
             .apply_attempt(
                 "a",
@@ -1007,7 +1029,7 @@ mod tests {
             &operation,
             &select,
             Some(&selected),
-            &mut Budget::new(charge - 1),
+            &mut CandidateCount::new(charge - 1),
         );
         assert_eq!(
             stopped.err().map(|stop| stop.limit),

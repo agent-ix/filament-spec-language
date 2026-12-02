@@ -10,6 +10,7 @@ use fsl_replay::{
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
+use std::sync::Arc;
 
 use crate::refinement_fixture::{
     cas_refines_counter, cas_state, key, mutated, spec_state, Variant, World, CAS, SPEC, THIRD,
@@ -82,7 +83,10 @@ fn the_image_object_keeps_its_key_and_takes_the_mapped_type() {
     )
     .expect("the state maps");
     let objects = &mapped.visible.populations[&key(SPEC, "counters")];
-    assert_eq!(objects.keys().collect::<Vec<_>>(), ["c"]);
+    assert_eq!(
+        objects.keys().map(|key| key.as_ref()).collect::<Vec<_>>(),
+        ["c"]
+    );
     assert_eq!(objects["c"].type_identity, key(SPEC, "Counter"));
     assert_eq!(mapped.visible.populations.len(), 1);
 }
@@ -152,7 +156,12 @@ fn an_object_of_an_unmapped_type_is_reported_not_dropped() {
     let world = World::new(&cas_refines_counter());
     let mut state = cas_state(1, 0, false, 0, true);
     let stray = key(CAS, "Stray");
-    for object in state.populations.values_mut().flat_map(|o| o.values_mut()) {
+    for object in state
+        .populations
+        .values_mut()
+        .flat_map(|objects| Arc::make_mut(objects).values_mut())
+    {
+        let object = Arc::make_mut(object);
         object.type_identity = stray.clone();
     }
     let MappingFailure::Undetermined(undetermined) = failure(&world, UNLIMITED, &state) else {
@@ -200,7 +209,12 @@ fn an_object_of_an_admitted_subtype_with_no_object_row_is_undetermined() {
     );
     let mut state = cas_state(1, 0, false, 0, true);
     let sub = key(CAS, "SubCounter");
-    for object in state.populations.values_mut().flat_map(|o| o.values_mut()) {
+    for object in state
+        .populations
+        .values_mut()
+        .flat_map(|objects| Arc::make_mut(objects).values_mut())
+    {
+        let object = Arc::make_mut(object);
         object.type_identity = sub.clone();
     }
     let MappingFailure::Undetermined(undetermined) = failure(&world, UNLIMITED, &state) else {
@@ -253,7 +267,12 @@ fn a_system_over_another_model_than_the_refinements_is_a_wrong_system() {
 fn a_state_the_evaluator_cannot_observe_is_a_fault() {
     let world = World::new(&cas_refines_counter());
     let mut state = cas_state(1, 0, false, 0, true);
-    for object in state.populations.values_mut().flat_map(|o| o.values_mut()) {
+    for object in state
+        .populations
+        .values_mut()
+        .flat_map(|objects| Arc::make_mut(objects).values_mut())
+    {
+        let object = Arc::make_mut(object);
         object.fields.remove(&key(CAS, "Counter/value"));
     }
     let MappingFailure::Fault(code) = failure(&world, UNLIMITED, &state) else {

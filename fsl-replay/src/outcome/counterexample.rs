@@ -3,27 +3,38 @@
 //! (FR-286 "Analyze items and their counterexamples"): FSpec FR-364's
 //! `TemporalCounterexample` over a model subject, and canonical assignments.
 
+use crate::written_operation::OperationIdentities;
 use crate::{TaskProductTransition, TaskTransitionIdentity};
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::protocol::{
-    blocked_json, fairness_json, location_json, send_record_json, transition_json,
-    ProtocolFairness, ProtocolTransition,
+    blocked_json, fairness_json, location_json, ProtocolFairness, ProtocolTransition,
 };
 use fsl_eval::simulation::SubjectTransition;
 use fsl_foundation::node_wire::node_key_to_json;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 use serde_json::{json, Value as Json};
 use std::any::{Any, TypeId};
 
-use super::{undefined_reason, TimedStateWire, TimedTransitionWire};
+use super::undefined_reason;
 use crate::model_check::counterexample::{
     ClosureStutter, CounterexampleKind, ModelStep, Race, StepSite, TemporalCounterexample,
     UndefinedEvaluation, UndefinedLocus,
 };
 use crate::refinement::{RefinementFailure, StepRejection};
+use crate::shared_wire::graph_evidence::{
+    GraphArm, GraphBinding, GraphEvidenceDocument, GraphEvidenceTag, GraphInstanceDocument,
+    GraphUndefinedDocument, GraphWhereDocument, GraphWitnessDocument, ModelPathDocument,
+    ModelPathTag, PredicateLetter, UndefinedEvaluationTag,
+};
+use crate::shared_wire::{
+    protocol_send_record_wire, protocol_transition_wire, write_reference_identities,
+    ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect, WireDefectKind,
+};
+use crate::spine::{ModelStepRead, ModelTransitionRead, StepTag};
 
 /// Why a counterexample has no wire spelling here.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -31,6 +42,68 @@ pub enum CounterexampleWireError {
     /// The counterexample's member has no FR-286 spelling yet.
     #[error("the counterexample's {0} has no wire spelling")]
     Unspelled(&'static str),
+    /// The item reads the populations of another model, which the record does
+    /// not carry (FSpec FR-485-AC-20).
+    #[error("the counterexample's item reads the models {models:?}")]
+    CrossModelState {
+        /// The context model's name, then each other model's the item reads,
+        /// in ascending declaration key.
+        models: Vec<String>,
+    },
+}
+
+/// The checked type and enum declarations used to spell probabilistic values.
+/// This keeps one coherent value schema together at the counterexample wire
+/// boundary.
+pub struct ProbabilisticValueSchema<'a> {
+    types: &'a filament_semantic_value::declaration::TypeEnvironment,
+    variants: &'a [fsl_semantics::check::VariantTypeDeclaration],
+    enums: &'a [fsl_semantics::check::EnumBinding],
+    enum_members: Option<&'a filament_semantic_value::enumeration::EnumMemberIndex>,
+}
+
+impl<'a> ProbabilisticValueSchema<'a> {
+    /// Build the schema from the checked type, variant and source enum
+    /// declarations.
+    pub fn new(
+        types: &'a filament_semantic_value::declaration::TypeEnvironment,
+        variants: &'a [fsl_semantics::check::VariantTypeDeclaration],
+        enums: &'a [fsl_semantics::check::EnumBinding],
+    ) -> Self {
+        Self {
+            types,
+            variants,
+            enums,
+            enum_members: None,
+        }
+    }
+
+    /// Add the authenticated enum-member index for values that use enums.
+    #[must_use]
+    pub fn with_enum_members(
+        mut self,
+        enum_members: &'a filament_semantic_value::enumeration::EnumMemberIndex,
+    ) -> Self {
+        self.enum_members = Some(enum_members);
+        self
+    }
+
+    fn encode(&self, value: &Value) -> Option<Json> {
+        match self.enum_members {
+            Some(enum_members) => fsl_eval::simulation::model::typed_value_json_with_enum_members(
+                value,
+                self.types,
+                self.variants,
+                enum_members,
+            ),
+            None => fsl_eval::simulation::model::typed_value_json(
+                value,
+                self.types,
+                self.variants,
+                self.enums,
+            ),
+        }
+    }
 }
 
 /// Why a temporal counterexample document failed its typed FR-364 readback.
@@ -239,8 +312,26 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
 /// The model alphabet reads the formula-kind, unfair, untimed-interval subset
 /// of the model arm that [`read_task_temporal_document`] reads.
 #[allow(private_bounds)] // The reader accepts only subject types with sealed FR-364 spellings.
+#[implements("FSpec-FR-190-AC-33")]
 pub fn read_temporal_counterexample<T: Spelling + Clone + 'static>(
     document: &Json,
+) -> Result<TemporalCounterexample<T>, TemporalCounterexampleReadRefusal> {
+    read_temporal_counterexample_in(document, &OperationIdentities::default())
+}
+
+/// [`read_temporal_counterexample`] for the checked package whose source
+/// operations are `operations`: a model step whose `operation` is the
+/// qualified-name URI of one of them is restored to that operation's
+/// declaration identity text (FR-120), which replay compares against. Any
+/// other `operation` is read as [`read_temporal_counterexample`] reads it.
+///
+/// # Errors
+/// As [`read_temporal_counterexample`].
+#[allow(private_bounds)] // The reader accepts only subject types with sealed FR-364 spellings.
+#[implements("FR-120-AC-40")]
+pub fn read_temporal_counterexample_in<T: Spelling + Clone + 'static>(
+    document: &Json,
+    operations: &OperationIdentities,
 ) -> Result<TemporalCounterexample<T>, TemporalCounterexampleReadRefusal> {
     let model_alphabet = TypeId::of::<T>() == TypeId::of::<ModelTransition>();
     let read = read_document(document, model_alphabet)?;
@@ -267,8 +358,14 @@ pub fn read_temporal_counterexample<T: Spelling + Clone + 'static>(
                 },
             });
         };
+        let transition = operations.restore(transition.clone()).map_err(|_| {
+            TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "invalid-value",
+                pointer: format!("/prefix/{index}/transition/operation"),
+            }
+        })?;
         prefix.push(ModelStep {
-            transition: transition.clone(),
+            transition,
             post_state: step.post_state.clone(),
             delay: step.delay.clone(),
         });
@@ -311,12 +408,12 @@ pub fn read_task_temporal_document(
 /// `closure-stutter` step into [`TemporalCounterexample::closure_stutters`]
 /// when `closure_alphabet`, which only the model alphabet has. Where the
 /// alphabet has none the step is the alphabet refusal of any foreign step.
+#[ix_trace_rs::string_edge]
 fn read_document(
     document: &Json,
     closure_alphabet: bool,
 ) -> Result<TaskProductCounterexampleDocument, TemporalCounterexampleReadRefusal> {
     use crate::{TaskTransitionAction as Action, TaskTransitionIdentity};
-    use base64::Engine;
     use filament_exact::Integer;
 
     fn malformed(
@@ -379,80 +476,36 @@ fn read_document(
         Rational::new(integer("numerator")?, integer("denominator")?)
             .map_err(|_| malformed("invalid-value", pointer))
     }
+    fn shared_defect(pointer: &str, defect: WireDefect) -> TemporalCounterexampleReadRefusal {
+        let at = format!("{pointer}{}", defect.pointer);
+        match defect.kind {
+            WireDefectKind::Missing => malformed("missing-member", at),
+            WireDefectKind::UnknownMember => malformed("unknown-member", at),
+            WireDefectKind::WrongKind => malformed("wrong-value-kind", at),
+            WireDefectKind::Invalid => malformed("invalid-value", at),
+            WireDefectKind::UnknownVariant => {
+                TemporalCounterexampleReadRefusal::TraceAlphabet { pointer: at }
+            }
+        }
+    }
     fn source_transition(
         value: &Json,
         pointer: &str,
     ) -> Result<ModelTransition, TemporalCounterexampleReadRefusal> {
-        exact_members(
-            value,
-            &["type", "operation", "receiver", "arguments"],
-            &[],
-            pointer,
-        )?;
-        if required(value, "type", pointer)?.as_str() != Some("transition") {
-            return Err(TemporalCounterexampleReadRefusal::TraceAlphabet {
-                pointer: format!("{pointer}/type"),
-            });
-        }
-        let operation_wire = required(value, "operation", pointer)?;
-        // FR-364 carries source operations as their stable node URI. Recover
-        // the canonical node/package identity used by ModelTransition. Other
-        // canonical operation identities, including a model arm's structured
-        // operation value, are preserved verbatim.
-        let operation_value = match operation_wire {
-            Json::String(operation) => match serde_json::from_str::<Json>(operation) {
-                Ok(value) => value,
-                Err(_) if operation.starts_with("ix://") => {
-                    let mut parts = operation
-                        .strip_prefix("ix://")
-                        .unwrap_or_default()
-                        .split('/');
-                    let owner = parts.next().filter(|part| !part.is_empty());
-                    let repository = parts.next().filter(|part| !part.is_empty());
-                    let package = owner
-                        .zip(repository)
-                        .map(|(owner, repository)| format!("{owner}/{repository}"))
-                        .ok_or_else(|| {
-                            malformed("invalid-value", format!("{pointer}/operation"))
-                        })?;
-                    json!({"node": operation, "package": package})
-                }
-                Err(_) => Json::String(operation.clone()),
-            },
-            Json::Object(_) => operation_wire.clone(),
-            _ => {
-                return Err(malformed(
-                    "wrong-value-kind",
-                    format!("{pointer}/operation"),
-                ))
-            }
-        };
-        let receiver = match required(value, "receiver", pointer)? {
-            Json::Null => None,
-            value => Some(
-                serde_json::to_string(value)
-                    .map_err(|_| malformed("invalid-value", format!("{pointer}/receiver")))?,
-            ),
-        };
-        let arguments = required(value, "arguments", pointer)?
-            .as_array()
-            .ok_or_else(|| malformed("wrong-value-kind", format!("{pointer}/arguments")))?
-            .iter()
-            .enumerate()
-            .map(|(index, value)| {
-                serde_json::to_string(value)
-                    .map_err(|_| malformed("invalid-value", format!("{pointer}/arguments/{index}")))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        ModelTransition::new(
-            serde_json::to_string(&operation_value)
-                .map_err(|_| malformed("invalid-value", format!("{pointer}/operation")))?,
-            receiver,
-            arguments,
-            quire_canonical::Limits::new(u64::MAX),
-        )
-        .map_err(|_| malformed("invalid-value", pointer))
+        TransitionIdentity::read(value)
+            .map(TransitionIdentity::into_model)
+            .map_err(|defect| shared_defect(pointer, defect))
     }
+    /// The `post_state` of the step at `pointer`.
+    fn post_state_key(
+        value: &Json,
+        pointer: &str,
+    ) -> Result<fsl_eval::simulation::StateKey, TemporalCounterexampleReadRefusal> {
+        StateLocus::read(required(value, "post_state", pointer)?)
+            .map(StateLocus::into_key)
+            .map_err(|defect| shared_defect(&format!("{pointer}/post_state"), defect))
+    }
+    #[ix_trace_rs::string_edge]
     fn task_transition(
         value: &Json,
         pointer: &str,
@@ -556,9 +609,11 @@ fn read_document(
                 .transpose()?,
         })
     }
+    #[ix_trace_rs::string_edge]
     fn check_step_shape(
         value: &Json,
         pointer: &str,
+        model_alphabet: bool,
     ) -> Result<(), TemporalCounterexampleReadRefusal> {
         exact_members(value, &["transition", "post_state"], &["delay"], pointer)?;
         let transition_pointer = format!("{pointer}/transition");
@@ -600,22 +655,22 @@ fn read_document(
                 exact_members(transition, &["type"], &[], &transition_pointer)
             }
         }?;
+        // The spelling of the key is read with the step; only its shape here.
         let state = required(value, "post_state", pointer)?;
-        exact_members(state, &["key"], &[], &format!("{pointer}/post_state"))?;
-        if required(state, "key", &format!("{pointer}/post_state"))?
-            .as_str()
-            .is_none()
-        {
-            return Err(malformed(
-                "wrong-value-kind",
-                format!("{pointer}/post_state/key"),
-            ));
+        match StateLocus::read(state) {
+            Err(defect) if defect.kind != WireDefectKind::Invalid => {
+                return Err(shared_defect(&format!("{pointer}/post_state"), defect));
+            }
+            _ => {}
         }
-        // A source step of the model alphabet may omit its delay; a task step
-        // and the terminal stutter carry theirs (FR-237 "Reading the wire"). A
-        // closure stutter carries none, and a `delay` member is read so that
-        // replay can refuse it at its own pointer.
-        if matches!(kind, "transition" | "closure-stutter") && value.get("delay").is_none() {
+        // A source step may omit its delay, and a task step carries its own
+        // (FR-237 "Reading the wire"). The terminal stutter carries a delay
+        // over a task product and none over the model alphabet. A closure
+        // stutter carries none, and a `delay` member is read so that replay can
+        // refuse it at its own pointer.
+        let delay_optional = matches!(kind, "transition" | "closure-stutter")
+            || (model_alphabet && kind == "terminal-stutter");
+        if delay_optional && value.get("delay").is_none() {
             return Ok(());
         }
         let _ = rational(
@@ -624,6 +679,7 @@ fn read_document(
         )?;
         Ok(())
     }
+    #[ix_trace_rs::string_edge]
     fn parse_step(
         value: &Json,
         pointer: &str,
@@ -645,22 +701,12 @@ fn read_document(
             _ => {
                 return Err(TemporalCounterexampleReadRefusal::TraceAlphabet {
                     pointer: format!("{transition_pointer}/type"),
-                })
+                });
             }
         };
-        let post_state = required(
-            required(value, "post_state", pointer)?,
-            "key",
-            &format!("{pointer}/post_state"),
-        )?
-        .as_str()
-        .ok_or_else(|| malformed("wrong-value-kind", format!("{pointer}/post_state/key")))?;
-        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(post_state)
-            .map_err(|_| malformed("invalid-value", format!("{pointer}/post_state/key")))?;
         Ok(ModelStep {
             transition,
-            post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
+            post_state: post_state_key(value, pointer)?,
             delay: value
                 .get("delay")
                 .map(|delay| rational(delay, &format!("{pointer}/delay")))
@@ -673,19 +719,10 @@ fn read_document(
         site: StepSite,
     ) -> Result<ClosureStutter, TemporalCounterexampleReadRefusal> {
         let pointer = site.pointer();
-        let key = required(
-            required(value, "post_state", &pointer)?,
-            "key",
-            &format!("{pointer}/post_state"),
-        )?
-        .as_str()
-        .ok_or_else(|| malformed("wrong-value-kind", format!("{pointer}/post_state/key")))?;
-        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(key)
-            .map_err(|_| malformed("invalid-value", format!("{pointer}/post_state/key")))?;
+        let post_state = post_state_key(value, &pointer)?;
         Ok(ClosureStutter {
             site,
-            post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
+            post_state,
             delay: value
                 .get("delay")
                 .map(|delay| rational(delay, &format!("{pointer}/delay")))
@@ -756,10 +793,10 @@ fn read_document(
     // Shape-check the entire payload before classifying a foreign transition
     // alphabet, so a later malformed member wins over an earlier type.
     for (index, step) in prefix.iter().enumerate() {
-        check_step_shape(step, &format!("/prefix/{index}"))?;
+        check_step_shape(step, &format!("/prefix/{index}"), closure_alphabet)?;
     }
     for (index, step) in looped.iter().enumerate() {
-        check_step_shape(step, &format!("/loop/{index}"))?;
+        check_step_shape(step, &format!("/loop/{index}"), closure_alphabet)?;
     }
     let initial_state = required(document, "initial_state", "")?
         .as_u64()
@@ -898,12 +935,12 @@ fn rational(value: &Rational) -> Json {
 }
 
 fn state(key: &fsl_eval::simulation::StateKey) -> Result<Json, CounterexampleWireError> {
-    serde_json::to_value(TimedStateWire::from(key))
+    serde_json::to_value(StateLocus::from(key))
         .map_err(|_| CounterexampleWireError::Unspelled("state key"))
 }
 
 fn model_transition(identity: &ModelTransition) -> Result<Json, CounterexampleWireError> {
-    serde_json::to_value(TimedTransitionWire::from(identity))
+    serde_json::to_value(TransitionIdentity::borrowed(identity))
         .map_err(|_| CounterexampleWireError::Unspelled("transition"))
 }
 
@@ -977,14 +1014,18 @@ impl Spelling for TaskProductTransition {
 }
 
 impl Spelling for ProtocolTransition {
+    #[implements("FR-741-AC-7")]
     fn transition(&self) -> Result<Json, CounterexampleWireError> {
-        transition_json(self).ok_or(CounterexampleWireError::Unspelled("protocol transition"))
+        let unspelled = || CounterexampleWireError::Unspelled("protocol transition");
+        protocol_transition_wire(self).ok_or_else(unspelled)
     }
 
+    #[implements("FR-741-AC-7")]
     fn send_record(&self) -> Result<Option<Json>, CounterexampleWireError> {
         ProtocolTransition::send_record(self)
             .map(|record| {
-                send_record_json(record).ok_or(CounterexampleWireError::Unspelled("send record"))
+                let unspelled = || CounterexampleWireError::Unspelled("send record");
+                protocol_send_record_wire(record).ok_or_else(unspelled)
             })
             .transpose()
     }
@@ -1008,7 +1049,25 @@ fn step<T: Spelling>(step: &ModelStep<T>) -> Result<Json, CounterexampleWireErro
     Ok(written)
 }
 
-fn reference(reference: &ObjectReference) -> Result<Json, CounterexampleWireError> {
+/// `reference` as FSpec FR-181 typed canonical form, the `TypedValue`
+/// reference every result writes (graph evidence, a counterexample or exact
+/// entry binding, a protocol subject): its identity is the lowercase
+/// hexadecimal of the key's UTF-8 bytes.
+#[implements("FR-628-AC-4", "FR-741-AC-7")]
+pub(super) fn typed_reference(
+    reference_value: &ObjectReference,
+) -> Result<Json, CounterexampleWireError> {
+    let mut written = engine_reference(reference_value)?;
+    write_reference_identities(&mut written, "")
+        .map_err(|_| CounterexampleWireError::Unspelled("object reference"))?;
+    Ok(written)
+}
+
+/// `reference` in the engine's own spelling, its identity the key text. A
+/// transition identity holds its receiver in this spelling and its writer
+/// respells it; every other written reference goes through
+/// [`typed_reference`].
+fn engine_reference(reference: &ObjectReference) -> Result<Json, CounterexampleWireError> {
     fsl_eval::simulation::model::value_json(&Value::Reference(reference.clone()))
         .ok_or(CounterexampleWireError::Unspelled("object reference"))
 }
@@ -1073,88 +1132,233 @@ pub(super) fn sampled_undefined_wire(
 }
 
 /// A `binding` member (FSpec FR-410): the typed reference, or `null`.
-pub(super) fn binding_wire(
+#[implements("FR-267-AC-32")]
+pub(crate) fn binding_wire(
     binding: Option<&ObjectReference>,
 ) -> Result<Json, CounterexampleWireError> {
-    binding.map_or(Ok(Json::Null), reference)
+    binding.map_or(Ok(Json::Null), typed_reference)
 }
 
-/// Why `witness` cannot be written to a verdict's `witnesses`: the first
-/// member with no schema-valid spelling.
-pub(super) fn witness_omission(
-    witness: &crate::statistical::SampledWitness,
-) -> super::WitnessOmission {
-    use crate::statistical::{MeasureValue, WitnessValue};
+/// The declarations of the sampled subject a witness is spelled with.
+pub trait WitnessDeclarations {
+    /// `value` in FSpec FR-181 typed canonical form; `None` when it has none.
+    fn typed_value(&self, value: &filament_exact::Value) -> Option<Json>;
+
+    /// `transition` as an FSpec FR-181 transition identity; `None` when a
+    /// member of it has no spelling.
+    fn transition(&self, transition: &ModelTransition) -> Option<Json>;
+
+    /// `transition` without its random arguments (ADR-024 PM-2); `None` for
+    /// an operation the subject does not apply.
+    fn scheduled(&self, transition: &ModelTransition) -> Option<ModelTransition>;
+}
+
+/// [`WitnessDeclarations`] over a sampled model subject: the engine's typed
+/// form of each value and transition, its object identities spelled by the
+/// shared FSpec FR-181 writer.
+pub struct SampledSpelling<'s, 'r> {
+    system: &'s fsl_eval::simulation::model::ModelSystem<'r>,
+}
+
+impl<'s, 'r> SampledSpelling<'s, 'r> {
+    /// Spell with the declarations of the subject that was sampled.
+    pub fn new(system: &'s fsl_eval::simulation::model::ModelSystem<'r>) -> Self {
+        Self { system }
+    }
+}
+
+impl WitnessDeclarations for SampledSpelling<'_, '_> {
+    fn typed_value(&self, value: &filament_exact::Value) -> Option<Json> {
+        let mut written = self.system.typed_value(value)?;
+        write_reference_identities(&mut written, "").ok()?;
+        Some(written)
+    }
+
+    fn transition(&self, transition: &ModelTransition) -> Option<Json> {
+        model_transition(transition).ok()
+    }
+
+    fn scheduled(&self, transition: &ModelTransition) -> Option<ModelTransition> {
+        self.system.scheduled_transition(transition)
+    }
+}
+
+/// The scheduled identity of `transition`, spelled.
+fn scheduled_wire(
+    transition: &ModelTransition,
+    declarations: &dyn WitnessDeclarations,
+) -> Option<Json> {
+    declarations.transition(&declarations.scheduled(transition)?)
+}
+
+/// One sampled witness step (FSpec FR-410 "Sampled witness"): its transition
+/// and post-state, its scheduled identity, its random values, its delay over
+/// a timed subject, every draw it consumed in consumption order and its
+/// rewards. A stutter step is the `stutter` arm with no draw and no reward.
+///
+/// The error is the pointer, rooted at the step, of the first member with no
+/// spelling.
+#[implements("FSpec-FR-410-AC-6")]
+fn sampled_step_wire(
+    step: &fsl_eval::simulation::SampledStep,
+    declarations: &dyn WitnessDeclarations,
+) -> Result<Json, String> {
     use fsl_eval::simulation::model::TransitionId;
-    if matches!(witness.value, WitnessValue::Measure(MeasureValue::Censored)) {
-        return super::WitnessOmission::CensoredMeasure;
+    use fsl_eval::simulation::DrawValue;
+    let post_state = state(&step.post_state).map_err(|_| "/post_state".to_owned())?;
+    let TransitionId::Operation(transition) = &step.transition else {
+        return Ok(json!({
+            "transition": {"type": "stutter"},
+            "post_state": post_state,
+            "scheduled": {"type": "stutter"},
+            "random": [],
+            "draws": [],
+            "rewards": [],
+        }));
+    };
+    let identity = declarations
+        .transition(transition)
+        .ok_or_else(|| "/transition".to_owned())?;
+    let scheduled =
+        scheduled_wire(transition, declarations).ok_or_else(|| "/scheduled".to_owned())?;
+    let mut random = Vec::with_capacity(step.random.len());
+    for (index, value) in step.random.iter().enumerate() {
+        random.push(
+            declarations
+                .typed_value(value)
+                .ok_or_else(|| format!("/random/{index}"))?,
+        );
     }
-    if witness
-        .steps
-        .iter()
-        .any(|step| matches!(step.transition, TransitionId::Stutter))
-    {
-        return super::WitnessOmission::TerminalStutterStep;
+    let mut draws = Vec::with_capacity(step.draws.len());
+    for (index, draw) in step.draws.iter().enumerate() {
+        draws.push(match &draw.value {
+            DrawValue::Delay { identity, delay } => json!({
+                "choice": draw.choice,
+                "delay": {
+                    "identity": scheduled_wire(identity, declarations)
+                        .ok_or_else(|| format!("/draws/{index}/delay/identity"))?,
+                    "delay": rational(delay),
+                },
+            }),
+            DrawValue::Item { selected } => json!({
+                "choice": draw.choice.ok_or_else(|| format!("/draws/{index}/choice"))?,
+                "item": selected,
+            }),
+        });
     }
-    super::WitnessOmission::ScheduledIdentityNotSpellable
+    let mut rewards = Vec::with_capacity(step.rewards.len());
+    for (index, (name, value)) in step.rewards.iter().enumerate() {
+        rewards.push(json!({
+            "name": name.as_str(),
+            "value": declarations
+                .typed_value(value)
+                .ok_or_else(|| format!("/rewards/{index}/value"))?,
+        }));
+    }
+    let mut written = json!({
+        "transition": identity,
+        "post_state": post_state,
+        "scheduled": scheduled,
+        "random": random,
+        "draws": draws,
+        "rewards": rewards,
+    });
+    if let Some(delay) = &step.delay {
+        written["delay"] = rational(delay);
+    }
+    Ok(written)
 }
 
-/// One sampled witness (FSpec FR-410 "Sampled witness"), its drawn values
-/// spelled with the package's declarations. The schema requires each step's
-/// `scheduled` as a `TypedValue` that cannot hold the scheduled identity, so
-/// no witness is spelled yet: the first member with no spelling is the error.
+/// A timed run's `end` (FSpec FR-410 "Sampled witness"): the crossing step,
+/// a time-lock with its state and stamp, a dense idle tail or a window read
+/// in full. The error is the pointer, rooted at `end`, of the first member
+/// with no spelling.
+fn sampled_end_wire(
+    end: &fsl_eval::simulation::SampleEnd,
+    declarations: &dyn WitnessDeclarations,
+) -> Result<Json, String> {
+    use fsl_eval::simulation::SampleEnd;
+    Ok(match end {
+        SampleEnd::Crossing(step) => json!({
+            "type": "crossing",
+            "step": sampled_step_wire(step, declarations).map_err(|at| format!("/step{at}"))?,
+        }),
+        SampleEnd::DenseIdleTail => json!({"type": "idle-tail"}),
+        SampleEnd::Complete => json!({"type": "complete"}),
+        SampleEnd::TimeLock { state: key, stamp } => json!({
+            "type": "time-lock",
+            "state": state(key).map_err(|_| "/state".to_owned())?,
+            "stamp": rational(stamp),
+        }),
+    })
+}
+
+/// One sampled witness (FSpec FR-410 "Sampled witness"), its values spelled
+/// with the sampled subject's `declarations`: each step's scheduled identity,
+/// random values, draws in consumption order and rewards, and over a timed
+/// subject the run's `end`. A timed long-run walk's witness ends `complete`:
+/// it draws no step from its last position and has no window.
 ///
 /// # Errors
 ///
-/// [`super::WitnessOmission`] naming why the witness is left out.
+/// [`super::UnspelledMember`] naming the first member with no spelling; a
+/// censored measure needs its finite horizon.
+#[implements("FSpec-FR-410-AC-7")]
+#[implements("FSpec-FR-410-AC-14")]
 pub fn sampled_witness_wire(
     witness: &crate::statistical::SampledWitness,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-    variants: &[fsl_semantics::check::VariantTypeDeclaration],
-) -> Result<Json, super::WitnessOmission> {
-    use crate::statistical::{MeasureValue, WitnessValue};
-    use fsl_eval::simulation::model::TransitionId;
-    let omitted = |_| witness_omission(witness);
-    let _value = match &witness.value {
+    declarations: &dyn WitnessDeclarations,
+) -> Result<Json, super::UnspelledMember> {
+    use crate::statistical::{MeasureHorizon, MeasureValue, WitnessValue};
+    let unspelled = |at: String| super::UnspelledMember { at };
+    let value = match &witness.value {
         WitnessValue::Event(holds) => json!({"type": "event", "value": holds}),
         WitnessValue::Fraction(fraction) | WitnessValue::Measure(MeasureValue::Value(fraction)) => {
             json!({"type": "measure", "value": {"value": rational(fraction)}})
         }
-        WitnessValue::Measure(MeasureValue::Censored) => return Err(witness_omission(witness)),
+        WitnessValue::Measure(MeasureValue::Censored { horizon }) => {
+            let Some(horizon) = horizon else {
+                return Err(unspelled("/value/horizon".to_owned()));
+            };
+            let horizon = match horizon {
+                MeasureHorizon::Steps(value) => json!({
+                    "value": {"numerator": value.to_string(), "denominator": "1"}
+                }),
+                MeasureHorizon::Time { value, unit } => json!({
+                    "value": rational(value),
+                    "unit": unit,
+                }),
+            };
+            json!({"type": "censored", "horizon": horizon})
+        }
         WitnessValue::Undefined(evaluation) => {
             sampled_undefined_wire(&crate::statistical::SampledUndefined {
                 test: witness.test,
                 trace: witness.trace,
                 evaluation: evaluation.clone(),
             })
-            .map_err(omitted)?
+            .map_err(|_| unspelled("/value".to_owned()))?
         }
     };
     let mut steps = Vec::with_capacity(witness.steps.len());
-    for step in &witness.steps {
-        let TransitionId::Operation(transition) = &step.transition else {
-            return Err(witness_omission(witness));
-        };
-        let mut random = Vec::with_capacity(step.random.len());
-        for drawn in &step.random {
-            random.push(
-                fsl_eval::simulation::model::typed_value_json(drawn, types, variants)
-                    .ok_or_else(|| witness_omission(witness))?,
-            );
-        }
-        let mut written = json!({
-            "transition": model_transition(transition).map_err(omitted)?,
-            "post_state": state(&step.post_state).map_err(omitted)?,
-            "random": random,
-        });
-        if let Some(delay) = &step.delay {
-            written["delay"] = rational(delay);
-        }
-        steps.push(written);
+    for (index, step) in witness.steps.iter().enumerate() {
+        steps.push(
+            sampled_step_wire(step, declarations)
+                .map_err(|at| unspelled(format!("/steps/{index}{at}")))?,
+        );
     }
-    // `scheduled` has no spelling, so no step is complete.
-    let _ = steps;
-    Err(super::WitnessOmission::ScheduledIdentityNotSpellable)
+    let mut written = json!({
+        "test": witness.test,
+        "trace_index": witness.trace.to_string(),
+        "steps": steps,
+        "probability": rational(&witness.path_probability),
+        "value": value,
+    });
+    if let Some(end) = &witness.end {
+        written["end"] =
+            sampled_end_wire(end, declarations).map_err(|at| unspelled(format!("/end{at}")))?;
+    }
+    Ok(written)
 }
 
 fn race(race: &Race) -> Result<Json, CounterexampleWireError> {
@@ -1270,6 +1474,11 @@ fn refinement(failure: &RefinementFailure) -> Result<Json, CounterexampleWireErr
             "position": position.to_string(),
             "row": mapping_row(row)?,
         }),
+        RefinementFailure::UndefinedContract { position, clause } => json!({
+            "kind": "UndefinedContract",
+            "position": position.to_string(),
+            "clause": clause,
+        }),
     })
 }
 
@@ -1370,9 +1579,9 @@ fn temporal<T: Spelling>(
     }
     let over_binding = match (&counterexample.over_binding, over) {
         (None, _) => Json::Null,
-        (Some(_), Some(found)) => reference(found)?,
+        (Some(_), Some(found)) => typed_reference(found)?,
         (Some(ModelInstance { .. }), None) => {
-            return Err(CounterexampleWireError::Unspelled("over binding"))
+            return Err(CounterexampleWireError::Unspelled("over binding"));
         }
     };
     let fairness = counterexample
@@ -1435,6 +1644,50 @@ pub fn temporal_wire(
     temporal(counterexample, over, claim, None)
 }
 
+/// FSpec FR-190's test-trace counterexample as FR-364 writes it: the model
+/// trace `steps` from the initial state `initial_state`, `kind` `formula`,
+/// no fairness, and, for a trace that ended at a terminal state the clause is
+/// false on, the one terminal-stutter loop. `over` is the typed reference the
+/// clause's `over` parameter is bound to; the document names the binding by
+/// that reference alone. `final_state` is the key of the trace's last state,
+/// the terminal state a terminal-stutter loop repeats.
+///
+/// # Errors
+///
+/// [`CounterexampleWireError`] as for [`temporal_wire`].
+pub fn test_trace_wire(
+    initial_state: usize,
+    steps: Vec<crate::ModelStep>,
+    over: Option<&ObjectReference>,
+    terminal_stutter: bool,
+    final_state: &fsl_eval::simulation::StateKey,
+) -> Result<Json, CounterexampleWireError> {
+    let entry = steps.len();
+    let behaviour = TemporalCounterexample {
+        initial_state,
+        prefix: steps,
+        over_binding: over.map(|_| ModelInstance {
+            population: filament_checked::key::DeclarationKey {
+                package: String::new(),
+                node: String::new(),
+            },
+            key: String::new(),
+        }),
+        fairness: Vec::new(),
+        kind: CounterexampleKind::Formula,
+        lasso: terminal_stutter.then_some(crate::Lasso {
+            entry,
+            terminal_stutter: true,
+            terminal_stutter_delay: None,
+        }),
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    temporal(&behaviour, over, None, Some(final_state))
+}
+
 /// Serialize a native authored-clause witness with the same model codec.
 /// The supplied terminal key was retained from actual replay, including
 /// when no transition precedes the terminal initial state.
@@ -1493,6 +1746,7 @@ pub enum ReadCounterexample {
 pub fn replay_model_trace_document(
     document: &Json,
     alphabet: TraceAlphabet,
+    operations: &OperationIdentities,
     replay: impl FnOnce(&ReadCounterexample) -> Result<bool, TemporalCounterexampleReadRefusal>,
 ) -> Result<bool, TemporalCounterexampleReadRefusal> {
     let read = match alphabet {
@@ -1505,7 +1759,9 @@ pub fn replay_model_trace_document(
                     recomputed: "queue-growth replay support is required".to_owned(),
                 });
             }
-            ReadCounterexample::Task(read.counterexample)
+            let mut counterexample = read.counterexample;
+            restore_task_operations(&mut counterexample, operations)?;
+            ReadCounterexample::Task(counterexample)
         }
         TraceAlphabet::Model => {
             if document.get("queue_growth").is_some() {
@@ -1514,10 +1770,48 @@ pub fn replay_model_trace_document(
                     pointer: "/queue_growth".to_owned(),
                 });
             }
-            ReadCounterexample::Model(read_temporal_counterexample::<ModelTransition>(document)?)
+            ReadCounterexample::Model(read_temporal_counterexample_in::<ModelTransition>(
+                document, operations,
+            )?)
         }
     };
     replay(&read)
+}
+
+/// Restore each source operation of a task-alphabet trace through `operations`:
+/// a source step and the `release` and `source_transition` of a task step name
+/// their operation by the `node` URI (FR-120), and replay compares the
+/// declaration identity text.
+#[implements("FR-120-AC-40")]
+fn restore_task_operations(
+    counterexample: &mut TemporalCounterexample<TaskProductTransition>,
+    operations: &OperationIdentities,
+) -> Result<(), TemporalCounterexampleReadRefusal> {
+    let restore = |transition: &mut ModelTransition, pointer: String| {
+        *transition = operations.restore(transition.clone()).map_err(|_| {
+            TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "invalid-value",
+                pointer,
+            }
+        })?;
+        Ok(())
+    };
+    for (index, step) in counterexample.prefix.iter_mut().enumerate() {
+        let at = format!("/prefix/{index}/transition");
+        match &mut step.transition {
+            TaskProductTransition::Source(transition) => {
+                restore(transition, format!("{at}/operation"))?;
+            }
+            TaskProductTransition::Task(identity) => {
+                restore(&mut identity.release, format!("{at}/release/operation"))?;
+                if let Some(source) = &mut identity.source_transition {
+                    restore(source, format!("{at}/source_transition/operation"))?;
+                }
+            }
+            TaskProductTransition::TerminalStutter => {}
+        }
+    }
+    Ok(())
 }
 
 /// The FSpec FR-364 task-counterexample spelling with an inductive
@@ -1699,6 +1993,7 @@ fn valid_queue_growth_envelope(witness: &Json) -> bool {
     cycle_elapsed == elapsed
 }
 
+#[ix_trace_rs::string_edge]
 fn valid_queue_growth_identity_map(value: &Json) -> bool {
     let Some(mappings) = value.as_array() else {
         return false;
@@ -1769,12 +2064,19 @@ fn zero_rational() -> Rational {
     Rational::from_integer(filament_exact::Integer::zero())
 }
 
-/// FSpec FR-181's source-transition identity spelling for a task queue-growth
-/// cycle or release template.
+/// The written form of a source or model transition: FSpec FR-181's
+/// `{type, operation, receiver, arguments}`, with `operation` spelled by
+/// FR-120's one writer rule.
+///
+/// # Errors
+///
+/// [`CounterexampleWireError::Unspelled`] when the receiver or an argument
+/// text cannot be read as JSON.
+#[implements("FR-120-AC-40")]
 pub fn task_source_transition_wire(
     identity: &ModelTransition,
 ) -> Result<Json, CounterexampleWireError> {
-    serde_json::to_value(super::TaskSourceTransitionWire::from(identity))
+    serde_json::to_value(TransitionIdentity::borrowed(identity))
         .map_err(|_| CounterexampleWireError::Unspelled("source transition"))
 }
 
@@ -1804,7 +2106,7 @@ pub fn hyper_counterexample_wire(
                 HyperStep::Model(found) => {
                     let mut written = step(found)?;
                     written["type"] = json!("step");
-                    written["post_state"] = key_text(&found.post_state)?;
+                    written["post_state"] = state(&found.post_state)?;
                     written
                 }
                 HyperStep::TerminalStutter => json!({"type": "terminal-stutter"}),
@@ -1853,7 +2155,7 @@ pub fn hyper_counterexample_wire(
             let state_keys = undefined
                 .state_keys
                 .iter()
-                .map(key_text)
+                .map(state)
                 .collect::<Result<Vec<_>, _>>()?;
             written["undefined"] = json!({"type": "undefined-evaluation", "where": {
                 "position": undefined.position.to_string(), "state_keys": state_keys,
@@ -1888,6 +2190,7 @@ pub struct ProtocolWire {
 /// # Errors
 ///
 /// [`CounterexampleWireError`] for a member FR-433 does not spell here.
+#[implements("FR-741-AC-7")]
 pub fn protocol_temporal_wire(
     counterexample: &TemporalCounterexample<ProtocolTransition>,
     subject: &ProtocolWire,
@@ -1902,7 +2205,7 @@ pub fn protocol_temporal_wire(
     written["subject"] = json!({
         "type": "protocol-subject",
         "protocol": subject.protocol,
-        "over": reference(&subject.over)?,
+        "over": typed_reference(&subject.over)?,
         "roles": roles,
     });
     // FSpec FR-433, FR-785: present exactly when the clause has a symbolic
@@ -1947,7 +2250,7 @@ pub fn assignments_wire(
     variants: &[fsl_semantics::check::VariantTypeDeclaration],
 ) -> Result<Json, CounterexampleWireError> {
     assignments_wire_using(parameters, values, |value| {
-        fsl_eval::simulation::model::typed_value_json(value, types, variants)
+        fsl_eval::simulation::model::typed_value_json(value, types, variants, &[])
     })
 }
 
@@ -2006,13 +2309,11 @@ fn assignments_wire_using(
 /// # Errors
 ///
 /// [`CounterexampleWireError::Unspelled`] when a state or value has no
-/// encoding.
+/// encoding, including a value absent from `value_schema`'s enum-member index.
 pub fn probabilistic_wire(
     witness: &crate::ProbabilisticCounterexample,
-    bound: &fsl_semantics::check::Bound,
-    claim_type: &str,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-    variants: &[fsl_semantics::check::VariantTypeDeclaration],
+    bound: &ProbabilisticBound,
+    value_schema: &ProbabilisticValueSchema<'_>,
     state_key: &dyn Fn(
         &fsl_eval::simulation::model::ModelSimState,
     ) -> Option<fsl_eval::simulation::StateKey>,
@@ -2021,45 +2322,44 @@ pub fn probabilistic_wire(
         fsl_eval::simulation::model::ScheduledIdentity,
     )],
 ) -> Result<Json, CounterexampleWireError> {
-    probabilistic_wire_using(witness, bound, claim_type, state_key, scheduler, |value| {
-        fsl_eval::simulation::model::typed_value_json(value, types, variants)
+    probabilistic_wire_using(witness, bound, state_key, scheduler, |value| {
+        value_schema.encode(value)
     })
 }
 
-/// A probabilistic path set with enum identities from its authenticated owner.
-///
-/// # Errors
-///
-/// As [`probabilistic_wire`], including values absent from the owner's enum index.
-pub fn probabilistic_wire_with_enum_members(
-    witness: &crate::ProbabilisticCounterexample,
-    bound: &fsl_semantics::check::Bound,
-    claim_type: &str,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-    variants: &[fsl_semantics::check::VariantTypeDeclaration],
-    enum_members: &filament_semantic_value::enumeration::EnumMemberIndex,
-    state_key: &dyn Fn(
-        &fsl_eval::simulation::model::ModelSimState,
-    ) -> Option<fsl_eval::simulation::StateKey>,
-    scheduler: &[(
-        fsl_eval::simulation::StateKey,
-        fsl_eval::simulation::model::ScheduledIdentity,
-    )],
-) -> Result<Json, CounterexampleWireError> {
-    probabilistic_wire_using(witness, bound, claim_type, state_key, scheduler, |value| {
-        fsl_eval::simulation::model::typed_value_json_with_enum_members(
-            value,
-            types,
-            variants,
-            enum_members,
-        )
-    })
+/// The written transition of one scheduled identity of a witness scheduler,
+/// each argument spelled by `encode`.
+#[implements("FR-120-AC-41")]
+fn scheduled_transition(
+    identity: &fsl_eval::simulation::model::ScheduledIdentity,
+    encode: &dyn Fn(&Value) -> Option<Json>,
+) -> Result<TransitionIdentity<'static>, CounterexampleWireError> {
+    let unspelled = || CounterexampleWireError::Unspelled("probabilistic scheduled identity");
+    let text = |value: &Json| serde_json::to_string(value).map_err(|_| unspelled());
+    let receiver = text(&engine_reference(&identity.receiver)?)?;
+    let arguments = identity
+        .arguments
+        .iter()
+        .map(|value| {
+            let written =
+                encode(value).ok_or(CounterexampleWireError::Unspelled("probabilistic value"))?;
+            text(&written)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    ModelTransition::new(
+        identity.operation.clone(),
+        Some(receiver),
+        arguments,
+        quire_canonical::Limits::new(u64::MAX),
+    )
+    .map(TransitionIdentity::owned)
+    .map_err(|_| unspelled())
 }
 
+#[implements("FR-267-AC-32", "FR-201-AC-81", "FR-202-AC-3", "FR-286-AC-14")]
 fn probabilistic_wire_using(
     witness: &crate::ProbabilisticCounterexample,
-    bound: &fsl_semantics::check::Bound,
-    claim_type: &str,
+    bound: &ProbabilisticBound,
     state_key: &dyn Fn(
         &fsl_eval::simulation::model::ModelSimState,
     ) -> Option<fsl_eval::simulation::StateKey>,
@@ -2077,14 +2377,8 @@ fn probabilistic_wire_using(
             .and_then(|key| state(&key))
     };
     let identity = |identity: &fsl_eval::simulation::model::ScheduledIdentity| {
-        let operation: Json = serde_json::from_str(&identity.operation)
-            .map_err(|_| Unspelled("scheduled operation"))?;
-        Ok::<_, CounterexampleWireError>(json!({
-            "type": "transition",
-            "operation": operation,
-            "receiver": reference(&identity.receiver)?,
-            "arguments": identity.arguments.iter().map(typed).collect::<Result<Vec<_>, _>>()?,
-        }))
+        serde_json::to_value(scheduled_transition(identity, &encode)?)
+            .map_err(|_| Unspelled("probabilistic scheduled identity"))
     };
     let paths = witness
         .paths
@@ -2113,20 +2407,13 @@ fn probabilistic_wire_using(
                 .collect::<Result<Vec<_>, CounterexampleWireError>>()
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let (comparison, threshold) = match bound {
-        fsl_semantics::check::Bound::AtLeast(threshold) => ("greater-or-equal", threshold),
-        fsl_semantics::check::Bound::AtMost(threshold) => ("less-or-equal", threshold),
-    };
     let mut written = json!({
-        "type": "probabilistic",
         "initial_state": 0,
-        "binding": witness.binding.as_ref().map(reference).transpose()?,
-        "bound": {"type": claim_type, "comparison": comparison, "threshold": rational(threshold)},
+        "binding": witness.binding.as_ref().map(typed_reference).transpose()?,
+        "instance": witness.instance.as_ref().map(typed_reference).transpose()?,
+        "bound": bound,
         "evidence": {"type": "path-set", "paths": paths},
     });
-    if let Some(instance) = &witness.instance {
-        written["instance"] = reference(instance)?;
-    }
     if let Some(subsystem) = &witness.subsystem {
         if !witness.paths.is_empty() {
             return Err(Unspelled("mixed probabilistic evidence"));
@@ -2155,7 +2442,11 @@ fn probabilistic_wire_using(
             crate::ProbabilisticSchedulerChoice::Deterministic(choice) => {
                 if !matches!(
                     choice,
-                    crate::ProductAction::PostState(_) | crate::ProductAction::TerminalStutter
+                    crate::ProductAction::PostState(_)
+                        | crate::ProductAction::TerminalStutter
+                        | crate::ProductAction::EnterIdleDelay
+                        | crate::ProductAction::IdleDelay
+                        | crate::ProductAction::IdleObserve
                 ) {
                     continue;
                 }
@@ -2233,10 +2524,8 @@ fn randomized_scheduler_wire_entry(
 pub fn probabilistic_undefined_wire(
     witness: &crate::ProbabilityUndefinedWitness,
     claim: &OccurrenceKey,
-    bound: &fsl_semantics::check::Bound,
-    claim_type: &str,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-    variants: &[fsl_semantics::check::VariantTypeDeclaration],
+    bound: &ProbabilisticBound,
+    value_schema: &ProbabilisticValueSchema<'_>,
     state_key: &dyn Fn(
         &fsl_eval::simulation::model::ModelSimState,
     ) -> Option<fsl_eval::simulation::StateKey>,
@@ -2245,89 +2534,61 @@ pub fn probabilistic_undefined_wire(
         fsl_eval::simulation::model::ScheduledIdentity,
     )],
 ) -> Result<Json, CounterexampleWireError> {
-    use base64::Engine;
-    let mut written = probabilistic_wire(
-        &witness.path,
-        bound,
-        claim_type,
-        types,
-        variants,
-        state_key,
-        scheduler,
-    )?;
+    let mut written = probabilistic_wire(&witness.path, bound, value_schema, state_key, scheduler)?;
     let paths = written["evidence"]["paths"].take();
     let mut evaluation = undefined(&witness.evaluation, Some(claim))?;
-    evaluation["where"]["product_state"] = json!({"key": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(witness.product_state.as_bytes())});
+    evaluation["where"]["product_state"] =
+        state(&fsl_eval::simulation::StateKey::from_canonical_bytes(
+            witness.product_state.as_bytes().to_vec(),
+        ))?;
     written["evidence"] =
         json!({"type": "undefined-path", "path": paths[0], "undefined": evaluation});
     Ok(written)
 }
 
-/// The unpadded base64url spelling of a state key, as FSpec FR-393 writes a
-/// `post_state` and a `state_key`.
-fn key_text(key: &fsl_eval::simulation::StateKey) -> Result<Json, CounterexampleWireError> {
-    state(key)?
-        .get("key")
-        .cloned()
-        .ok_or(CounterexampleWireError::Unspelled("state key"))
-}
-
-fn graph_step(
-    step: &crate::model_check::counterexample::ModelStep,
-) -> Result<Json, CounterexampleWireError> {
-    let mut written = json!({
-        "type": "step",
-        "transition": model_transition(&step.transition)?,
-        "post_state": key_text(&step.post_state)?,
-    });
-    if let Some(delay) = &step.delay {
-        written["delay"] = rational(delay);
+fn graph_step(step: &crate::model_check::counterexample::ModelStep) -> ModelStepRead {
+    ModelStepRead {
+        kind: Some(StepTag::Step),
+        transition: ModelTransitionRead::Transition(step.transition.clone()),
+        post_state: StateLocus::from(&step.post_state),
+        delay: step.delay.as_ref().map(rational),
     }
-    Ok(written)
 }
 
-fn graph_steps(
-    steps: &[crate::model_check::counterexample::ModelStep],
-) -> Result<Vec<Json>, CounterexampleWireError> {
+fn graph_steps(steps: &[crate::model_check::counterexample::ModelStep]) -> Vec<ModelStepRead> {
     steps.iter().map(graph_step).collect()
 }
 
-fn model_path(
-    path: &crate::model_check::state_graph::ModelPath,
-) -> Result<Json, CounterexampleWireError> {
-    Ok(json!({
-        "type": "model-path",
-        "initial": path.initial.to_string(),
-        "steps": graph_steps(&path.steps)?,
-    }))
+fn model_path(path: &crate::model_check::state_graph::ModelPath) -> ModelPathDocument {
+    ModelPathDocument {
+        kind: ModelPathTag::ModelPath,
+        initial: path.initial.to_string(),
+        steps: graph_steps(&path.steps),
+    }
 }
 
 fn graph_witness(
     path: &crate::model_check::state_graph::WitnessPath,
     source: &crate::model_check::state_graph::WitnessSource,
-) -> Result<Json, CounterexampleWireError> {
+) -> GraphWitnessDocument {
     let (path, loop_entry) = match path {
-        crate::model_check::state_graph::WitnessPath::Path(path) => (model_path(path)?, None),
+        crate::model_check::state_graph::WitnessPath::Path(path) => (model_path(path), None),
         crate::model_check::state_graph::WitnessPath::Lasso(lasso) => {
-            (model_path(&lasso.path)?, Some(lasso.loop_entry))
+            (model_path(&lasso.path), Some(lasso.loop_entry.to_string()))
         }
     };
-    let mut wire = json!({
-        "path": path,
-        "source": serde_json::to_value(source)
-            .map_err(|_| CounterexampleWireError::Unspelled("witness source"))?,
-    });
-    if let Some(entry) = loop_entry {
-        wire["loop_entry"] = json!(entry.to_string());
+    GraphWitnessDocument {
+        path,
+        source: source.into(),
+        loop_entry,
     }
-    Ok(wire)
 }
 
 /// FSpec FR-393's spelling of the state-graph `evidence` of the instance
 /// bound to `over` (the claim's `over` parameter `parameter`), with
-/// `sampled` the witnesses phase 0 found per initial state (FR-628), and
-/// `claim` the claim occurrence, the `locus` of an `undefined` arm's
-/// expression (FR-628 "Evidence encoding").
+/// `locus` the `{node, occurrence}` an `undefined` arm writes: the occurrence
+/// of the expression with no value, or the claim's where the evaluator located
+/// none (see [`graph_undefined_occurrence`]).
 ///
 /// # Errors
 ///
@@ -2337,45 +2598,171 @@ pub fn graph_evidence_wire(
     form: crate::model_check::state_graph::StateGraphPropertyForm,
     parameter: Option<&str>,
     over: Option<&ObjectReference>,
-    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
+    locus: Option<&OccurrenceKey>,
+) -> Result<Json, CounterexampleWireError> {
+    let instance = GraphInstanceDocument::Single(super::StateGraphInstance::new(parameter, over)?);
+    graph_evidence_wire_with_instance(evidence, form, instance, locus)
+}
+
+/// FSpec FR-393's spelling of HP-5 evidence, whose `instance` names every
+/// object parameter in declaration order. With two or more parameters the
+/// member is FR-400's list of `{parameter, key}` bindings.
+///
+/// # Errors
+///
+/// [`CounterexampleWireError`] for a state, transition or object reference
+/// with no spelling.
+#[implements("FSpec-FR-393-AC-6", "FR-181-AC-12")]
+pub fn graph_evidence_wire_for_parameters(
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    form: crate::model_check::state_graph::StateGraphPropertyForm,
+    parameters: &[(&str, &ObjectReference)],
+    locus: Option<&OccurrenceKey>,
+) -> Result<Json, CounterexampleWireError> {
+    let one = |parameter, over| {
+        super::StateGraphInstance::new(parameter, over).map(GraphInstanceDocument::Single)
+    };
+    let instance = match parameters {
+        [] => one(None, None)?,
+        [(parameter, reference_value)] => one(Some(*parameter), Some(*reference_value))?,
+        bindings => GraphInstanceDocument::List(
+            bindings
+                .iter()
+                .map(|(parameter, reference_value)| {
+                    Ok(GraphBinding {
+                        parameter: (*parameter).to_owned(),
+                        key: typed_reference(reference_value)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, CounterexampleWireError>>()?,
+        ),
+    };
+    graph_evidence_wire_with_instance(evidence, form, instance, locus)
+}
+
+/// The occurrence an `undefined` arm's `locus` names for `evidence` over a
+/// source package: the expression the evaluator located, or `claim` where it
+/// located none, which a reader reads as no location.
+#[implements("FSpec-FR-393-AC-1")]
+pub fn graph_undefined_occurrence(
+    package: &fsl_package::CheckedPackage,
+    evidence: &crate::model_check::state_graph::GraphEvidence,
     claim: Option<&OccurrenceKey>,
+) -> Option<OccurrenceKey> {
+    let location = match evidence {
+        crate::model_check::state_graph::GraphEvidence::Undefined { undefined, .. } => {
+            undefined.locus.as_ref()
+        }
+        _ => None,
+    };
+    let Some(location) = location else {
+        return claim.cloned();
+    };
+    fsl_eval::value::expression_locus(package, location)
+}
+
+/// [`graph_undefined_occurrence`] over a package-route subject, whose
+/// predicates, state clauses and `terminal when` predicates carry their
+/// occurrences in their projections.
+#[implements("FSpec-FR-393-AC-1")]
+pub fn package_graph_undefined_occurrence(
+    input: &fsl_eval::simulation::model::PackageModelInput<'_>,
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    claim: Option<&OccurrenceKey>,
+) -> Option<OccurrenceKey> {
+    use fsl_eval::simulation::model::{ModelTerminalDeclaration, TerminalWhen};
+    let location = match evidence {
+        crate::model_check::state_graph::GraphEvidence::Undefined { undefined, .. } => {
+            undefined.locus.as_ref()
+        }
+        _ => None,
+    };
+    let Some(location) = location else {
+        return claim.cloned();
+    };
+    let expression = filament_exact::Role::new("expression");
+    let at = |projection: &fsl_package::ReaderProtocolProjection| {
+        projection
+            .located_applications()
+            .find(|(found, occurrence)| {
+                *found == location && *occurrence.origin().role() == expression
+            })
+            .map(|(_, occurrence)| occurrence.clone())
+            .or_else(|| {
+                // A clause body's root is the location the evaluator reports
+                // for the clause as a whole.
+                let root = projection.root();
+                (projection.location(root) == Some(location))
+                    .then(|| projection.occurrence(root).cloned())
+                    .flatten()
+            })
+    };
+    if let Some(claim) = claim {
+        for role in [
+            fsl_semantics::check::PredicateRole::From,
+            fsl_semantics::check::PredicateRole::Target,
+        ] {
+            // A claim with no written predicate for the role has none to read.
+            let Ok(predicate) = input.package().project_state_graph_predicate(claim, role) else {
+                continue;
+            };
+            if let Some(found) = at(predicate.projection()) {
+                return Some(found);
+            }
+        }
+    }
+    for entry in input.state_clauses() {
+        let body = input
+            .package()
+            .project_state_clause(&entry.identity, &entry.name)
+            .ok()?;
+        if let Some(found) = at(body.projection()) {
+            return Some(found);
+        }
+    }
+    let lent = input.input();
+    lent.terminals
+        .as_ref()
+        .ok()?
+        .iter()
+        .find_map(|terminal| match terminal.declaration {
+            ModelTerminalDeclaration::When(TerminalWhen::Package(predicate)) => {
+                at(predicate.projection())
+            }
+            ModelTerminalDeclaration::When(TerminalWhen::Source(_))
+            | ModelTerminalDeclaration::Any => None,
+        })
+}
+
+fn graph_evidence_wire_with_instance(
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    form: crate::model_check::state_graph::StateGraphPropertyForm,
+    instance: GraphInstanceDocument,
+    locus: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
     use crate::model_check::state_graph::{GraphEvidence, StateGraphPropertyForm};
-    let key = match over {
-        Some(found) => reference(found)?,
-        None => Json::Null,
+    let mut written = GraphEvidenceDocument {
+        kind: GraphEvidenceTag::GraphEvidence,
+        arm: GraphArm::Witness,
+        instance,
+        paths: None,
+        stem: None,
+        first: None,
+        second: None,
+        undefined: None,
     };
-    let instance = json!({"type": "instance", "parameter": parameter, "key": key});
-    let mut written = json!({"type": "graph-evidence", "instance": instance});
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
-            written["arm"] = json!("witness");
-            written["paths"] = Json::Array(
+            written.paths = Some(
                 paths
                     .iter()
                     .map(|(path, source)| graph_witness(path, source))
-                    .collect::<Result<Vec<_>, _>>()?,
+                    .collect(),
             );
-            if !sampled.is_empty() {
-                written["sampled"] = Json::Array(
-                    sampled
-                        .iter()
-                        .map(|found| match found {
-                            Some(found) => graph_witness(
-                                &crate::model_check::state_graph::WitnessPath::Path(
-                                    found.path.clone(),
-                                ),
-                                &found.source,
-                            ),
-                            None => Ok(Json::Null),
-                        })
-                        .collect::<Result<Vec<_>, _>>()?,
-                );
-            }
         }
         GraphEvidence::Trap { stem, .. } => {
-            written["arm"] = json!("trap");
-            written["stem"] = model_path(stem)?;
+            written.arm = GraphArm::Trap;
+            written.stem = Some(model_path(stem));
         }
         GraphEvidence::PathPair {
             stem,
@@ -2383,47 +2770,47 @@ pub fn graph_evidence_wire(
             second,
             ..
         } => {
-            written["arm"] = json!("path-pair");
-            written["stem"] = model_path(stem)?;
-            written["first"] = Json::Array(graph_steps(first)?);
-            written["second"] = Json::Array(graph_steps(second)?);
+            written.arm = GraphArm::PathPair;
+            written.stem = Some(model_path(stem));
+            written.first = Some(graph_steps(first));
+            written.second = Some(graph_steps(second));
         }
         GraphEvidence::Undefined {
             stem, undefined, ..
         } => {
-            let role = undefined.predicate.map(|role| match (role, form) {
+            let predicate = undefined.predicate.map(|role| match (role, form) {
                 (
                     fsl_semantics::check::PredicateRole::Target,
                     StateGraphPropertyForm::UniquePath,
-                ) => "Y",
-                (fsl_semantics::check::PredicateRole::Target, _) => "P",
+                ) => PredicateLetter::Y,
+                (fsl_semantics::check::PredicateRole::Target, _) => PredicateLetter::P,
                 (
                     fsl_semantics::check::PredicateRole::From,
                     StateGraphPropertyForm::AlwaysPossible,
-                ) => "Q",
-                (fsl_semantics::check::PredicateRole::From, _) => "X",
+                ) => PredicateLetter::Q,
+                (fsl_semantics::check::PredicateRole::From, _) => PredicateLetter::X,
             });
-            let mut at = json!({
-                "position": stem.steps.len(),
-                "state_key": key_text(&undefined.state_key)?,
-                "locus": locus(claim)?,
-            });
-            if let Some(role) = role {
-                at["predicate"] = json!(role);
-            }
-            if let Some(guard) = &undefined.transition {
-                at["transition"] = model_transition(guard)?;
-            }
-            written["arm"] = json!("undefined");
-            written["stem"] = model_path(stem)?;
-            written["undefined"] = json!({
-                "type": "undefined-evaluation",
-                "where": at,
-                "cause": undefined_reason(&undefined.cause),
+            let locus = locus.ok_or(CounterexampleWireError::Unspelled("undefined locus"))?;
+            written.arm = GraphArm::Undefined;
+            written.stem = Some(model_path(stem));
+            written.undefined = Some(GraphUndefinedDocument {
+                kind: UndefinedEvaluationTag::UndefinedEvaluation,
+                at: GraphWhereDocument {
+                    position: u64::try_from(stem.steps.len())
+                        .map_err(|_| CounterexampleWireError::Unspelled("undefined position"))?,
+                    state_key: StateLocus::from(&undefined.state_key),
+                    locus: super::WireLocus::of(locus),
+                    predicate,
+                    transition: undefined
+                        .transition
+                        .clone()
+                        .map(ModelTransitionRead::Transition),
+                },
+                cause: undefined_reason(&undefined.cause).to_owned(),
             });
         }
     }
-    Ok(written)
+    serde_json::to_value(written).map_err(|_| CounterexampleWireError::Unspelled("graph evidence"))
 }
 
 /// FSpec FR-331's `TransitionIdentity` spelling of one task-derived
@@ -2541,6 +2928,60 @@ mod tests {
         }
     }
 
+    /// FSpec FR-331 `State`, FR-400: a hyper step's `post_state` is the
+    /// State object. `[1,[]]` is `WzEsW11d` in unpadded base64url.
+    #[trace("FSpec-FR-400")]
+    #[test]
+    fn a_hyper_step_writes_its_post_state_as_a_state_object() {
+        let counterexample = crate::HyperCounterexample {
+            kind: crate::HyperCounterexampleKind::Closed,
+            instance: Vec::new(),
+            traces: vec![crate::HyperTrace {
+                variable: "a".to_owned(),
+                alias: "M".to_owned(),
+                initial: 0,
+                steps: vec![crate::HyperStep::Model(step(1))],
+                results: Vec::new(),
+                marks: Vec::new(),
+            }],
+            trace_position: 0,
+        };
+        let wire = hyper_counterexample_wire(&counterexample, None).expect("spelled");
+        assert_eq!(
+            wire["traces"][0]["steps"][0]["post_state"],
+            json!({"key": "WzEsW11d"})
+        );
+    }
+
+    /// FSpec FR-400 `UndefinedEvaluation`: `where.state_keys` is one State
+    /// object per component. `[1,[]]` is `WzEsW11d` and `[2,[]]` is
+    /// `WzIsW11d`.
+    #[trace("FSpec-FR-400")]
+    #[test]
+    fn a_hyper_undefined_locus_writes_state_objects() {
+        let counterexample = crate::HyperCounterexample {
+            kind: crate::HyperCounterexampleKind::Undefined(crate::HyperUndefined {
+                position: 0,
+                state_keys: vec![key(1), key(2)],
+                variables: vec![
+                    ("a".to_owned(), "M".to_owned()),
+                    ("b".to_owned(), "M".to_owned()),
+                ],
+                locus: crate::HyperLocus::RelationBody,
+                transition: None,
+                cause: fsl_eval::temporal::UndefinedCause::Kernel(Undefined::DivisionByZero),
+            }),
+            instance: Vec::new(),
+            traces: Vec::new(),
+            trace_position: 0,
+        };
+        let wire = hyper_counterexample_wire(&counterexample, Some(&claim())).expect("spelled");
+        assert_eq!(
+            wire["undefined"]["where"]["state_keys"],
+            json!([{"key": "WzEsW11d"}, {"key": "WzIsW11d"}])
+        );
+    }
+
     /// FSpec FR-712 timed state-graph paths retain the chosen exact delay
     /// before each discrete step. Untimed paths keep the FR-393 shape.
     #[test]
@@ -2549,14 +2990,287 @@ mod tests {
         found.delay = Some(rational(3, 2));
 
         assert_eq!(
-            graph_step(&found).expect("spelled"),
+            serde_json::to_value(graph_step(&found)).expect("spelled"),
             json!({
                 "type": "step",
-                "transition": {"type": "transition", "operation": {"name": "s1"}, "receiver": null, "arguments": []},
-                "post_state": key_text(&key(1)).expect("key"),
+                "transition": {"type": "transition", "operation": r#"{"name":"s1"}"#, "receiver": null, "arguments": []},
+                "post_state": {"key": "WzEsW11d"},
                 "delay": {"numerator": "3", "denominator": "2"},
             })
         );
+    }
+
+    // A temporal step with a reference receiver and argument: `c1` is written
+    // 6331 (FSpec FR-181) and reads back as `c1`.
+    #[trace("TC-1160", "FR-267-AC-32")]
+    #[test]
+    fn a_counterexample_reference_identity_reads_back_as_written() {
+        let reference = r#"{"identity":"c1","type":"reference"}"#;
+        let mut found = counterexample(1, CounterexampleKind::Formula);
+        found.lasso = Some(Lasso {
+            entry: 0,
+            terminal_stutter: false,
+            terminal_stutter_delay: None,
+        });
+        found.prefix[0].transition = ModelTransition::new(
+            r#""tick""#.to_owned(),
+            Some(reference.to_owned()),
+            vec![reference.to_owned()],
+            quire_canonical::Limits::new(u64::MAX),
+        )
+        .expect("a canonical identity");
+        let wire = temporal_wire(&found, None, None).expect("lasso spelling");
+        let step = &wire["loop"][0]["transition"];
+        assert_eq!(step["receiver"]["identity"], "6331");
+        assert_eq!(step["arguments"][0]["identity"], "6331");
+        let read = read_temporal_counterexample::<ModelTransition>(&wire).expect("reads");
+        assert_eq!(read.prefix[0].transition, found.prefix[0].transition);
+    }
+
+    // A task step's `release` and `source_transition` are source transitions:
+    // `a` is written 61 and `b` 62.
+    #[trace("TC-1160", "FR-267-AC-32")]
+    #[test]
+    fn task_transition_wire_writes_reference_identities_as_hex() {
+        let source = |identity: &str| {
+            ModelTransition::new(
+                r#""tick""#.to_owned(),
+                Some(format!(r#"{{"identity":"{identity}","type":"reference"}}"#)),
+                Vec::new(),
+                quire_canonical::Limits::new(u64::MAX),
+            )
+            .expect("a canonical identity")
+        };
+        let written = task_transition_wire(&TaskTransitionIdentity {
+            action: crate::TaskTransitionAction::Release,
+            task_set: "S".to_owned(),
+            task: "T".to_owned(),
+            job: 0,
+            slot: 0,
+            generation: 0,
+            release: source("a"),
+            source_transition: Some(source("b")),
+            demand: rational(2, 1),
+            jitter: rational(0, 1),
+            deadline: rational(1, 1),
+            priority: None,
+            budget_delta: None,
+        })
+        .expect("spelled task step");
+        assert_eq!(written["release"]["receiver"]["identity"], "61");
+        assert_eq!(written["source_transition"]["receiver"]["identity"], "62");
+    }
+
+    /// FR-120-AC-39 (TC-471): an operation string spelled like a JSON literal
+    /// or array is a name, an identity text keeps its reading, and any other
+    /// member, an object among them, is refused.
+    #[trace("TC-471", "FR-120-AC-39")]
+    #[test]
+    fn a_counterexample_operation_spelled_like_a_literal_is_a_name() {
+        let mut found = counterexample(1, CounterexampleKind::Formula);
+        found.lasso = Some(Lasso {
+            entry: 0,
+            terminal_stutter: false,
+            terminal_stutter_delay: None,
+        });
+        let wire = temporal_wire(&found, None, None).expect("lasso spelling");
+        let read = |operation: Json| {
+            let mut written = wire.clone();
+            written["loop"][0]["transition"]["operation"] = operation;
+            read_temporal_counterexample::<ModelTransition>(&written)
+                .map(|read| read.prefix[0].transition.operation().to_owned())
+        };
+        for name in ["tick", "true", "false", "null", "1", "[1]", "ix://a/b/C/d"] {
+            assert_eq!(read(json!(name)).expect("a name"), format!("\"{name}\""));
+        }
+        assert_eq!(
+            read(json!(r#"{"name":"s1"}"#)).expect("an identity"),
+            r#"{"name":"s1"}"#.to_owned()
+        );
+        for other in [
+            json!({"name": "s1"}),
+            json!(true),
+            json!(1),
+            json!([1]),
+            json!(null),
+        ] {
+            assert_eq!(
+                read(other),
+                Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                    cause: "wrong-value-kind",
+                    pointer: "/loop/0/transition/operation".to_owned(),
+                })
+            );
+        }
+        for empty in [json!(""), json!(r#""""#)] {
+            assert_eq!(
+                read(empty),
+                Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                    cause: "invalid-value",
+                    pointer: "/loop/0/transition/operation".to_owned(),
+                })
+            );
+        }
+        for (member, replacement, cause) in [
+            ("receiver", None, "missing-member"),
+            ("arguments", None, "missing-member"),
+            ("receiver", Some(json!(1)), "wrong-value-kind"),
+        ] {
+            let mut written = wire.clone();
+            let members = written["loop"][0]["transition"]
+                .as_object_mut()
+                .expect("a transition");
+            match replacement {
+                Some(replacement) => members.insert(member.to_owned(), replacement),
+                None => members.remove(member),
+            };
+            assert_eq!(
+                read_temporal_counterexample::<ModelTransition>(&written)
+                    .map(|read| read.prefix.len()),
+                Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                    cause,
+                    pointer: format!("/loop/0/transition/{member}"),
+                })
+            );
+        }
+    }
+
+    /// FR-120-AC-40 (TC-471): the temporal counterexample writes a source
+    /// step's declaration identity text as its `node` URI and a name identity
+    /// as the bare name. The reader of the checked package restores the
+    /// declaration identity text, refuses a URI the package has no operation
+    /// for, and the context-free reader reads the URI as a name.
+    #[trace("TC-471", "FR-120-AC-40")]
+    #[test]
+    fn a_temporal_source_step_keeps_its_declaration_identity() {
+        let object = r#"{"node":"ix://test/counters/Counter/increment","package":"test/counters"}"#;
+        let uri = "ix://test/counters/Counter/increment";
+        let package = OperationIdentities::from_identity_texts([object]);
+        let other = OperationIdentities::from_identity_texts([
+            r#"{"node":"ix://test/counters/Counter/reset","package":"test/counters"}"#,
+        ]);
+        for (identity, written, blind) in [
+            (object, uri, r#""ix://test/counters/Counter/increment""#),
+            (r#""tick""#, "tick", r#""tick""#),
+        ] {
+            let mut found = counterexample(1, CounterexampleKind::Formula);
+            found.prefix[0].transition = ModelTransition::new(
+                identity.to_owned(),
+                None,
+                Vec::new(),
+                quire_canonical::Limits::new(u64::MAX),
+            )
+            .expect("a canonical transition");
+            found.lasso = Some(Lasso {
+                entry: 0,
+                terminal_stutter: false,
+                terminal_stutter_delay: None,
+            });
+            let wire = temporal_wire(&found, None, None).expect("lasso spelling");
+            assert_eq!(wire["loop"][0]["transition"]["operation"], written);
+            let read = read_temporal_counterexample::<ModelTransition>(&wire).expect("reads");
+            assert_eq!(read.prefix[0].transition.operation(), blind);
+            let restored = read_temporal_counterexample_in::<ModelTransition>(&wire, &package)
+                .expect("the package restores");
+            assert_eq!(restored.prefix[0].transition.operation(), identity);
+        }
+        let mut found = counterexample(1, CounterexampleKind::Formula);
+        found.prefix[0].transition = ModelTransition::new(
+            object.to_owned(),
+            None,
+            Vec::new(),
+            quire_canonical::Limits::new(u64::MAX),
+        )
+        .expect("a canonical transition");
+        let wire = temporal_wire(&found, None, None).expect("spelling");
+        assert_eq!(
+            read_temporal_counterexample_in::<ModelTransition>(&wire, &other),
+            Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "invalid-value",
+                pointer: "/prefix/0/transition/operation".to_owned(),
+            }),
+            "a URI the checked package has no operation for is refused"
+        );
+    }
+
+    /// FR-120-AC-41 (TC-471): a scheduled identity of a witness scheduler
+    /// writes its `node` URI, and a name identity as the bare name.
+    #[trace("TC-471", "FR-120-AC-41")]
+    #[test]
+    fn a_scheduled_identity_writes_operation_by_the_one_rule() {
+        let object = r#"{"node":"ix://a/b/C/d","package":"a/b"}"#;
+        for (identity, written) in [(object, "ix://a/b/C/d"), (r#""tick""#, "tick")] {
+            let scheduled = fsl_eval::simulation::model::ScheduledIdentity {
+                operation: identity.to_owned(),
+                receiver: filament_exact::ObjectReference::new(
+                    crate::fixture_universe(1),
+                    crate::fixture_effective(2),
+                    filament_exact::ObjectId::new("n").expect("a key"),
+                ),
+                arguments: Vec::new(),
+            };
+            let wire = serde_json::to_value(
+                scheduled_transition(&scheduled, &|_| None).expect("no argument to encode"),
+            )
+            .expect("JSON");
+            assert_eq!(wire["type"], "transition");
+            assert_eq!(wire["operation"], written, "{identity}");
+        }
+    }
+
+    #[trace("FR-267-AC-32", "FR-201-AC-81", "FR-202-AC-3")]
+    #[test]
+    fn probabilistic_bindings_write_the_actual_reference_identity_as_hex() {
+        for (identity, expected) in [("m", "6d"), ("é", "c3a9"), ("6d", "3664")] {
+            let bound = ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new(identity).unwrap(),
+            );
+            let raw = engine_reference(&bound).unwrap();
+            let written = binding_wire(Some(&bound)).unwrap();
+            assert_eq!(written["identity"], expected);
+            assert_eq!(written["object_type"], raw["object_type"]);
+            assert_eq!(written["universe"], raw["universe"]);
+        }
+        assert_eq!(binding_wire(None).unwrap(), Json::Null);
+    }
+
+    /// FR-741-AC-7: the receiver of a scheduled identity is written as the
+    /// FR-181 reference with the lowercase hexadecimal identity, not the key
+    /// text.
+    #[trace("TC-2066", "FR-741-AC-7")]
+    #[test]
+    fn a_scheduled_receiver_is_written_as_the_hex_reference() {
+        let scheduled = fsl_eval::simulation::model::ScheduledIdentity {
+            operation: r#""tick""#.to_owned(),
+            receiver: filament_exact::ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new("n").expect("a key"),
+            ),
+            arguments: vec![Value::Reference(filament_exact::ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new("o").expect("a key"),
+            ))],
+        };
+        let wire = serde_json::to_value(
+            scheduled_transition(&scheduled, &fsl_eval::simulation::model::value_json)
+                .expect("the argument encodes"),
+        )
+        .expect("JSON");
+        assert_eq!(wire["receiver"]["type"], "reference", "{wire}");
+        assert_eq!(wire["receiver"]["identity"], "6e", "{wire}");
+        let typed = typed_reference(&ObjectReference::new(
+            crate::fixture_universe(1),
+            crate::fixture_effective(2),
+            filament_exact::ObjectId::new("n").expect("a key"),
+        ))
+        .expect("spelled");
+        assert_eq!(wire["receiver"], typed, "{wire}");
+        // The argument is respelled once: `o` is 0x6f, not the hex of "6f".
+        assert_eq!(wire["arguments"][0]["identity"], "6f", "{wire}");
     }
 
     fn counterexample(steps: usize, kind: CounterexampleKind) -> TemporalCounterexample {
@@ -3122,7 +3836,7 @@ mod tests {
 
     /// FSpec FR-364-AC-15: task-transition spelling preserves a checked
     /// declared priority and omits priority when the task has none.
-    #[trace("FSpec-FR-364-AC-15")]
+    #[trace("FSpec-FR-364-AC-15", "TC-471", "FR-120-AC-40")]
     #[test]
     fn task_transition_wire_preserves_optional_priority() {
         let release = ModelTransition::new(
@@ -3150,7 +3864,10 @@ mod tests {
 
         let with_priority = task_transition_wire(&identity(Some(3))).expect("spelled task step");
         assert_eq!(with_priority["priority"], json!(3));
-        assert_eq!(with_priority["release"]["operation"], "release");
+        assert_eq!(
+            with_priority["release"]["operation"],
+            r#"{"name":"release"}"#
+        );
 
         let without_priority = task_transition_wire(&identity(None)).expect("spelled task step");
         assert!(without_priority.get("priority").is_none());
@@ -3208,21 +3925,27 @@ mod tests {
     fn emitted_model_trace_is_re_admitted_before_replay() {
         let found = counterexample(1, CounterexampleKind::Formula);
         let wire = temporal_wire(&found, None, None).expect("spelled");
-        assert!(
-            replay_model_trace_document(&wire, TraceAlphabet::Model, |_| Ok(true))
-                .expect("wire can be checked")
-        );
+        assert!(replay_model_trace_document(
+            &wire,
+            TraceAlphabet::Model,
+            &OperationIdentities::default(),
+            |_| Ok(true)
+        )
+        .expect("wire can be checked"));
 
         let mut changed = wire;
         changed["kind"] = json!("time-lock");
         let mut replayed = false;
-        assert!(
-            replay_model_trace_document(&changed, TraceAlphabet::Model, |_| {
+        assert!(replay_model_trace_document(
+            &changed,
+            TraceAlphabet::Model,
+            &OperationIdentities::default(),
+            |_| {
                 replayed = true;
                 Ok(true)
-            })
-            .is_err()
-        );
+            }
+        )
+        .is_err());
         assert!(!replayed, "mismatched wire must not reach replay");
     }
 
@@ -3258,6 +3981,90 @@ mod tests {
             Err(CounterexampleWireError::Unspelled(
                 "initial terminal stutter"
             ))
+        );
+    }
+
+    /// FSpec FR-190-AC-33: over the model alphabet the terminal-stutter
+    /// `loop` step has no `delay`, and the reader admits it.
+    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-33")]
+    #[test]
+    fn a_model_terminal_stutter_loop_without_a_delay_is_read() {
+        let mut found = counterexample(2, CounterexampleKind::Formula);
+        found.lasso = Some(Lasso {
+            entry: 2,
+            terminal_stutter: true,
+            terminal_stutter_delay: None,
+        });
+        let wire = temporal_wire(&found, None, None).expect("spelled");
+        assert_eq!(wire["loop"][0].get("delay"), None);
+        let read = read_temporal_counterexample::<ModelTransition>(&wire)
+            .expect("a delay-less terminal stutter over the model alphabet");
+        assert_eq!(temporal_wire(&read, None, None).expect("rewrites"), wire);
+    }
+
+    /// FSpec FR-190-AC-33: over a task product the same step carries a
+    /// `delay`, and the reader refuses it without one.
+    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-33")]
+    #[test]
+    fn a_task_product_terminal_stutter_loop_without_a_delay_is_refused() {
+        let activation = TaskTransitionIdentity {
+            action: crate::TaskTransitionAction::Activate,
+            task_set: "S".to_owned(),
+            task: "t".to_owned(),
+            job: 0,
+            slot: 0,
+            generation: 0,
+            release: step(1).transition,
+            source_transition: None,
+            demand: rational(2, 1),
+            jitter: rational(0, 1),
+            deadline: rational(1, 1),
+            priority: Some(1),
+            budget_delta: None,
+        };
+        let mut miss = activation.clone();
+        miss.action = crate::TaskTransitionAction::DeadlineMiss;
+        let task = TemporalCounterexample {
+            initial_state: 0,
+            prefix: vec![
+                ModelStep {
+                    transition: TaskProductTransition::Task(Box::new(activation)),
+                    post_state: key(0),
+                    delay: Some(rational(0, 1)),
+                },
+                ModelStep {
+                    transition: TaskProductTransition::Task(Box::new(miss)),
+                    post_state: key(1),
+                    delay: Some(rational(1, 1)),
+                },
+            ],
+            over_binding: None,
+            fairness: Vec::new(),
+            kind: CounterexampleKind::Formula,
+            lasso: Some(Lasso {
+                entry: 2,
+                terminal_stutter: true,
+                terminal_stutter_delay: Some(rational(1, 1)),
+            }),
+            blocked: Vec::new(),
+            refinement: None,
+            final_delay: None,
+            closure_stutters: Vec::new(),
+        };
+        let mut wire = task_temporal_wire(&task, None, None).expect("task lasso spelling");
+        read_temporal_counterexample::<TaskProductTransition>(&wire)
+            .expect("the task lasso reads with its delay");
+        wire["loop"][0]
+            .as_object_mut()
+            .expect("the loop step")
+            .remove("delay")
+            .expect("the written delay");
+        assert_eq!(
+            read_temporal_counterexample::<TaskProductTransition>(&wire),
+            Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "missing-member",
+                pointer: "/loop/0/delay".to_owned(),
+            })
         );
     }
 
@@ -3464,5 +4271,177 @@ mod tests {
                 Err(CounterexampleWireError::Unspelled("assignment arity"))
             );
         }
+    }
+
+    /// FSpec FR-410-AC-14 (TC-431 BP-77): the spelled sampled witness is
+    /// admitted by the published `SampledWitness` schema: a timed step with
+    /// both racers' delay draws (the loser's included), one with a `null`
+    /// choice, a reward and each run end, and an untimed step whose draw is
+    /// an item with no `end`; a trailing stutter step has no draw and no
+    /// reward.
+    #[trace("FSpec-FR-410-AC-14")]
+    #[test]
+    fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
+        use crate::statistical::{MeasureValue, SampledWitness, WitnessValue};
+        use filament_exact::{Identifier, Value};
+        use fsl_eval::simulation::model::TransitionId;
+        use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledStep};
+
+        let published = |path: &str| -> Json {
+            let bytes = filament_specification::published_file(path).expect("FSpec publishes it");
+            serde_json::from_slice(bytes).expect("the schema is JSON")
+        };
+        let schema = published("proposals/backend-provider-v1/schema.json");
+        let definition = json!({
+            "$schema": schema["$schema"],
+            "$defs": schema["$defs"],
+            "$ref": "#/$defs/SampledWitness",
+        });
+        let compiled = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .with_document(
+                "urn:filament:checked-package:v2".to_owned(),
+                published("proposals/checked-package-v2/schema.json"),
+            )
+            .compile(&definition)
+            .expect("the schema compiles");
+        /// A subject with no declared types and no random parameter.
+        struct Plain(filament_semantic_value::declaration::TypeEnvironment);
+        impl super::WitnessDeclarations for Plain {
+            fn typed_value(&self, value: &Value) -> Option<Json> {
+                fsl_eval::simulation::model::typed_value_json(value, &self.0, &[], &[])
+            }
+
+            fn transition(&self, transition: &ModelTransition) -> Option<Json> {
+                super::model_transition(transition).ok()
+            }
+
+            fn scheduled(&self, transition: &ModelTransition) -> Option<ModelTransition> {
+                Some(transition.clone())
+            }
+        }
+        let types = Plain(
+            filament_semantic_value::declaration::TypeEnvironment::new(Vec::new(), Vec::new())
+                .expect("the empty environment is valid"),
+        );
+        let identity = |name: &str| {
+            ModelTransition::new(
+                format!(r#""{name}""#),
+                None,
+                Vec::new(),
+                quire_canonical::Limits::new(u64::MAX),
+            )
+            .expect("a canonical transition")
+        };
+        let (reply, timeout) = (identity("reply"), identity("timeout"));
+        let delay = |identity: &ModelTransition, choice: Option<u32>, delay: Rational| Draw {
+            choice,
+            value: DrawValue::Delay {
+                identity: identity.clone(),
+                delay,
+            },
+        };
+        let raced = SampledStep {
+            transition: TransitionId::Operation(reply.clone()),
+            delay: Some(rational(1, 1)),
+            post_state: key(1),
+            draws: vec![
+                delay(&reply, Some(0), rational(1, 1)),
+                delay(&timeout, Some(1), rational(5, 2)),
+            ],
+            random: Vec::new(),
+            probability: rational(1, 2),
+            rewards: Vec::new(),
+        };
+        let stutter = SampledStep {
+            transition: TransitionId::Stutter,
+            delay: None,
+            post_state: key(1),
+            draws: Vec::new(),
+            random: Vec::new(),
+            probability: rational(1, 1),
+            rewards: vec![(
+                Identifier::new("cost".to_owned()).expect("a reward name"),
+                Value::Integer(Integer::from(0_i64)),
+            )],
+        };
+        let mut rewarded = raced.clone();
+        rewarded.draws[1].choice = None;
+        rewarded.rewards = vec![(
+            Identifier::new("cost".to_owned()).expect("a reward name"),
+            Value::Integer(Integer::from(1_i64)),
+        )];
+        let witness = |steps: Vec<SampledStep>, end: Option<SampleEnd>| SampledWitness {
+            test: 0,
+            trace: 3,
+            steps,
+            end,
+            path_probability: rational(1, 2),
+            value: WitnessValue::Event(false),
+            wire: None,
+        };
+        let ends = [
+            SampleEnd::TimeLock {
+                state: key(2),
+                stamp: rational(7, 2),
+            },
+            SampleEnd::Crossing(Box::new(raced.clone())),
+            SampleEnd::DenseIdleTail,
+            SampleEnd::Complete,
+        ];
+        let mut item = raced.clone();
+        item.delay = None;
+        item.draws = vec![Draw {
+            choice: Some(0),
+            value: DrawValue::Item { selected: 1 },
+        }];
+        let mut witnesses: Vec<SampledWitness> = ends
+            .into_iter()
+            .map(|end| witness(vec![raced.clone(), stutter.clone()], Some(end)))
+            .collect();
+        witnesses.push(witness(vec![rewarded], Some(SampleEnd::Complete)));
+        witnesses.push(witness(vec![item], None));
+        for witness in &witnesses {
+            let written =
+                sampled_witness_wire(witness, &types).expect("the witness has a spelling");
+            let errors: Vec<String> = match compiled.validate(&written) {
+                Ok(()) => Vec::new(),
+                Err(errors) => errors.map(|error| error.to_string()).collect(),
+            };
+            assert!(
+                errors.is_empty(),
+                "the witness violates the schema: {errors:?}\n{written}"
+            );
+        }
+        let first = sampled_witness_wire(&witnesses[0], &types).expect("spelled");
+        assert_eq!(
+            first["steps"][0]["draws"],
+            json!([
+                {"choice": 0, "delay": {"identity": model_transition(&reply).expect("spelled"),
+                    "delay": {"numerator": "1", "denominator": "1"}}},
+                {"choice": 1, "delay": {"identity": model_transition(&timeout).expect("spelled"),
+                    "delay": {"numerator": "5", "denominator": "2"}}},
+            ])
+        );
+        assert_eq!(first["steps"][1]["rewards"], json!([]));
+        assert_eq!(
+            first["end"],
+            json!({"type": "time-lock", "state": state(&key(2)).expect("spelled"),
+                "stamp": {"numerator": "7", "denominator": "2"}})
+        );
+        assert_eq!(witnesses[5].end, None);
+        assert!(sampled_witness_wire(&witnesses[5], &types)
+            .expect("spelled")
+            .get("end")
+            .is_none());
+
+        let mut missing_horizon = witnesses[0].clone();
+        missing_horizon.value = WitnessValue::Measure(MeasureValue::Censored { horizon: None });
+        assert_eq!(
+            sampled_witness_wire(&missing_horizon, &types)
+                .expect_err("a censored measure without a finite horizon is unspelled")
+                .at,
+            "/value/horizon"
+        );
     }
 }

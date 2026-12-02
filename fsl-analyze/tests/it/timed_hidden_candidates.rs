@@ -8,9 +8,8 @@
 
 use filament_exact::{Cancel, Integer};
 use fsl_analyze::zone_check::{
-    certificate_item, check_timed_refinement, settle_timed_refinement, TimedLivenessHalf,
-    TimedLivenessOutcome, TimedRefinementUndecided, TimedSafetyOutcome, ZoneCheckLimits,
-    ZoneUndecided,
+    check_timed_refinement, settle_timed_refinement, TimedLivenessHalf, TimedLivenessOutcome,
+    TimedRefinementUndecided, TimedSafetyOutcome, ZoneCheckLimits, ZoneUndecided,
 };
 use fsl_replay::{
     check_zone_certificate, CertEdge, CertificateCheckLimits, CertificateRule, Certification,
@@ -92,7 +91,8 @@ fn certified(world: &Refining) -> Certificate {
 /// FR-245's request for `world`'s refinement, over both initial candidates.
 fn request(world: &Refining) -> ZoneCertificateRequest<'_> {
     ZoneCertificateRequest {
-        simulation: world.concrete_request(),
+        subject: fsl_replay::checked_subject(&(world.concrete_request()), Vec::new())
+            .expect("the zone subject names its package"),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: CertifiedItem::Refinement {
@@ -107,7 +107,6 @@ fn checked(world: &Refining, certificate: &Certificate) -> ZoneCertificateVerdic
     check_zone_certificate(
         request(world),
         &obligation(world),
-        certificate_item,
         certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -1202,7 +1201,6 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
             check_zone_certificate(
                 request(&world),
                 &obligation(&world),
-                certificate_item,
                 certificate,
                 CertificateCheckLimits::default(),
                 &Cancel::new(),

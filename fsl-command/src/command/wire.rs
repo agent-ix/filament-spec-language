@@ -5,8 +5,21 @@ use filament_contract_model as ir;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::serde_object::{deserialize_objects, from_object};
 use fsl_foundation::AccountingSetting;
+use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::value::RawValue;
+
+pub mod model_based_test_result;
+pub mod refinement_transfer_result;
+pub mod tl_lowering_result;
+
+pub use model_based_test_result::{
+    read_model_based_test_result, ModelBasedTestDocument, ModelBasedTestResultRecord,
+};
+pub use refinement_transfer_result::{
+    read_refinement_transfer_result, RefinementTransferDocument, RefinementTransferRecord,
+};
+pub use tl_lowering_result::{read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord};
 
 /// The selected request shape owns its admitted envelope format.
 pub(super) trait RequestKind: serde::de::DeserializeOwned {
@@ -93,6 +106,8 @@ const fn linked() -> CheckMode {
 
 /// FR-952: `"linked"` or `"kernel"`; any other value, a non-string or
 /// `null` included, refuses naming the member.
+#[implements("FR-952-AC-5")]
+#[ix_trace_rs::string_edge]
 fn check_mode<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<CheckMode, D::Error> {
     match serde_json::Value::deserialize(decoder)? {
         serde_json::Value::String(mode) if mode == "linked" => Ok(CheckMode::Linked),
@@ -139,6 +154,7 @@ pub(super) enum HandoffCorpus {
     Standard,
 }
 
+#[ix_trace_rs::string_edge]
 fn handoff_corpus<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<HandoffCorpus, D::Error> {
     let value = String::deserialize(decoder)?;
     match value.as_str() {
@@ -254,6 +270,7 @@ pub(super) struct DefinitionReference {
     pub identity: String,
 }
 
+#[implements("FR-660-AC-4")]
 pub(super) fn extensions<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Vec<Extension>, D::Error> {
@@ -269,6 +286,8 @@ pub(super) fn extensions<'de, D: serde::Deserializer<'de>>(
         .collect()
 }
 
+/// Preserve an optional JSON value's presence so a supplied `null` can be
+/// distinguished from an omitted member and validated by its owner.
 fn present_json_value<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<serde_json::Value>, D::Error> {
@@ -321,6 +340,10 @@ pub(super) struct Request {
     /// when absent.
     #[serde(default, deserialize_with = "deserialize_objects")]
     pub libraries: Vec<RunLibrary>,
+    /// FR-1039: a checked-package request cannot restate compile-time
+    /// refinement internals; presence is retained for the package refusal.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub refinement_internals: Option<serde_json::Value>,
     /// FR-660: request supplied extension definitions.
     #[serde(default, deserialize_with = "extensions")]
     pub extensions: Vec<Extension>,
@@ -346,6 +369,9 @@ pub(super) struct Request {
     /// refinement, exclusive with the other native-run selections.
     #[serde(default, deserialize_with = "from_object_opt")]
     pub refinement_transfer: Option<RefinementTransfer>,
+    /// FR-1052: a boolean; whether only `certified` proofs settle `proved`.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub require_certified: Option<serde_json::Value>,
     /// FR-1022: closed export-evidence selection, admitted by its own reader.
     #[serde(default, deserialize_with = "present_json_value")]
     pub export_evidence: Option<serde_json::Value>,
@@ -687,6 +713,12 @@ fn supplied_limits<'de, D: serde::Deserializer<'de>>(
 impl RequestKind for AnalyzeRequest {
     const FORMAT: fsl_foundation::wire_format::WireFormat =
         fsl_foundation::wire_format::WireFormat::AnalyzeRequest;
+
+    #[implements("FSpec-FR-520-AC-14", "FR-620-AC-17")]
+    fn validate(&self) -> super::Result<()> {
+        self.invocation_document_ref()?;
+        Ok(())
+    }
 }
 
 /// FR-620's closed `native-analyze/1` request (FSpec FR-520 "Document
@@ -694,6 +726,13 @@ impl RequestKind for AnalyzeRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AnalyzeRequest {
+    /// FSpec FR-520: caller-selected identity for function-target replay;
+    /// absent when the selected items cannot emit such a replay.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub invocation: Option<serde_json::Value>,
+    /// FSpec FR-520/331: the explicit independent diagnostic grants.
+    #[serde(default, deserialize_with = "diagnostics")]
+    pub diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
     #[serde(default, deserialize_with = "from_object_opt")]
     pub program: Option<Program>,
     #[serde(default, deserialize_with = "from_object_opt")]
@@ -705,10 +744,17 @@ pub(super) struct AnalyzeRequest {
     pub clocks: fsl_replay::spine::RequestClocks,
     #[serde(default, deserialize_with = "deserialize_objects")]
     pub libraries: Vec<Library>,
+    /// FR-660: request supplied extension definitions.
+    #[serde(default, deserialize_with = "extensions")]
+    pub extensions: Vec<Extension>,
     #[serde(default, deserialize_with = "present_json_value")]
     pub refinement_internals: Option<serde_json::Value>,
     #[serde(default, deserialize_with = "present_json_value")]
     pub integer_division: Option<serde_json::Value>,
+    /// FR-1052: a JSON boolean, absent meaning `false`. Read as any value so
+    /// that a non-boolean is refused naming the member.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub require_certified: Option<serde_json::Value>,
     #[serde(default, deserialize_with = "deserialize_objects")]
     pub documents: Vec<DocumentFileSelection>,
     #[serde(default)]
@@ -721,6 +767,60 @@ pub(super) struct AnalyzeRequest {
     pub limits: AnalyzeLimits,
     #[serde(default, deserialize_with = "deadline")]
     pub deadline_ms: Option<u64>,
+}
+
+/// Exact FR-012 four-label reference selected by the analyze caller.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct InvocationSelection {
+    pub authority: String,
+    pub identity: String,
+    pub revision_namespace: String,
+    pub revision: String,
+}
+
+impl InvocationSelection {
+    pub fn document_ref(&self) -> fsl_foundation::witness::InvocationDocumentRef {
+        fsl_foundation::witness::InvocationDocumentRef {
+            authority: self.authority.clone(),
+            identity: self.identity.clone(),
+            revision_namespace: self.revision_namespace.clone(),
+            revision: self.revision.clone(),
+        }
+    }
+}
+
+impl AnalyzeRequest {
+    #[implements("FSpec-FR-520-AC-14", "FR-620-AC-17")]
+    pub fn invocation_document_ref(
+        &self,
+    ) -> super::Result<Option<fsl_foundation::witness::InvocationDocumentRef>> {
+        let Some(value) = self.invocation.as_ref() else {
+            return Ok(None);
+        };
+        let selected = InvocationSelection::deserialize(value.clone()).map_err(|error| {
+            super::RunCause::AnalyzeRequest {
+                member: "invocation".to_owned(),
+                reason: error.to_string(),
+            }
+        })?;
+        let reference = selected.document_ref();
+        if !reference.is_named() {
+            return Err(super::RunCause::AnalyzeRequest {
+                member: "invocation".to_owned(),
+                reason: "invocation DocumentRef labels must be nonempty".to_owned(),
+            });
+        }
+        Ok(Some(reference))
+    }
+}
+
+#[implements("FR-226-AC-13", "FSpec-FR-520-AC-11")]
+fn diagnostics<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<fsl_foundation::budget::RequestDiagnostics>, D::Error> {
+    from_object_opt(decoder)
+        .map_err(|error| serde::de::Error::custom(format!("diagnostics: {error}")))
 }
 
 /// FR-850's `package` selection: the FR-517 handoff directory, beneath the
@@ -876,6 +976,7 @@ fn deadline<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<u64>,
 /// configuration in the `TemporalBinding` `clock` wire form. A value that is
 /// not an object, a repeated name, an empty name and a member that is not a
 /// well-formed configuration each refuse, naming `clocks` or the member.
+#[implements("FR-640-AC-4")]
 fn clocks<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<fsl_replay::spine::RequestClocks, D::Error> {
@@ -922,6 +1023,12 @@ impl ClocksRequest for Request {
     }
 }
 
+impl ClocksRequest for MonitorRequest {
+    fn clocks_mut(&mut self) -> &mut fsl_replay::spine::RequestClocks {
+        &mut self.clocks
+    }
+}
+
 impl ClocksRequest for CompileRequest {
     fn clocks_mut(&mut self) -> &mut fsl_replay::spine::RequestClocks {
         self.clocks
@@ -945,6 +1052,7 @@ fn optional_clocks<'de, D: serde::Deserializer<'de>>(
 
 /// Read a supplied `clocks` value exactly as the request member is read: the
 /// same object shape, repeated-name and configuration refusals.
+#[implements("FR-640-AC-13")]
 pub(super) fn read_clocks(
     raw: &RawValue,
 ) -> Result<fsl_replay::spine::RequestClocks, serde_json::Error> {
@@ -985,6 +1093,9 @@ pub(super) struct MonitorRequest {
     /// can be reported at the single `/request/target` locus.
     #[serde(default, deserialize_with = "present_raw_value")]
     pub target: Option<Box<RawValue>>,
+    /// FR-1052: read only beside `items`, whose provider proofs it governs.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub require_certified: Option<serde_json::Value>,
     /// Snapshot files by key, for records that name a snapshot by key.
     #[serde(default, deserialize_with = "from_object")]
     pub observations: std::collections::BTreeMap<String, String>,
@@ -1031,6 +1142,7 @@ struct MonitorTargetMembers {
 }
 
 impl<'de> serde::Deserialize<'de> for MonitorTargetWire {
+    #[ix_trace_rs::string_edge]
     fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         use serde::de::Error as _;
 
@@ -1157,5 +1269,86 @@ mod monitor_target_tests {
         assert_eq!(target.unit, "ms");
         assert_eq!(target.width_bits, 16);
         assert_eq!(target.max_event_rate, None);
+    }
+}
+
+#[cfg(test)]
+mod analyze_invocation_tests {
+    use ix_trace_rs::trace;
+
+    use super::{AnalyzeRequest, RequestKind};
+
+    const INVOCATION: &str = r#"{
+        "authority":"agent-ix",
+        "identity":"ix://test/run",
+        "revision_namespace":"git",
+        "revision":"0123456789abcdef0123456789abcdef01234567"
+    }"#;
+
+    /// FR-620-AC-17: omitted selection is distinct from a supplied null, and
+    /// the exact four caller labels survive request validation.
+    #[trace("FR-620-AC-17")]
+    #[test]
+    fn analyze_invocation_selection_is_optional_but_exact_when_present() {
+        let absent = serde_json::from_str::<AnalyzeRequest>("{}")
+            .expect("the request can omit an invocation for unrelated routes");
+        assert_eq!(absent.invocation_document_ref().unwrap(), None);
+
+        let valid =
+            serde_json::from_str::<AnalyzeRequest>(&format!("{{\"invocation\":{INVOCATION}}}"))
+                .expect("the four-label invocation is an object");
+        let selected = valid
+            .invocation_document_ref()
+            .expect("the reference is exact and nonempty")
+            .expect("the reference was present");
+        assert_eq!(selected.authority, "agent-ix");
+        assert_eq!(selected.identity, "ix://test/run");
+        assert_eq!(selected.revision_namespace, "git");
+        assert_eq!(
+            selected.revision,
+            "0123456789abcdef0123456789abcdef01234567"
+        );
+    }
+
+    /// FR-620-AC-17: malformed invocation values and incomplete or open
+    /// objects refuse at the request boundary.
+    #[trace("FR-620-AC-17")]
+    #[test]
+    fn analyze_invocation_selection_rejects_null_and_nonexact_labels() {
+        let invalid = [
+            serde_json::json!({"invocation": null}),
+            serde_json::json!({"invocation": []}),
+            serde_json::json!({"invocation": {}}),
+            serde_json::json!({"invocation": {
+                "authority":"agent-ix",
+                "identity":"ix://test/run",
+                "revision_namespace":"git"
+            }}),
+            serde_json::json!({"invocation": {
+                "authority":"agent-ix",
+                "identity":"ix://test/run",
+                "revision_namespace":"git",
+                "revision":"0123456789abcdef0123456789abcdef01234567",
+                "extra":"closed"
+            }}),
+            serde_json::json!({"invocation": {
+                "authority":"",
+                "identity":"ix://test/run",
+                "revision_namespace":"git",
+                "revision":"0123456789abcdef0123456789abcdef01234567"
+            }}),
+        ];
+        for wire in invalid {
+            let request = serde_json::from_value::<AnalyzeRequest>(wire)
+                .expect("present_json_value retains even malformed values");
+            assert!(request.invocation.is_some());
+            let Err(super::super::RunCause::AnalyzeRequest { member, .. }) =
+                request.invocation_document_ref()
+            else {
+                panic!("malformed selection refuses its typed invocation member");
+            };
+            assert_eq!(member, "invocation");
+            assert!(request.validate().is_err());
+        }
     }
 }

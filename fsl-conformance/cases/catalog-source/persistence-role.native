@@ -1,0 +1,11 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "catalog/persistence";
+protocol Stored using p over (view: M::Node) on origin {
+  role Storage on M::Nodes;
+  run sequence Main {
+    commit Saved by Storage as (saved: Boolean) { true };
+  }
+  finish Done as (done: Boolean) { true };
+}

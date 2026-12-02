@@ -195,7 +195,9 @@ fn no_production_match_in_fsl_forms_has_a_catch_all_arm() {
 /// TC-398 step 1 (FR-091-AC-11): the family-module `use` and inline-path
 /// edges of `value.rs`. It may reach `fsl_cst`, `fsl_foundation`,
 /// `filament_exact`, the standard library and the forms core (`dispatch`,
-/// `spans`, `syntax`), and nothing else.
+/// `spans`, `syntax`), and nothing else. The one exception is `ix_trace_rs`,
+/// admitted as a marker-only dependency: only its attribute macros
+/// (`TRACE_MARKERS`), which have no runtime behaviour.
 const ALLOWED_EXTERNAL: [&str; 6] = [
     "fsl_cst",
     "fsl_foundation",
@@ -205,6 +207,7 @@ const ALLOWED_EXTERNAL: [&str; 6] = [
     "alloc",
 ];
 const FORMS_CORE: [&str; 3] = ["dispatch", "spans", "syntax"];
+const TRACE_MARKERS: [&str; 3] = ["implements", "trace", "string_edge"];
 
 /// The disallowed edges found in shipped code, as `line: path`.
 #[derive(Default)]
@@ -224,6 +227,9 @@ impl ModuleEdges {
             "crate" => segments
                 .get(1)
                 .is_some_and(|second| FORMS_CORE.contains(&second.as_str())),
+            "ix_trace_rs" => segments
+                .get(1)
+                .is_some_and(|second| TRACE_MARKERS.contains(&second.as_str())),
             other => ALLOWED_EXTERNAL.contains(&other),
         };
         if !allowed {
@@ -295,7 +301,8 @@ impl<'ast> Visit<'ast> for ModuleEdges {
                     let name = root.to_string();
                     let rooted = matches!(name.as_str(), "crate" | "super" | "self")
                         || name.starts_with("fsl_")
-                        || name.starts_with("filament_");
+                        || name.starts_with("filament_")
+                        || name == "ix_trace_rs";
                     let mut segments = vec![name];
                     let mut j = i + 1;
                     while let (
@@ -332,7 +339,8 @@ impl<'ast> Visit<'ast> for ModuleEdges {
         let rooted = path.leading_colon.is_some()
             || matches!(first, "crate" | "super" | "self")
             || first.starts_with("fsl_")
-            || first.starts_with("filament_");
+            || first.starts_with("filament_")
+            || first == "ix_trace_rs";
         if rooted && segments.len() > 1 {
             self.judge(&segments, path.segments[0].ident.span().start().line);
         }
@@ -350,7 +358,7 @@ fn value_module_has_edges_only_to_the_forms_core_and_the_lower_crates() {
     edges.visit_file(&file);
     assert!(
         edges.found.is_empty(),
-        "value.rs has an edge outside the forms core, fsl_cst, fsl_foundation and filament_exact: {:#?}",
+        "value.rs has an edge outside the forms core, fsl_cst, fsl_foundation, filament_exact and the ix_trace_rs markers: {:#?}",
         edges.found
     );
     assert!(

@@ -42,7 +42,7 @@ fn checked(
     body: &str,
 ) -> (
     String,
-    Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::CheckRefusal>>,
+    Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
 ) {
     let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
     let unit = clocked_unit(body);
@@ -56,13 +56,25 @@ fn checked(
     (unit, checked)
 }
 
+/// The emitter's typed nodes and source map, in structural ids.
+type TypedGraph = (
+    Vec<filament_contract_model::CheckedSemanticNodeV2>,
+    Vec<filament_contract_model::CheckedSourceMapEntry>,
+);
+
 /// The emitted wire of the unit over `document` with `body`, and the
 /// unit's text.
 fn emitted(document: &[u8], body: &str) -> (String, Value) {
+    let (unit, wire, _) = emitted_with_graph(document, body);
+    (unit, wire)
+}
+
+/// [`emitted`], and the typed graph the emitter built for that wire.
+fn emitted_with_graph(document: &[u8], body: &str) -> (String, Value, TypedGraph) {
     let (unit, checked) = checked(document, body);
     let graph = checked.unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
-    let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    (unit, wire(&emission))
+    let (emission, typed) = emit_checked_with_typed_graph(&CheckedPackage::link(graph));
+    (unit, wire(&emission), typed)
 }
 
 /// The node of `wire` that `reference` names.
@@ -139,24 +151,11 @@ fn assert_self(wire: &Value, reference: &Value) {
 
 /// The emitted package's timed aggregates are in FSpec FR-322's declared
 /// order.
-fn assert_declared_order(wire: &Value) {
-    let (nodes, source_map) = admitted_graph(wire);
+fn assert_declared_order((nodes, source_map): &TypedGraph) {
     assert_eq!(
-        crate::emit::timed_order::first_out_of_order(&nodes, &source_map),
+        crate::emit::timed_order::first_out_of_order(nodes, source_map),
         Ok(None)
     );
-}
-
-/// The typed nodes and source map the last emission on this thread built.
-fn admitted_graph(
-    _wire: &Value,
-) -> (
-    Vec<filament_contract_model::CheckedSemanticNodeV2>,
-    Vec<filament_contract_model::CheckedSourceMapEntry>,
-) {
-    crate::emit::TIMED_GRAPH
-        .with(|held| held.borrow().clone())
-        .expect("the emission built a timed graph")
 }
 
 /// FR-230-AC-54, FSpec FR-322-AC-261, FR-322-AC-263 and
@@ -181,7 +180,7 @@ fn admitted_graph(
 )]
 #[test]
 fn guards_resets_and_invariants_emit_clause_nodes() {
-    let (unit, wire) = emitted(
+    let (unit, wire, graph) = emitted_with_graph(
         &document(false),
         "pre Late using v on Config::ConfigVersion::attemptUpdate { \
          self.x >= 1 ms and self.versionNumber > 0 or self.x < 5 ms }\n\
@@ -313,7 +312,7 @@ fn guards_resets_and_invariants_emit_clause_nodes() {
         [1, 1, 1, 1, 3]
     );
     assert_eq!(timed(&wire, "clock_constraint").len(), 3);
-    assert_declared_order(&wire);
+    assert_declared_order(&graph);
 }
 
 /// FSpec FR-322 "Clause nodes": the comparison `eq` is a guard's, and a
@@ -322,7 +321,7 @@ fn guards_resets_and_invariants_emit_clause_nodes() {
 #[trace("TC-685", "FR-230-AC-54", "FSpec-FR-322-AC-261")]
 #[test]
 fn an_equal_constraint_is_one_node_located_at_each_source() {
-    let (unit, wire) = emitted(
+    let (unit, wire, graph) = emitted_with_graph(
         &document(false),
         "pre Exact using v on Config::ConfigVersion::attemptUpdate { \
          self.x = 2 ms or self.versionNumber > 0 and self.x = 2 ms }\n",
@@ -344,7 +343,7 @@ fn an_equal_constraint_is_one_node_located_at_each_source() {
         .collect();
     assert_eq!(regions, ["self.x = 2 ms", "self.x = 2 ms"]);
     assert_eq!(constraint["occurrences"].as_array().unwrap().len(), 2);
-    assert_declared_order(&wire);
+    assert_declared_order(&graph);
 }
 
 /// FR-230 "Operation parameters", FSpec FR-322 "Clause nodes" and
@@ -355,7 +354,7 @@ fn an_equal_constraint_is_one_node_located_at_each_source() {
 #[trace("TC-685", "FR-230-AC-54", "FSpec-FR-322-AC-261", "FSpec-FR-322-AC-262")]
 #[test]
 fn a_clock_parameter_is_an_inline_name_of_its_operation() {
-    let (_, wire) = emitted(
+    let (_, wire, graph) = emitted_with_graph(
         &document(true),
         "pre Late using v on Config::ConfigVersion::attemptUpdate { c >= 1 ms }\n\
          post Reset using v on Config::ConfigVersion::attemptUpdate { c = 0 ms }\n",
@@ -390,7 +389,7 @@ fn a_clock_parameter_is_an_inline_name_of_its_operation() {
         member(&guard["body"], "operation"),
         member(&constraint["body"], "operation")
     );
-    assert_declared_order(&wire);
+    assert_declared_order(&graph);
 }
 
 /// FSpec FR-322 "Clause nodes": a model has one `clock_guard` for each
@@ -404,7 +403,7 @@ fn a_clock_parameter_is_an_inline_name_of_its_operation() {
 #[trace("TC-685", "FR-230-AC-50", "FR-230-AC-54", "FSpec-FR-322-AC-261")]
 #[test]
 fn two_guarded_preconditions_are_one_guard_of_their_conjunction() {
-    let (unit, wire) = emitted(
+    let (unit, wire, graph) = emitted_with_graph(
         &document(false),
         "pre A using v on Config::ConfigVersion::attemptUpdate { \
          self.x >= 1 ms or self.x > 7 ms }\n\
@@ -456,9 +455,9 @@ fn two_guarded_preconditions_are_one_guard_of_their_conjunction() {
         Some(1)
     );
     assert_eq!(timed(&wire, "clock_constraint").len(), 3);
-    assert_declared_order(&wire);
+    assert_declared_order(&graph);
 
-    let (unit, wire) = emitted(
+    let (unit, wire, graph) = emitted_with_graph(
         &document(false),
         "pre A using v on Config::ConfigVersion::attemptUpdate { \
          self.versionNumber > 0 and self.x >= 1 ms }\n\
@@ -491,7 +490,7 @@ fn two_guarded_preconditions_are_one_guard_of_their_conjunction() {
         ["self.versionNumber > 0", "self.versionNumber < 9"]
     );
     assert_eq!(part["members"].as_array().map(Vec::len), Some(3));
-    assert_declared_order(&wire);
+    assert_declared_order(&graph);
 }
 
 /// [`document`] with the required field `peer: ConfigVersion`, a
@@ -522,7 +521,7 @@ fn peer_document() -> Vec<u8> {
 #[trace("TC-685", "FR-230-AC-10", "FR-230-AC-54", "FSpec-FR-322-AC-261")]
 #[test]
 fn a_constraint_on_another_objects_clock_names_its_owner_term() {
-    let (unit, wire) = emitted(
+    let (unit, wire, graph) = emitted_with_graph(
         &peer_document(),
         "function peer_clock using v(o: Config::ConfigVersion): Clock pure { o.peer.x }\n\
          pre Near using v on Config::ConfigVersion::attemptUpdate { peer_clock(self) <= 2 ms }\n",
@@ -562,7 +561,7 @@ fn a_constraint_on_another_objects_clock_names_its_owner_term() {
         "filament.op.model.deref"
     );
     assert_self(&wire, &dereferenced["body"]["arguments"][0]);
-    assert_declared_order(&wire);
+    assert_declared_order(&graph);
 }
 
 /// [`peer_document`] with `v: Option<Clock>`.
@@ -636,7 +635,7 @@ fn place_of<'w>(wire: &'w Value, name: &str) -> &'w Value {
 #[trace("FSpec-FR-322-AC-155", "FSpec-FR-322-AC-261")]
 #[test]
 fn a_presence_reads_the_place_template_at_its_owner() {
-    let (unit, wire) = emitted(
+    let (unit, wire, typed) = emitted_with_graph(
         &presence_document(),
         "pre Armed using v on Config::ConfigVersion::attemptUpdate { \
          present(self.v) and value(self.v) >= 1 ms }\n\
@@ -650,13 +649,18 @@ fn a_presence_reads_the_place_template_at_its_owner() {
     for place in &places {
         // The held timed graph is the emitter's, in structural ids.
         let id = crate::emit::checked_node_id_of(&graph.key_of_value(&place["node_id"]).unwrap());
-        let node = admitted_graph(&wire)
+        let node = typed
             .0
-            .into_iter()
+            .iter()
             .find(|node| node.node_id == id)
             .expect("a node");
         assert_eq!(
-            crate::emit::timed_model_node_id(&StructuralIds::default(), &node).expect("a key"),
+            crate::emit::timed_model_node_id(
+                &StructuralIds::default(),
+                &mut fsl_semantics::check::wire_id::StructuralKeys::default(),
+                node,
+            )
+            .expect("a key"),
             node.node_id,
             "S3's place key is the key IR derives"
         );
@@ -719,7 +723,7 @@ fn a_presence_reads_the_place_template_at_its_owner() {
             );
         }
     }
-    assert_declared_order(&wire);
+    assert_declared_order(&typed);
 }
 
 /// FR-230-AC-55, FSpec FR-322-AC-295 and FR-415-AC-24: bounded `forall`
@@ -734,7 +738,7 @@ fn quantified_clock_guards_emit_ordered_slot_binders() {
 
     for (quantifier, empty_part) in [("forall", true), ("exists", false)] {
         let query = format!("{quantifier}(e in self.ts: e.x < 5 ms)");
-        let (unit, wire) = emitted(
+        let (unit, wire, graph) = emitted_with_graph(
             &timer_document(),
             &format!("pre Timed using v on Config::ConfigVersion::attemptUpdate {{ {query} }}\n"),
         );
@@ -837,7 +841,7 @@ fn quantified_clock_guards_emit_ordered_slot_binders() {
             saw_empty, empty_part,
             "{quantifier} empty-collection branch semantics"
         );
-        assert_declared_order(&wire);
+        assert_declared_order(&graph);
         assert!(unit.contains(&query));
     }
 }
@@ -855,7 +859,7 @@ fn quantified_clock_guards_emit_ordered_slot_binders() {
 )]
 #[test]
 fn quantified_time_invariant_emits_binder_and_live_slot_bound() {
-    let (unit, wire) = emitted(
+    let (unit, wire, graph) = emitted_with_graph(
         &timer_document(),
         "time invariant All when { true } { forall(e in self.ts: e.x <= 9 ms) }\n",
     );
@@ -906,7 +910,7 @@ fn quantified_time_invariant_emits_binder_and_live_slot_bound() {
         "the constraint slot is the invariant binder"
     );
     assert!(unit.contains("forall(e in self.ts: e.x <= 9 ms)"));
-    assert_declared_order(&wire);
+    assert_declared_order(&graph);
 }
 
 /// FR-230-AC-56/66: existential clock bounds still refuse at the invariant;
@@ -939,7 +943,7 @@ fn unsupported_quantified_invariant_forms_refuse_without_partial_output() {
     let source =
         "time invariant HasElement when { forall(e in self.q: present(e)) } { self.x <= 9 ms }\n";
     let document = slot_presence_document();
-    let (_, wire) = emitted(&document, source);
+    let (_, wire, graph) = emitted_with_graph(&document, source);
     let invariants = timed(&wire, "time_invariant");
     let [invariant] = invariants.as_slice() else {
         panic!("one invariant: {invariants:?}");
@@ -947,7 +951,7 @@ fn unsupported_quantified_invariant_forms_refuse_without_partial_output() {
     let predicate = target(&wire, member(&invariant["body"], "predicate"));
     assert_element_presence(&wire, predicate);
     // Strict reader qualification for this quantified predicate remains separate.
-    assert_declared_order(&wire);
+    assert_declared_order(&graph);
 }
 
 /// FR-230-AC-53/55/56/66: guards, invariants and urgency predicates retain
@@ -970,7 +974,7 @@ fn element_presence_in_timed_predicates_refuses_without_emitting_partial_nodes()
     ] {
         let document = slot_presence_document();
         let source = format!("{source}\n");
-        let (_, wire) = emitted(&document, &source);
+        let (_, wire, graph) = emitted_with_graph(&document, &source);
         let clauses = timed(&wire, form);
         let [clause] = clauses.as_slice() else {
             panic!("one {form}: {clauses:?}");
@@ -988,7 +992,7 @@ fn element_presence_in_timed_predicates_refuses_without_emitting_partial_nodes()
         };
         assert_element_presence(&wire, target(&wire, predicate));
         // Strict reader qualification for these quantified predicates remains separate.
-        assert_declared_order(&wire);
+        assert_declared_order(&graph);
     }
 }
 
@@ -1037,7 +1041,7 @@ fn timer_document() -> Vec<u8> {
 #[trace("TC-685", "FR-230-AC-54", "FSpec-FR-322-AC-261", "FSpec-FR-322-AC-264")]
 #[test]
 fn a_reset_by_selection_binds_its_slot() {
-    let (unit, wire) = emitted(
+    let (unit, wire, graph) = emitted_with_graph(
         &timer_document(),
         "post R using v on Config::ConfigVersion::attemptUpdate { \
          forall(e in self.ts: e.x = 0 ms) }\n",
@@ -1072,7 +1076,7 @@ fn a_reset_by_selection_binds_its_slot() {
         located(&wire, reset, &unit),
         "forall(e in self.ts: e.x = 0 ms)"
     );
-    assert_declared_order(&wire);
+    assert_declared_order(&graph);
 }
 
 /// The excluded form a refused model names, and the text of its span in
@@ -1196,7 +1200,7 @@ fn slot_presence_map_document() -> Vec<u8> {
 #[trace("TC-685", "FR-230-AC-54", "FSpec-FR-322-AC-267", "FSpec-FR-322-AC-155")]
 #[test]
 fn a_reset_selected_by_presence_conditions_on_its_presence_read() {
-    let (unit, wire) = emitted(
+    let (unit, wire, graph) = emitted_with_graph(
         &slot_presence_document(),
         "post R using v on Config::ConfigVersion::attemptUpdate { \
          forall(e in self.q: present(e) implies e = 0 ms) }\n",
@@ -1221,7 +1225,7 @@ fn a_reset_selected_by_presence_conditions_on_its_presence_read() {
         located(&wire, reset, &unit),
         "forall(e in self.q: present(e) implies e = 0 ms)"
     );
-    assert_declared_order(&wire);
+    assert_declared_order(&graph);
 }
 
 /// FSpec FR-322-AC-267 `CW-05`: `post present(self.v)` is a postcondition
@@ -1230,7 +1234,7 @@ fn a_reset_selected_by_presence_conditions_on_its_presence_read() {
 #[trace("TC-685", "FR-230-AC-50", "FSpec-FR-322-AC-267")]
 #[test]
 fn a_postcondition_presence_requirement_is_a_presence_read_with_no_clause_node() {
-    let (_, wire) = emitted(
+    let (_, wire, graph) = emitted_with_graph(
         &dropping_document(),
         "post P using v on Config::ConfigVersion::attemptUpdate { present(self.v) }\n",
     );
@@ -1266,7 +1270,7 @@ fn a_postcondition_presence_requirement_is_a_presence_read_with_no_clause_node()
         &wire,
         &json!({"target": assert_presence(&wire, read, v)["node_id"]}),
     );
-    assert_declared_order(&wire);
+    assert_declared_order(&graph);
 }
 
 /// FSpec FR-062 "Packaging is all-or-nothing", FR-825 "Emission": a
@@ -1574,10 +1578,12 @@ fn point_bound_emission(
     body: &str,
     points: &[(&str, ExecutionPointKind)],
 ) -> (crate::emit::Emission, Value) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_contract_model::{AnchorName, ExecutionPoint};
     let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
     let unit = clocked_unit(body);
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine-model"),
         "program.native",
         unit.as_bytes(),
@@ -2082,15 +2088,14 @@ fn a_malformed_slot_domain_is_refused_at_its_locus() {
     );
     let boolean = base["semantic_graph"]["nodes"][quantifier]["body"]["result_type"].clone();
     // The presence read the quantifier's body names; its slot term is the binder.
-    let _read =
-        nodes(&base)
-            .iter()
-            .position(|node| {
-                node["node_id"]
-                    == base["semantic_graph"]["nodes"][quantifier]["body"]["arguments"][1]["value"]
-                        ["target"]
-            })
-            .expect("the presence read the quantifier's body names");
+    let _read = nodes(&base)
+        .iter()
+        .position(|node| {
+            node["node_id"]
+                == base["semantic_graph"]["nodes"][quantifier]["body"]["arguments"][1]["value"]
+                    ["target"]
+        })
+        .expect("the presence read the quantifier's body names");
     let refused = |mutate: &dyn Fn(&mut Value), cause: &str, locus: &str| {
         let mut wire = base.clone();
         mutate(&mut wire);

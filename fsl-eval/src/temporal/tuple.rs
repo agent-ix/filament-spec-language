@@ -26,8 +26,9 @@
 
 use std::collections::HashMap;
 
+use filament_checked::model::hyper::{CheckedHyperClause, HyperForm};
+use filament_checked::model::temporal::{Activation, CaptureSite, FormulaNodeId};
 use filament_exact::{Meter, ScalarLimits};
-use fsl_semantics::check::{Activation, CheckedHyperClause, FormulaNodeId, HyperForm};
 
 use super::engine::{self, bad_prefix_bound, Goal, Subject};
 use super::input::TemporalTrace;
@@ -115,6 +116,12 @@ pub trait TupleLetters {
         components: &[ComponentPosition],
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop>;
+
+    /// Source-owned components read by an atom, when the caller retains the
+    /// paired FSL source clause.
+    fn components_read(&self, _atom: FormulaNodeId) -> Option<Vec<usize>> {
+        None
+    }
 }
 
 /// The joint lasso of a tuple: its stem and its period.
@@ -220,11 +227,11 @@ impl<L: TupleLetters> TemporalLetters for Lockstep<'_, L> {
 
 fn subject(body: &CheckedHyperClause) -> Subject<'_> {
     Subject {
-        formula: body.body(),
+        formula: body.formula(),
         profile: body.profile(),
         activation: Activation::Origin,
         horizon: None,
-        captures: fsl_semantics::check::CaptureSite::Never,
+        captures: CaptureSite::Never,
         fairness: &[],
     }
 }
@@ -271,9 +278,9 @@ fn false_position<L: TupleLetters>(
         )
         .map(|outcome| match outcome {
             TemporalOutcome::Violated { .. } => Ok(true),
-            stopped @ (TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) => {
-                Err(stopped)
-            }
+            stopped @ (TemporalOutcome::Incomplete(_)
+            | TemporalOutcome::FamilyIncomplete(_)
+            | TemporalOutcome::WindowLimitReached(_)) => Err(stopped),
             _ => Ok(false),
         })
     };
@@ -431,7 +438,6 @@ pub fn evaluate_projected_prefix<L: TupleLetters>(
 /// (FR-173 "Event-position form"): a component whose trace has ended is read
 /// false by every atom that reads it (FR-043 false extension).
 struct ClosedLockstep<'a, L> {
-    body: &'a CheckedHyperClause,
     letters: &'a mut L,
     lens: &'a [u64],
     scratch: Vec<ComponentPosition>,
@@ -446,11 +452,11 @@ impl<L: TupleLetters> TemporalLetters for ClosedLockstep<'_, L> {
     ) -> Result<AtomReading, LetterStop> {
         let index = position.index();
         let reads = self
-            .body
-            .component_reads(atom)
+            .letters
+            .components_read(atom)
             .ok_or_else(|| LetterStop::Fault(fault("closed-atom-has-component-reads")))?;
         let past = reads
-            .values()
+            .iter()
             .any(|component| self.lens.get(*component).is_none_or(|len| index >= *len));
         if past {
             return Ok(AtomReading::False);
@@ -513,7 +519,6 @@ pub fn evaluate_closed_tuple<L: TupleLetters>(
         .max()
         .ok_or(TemporalRefusal::EmptyTrace)?;
     let mut lockstep = ClosedLockstep {
-        body,
         letters,
         lens,
         scratch: Vec::with_capacity(lens.len()),
@@ -525,4 +530,27 @@ pub fn evaluate_closed_tuple<L: TupleLetters>(
         &mut lockstep,
         meter,
     )
+}
+
+/// The reading of `atom` at joint position `index` of a tuple of closed
+/// finite traces of `lens` positions, as [`evaluate_closed_tuple`] reads it: a
+/// component past its last position reads false (FR-043).
+///
+/// # Errors
+///
+/// [`LetterStop`] when the letter cannot give a reading.
+pub fn read_closed_atom<L: TupleLetters>(
+    _body: &CheckedHyperClause,
+    lens: &[u64],
+    letters: &mut L,
+    atom: FormulaNodeId,
+    index: u64,
+    meter: &mut Meter,
+) -> Result<AtomReading, LetterStop> {
+    let mut lockstep = ClosedLockstep {
+        letters,
+        lens,
+        scratch: Vec::with_capacity(lens.len()),
+    };
+    TemporalLetters::atom(&mut lockstep, atom, TemporalPosition::new(index), meter)
 }

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FSL FR-740 "Source objects", FR-940-AC-6: a `package` request that names a
-//! probabilistic claim of a package with source objects settles a located
-//! refusal at the claim, through the production route (compile handoff,
-//! strict read, `settle_package_run`). The package's rows rebuild the
-//! probabilistic model but carry no effects, fields or populations, so no
-//! engine steps it; a stepping item over the same package keeps its
+//! FSL FR-740 "Source objects", FR-940-AC-6: a `package` request that names
+//! a probabilistic claim of a package with source objects, through the
+//! production route (compile handoff, strict read, `settle_package_run`). A
+//! claim whose model rebuilds from the rows, their fields and each
+//! operation's FR-496 effect settles without a fault, as the hand derivation
+//! beside the program route says; one whose model does not rebuild is refused
+//! at the claim; a stepping item over the same package keeps its
 //! source-object refusal.
 
 use ix_trace_rs::trace;
@@ -23,6 +24,13 @@ const SOURCE_OBJECT: &str =
 /// The package of the coin model with `extra` after its declarations,
 /// analyzed over `items`.
 fn run(name: &str, extra: &str, items: Value) -> Run {
+    routes(name, extra, items).1
+}
+
+/// The coin model with `extra` after its declarations, analyzed over `items`
+/// through the `program` route and through the `package` route of its
+/// handoff, in that order.
+fn routes(name: &str, extra: &str, items: Value) -> (Run, Run) {
     let ws = Workspace::new(name);
     let model = prob_world::coin(extra);
     let (unit, document) = model.unit_and_document();
@@ -36,9 +44,50 @@ fn run(name: &str, extra: &str, items: Value) -> Run {
             "formal_revision": 1}}],
         "items": items,
     });
+    let source = json!({"format": "native-analyze/1", "request": request});
+    let source = analyze(&ws.write("analyze.json", source.to_string().as_bytes()));
     let (members, _) = package_selection(&ws, &request);
     let document = json!({"format": "native-analyze/1", "request": members});
-    analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()))
+    let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
+    (source, package)
+}
+
+/// The hand-derived settlement of `CLAIM` (`probability >= 0.5 [ always[0,3]
+/// ... ]` under the event-position profile) on each route, with or without
+/// source objects beside the coin model.
+///
+/// - `program`: the claim's extent is unbounded and EN-5, its one candidate,
+///   offers no finite bound, so negotiation settles the item `unsupported`
+///   with `unsupported_projection`/`unbounded-extent` (FR-057 "Unbounded
+///   extent on a bounded-only candidate, no finite bound"; FR-332), exit 21
+///   (FR-624: exit 21 is unsupported).
+/// - `package`: the bounded event is projected from the admitted nodes, so
+///   negotiation returns the same unsupported item and diagnostic as source,
+///   exit 21. Intake does not replace it with a whole-request refusal.
+///
+/// Neither is a fault: the source objects' rebuilt model normalizes.
+fn assert_hand_derived_settlement(source: &Run, package: &Run) {
+    let source_document = source.document();
+    assert_eq!(source.exit, 21, "{source_document}");
+    assert_eq!(
+        source.item(0)["category"],
+        "unsupported",
+        "{source_document}"
+    );
+    let record = &source.item(0)["record"]["diagnostic"];
+    assert_eq!(
+        record["code"], "unsupported_projection",
+        "{source_document}"
+    );
+    assert_eq!(record["cause"], "unbounded-extent", "{source_document}");
+    let document = package.document();
+    assert_eq!(package.exit, 21, "{document}");
+    assert_eq!(
+        package.item(0),
+        source.item(0),
+        "the admitted bounded form reaches the same item rule"
+    );
+    assert_eq!(document["diagnostics"], source_document["diagnostics"]);
 }
 
 fn diagnostic(run: &Run) -> Value {
@@ -64,26 +113,20 @@ fn assert_in_words(diagnostic: &Value) -> String {
 }
 
 /// FR-740-AC-6, FR-940-AC-6: a claim whose probabilistic model rebuilds from
-/// the rows is refused at the claim's node, naming the claim and the missing
-/// effects, fields and populations.
+/// the rows, with each operation's FR-496 effect over the object's own
+/// field, settles on each route as the hand derivation says, never as a
+/// fault.
 #[trace("TC-3012", "FR-740-AC-6")]
 #[trace("TC-2958", "FR-940-AC-6")]
+#[trace("FR-940-AC-39", "FR-940-AC-58")]
 #[test]
-fn a_probabilistic_claim_over_a_source_object_package_is_refused_at_the_claim() {
-    let run = run(
+fn a_probabilistic_claim_over_a_source_object_package_settles_as_derived() {
+    let (source, package) = routes(
         "prob-source-resolved",
         &format!("{SOURCE_OBJECT}{CLAIM}"),
         json!([{"claim": "Z"}]),
     );
-    assert_ne!(run.exit, 0);
-    let diagnostic = diagnostic(&run);
-    assert_eq!(diagnostic["code"], "unsupported_construct", "{diagnostic}");
-    let message = assert_in_words(&diagnostic);
-    assert!(message.contains("probabilistic claim `Z`"), "{message}");
-    assert!(
-        message.contains("no effects, fields or populations"),
-        "{message}"
-    );
+    assert_hand_derived_settlement(&source, &package);
 }
 
 /// FR-740-AC-6: a claim of a package whose source-object rows do not let the
@@ -138,14 +181,15 @@ fn a_package_without_source_objects_is_not_refused_by_the_probabilistic_wiring()
     assert!(!message.contains("source objects"), "{message}");
 }
 
-/// FR-740-AC-6: a package with two source object types resolves its claim
-/// over both types' rows. The compile request names one program, so the
-/// two-unit identities are read at the reader by `source_object_probabilistic`
-/// in fsl-eval's `it` target.
+/// FR-740-AC-6: a package with two source object types, each operation
+/// writing its own type's field, resolves its claim over both types' rows
+/// and settles it on each route as the hand derivation says. The compile
+/// request names one program, so the two-unit identities are read at the
+/// reader by `source_object_probabilistic` in fsl-eval's `it` target.
 #[trace("TC-3012", "FR-740-AC-6")]
 #[test]
 fn a_package_with_two_source_object_types_resolves_its_claim() {
-    let run = run(
+    let (source, package) = routes(
         "prob-source-two-objects",
         &format!(
             "{SOURCE_OBJECT}object P {{ m: Integer; operation go(j: Int[1, 2]) modifies self.m; }}\n\
@@ -153,6 +197,5 @@ fn a_package_with_two_source_object_types_resolves_its_claim() {
         ),
         json!([{"claim": "Z"}]),
     );
-    let message = assert_in_words(&diagnostic(&run));
-    assert!(message.contains("probabilistic claim `Z`"), "{message}");
+    assert_hand_derived_settlement(&source, &package);
 }

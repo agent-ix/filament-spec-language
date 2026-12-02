@@ -29,7 +29,7 @@ fn bounded_eventually_reads_each_position_and_settles_at_three_quarters() {
     assert_eq!(value.value(), &ratio(3, 4));
 }
 
-#[trace("FR-186-AC-3")]
+#[trace("FR-186-AC-3", "FR-940-AC-58")]
 #[test]
 fn bounded_nested_eventually_always_uses_the_literal_horizon_110() {
     let package = "test/temporal-profile-horizon-110";
@@ -76,6 +76,28 @@ fn bounded_nested_eventually_always_uses_the_literal_horizon_110() {
         );
     };
     assert_eq!(value.value(), &ratio(1, 1));
+
+    let bytes = terminal
+        .exact_certificate_document()
+        .expect("the nested proof has a document");
+    let mut routes = Vec::new();
+    let mut document_limits = crate::long_run_support::limits();
+    // The horizon-110 certificate repeats full nested-state keys in its rows.
+    document_limits.bytes = 2_000_000;
+    world.on_both_routes(|route, subject, claims| {
+        routes.push(route.to_owned());
+        let claim = claims
+            .iter()
+            .find(|claim| claim.name == "Nested")
+            .expect("both routes retain the qualified nested formula");
+        let item = claim_identity(claim).unwrap();
+        let checked = subject.check_document(claims, &item, bytes, document_limits, &Cancel::new());
+        let Ok(ExactProbabilityCertificateCheck::Accepted(accepted)) = checked else {
+            panic!("{route}: {checked:?}");
+        };
+        assert_eq!(accepted.value(), &ratio(1, 1), "{route}");
+    });
+    assert_eq!(routes, ["source", "package"]);
 
     let request = world.request("Nested", ModelCheckLimits::default());
     let product = match fsl_analyze::exact_probabilistic::build_product(request, &Cancel::new()) {

@@ -26,9 +26,9 @@ pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
 pub use failure::{
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateStep, ObservationField, ObservationLabel, PairedAssumptionPath,
-    PairedAssumptionStep, ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolTrace,
-    RefinementFailure, StepRejection, StepResult, StepVerdict, Taken, TerminalSuccessDirection,
-    Undetermined,
+    PairedAssumptionStep, ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolPathNode,
+    ProtocolPathRef, ProtocolTrace, RefinementFailure, StepRejection, StepResult, StepVerdict,
+    Taken, TerminalSuccessDirection, Undetermined,
 };
 pub use history::{initial_history, step_history, HistoryValues};
 pub use liveness::{
@@ -41,13 +41,17 @@ pub use map::{
     MappingUndetermined, ObjectKey, StepArgument,
 };
 pub use outcome::{LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided};
-pub use package::{PackageRefinement, PackageRefinementRefusal};
+pub use package::{OpenArgumentRows, PackageRefinement, PackageRefinementRefusal};
+pub(crate) use protocol_system::ReplayStop;
 pub use protocol_system::{
     AbstractProtocolSystem, ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness,
 };
+pub(crate) use step::closure_path_node_bytes;
 pub use step::{
-    check_initial, check_protocol_initial, check_protocol_state_relations, check_protocol_step,
-    check_step, protocol_observation_label, ConcreteStep, ProtocolRelationError,
+    abstract_step_arguments, check_initial, check_protocol_initial,
+    check_protocol_initial_with_transition_limit, check_protocol_state_relations,
+    check_protocol_step, check_protocol_step_with_transition_limit, check_step,
+    check_step_for_model, protocol_observation_label, ConcreteStep, ProtocolRelationError,
     ProtocolStateRelation, RefinementPosition,
 };
 

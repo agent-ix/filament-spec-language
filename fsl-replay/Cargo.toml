@@ -12,14 +12,16 @@ description = "ADR-011 §6.1 layer 6: the CG-facing replay facade -- the TK-01 r
 # `fsl-package`) and the S6a call (`fsl-eval`) of the TK-01 executor.
 [features]
 default = []
+test-support = ["fsl-package/test-support"]
 # ADR-011 §6.1 layer-6 row: "I3 under feature `quire-extraction`". FR-109's
 # `run_clause` accepts an I3 extracted source (`fsl_source::ExtractedSource`)
-# as its unit only with this feature.
+# as its unit only with this feature. It gates the adapter alone: the result
+# reader and writer handle `extraction` in every build.
 quire-extraction = ["dep:fsl-source", "fsl-source/quire-extraction"]
-# FR-237's `replay_timed_counterexample`: the timed replay core without
-# FR-128's recompile and identity checks, for tests only until S4 writes
-# timed members (QSL-580). Only dev-dependencies enable it.
-test-support = []
+# FR-237's test seams and the explicit FSL emitter probe. Only dev-dependencies
+# enable this feature in test targets.
+# The benchmark-only, caller-owned source parser invocation counter.
+bench-counters = []
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
@@ -31,8 +33,14 @@ fsl-package = { path = "../fsl-package" }
 fsl-semantics = { path = "../fsl-semantics" }
 fsl-route = { path = "../fsl-route" }
 fsl-source = { path = "../fsl-source", optional = true }
+# Quire's `semantic` result types, which the extraction record's `outcome`
+# holds (FR-267-AC-17).
+quire-rs = { workspace = true }
 filament-exact = { workspace = true }
 filament-observation = { workspace = true }
+# FR-192-AC-9: validate measured verdict wire values against the pinned
+# backend-provider schema before exposing their decision and bound metadata.
+filament-specification = { workspace = true }
 # `DeclineCode::Std001`: the STD-001 registry code type a `declined` result
 # carries (re-exported at the crate root, so CG, which depends on this crate
 # alone, builds the arm).
@@ -44,6 +52,7 @@ filament-checked = { workspace = true }
 filament-semantic-value = { workspace = true }
 # ADR-011 §6.1 layer E: the evaluation interface and result vocabulary (FR-401).
 filament-eval = { workspace = true }
+filament-walk = { workspace = true }
 thiserror = "2.0.20"
 sha2 = "0.10.9"
 # The closed-form checker rounds exact rationals to integers.
@@ -52,7 +61,7 @@ num-integer = "0.1.47"
 num-traits = "0.2.19"
 # FR-269: the deciding element is written through the shared canonical writer
 # and read through the shared reader, so a value of any depth round-trips.
-quire-canonical = { workspace = true }
+quire-canonical = { workspace = true, features = ["serde_json"] }
 # FR-338: a product-state locus carries its automaton key's octets as
 # FR-331's base64url transport.
 base64 = "0.22"
@@ -60,13 +69,13 @@ base64 = "0.22"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
 serde_path_to_error = "0.1.20"
+jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
 # QSL-2063: the shared property-test policy.
 fsl-bench = { path = "../fsl-bench", features = ["property-generators"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
-jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
-filament-specification = { workspace = true }
 # FR-400-AC-9: `filament-checked`'s `test-support` (`DeclarationKey::fixture`, ...). Only this
 # dev-dependency enables it; the root crate's `no_shipped_dependency_enables_test_support`
 # refuses a normal or build dependency that does.

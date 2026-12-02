@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use filament_exact::{Integer, Meter, Rational};
@@ -15,8 +16,8 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_clauses, CheckedTemporalClause, ClockConfiguration, FormulaNode, FormulaNodeId,
-    PackageDeclarations, TemporalProfile, SCALAR_LIMITS_UNLIMITED,
+    check_clauses, CheckedTemporalClause, ClockConfiguration, FormulaNode, PackageDeclarations,
+    TemporalProfile, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input};
@@ -44,7 +45,9 @@ fn unit(clock: &str, body: &str) -> String {
 /// (FR-933), `None` for no configuration. The check takes it as the request
 /// path does, keyed by clock name.
 fn check(text: &str, timed_unit: Option<&str>) -> Vec<Result<CheckedTemporalClause, String>> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -159,7 +162,7 @@ fn a_timed_clause_over_a_record_trace_subject_is_checked_and_evaluated_pointwise
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_timed_at(
-            &clause,
+            &clause.evaluator_view(),
             &trace,
             TemporalPosition::new(0),
             &mut letters,
@@ -229,7 +232,7 @@ fn timed_intervals_compare_rational_stamps_exactly() {
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_timed_at(
-            &clause,
+            &clause.evaluator_view(),
             &trace,
             TemporalPosition::new(0),
             &mut letters,
@@ -266,7 +269,7 @@ fn a_later_stamp_completes_a_timed_window_without_through() {
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_timed_at(
-            &clause,
+            &clause.evaluator_view(),
             &TimedTrace::new(stamps).unwrap(),
             TemporalPosition::new(0),
             &mut letters,
@@ -318,7 +321,7 @@ fn a_role_clock_clause_reads_its_bounds_in_its_binding_unit() {
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_timed_at(
-            &clause,
+            &clause.evaluator_view(),
             &TimedTrace::new(stamps).unwrap(),
             TemporalPosition::new(0),
             &mut letters,

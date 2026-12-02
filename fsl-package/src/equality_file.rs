@@ -10,6 +10,9 @@
 //! bytes, a display name or source text.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
+use std::fmt;
+use std::marker::PhantomData;
 
 use filament_contract_model::{
     AdmittedEqualityReadError, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence,
@@ -23,12 +26,13 @@ use filament_exact::{
     MapType, NodeKey, Origin, OriginalDeclarationKey, Quantity, QuantityCarrier, Rational,
     RationalDomain, RoundingMode, TextProfile, TextType, UnitId, ValueType, VariantId,
 };
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use serde::{Deserialize, Serialize};
 
 use crate::checked_v2::wire_graph;
 
 /// The format of `equality.json` (FR-531 "The equality file").
-pub const EQUALITY_FORMAT: &str = "filament.checked-handoff.equality/1";
+pub const EQUALITY_FORMAT: &str = fsl_foundation::wire_format::WireFormat::HandoffEquality.as_str();
 
 /// The equality rows of one package, read from its `equality.json` or taken
 /// from the in-process unit that produced them (FR-390, FR-531).
@@ -87,7 +91,6 @@ pub(crate) enum EqualityDecisionFailure {
 // ---- the ordered JSON tree ------------------------------------------------
 
 /// A JSON value whose objects keep member order and refuse a repeated member.
-#[derive(Clone, Debug, PartialEq)]
 enum Json {
     Null,
     Bool(bool),
@@ -95,6 +98,155 @@ enum Json {
     Text(String),
     Array(Vec<Json>),
     Object(Vec<(String, Json)>),
+}
+
+impl Drop for Json {
+    /// Moves every nested value onto one heap stack and drops each with its
+    /// children already taken, so dropping a deep value never recurses.
+    fn drop(&mut self) {
+        fsl_foundation::walk::drop_children(self, |json, out| match json {
+            Json::Array(items) => out.append(items),
+            Json::Object(members) => out.extend(members.drain(..).map(|(_, value)| value)),
+            Json::Null | Json::Bool(_) | Json::Int(_) | Json::Text(_) => {}
+        });
+    }
+}
+
+/// Clones a [`Json`] bottom-up: an exit rebuilds its array or object from the
+/// clones its children left.
+struct CloneJson<'j>(PhantomData<&'j Json>);
+
+impl<'j> Fold for CloneJson<'j> {
+    type Node = &'j Json;
+    type Frame = &'j Json;
+    type Out = Json;
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        json: &'j Json,
+        kids: &mut Kids<'_, '_, &'j Json>,
+    ) -> Result<Entered<&'j Json, Json>, Infallible> {
+        Ok(match json {
+            Json::Null => Entered::Done(Json::Null),
+            Json::Bool(value) => Entered::Done(Json::Bool(*value)),
+            Json::Int(value) => Entered::Done(Json::Int(*value)),
+            Json::Text(value) => Entered::Done(Json::Text(value.clone())),
+            Json::Array(items) => {
+                kids.extend(items);
+                Entered::Open(json)
+            }
+            Json::Object(members) => {
+                kids.extend(members.iter().map(|(_, value)| value));
+                Entered::Open(json)
+            }
+        })
+    }
+
+    fn exit(&mut self, json: &'j Json, built: &mut [Json]) -> Result<Json, Infallible> {
+        let mut built = built
+            .iter_mut()
+            .map(|value| core::mem::replace(value, Json::Null));
+        Ok(match json {
+            Json::Object(members) => Json::Object(
+                members
+                    .iter()
+                    .map(|(name, _)| name.clone())
+                    .zip(&mut built)
+                    .collect(),
+            ),
+            _ => Json::Array(built.collect()),
+        })
+    }
+}
+
+impl Clone for Json {
+    fn clone(&self) -> Self {
+        match fold(&mut CloneJson(PhantomData), self) {
+            Ok(json) => json,
+            Err(never) => match never {},
+        }
+    }
+}
+
+impl PartialEq for Json {
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending = vec![(self, other)];
+        while let Some((left, right)) = pending.pop() {
+            match (left, right) {
+                (Self::Null, Self::Null) => {}
+                (Self::Bool(left), Self::Bool(right)) if left == right => {}
+                (Self::Int(left), Self::Int(right)) if left == right => {}
+                (Self::Text(left), Self::Text(right)) if left == right => {}
+                (Self::Array(left), Self::Array(right)) if left.len() == right.len() => {
+                    pending.extend(left.iter().zip(right));
+                }
+                (Self::Object(left), Self::Object(right)) if left.len() == right.len() => {
+                    for ((left_name, left), (right_name, right)) in left.iter().zip(right) {
+                        if left_name != right_name {
+                            return false;
+                        }
+                        pending.push((left, right));
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+/// What [`Json`]'s `Debug` still has to write.
+enum DebugStep<'j> {
+    Value(&'j Json),
+    Text(&'static str),
+    Name(&'j str),
+}
+
+impl fmt::Debug for Json {
+    /// Writes the shape `#[derive(Debug)]` gives the value, such as
+    /// `Array([Int(1), Object([("a", Null)])])`, from a heap stack.
+    ///
+    /// It always writes this compact form: `{:#?}` and the debug-hex flags are
+    /// ignored, so the output equals the derived one only for plain `{:?}`.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut pending = vec![DebugStep::Value(self)];
+        while let Some(step) = pending.pop() {
+            match step {
+                DebugStep::Text(text) => out.write_str(text)?,
+                DebugStep::Name(name) => write!(out, "{name:?}")?,
+                DebugStep::Value(Json::Null) => out.write_str("Null")?,
+                DebugStep::Value(Json::Bool(value)) => write!(out, "Bool({value:?})")?,
+                DebugStep::Value(Json::Int(value)) => write!(out, "Int({value:?})")?,
+                DebugStep::Value(Json::Text(value)) => write!(out, "Text({value:?})")?,
+                DebugStep::Value(Json::Array(items)) => {
+                    out.write_str("Array([")?;
+                    pending.push(DebugStep::Text("])"));
+                    for (index, item) in items.iter().enumerate().rev() {
+                        pending.push(DebugStep::Value(item));
+                        if index > 0 {
+                            pending.push(DebugStep::Text(", "));
+                        }
+                    }
+                }
+                DebugStep::Value(Json::Object(members)) => {
+                    out.write_str("Object([")?;
+                    pending.push(DebugStep::Text("])"));
+                    for (index, (name, value)) in members.iter().enumerate().rev() {
+                        pending.push(DebugStep::Text(")"));
+                        pending.push(DebugStep::Value(value));
+                        pending.push(DebugStep::Text(", "));
+                        pending.push(DebugStep::Name(name));
+                        pending.push(DebugStep::Text("("));
+                        if index > 0 {
+                            pending.push(DebugStep::Text(", "));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Serialize for Json {
@@ -698,11 +850,12 @@ fn value_type(joins: &impl TypeKeys, value: &ValueType) -> Result<Json, Bad> {
         ValueType::JsonObject => simple("json_object"),
         ValueType::ClockReference => simple("clock_reference"),
         ValueType::Int(range) => {
-            let Json::Object(mut members) = interval(range) else {
+            let mut json = interval(range);
+            let Json::Object(members) = &mut json else {
                 return malformed("an interval");
             };
             members.insert(0, ("kind".to_owned(), text("int")));
-            Ok(Json::Object(members))
+            Ok(json)
         }
         ValueType::Rational(domain) => Ok(object(vec![
             ("kind", text("rational")),
@@ -946,10 +1099,88 @@ const VALUE_TYPES: &[(&str, &[&str])] = &[
     ("map", &["key", "values", "bound"]),
 ];
 
-#[ix_trace_rs::string_edge]
+/// Reads a value type bottom-up. An option, a collection and a map nest
+/// further types; every other tag is a leaf of the walk.
+struct ReadValueTypes<'k, 'j, K: TypeKeys> {
+    joins: &'k K,
+    json: PhantomData<&'j Json>,
+}
 
+/// What an open node of [`ReadValueTypes`] keeps for its exit.
+enum OpenType<'j> {
+    Option,
+    Collection(CollectionKind, Option<CardinalityBound>),
+    Map(&'j Json),
+}
+
+impl<'j, K: TypeKeys> Fold for ReadValueTypes<'_, 'j, K> {
+    type Node = &'j Json;
+    type Frame = OpenType<'j>;
+    type Out = ValueType;
+    type Err = Bad;
+
+    fn enter(
+        &mut self,
+        json: &'j Json,
+        kids: &mut Kids<'_, '_, &'j Json>,
+    ) -> Result<Entered<OpenType<'j>, ValueType>, Bad> {
+        let (tag, m) = json.tagged(VALUE_TYPES)?;
+        Ok(match tag {
+            "option" => {
+                kids.push(m[0]);
+                Entered::Open(OpenType::Option)
+            }
+            "collection" => {
+                let bound = cardinality_from(m[2])?;
+                let kind = unspelled(&KINDS, m[0])?;
+                kids.push(m[1]);
+                Entered::Open(OpenType::Collection(kind, bound))
+            }
+            "map" => {
+                kids.push(m[0]);
+                kids.push(m[1]);
+                Entered::Open(OpenType::Map(m[2]))
+            }
+            _ => Entered::Done(flat_value_type_from(self.joins, tag, &m)?),
+        })
+    }
+
+    fn exit(&mut self, open: OpenType<'j>, kids: &mut [ValueType]) -> Result<ValueType, Bad> {
+        let mut taken = kids
+            .iter_mut()
+            .map(|kid| core::mem::replace(kid, ValueType::Boolean));
+        let (Some(first), second) = (taken.next(), taken.next()) else {
+            return malformed("a nested type");
+        };
+        Ok(match (open, second) {
+            (OpenType::Option, _) => ValueType::Option(first.into()),
+            (OpenType::Collection(kind, bound), _) => {
+                ValueType::collection(CollectionType::new(kind, first, bound))
+            }
+            (OpenType::Map(bound), Some(values)) => ValueType::Map(
+                MapType::new(first, values, cardinality_from(bound)?)
+                    .or_else(|_| malformed("a map key that nests another type"))?
+                    .into(),
+            ),
+            (OpenType::Map(_), None) => return malformed("a map value type"),
+        })
+    }
+}
+
+#[ix_trace_rs::string_edge]
 fn value_type_from(joins: &impl TypeKeys, json: &Json) -> Result<ValueType, Bad> {
-    let (tag, m) = json.tagged(VALUE_TYPES)?;
+    fold(
+        &mut ReadValueTypes {
+            joins,
+            json: PhantomData,
+        },
+        json,
+    )
+}
+
+/// The value type of a tag that nests no other type. `m` holds the members
+/// the tag's row of [`VALUE_TYPES`] names.
+fn flat_value_type_from(joins: &impl TypeKeys, tag: &str, m: &[&Json]) -> Result<ValueType, Bad> {
     let width = |json: &Json| -> Result<u32, Bad> {
         u32::try_from(json.int()?).or_else(|_| malformed("a scale"))
     };
@@ -999,25 +1230,7 @@ fn value_type_from(joins: &impl TypeKeys, json: &Json) -> Result<ValueType, Bad>
                 .collect::<Result<Vec<_>, Bad>>()?;
             ValueType::Enum(EnumShape::new(m[0].boolean()?, variants))
         }
-        "option" => ValueType::Option(value_type_from(joins, m[0])?.into()),
         "composite" => ValueType::Composite(joins.read_key(m[0])?),
-        "collection" => {
-            let bound = match m[2] {
-                Json::Null => None,
-                other => {
-                    let parts = other.members(&["minimum", "maximum"])?;
-                    Some(
-                        CardinalityBound::new(parts[0].int()?, parts[1].int()?)
-                            .or_else(|_| malformed("an empty bound"))?,
-                    )
-                }
-            };
-            ValueType::collection(CollectionType::new(
-                unspelled(&KINDS, m[0])?,
-                value_type_from(joins, m[1])?,
-                bound,
-            ))
-        }
         "reference" => ValueType::Reference(effective_from(m[0])?),
         "carried_quantity" => ValueType::CarriedQuantity(
             CarriedQuantityType::new(unit_from(joins, m[0], true)?, carrier_from(m[1])?).into(),
@@ -1034,15 +1247,6 @@ fn value_type_from(joins: &impl TypeKeys, json: &Json) -> Result<ValueType, Bad>
                 .into(),
             )
         }
-        "map" => ValueType::Map(
-            MapType::new(
-                value_type_from(joins, m[0])?,
-                value_type_from(joins, m[1])?,
-                cardinality_from(m[2])?,
-            )
-            .or_else(|_| malformed("a map key that nests another type"))?
-            .into(),
-        ),
         _ => ValueType::Population(match m[0] {
             Json::Null => None,
             other => Some(other.int()?),
@@ -2290,5 +2494,264 @@ mod tests {
             ReadEqualityRows::decode(float.as_bytes(), "p", &joins),
             Err(EqualityFileRefusal::Malformed { .. })
         ));
+    }
+}
+
+#[cfg(test)]
+mod stack_safety {
+    use super::*;
+    use crate::term_scan::deep::{on_small_stack, DEPTH};
+    use ix_trace_rs::trace;
+
+    /// The derived-trait form `Json` had before its walks became iterative.
+    mod derived {
+        #[derive(Clone, Debug, PartialEq)]
+        pub(super) enum Json {
+            Null,
+            Bool(bool),
+            Int(u64),
+            Text(String),
+            Array(Vec<Json>),
+            Object(Vec<(String, Json)>),
+        }
+    }
+
+    fn mirror(json: &Json) -> derived::Json {
+        match json {
+            Json::Null => derived::Json::Null,
+            Json::Bool(value) => derived::Json::Bool(*value),
+            Json::Int(value) => derived::Json::Int(*value),
+            Json::Text(value) => derived::Json::Text(value.clone()),
+            Json::Array(items) => derived::Json::Array(items.iter().map(mirror).collect()),
+            Json::Object(members) => derived::Json::Object(
+                members
+                    .iter()
+                    .map(|(name, value)| (name.clone(), mirror(value)))
+                    .collect(),
+            ),
+        }
+    }
+
+    fn sample() -> Json {
+        Json::Object(vec![
+            ("a".to_owned(), Json::Array(vec![])),
+            (
+                "b".to_owned(),
+                Json::Array(vec![
+                    Json::Null,
+                    Json::Bool(true),
+                    Json::Int(7),
+                    Json::Text("q\"x".to_owned()),
+                    Json::Object(vec![]),
+                    Json::Object(vec![("k".to_owned(), Json::Array(vec![Json::Int(1)]))]),
+                ]),
+            ),
+            ("c".to_owned(), Json::Text(String::new())),
+        ])
+    }
+
+    /// An ordinary value clones, compares and formats as the derives did.
+    #[test]
+    fn json_traits_match_the_derived_forms() {
+        let json = sample();
+        let copy = json.clone();
+        assert_eq!(copy, json);
+        assert_eq!(format!("{json:?}"), format!("{:?}", mirror(&json)));
+        assert_eq!(format!("{copy:?}"), format!("{:?}", mirror(&json)));
+        for other in [
+            Json::Null,
+            Json::Array(vec![]),
+            Json::Object(vec![("a".to_owned(), Json::Array(vec![Json::Null]))]),
+            Json::Object(vec![
+                ("a".to_owned(), Json::Array(vec![])),
+                ("b".to_owned(), Json::Null),
+                ("c".to_owned(), Json::Text(String::new())),
+            ]),
+            Json::Object(vec![
+                ("a".to_owned(), Json::Array(vec![])),
+                ("b".to_owned(), Json::Array(vec![])),
+                ("z".to_owned(), Json::Text(String::new())),
+            ]),
+        ] {
+            assert_eq!(json == other, mirror(&json) == mirror(&other), "{other:?}");
+            assert_eq!(format!("{other:?}"), format!("{:?}", mirror(&other)));
+        }
+    }
+
+    fn deep_json(depth: usize) -> Json {
+        (0..depth).fold(Json::Null, |inner, level| {
+            if level % 2 == 0 {
+                Json::Array(vec![inner])
+            } else {
+                Json::Object(vec![("n".to_owned(), inner)])
+            }
+        })
+    }
+
+    /// FR-356-AC-8: a 1,000,000-deep value drops on a 512 KiB stack.
+    #[trace("FR-356-AC-8")]
+    #[test]
+    fn json_drops_a_deep_value_on_a_small_stack() {
+        on_small_stack(|| drop(deep_json(1_000_000)));
+    }
+
+    /// Clone, compare and format take a 100,000-deep value on a 512 KiB stack.
+    #[test]
+    fn json_clones_compares_and_formats_a_deep_value_on_a_small_stack() {
+        on_small_stack(|| {
+            let json = deep_json(DEPTH);
+            let copy = json.clone();
+            assert_eq!(copy, json);
+            assert_ne!(deep_json(DEPTH + 1), json);
+            let text = format!("{json:?}");
+            assert!(text.starts_with("Object([(\"n\", Array([") || text.starts_with("Array(["));
+            assert!(text.ends_with(")])"));
+            assert_eq!(text.matches("Null").count(), 1);
+        });
+    }
+
+    /// Reading a document nested past serde_json's own recursion limit is
+    /// refused with an error, on a 512 KiB stack.
+    #[test]
+    fn json_deserialize_refuses_depth_past_the_parser_limit() {
+        on_small_stack(|| {
+            let text = format!("{}1{}", "[".repeat(DEPTH), "]".repeat(DEPTH));
+            assert!(serde_json::from_str::<Json>(&text).is_err());
+        });
+    }
+
+    fn typed(kind: &str, members: Vec<(&str, Json)>) -> Json {
+        let mut all = vec![("kind".to_owned(), Json::Text(kind.to_owned()))];
+        all.extend(
+            members
+                .into_iter()
+                .map(|(name, json)| (name.to_owned(), json)),
+        );
+        Json::Object(all)
+    }
+
+    /// `depth` option, sequence and map types around a boolean.
+    fn nested_type(depth: usize) -> Json {
+        (0..depth).fold(typed("boolean", vec![]), |inner, level| match level % 3 {
+            0 => typed("option", vec![("element", inner)]),
+            1 => typed(
+                "collection",
+                vec![
+                    ("collection", Json::Text("sequence".to_owned())),
+                    ("element", inner),
+                    ("bound", Json::Null),
+                ],
+            ),
+            _ => typed(
+                "map",
+                vec![
+                    ("key", typed("string", vec![])),
+                    ("values", inner),
+                    ("bound", Json::Null),
+                ],
+            ),
+        })
+    }
+
+    /// The recursive form of `value_type_from` this module replaced: its
+    /// three nesting tags recurse, every other tag is the shared reader.
+    fn recursive_value_type_from(joins: &impl TypeKeys, json: &Json) -> Result<ValueType, Bad> {
+        let (tag, m) = json.tagged(VALUE_TYPES)?;
+        Ok(match tag {
+            "option" => ValueType::Option(recursive_value_type_from(joins, m[0])?.into()),
+            "collection" => {
+                let bound = cardinality_from(m[2])?;
+                ValueType::collection(CollectionType::new(
+                    unspelled(&KINDS, m[0])?,
+                    recursive_value_type_from(joins, m[1])?,
+                    bound,
+                ))
+            }
+            "map" => ValueType::Map(
+                MapType::new(
+                    recursive_value_type_from(joins, m[0])?,
+                    recursive_value_type_from(joins, m[1])?,
+                    cardinality_from(m[2])?,
+                )
+                .or_else(|_| malformed("a map key that nests another type"))?
+                .into(),
+            ),
+            _ => flat_value_type_from(joins, tag, &m)?,
+        })
+    }
+
+    /// The walk reads ordinary nested types, and refuses a malformed one at
+    /// the same place, as the recursive form did.
+    #[test]
+    fn value_type_from_matches_the_recursive_form() {
+        for depth in 0..8 {
+            let json = nested_type(depth);
+            assert_eq!(
+                value_type_from(&OriginalKeys, &json).unwrap(),
+                recursive_value_type_from(&OriginalKeys, &json).unwrap(),
+                "depth {depth}"
+            );
+        }
+        let bad_kind = typed(
+            "option",
+            vec![(
+                "element",
+                typed(
+                    "collection",
+                    vec![
+                        ("collection", Json::Text("heap".to_owned())),
+                        ("element", typed("boolean", vec![])),
+                        ("bound", Json::Null),
+                    ],
+                ),
+            )],
+        );
+        let bad_key = typed(
+            "map",
+            vec![
+                (
+                    "key",
+                    typed("option", vec![("element", typed("boolean", vec![]))]),
+                ),
+                ("values", typed("boolean", vec![])),
+                ("bound", Json::Null),
+            ],
+        );
+        let bad_bound = typed(
+            "map",
+            vec![
+                ("key", typed("string", vec![])),
+                ("values", typed("boolean", vec![])),
+                ("bound", Json::Int(3)),
+            ],
+        );
+        for json in [bad_kind, bad_key, bad_bound] {
+            let new = value_type_from(&OriginalKeys, &json).unwrap_err();
+            let old = recursive_value_type_from(&OriginalKeys, &json).unwrap_err();
+            assert_eq!(format!("{new:?}"), format!("{old:?}"));
+        }
+    }
+
+    /// A value type nested 100,000 levels deep through options, sequences
+    /// and map values reads on a 512 KiB stack. `ValueType` belongs to
+    /// `filament-exact`, whose own drop recurses, so the test leaks it.
+    #[test]
+    fn value_type_from_reads_a_deep_type_on_a_small_stack() {
+        on_small_stack(|| {
+            let json = nested_type(DEPTH);
+            let value_type = value_type_from(&OriginalKeys, &json).expect("a nested type");
+            let mut levels = 0_usize;
+            let mut current = &value_type;
+            loop {
+                current = match current {
+                    ValueType::Option(inner) => inner,
+                    ValueType::Collection(collection) => collection.element(),
+                    ValueType::Map(map) => map.values(),
+                    _ => break,
+                };
+                levels += 1;
+            }
+            assert_eq!(levels, DEPTH);
+        });
     }
 }

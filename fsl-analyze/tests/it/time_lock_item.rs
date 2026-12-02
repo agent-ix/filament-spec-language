@@ -3,14 +3,14 @@
 //! `Counter` subject (`crate::counter`) made timed by a `time` member.
 
 use filament_exact::{Origin, Role};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_route::deadlock::{ItemObligation, ModelTemporalItem, ObligationKind};
 use fsl_route::request::{ExtentClassification, ItemKind, RequestItem};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
 use crate::counter::{document, package, timed_package, Documents, CONTRACT, PACKAGE};
-use crate::derived_request::derived_items;
+use crate::derived_request_support::derived_items;
 
 const TIMED: &str = "dimension Time;\nunit s : Time = rational(1, 1);\n\
      unit ms : Time = rational(1, 1000) * s;\ntime M dense unit ms;\n";

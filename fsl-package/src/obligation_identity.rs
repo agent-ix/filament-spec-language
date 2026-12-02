@@ -3,6 +3,7 @@
 
 use alloc::{boxed::Box, string::String};
 use core::fmt;
+use ix_trace_rs::implements;
 
 use filament_exact::NodeKey;
 
@@ -22,8 +23,8 @@ impl ModelIdentity {
     }
 }
 
-impl From<&fsl_semantics::model::domain_package::DomainPackageRef> for ModelIdentity {
-    fn from(selection: &fsl_semantics::model::domain_package::DomainPackageRef) -> Self {
+impl From<&filament_checked::model::domain_package::DomainPackageRef> for ModelIdentity {
+    fn from(selection: &filament_checked::model::domain_package::DomainPackageRef) -> Self {
         Self(selection.identity.clone())
     }
 }
@@ -32,6 +33,28 @@ impl From<&fsl_semantics::model::domain_package::DomainPackageRef> for ModelIden
 /// domain package, and occurrence ordinal.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ObligationIdentity(Box<ObligationParts>);
+
+/// Why a claim occurrence could not be represented as an obligation identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObligationIdentityError {
+    /// The source occurrence ordinal exceeds the O-09 `u32` identity field.
+    ClaimOrdinalOutOfRange {
+        /// The original source occurrence ordinal.
+        ordinal: u64,
+    },
+}
+
+impl fmt::Display for ObligationIdentityError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ClaimOrdinalOutOfRange { ordinal } => {
+                write!(f, "claim occurrence ordinal {ordinal} exceeds u32::MAX")
+            }
+        }
+    }
+}
+
+impl core::error::Error for ObligationIdentityError {}
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 struct ObligationParts {
@@ -42,11 +65,19 @@ struct ObligationParts {
 
 impl ObligationIdentity {
     /// The identity of a checked claim occurrence.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ObligationIdentityError::ClaimOrdinalOutOfRange`] when its
+    /// source occurrence ordinal exceeds `u32::MAX`.
+    #[implements("FR-201-AC-87")]
     pub fn from_claim_occurrence(
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
-    ) -> Self {
-        let ordinal = u32::try_from(claim.origin().ordinal()).unwrap_or(u32::MAX);
-        Self::new(claim.node().clone(), None, ordinal)
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+    ) -> Result<Self, ObligationIdentityError> {
+        let ordinal = claim.origin().ordinal();
+        let ordinal = u32::try_from(ordinal)
+            .map_err(|_| ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal })?;
+        Ok(Self::new(claim.node().clone(), None, ordinal))
     }
 
     /// The obligation of `node` owned by `model` at occurrence `ordinal`.
@@ -87,8 +118,11 @@ impl fmt::Display for ObligationIdentity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::borrow::ToOwned;
+    use alloc::vec;
     use filament_exact::{Origin, PathSegment, Role};
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use ix_trace_rs::trace;
 
     fn node(ordinal: u64) -> NodeKey {
         NodeKey::new("pkg", vec![PathSegment::Text("claim".to_owned())], ordinal).unwrap()
@@ -111,7 +145,32 @@ mod tests {
         let claim = OccurrenceKey::new(node(3), Origin::new(Role::new("claim"), 17));
         assert_eq!(
             ObligationIdentity::from_claim_occurrence(&claim),
-            ObligationIdentity::new(node(3), None, 17)
+            Ok(ObligationIdentity::new(node(3), None, 17))
+        );
+    }
+
+    #[trace("TC-3243", "FR-201-AC-87")]
+    #[test]
+    fn claim_occurrence_ordinals_above_u32_are_not_aliased() {
+        let node_key = node(3);
+        let max = OccurrenceKey::new(
+            node_key.clone(),
+            Origin::new(Role::new("claim"), u64::from(u32::MAX)),
+        );
+        let overflow = OccurrenceKey::new(
+            node_key,
+            Origin::new(Role::new("claim"), u64::from(u32::MAX) + 1),
+        );
+
+        assert_eq!(
+            ObligationIdentity::from_claim_occurrence(&max),
+            Ok(ObligationIdentity::new(node(3), None, u32::MAX))
+        );
+        assert_eq!(
+            ObligationIdentity::from_claim_occurrence(&overflow),
+            Err(ObligationIdentityError::ClaimOrdinalOutOfRange {
+                ordinal: u64::from(u32::MAX) + 1,
+            })
         );
     }
 }

@@ -22,7 +22,7 @@ use super::{
 };
 use crate::check::refusal::{ObservationReason, SlotKind};
 use crate::check::{
-    CheckCause, CheckRefusal, CheckedGraph, PackageDeclarations, ProtocolAnchorCause,
+    CheckCause, FslCheckedGraph, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal,
 };
 
 mod recorded;
@@ -33,7 +33,7 @@ mod fixture {
     include!("../../../tests/fixtures/protocol_obligations.rs");
 }
 use crate::model::intake::SelectedModel;
-use fixture::{HEADER, obligation_model, obligation_model_with};
+use fixture::{obligation_model, obligation_model_with, HEADER};
 
 /// Fixture R with the object type `Pool` and its operation `drain`, `Pool`
 /// a member type of the two populations `Pools` and `Reserves`, so a frame
@@ -99,6 +99,7 @@ fn assemble_with(
     declarations: &str,
     unwritten: bool,
 ) -> (String, PackageDeclarations) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (profile, declarations) = match declarations.split_once('\n') {
         Some((first, rest)) if first.starts_with("profile ") => (format!("{first}\n"), rest),
         _ => (String::new(), declarations),
@@ -106,6 +107,7 @@ fn assemble_with(
     let header = HEADER.replacen("model M", &format!("{profile}model M"), 1);
     let text = format!("{header}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -132,7 +134,7 @@ fn assemble_with(
 
 /// Every refusal of the whole pipeline over `declarations`; none when it
 /// checks.
-fn refusals(declarations: &str) -> (String, Vec<CheckRefusal>) {
+fn refusals(declarations: &str) -> (String, Vec<SemanticCheckRefusal>) {
     let (text, assembled) = assemble(declarations);
     match assembled.check(
         CheckMode::Linked,
@@ -145,7 +147,7 @@ fn refusals(declarations: &str) -> (String, Vec<CheckRefusal>) {
 }
 
 /// The checked graph of a protocol that checks as a whole.
-fn checked(declarations: &str) -> CheckedGraph {
+fn checked(declarations: &str) -> FslCheckedGraph {
     let (_, assembled) = assemble(declarations);
     assembled
         .check(
@@ -160,7 +162,7 @@ fn checked(declarations: &str) -> CheckedGraph {
 /// must be a not-yet-implemented one or `content`'s unresolved binder type:
 /// a limit, a fault or any other cause would otherwise let a "checks"
 /// assertion pass because the stage never ran.
-fn obligation_causes(refusals: &[CheckRefusal]) -> Vec<ObligationCause> {
+fn obligation_causes(refusals: &[SemanticCheckRefusal]) -> Vec<ObligationCause> {
     refusals
         .iter()
         .filter_map(|refusal| match refusal.cause.as_ref() {
@@ -271,7 +273,8 @@ fn changed(old: &str, new: &str) -> String {
     edit(BASE, old, new)
 }
 
-const TRIGGER: &str = "activate first (trigger: M::Flag) when { not trigger.ready and target >= 0 } {\n\
+const TRIGGER: &str =
+    "activate first (trigger: M::Flag) when { not trigger.ready and target >= 0 } {\n\
         capture activated: Boolean = trigger.ready;\n\
       }";
 
@@ -379,7 +382,7 @@ fn the_activation_is_checked_and_recorded() {
     assert_eq!(at(&text, &cause), "opened.count");
 
     let (text, found) = refusals(&plain("on each (opened: M::Absent)", ""));
-    let [CheckRefusal { cause, .. }] = &found[..] else {
+    let [SemanticCheckRefusal { cause, .. }] = &found[..] else {
         panic!("one binder-type refusal, got {found:?}");
     };
     let CheckCause::ProtocolAnchor(cause) = cause.as_ref() else {
@@ -692,11 +695,8 @@ fn a_barred_stage_cannot_read_a_field_of_an_object_binder() {
         RETRY,
         "retry (earlier: M::Node, later: M::Node) { earlier.n = later.n };",
     ));
-    let [
-        ObligationCause::AttemptType { .. },
-        first @ ObligationCause::ModelStateRead { .. },
-        second @ ObligationCause::ModelStateRead { .. },
-    ] = &found[..]
+    let [ObligationCause::AttemptType { .. }, first @ ObligationCause::ModelStateRead { .. }, second @ ObligationCause::ModelStateRead { .. }] =
+        &found[..]
     else {
         panic!("an attempt type refusal and two barred reads, got {found:?}");
     };
@@ -1283,7 +1283,7 @@ fn a_protocol_capture_read_needs_no_listing() {
              }}"
         )
     };
-    let located = |source: &str| -> Vec<(CheckRefusal, String)> {
+    let located = |source: &str| -> Vec<(SemanticCheckRefusal, String)> {
         let (text, assembled) = assemble(source);
         let regions = assembled.regions();
         let found = match assembled.check(

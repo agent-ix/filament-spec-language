@@ -1,23 +1,41 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-390: evaluate a checked expression selected from an emitted protocol node.
 
+use filament_checked::key::DeclarationKey;
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure, FamilyOutcome};
-use filament_exact::{Meter, ScalarLimits, Value};
+use filament_exact::{Meter, Outcome, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::value::{
     AdmittedEvaluationViewEvaluation, CheckedPackageEvaluation, ProtocolReferenceOccurrence,
-    ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue,
+    ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, QualifiedName,
+    SuppliedValue,
 };
+use fsl_foundation::diagnostic::{Locus, RefusalRecord};
+use fsl_foundation::source::provenance::SourceRegion;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{NodeTag, PackageDeclarations};
+use fsl_semantics::check::{
+    checked_dispatch_operation, DispatchRoot, DispatchTable, NodeTag, OperationClauses,
+    PackageDeclarations,
+};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
+use fsl_semantics::model::dispatch::GeneralizationClosure;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
+use std::collections::BTreeSet;
 
 const MODEL: &[u8] = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+/// FR-400-AC-8's fixture model: `MODEL` with the `Gadget::reprice` operation
+/// its dispatch table links.
+const FR400_AC8_MODEL: &[u8] =
+    include_bytes!("../../../tests/fixtures/fr400-ac8-model.semantic-ir.json");
 
 mod acceptance;
 mod behavior_boundaries;
+mod capture_frames;
 
 fn protocol_value(value: SuppliedValue) -> fsl_eval::value::ProtocolSuppliedValue {
     value.into()
@@ -61,7 +79,9 @@ fn package() -> CheckedPackage {
 }
 
 fn package_from_source(source: &str) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
@@ -94,7 +114,532 @@ fn package_from_source(source: &str) -> CheckedPackage {
     )
 }
 
+/// FR-400-AC-8's fixture package: `source` declares the `Reprice` body that
+/// `FR400_AC8_MODEL`'s `Gadget::reprice` dispatches to, so the package holds a
+/// function, a dispatch table, a model selection, a state clause and a protocol.
+fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
+        fsl_foundation::SourceIdentity::new("a", "u"),
+        "unit.native",
+        source.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 reads the unit");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let models = fsl_semantics::model::intake::admit_unit(
+        &unit.selections().models,
+        &fsl_semantics::model::intake::package_input([FR400_AC8_MODEL]).unwrap(),
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+    )
+    .expect("I1 admits the model");
+    let acme_key = |node: &str| DeclarationKey {
+        package: "acme/orders".to_owned(),
+        node: node.to_owned(),
+    };
+    let operation = acme_key("ix://acme/orders/Gadget/reprice");
+    let view = models
+        .first()
+        .expect("I1 selected the fixture model")
+        .view
+        .with_operation_bodies(&BTreeSet::from([operation.clone()]));
+    let model_span = unit.selections().models[0].span;
+    let mut declarations = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        unit,
+        models,
+        Vec::new(),
+    )
+    .expect("the unit assembles");
+    declarations
+        .model_inputs
+        .as_mut()
+        .expect("the assembled package retains selected models")
+        .0[0]
+        .view = view.clone();
+
+    let gadget = view
+        .type_identities()
+        .get(&acme_key("ix://acme/orders/Gadget"))
+        .expect("the fixture model declares Gadget")
+        .clone();
+    let mut clauses = OperationClauses::default();
+    clauses
+        .member
+        .insert(operation.clone(), "reprice".to_owned());
+    clauses.parameters.insert(
+        operation.clone(),
+        vec![("self".to_owned(), ValueType::Reference(gadget.clone()))],
+    );
+    clauses.result.insert(operation.clone(), ValueType::Boolean);
+    clauses.own_body.insert(
+        operation.clone(),
+        declarations
+            .functions
+            .iter()
+            .find(|function| function.name == "Reprice")
+            .expect("the fixture declares the operation body")
+            .body
+            .clone(),
+    );
+    let bridge = checked_dispatch_operation(
+        &view,
+        fsl_semantics::check::model_type_environment("fixture", &view)
+            .expect("the fixture model type environment"),
+        &DispatchRoot {
+            key: operation,
+            closure: GeneralizationClosure::Closed,
+        },
+        &clauses,
+        declarations.source.clone(),
+        "fixture".to_owned(),
+        &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
+        IdentityLimits::default(),
+    )
+    .expect("the model operation links to a dispatch table");
+    let offset = declarations.functions.len();
+    for mut function in bridge.functions {
+        function.parameters = vec![(
+            "self".to_owned(),
+            fsl_forms::TypeForm::name("M::Gadget", model_span),
+        )];
+        function.result = fsl_forms::TypeForm::builtin(fsl_forms::BuiltinType::Boolean, model_span);
+        declarations.functions.push(function);
+    }
+    declarations.model_clauses.extend(
+        bridge
+            .model_clauses
+            .into_iter()
+            .map(|(index, clause)| (index + offset, clause)),
+    );
+    declarations.dispatch_operations = bridge.dispatch_operations;
+    declarations.dispatch_tables = bridge
+        .dispatch_tables
+        .into_iter()
+        .map(|table| {
+            let mut candidate = table
+                .linked_for(&gadget)
+                .expect("Gadget has a linked operation candidate")
+                .clone();
+            candidate.body += offset;
+            candidate.precondition = candidate.precondition.map(|index| index + offset);
+            for index in &mut candidate.precondition_clauses {
+                *index += offset;
+            }
+            DispatchTable::new(vec![(gadget.clone(), candidate)], table.candidate_count())
+        })
+        .collect();
+
+    CheckedPackage::link(
+        declarations
+            .check(
+                mode,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
+            .expect("the package checks"),
+    )
+}
+
+/// Normalize a structural node identity as its canonical package/path/ordinal
+/// spelling. Unlike `Debug`, this is the checked wire identity itself.
+fn fr400_ac8_node_key(key: &filament_exact::NodeKey) -> String {
+    key.to_string()
+}
+
+fn fr400_ac8_effective_id(identity: &filament_exact::EffectiveId) -> String {
+    identity
+        .owner_chain()
+        .iter()
+        .map(|declaration| format!("{}|{}", declaration.package(), declaration.node()))
+        .collect::<Vec<_>>()
+        .join(" > ")
+}
+
+fn fr400_ac8_location(location: &filament_semantic_value::location::ExpressionLocation) -> String {
+    use filament_semantic_value::location::{ExpressionOwner, OperationClauseKind};
+
+    let owner = match &location.origin {
+        ExpressionOwner::Body { function, index } => format!("body:{function}:{index}"),
+        ExpressionOwner::Measure { function, index } => format!("measure:{function}:{index}"),
+        ExpressionOwner::Expression => "expression".to_owned(),
+        ExpressionOwner::TypeDeclaration { name } => format!("type:{name}"),
+        ExpressionOwner::StateClause { clause, index } => format!("state:{clause}:{index}"),
+        ExpressionOwner::ProtocolAttempt { protocol, attempt } => {
+            format!("protocol-attempt:{protocol}:{attempt}")
+        }
+        ExpressionOwner::ModelOperationClause {
+            operation,
+            kind,
+            position,
+        } => format!(
+            "operation:{operation}:{}:{position}",
+            match kind {
+                OperationClauseKind::Requires => "requires",
+                OperationClauseKind::Ensures => "ensures",
+            }
+        ),
+    };
+    format!(
+        "owner={owner}|path={}",
+        location
+            .path()
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join("."),
+    )
+}
+
+fn fr400_ac8_occurrence_location(location: &filament_exact::Location) -> String {
+    format!(
+        "{}|{}|{}",
+        fr400_ac8_node_key(location.node()),
+        location.occurrence().role().as_str(),
+        location.occurrence().ordinal(),
+    )
+}
+
+fn fr400_ac8_region(region: Option<&SourceRegion>) -> String {
+    region.map_or_else(
+        || "none".to_owned(),
+        |region| {
+            format!(
+                "{}|{}|{}..{}",
+                region.source().authority(),
+                region.source().identity(),
+                region.start(),
+                region.end(),
+            )
+        },
+    )
+}
+
+/// Facts for the fixture forms required by FR-400-AC-8. The values here are
+/// normalized into stable scalar fields before they enter the baseline file.
+fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
+    let graph = package.graph();
+    let mut facts = String::new();
+    use std::fmt::Write as _;
+
+    let function = graph.function_state(0).expect("the fixture function");
+    assert_eq!(function.name, "narrow", "fixture function selection");
+    writeln!(
+        facts,
+        "function|index=0|name={}|parameter-count={}|body-key={}|slots={}",
+        function.name,
+        function.parameters.len(),
+        graph
+            .node_key(function.body)
+            .map_or_else(|| "none".to_owned(), fr400_ac8_node_key),
+        function.slots,
+    )
+    .expect("writing to a string succeeds");
+
+    assert!(
+        !graph.dispatch_tables().is_empty(),
+        "fixture has a dispatch table"
+    );
+    for (table_index, table) in graph.dispatch_tables().iter().enumerate() {
+        assert!(
+            table.candidate_count() > 0,
+            "fixture dispatch table has a candidate"
+        );
+        writeln!(
+            facts,
+            "dispatch|table={table_index}|candidate-count={}",
+            table.candidate_count(),
+        )
+        .expect("writing to a string succeeds");
+        for (entry_index, (receiver, candidate)) in table.entries().iter().enumerate() {
+            writeln!(
+                facts,
+                "dispatch-entry|table={table_index}|entry={entry_index}|receiver={}|body={}|precondition={}|precondition-clauses={}",
+                fr400_ac8_effective_id(receiver),
+                candidate.body,
+                candidate.precondition.map_or_else(|| "none".to_owned(), |index| index.to_string()),
+                candidate.precondition_clauses.iter().map(usize::to_string).collect::<Vec<_>>().join(","),
+            )
+            .expect("writing to a string succeeds");
+        }
+    }
+
+    assert!(
+        !graph.model_selections().is_empty(),
+        "fixture has a model selection"
+    );
+    for (selection_index, selection) in graph.model_selections().iter().enumerate() {
+        writeln!(
+            facts,
+            "model-selection|index={selection_index}|identity={}",
+            selection.identity,
+        )
+        .expect("writing to a string succeeds");
+    }
+
+    let state = graph
+        .state_clause("Nonnegative")
+        .expect("fixture state clause");
+    writeln!(
+        facts,
+        "state-clause|name={}|kind={}|context={}|has-operation={}|parameter-count={}|identity={}|claim-role={}|claim-ordinal={}|body-key={}|slots={}|binds-result={}",
+        state.name(),
+        match state.kind() {
+            StateClauseKind::Invariant => "invariant",
+            StateClauseKind::Constraint => "constraint",
+            StateClauseKind::Precondition => "precondition",
+            StateClauseKind::Postcondition => "postcondition",
+        },
+        fr400_ac8_effective_id(&state.context()),
+        state.operation().is_some(),
+        state.parameters().len(),
+        fr400_ac8_node_key(&state.identity()),
+        state.claim().role().as_str(),
+        state.claim().ordinal(),
+        graph.node_key(state.body()).map_or_else(|| "none".to_owned(), fr400_ac8_node_key),
+        state.slots(),
+        state.binds_result(),
+    )
+    .expect("writing to a string succeeds");
+    let protocol = graph.protocol("P").expect("fixture protocol");
+    let keys = graph
+        .protocol_node_keys("P")
+        .expect("protocol identity map");
+    writeln!(
+        facts,
+        "protocol|name={}|anchor-count={}|attempt-count={}|role-count={}|run-node-count={}",
+        protocol.name,
+        protocol.resolved_anchors.len(),
+        protocol.attempts.len(),
+        protocol.roles.len(),
+        keys.nodes.len(),
+    )
+    .expect("writing to a string succeeds");
+    if let Some(key) = &keys.clause {
+        writeln!(
+            facts,
+            "protocol-key|kind=clause|key={}",
+            fr400_ac8_node_key(key)
+        )
+        .expect("writing to a string succeeds");
+    }
+    for (id, key) in &keys.nodes {
+        writeln!(
+            facts,
+            "protocol-key|kind=run-node|id={}|key={}",
+            id.0,
+            fr400_ac8_node_key(key)
+        )
+        .expect("writing to a string succeeds");
+    }
+    for (name, key) in &keys.roles {
+        writeln!(
+            facts,
+            "protocol-key|kind=role|name={name}|key={}",
+            fr400_ac8_node_key(key)
+        )
+        .expect("writing to a string succeeds");
+    }
+    if let Some(key) = &keys.terminal {
+        writeln!(
+            facts,
+            "protocol-key|kind=terminal|key={}",
+            fr400_ac8_node_key(key)
+        )
+        .expect("writing to a string succeeds");
+    }
+    facts
+}
+
+/// Every checked identity and its recorded `DeclarationKey`, including keys
+/// present only in the occurrence map.
+fn fr400_ac8_correspondence(package: &CheckedPackage) -> String {
+    let graph = package.graph();
+    let keys = graph
+        .semantic_graph()
+        .nodes()
+        .map(|node| node.key())
+        .chain(graph.occurrences().map(|(key, _, _)| key))
+        .collect::<BTreeSet<_>>();
+    let mut facts = String::new();
+    use std::fmt::Write as _;
+
+    for key in keys {
+        let declaration = graph.resolve_declaration(key.clone()).map_or_else(
+            || "none".to_owned(),
+            |declaration| format!("{}|{}", declaration.package, declaration.node),
+        );
+        writeln!(
+            facts,
+            "node-key={}|declaration-key={declaration}",
+            fr400_ac8_node_key(&key)
+        )
+        .expect("writing to a string succeeds");
+    }
+    facts
+}
+
+/// Every recorded occurrence's `Location` and the exact source region it
+/// resolves to on the pre-migration checker graph.
+fn fr400_ac8_locations(package: &CheckedPackage) -> String {
+    let graph = package.graph();
+    let mut facts = String::new();
+    use std::fmt::Write as _;
+
+    for (node, origin, location) in graph.occurrences() {
+        let region = graph.region(location);
+        writeln!(
+            facts,
+            "node-key={}|role={}|ordinal={}|location={}|region={}",
+            fr400_ac8_node_key(&node),
+            origin.role().as_str(),
+            origin.ordinal(),
+            fr400_ac8_location(location),
+            fr400_ac8_region(region.as_ref()),
+        )
+        .expect("writing to a string succeeds");
+    }
+    facts
+}
+
+fn fr400_ac8_locus(locus: Option<&Locus>, package: &CheckedPackage) -> String {
+    match locus {
+        None => "none".to_owned(),
+        Some(Locus::Region(region)) => format!("region:{}", fr400_ac8_region(Some(region))),
+        Some(Locus::Occurrence(location)) => format!(
+            "occurrence:{}|region:{}",
+            fr400_ac8_occurrence_location(location),
+            fr400_ac8_region(
+                package
+                    .graph()
+                    .occurrence_region(location.node().clone(), location.occurrence())
+                    .as_ref(),
+            ),
+        ),
+        Some(Locus::Artifact { identity, pointer }) => format!(
+            "artifact:{}|{}|{}",
+            identity.authority(),
+            identity.identity(),
+            pointer,
+        ),
+        Some(Locus::Input {
+            operand,
+            member,
+            pointer,
+        }) => format!(
+            "input:{}|{}|{}",
+            operand,
+            member.as_deref().unwrap_or("none"),
+            pointer
+                .as_ref()
+                .map_or_else(|| "none".to_owned(), ToString::to_string),
+        ),
+    }
+}
+
+fn fr400_ac8_refusal(record: &RefusalRecord, package: &CheckedPackage) -> String {
+    let code = record.code();
+    let fields = record
+        .fields()
+        .iter()
+        .map(|(field, value)| format!("{field}={}", value.escape_debug()))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "code={}|cause={}|prefix={}|fields=[{fields}]|locus={}",
+        code.code(),
+        code.cause(),
+        code.prefix().unwrap_or("none"),
+        fr400_ac8_locus(record.locus(), package),
+    )
+}
+
+const FR400_AC8_FIXTURE_EXPECTED: &str = include_str!("fr400_ac8_fixture.expected");
+const FR400_AC8_CORRESPONDENCE_EXPECTED: &str = include_str!("fr400_ac8_correspondence.expected");
+const FR400_AC8_LOCATIONS_EXPECTED: &str = include_str!("fr400_ac8_locations.expected");
+const FR400_AC8_REFUSAL_EXPECTED: &str = include_str!("fr400_ac8_refusal.expected");
+
+#[test]
+#[trace("FR-400-AC-8")]
+fn evaluator_checked_ownership_preserves_package_facts_and_refusal() {
+    let header = unit().replace(
+        "model M =",
+        "profile m = \"filament.model.complete/v1\";\nmodel M =",
+    );
+    let source = format!(
+        "{}\
+         object Order identity (total) {{\n\
+           total: Int[0, 9];\n\
+           operation size(): Integer;\n\
+         }}\n\
+         body Size using m on Order::size() {{ 7 }}\n\
+         invariant Nonnegative using v on Order at current {{ self.total >= 0 }}\n\
+         function narrow using v(x: Integer): Int[0, 9] pure {{ convert<Int[0, 9]>(x) }}\n\
+         function Reprice using v(): Boolean pure {{ true }}\n",
+        header,
+    );
+    let package = fr400_ac8_package(&source, CheckMode::Kernel);
+    let fixture_facts = fr400_ac8_fixture_facts(&package);
+    let correspondence = fr400_ac8_correspondence(&package);
+    let locations = fr400_ac8_locations(&package);
+
+    let evaluation = package
+        .call(
+            &QualifiedName::unqualified("narrow").expect("function name"),
+            vec![Value::Integer(10_i64.into())],
+            &ObjectEnvironment::default(),
+            &mut Meter::new(UNLIMITED),
+        )
+        .expect("the refusal is a completed function call");
+    let FamilyOutcome::Evaluated(Outcome::Refused(_cause)) = &evaluation.outcome else {
+        panic!(
+            "out-of-domain conversion must preserve its refusal: {:?}",
+            evaluation.outcome
+        );
+    };
+    let refusal_record =
+        fsl_eval::value::refusal_record(&evaluation, |at| package.graph().region(at))
+            .expect("the refusal has its code, cause, and source locus");
+    let refusal = fr400_ac8_refusal(&refusal_record, &package);
+
+    if let Some(path) = std::env::var_os("FR400_AC8_CAPTURE_PATH") {
+        let path = std::path::PathBuf::from(path);
+        std::fs::create_dir_all(&path).expect("create baseline capture directory");
+        for (name, contents) in [
+            ("fr400_ac8_fixture.expected", fixture_facts),
+            ("fr400_ac8_correspondence.expected", correspondence),
+            ("fr400_ac8_locations.expected", locations),
+            ("fr400_ac8_refusal.expected", format!("{refusal}\n")),
+        ] {
+            std::fs::write(path.join(name), contents)
+                .unwrap_or_else(|error| panic!("capture {name}: {error}"));
+        }
+        return;
+    }
+    assert_eq!(
+        fixture_facts, FR400_AC8_FIXTURE_EXPECTED,
+        "function/dispatch/model/state/protocol changed"
+    );
+    assert_eq!(
+        correspondence, FR400_AC8_CORRESPONDENCE_EXPECTED,
+        "NodeKey/DeclarationKey correspondence changed"
+    );
+    assert_eq!(
+        locations, FR400_AC8_LOCATIONS_EXPECTED,
+        "Location or SourceRegion changed"
+    );
+    assert_eq!(
+        refusal,
+        FR400_AC8_REFUSAL_EXPECTED.trim_end(),
+        "FR-096 refusal code/cause/fields/locus changed"
+    );
+}
+
 fn compensation_package() -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let model = serde_json::to_vec(&compensation_model::document())
         .expect("the compensation model fixture serializes");
     let package_input = fsl_semantics::model::intake::package_input([model.as_slice()]).unwrap();
@@ -128,6 +673,7 @@ fn compensation_package() -> CheckedPackage {
         compensation_model::PACKAGE,
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("protocol-slots", "unit.native"),
         "unit.native",
         source.as_bytes(),

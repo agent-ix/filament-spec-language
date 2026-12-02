@@ -11,7 +11,7 @@ use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::Setting;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::{emit_checked, read_import_view};
-use fsl_semantics::check::CheckRefusal;
+use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -47,7 +47,7 @@ fn view_of(
         package,
         &emission,
         lib(identity),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &mut fsl_package::AdmittedPackages::default(),
         fsl_package::V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),
@@ -80,7 +80,7 @@ fn compile_as(
         SourceIdentity::new("a", identity),
         &format!("{identity}.native"),
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         dependencies,
         SpineLimits::default(),
     )
@@ -480,7 +480,7 @@ fn compile_under(
         SourceIdentity::new("a", "u"),
         "u.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &input(libraries),
         SpineLimits {
             dependencies,
@@ -618,7 +618,7 @@ fn the_assembler_refuses_only_the_unadmitted_import() {
         geometry.source.clone(),
         &geometry.path,
         &geometry.bytes,
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -629,7 +629,9 @@ fn the_assembler_refuses_only_the_unadmitted_import() {
         import("test/geometry", "g"),
         import("test/other", "o"),
     ));
+    let parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &parser_context,
         SourceIdentity::new("a", "u"),
         "u.native",
         source.as_bytes(),
@@ -680,7 +682,7 @@ fn a_union_and_an_import_alias_sharing_a_member_name_are_ambiguous() {
     let CompileRefusal::Check { refusals, .. } = &*refusal else {
         panic!("a check refusal, not {refusal:?}")
     };
-    let [CheckRefusal { cause, .. }] = refusals.as_slice() else {
+    let [SemanticCheckRefusal { cause, .. }] = refusals.as_slice() else {
         panic!("one ambiguity, not {refusals:?}")
     };
     let CheckCause::AmbiguousQualified(ambiguous) = cause.as_ref() else {
@@ -1045,7 +1047,7 @@ fn a_duplicate_import_qualifier_is_ambiguous_and_an_unaliased_import_binds_no_na
 fn wrapped_call_site_refusals_keep_their_cause_selection_and_hint() {
     use crate::call_site::CallSiteRefusal;
     use crate::outcome::OutcomeDiagnostic;
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::extension::ExtensionRefusal;
 
     let library_hint = "Supply the library in the request's libraries member, or with --library <identity>=<file> on fsl check.";

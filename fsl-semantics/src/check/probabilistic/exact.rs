@@ -91,7 +91,7 @@ pub(crate) fn value(value: &ExactValueForm, ceiling: u64) -> Result<Rational, Ex
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
 

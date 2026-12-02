@@ -21,16 +21,17 @@ use fsl_forms::{
     ObjectOperationForm, TypeForm, TypeFormHead,
 };
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
-use super::assemble::{AssemblyCause, AssemblyError, SourceObjectFault};
+use super::assemble::{source_member_type, AssemblyCause, AssemblyError, SourceObjectFault};
 use super::lowering::strongly_connected;
-use super::type_form::{TypeNames, resolve_form};
+use super::type_form::{resolve_form, TypeNames};
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
-    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
-    OperationParameterRecord, OperationResult, PopulationRecord, ScalarTypeRecord,
-    ScalarValueDomain, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
+    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
+    OperationResult, PopulationRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
 };
+use filament_checked::model::domain_package::DomainPackageRef;
 
 /// The alias the source model is selected under: empty, so no `model`
 /// declaration can take it and a qualified name never reaches it.
@@ -775,41 +776,56 @@ fn value_type(
     form: &TypeForm,
     scalars: &mut Vec<DomainPackageRecord>,
 ) -> Result<(ValueTypeRef, Multiplicity), AssemblyError> {
-    if let TypeFormHead::Collection(kind) = &form.head {
-        let unsupported = || fault(SourceObjectFault::UnsupportedType, form.span);
-        let [element] = form.arguments.as_slice() else {
-            return Err(unsupported());
+    // The collection levels are followed down in a loop (FR-356 Behavior 5:
+    // no native recursion per level). A level's shape is checked on the way
+    // down, the element type once at the bottom, and each level's bounds on
+    // the way back up, innermost first: the order the nested calls refused in.
+    // Only the outermost level's multiplicity is the member's.
+    let mut levels: Vec<&TypeForm> = Vec::new();
+    let mut current = form;
+    while matches!(current.head, TypeFormHead::Collection(_)) {
+        let [element] = current.arguments.as_slice() else {
+            return Err(fault(SourceObjectFault::UnsupportedType, current.span));
         };
-        let (element, _) = value_type(model, context, owner, site, element, scalars)?;
-        let bound = |at: usize| {
-            form.bounds
-                .get(at)
-                .and_then(|text| text.parse::<u64>().ok())
-        };
-        let (lower, upper) = match (bound(0), bound(1)) {
-            (Some(lower), Some(upper)) if lower <= upper => (lower, Some(upper)),
-            (None, None) if form.bounds.is_empty() => (0, None),
-            _ => return Err(unsupported()),
-        };
-        return Ok((
-            element,
-            Multiplicity {
-                lower,
-                upper,
-                ordered: matches!(
-                    kind,
-                    filament_exact::CollectionKind::Sequence
-                        | filament_exact::CollectionKind::OrderedSet
-                ),
-                unique: matches!(
-                    kind,
-                    filament_exact::CollectionKind::Set
-                        | filament_exact::CollectionKind::OrderedSet
-                ),
-            },
-        ));
+        levels.push(current);
+        current = element;
     }
-    scalar_type(model, context, owner, site, form, scalars).map(|ty| (ty, one()))
+    let element = scalar_type(model, context, owner, site, current, scalars)?;
+    let mut multiplicity = one();
+    for level in levels.into_iter().rev() {
+        multiplicity = collection_multiplicity(level)?;
+    }
+    Ok((element, multiplicity))
+}
+
+/// The multiplicity a collection `form` gives its member: its kind's order
+/// and uniqueness, and its cardinality bounds.
+fn collection_multiplicity(form: &TypeForm) -> Result<Multiplicity, AssemblyError> {
+    let TypeFormHead::Collection(kind) = &form.head else {
+        return Err(fault(SourceObjectFault::UnsupportedType, form.span));
+    };
+    let bound = |at: usize| {
+        form.bounds
+            .get(at)
+            .and_then(|text| text.parse::<u64>().ok())
+    };
+    let (lower, upper) = match (bound(0), bound(1)) {
+        (Some(lower), Some(upper)) if lower <= upper => (lower, Some(upper)),
+        (None, None) if form.bounds.is_empty() => (0, None),
+        _ => return Err(fault(SourceObjectFault::UnsupportedType, form.span)),
+    };
+    Ok(Multiplicity {
+        lower,
+        upper,
+        ordered: matches!(
+            kind,
+            filament_exact::CollectionKind::Sequence | filament_exact::CollectionKind::OrderedSet
+        ),
+        unique: matches!(
+            kind,
+            filament_exact::CollectionKind::Set | filament_exact::CollectionKind::OrderedSet
+        ),
+    })
 }
 
 /// The package value type of a single-valued `form`.
@@ -917,8 +933,70 @@ pub struct SourceRowParameter {
     pub optional: bool,
     /// How many values the parameter takes.
     pub multiplicity: Multiplicity,
-    /// The parameter's value type; `None` for a `Clock` parameter.
-    pub value_type: Option<filament_exact::ValueType>,
+    /// The type of one value of the parameter.
+    pub value_type: ValueTypeRef,
+}
+
+impl SourceRowParameter {
+    /// A parameter of the declared type `declared`, held as S3 holds a source
+    /// member: one outer collection is the multiplicity, and a reference
+    /// element names its object type.
+    #[must_use]
+    #[implements("FR-740-AC-6")]
+    pub fn declared(name: String, optional: bool, declared: &filament_exact::ValueType) -> Self {
+        let (value_type, multiplicity) = source_member_type(declared);
+        Self {
+            name,
+            optional,
+            multiplicity,
+            value_type,
+        }
+    }
+}
+
+/// One data field a source object type declares itself, as a checked
+/// package's source-object identity row states it.
+#[derive(Clone, Debug)]
+pub struct SourceRowField {
+    /// The field's name.
+    pub name: String,
+    /// Whether every object carries the field.
+    pub presence: Presence,
+    /// How many values the field holds.
+    pub multiplicity: Multiplicity,
+    /// The type of one value of the field.
+    pub value_type: ValueTypeRef,
+}
+
+impl SourceRowField {
+    /// A field of the declared type `declared`, held as S3 holds a source
+    /// member: one outer collection is the multiplicity, and a reference
+    /// element names its object type.
+    #[must_use]
+    pub fn declared(
+        name: String,
+        presence: Presence,
+        declared: &filament_exact::ValueType,
+    ) -> Self {
+        let (value_type, multiplicity) = source_member_type(declared);
+        Self {
+            name,
+            presence,
+            multiplicity,
+            value_type,
+        }
+    }
+
+    /// A single-valued clock field, which S3 records with the clock type.
+    #[must_use]
+    pub fn clock(name: String, presence: Presence) -> Self {
+        Self {
+            name,
+            presence,
+            multiplicity: Multiplicity::one(),
+            value_type: ValueTypeRef::Clock,
+        }
+    }
 }
 
 /// One operation a source object type declares itself, as a checked
@@ -929,13 +1007,16 @@ pub struct SourceRowOperation {
     pub name: String,
     /// The operation's parameters, in declaration order.
     pub parameters: Vec<SourceRowParameter>,
+    /// The operation's admitted source-declaration effect frame.
+    pub effect: OperationEffect,
 }
 
 /// One source object type, as a checked package's source-object identity row
-/// states it. The row also carries the type's fields, identity fields and
-/// populations, and not an operation's effect frame or result; the rebuilt
-/// source package holds only the types, supertypes, operations and parameters
-/// a `probabilistic` node joins to, so this carries only those.
+/// states it. The row also carries the type's identity fields and
+/// populations, and not an operation result; the rebuilt source package holds
+/// the types, supertypes, direct fields, operations and parameters a
+/// `probabilistic` node joins to, including each operation's joined effect,
+/// whose frame names those fields.
 #[derive(Clone, Debug)]
 pub struct SourceRowObject {
     /// The type's name.
@@ -944,6 +1025,8 @@ pub struct SourceRowObject {
     pub abstract_type: bool,
     /// The names of the type's direct supertypes, in source order.
     pub supertypes: Vec<String>,
+    /// The data fields the type declares itself, in source order.
+    pub fields: Vec<SourceRowField>,
     /// The operations the type declares itself.
     pub operations: Vec<SourceRowOperation>,
 }
@@ -951,11 +1034,14 @@ pub struct SourceRowObject {
 /// The synthetic source package the source-object rows of one declaring unit
 /// describe, under `identity` ([`source_identity`]): an object type per row
 /// and an operation per row operation, each parameter typed by its read value
-/// type. It is what a reader that holds no source text rebuilds in place of
-/// the package S3 built: the same declaration keys, so the declarations a
-/// package's `probabilistic` nodes name join to it as they join to S3's.
-/// It holds no field, population, effect frame or result.
+/// type, and a field member per direct field, so an operation effect that
+/// writes a field names a declared member. It is what a reader that holds no
+/// source text rebuilds in place of the package S3 built: the same
+/// declaration keys, so the declarations a package's `probabilistic` nodes
+/// name join to it as they join to S3's. It holds no population or result.
 #[must_use]
+#[implements("FR-740-AC-6")]
+#[implements("FR-940-AC-39")]
 pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> DomainPackage {
     let mut records = Vec::new();
     for object in objects {
@@ -970,6 +1056,18 @@ pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> Do
                 .map(|supertype| node_key(identity, supertype))
                 .collect(),
         }));
+        for (position, field) in object.fields.iter().enumerate() {
+            records.push(DomainPackageRecord::FieldMember(FieldMemberRecord {
+                key: member_key(identity, &object.name, &field.name),
+                owner: owner.clone(),
+                value_type: field.value_type.clone(),
+                multiplicity: field.multiplicity,
+                presence: field.presence,
+                subsets: Vec::new(),
+                redefines: None,
+                position,
+            }));
+        }
         for operation in &object.operations {
             let site = format!("{}/{}", object.name, operation.name);
             records.push(DomainPackageRecord::OperationMember(
@@ -981,12 +1079,7 @@ pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> Do
                         .iter()
                         .map(|parameter| OperationParameterRecord {
                             key: member_key(identity, &site, &parameter.name),
-                            value_type: match &parameter.value_type {
-                                Some(value_type) => {
-                                    ValueTypeRef::Resolved(Box::new(value_type.clone()))
-                                }
-                                None => ValueTypeRef::Clock,
-                            },
+                            value_type: parameter.value_type.clone(),
                             multiplicity: parameter.multiplicity,
                             presence: if parameter.optional {
                                 Presence::Optional
@@ -996,7 +1089,7 @@ pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> Do
                         })
                         .collect(),
                     result: None,
-                    effect: OperationEffect::default(),
+                    effect: operation.effect.clone(),
                     requires: Vec::new(),
                     ensures: Vec::new(),
                     has_body: false,
@@ -1011,29 +1104,6 @@ pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> Do
         },
         records,
     )
-}
-
-/// The object type declarations of the source package `identity` that
-/// [`package_of_source_rows`] builds for `objects`, keyed by the effective
-/// identity a type with no owner has, so a type environment holding them
-/// resolves the operations of those types. The declarations carry no field.
-#[must_use]
-pub fn object_types_of_source_rows(
-    identity: &str,
-    objects: &[SourceRowObject],
-) -> Vec<filament_semantic_value::declaration::ObjectTypeDeclaration> {
-    let id = |name: &str| crate::model::key::effective_id_of(None, &node_key(identity, name));
-    objects
-        .iter()
-        .map(|object| {
-            filament_semantic_value::declaration::ObjectTypeDeclaration::new(
-                id(&object.name),
-                object.name.clone(),
-                Vec::new(),
-            )
-            .with_supertypes(object.supertypes.iter().map(|name| id(name)).collect())
-        })
-        .collect()
 }
 
 /// The identity of the source package of the declaring unit at `position`
@@ -1054,5 +1124,173 @@ pub fn source_identity(package_name: &str, position: usize) -> String {
 /// by. `None` when `object` is no artifact id.
 #[must_use]
 pub fn source_type_node_key(package_name: &str, object: &str) -> Option<filament_exact::NodeKey> {
-    super::declared_node_key(package_name.to_owned(), vec![object.to_owned()], 0).ok()
+    super::node_path::source_object_node_key(package_name, object)
+}
+
+#[cfg(test)]
+mod stack_safe_source_model_value_type_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::CollectionKind;
+    use ix_trace_rs::trace;
+
+    const SPAN: Span = Span { start: 0, end: 0 };
+
+    /// The old recursive `value_type`.
+    fn value_type_recursive(
+        model: &Model<'_>,
+        context: &Context<'_>,
+        owner: &str,
+        site: &str,
+        form: &TypeForm,
+        scalars: &mut Vec<DomainPackageRecord>,
+    ) -> Result<(ValueTypeRef, Multiplicity), AssemblyError> {
+        if let TypeFormHead::Collection(kind) = &form.head {
+            let unsupported = || fault(SourceObjectFault::UnsupportedType, form.span);
+            let [element] = form.arguments.as_slice() else {
+                return Err(unsupported());
+            };
+            let (element, _) = value_type_recursive(model, context, owner, site, element, scalars)?;
+            let bound = |at: usize| {
+                form.bounds
+                    .get(at)
+                    .and_then(|text| text.parse::<u64>().ok())
+            };
+            let (lower, upper) = match (bound(0), bound(1)) {
+                (Some(lower), Some(upper)) if lower <= upper => (lower, Some(upper)),
+                (None, None) if form.bounds.is_empty() => (0, None),
+                _ => return Err(unsupported()),
+            };
+            return Ok((
+                element,
+                Multiplicity {
+                    lower,
+                    upper,
+                    ordered: matches!(
+                        kind,
+                        filament_exact::CollectionKind::Sequence
+                            | filament_exact::CollectionKind::OrderedSet
+                    ),
+                    unique: matches!(
+                        kind,
+                        filament_exact::CollectionKind::Set
+                            | filament_exact::CollectionKind::OrderedSet
+                    ),
+                },
+            ));
+        }
+        scalar_type(model, context, owner, site, form, scalars).map(|ty| (ty, one()))
+    }
+
+    fn collection(kind: CollectionKind, bounds: &[&str], element: TypeForm) -> TypeForm {
+        TypeForm::new(TypeFormHead::Collection(kind), SPAN)
+            .with_arguments(vec![element])
+            .with_bounds(bounds.iter().map(|bound| (*bound).to_owned()).collect())
+    }
+
+    fn leaf(head: BuiltinType, bounds: &[&str]) -> TypeForm {
+        TypeForm::builtin(head, SPAN)
+            .with_bounds(bounds.iter().map(|bound| (*bound).to_owned()).collect())
+    }
+
+    /// Run `body` with an empty source model: no object types and no foreign
+    /// packages, so only the collection levels and the leaf decide.
+    fn with_model<T>(body: impl FnOnce(&Model<'_>, &Context<'_>) -> T) -> T {
+        let model = Model {
+            objects: &[],
+            by_name: BTreeMap::new(),
+            supertypes: Vec::new(),
+            ancestors: Vec::new(),
+        };
+        let declared = BTreeSet::new();
+        let context = Context {
+            identity: "m",
+            declared_types: &declared,
+            foreign: &[],
+        };
+        body(&model, &context)
+    }
+
+    /// Every form of up to four collection levels (kinds, good and bad bounds,
+    /// and a level with two arguments) over a scalar, a refused scalar and a
+    /// bounded `Int` that adds a scalar record.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_source_model_value_type_matches_recursive() {
+        let mut forms = vec![
+            leaf(BuiltinType::Boolean, &[]),
+            leaf(BuiltinType::Clock, &[]),
+            leaf(BuiltinType::Int, &["0", "9"]),
+            TypeForm::name("Missing", SPAN),
+        ];
+        let mut level = forms.clone();
+        for _ in 0..4 {
+            let mut next = Vec::new();
+            for inner in &level {
+                for kind in [CollectionKind::Sequence, CollectionKind::Set] {
+                    for bounds in [&[][..], &["0", "3"], &["5", "2"], &["x"]] {
+                        next.push(collection(kind, bounds, inner.clone()));
+                    }
+                }
+                next.push(
+                    TypeForm::new(TypeFormHead::Collection(CollectionKind::Bag), SPAN)
+                        .with_arguments(vec![inner.clone(), inner.clone()]),
+                );
+            }
+            forms.extend(next.iter().cloned());
+            level = next;
+        }
+        let (mut accepted, mut refused) = (0, 0);
+        with_model(|model, context| {
+            for form in &forms {
+                let (mut new_scalars, mut old_scalars) = (Vec::new(), Vec::new());
+                let new = format!(
+                    "{:?}",
+                    value_type(model, context, "O", "f", form, &mut new_scalars)
+                );
+                let old = format!(
+                    "{:?}",
+                    value_type_recursive(model, context, "O", "f", form, &mut old_scalars)
+                );
+                assert_eq!(new, old, "{form:?}");
+                assert_eq!(
+                    format!("{new_scalars:?}"),
+                    format!("{old_scalars:?}"),
+                    "{form:?}"
+                );
+                if new.starts_with("Ok") {
+                    accepted += 1;
+                } else {
+                    refused += 1;
+                }
+            }
+        });
+        assert!(accepted > 100 && refused > 100, "{accepted} {refused}");
+    }
+
+    /// A 100,000-deep collection form on 512 KiB: the member's multiplicity is
+    /// the outermost level's, its type the innermost scalar.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_source_model_value_type_deep() {
+        on_small_stack(|| {
+            let form = (0..100_000).fold(leaf(BuiltinType::Boolean, &[]), |inner, _| {
+                collection(CollectionKind::Sequence, &[], inner)
+            });
+            let (element, multiplicity) = with_model(|model, context| {
+                value_type(model, context, "O", "f", &form, &mut Vec::new())
+                    .expect("a deep collection form resolves")
+            });
+            assert_eq!(element, ValueTypeRef::Native(NativeValueType::Boolean));
+            assert_eq!(
+                multiplicity,
+                Multiplicity {
+                    lower: 0,
+                    upper: None,
+                    ordered: true,
+                    unique: false
+                }
+            );
+        });
+    }
 }

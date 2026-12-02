@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite first-target reward proofs with cyclic continuations.
 
-use super::long_run_certificate::{limits, produce};
+use super::long_run_certificate::produce;
+use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
+use fsl_analyze::analyze::{admit_expected_reward_subject, claim_binding, claim_identity};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::{model::ModelSystem, TransitionSystem};
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_probability_certificate_document, probability_certificate_document,
     read_probability_certificate, write_probability_certificate, ExactProbabilityCertificate,
     ExactProbabilityCertificateCheck, ExactProbabilityValue, ModelCheckLimits,
     ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
@@ -21,7 +22,7 @@ use ix_trace_rs::trace;
 fn ratio(n: i64, d: i64) -> Rational {
     Rational::new(Integer::from(n), Integer::from(d)).unwrap()
 }
-fn model(cost: &str, initial: i64, target: &str, bound: &str, exit: bool) -> Model {
+pub(super) fn model(cost: &str, initial: i64, target: &str, bound: &str, exit: bool) -> Model {
     let package = "test/cyclic-reward";
     let has_zero_mod = target.contains("1 mod 0 = 0");
     let target = target.replace("1 mod 0 = 0", "zero_mod(0)");
@@ -48,10 +49,9 @@ fn check(
     control: &Cancel,
     limits: ProbabilityDocumentLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Cost")).unwrap();
-    check_probability_certificate_document(
-        &system,
+    let subject = world.checker();
+    let item = claim_identity(world.claim("Cost")).unwrap();
+    subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,
         bytes,
@@ -137,29 +137,40 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
     assert_eq!(document.ranking[0].1, 0);
     let closed = World::new(&model("0", 0, "x.phase = 1", "<= 0", false));
     let system = ModelSystem::new(closed.subject().simulation).unwrap();
-    let binding = fsl_replay::claim_binding(&system, closed.claim("Cost"))
+    let binding = claim_binding(&system, closed.claim("Cost"))
         .unwrap()
         .unwrap();
-    let raw = system.state_key(&system.initial()[0]).unwrap().0;
+    let raw = system
+        .state_key(
+            &system.initial()[0],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
     let key = ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(closed.claim("Cost")).unwrap();
+    let item = claim_identity(closed.claim("Cost")).unwrap();
     let certificate = ExactProbabilityCertificate {
         values: vec![ExactProbabilityValue {
             state: key.clone(),
             value: ratio(0, 1),
         }],
     };
-    let document = probability_certificate_document(
-        &system,
-        closed.package.graph().probabilistic_model().claims(),
-        &item,
-        &certificate,
-        limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
-    assert!(document.cyclic_dtmc);
-    assert_eq!(document.ranking, vec![(key.clone(), 0)]);
+    // FR-201's cyclic DTMC reward document for the closed class, written by
+    // hand: the one reachable state, no target, value 0 and rank 0. The
+    // objective (reward, unit, optimisation) is the same claim's, read from
+    // the open variant's produced document.
+    let (_, open) = doc(&initial);
+    let document = ProbabilityCertificateDocument {
+        cyclic_dtmc: true,
+        identity: item.clone(),
+        targets: Vec::new(),
+        event: None,
+        failures: Vec::new(),
+        values: certificate.values.clone(),
+        ranking: vec![(key.clone(), 0)],
+        policy: None,
+        ..open
+    };
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
     assert_eq!(
         check(&closed, &bytes, &Cancel::new(), limits()).unwrap(),
@@ -175,6 +186,7 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
             closed.request("Cost", ModelCheckLimits::default()),
         )],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     // The closed zero-cost class never reaches the target, so the expected
     // total is infinite and `<= 0` fails. It is refuted by a replayed finite
@@ -217,15 +229,8 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
         CheckMode::Kernel,
     );
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Cost")).unwrap();
     assert_eq!(
-        fsl_replay::admit_expected_reward_certificate_subject(
-            &system,
-            world.package.graph().probabilistic_model().claims(),
-            &item,
-            limits(),
-            &Cancel::new()
-        ),
+        admit_expected_reward_subject(&system, world.claim("Cost"), limits(), &Cancel::new()),
         Ok(())
     );
     let (_, document) = doc(&world);
@@ -241,7 +246,7 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
         ),
         CheckMode::Kernel,
     );
-    let item = fsl_replay::probabilistic_claim_identity(relevant.claim("Cost")).unwrap();
+    let item = claim_identity(relevant.claim("Cost")).unwrap();
     let mut document = document;
     document.identity = item.clone();
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
@@ -252,10 +257,9 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
     ));
     let relevant_system = ModelSystem::new(relevant.subject().simulation).unwrap();
     assert_eq!(
-        fsl_replay::admit_expected_reward_certificate_subject(
+        admit_expected_reward_subject(
             &relevant_system,
-            relevant.package.graph().probabilistic_model().claims(),
-            &item,
+            relevant.claim("Cost"),
             limits(),
             &Cancel::new()
         ),
@@ -307,9 +311,7 @@ fn actual_cyclic_reward_budget_and_cancellation_causes_remain_typed() {
 #[trace("TC-1403", "FR-201-AC-38")]
 #[test]
 fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
-    use fsl_replay::{
-        check_cyclic_reward_probability_certificate_observing, RewardProbabilityPhase as P,
-    };
+    use fsl_replay::{PhaseProbe, RewardProbabilityPhase as P};
     let world = World::new(&model(
         "if done then 3 else 1",
         0,
@@ -318,8 +320,8 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
         true,
     ));
     let (bytes, _) = doc(&world);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Cost")).unwrap();
+    let subject = world.checker();
+    let item = claim_identity(world.claim("Cost")).unwrap();
     for phase in [
         P::Unit,
         P::Original,
@@ -332,44 +334,37 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
         P::Progress,
         P::Arithmetic,
     ] {
-        let mut reached = false;
+        let mut probe = PhaseProbe::watching();
         let baseline = Cancel::new();
         assert!(matches!(
-            check_cyclic_reward_probability_certificate_observing(
-                &system,
-                world.package.graph().probabilistic_model().claims(),
-                &item,
-                &bytes,
-                limits(),
-                &baseline,
-                &mut |actual| {
-                    if actual == phase {
-                        reached = true;
-                    }
-                }
-            )
-            .unwrap(),
+            subject
+                .check_cyclic_reward_observing(
+                    world.package.graph().probabilistic_model().claims(),
+                    &item,
+                    &bytes,
+                    limits(),
+                    &baseline,
+                    &mut probe
+                )
+                .unwrap(),
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
-        assert!(reached, "baseline must reach {phase:?}");
+        assert!(probe.has_reached(phase), "baseline must reach {phase:?}");
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
-            let mut reached = false;
-            let result = check_cyclic_reward_probability_certificate_observing(
-                &system,
+            let mut probe = PhaseProbe::stopping_at(phase, cause);
+            let result = subject.check_cyclic_reward_observing(
                 world.package.graph().probabilistic_model().claims(),
                 &item,
                 &bytes,
                 limits(),
                 &cancel,
-                &mut |actual| {
-                    if actual == phase {
-                        reached = true;
-                        cancel.cancel(cause);
-                    }
-                },
+                &mut probe,
             );
-            assert!(reached, "{phase:?} must be actual before {cause:?}");
+            assert!(
+                probe.has_reached(phase),
+                "{phase:?} must be actual before {cause:?}"
+            );
             assert_eq!(
                 result,
                 Err(ProbabilityDocumentError::Cancelled(cause)),
@@ -384,18 +379,14 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
 fn fallback_retains_the_same_cumulative_storage_quota() {
     let world = World::new(&model("1", 0, "x.phase = 1", "<= 2", true));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Cost")).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
     let direct = |bytes| {
         let mut cap = limits();
         cap.storage_bytes = bytes;
-        fsl_replay::admit_cyclic_eventual_certificate_subject_with_identity(
+        fsl_analyze::analyze::admit_cyclic_eventual_subject(
             &system,
-            claims,
-            &item,
+            world.claim("Cost"),
             cap,
             &Cancel::new(),
-            fsl_foundation::IdentityLimits::default(),
         )
     };
     let (mut low, mut high) = (0, limits().storage_bytes);
@@ -413,13 +404,7 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
     cap.storage_bytes = low;
     assert!(
         matches!(
-            fsl_replay::admit_expected_reward_certificate_subject(
-                &system,
-                claims,
-                &item,
-                cap,
-                &Cancel::new(),
-            ),
+            admit_expected_reward_subject(&system, world.claim("Cost"), cap, &Cancel::new()),
             Err(ProbabilityDocumentError::Limit {
                 limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
                 ..
@@ -427,14 +412,10 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
         ),
         "failed legacy attempt must consume the same quota as the stopped fallback"
     );
-    assert!(fsl_replay::admit_expected_reward_certificate_subject(
-        &system,
-        claims,
-        &item,
-        limits(),
-        &Cancel::new(),
-    )
-    .is_ok());
+    assert!(
+        admit_expected_reward_subject(&system, world.claim("Cost"), limits(), &Cancel::new())
+            .is_ok()
+    );
 }
 /// The Kernel world checks only function bodies under `Kernel`: the same
 /// possibly-zero `mod` written directly in the declared `probabilistic`

@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile t = "filament.temporal.complete/v1";
+profile ev = "filament.temporal.timed/v1";
+model Config = "catalog/timed";
+dimension Time;
+unit ms : Time = rational(1, 1);
+time Config dense unit ms;
+pre Step using v on Config::ConfigVersion::attemptUpdate { true }
+post Stepped using v on Config::ConfigVersion::attemptUpdate { true }
+workload One on Config { weight ConfigVersion::attemptUpdate = 1; }
+probabilistic ReadsClock using ev on Config over (c: Config::ConfigVersion) under One on origin
+  with alpha 0.1, beta 0.1, indifference 0.005
+  { mean of (fraction holds(c.x >= 2 ms) over [0, 4 ms]) <= 0.25 }

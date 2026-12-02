@@ -2,21 +2,24 @@
 //! Tests execute the graph/product APIs; they do not certify temporal formulas.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::model_check::{
-    retain, Product, ProductFinding, ProductKey, ProductTransition, PropertyComponent,
-    RetainedGraph,
+    retain, Product, ProductFinding, ProductKey, ProductStateId, ProductTransition,
+    PropertyComponent, RetainedGraph,
 };
+use fsl_analyze::model_check::{RetainedTransitionSystem, StateRebuildError};
 use fsl_eval::simulation::{
     Expansion, ExpansionStop, Footprint, Limit, Limits, Location, OfferedReductions, Outcome,
     TransitionSystem,
 };
-use fsl_foundation::IdentityLimits;
 use ix_trace_rs::trace;
 
-type Graph = RetainedGraph<usize, String, usize>;
+type Graph = RetainedGraph<usize, String, usize, usize>;
 
 /// An in-memory implementation of the existing transition port. The edge
 /// inventory is deliberately unsorted; all graph behavior is production code.
@@ -25,6 +28,7 @@ struct Model {
     initial: Vec<usize>,
     edges: BTreeMap<usize, Vec<(String, usize)>>,
     stop: Option<usize>,
+    expansions: Arc<AtomicUsize>,
 }
 
 impl Model {
@@ -33,6 +37,7 @@ impl Model {
             initial: initial.to_vec(),
             edges: BTreeMap::new(),
             stop: None,
+            expansions: Arc::new(AtomicUsize::new(0)),
         };
         for &(source, transition, target) in edges {
             result
@@ -62,6 +67,7 @@ impl TransitionSystem for Model {
         *state
     }
     fn successors(&self, state: &usize) -> Result<Expansion<String, usize, usize>, ExpansionStop> {
+        self.expansions.fetch_add(1, Ordering::SeqCst);
         if self.stop == Some(*state) {
             return Err(ExpansionStop {
                 cause: STOP,
@@ -97,6 +103,33 @@ impl TransitionSystem for Model {
     }
 }
 
+/// Reconstructing an expanded state reads retained metadata without invoking
+/// the already-run successor callback again.
+#[trace("FR-126-AC-32")]
+#[test]
+fn retained_state_reconstruction_does_not_repeat_successor_expansion() {
+    let model = Model::new(&[0], &[(0, "next", 1), (1, "end", 2)]);
+    let graph = run(&model);
+    let expansions = model.expansions.load(Ordering::SeqCst);
+    let restored = graph
+        .state_at(&model, ProductStateId::from_index(2))
+        .expect("the retained metadata restores the target state");
+    assert_eq!(restored, 2);
+    assert_eq!(model.expansions.load(Ordering::SeqCst), expansions);
+}
+
+impl RetainedTransitionSystem for Model {
+    type Reconstruction = usize;
+
+    fn reconstruction(&self, state: &usize) -> Result<usize, quire_canonical::Error> {
+        Ok(*state)
+    }
+
+    fn restore(&self, reconstruction: &usize) -> Result<usize, StateRebuildError> {
+        Ok(*reconstruction)
+    }
+}
+
 fn run(model: &Model) -> Graph {
     let result = retain(
         model,
@@ -110,21 +143,36 @@ fn run(model: &Model) -> Graph {
     result.graph
 }
 
-fn edges(graph: &Graph) -> Vec<(usize, &str, usize)> {
+fn retained(graph: &Graph, _model: &Model, id: ProductStateId) -> usize {
+    serde_json::from_slice(
+        graph
+            .state(id)
+            .expect("graph retains the key")
+            .key
+            .as_deref()
+            .expect("exact graph retains canonical key bytes"),
+    )
+    .expect("usize key is JSON encoded")
+}
+
+fn edges<'a>(graph: &'a Graph, model: &Model) -> Vec<(usize, &'a str, usize)> {
     graph
         .edges()
         .iter()
         .map(|edge| {
             (
-                graph.state(edge.source).unwrap().state,
-                edge.transition.as_str(),
-                graph.state(edge.target).unwrap().state,
+                retained(graph, model, edge.source),
+                graph
+                    .transition(edge)
+                    .expect("every retained edge names an interned transition")
+                    .as_str(),
+                retained(graph, model, edge.target),
             )
         })
         .collect()
 }
 
-fn partitions(graph: &Graph) -> Vec<(Vec<usize>, bool)> {
+fn partitions(graph: &Graph, model: &Model) -> Vec<(Vec<usize>, bool)> {
     graph
         .components()
         .into_iter()
@@ -133,7 +181,7 @@ fn partitions(graph: &Graph) -> Vec<(Vec<usize>, bool)> {
                 component
                     .states
                     .into_iter()
-                    .map(|id| graph.state(id).unwrap().state)
+                    .map(|id| retained(graph, model, id))
                     .collect(),
                 component.cyclic,
             )
@@ -163,12 +211,13 @@ fn coalescing_retains_incoming_back_self_parallel_and_repeated_edges() {
         graph
             .states()
             .iter()
-            .map(|state| state.state)
+            .enumerate()
+            .map(|(index, _)| retained(&graph, &model, ProductStateId::from_index(index)))
             .collect::<Vec<_>>(),
         [0, 8, 1, 2]
     );
     assert_eq!(
-        edges(&graph),
+        edges(&graph, &model),
         [
             (0, "a", 1),
             (0, "a", 1),
@@ -180,12 +229,19 @@ fn coalescing_retains_incoming_back_self_parallel_and_repeated_edges() {
         ]
     );
     assert_eq!(graph.initial().len(), 2);
+    assert_eq!(graph.transitions().len(), 6);
+    assert_eq!(graph.edges()[0].transition, graph.edges()[1].transition);
+    assert_ne!(graph.edges()[0].transition, graph.edges()[2].transition);
     for edge in graph.edges() {
-        assert!(edge.permutation.is_identity());
+        assert!(graph.permutation(edge).is_identity());
     }
     for (index, state) in graph.states().iter().enumerate() {
         assert!(state.expanded);
-        assert_eq!(state.findings, [state.state]);
+        assert!(state.state.is_none(), "expanded payloads are released");
+        assert_eq!(
+            state.findings,
+            [retained(&graph, &model, ProductStateId::from_index(index))]
+        );
         let id = graph
             .initial()
             .iter()
@@ -206,7 +262,7 @@ fn coalescing_retains_incoming_back_self_parallel_and_repeated_edges() {
 /// EN-1 SCC support, not the whole temporal example in this criterion.
 #[test]
 fn components_include_disconnected_cycles_self_loops_parallel_edges_and_isolates() {
-    let graph = run(&Model::new(
+    let model = Model::new(
         &[9, 0, 6],
         &[
             (0, "a", 1),
@@ -220,9 +276,10 @@ fn components_include_disconnected_cycles_self_loops_parallel_edges_and_isolates
             (6, "a", 7),
             (7, "a", 6),
         ],
-    ));
+    );
+    let graph = run(&model);
     assert_eq!(
-        partitions(&graph),
+        partitions(&graph, &model),
         [
             (vec![0, 1], true),
             (vec![6, 7], true),
@@ -247,7 +304,7 @@ fn a_deep_chain_and_cycle_decompose_on_a_small_stack() {
                     .insert(source, vec![("next".to_owned(), source + 1)]);
             }
             let chain = run(&model);
-            let parts = partitions(&chain);
+            let parts = partitions(&chain, &model);
             assert_eq!(parts.len(), 30_001);
             assert!(parts
                 .iter()
@@ -256,7 +313,7 @@ fn a_deep_chain_and_cycle_decompose_on_a_small_stack() {
             model.edges.insert(30_000, vec![("back".to_owned(), 0)]);
             let cycle = run(&model);
             assert_eq!(
-                partitions(&cycle),
+                partitions(&cycle, &model),
                 [((0..=30_000).collect::<Vec<_>>(), true)]
             );
             assert_eq!(cycle.edges().len(), 30_001);
@@ -275,7 +332,7 @@ fn canonical_order_is_independent_of_port_inventory_order() {
     );
     let first = run(&model);
     assert_eq!(
-        edges(&first),
+        edges(&first, &model),
         [(0, "a", 8), (0, "same", 3), (0, "same", 9), (3, "back", 0)]
     );
     let mut reordered = model;
@@ -313,7 +370,10 @@ fn inclusive_caps_complete_exact_graphs_and_preserve_partial_edges() {
             ..
         }
     ));
-    assert_eq!(edges(&edge_cap.graph), [(0, "next", 1), (1, "back", 0)]);
+    assert_eq!(
+        edges(&edge_cap.graph, &model),
+        [(0, "next", 1), (1, "back", 0)]
+    );
     assert!(!edge_cap.graph.states()[1].expanded);
     assert!(edge_cap.graph.states()[1].findings.is_empty());
     let state_cap = retain(
@@ -346,11 +406,11 @@ fn horizon_retains_closing_edges_from_states_below_the_bound() {
         matches!(result.outcome, Outcome::BoundReached { depth: 2, ref frontier, .. } if frontier.len() == 1)
     );
     assert_eq!(
-        edges(&result.graph),
+        edges(&result.graph, &model),
         [(0, "next", 1), (1, "back", 0), (1, "next", 2)]
     );
     assert_eq!(
-        partitions(&result.graph),
+        partitions(&result.graph, &model),
         [(vec![0, 1], true), (vec![2], false)]
     );
     assert!(!result.graph.states()[2].expanded);
@@ -417,7 +477,15 @@ fn cancellation_and_model_stops_preserve_frontier_and_findings() {
     .unwrap();
     let expected: Vec<_> = stopped.graph.states()[1..]
         .iter()
-        .map(|state| fsl_eval::simulation::StateKey::from_canonical_bytes(state.key.clone()))
+        .map(|state| {
+            fsl_eval::simulation::StateKey::from_canonical_bytes(
+                state
+                    .key
+                    .as_ref()
+                    .expect("exact graph retains keys")
+                    .clone(),
+            )
+        })
         .collect();
     assert!(
         matches!(stopped.outcome, Outcome::Stopped { cause, ref frontier, .. } if cause == STOP && frontier == &expected)
@@ -565,7 +633,13 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
     let pairs: BTreeSet<_> = graph
         .states()
         .iter()
-        .map(|state| (state.state.model, state.state.property))
+        .enumerate()
+        .map(|(index, _)| {
+            let state = graph
+                .state_at(&product, ProductStateId::from_index(index))
+                .expect("the product path replays");
+            (state.model, state.property)
+        })
         .collect();
     let expected: BTreeSet<_> = (0..9)
         .flat_map(|model| {
@@ -580,9 +654,14 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
     assert_eq!(graph.initial().len(), 2);
     let mut actual_edges = BTreeMap::new();
     for edge in graph.edges() {
-        let source = &graph.state(edge.source).unwrap().state;
-        let target = &graph.state(edge.target).unwrap().state;
-        let ProductTransition::Model(identity) = &edge.transition else {
+        let source = graph
+            .state_at(&product, edge.source)
+            .expect("source replays");
+        let target = graph
+            .state_at(&product, edge.target)
+            .expect("target replays");
+        let ProductTransition::Model(identity) = graph.transition(edge).expect("transition id")
+        else {
             panic!("no terminal state in the counters");
         };
         *actual_edges
@@ -592,7 +671,7 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
                 (target.model, target.property),
             ))
             .or_insert(0) += 1;
-        assert!(edge.permutation.is_identity());
+        assert!(graph.permutation(edge).is_identity());
     }
     // Independently authored transition relation for the supplied automaton.
     let mut expected_edges = BTreeMap::new();
@@ -617,7 +696,9 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
                 .states
                 .into_iter()
                 .map(|id| {
-                    let state = &graph.state(id).unwrap().state;
+                    let state = graph
+                        .state_at(&product, id)
+                        .expect("component state replays");
                     (state.model, state.property)
                 })
                 .collect();
@@ -674,8 +755,9 @@ fn bounded_terminal_closes_while_infinite_terminal_advances_property() {
         .components()
         .iter()
         .all(|component| !component.cyclic));
+    let infinite_product = Product::infinite(&model, &property);
     let infinite = retain(
-        &Product::infinite(&model, &property),
+        &infinite_product,
         Limits::default(),
         IdentityLimits::default(),
         None,
@@ -683,20 +765,23 @@ fn bounded_terminal_closes_while_infinite_terminal_advances_property() {
     )
     .unwrap();
     assert_eq!(infinite.graph.edges().len(), 3);
-    assert!(infinite
-        .graph
-        .edges()
-        .iter()
-        .all(|edge| edge.transition == ProductTransition::TerminalStutter));
+    assert!(infinite.graph.edges().iter().all(|edge| {
+        infinite.graph.transition(edge) == Some(&ProductTransition::TerminalStutter)
+    }));
     let moves: BTreeSet<_> = infinite
         .graph
         .edges()
         .iter()
         .map(|edge| {
-            (
-                infinite.graph.state(edge.source).unwrap().state.property,
-                infinite.graph.state(edge.target).unwrap().state.property,
-            )
+            let source = infinite
+                .graph
+                .state_at(&infinite_product, edge.source)
+                .expect("source replays");
+            let target = infinite
+                .graph
+                .state_at(&infinite_product, edge.target)
+                .expect("target replays");
+            (source.property, target.property)
         })
         .collect();
     assert_eq!(moves, BTreeSet::from([(0, 0), (0, 1), (1, 1)]));
@@ -826,11 +911,11 @@ fn component_partition_agrees_with_mutual_reachability_on_all_three_node_graphs(
                     component
                         .states
                         .iter()
-                        .any(|id| graph.state(*id).unwrap().state == source)
+                        .any(|id| retained(&graph, &model, *id) == source)
                         && component
                             .states
                             .iter()
-                            .any(|id| graph.state(*id).unwrap().state == target)
+                            .any(|id| retained(&graph, &model, *id) == target)
                 });
                 assert_eq!(
                     same_component,
@@ -840,7 +925,7 @@ fn component_partition_agrees_with_mutual_reachability_on_all_three_node_graphs(
             }
         }
         for component in components {
-            let source = graph.state(component.states[0]).unwrap().state;
+            let source = retained(&graph, &model, component.states[0]);
             assert_eq!(
                 component.cyclic,
                 component.states.len() > 1 || mask & (1 << (source * 3 + source)) != 0,
@@ -893,8 +978,9 @@ impl PropertyComponent<Model> for AnchoredProperty {
 fn model_step_anchors_reach_the_property_component_even_at_the_same_model_state() {
     let model = Model::new(&[0], &[(0, "b", 0), (0, "a", 0)]);
     let property = AnchoredProperty;
+    let product = Product::infinite(&model, &property);
     let graph = retain(
-        &Product::infinite(&model, &property),
+        &product,
         Limits::default(),
         IdentityLimits::default(),
         None,
@@ -906,15 +992,32 @@ fn model_step_anchors_reach_the_property_component_even_at_the_same_model_state(
         graph
             .states()
             .iter()
-            .map(|state| (state.state.model, state.state.property.as_str()))
+            .enumerate()
+            .map(|(index, _)| {
+                let state = graph
+                    .state_at(&product, ProductStateId::from_index(index))
+                    .expect("the product path replays");
+                (state.model, state.property)
+            })
             .collect::<Vec<_>>(),
-        [(0, "initialization"), (0, "a"), (0, "b")]
+        [
+            (0, "initialization".to_owned()),
+            (0, "a".to_owned()),
+            (0, "b".to_owned()),
+        ]
     );
     assert_eq!(graph.edges().len(), 6);
     for edge in graph.edges() {
-        let ProductTransition::Model(identity) = &edge.transition else {
+        let ProductTransition::Model(identity) = graph.transition(edge).expect("transition id")
+        else {
             panic!("a model operation, not stutter");
         };
-        assert_eq!(&graph.state(edge.target).unwrap().state.property, identity);
+        assert_eq!(
+            &graph
+                .state_at(&product, edge.target)
+                .expect("the product path replays")
+                .property,
+            identity
+        );
     }
 }

@@ -10,10 +10,13 @@ description = "Non-core bounded request-file intake and typed command orchestrat
 [features]
 # FR-031 and FR-662: command requests can carry Markdown extraction records.
 default = ["quire-extraction"]
-quire-extraction = ["dep:fsl-source", "fsl-replay/quire-extraction"]
+quire-extraction = ["dep:fsl-source", "fsl-replay/quire-extraction", "fsl-inspect/quire-extraction"]
+test-support = ["fsl-package/test-support", "fsl-replay/test-support", "fsl-analyze/test-support"]
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+nix = { version = "0.31.3", features = ["signal", "process"] }
+tempfile = "3.27.0"
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-replay = { path = "../fsl-replay" }
@@ -29,6 +32,9 @@ fsl-package = { path = "../fsl-package" }
 fsl-source = { path = "../fsl-source", optional = true, features = ["quire-extraction"] }
 filament-contract-model = { workspace = true }
 filament-exact = { workspace = true }
+# ADR-030 D-1: the export lowering walks and stores its trees without
+# native recursion.
+filament-walk = { workspace = true }
 filament-semantic-value = { workspace = true }
 filament-observation = { workspace = true }
 # FR-862: the replay request reader converts a witness value to its owner's
@@ -36,17 +42,26 @@ filament-observation = { workspace = true }
 quire-canonical = { workspace = true, features = ["serde_json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+sha2 = "0.10.9"
 thiserror = "2.0.20"
 # ADR-011, FR-931: the temporal correspondence stage is this crate's
 # only; no other FSL crate names the TL crates. The evaluator and bridge
 # share the same public syntax and evaluator types.
 tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "2243e1451e364a12762183538baac8f1f292ad2c" }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "e4d7fc4f432b2678dd190400deba5d47c4b08d9c" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "0.14.11"
 
 [dev-dependencies]
+# QSL-3829: the `analyze_heap` target's peak heap per emitted package byte.
+allocation-counter = "0.8.1"
+# FSpec State keys of a counterexample are decoded to read the state.
+base64 = "0.22"
 filament-observation = { workspace = true }
-tempfile = "3.27.0"
+# QSL-3570's S4 regression reads the feature-gated operand rewrite counter.
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 # FR-400-AC-9: command unit tests construct checked declaration keys.
 filament-checked = { workspace = true, features = ["test-support"] }
@@ -54,6 +69,23 @@ filament-checked = { workspace = true, features = ["test-support"] }
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+
+[[test]]
+name = "replay_size_matrix"
+path = "tests/replay_size_matrix.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "size_route_matrix"
+path = "tests/size_route_matrix.rs"
+required-features = ["test-support"]
+
+# A target of its own: its counting global allocator must not run the
+# `size_route_matrix` cells.
+[[test]]
+name = "analyze_heap"
+path = "tests/it/analyze_heap.rs"
+required-features = ["test-support"]
 
 [lints.rust]
 unsafe_code = "forbid"

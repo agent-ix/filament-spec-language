@@ -39,10 +39,10 @@ use std::rc::Rc;
 
 use filament_exact::NodeKey;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
+use fsl_semantics::model::clause_observation::Observation;
+use fsl_semantics::source::{
     CheckedRefinement, CheckedRow, CheckedStateClause, StepClass, StepTarget,
 };
-use fsl_semantics::model::clause_observation::Observation;
 
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
@@ -105,7 +105,7 @@ fn out_of_fragment(clause: &str, form: &'static str) -> SmtEncodingRefusal {
 fn refinement_of<'p>(
     request: &RefinementCertificateRequest<'p>,
 ) -> Result<&'p CheckedRefinement, SmtEncodingRefusal> {
-    use fsl_semantics::check::RefinementV2EncodingError;
+    use fsl_semantics::source::RefinementV2EncodingError;
     let mut failure = None;
     for refinement in request.package.graph().refinements() {
         match refinement.v2_emission() {
@@ -370,19 +370,19 @@ fn agree(later: &FieldTerms, earlier: &FieldTerms) -> Term {
 }
 
 /// The terms a mapping row's value gives a field of `optional` presence.
-fn field_terms(sym: Sym, optional: bool) -> Option<FieldTerms> {
-    match sym {
+fn field_terms(mut sym: Sym, optional: bool) -> Option<FieldTerms> {
+    match &mut sym {
         Sym::Option { present, value } => {
-            let (Sym::Bool(value) | Sym::Int(value)) = *value else {
+            let (Sym::Bool(value) | Sym::Int(value)) = &mut **value else {
                 return None;
             };
-            optional.then_some(FieldTerms {
-                value,
-                present: Some(present),
+            optional.then(|| FieldTerms {
+                value: value.take(),
+                present: Some(present.take()),
             })
         }
         Sym::Bool(value) | Sym::Int(value) => Some(FieldTerms {
-            value,
+            value: value.take(),
             present: optional.then(|| Term::literal(true)),
         }),
         Sym::Object(_) => None,
@@ -548,7 +548,7 @@ impl Sides<'_, '_> {
     /// rows' definedness, over `from` then `to`.
     fn rule(
         &self,
-        row: &fsl_semantics::check::StepRow,
+        row: &fsl_semantics::source::StepRow,
         application: &Application<'_, '_>,
         (from, to): (&StateCopy, &StateCopy),
     ) -> Result<(Term, Term), SmtEncodingRefusal> {

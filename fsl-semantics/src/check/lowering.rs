@@ -33,12 +33,13 @@ use filament_checked::node::{
     Arithmetic, CaseArm, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind,
     OrderedKind, RecordField, RecordSlot, Visit,
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map};
+use ix_trace_rs::implements;
+use std::collections::{hash_map, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::ops::ControlFlow;
 
 use fsl_foundation::source::node_table::{
-    DebugTable, DebugWith, NodeKeyDebug, NodeList, With, standalone,
+    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 
 use filament_exact::{
@@ -63,7 +64,7 @@ use super::node_key::{
 };
 use super::node_key::{NodeRef, PlaceholderId};
 use super::refusal::{
-    CheckCause, CheckRefusal, CheckingLimitKind, CheckingStage, KeyFault, StageLimitCause,
+    CheckCause, CheckingLimitKind, CheckingStage, KeyFault, SemanticCheckRefusal, StageLimitCause,
 };
 use crate::value::definition::{DefinitionReference, DefinitionRole};
 use crate::value::member::Member;
@@ -84,6 +85,7 @@ mod hyper;
 mod model;
 mod probabilistic;
 pub(crate) use probabilistic::LoweredReward;
+pub(crate) use timed_clause::ClaimConstraint;
 mod protocol;
 mod refinement_rows;
 mod state;
@@ -93,37 +95,41 @@ mod synthesis;
 mod temporal;
 mod terminal;
 mod timed_clause;
+pub(crate) mod use_capture;
+
+use use_capture::{CapturedLeaf, CapturedMember};
 
 pub(crate) use extension::ExtensionFormInput;
 pub(crate) use hybrid::{
-    HybridClaimInput, HybridModelInput, HybridSite, hybrid_location, hybrid_site,
+    hybrid_location, hybrid_site, HybridClaimInput, HybridModelInput, HybridSite,
 };
 pub(crate) use hyper::{
-    FiniteHyperClauseInput, HyperClauseInput, LoweredStepRelation, StepRelationInput,
-    finish_step_relation,
+    finish_step_relation, FiniteHyperClauseInput, HyperClauseInput, LoweredStepRelation,
+    StepRelationInput,
 };
 pub(crate) use model::ParentSlotFailure;
+pub(crate) use model::{
+    bound_origin, clock_type_identity, equivalence_origin, model_declaration_key, quantity_origin,
+    record_node_key, strictly_below, QuantityKind, SourceClockLayout, SourceClockPlace,
+};
 pub use model::{
+    clock_field_member_type, collection_kind, model_root_key, source_object_owner_chain,
     AdmittedModel, CollectionShape, ForeignView, ModelClause, PlaceRow, PlaceStep,
     SelectedModelEnumDeclaration, SelectedModelEnumMember, SelectedModelUnion,
     SelectedModelUnionCase, SelectedModelUnionPayload, SelectedOperationMember, SourceClockEntry,
-    SourceClockMembers, clock_field_member_type, collection_kind, model_root_key,
-};
-pub(crate) use model::{
-    QuantityKind, SourceClockLayout, SourceClockPlace, bound_origin, clock_type_identity,
-    equivalence_origin, model_declaration_key, quantity_origin, record_node_key, strictly_below,
+    SourceClockMembers,
 };
 pub(crate) use model::{model_node_content, population_node_content};
 pub(crate) use protocol::{
-    AttemptNodes, CompensationNodes, ProtocolInput, compensation_origin, declaration_origin,
-    protocol_location,
+    compensation_origin, declaration_origin, protocol_location, AttemptNodes, CompensationNodes,
+    ProtocolInput,
 };
-pub use protocol::{ProtocolSite, RelatedSide, protocol_site};
+pub use protocol::{protocol_site, ProtocolSite, RelatedSide};
 pub(crate) use state::{
-    AnchorInput, AttemptInput, LoweredAttempt, LoweredClause, OperationBinding, StateClauseInput,
     protocol_attempt_operation_location, protocol_attempt_operation_site,
     state_clause_name_location, state_clause_name_site, state_operation_location,
-    state_operation_site,
+    state_operation_site, AnchorInput, AttemptInput, LoweredAttempt, LoweredClause,
+    OperationBinding, StateClauseInput,
 };
 pub(crate) use state_graph::StateGraphClaimInput;
 pub(crate) use state_transition::TransitionClause;
@@ -131,10 +137,10 @@ pub(crate) use synthesis::{
     synthesis_location, synthesis_objective_location, synthesis_satisfies_location,
 };
 pub(crate) use temporal::{
-    AggregatePart, LoweredTemporalClause, TemporalClauseInput, TemporalSite, temporal_location,
-    temporal_site,
+    temporal_location, temporal_site, AggregatePart, LoweredTemporalClause, TemporalClauseInput,
+    TemporalSite,
 };
-pub(crate) use terminal::{TerminalInput, TerminalSite, terminal_location, terminal_site};
+pub(crate) use terminal::{terminal_location, terminal_site, TerminalInput, TerminalSite};
 pub(crate) use timed_clause::TimedClauseInput;
 
 /// A node's place in its recursion group (FR-092 "Recursion groups"): the
@@ -383,6 +389,7 @@ impl SemanticNode {
 
     /// The effective field bindings of a source object type, each with the
     /// exact checked target and optional-group shape used by FR-569's row.
+    #[ix_trace_rs::string_edge]
     pub fn source_object_member_nodes(&self) -> Option<Vec<(&str, NodeKey, bool)>> {
         if self.node_tag() != NodeTag::Model || self.semantic_form() != "object_type" {
             return None;
@@ -807,6 +814,13 @@ impl SemanticGraph {
         }
     }
 
+    /// Take out a node [`Self::insert_finalized`] added.
+    pub(crate) fn remove_finalized(&mut self, key: &NodeKey) {
+        if self.nodes.remove(key).is_some() {
+            self.order.retain(|ranked| ranked != key);
+        }
+    }
+
     /// Take out the node keyed `key`, as a re-key leaves the key it had.
     #[cfg(any(test, feature = "test-support"))]
     pub fn remove(&mut self, key: NodeKey) -> Option<SemanticNode> {
@@ -819,7 +833,7 @@ impl SemanticGraph {
     /// checked narrow is changed to reference `operand`, so the fixture can
     /// distinguish it from the direct conversion without supplying a
     /// test-authored operation predicate.
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     pub(crate) fn with_test_narrow_over(&self, key: NodeKey, operand: NodeKey) -> Self {
         let mut graph = self.clone();
         let mut enclosing = self
@@ -1026,6 +1040,7 @@ pub(crate) struct FunctionGroup {
 /// What lowering yields: the graph, its model correspondence and each
 /// function's node key by index.
 pub(crate) struct Lowered {
+    pub(crate) use_captures: use_capture::Captures,
     pub(crate) checked_node_keys: BTreeMap<usize, CheckedNodeKeys>,
     pub(crate) graph: SemanticGraph,
     /// Placeholder identities settled during this lowering pass.
@@ -1142,6 +1157,11 @@ pub(crate) struct Lowering<'a> {
     /// timed models, which a `presence_read` names (FSpec FR-322
     /// "Presence").
     timed_places: Vec<timed_clause::TimedPlace>,
+    /// The key the package writer gives each clock place, by the key the
+    /// checker named it with: a claim's constraints are keyed over it.
+    place_final: BTreeMap<NodeKey, NodeKey>,
+    /// The `clock_constraint` nodes the claims' `clock_predicate`s name.
+    claim_constraints: Vec<timed_clause::ClaimConstraint>,
     /// Each placeholder, and the draft it became once built.
     placeholders: BTreeMap<PlaceholderId, Option<NodeRef>>,
     /// How many placeholders this lowering has made.
@@ -1153,7 +1173,7 @@ pub(crate) struct Lowering<'a> {
     /// The handle of each draft's content: equal content is one draft.
     draft_index: HashMap<NodeContent, PlaceholderId>,
     /// Occurrences of drafts, recorded once the drafts are keyed.
-    draft_occurrences: Vec<(NodeRef, OccurrenceRole, Location)>,
+    draft_occurrences: Vec<(NodeRef, OccurrenceRole, Location, Option<usize>)>,
     /// Each binder's parameter node, by its [`BinderSite`].
     binders: BTreeMap<BinderSite, NodeKey>,
     /// Binders whose parameter node is a draft, recorded once it is keyed.
@@ -1240,6 +1260,7 @@ pub(crate) struct Lowering<'a> {
     /// Only references introduced since the preceding settlement that still
     /// name a draft. Admitted expression keys need no further resolution.
     pending_checked_node_keys: Vec<(usize, usize)>,
+    use_captures: use_capture::Captures,
 }
 
 /// The admitted key of `node`: a node that names no pending handle is
@@ -1247,11 +1268,27 @@ pub(crate) struct Lowering<'a> {
 pub(crate) fn require_admitted(
     node: NodeRef,
     location: &Location,
-) -> Result<NodeKey, CheckRefusal> {
+) -> Result<NodeKey, SemanticCheckRefusal> {
     match node {
         NodeRef::Admitted(key) => Ok(key),
         NodeRef::Pending(_) => Err(fault(location, KeyFault::UnresolvedDraft)),
     }
+}
+
+/// A declared node's structural key (FSpec FR-322 "Structural node
+/// identity"): the declaration's segments and, for a node with an
+/// `owner_model` (a `protocol_clause` alone), one final operand naming that
+/// node (FSpec FR-322 "Protocol clause owner identity").
+#[implements("FR-383-AC-26", "FR-383-AC-27")]
+fn declaration_key(
+    package_name: &str,
+    names: &[Identifier],
+    owner_model: Option<&NodeKey>,
+    ordinal: u64,
+) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
+    let path =
+        super::node_path::owner_clause_path(names.iter().map(Identifier::as_str), owner_model)?;
+    super::node_path::node_key(package_name, path, ordinal)
 }
 
 /// The declared structural key of a step-relation node, which is built
@@ -1261,7 +1298,7 @@ pub(crate) fn admitted_step_relation_key(
     package_name: &str,
     content: &NodeContent,
     location: &Location,
-) -> Result<NodeKey, CheckRefusal> {
+) -> Result<NodeKey, SemanticCheckRefusal> {
     let names = content
         .declaration
         .as_ref()
@@ -1287,13 +1324,14 @@ fn carrier_rounding(carried: &filament_exact::CarriedQuantityType) -> filament_e
 /// The original identity of a model variant whose owner path is
 /// `model/variant_type/<identity>`, `None` for any other owner path.
 #[ix_trace_rs::string_edge]
+#[implements("FR-531-AC-42")]
 fn variant_type_identity(path: &[filament_exact::PathSegment]) -> Option<&String> {
     match path {
-        [
-            filament_exact::PathSegment::Text(kind),
-            filament_exact::PathSegment::Text(form),
-            filament_exact::PathSegment::Text(identity),
-        ] if kind == "model" && form == "variant_type" => Some(identity),
+        [filament_exact::PathSegment::Text(kind), filament_exact::PathSegment::Text(form), filament_exact::PathSegment::Text(identity)]
+            if kind == "model" && form == "variant_type" =>
+        {
+            Some(identity)
+        }
         _ => None,
     }
 }
@@ -1323,15 +1361,15 @@ fn data_at_lowered_types(
     data
 }
 
-fn refuse(location: &Location, cause: CheckCause) -> CheckRefusal {
-    CheckRefusal {
+fn refuse(location: &Location, cause: CheckCause) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
         location: location.clone(),
         cause: Box::new(cause),
     }
 }
 
 /// A broken invariant of the union lowering, never a refusal of the input.
-fn union_fault(location: &Location, invariant: &'static str) -> CheckRefusal {
+fn union_fault(location: &Location, invariant: &'static str) -> SemanticCheckRefusal {
     fault(
         location,
         KeyFault::StageFault(filament_semantic_value::catalog::InternalFault::new(
@@ -1340,7 +1378,7 @@ fn union_fault(location: &Location, invariant: &'static str) -> CheckRefusal {
     )
 }
 
-fn fault(location: &Location, fault: KeyFault) -> CheckRefusal {
+fn fault(location: &Location, fault: KeyFault) -> SemanticCheckRefusal {
     refuse(location, CheckCause::InternalFault(Box::new(fault)))
 }
 
@@ -1358,7 +1396,7 @@ fn charge_work(meter: &mut Meter, work: u64) -> Result<(), NodeKeyRefusal> {
         })
 }
 
-fn preimage_refusal(location: &Location, refusal: NodeKeyRefusal) -> CheckRefusal {
+fn preimage_refusal(location: &Location, refusal: NodeKeyRefusal) -> SemanticCheckRefusal {
     match refusal {
         NodeKeyRefusal::WorkBudget { limit, actual } => refuse(
             location,
@@ -1392,6 +1430,8 @@ enum TypeFrame<'v> {
     Collection(&'v CollectionType),
     /// A map's nodes: its built key node, waiting for its value's node.
     Map(&'v MapType, NodeRef),
+    /// A map whose key type is being built, before its values' type.
+    MapKey(&'v MapType),
     /// A declared record or tuple, waiting for its next member's node.
     Composite(CompositeFrame<'v>),
 }
@@ -1449,7 +1489,7 @@ enum LowerStep<'n> {
     /// Lower this checked node.
     Descend(CheckedNode<'n>),
     /// A node is lowered to this term: hand it to the frame waiting for it.
-    Lowered(LeafTerm),
+    Lowered(CapturedLeaf),
 }
 
 /// A checked node waiting for the terms of its operands.
@@ -1500,6 +1540,8 @@ enum Operands<'n> {
     Two(&'n NodeId, &'n NodeId),
     Three(&'n NodeId, &'n NodeId, &'n NodeId),
     Each(&'n [NodeId]),
+    /// A map's source-ordered key/value operands.
+    Map(&'n [(NodeId, NodeId)]),
     FirstThenEach(&'n NodeId, &'n [NodeId]),
     /// A dispatch call's receiver, then its arguments.
     Receiver(&'n NodeId, &'n [NodeId]),
@@ -1512,6 +1554,7 @@ impl<'n> Operands<'n> {
             Self::Two(..) => 2,
             Self::Three(..) => 3,
             Self::Each(nodes) => nodes.len(),
+            Self::Map(entries) => entries.len().saturating_mul(2),
             Self::FirstThenEach(_, nodes) => nodes.len() + 1,
             Self::Receiver(_, arguments) => arguments.len() + 1,
         }
@@ -1525,6 +1568,11 @@ impl<'n> Operands<'n> {
             (Self::Two(_, second) | Self::Three(_, second, _), 1) => Some(second),
             (Self::Three(_, _, third), 2) => Some(third),
             (Self::Each(nodes), index) => nodes.get(index),
+            (Self::Map(entries), index) => {
+                entries
+                    .get(index / 2)
+                    .map(|(key, value)| if index % 2 == 0 { key } else { value })
+            }
             (Self::FirstThenEach(_, nodes), index) => nodes.get(index.checked_sub(1)?),
             (Self::Receiver(_, arguments), index) => arguments.get(index.checked_sub(1)?),
             (Self::One(_) | Self::Two(..) | Self::Three(..), _) => None,
@@ -1540,6 +1588,8 @@ enum Keyed {
     /// A `value` node of this form, typed at this type node, whose body
     /// aggregates the operands.
     Value(&'static str, NodeRef),
+    /// A map value, whose source-ordered key/value pairs are grouped in its body.
+    MapValue(NodeRef),
     /// A union construction (FSpec FR-440 "Union value node"): the
     /// `union_value` node typed at the union's type node, whose body is one
     /// binding of the active member's name over the payload terms.
@@ -1558,7 +1608,7 @@ struct OperandsFrame<'n> {
     /// The next operand to lower.
     next: usize,
     /// The terms so far: a call's callee reference, then each operand's.
-    terms: Vec<LeafTerm>,
+    terms: Vec<CapturedLeaf>,
     keyed: Keyed,
 }
 
@@ -1569,7 +1619,7 @@ struct LetFrame<'n> {
     value: CheckedNode<'n>,
     body: CheckedNode<'n>,
     /// The value's term and the binder's name, once the value is lowered.
-    bound: Option<(LeafTerm, String, NodeRef)>,
+    bound: Option<(CapturedLeaf, String, NodeRef)>,
 }
 
 /// A one-binder operation's operands `[ref(source), binding{name,
@@ -1582,7 +1632,7 @@ struct BinderFrame<'n> {
     operator: Operator,
     operation: Operation,
     /// The source's term and the binder's name, once the source is lowered.
-    bound: Option<(LeafTerm, String)>,
+    bound: Option<(CapturedLeaf, String)>,
 }
 
 /// `seq(i in low .. high: body)`'s bounds and body under its integer binder.
@@ -1591,8 +1641,8 @@ struct SeqFrame<'n> {
     slot: Slot,
     high: CheckedNode<'n>,
     body: CheckedNode<'n>,
-    low_term: Option<LeafTerm>,
-    high_term: Option<LeafTerm>,
+    low_term: Option<CapturedLeaf>,
+    high_term: Option<CapturedLeaf>,
     bound: Option<String>,
 }
 
@@ -1602,7 +1652,7 @@ struct RecordFrame<'n> {
     semantic_type: NodeRef,
     fields: Vec<FieldDeclaration>,
     slots: &'n [RecordSlot<NodeId>],
-    members: Vec<MemberTerm>,
+    members: Vec<CapturedMember>,
 }
 
 /// `case` over a union: the arms are lowered in the union's declared member
@@ -1613,10 +1663,10 @@ struct CaseFrame<'n> {
     declaration: NodeKey,
     arms: &'n [CaseArm<NodeId>],
     /// The scrutinee's term, once it is lowered.
-    scrutinee: Option<LeafTerm>,
+    scrutinee: Option<CapturedLeaf>,
     /// The arms lowered so far: each a binding of the member's name over its
     /// binder aggregate and its body.
-    lowered: Vec<MemberTerm>,
+    lowered: Vec<CapturedMember>,
     /// The arm whose body is being lowered.
     open: Option<OpenArm>,
 }
@@ -1646,18 +1696,21 @@ enum FoldStage {
     /// The source is being lowered.
     Source,
     /// The identity is being lowered.
-    Identity(LeafTerm),
+    Identity(CapturedLeaf),
     /// The step is being lowered under the accumulator and element binders.
     Step {
-        source: LeafTerm,
-        identity: Option<LeafTerm>,
+        source: CapturedLeaf,
+        identity: Option<CapturedLeaf>,
         accumulator: String,
         binder: String,
     },
 }
 
 /// `name`'s `::`-separated segments, each an identifier.
-fn qualified_name(name: &str, location: &Location) -> Result<Vec<Identifier>, CheckRefusal> {
+fn qualified_name(
+    name: &str,
+    location: &Location,
+) -> Result<Vec<Identifier>, SemanticCheckRefusal> {
     identifiers(name.split("::"), location)
 }
 
@@ -1666,7 +1719,7 @@ fn qualified_name(name: &str, location: &Location) -> Result<Vec<Identifier>, Ch
 fn identifiers<'s>(
     segments: impl IntoIterator<Item = &'s str>,
     location: &Location,
-) -> Result<Vec<Identifier>, CheckRefusal> {
+) -> Result<Vec<Identifier>, SemanticCheckRefusal> {
     segments
         .into_iter()
         .map(|segment| {
@@ -1867,13 +1920,13 @@ struct LeafFrame {
 impl<'w> filament_walk::Walk for LeafWalk<'w> {
     type Node = LeafVisit<'w>;
     type Frame = LeafFrame;
-    type Stop = CheckRefusal;
+    type Stop = SemanticCheckRefusal;
 
     fn enter(
         &mut self,
         visit: LeafVisit<'w>,
         children: &mut filament_walk::Children<'_, LeafVisit<'w>>,
-    ) -> ControlFlow<CheckRefusal, LeafFrame> {
+    ) -> ControlFlow<SemanticCheckRefusal, LeafFrame> {
         let mut queued = Vec::new();
         let frame = match visit {
             LeafVisit::Type {
@@ -1934,7 +1987,7 @@ impl<'w> filament_walk::Walk for LeafWalk<'w> {
         ControlFlow::Continue(frame)
     }
 
-    fn exit(&mut self, frame: LeafFrame) -> ControlFlow<CheckRefusal> {
+    fn exit(&mut self, frame: LeafFrame) -> ControlFlow<SemanticCheckRefusal> {
         if let Some(open) = frame.opened {
             for closed in self.open.drain(open..) {
                 self.entered_at.remove(&closed);
@@ -1948,7 +2001,7 @@ impl<'w> filament_walk::Walk for LeafWalk<'w> {
 }
 
 /// `result` as the walk's control flow.
-fn into_flow<T>(result: Result<T, CheckRefusal>) -> ControlFlow<CheckRefusal, T> {
+fn into_flow<T>(result: Result<T, SemanticCheckRefusal>) -> ControlFlow<SemanticCheckRefusal, T> {
     match result {
         Ok(value) => ControlFlow::Continue(value),
         Err(refusal) => ControlFlow::Break(refusal),
@@ -1958,7 +2011,7 @@ fn into_flow<T>(result: Result<T, CheckRefusal>) -> ControlFlow<CheckRefusal, T>
 impl<'w> LeafWalk<'w> {
     /// Walk `value_type`, appending each text, float and recursion leaf in the
     /// order the walk reaches it.
-    fn run(&mut self, value_type: &'w ValueType) -> Result<(), CheckRefusal> {
+    fn run(&mut self, value_type: &'w ValueType) -> Result<(), SemanticCheckRefusal> {
         let root = LeafVisit::Type {
             segment: None,
             value_type,
@@ -1984,7 +2037,7 @@ impl<'w> LeafWalk<'w> {
         &mut self,
         value_type: &'w ValueType,
         queued: &mut Vec<LeafVisit<'w>>,
-    ) -> Result<Option<usize>, CheckRefusal> {
+    ) -> Result<Option<usize>, SemanticCheckRefusal> {
         let location = self.location;
         match value_type {
             // Rule 1.
@@ -2078,7 +2131,7 @@ impl<'w> LeafWalk<'w> {
         &mut self,
         declaration: NodeKey,
         location: &Location,
-    ) -> Result<bool, CheckRefusal> {
+    ) -> Result<bool, SemanticCheckRefusal> {
         if let Some(reaches) = self.reach.get(&declaration) {
             return Ok(*reaches);
         }
@@ -2198,7 +2251,7 @@ impl<'w> LeafWalk<'w> {
 
     /// Append `leaf` at the current path, charging one unit of the node
     /// limit and then the leaf's materialized key bytes to the work meter.
-    fn append(&mut self, leaf: Leaf, location: &Location) -> Result<(), CheckRefusal> {
+    fn append(&mut self, leaf: Leaf, location: &Location) -> Result<(), SemanticCheckRefusal> {
         self.budget = self.budget.checked_sub(1).ok_or_else(|| {
             refuse(
                 location,
@@ -2251,7 +2304,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         result_type: &ValueType,
         location: &Location,
-    ) -> Result<Operation, CheckRefusal> {
+    ) -> Result<Operation, SemanticCheckRefusal> {
         let object = self.referenced_object(result_type, location)?;
         Ok(Operation {
             member: Some(Member::TypeArgument {
@@ -2302,6 +2355,8 @@ impl<'a> Lowering<'a> {
             functions_open: false,
             deferred_mixed_settlement: false,
             timed_places: Vec::new(),
+            place_final: BTreeMap::new(),
+            claim_constraints: Vec::new(),
             placeholders: BTreeMap::new(),
             placeholder_count: 0,
             drafts: BTreeMap::new(),
@@ -2337,6 +2392,7 @@ impl<'a> Lowering<'a> {
             checked_body_keys: BTreeMap::new(),
             pending_checked_node_keys: Vec::new(),
             unsettled_protocols: Vec::new(),
+            use_captures: use_capture::Captures::default(),
         }
     }
 
@@ -2350,15 +2406,21 @@ impl<'a> Lowering<'a> {
 
     /// Charge `work` units of checking work (`declaration.check`), refusing
     /// `stage_limit_exceeded` on the work budget at `location`.
-    fn charge(&mut self, work: u64, location: &Location) -> Result<(), CheckRefusal> {
+    fn charge(&mut self, work: u64, location: &Location) -> Result<(), SemanticCheckRefusal> {
         charge_work(self.meter, work).map_err(|refusal| preimage_refusal(location, refusal))
     }
 
     /// The finished graph, its model correspondence and each
     /// function's key. Every node that no region denotes gets its one
     /// `generated` occurrence (FR-093), at `root`.
-    pub(crate) fn finish(mut self, root: &Location) -> Result<Lowered, CheckRefusal> {
+    #[implements("FR-531-AC-65")]
+    pub(crate) fn finish(mut self, root: &Location) -> Result<Lowered, SemanticCheckRefusal> {
         let checked_node_keys = self.finish_checked_node_keys()?;
+        for record in &self.use_captures.records {
+            if record.node.admitted().is_none() || record.origin.is_none() {
+                return Err(fault(root, KeyFault::UnresolvedDraft));
+            }
+        }
         self.graph.rank();
         let enclosing = enclosing_declarations(&self.graph, self.occurrences);
         for key in self.graph.nodes.keys() {
@@ -2394,7 +2456,7 @@ impl<'a> Lowering<'a> {
             .protocol_members
             .into_iter()
             .map(|(name, members)| Ok((name, members.into_admitted(root)?)))
-            .collect::<Result<_, CheckRefusal>>()?;
+            .collect::<Result<_, SemanticCheckRefusal>>()?;
         // Ranked first, so collecting compares each key with one neighbour.
         let composites: BTreeMap<NodeKey, NodeKey> = super::key_order::sorted_by_key(
             self.composites
@@ -2427,6 +2489,7 @@ impl<'a> Lowering<'a> {
             })
             .collect();
         Ok(Lowered {
+            use_captures: self.use_captures,
             checked_node_keys,
             graph: self.graph,
             settled_placeholders: self.settled_placeholders,
@@ -2478,7 +2541,7 @@ impl<'a> Lowering<'a> {
     fn resolve_checked_node_keys(
         &mut self,
         mut resolve: impl FnMut(&NodeRef) -> Result<NodeRef, ()>,
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         for (owner, index) in std::mem::take(&mut self.pending_checked_node_keys) {
             let Some(body) = self.checked_body_keys.get_mut(&owner) else {
                 return Err(fault(&generated_location(), KeyFault::UnresolvedDraft));
@@ -2493,7 +2556,7 @@ impl<'a> Lowering<'a> {
 
     fn finish_checked_node_keys(
         &mut self,
-    ) -> Result<BTreeMap<usize, CheckedNodeKeys>, CheckRefusal> {
+    ) -> Result<BTreeMap<usize, CheckedNodeKeys>, SemanticCheckRefusal> {
         let mut retained = BTreeMap::new();
         for (identity, body) in std::mem::take(&mut self.checked_body_keys) {
             let mut keys = vec![None; body.length];
@@ -2527,14 +2590,85 @@ impl<'a> Lowering<'a> {
 
     /// Record an occurrence of `key`: a draft's waits until it is keyed.
     fn record(&mut self, key: impl Into<NodeRef>, role: OccurrenceRole, location: Location) {
-        match key.into() {
-            NodeRef::Admitted(key) => {
-                self.occurrences.record(key, role, location);
-            }
+        let _ = self.record_capture(key.into(), role, location, None);
+    }
+
+    fn record_capture(
+        &mut self,
+        key: NodeRef,
+        role: OccurrenceRole,
+        location: Location,
+        selected: Option<usize>,
+    ) -> Option<OccurrenceOrigin> {
+        match key {
+            NodeRef::Admitted(key) => Some(self.occurrences.record(key, role, location)),
             pending @ NodeRef::Pending(_) => {
-                self.draft_occurrences.push((pending, role, location));
+                self.draft_occurrences
+                    .push((pending, role, location, selected));
+                None
             }
         }
+    }
+
+    #[implements("FR-531-AC-65")]
+    fn selected_record(
+        &mut self,
+        node: NodeRef,
+        role: OccurrenceRole,
+        location: &Location,
+    ) -> Result<usize, SemanticCheckRefusal> {
+        self.charge(1, location)?;
+        let at = self.use_captures.records.len();
+        let origin = self.record_capture(node.clone(), role, location.clone(), Some(at));
+        self.use_captures
+            .records
+            .push(use_capture::Record { node, origin });
+        Ok(at)
+    }
+
+    #[implements("FR-531-AC-65")]
+    fn captured_edge(
+        &mut self,
+        record: Option<usize>,
+        children: Vec<usize>,
+        parts: Vec<(use_capture::FormulaPart, Option<usize>)>,
+        location: &Location,
+    ) -> Result<usize, SemanticCheckRefusal> {
+        self.charge(
+            u64::try_from(children.len().saturating_add(parts.len()).saturating_add(1))
+                .unwrap_or(u64::MAX),
+            location,
+        )?;
+        let at = self.use_captures.edges.len();
+        self.use_captures.edges.push(use_capture::Edge {
+            record,
+            children,
+            parts,
+        });
+        Ok(at)
+    }
+
+    #[implements("FR-531-AC-65")]
+    fn capture_owner(
+        &mut self,
+        claim: usize,
+        direct: Vec<(
+            filament_contract_model::CheckedUseLocationSlot,
+            Option<usize>,
+        )>,
+        formula: Option<usize>,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        self.charge(
+            u64::try_from(direct.len().saturating_add(1)).unwrap_or(u64::MAX),
+            location,
+        )?;
+        self.use_captures.owners.push(use_capture::Owner {
+            claim,
+            direct,
+            formula,
+        });
+        Ok(())
     }
 
     /// Record one occurrence of an admitted `key` at exactly `ordinal`
@@ -2546,7 +2680,7 @@ impl<'a> Lowering<'a> {
         role: OccurrenceRole,
         ordinal: u64,
         location: Location,
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         let at = location.clone();
         self.occurrences
             .record_at(key.clone(), role, ordinal, location)
@@ -2574,7 +2708,7 @@ impl<'a> Lowering<'a> {
         name: &str,
         frame: impl Into<NodeRef>,
         location: &Location,
-    ) -> Result<OccurrenceOrigin, CheckRefusal> {
+    ) -> Result<OccurrenceOrigin, SemanticCheckRefusal> {
         let key = (declaring, name.to_owned());
         if let Some(origin) = self.frame_origins.get(&key) {
             return Ok(origin.clone());
@@ -2629,7 +2763,7 @@ impl<'a> Lowering<'a> {
         semantic_type: Option<NodeKey>,
         declaration: Option<Vec<Identifier>>,
         body: BodyTerm,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let node = self.insert_ref(
             location,
             node_tag,
@@ -2651,7 +2785,7 @@ impl<'a> Lowering<'a> {
         semantic_type: Option<NodeRef>,
         declaration: Option<Vec<Identifier>>,
         body: BodyTerm,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         let owner = declaration.as_ref().map(|segments| {
             let source_owner = segments
                 .iter()
@@ -2683,7 +2817,7 @@ impl<'a> Lowering<'a> {
         semantic_type: Option<NodeRef>,
         owner: Owner,
         body: BodyTerm,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         self.insert_node(
             location,
             NodeContent {
@@ -2704,7 +2838,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         location: &Location,
         content: NodeContent,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         self.charge(1, location)?;
         let mut names_pending = content.semantic_type.as_ref().is_some_and(Self::pending);
         content
@@ -2744,14 +2878,15 @@ impl<'a> Lowering<'a> {
         &mut self,
         location: &Location,
         content: NodeContent,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let node = self.insert_node(location, content)?;
         require_admitted(node, location)
     }
 
     /// The structural key of an unpended `content`: equal content is one
-    /// node; a declared node is keyed by its declaration's path, any other
-    /// by its closed tag and semantic form alone. Repeats of one path take
+    /// node; a declared node is keyed by its declaration's path (and its
+    /// `owner_model`, [`declaration_key`]), any other by its closed tag and
+    /// semantic form alone. Repeats of one path take
     /// the next unused ordinal, so a key's size never depends on how deep
     /// its operands nest (QSL-381: no depth cap, and a key that nested its
     /// operands' keys would cost memory quadratic in a chain's depth).
@@ -2759,7 +2894,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         location: &Location,
         content: &NodeContent,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         if let Some(key) = self.node_index.get(content) {
             return Ok(key.clone());
         }
@@ -2769,13 +2904,18 @@ impl<'a> Lowering<'a> {
             Some(Owner::Model(owner)) => owner.identity().to_owned(),
             _ => self.package_name.clone(),
         };
-        let operands = derived_operands(content);
+        let mut operands = derived_operands(content);
+        if (content.node_tag, content.semantic_form) == (NodeTag::TimedModel, "clock_constraint") {
+            for operand in &mut operands {
+                if let filament_exact::PathSegment::Node(key) = operand {
+                    if let Some(settled) = self.place_final.get(key) {
+                        *key = settled.clone();
+                    }
+                }
+            }
+        }
         let key = self.mint_key(location, |ordinal| match &content.declaration {
-            Some(names) => super::declared_node_key(
-                package.clone(),
-                names.iter().map(|name| name.as_str().to_owned()).collect(),
-                ordinal,
-            ),
+            Some(names) => declaration_key(&package, names, content.owner_model.as_ref(), ordinal),
             None => super::derived_node_key(
                 &package,
                 content.node_tag,
@@ -2794,7 +2934,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         location: &Location,
         build: impl Fn(u64) -> Result<NodeKey, filament_exact::InvalidNodeKey>,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let invalid = |refusal: filament_exact::InvalidNodeKey| {
             fault(location, KeyFault::ModelRootKey(refusal.to_string()))
         };
@@ -2817,25 +2957,23 @@ impl<'a> Lowering<'a> {
     }
 
     /// The admitted keys of one recursion group's members, in member order.
-    /// A declared member is keyed by its declaration's path; any other
-    /// member by the anchor's (least declared member's) path with no
-    /// operand, the producer's ordinal telling the members apart. A group
+    /// A declared member is keyed by its [`declaration_key`]; any other
+    /// member takes the sole declared member's path, or, among several, the
+    /// anchor's (least declared member's) declaration segments with no
+    /// operand; the producer's ordinal tells the members apart. A group
     /// with no declared member has no anchor, which is an internal fault.
+    #[implements("FR-383-AC-24")]
     fn admitted_group_keys(
         &mut self,
         members: &[&Draft],
         location: &Location,
-    ) -> Result<Vec<NodeKey>, CheckRefusal> {
+    ) -> Result<Vec<NodeKey>, SemanticCheckRefusal> {
         let package = self.package_name.clone();
         let mut keys: Vec<Option<NodeKey>> = Vec::with_capacity(members.len());
         for draft in members {
             keys.push(match &draft.content.declaration {
                 Some(names) => Some(self.mint_key(&draft.location, |ordinal| {
-                    super::declared_node_key(
-                        package.clone(),
-                        names.iter().map(|name| name.as_str().to_owned()).collect(),
-                        ordinal,
-                    )
+                    declaration_key(&package, names, draft.content.owner_model.as_ref(), ordinal)
                 })?),
                 None => None,
             });
@@ -2844,26 +2982,24 @@ impl<'a> Lowering<'a> {
         // not depend on the order the members are declared in. The pinned
         // reader (filament-contract-model `validate_recursion`) requires every
         // undeclared member's path to equal the sole declared member's path.
-        let anchor_path: Vec<String> = keys
+        let anchor = keys
             .iter()
-            .flatten()
-            .min()
-            .ok_or_else(|| fault(location, KeyFault::InvalidGroup))?
-            .view()
-            .path()
-            .map(|segment| match segment {
-                filament_exact::PathSegmentView::Text(text) => Ok(text.to_owned()),
-                filament_exact::PathSegmentView::Node(_) => {
-                    Err(fault(location, KeyFault::InvalidGroup))
-                }
+            .zip(members)
+            .filter_map(|(key, draft)| {
+                Some((key.as_ref()?, draft.content.declaration.as_deref()?, draft))
             })
-            .collect::<Result<_, _>>()?;
+            .min_by(|left, right| left.0.cmp(right.0));
+        let (_, anchor_names, anchor) =
+            anchor.ok_or_else(|| fault(location, KeyFault::InvalidGroup))?;
+        let anchor_owner = (keys.iter().flatten().count() == 1)
+            .then_some(anchor.content.owner_model.as_ref())
+            .flatten();
         let mut admitted = Vec::with_capacity(members.len());
-        for (draft, key) in members.iter().zip(keys) {
+        for (draft, key) in members.iter().zip(&keys) {
             admitted.push(match key {
-                Some(key) => key,
+                Some(key) => key.clone(),
                 None => self.mint_key(&draft.location, |ordinal| {
-                    super::declared_node_key(package.clone(), anchor_path.clone(), ordinal)
+                    declaration_key(&package, anchor_names, anchor_owner, ordinal)
                 })?,
             });
         }
@@ -2875,7 +3011,11 @@ impl<'a> Lowering<'a> {
     // ------------------------------------------------------------------
 
     /// A builtin `scalar_type` node: its own semantic type, empty body.
-    fn scalar(&mut self, form: &'static str, location: &Location) -> Result<NodeKey, CheckRefusal> {
+    fn scalar(
+        &mut self,
+        form: &'static str,
+        location: &Location,
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let node = self.insert_ref(
             location,
             NodeTag::ScalarType,
@@ -2892,7 +3032,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         value: Integer,
         location: &Location,
-    ) -> Result<LeafTerm, CheckRefusal> {
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
         let integer = self.scalar("integer", location)?;
         Ok(LeafTerm::literal(integer, LiteralValue::Integer(value)))
     }
@@ -2903,7 +3043,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         value: u64,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let integer = self.scalar("integer", location)?;
         let node = self.insert_ref(
             location,
@@ -2917,8 +3057,17 @@ impl<'a> Lowering<'a> {
     }
 
     /// A text literal typed at the builtin text scalar node (T3).
-    fn text_literal(&mut self, value: &str, location: &Location) -> Result<LeafTerm, CheckRefusal> {
+    fn text_literal(
+        &mut self,
+        value: &str,
+        location: &Location,
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
         let text = self.scalar("text", location)?;
+        // Generated type metadata can be the only use of the builtin Text
+        // scalar in an expression-only unit; root it at that source use.
+        if !self.occurrences.has(text.clone()) {
+            self.record(text.clone(), OccurrenceRole::Generated, location.clone());
+        }
         Ok(LeafTerm::literal(
             text,
             LiteralValue::Text(value.to_owned()),
@@ -2932,7 +3081,7 @@ impl<'a> Lowering<'a> {
         base: impl Into<NodeRef>,
         bindings: Vec<(&'static str, LeafTerm)>,
         location: &Location,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         let members = bindings
             .into_iter()
             .map(|(name, value)| MemberTerm::bound(name, value))
@@ -2957,7 +3106,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         value_type: &'v ValueType,
         location: &Location,
-    ) -> Result<NodeRef, CheckRefusal>
+    ) -> Result<NodeRef, SemanticCheckRefusal>
     where
         'a: 'v,
     {
@@ -2970,7 +3119,15 @@ impl<'a> Lowering<'a> {
                 self.composites_open.remove(&declaration);
             }
         }
-        built
+        let node = built?;
+        if matches!(value_type, ValueType::Float(_)) {
+            if let Some(key) = node.admitted() {
+                if !self.occurrences.has(key.clone()) {
+                    self.record(key.clone(), OccurrenceRole::Generated, location.clone());
+                }
+            }
+        }
+        Ok(node)
     }
 
     /// [`Self::type_node`] for a type that names no pending handle: the
@@ -2979,7 +3136,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         value_type: &'v ValueType,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal>
+    ) -> Result<NodeKey, SemanticCheckRefusal>
     where
         'a: 'v,
     {
@@ -2993,7 +3150,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         value_type: &'v ValueType,
         location: &Location,
-    ) -> Result<NodeRef, CheckRefusal>
+    ) -> Result<NodeRef, SemanticCheckRefusal>
     where
         'a: 'v,
     {
@@ -3010,6 +3167,10 @@ impl<'a> Lowering<'a> {
                     }
                     Some(TypeFrame::Map(map, map_key)) => {
                         TypeStep::Built(self.map_type(map, map_key, key, location)?)
+                    }
+                    Some(TypeFrame::MapKey(map)) => {
+                        frames.push(TypeFrame::Map(map, key));
+                        TypeStep::Descend(map.values())
                     }
                     Some(TypeFrame::Composite(mut composite)) => {
                         composite.accept(key);
@@ -3028,7 +3189,7 @@ impl<'a> Lowering<'a> {
         value_type: &'v ValueType,
         location: &Location,
         frames: &mut Vec<TypeFrame<'v>>,
-    ) -> Result<TypeStep<'v>, CheckRefusal>
+    ) -> Result<TypeStep<'v>, SemanticCheckRefusal>
     where
         'a: 'v,
     {
@@ -3048,10 +3209,15 @@ impl<'a> Lowering<'a> {
                 // builds one node and recurses no deeper.
                 // A String key, the only key a package map has (FR-357), is
                 // the bare Text scalar node: Contract IR reads a map row's
-                // key node as that scalar (FSpec FR-322).
-                let key = self.map_key_node(map.key(), location)?;
-                frames.push(TypeFrame::Map(map, key));
-                return Ok(TypeStep::Descend(map.values()));
+                // key node as that scalar (FSpec FR-322). Any other key type
+                // is built by this loop, under a `MapKey` frame.
+                if matches!(map.key(), ValueType::String) {
+                    let key = NodeRef::from(self.scalar("text", location)?);
+                    frames.push(TypeFrame::Map(map, key));
+                    return Ok(TypeStep::Descend(map.values()));
+                }
+                frames.push(TypeFrame::MapKey(map));
+                return Ok(TypeStep::Descend(map.key()));
             }
             ValueType::Composite(declaration) => {
                 return match self.open_composite(declaration.clone(), location)? {
@@ -3204,7 +3370,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         key: &'v ValueType,
         location: &Location,
-    ) -> Result<NodeRef, CheckRefusal>
+    ) -> Result<NodeRef, SemanticCheckRefusal>
     where
         'a: 'v,
     {
@@ -3219,7 +3385,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         payload: NodeRef,
         location: &Location,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         self.insert_ref(
             location,
             NodeTag::CompositeType,
@@ -3236,7 +3402,7 @@ impl<'a> Lowering<'a> {
         collection: &CollectionType,
         element: NodeRef,
         location: &Location,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         let base = self.insert_ref(
             location,
             NodeTag::CompositeType,
@@ -3282,7 +3448,7 @@ impl<'a> Lowering<'a> {
         key: NodeRef,
         value: NodeRef,
         location: &Location,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         let base = self.insert_ref(
             location,
             NodeTag::CompositeType,
@@ -3327,11 +3493,12 @@ impl<'a> Lowering<'a> {
     /// Start the declared record or tuple `declaration`: its node
     /// if it is built, its placeholder if it is being built (it reached
     /// itself), or its open frame.
+    #[ix_trace_rs::string_edge]
     fn open_composite<'v>(
         &mut self,
         declaration: NodeKey,
         location: &Location,
-    ) -> Result<OpenComposite<'v>, CheckRefusal>
+    ) -> Result<OpenComposite<'v>, SemanticCheckRefusal>
     where
         'a: 'v,
     {
@@ -3422,7 +3589,7 @@ impl<'a> Lowering<'a> {
         mut composite: CompositeFrame<'v>,
         location: &Location,
         frames: &mut Vec<TypeFrame<'v>>,
-    ) -> Result<TypeStep<'v>, CheckRefusal> {
+    ) -> Result<TypeStep<'v>, SemanticCheckRefusal> {
         let at = composite.members.len();
         let shape: &'v CompositeShape = composite.shape;
         let next = match shape {
@@ -3463,7 +3630,7 @@ impl<'a> Lowering<'a> {
         members: &'v [UnionMemberDeclaration],
         location: &Location,
         frames: &mut Vec<TypeFrame<'v>>,
-    ) -> Result<TypeStep<'v>, CheckRefusal> {
+    ) -> Result<TypeStep<'v>, SemanticCheckRefusal> {
         loop {
             let Some(member) = members.get(composite.members.len()) else {
                 return Ok(TypeStep::Built(self.close_composite(composite, location)?));
@@ -3490,7 +3657,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         composite: CompositeFrame<'_>,
         location: &Location,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         let CompositeFrame {
             declaration,
             name,
@@ -3541,14 +3708,25 @@ impl<'a> Lowering<'a> {
         &mut self,
         declaration: NodeKey,
         location: &Location,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         self.type_ref(&ValueType::Composite(declaration), location)
     }
 
     /// The node of the declared composite `declaration` (FR-092-AC-12): its
     /// checked type node's id.
-    pub(crate) fn composite_node(&mut self, declaration: NodeKey) -> Result<NodeKey, CheckRefusal> {
-        let location = generated_location();
+    #[implements("FR-092-AC-12", "FR-096-AC-25")]
+    pub(crate) fn composite_node(
+        &mut self,
+        declaration: NodeKey,
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
+        let location = self
+            .scope
+            .types()
+            .composite(declaration.clone())
+            .filter(|_| declaration.package() == self.package_name)
+            .map_or_else(generated_location, |composite| {
+                type_declaration(composite.name())
+            });
         let node = self.composite_type_node(declaration, &location)?;
         require_admitted(node, &location)
     }
@@ -3558,11 +3736,15 @@ impl<'a> Lowering<'a> {
     /// the keys admission retained, which every enum type and enum literal
     /// already names. The declaration carries its qualified name and a
     /// `declaration` occurrence at the declared name (FR-322).
-    pub(crate) fn enum_nodes(&mut self, binding: &EnumBinding) -> Result<(), CheckRefusal> {
+    pub(crate) fn enum_nodes(&mut self, binding: &EnumBinding) -> Result<(), SemanticCheckRefusal> {
         self.enum_nodes_at(binding, type_declaration(&binding.name))
     }
 
-    fn enum_nodes_at(&mut self, binding: &EnumBinding, site: Location) -> Result<(), CheckRefusal> {
+    fn enum_nodes_at(
+        &mut self,
+        binding: &EnumBinding,
+        site: Location,
+    ) -> Result<(), SemanticCheckRefusal> {
         let declaration = binding.declaration.key();
         let name = identifiers(
             binding
@@ -3637,7 +3819,7 @@ impl<'a> Lowering<'a> {
         location: &Location,
         declaration: NodeKey,
         member: &EnumValue,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let key = crate::value::enumeration::enum_value_key_in(
             &self.package_name,
             &declaration,
@@ -3672,7 +3854,7 @@ impl<'a> Lowering<'a> {
         location: &Location,
         key: NodeKey,
         content: NodeContent,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         self.insert_nominal(location, key.clone(), content, None)?;
         Ok(key)
     }
@@ -3686,7 +3868,7 @@ impl<'a> Lowering<'a> {
         key: NodeKey,
         content: NodeContent,
         nominal: Option<NominalPayload>,
-    ) -> Result<bool, CheckRefusal> {
+    ) -> Result<bool, SemanticCheckRefusal> {
         self.charge(1, location)?;
         match self.graph.nodes.entry(key.clone()) {
             hash_map::Entry::Occupied(slot) => {
@@ -3711,7 +3893,11 @@ impl<'a> Lowering<'a> {
     }
 
     /// The law of `role`, or the FR-093 refusal.
-    fn law(&self, role: LawRole, location: &Location) -> Result<OperationLaw, CheckRefusal> {
+    fn law(
+        &self,
+        role: LawRole,
+        location: &Location,
+    ) -> Result<OperationLaw, SemanticCheckRefusal> {
         let definition = match role {
             LawRole::TextProfile => Some(DefinitionRole::TextProfile.reference()),
             LawRole::IeeeProfile => self
@@ -3744,7 +3930,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         source: LeafSource<'_>,
         location: &Location,
-    ) -> Result<Vec<OperationLeaf>, CheckRefusal> {
+    ) -> Result<Vec<OperationLeaf>, SemanticCheckRefusal> {
         let compared = match source {
             LeafSource::Compared(value_type) => Some(value_type),
             LeafSource::ResultInner(value_type) => match value_type {
@@ -3823,7 +4009,7 @@ impl<'a> Lowering<'a> {
         value_type: &ValueType,
         target: Option<EffectiveId>,
         location: &Location,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         match (value_type, target) {
             (ValueType::Population(maximum), Some(target)) => self
                 .population_type(target, *maximum, location)
@@ -3838,7 +4024,7 @@ impl<'a> Lowering<'a> {
         value_type: &ValueType,
         target: Option<EffectiveId>,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let node = self.binder_ref(value_type, target, location)?;
         require_admitted(node, location)
     }
@@ -3850,7 +4036,7 @@ impl<'a> Lowering<'a> {
         level: usize,
         semantic_type: NodeKey,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let node = self.parameter_ref(name, level, semantic_type.into(), location)?;
         require_admitted(node, location)
     }
@@ -3863,7 +4049,7 @@ impl<'a> Lowering<'a> {
         level: usize,
         semantic_type: NodeRef,
         location: &Location,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         let name_literal = self.text_literal(name, location)?;
         let level_literal = self.integer_literal(Integer::from(level), location)?;
         let key = self.insert_ref(
@@ -3900,7 +4086,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         group: &FunctionGroup,
         functions: &[FunctionInput<'_>],
-    ) -> Vec<CheckRefusal> {
+    ) -> Vec<SemanticCheckRefusal> {
         let mut refusals = Vec::new();
         let mut placeholders = Vec::new();
         if group.recursive {
@@ -3974,7 +4160,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         group: &FunctionGroup,
         functions: &[FunctionInput<'_>],
-    ) -> Vec<CheckRefusal> {
+    ) -> Vec<SemanticCheckRefusal> {
         let mut refusals = Vec::new();
         for (index, function) in group.members.iter().zip(functions) {
             let placeholder = self.functions.get(*index).cloned().flatten();
@@ -3994,7 +4180,7 @@ impl<'a> Lowering<'a> {
 
     /// Settle the open mixed function/protocol component after all its
     /// members have been lowered.
-    pub(crate) fn settle_mixed_cycle(&mut self, defer: bool) -> Result<(), CheckRefusal> {
+    pub(crate) fn settle_mixed_cycle(&mut self, defer: bool) -> Result<(), SemanticCheckRefusal> {
         self.functions_open = false;
         self.deferred_mixed_settlement |= defer;
         if self.deferred_mixed_settlement {
@@ -4009,7 +4195,8 @@ impl<'a> Lowering<'a> {
     /// dependency order, a single draft by its own preimage and a recursion
     /// group by the group order. Then every key recorded under a draft or a
     /// placeholder becomes the node's key.
-    fn settle(&mut self) -> Result<(), CheckRefusal> {
+    #[implements("FR-531-AC-65")]
+    fn settle(&mut self) -> Result<(), SemanticCheckRefusal> {
         let placeholders = std::mem::take(&mut self.placeholders);
         let drafts = std::mem::take(&mut self.drafts);
         self.draft_index.clear();
@@ -4214,9 +4401,18 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
-        for (node, role, location) in occurrences {
+        for (node, role, location, selected) in occurrences {
             let node = resolve(&node).map_err(|()| unresolved(&location))?;
-            self.record(node, role, location);
+            let origin = self.record_capture(node.clone(), role, location.clone(), None);
+            if let Some(at) = selected {
+                let record = self
+                    .use_captures
+                    .records
+                    .get_mut(at)
+                    .ok_or_else(|| unresolved(&location))?;
+                record.node = node;
+                record.origin = origin;
+            }
         }
         for (site, node) in draft_binders {
             let node = resolve(&node).map_err(|()| unresolved(&site.binder))?;
@@ -4239,7 +4435,7 @@ impl<'a> Lowering<'a> {
         bodies: &[BodyTerm],
         types: &[Option<NodeRef>],
         resolved: &mut HashMap<PlaceholderId, NodeKey>,
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         let members: Vec<&Draft> = component.iter().map(|at| &drafts[*at]).collect();
         let Some(first) = members.first() else {
             return Ok(());
@@ -4314,7 +4510,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         index: usize,
         function: &FunctionInput<'_>,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         let mut parameters = Vec::with_capacity(function.parameters.len());
         for (level, (name, value_type)) in function.parameters.iter().enumerate() {
             let target = function.population_targets.get(level).cloned().flatten();
@@ -4512,7 +4708,7 @@ impl<'a> Lowering<'a> {
         slot: Slot,
         semantic_type: impl Into<NodeRef>,
         location: &Location,
-    ) -> Result<String, CheckRefusal> {
+    ) -> Result<String, SemanticCheckRefusal> {
         let semantic_type = semantic_type.into();
         let name = binders.slot_names.get(slot).cloned().ok_or_else(|| {
             refuse(
@@ -4543,7 +4739,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         node: CheckedNode<'_>,
         binders: &Binders<'_>,
-    ) -> Result<NodeRef, CheckRefusal> {
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
         if let NodeKind::Local(slot) = node.kind() {
             if let Some(binder) = binders.find(*slot) {
                 return Ok(binder.semantic_type.clone());
@@ -4555,44 +4751,79 @@ impl<'a> Lowering<'a> {
     /// The model package names an unparameterized floating field by its
     /// scalar type. Preserve that identity for its projection and for IEEE
     /// negation, whose checked result has the operand's type node.
-    fn lowering_type_ref(&mut self, node: CheckedNode<'_>) -> Result<NodeRef, CheckRefusal> {
-        let value_type = node.lowered_value_type();
-        if let NodeKind::Pre(operand) = node.kind() {
-            return self.lowering_type_ref(node.at(*operand));
-        }
-        if matches!(node.kind(), NodeKind::Attribute { .. }) {
-            if let ValueType::Float(float) = &*value_type {
-                // Equality provenance retains the checked exact-mode source
-                // type even though the model member's wire type is scalar.
-                let source_type = self.type_ref(&value_type, node.location())?;
-                if let Some(key) = source_type.admitted() {
-                    if !self.occurrences.has(key.clone()) {
-                        self.record(
-                            key.clone(),
-                            OccurrenceRole::Generated,
-                            node.location().clone(),
-                        );
-                    }
-                }
-                let scalar = match float.width() {
-                    filament_exact::IeeeWidth::Binary32 => "float32",
-                    filament_exact::IeeeWidth::Binary64 => "float64",
-                };
-                return self.scalar(scalar, node.location()).map(NodeRef::from);
+    fn lowering_type_ref(
+        &mut self,
+        node: CheckedNode<'_>,
+    ) -> Result<NodeRef, SemanticCheckRefusal> {
+        let node = under_pre(node);
+        let source_type = self.type_ref(&node.lowered_value_type(), node.location())?;
+        let Some(scalar) = float_member_scalar(node) else {
+            return Ok(source_type);
+        };
+        // Equality provenance retains the checked exact-mode source type even
+        // though the model member's wire type is scalar.
+        if let Some(key) = source_type.admitted() {
+            if !self.occurrences.has(key.clone()) {
+                self.record(
+                    key.clone(),
+                    OccurrenceRole::Generated,
+                    node.location().clone(),
+                );
             }
         }
-        self.type_ref(&value_type, node.location())
+        self.scalar(scalar, node.location()).map(NodeRef::from)
+    }
+
+    /// The literal term of `operand` where the floating equality `node` is
+    /// authored, `operand` is a float constant and `other`, the operand it is
+    /// compared with, is typed at a bare float scalar node: a float model
+    /// member read, through `pre` and one negation. The constant is typed at
+    /// that same node, since FSpec FR-322's `float` schedule joins two
+    /// operands of one type node. `None` for any other operand, which lowers
+    /// at its own checked type; so does an operand of the `numericEqual`
+    /// intrinsic, which records no equality decision.
+    fn member_compared_literal(
+        &mut self,
+        node: CheckedNode<'_>,
+        operand: CheckedNode<'_>,
+        other: CheckedNode<'_>,
+    ) -> Result<Option<LeafTerm>, SemanticCheckRefusal> {
+        if node.equality_producer().is_none() {
+            return Ok(None);
+        }
+        let NodeKind::Literal(CheckedLiteral(value @ Value::Float(_))) = operand.kind() else {
+            return Ok(None);
+        };
+        // A negation takes its operand's type node (`Self::application`).
+        let other = match other.kind() {
+            NodeKind::Negate(negated) => other.at(*negated),
+            _ => other,
+        };
+        let Some(scalar) = float_member_scalar(under_pre(other)) else {
+            return Ok(None);
+        };
+        self.literal_as(operand, value, operand.value_type(), Some(scalar))
+            .map(Some)
     }
 
     /// Key an application node for checked `node` and return a reference to
     /// it.
-    fn application(
+    #[implements("FR-495-AC-25", "FR-531-AC-65")]
+    fn captured_application(
         &mut self,
         node: CheckedNode<'_>,
         operator: Operator,
         operation: Operation,
-        arguments: Vec<MemberTerm>,
-    ) -> Result<LeafTerm, CheckRefusal> {
+        arguments: Vec<CapturedMember>,
+    ) -> Result<CapturedLeaf, SemanticCheckRefusal> {
+        let children = arguments
+            .iter()
+            .filter_map(|argument| argument.edge)
+            .collect();
+        let arguments: Vec<MemberTerm> = arguments
+            .into_iter()
+            .map(|argument| argument.term)
+            .collect();
         let lowered_type = node.lowered_value_type();
         let control_range = if matches!(node.kind(), NodeKind::If { .. }) {
             let children = node.children().into_iter().skip(1);
@@ -4661,11 +4892,19 @@ impl<'a> Lowering<'a> {
             }
             self.lowering_type_ref(node)?
         };
-        self.typed_application(node.location(), result_type, operator, operation, arguments)
+        self.captured_typed_application(
+            node.location(),
+            result_type,
+            operator,
+            operation,
+            arguments,
+            children,
+        )
     }
 
     /// The result type of `argument` when it directly names an application
     /// of `filament.op.numeric.narrow`.
+    #[ix_trace_rs::string_edge]
     fn narrow_application_result_type(&self, argument: &MemberTerm) -> Option<NodeKey> {
         let MemberTerm::Leaf(leaf) = argument else {
             return None;
@@ -4692,8 +4931,55 @@ impl<'a> Lowering<'a> {
         operator: Operator,
         operation: Operation,
         arguments: Vec<MemberTerm>,
-    ) -> Result<LeafTerm, CheckRefusal> {
-        let result_type = result_type.into();
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
+        self.typed_application_selected(
+            location,
+            result_type.into(),
+            operator,
+            operation,
+            arguments,
+        )
+        .map(|(term, _)| term)
+    }
+
+    #[implements("FR-531-AC-65")]
+    fn captured_typed_application(
+        &mut self,
+        location: &Location,
+        result_type: impl Into<NodeRef>,
+        operator: Operator,
+        operation: Operation,
+        arguments: Vec<MemberTerm>,
+        children: Vec<usize>,
+    ) -> Result<CapturedLeaf, SemanticCheckRefusal> {
+        let bearing = !matches!(
+            operator,
+            Operator::Let | Operator::Conditional | Operator::Case
+        );
+        let (term, selected) = self.typed_application_selected(
+            location,
+            result_type.into(),
+            operator,
+            operation,
+            arguments,
+        )?;
+        let edge =
+            self.captured_edge(bearing.then_some(selected), children, Vec::new(), location)?;
+        Ok(CapturedLeaf {
+            term,
+            edge: Some(edge),
+        })
+    }
+
+    #[implements("FR-531-AC-65")]
+    fn typed_application_selected(
+        &mut self,
+        location: &Location,
+        result_type: NodeRef,
+        operator: Operator,
+        operation: Operation,
+        arguments: Vec<MemberTerm>,
+    ) -> Result<(LeafTerm, usize), SemanticCheckRefusal> {
         let key = self.insert_ref(
             location,
             NodeTag::Expression,
@@ -4702,8 +4988,8 @@ impl<'a> Lowering<'a> {
             None,
             BodyTerm::application_node(operator, operation, result_type, arguments),
         )?;
-        self.record(key.clone(), OccurrenceRole::Expression, location.clone());
-        Ok(LeafTerm::reference_node(key))
+        let selected = self.selected_record(key.clone(), OccurrenceRole::Expression, location)?;
+        Ok((LeafTerm::reference_node(key), selected))
     }
 
     /// Key a `value` node for checked `node` and return a reference to it.
@@ -4713,8 +4999,25 @@ impl<'a> Lowering<'a> {
         form: &'static str,
         semantic_type: NodeRef,
         body: BodyTerm,
-    ) -> Result<LeafTerm, CheckRefusal> {
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
         self.value_node_at(node.location(), form, semantic_type, body)
+    }
+
+    #[implements("FR-531-AC-65")]
+    fn captured_value_node(
+        &mut self,
+        node: CheckedNode<'_>,
+        form: &'static str,
+        semantic_type: NodeRef,
+        body: BodyTerm,
+        children: Vec<usize>,
+    ) -> Result<CapturedLeaf, SemanticCheckRefusal> {
+        let term = self.value_node(node, form, semantic_type, body)?;
+        let edge = self.captured_edge(None, children, Vec::new(), node.location())?;
+        Ok(CapturedLeaf {
+            term,
+            edge: Some(edge),
+        })
     }
 
     /// Key a `value` node located at `location` and return a reference to it.
@@ -4724,7 +5027,7 @@ impl<'a> Lowering<'a> {
         form: &'static str,
         semantic_type: NodeRef,
         body: BodyTerm,
-    ) -> Result<LeafTerm, CheckRefusal> {
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
         let key = self.insert_ref(
             location,
             NodeTag::Value,
@@ -4742,7 +5045,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         value_type: &ValueType,
         location: &Location,
-    ) -> Result<Member, CheckRefusal> {
+    ) -> Result<Member, SemanticCheckRefusal> {
         Ok(Member::TypeArgument {
             declaration: self.type_node(value_type, location)?,
             alias: None,
@@ -4752,7 +5055,10 @@ impl<'a> Lowering<'a> {
     /// The `type_argument` member of `node`'s result type, carrying the alias
     /// its source wrote for the argument (FSpec FR-322 "Named type
     /// arguments").
-    fn aliased_type_argument(&mut self, node: CheckedNode<'_>) -> Result<Member, CheckRefusal> {
+    fn aliased_type_argument(
+        &mut self,
+        node: CheckedNode<'_>,
+    ) -> Result<Member, SemanticCheckRefusal> {
         Ok(Member::TypeArgument {
             declaration: self.type_node(node.value_type(), node.location())?,
             alias: node.type_argument().cloned(),
@@ -4775,7 +5081,17 @@ impl<'a> Lowering<'a> {
         &mut self,
         root: CheckedNode<'_>,
         binders: &mut Binders<'_>,
-    ) -> Result<LeafTerm, CheckRefusal> {
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
+        self.captured_expression(root, binders)
+            .map(|leaf| leaf.term)
+    }
+
+    #[implements("FR-531-AC-65")]
+    fn captured_expression(
+        &mut self,
+        root: CheckedNode<'_>,
+        binders: &mut Binders<'_>,
+    ) -> Result<CapturedLeaf, SemanticCheckRefusal> {
         if let Some(protocol) = &self.active_protocol {
             let expression_binders = binders
                 .scope
@@ -4810,11 +5126,12 @@ impl<'a> Lowering<'a> {
 
     /// [`Self::expression`]'s loop: lower a node, or hand a lowered node's
     /// term to the frame waiting for it.
+    #[implements("FR-531-AC-65")]
     fn lower(
         &mut self,
         root: CheckedNode<'_>,
         binders: &mut Binders<'_>,
-    ) -> Result<LeafTerm, CheckRefusal> {
+    ) -> Result<CapturedLeaf, SemanticCheckRefusal> {
         let mut frames: Vec<LowerFrame<'_>> = Vec::new();
         let mut step = LowerStep::Descend(root);
         loop {
@@ -4836,26 +5153,31 @@ impl<'a> Lowering<'a> {
     /// operand in its place; any other node builds its own type and member
     /// nodes, pushes its frame and descends into its first operand.
     #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FR-093-AC-78", "FR-093-AC-79", "FR-531-AC-65")]
     fn lower_node<'n>(
         &mut self,
         node: CheckedNode<'n>,
         binders: &Binders<'_>,
         frames: &mut Vec<LowerFrame<'n>>,
-    ) -> Result<LowerStep<'n>, CheckRefusal> {
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
         let plain = Operation::plain;
         let (keyed, operands) = match node.kind() {
             NodeKind::Literal(CheckedLiteral(value)) => {
-                return self.literal(node, value).map(LowerStep::Lowered);
+                return self
+                    .literal(node, value)
+                    .map(CapturedLeaf::atomic)
+                    .map(LowerStep::Lowered);
             }
             NodeKind::ReferenceLiteral { identity, .. } => {
                 return self
                     .reference_literal(node, identity)
+                    .map(CapturedLeaf::atomic)
                     .map(LowerStep::Lowered);
             }
             NodeKind::Local(slot) => {
-                let key = binders
+                let (key, binder_type) = binders
                     .find(*slot)
-                    .map(|binder| binder.parameter.clone())
+                    .map(|binder| (binder.parameter.clone(), binder.semantic_type.clone()))
                     .ok_or_else(|| {
                         refuse(
                             node.location(),
@@ -4867,14 +5189,39 @@ impl<'a> Lowering<'a> {
                     OccurrenceRole::Expression,
                     node.location().clone(),
                 );
-                return Ok(LowerStep::Lowered(LeafTerm::reference_node(key)));
+                if matches!(node.value_type(), ValueType::Reference(_)) {
+                    let target = self.type_node(node.value_type(), node.location())?;
+                    if binder_type != NodeRef::from(target.clone()) {
+                        return self
+                            .captured_typed_application(
+                                node.location(),
+                                target.clone(),
+                                Operator::Convert,
+                                Operation {
+                                    member: Some(Member::TypeArgument {
+                                        declaration: target,
+                                        alias: None,
+                                    }),
+                                    ..plain("filament.op.reference.upcast")
+                                },
+                                vec![MemberTerm::reference_node(key)],
+                                Vec::new(),
+                            )
+                            .map(LowerStep::Lowered);
+                    }
+                }
+                return Ok(LowerStep::Lowered(CapturedLeaf::atomic(
+                    LeafTerm::reference_node(key),
+                )));
             }
             // FR-391 "Lowering": the population operand of `allInstances` or
             // `lookup` references the population's `relation`/`population`
             // node (FR-322 "Population references").
             NodeKind::NamedPopulation { population, .. } => {
                 let key = self.population_reference_node(population, node.location())?;
-                return Ok(LowerStep::Lowered(LeafTerm::reference_node(key.into())));
+                return Ok(LowerStep::Lowered(CapturedLeaf::atomic(
+                    LeafTerm::reference_node(key.into()),
+                )));
             }
             NodeKind::Coerce(operand, interval) => {
                 if !super::ir::coerce_node_builds_narrow(node.at(*operand), interval) {
@@ -5490,7 +5837,7 @@ impl<'a> Lowering<'a> {
                         node,
                         operands: Operands::One(reference),
                         next: 0,
-                        terms: vec![LeafTerm::reference_node(place.into())],
+                        terms: vec![CapturedLeaf::atomic(LeafTerm::reference_node(place.into()))],
                         keyed: Keyed::Application(
                             Operator::Present,
                             plain("filament.op.option.present"),
@@ -5515,7 +5862,9 @@ impl<'a> Lowering<'a> {
                         node,
                         operands: Operands::FirstThenEach(reference, slots),
                         next: 0,
-                        terms: vec![LeafTerm::reference_node(place.clone().into())],
+                        terms: vec![CapturedLeaf::atomic(LeafTerm::reference_node(
+                            place.clone().into(),
+                        ))],
                         keyed,
                     }),
                     frames,
@@ -5526,7 +5875,7 @@ impl<'a> Lowering<'a> {
                 let population = self.population_reference_node(population, node.location())?;
                 let result_type = self.type_ref(node.value_type(), node.location())?;
                 let operation = self.all_instances_operation(node.value_type(), node.location())?;
-                let term = self.typed_application(
+                let term = self.captured_typed_application(
                     node.location(),
                     result_type,
                     Operator::Query,
@@ -5534,6 +5883,7 @@ impl<'a> Lowering<'a> {
                     vec![MemberTerm::Leaf(LeafTerm::reference_node(
                         population.into(),
                     ))],
+                    Vec::new(),
                 )?;
                 return Ok(LowerStep::Lowered(term));
             }
@@ -5606,7 +5956,7 @@ impl<'a> Lowering<'a> {
                     }
                 };
                 let mut terms = Vec::with_capacity(arguments.len() + 1);
-                terms.push(LeafTerm::reference_node(callee));
+                terms.push(CapturedLeaf::atomic(LeafTerm::reference_node(callee)));
                 return self.next_operand(
                     Box::new(OperandsFrame {
                         node,
@@ -5627,9 +5977,9 @@ impl<'a> Lowering<'a> {
                 callee, arguments, ..
             } => {
                 let mut terms = Vec::with_capacity(arguments.len() + 1);
-                terms.push(LeafTerm::DependencyReference {
+                terms.push(CapturedLeaf::atomic(LeafTerm::DependencyReference {
                     node: NodeRef::Admitted(callee.clone()),
-                });
+                }));
                 return self.next_operand(
                     Box::new(OperandsFrame {
                         node,
@@ -5705,6 +6055,12 @@ impl<'a> Lowering<'a> {
                     Operands::Each(elements),
                 )
             }
+            NodeKind::Map { map_type, entries } => {
+                let key = self.map_key_node(map_type.key(), node.location())?;
+                let value = self.build_type_node(map_type.values(), node.location())?;
+                let semantic_type = self.map_type(map_type, key, value, node.location())?;
+                (Keyed::MapValue(semantic_type), Operands::Map(entries))
+            }
             NodeKind::ConvertCollection { target, operand } => {
                 let member =
                     self.type_argument(&ValueType::collection(target.clone()), node.location())?;
@@ -5777,7 +6133,7 @@ impl<'a> Lowering<'a> {
                         ..plain("filament.op.quantity.convert")
                     }
                 } else {
-                    use super::numeric_conversion::{Class, classify};
+                    use super::numeric_conversion::{classify, Class};
                     let identity = match classify(node.at(*operand).value_type(), &target) {
                         Some(Class::RangeNarrowing) => "filament.op.numeric.narrow",
                         Some(Class::RationalNarrowing) => "filament.op.rational.narrow",
@@ -6339,6 +6695,7 @@ impl<'a> Lowering<'a> {
             NodeKind::ProtocolReference { protocol } => {
                 return self
                     .protocol_reference(node, *protocol)
+                    .map(CapturedLeaf::atomic)
                     .map(LowerStep::Lowered);
             }
             // FR-063/S3 seam: no arm for `NodeKind::__SeamProbe`
@@ -6371,12 +6728,13 @@ impl<'a> Lowering<'a> {
 
     /// Descend into `frame`'s next operand, or key its node once every
     /// operand is lowered.
+    #[implements("FR-531-AC-65")]
     fn next_operand<'n>(
         &mut self,
         mut frame: Box<OperandsFrame<'n>>,
         frames: &mut Vec<LowerFrame<'n>>,
-    ) -> Result<LowerStep<'n>, CheckRefusal> {
-        if let Some(operand) = frame.operands.get(frame.next) {
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+        while let Some(operand) = frame.operands.get(frame.next) {
             frame.next += 1;
             let mut operand = frame.node.at(operand);
             // QSL-2178 retains a selected collection Index beneath a
@@ -6396,9 +6754,18 @@ impl<'a> Lowering<'a> {
                     if let NodeKind::Literal(CheckedLiteral(Value::Integer(value))) = operand.kind()
                     {
                         let term = self.integer_literal(value.clone(), operand.location())?;
-                        frame.terms.push(term);
-                        return self.next_operand(frame, frames);
+                        frame.terms.push(CapturedLeaf::atomic(term));
+                        continue;
                     }
+                }
+            }
+            let node = frame.node;
+            if let NodeKind::IeeeNumericEquality(left, right) = node.kind() {
+                let other = if frame.next == 1 { right } else { left };
+                if let Some(term) = self.member_compared_literal(node, operand, node.at(*other))? {
+                    self.retain_checked_node(operand, &term);
+                    frame.terms.push(CapturedLeaf::atomic(term));
+                    continue;
                 }
             }
             frames.push(LowerFrame::Operands(frame));
@@ -6415,12 +6782,12 @@ impl<'a> Lowering<'a> {
                     NodeKind::Dispatch { operation, .. } => Some(*operation),
                     _ => None,
                 };
-                let arguments = terms.into_iter().map(MemberTerm::Leaf).collect();
-                let term = self.application(node, operator, operation, arguments)?;
+                let arguments = terms.into_iter().map(CapturedLeaf::member).collect();
+                let term = self.captured_application(node, operator, operation, arguments)?;
                 if let Some(data) = equality_producer {
                     let LeafTerm::Reference {
                         target: NodeRef::Admitted(key),
-                    } = &term
+                    } = &term.term
                     else {
                         return Err(fault(location, KeyFault::UnresolvedDraft));
                     };
@@ -6435,7 +6802,7 @@ impl<'a> Lowering<'a> {
                 if let Some(operation_index) = dispatch_operation {
                     let LeafTerm::Reference {
                         target: NodeRef::Admitted(application),
-                    } = &term
+                    } = &term.term
                     else {
                         return Err(fault(location, KeyFault::UnresolvedDraft));
                     };
@@ -6480,18 +6847,52 @@ impl<'a> Lowering<'a> {
                 }
                 Ok(term)
             }
-            Keyed::Value(form, semantic_type) => self.value_node(
-                node,
-                form,
-                semantic_type,
-                BodyTerm::aggregate(terms.into_iter().map(MemberTerm::Leaf).collect()),
-            ),
+            Keyed::Value(form, semantic_type) => {
+                let children = terms.iter().filter_map(|term| term.edge).collect();
+                self.captured_value_node(
+                    node,
+                    form,
+                    semantic_type,
+                    BodyTerm::aggregate(
+                        terms
+                            .into_iter()
+                            .map(|term| MemberTerm::Leaf(term.term))
+                            .collect(),
+                    ),
+                    children,
+                )
+            }
+            Keyed::MapValue(semantic_type) => {
+                let children = terms.iter().filter_map(|term| term.edge).collect();
+                let entries = terms
+                    .chunks_exact(2)
+                    .map(|pair| {
+                        MemberTerm::Group(GroupTerm::new(vec![
+                            GroupMember::Leaf(pair[0].term.clone()),
+                            GroupMember::Leaf(pair[1].term.clone()),
+                        ]))
+                    })
+                    .collect();
+                self.captured_value_node(
+                    node,
+                    "map_value",
+                    semantic_type,
+                    BodyTerm::aggregate(entries),
+                    children,
+                )
+            }
             Keyed::UnionValue {
                 semantic_type,
                 member,
             } => {
-                let payload = GroupTerm::new(terms.into_iter().map(GroupMember::Leaf).collect());
-                self.value_node(
+                let children = terms.iter().filter_map(|term| term.edge).collect();
+                let payload = GroupTerm::new(
+                    terms
+                        .into_iter()
+                        .map(|term| GroupMember::Leaf(term.term))
+                        .collect(),
+                );
+                self.captured_value_node(
                     node,
                     "union_value",
                     semantic_type,
@@ -6499,33 +6900,37 @@ impl<'a> Lowering<'a> {
                         member,
                         BindingValue::Group(payload),
                     )]),
+                    children,
                 )
             }
-            Keyed::OptionValue(semantic_type) => self.value_node(
-                node,
-                "option_value",
-                semantic_type,
-                BodyTerm::aggregate(vec![MemberTerm::binding(
-                    "value",
-                    BindingValue::Leaf(
-                        terms
-                            .into_iter()
-                            .next()
-                            .ok_or_else(|| fault(node.location(), KeyFault::RecordSlotCount))?,
-                    ),
-                )]),
-            ),
+            Keyed::OptionValue(semantic_type) => {
+                let child = terms
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| fault(node.location(), KeyFault::RecordSlotCount))?;
+                self.captured_value_node(
+                    node,
+                    "option_value",
+                    semantic_type,
+                    BodyTerm::aggregate(vec![MemberTerm::binding(
+                        "value",
+                        BindingValue::Leaf(child.term),
+                    )]),
+                    child.edge.into_iter().collect(),
+                )
+            }
         }
         .map(LowerStep::Lowered)
     }
 
+    #[implements("FR-495-AC-24", "FR-495-AC-26")]
     fn equality_identity(
         &mut self,
         node: CheckedNode<'_>,
         application: NodeKey,
         location: Location,
         data: &EqualityProducerData,
-    ) -> Result<super::ir::EqualityProducerIdentity, CheckRefusal> {
+    ) -> Result<super::ir::EqualityProducerIdentity, SemanticCheckRefusal> {
         let unit_ids: Vec<_> = data.units().ids().collect();
         let operand_type_nodes = data
             .operand_type_facts()
@@ -6818,11 +7223,12 @@ impl<'a> Lowering<'a> {
     /// present field, whose value it descends into, or key the value once
     /// every member is built. An absent or `null` field's member is the
     /// `none` literal of its `option` type.
+    #[implements("FR-531-AC-65")]
     fn record_members<'n>(
         &mut self,
         mut frame: Box<RecordFrame<'n>>,
         frames: &mut Vec<LowerFrame<'n>>,
-    ) -> Result<LowerStep<'n>, CheckRefusal> {
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
         let slots = frame.slots;
         while let Some(slot) = slots.get(frame.members.len()) {
             let Some(field) = frame.fields.get(frame.members.len()) else {
@@ -6841,7 +7247,10 @@ impl<'a> Lowering<'a> {
                         field.name(),
                         LeafTerm::literal_node(option, LiteralValue::None),
                     );
-                    frame.members.push(member);
+                    frame.members.push(CapturedMember {
+                        term: member,
+                        edge: None,
+                    });
                 }
             }
         }
@@ -6851,28 +7260,31 @@ impl<'a> Lowering<'a> {
             members,
             ..
         } = *frame;
-        self.value_node(
+        let children = members.iter().filter_map(|member| member.edge).collect();
+        self.captured_value_node(
             node,
             "record_value",
             semantic_type,
-            BodyTerm::aggregate(members),
+            BodyTerm::aggregate(members.into_iter().map(|member| member.term).collect()),
+            children,
         )
         .map(LowerStep::Lowered)
     }
 
     /// Hand the lowered `term` to `frame`, which descends into its next
     /// operand or keys its own node.
+    #[implements("FR-531-AC-65")]
     fn accept_term<'n>(
         &mut self,
         frame: LowerFrame<'n>,
-        term: LeafTerm,
+        term: CapturedLeaf,
         binders: &mut Binders<'_>,
         frames: &mut Vec<LowerFrame<'n>>,
-    ) -> Result<LowerStep<'n>, CheckRefusal> {
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
         let plain = Operation::plain;
         match frame {
             LowerFrame::Retain(node) => {
-                self.retain_checked_node(node, &term);
+                self.retain_checked_node(node, &term.term);
                 Ok(LowerStep::Lowered(term))
             }
             LowerFrame::Operands(mut frame) => {
@@ -6905,13 +7317,13 @@ impl<'a> Lowering<'a> {
                 }
                 Some((value, name, binder)) => {
                     binders.pop();
-                    self.application(
+                    self.captured_application(
                         frame.node,
                         Operator::Let,
                         plain("filament.op.control.let"),
                         vec![
-                            MemberTerm::let_binding(name, value, binder),
-                            MemberTerm::Leaf(term),
+                            value.mapped(|value| MemberTerm::let_binding(name, value, binder)),
+                            term.member(),
                         ],
                     )
                     .map(LowerStep::Lowered)
@@ -6936,11 +7348,11 @@ impl<'a> Lowering<'a> {
                         operation,
                         ..
                     } = *frame;
-                    self.application(
+                    self.captured_application(
                         node,
                         operator,
                         operation,
-                        vec![MemberTerm::Leaf(source), MemberTerm::bound(name, term)],
+                        vec![source.member(), term.bound(name)],
                     )
                     .map(LowerStep::Lowered)
                 }
@@ -6986,7 +7398,7 @@ impl<'a> Lowering<'a> {
                     return Err(fault(frame.node.location(), KeyFault::UnresolvedDraft));
                 };
                 let member = self.type_argument(sequence.element(), frame.node.location())?;
-                self.application(
+                self.captured_application(
                     frame.node,
                     Operator::Collection,
                     Operation {
@@ -6994,11 +7406,7 @@ impl<'a> Lowering<'a> {
                         member: Some(member),
                         ..plain("filament.op.collection.seq")
                     },
-                    vec![
-                        MemberTerm::Leaf(low),
-                        MemberTerm::Leaf(high),
-                        MemberTerm::bound(name, term),
-                    ],
+                    vec![low.member(), high.member(), term.bound(name)],
                 )
                 .map(LowerStep::Lowered)
             }
@@ -7008,12 +7416,13 @@ impl<'a> Lowering<'a> {
                 name,
                 explicit_deref,
             } => {
-                let dereferenced = self.typed_application(
+                let dereferenced = self.captured_typed_application(
                     node.location(),
                     object.clone(),
                     Operator::Deref,
                     plain("filament.op.model.deref"),
-                    vec![MemberTerm::Leaf(term)],
+                    vec![MemberTerm::Leaf(term.term)],
+                    term.edge.into_iter().collect(),
                 )?;
                 let name = Identifier::new(name).map_err(|_| {
                     refuse(
@@ -7021,7 +7430,7 @@ impl<'a> Lowering<'a> {
                         CheckCause::NodePreimage(NodeKeyRefusal::EmptyBindingName),
                     )
                 })?;
-                self.application(
+                self.captured_application(
                     node,
                     Operator::Query,
                     Operation {
@@ -7033,13 +7442,13 @@ impl<'a> Lowering<'a> {
                         }),
                         ..plain("filament.op.record.project")
                     },
-                    vec![MemberTerm::Leaf(dereferenced)],
+                    vec![dereferenced.member()],
                 )
                 .map(LowerStep::Lowered)
             }
             LowerFrame::Record(mut frame) => {
                 if let Some(field) = frame.fields.get(frame.members.len()) {
-                    let member = MemberTerm::bound(field.name(), term);
+                    let member = term.bound(field.name());
                     frame.members.push(member);
                 }
                 self.record_members(frame, frames)
@@ -7072,19 +7481,20 @@ impl<'a> Lowering<'a> {
                 let parameter =
                     self.parameter(name, binders.scope.len(), selector, node.location())?;
                 let boolean = self.type_node(&ValueType::Boolean, node.location())?;
-                let body = self.typed_application(
+                let body = self.captured_typed_application(
                     node.location(),
                     boolean,
                     Operator::Present,
                     Operation::plain("filament.op.option.present"),
                     vec![
                         MemberTerm::Leaf(LeafTerm::reference(place)),
-                        MemberTerm::Leaf(term),
+                        MemberTerm::Leaf(term.term),
                         MemberTerm::Leaf(LeafTerm::reference(parameter)),
                     ],
+                    term.edge.into_iter().collect(),
                 )?;
                 let boolean = self.type_node(&ValueType::Boolean, node.location())?;
-                self.typed_application(
+                self.captured_typed_application(
                     node.location(),
                     boolean,
                     Operator::Quantify,
@@ -7093,7 +7503,11 @@ impl<'a> Lowering<'a> {
                     } else {
                         "filament.op.collection.exists"
                     }),
-                    vec![MemberTerm::Leaf(domain), MemberTerm::bound(name, body)],
+                    vec![
+                        MemberTerm::Leaf(domain.term),
+                        MemberTerm::bound(name, body.term),
+                    ],
+                    [domain.edge, body.edge].into_iter().flatten().collect(),
                 )
                 .map(LowerStep::Lowered)
             }
@@ -7105,13 +7519,14 @@ impl<'a> Lowering<'a> {
     /// place template, the node of its slot selectors' type and the domain
     /// term.
     /// A `Sequence` is selected by position; a `Map` by its key type.
+    #[implements("FR-531-AC-65")]
     fn slot_domain(
         &mut self,
         owner: &ValueType,
         field: &str,
-        term: &LeafTerm,
+        term: &CapturedLeaf,
         location: &Location,
-    ) -> Result<(NodeKey, NodeKey, LeafTerm), CheckRefusal> {
+    ) -> Result<(NodeKey, NodeKey, CapturedLeaf), SemanticCheckRefusal> {
         let ValueType::Reference(owner_type) = owner else {
             return Err(fault(location, KeyFault::UnresolvedDraft));
         };
@@ -7143,15 +7558,16 @@ impl<'a> Lowering<'a> {
         );
         let domain_type = self.collection_type(&domain_type, selector.clone(), location)?;
         let selector = require_admitted(selector, location)?;
-        let domain = self.typed_application(
+        let domain = self.captured_typed_application(
             location,
             domain_type,
             Operator::Slots,
             Operation::plain("filament.op.option.slots"),
             vec![
                 MemberTerm::Leaf(LeafTerm::reference(place.clone())),
-                MemberTerm::Leaf(term.clone()),
+                MemberTerm::Leaf(term.term.clone()),
             ],
+            term.edge.into_iter().collect(),
         )?;
         Ok((place, selector, domain))
     }
@@ -7161,7 +7577,7 @@ impl<'a> Lowering<'a> {
         &self,
         declaration: NodeKey,
         location: &Location,
-    ) -> Result<&'a [UnionMemberDeclaration], CheckRefusal> {
+    ) -> Result<&'a [UnionMemberDeclaration], SemanticCheckRefusal> {
         let scope: &'a Scope = self.scope;
         match scope.types().composite(declaration).map(|c| c.shape()) {
             Some(CompositeShape::Union(members)) => Ok(members),
@@ -7177,7 +7593,7 @@ impl<'a> Lowering<'a> {
         declaration: NodeKey,
         member: usize,
         location: &Location,
-    ) -> Result<&'a UnionMemberDeclaration, CheckRefusal> {
+    ) -> Result<&'a UnionMemberDeclaration, SemanticCheckRefusal> {
         self.union_members(declaration, location)?
             .get(member)
             .ok_or_else(|| union_fault(location, "union-member-position"))
@@ -7190,7 +7606,7 @@ impl<'a> Lowering<'a> {
         declaration: NodeKey,
         member: usize,
         location: &Location,
-    ) -> Result<&'a str, CheckRefusal> {
+    ) -> Result<&'a str, SemanticCheckRefusal> {
         Ok(self
             .union_member(declaration, member, location)?
             .identifier())
@@ -7198,13 +7614,14 @@ impl<'a> Lowering<'a> {
 
     /// Hand a `case` its lowered scrutinee, or the lowered body of its open
     /// arm.
+    #[implements("FR-531-AC-65")]
     fn accept_case<'n>(
         &mut self,
         mut frame: Box<CaseFrame<'n>>,
-        term: LeafTerm,
+        term: CapturedLeaf,
         binders: &mut Binders<'_>,
         frames: &mut Vec<LowerFrame<'n>>,
-    ) -> Result<LowerStep<'n>, CheckRefusal> {
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
         let location = frame.node.location();
         match frame.open.take() {
             None if frame.scrutinee.is_none() => frame.scrutinee = Some(term),
@@ -7221,13 +7638,15 @@ impl<'a> Lowering<'a> {
                 let name =
                     self.union_member_name(frame.declaration.clone(), arm.member, location)?;
                 let parameters = GroupTerm::references_nodes(open.parameters);
-                frame.lowered.push(MemberTerm::binding(
-                    name,
-                    BindingValue::Tuple(TupleTerm::new(vec![
-                        TupleMember::Group(parameters),
-                        TupleMember::Leaf(term),
-                    ])),
-                ))
+                frame.lowered.push(term.mapped(|term| {
+                    MemberTerm::binding(
+                        name,
+                        BindingValue::Tuple(TupleTerm::new(vec![
+                            TupleMember::Group(parameters),
+                            TupleMember::Leaf(term),
+                        ])),
+                    )
+                }))
             }
         }
         self.open_arm(frame, binders, frames)
@@ -7235,12 +7654,13 @@ impl<'a> Lowering<'a> {
 
     /// Bind the next arm's payload binders and descend into its body, or key
     /// the `case` node once every arm is lowered.
+    #[implements("FR-531-AC-65")]
     fn open_arm<'n>(
         &mut self,
         mut frame: Box<CaseFrame<'n>>,
         binders: &mut Binders<'_>,
         frames: &mut Vec<LowerFrame<'n>>,
-    ) -> Result<LowerStep<'n>, CheckRefusal> {
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
         let node = frame.node;
         let location = node.location();
         let Some(arm) = frame.arms.get(frame.lowered.len()) else {
@@ -7249,10 +7669,10 @@ impl<'a> Lowering<'a> {
             } = *frame;
             let scrutinee = scrutinee.ok_or_else(|| union_fault(location, "case-scrutinee"))?;
             let mut arguments = Vec::with_capacity(lowered.len() + 1);
-            arguments.push(MemberTerm::Leaf(scrutinee));
+            arguments.push(scrutinee.member());
             arguments.extend(lowered);
             return self
-                .application(
+                .captured_application(
                     node,
                     Operator::Case,
                     Operation::plain("filament.op.control.case"),
@@ -7282,13 +7702,14 @@ impl<'a> Lowering<'a> {
     }
 
     /// Hand a `fold`/`reduce` its lowered source, identity or step.
+    #[implements("FR-531-AC-65")]
     fn accept_fold<'n>(
         &mut self,
         mut frame: Box<FoldFrame<'n>>,
-        term: LeafTerm,
+        term: CapturedLeaf,
         binders: &mut Binders<'_>,
         frames: &mut Vec<LowerFrame<'n>>,
-    ) -> Result<LowerStep<'n>, CheckRefusal> {
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
         let (source, identity) = match std::mem::replace(&mut frame.stage, FoldStage::Source) {
             FoldStage::Source => match frame.identity {
                 Some(identity) => {
@@ -7310,18 +7731,20 @@ impl<'a> Lowering<'a> {
                 let node = frame.node;
                 let member = self.aliased_type_argument(node)?;
                 let mut arguments = vec![
-                    MemberTerm::Leaf(source),
-                    MemberTerm::binding(accumulator, BindingValue::named_leaf(binder, term)),
+                    source.member(),
+                    term.mapped(|term| {
+                        MemberTerm::binding(accumulator, BindingValue::named_leaf(binder, term))
+                    }),
                 ];
                 let identity_name = match identity {
                     Some(identity) => {
-                        arguments.push(MemberTerm::Leaf(identity));
+                        arguments.push(identity.member());
                         "filament.op.collection.fold"
                     }
                     None => "filament.op.collection.reduce",
                 };
                 return self
-                    .application(
+                    .captured_application(
                         node,
                         Operator::Collection,
                         Operation {
@@ -7360,7 +7783,11 @@ impl<'a> Lowering<'a> {
     /// A literal's node: `value`/`literal` for a Boolean, integer, rational,
     /// quantity or absent option, the enum member's nominal node for an
     /// enum member.
-    fn literal(&mut self, node: CheckedNode<'_>, value: &Value) -> Result<LeafTerm, CheckRefusal> {
+    fn literal(
+        &mut self,
+        node: CheckedNode<'_>,
+        value: &Value,
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
         self.literal_as(node, value, node.value_type(), None)
     }
 
@@ -7368,14 +7795,17 @@ impl<'a> Lowering<'a> {
     /// node typed at the one-value range `Int[v, v]`, since the reader takes
     /// each bound's extremes from its `integer_range` type node; any other
     /// bound lowers as the term it is.
-    fn seq_bound<'n>(&mut self, bound: CheckedNode<'n>) -> Result<LowerStep<'n>, CheckRefusal> {
+    fn seq_bound<'n>(
+        &mut self,
+        bound: CheckedNode<'n>,
+    ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
         if let NodeKind::Literal(CheckedLiteral(value @ Value::Integer(integer))) = bound.kind() {
             let interval =
                 filament_exact::IntegerInterval::new(integer.clone(), integer.clone())
                     .map_err(|_| refuse(bound.location(), CheckCause::UnrepresentableBound))?;
             let term = self.literal_as(bound, value, &ValueType::Int(interval), None)?;
             self.retain_checked_node(bound, &term);
-            return Ok(LowerStep::Lowered(term));
+            return Ok(LowerStep::Lowered(CapturedLeaf::atomic(term)));
         }
         Ok(LowerStep::Descend(bound))
     }
@@ -7386,7 +7816,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         node: CheckedNode<'_>,
         identity: &[u8],
-    ) -> Result<LeafTerm, CheckRefusal> {
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
         let identity = std::str::from_utf8(identity).map_err(|_| {
             fault(
                 node.location(),
@@ -7420,21 +7850,63 @@ impl<'a> Lowering<'a> {
         value: &Value,
         declared: &ValueType,
         scalar: Option<&'static str>,
-    ) -> Result<LeafTerm, CheckRefusal> {
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
         self.literal_at(node.location(), value, declared, scalar)
     }
 
     /// The literal term of `value` typed at `declared`, located at
-    /// `location`: the one value-to-literal decision a checked literal node
-    /// and a refinement history row's initial value both use.
+    /// `location`: a `literal` node, or an enum member's `enum_value` node.
+    #[implements("FR-093-AC-33", "FR-093-AC-50")]
     pub(super) fn literal_at(
         &mut self,
         location: &Location,
         value: &Value,
         declared: &ValueType,
         scalar: Option<&'static str>,
-    ) -> Result<LeafTerm, CheckRefusal> {
-        let literal = match value {
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
+        if let Value::Enum(member) = value {
+            // FR-093: the enum member's FSpec `enum_value` node, whose
+            // key is its `VariantId` (ADR-013 O-14). A model variant
+            // type's nodes are built where it is first named, here.
+            self.type_ref(declared, location)?;
+            let variant = member.variant();
+            let key = crate::value::enumeration::enum_value_key_in(
+                &self.package_name,
+                variant.owner(),
+                variant.case(),
+            )
+            .map_err(|_| {
+                fault(
+                    location,
+                    KeyFault::InvalidMemberKey(variant.owner().clone()),
+                )
+            })?;
+            self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+            return Ok(LeafTerm::reference_node(key.into()));
+        }
+        let literal = Self::literal_value(location, value, scalar)?;
+        let semantic_type = match scalar {
+            Some(form) => NodeRef::from(self.scalar(form, location)?),
+            None => self.type_ref(declared, location)?,
+        };
+        self.value_node_at(
+            location,
+            "literal",
+            semantic_type.clone(),
+            BodyTerm::literal_node(semantic_type, literal),
+        )
+    }
+
+    /// The `literal` term value of `value`: the one value-to-literal decision
+    /// a checked literal node and a refinement history row's inline initial
+    /// both use.
+    #[implements("FR-093-AC-33", "FR-093-AC-50")]
+    pub(super) fn literal_value(
+        location: &Location,
+        value: &Value,
+        scalar: Option<&'static str>,
+    ) -> Result<LiteralValue, SemanticCheckRefusal> {
+        Ok(match value {
             Value::Boolean(value) => LiteralValue::Boolean(*value),
             Value::Integer(value) => LiteralValue::Integer(value.clone()),
             Value::Rational(value) => LiteralValue::Rational(value.clone()),
@@ -7445,26 +7917,7 @@ impl<'a> Lowering<'a> {
                 }
                 filament_exact::IeeeWidth::Binary64 => LiteralValue::Float64Bits(value.bits()),
             },
-            Value::Enum(member) => {
-                // FR-093: the enum member's FSpec `enum_value` node, whose
-                // key is its `VariantId` (ADR-013 O-14). A model variant
-                // type's nodes are built where it is first named, here.
-                self.type_ref(declared, location)?;
-                let variant = member.variant();
-                let key = crate::value::enumeration::enum_value_key_in(
-                    &self.package_name,
-                    variant.owner(),
-                    variant.case(),
-                )
-                .map_err(|_| {
-                    fault(
-                        location,
-                        KeyFault::InvalidMemberKey(variant.owner().clone()),
-                    )
-                })?;
-                self.record(key.clone(), OccurrenceRole::Expression, location.clone());
-                return Ok(LeafTerm::reference_node(key.into()));
-            }
+            Value::Enum(member) => LiteralValue::Enum(member.variant().case().to_owned()),
             // FR-093-AC-33: a quantity literal is a `quantity` literal typed
             // by its unit's node; the magnitude is already reduced.
             Value::Quantity(quantity) => LiteralValue::Quantity(quantity.magnitude().clone()),
@@ -7480,6 +7933,7 @@ impl<'a> Lowering<'a> {
             | Value::Reference(_)
             | Value::ClockReference(_)
             | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence
             | Value::Union(_) => return Err(fault(location, KeyFault::UnbuiltLiteral)),
             Value::Map(_) => return Err(Self::unbuilt_map_literal(location)),
             Value::Uuid(value) => LiteralValue::Uuid(*value),
@@ -7492,27 +7946,10 @@ impl<'a> Lowering<'a> {
             // bare `text` scalar (IR joins the two).
             Value::String(value) if scalar == Some("text") => LiteralValue::Text(value.clone()),
             Value::String(value) => LiteralValue::String(value.clone()),
-        };
-        let float_scalar = match value {
-            Value::Float(value) => Some(match value.width() {
-                filament_exact::IeeeWidth::Binary32 => "float32",
-                filament_exact::IeeeWidth::Binary64 => "float64",
-            }),
-            _ => None,
-        };
-        let semantic_type = match scalar.or(float_scalar) {
-            Some(form) => NodeRef::from(self.scalar(form, location)?),
-            None => self.type_ref(declared, location)?,
-        };
-        self.value_node_at(
-            location,
-            "literal",
-            semantic_type.clone(),
-            BodyTerm::literal_node(semantic_type, literal),
-        )
+        })
     }
 
-    fn unbuilt_map_literal(location: &Location) -> CheckRefusal {
+    fn unbuilt_map_literal(location: &Location) -> SemanticCheckRefusal {
         refuse(
             location,
             CheckCause::PopulationFormNotChecked { what: "map" },
@@ -7525,7 +7962,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         field: &RecordField,
         location: &Location,
-    ) -> Result<Member, CheckRefusal> {
+    ) -> Result<Member, SemanticCheckRefusal> {
         let name = Identifier::new(field.name()).map_err(|_| {
             refuse(
                 location,
@@ -7549,7 +7986,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         node: NodeRef,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let mut handle = match node {
             NodeRef::Admitted(key) => return Ok(key),
             NodeRef::Pending(handle) => handle,
@@ -7572,7 +8009,7 @@ impl<'a> Lowering<'a> {
         compared: &ValueType,
         suffix: &str,
         location: &Location,
-    ) -> Result<Operation, CheckRefusal> {
+    ) -> Result<Operation, SemanticCheckRefusal> {
         let family = match compared {
             ValueType::Boolean => "boolean",
             ValueType::Integer | ValueType::Int(_) => "integer",
@@ -7645,7 +8082,10 @@ fn text_profile(value_type: &ValueType) -> Option<TextProfile> {
 }
 
 /// The element type of a collection type.
-fn element_type(value_type: &ValueType, location: &Location) -> Result<ValueType, CheckRefusal> {
+fn element_type(
+    value_type: &ValueType,
+    location: &Location,
+) -> Result<ValueType, SemanticCheckRefusal> {
     match value_type {
         ValueType::Collection(collection) => Ok(collection.element().clone()),
         _ => Err(refuse(
@@ -7890,8 +8330,8 @@ pub(super) fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
 /// source vertex whose work is about to be performed.
 fn strongly_connected_metered(
     edges: &[Vec<usize>],
-    mut charge: impl FnMut(usize) -> Result<(), CheckRefusal>,
-) -> Result<Vec<Vec<usize>>, CheckRefusal> {
+    mut charge: impl FnMut(usize) -> Result<(), SemanticCheckRefusal>,
+) -> Result<Vec<Vec<usize>>, SemanticCheckRefusal> {
     const UNVISITED: usize = usize::MAX;
     let count = edges.len();
     let mut index = vec![UNVISITED; count];
@@ -7962,8 +8402,9 @@ fn is_map(content: &NodeContent) -> bool {
 /// key). A `reference`, `option` or collection type names its target; a
 /// compound unit names each `(unit, exponent)` term. A value, expression,
 /// temporal, hybrid or bounded-domain node names what its body walks: binding
-/// names, a literal's type node and text, referenced nodes, an application's operation identity, a
-/// fairness member's declaration and name, its laws' definition identities,
+/// names, a literal's type node and text, referenced nodes, an application's operation identity, its
+/// member's operands (declaring node, name, population, alias or interval,
+/// as the member kind has them), its laws' definition identities,
 /// its operator and result type, and last the node's semantic type. Every
 /// other derived node has no operands: equal content is one node, and a
 /// repeat of its path takes the next producer ordinal. Expression and temporal
@@ -7973,6 +8414,8 @@ fn is_map(content: &NodeContent) -> bool {
 /// hybrid and bounded-domain nodes retain their compact first-occurrence
 /// spelling; this computation-key rule does not revise their encodings. A
 /// decimal or integer range retains repeated text, so equal bounds repeat.
+#[implements("FSpec-FR-322-AC-545", "FSpec-FR-322-AC-546", "FSpec-FR-322-AC-548")]
+#[ix_trace_rs::string_edge]
 fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
     use filament_exact::PathSegment;
     // The carrier is keyed by the protocol it names, not just by the
@@ -7984,6 +8427,19 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
         {
             return vec![PathSegment::Node(target.clone())];
         }
+    }
+    match (content.node_tag, content.semantic_form) {
+        (NodeTag::Expression, "clock_predicate") => {
+            if let Some(operands) = clock_predicate_body_operands(&content.body) {
+                return operands;
+            }
+        }
+        (NodeTag::TimedModel, "clock_constraint") => {
+            if let Some(operands) = timed_body_operands(&content.body) {
+                return operands;
+            }
+        }
+        _ => {}
     }
     if content.node_tag == NodeTag::State {
         match (content.semantic_form, &content.body) {
@@ -8025,6 +8481,58 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                         }
                         _ => {}
                     }
+                }
+                return operands;
+            }
+            // A state transition's path has its named operands before the
+            // operation identity, selected profile, member operator,
+            // operator and result type. It has no separate semantic-type
+            // segment.
+            ("transition", BodyTerm::Application(application)) => {
+                let mut operands = Vec::new();
+                for argument in &application.arguments {
+                    let MemberTerm::Binding(binding) = argument else {
+                        continue;
+                    };
+                    operands.push(PathSegment::Text(binding.name.clone()));
+                    match &binding.value {
+                        BindingValue::Leaf(LeafTerm::Reference {
+                            target: NodeRef::Admitted(key),
+                        }) => operands.push(PathSegment::Node(key.clone())),
+                        BindingValue::Group(group) => {
+                            for member in &group.members {
+                                match member {
+                                    GroupMember::Leaf(LeafTerm::Reference {
+                                        target: NodeRef::Admitted(key),
+                                    })
+                                    | GroupMember::Binding(Binding {
+                                        value:
+                                            LeafTerm::Reference {
+                                                target: NodeRef::Admitted(key),
+                                            },
+                                        ..
+                                    }) => operands.push(PathSegment::Node(key.clone())),
+                                    _ => {}
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                operands.push(PathSegment::Text(
+                    application.operation.identity().to_owned(),
+                ));
+                for law in application.operation.laws() {
+                    operands.push(PathSegment::Text(law.definition.identity.clone()));
+                }
+                if let Some(Member::ProfileOperator { operator }) = application.operation.member() {
+                    operands.push(PathSegment::Text(operator.as_str().to_owned()));
+                }
+                operands.push(PathSegment::Text(
+                    application.operator.wire_name().to_owned(),
+                ));
+                if let NodeRef::Admitted(result_type) = &application.result_type {
+                    operands.push(PathSegment::Node(result_type.clone()));
                 }
                 return operands;
             }
@@ -8106,6 +8614,135 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
         NodeTag::ScalarType if is_bounded_quantity(content) => bounded_quantity_operands(aggregate),
         _ => Vec::new(),
     }
+}
+
+/// The key operands of a `clock_predicate` body (FSpec FR-322 "Clock-reading
+/// predicate expression"): the parts as the body lists them, through the
+/// layout the package writer keys the node with. `None` for a body that is
+/// not the closed form, which keys as any other expression.
+#[implements("FR-254-AC-14")]
+fn clock_predicate_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
+    let BodyTerm::Aggregate(aggregate) = body else {
+        return None;
+    };
+    let [MemberTerm::Binding(Binding {
+        name,
+        value: BindingValue::Tuple(tuple),
+        ..
+    })] = aggregate.members.as_slice()
+    else {
+        return None;
+    };
+    if name != "parts" {
+        return None;
+    }
+    let mut parts: Vec<(&NodeKey, Vec<&NodeKey>)> = Vec::with_capacity(tuple.members.len());
+    for member in &tuple.members {
+        let TupleMember::Group(group) = member else {
+            return None;
+        };
+        let (
+            GroupMember::Binding(Binding {
+                name,
+                value:
+                    LeafTerm::Reference {
+                        target: NodeRef::Admitted(predicate),
+                    },
+                ..
+            }),
+            constraints,
+        ) = group.members.split_first()?
+        else {
+            return None;
+        };
+        if name != "predicate" {
+            return None;
+        }
+        let constraints = constraints
+            .iter()
+            .map(|member| match member {
+                GroupMember::Leaf(LeafTerm::Reference {
+                    target: NodeRef::Admitted(key),
+                }) => Some(key),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        parts.push((predicate, constraints));
+    }
+    Some(super::clock_predicate_operands(parts))
+}
+
+/// The key operands of a closed timed body, as the package writer keys a
+/// timed node: each binding's name, then the node a reference names, or the
+/// type node and text of a literal, in body order. A `clock_constraint` and
+/// the `clock_place` it names are their content, so a claim that names them
+/// holds the key the writer gives them.
+#[implements("FR-254-AC-14")]
+fn timed_body_operands(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
+    use filament_exact::PathSegment;
+
+    fn leaf(term: &LeafTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+        match term {
+            LeafTerm::Reference {
+                target: NodeRef::Admitted(key),
+            } => super::push_timed_reference(out, key),
+            LeafTerm::Literal {
+                ty: NodeRef::Admitted(ty),
+                value,
+            } => super::push_timed_literal(out, ty, &literal_operand_text(value)),
+            _ => return None,
+        }
+        Some(())
+    }
+    fn group(term: &GroupTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+        for member in &term.members {
+            match member {
+                GroupMember::Leaf(term) => leaf(term, out)?,
+                GroupMember::Binding(binding) => {
+                    super::push_timed_binding(out, &binding.name);
+                    leaf(&binding.value, out)?;
+                }
+            }
+        }
+        Some(())
+    }
+    fn aggregate(term: &AggregateTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+        // A pending stack of members: a nested aggregate's members are pushed
+        // in reverse, so they come before the members that follow it.
+        let mut pending: Vec<&MemberTerm> = term.members.iter().rev().collect();
+        while let Some(member) = pending.pop() {
+            match member {
+                MemberTerm::Leaf(term) => leaf(term, out)?,
+                MemberTerm::Group(term) => group(term, out)?,
+                MemberTerm::Binding(binding) => {
+                    super::push_timed_binding(out, &binding.name);
+                    match &binding.value {
+                        BindingValue::Leaf(term) => leaf(term, out)?,
+                        BindingValue::Group(term) => group(term, out)?,
+                        BindingValue::Aggregate(term) => {
+                            pending.extend(term.members.iter().rev());
+                        }
+                        BindingValue::Tuple(tuple) => {
+                            for member in &tuple.members {
+                                match member {
+                                    TupleMember::Leaf(term) => leaf(term, out)?,
+                                    TupleMember::Group(term) => group(term, out)?,
+                                }
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+    let BodyTerm::Aggregate(term) = body else {
+        return None;
+    };
+    let mut operands = Vec::new();
+    aggregate(term, &mut operands)?;
+    Some(operands)
 }
 
 /// Whether `content` is an integer or decimal range, whose path retains both
@@ -8211,8 +8848,8 @@ fn carried_quantity_operands(aggregate: &AggregateTerm) -> Vec<filament_exact::P
 /// An integer interval in canonical text (FSpec FR-322 "Formula intervals"):
 /// `steps:<lo>..<hi>`, `steps:<lo>..inf` for an open end. An unbounded
 /// operator has no interval operand.
-fn interval_spelling(interval: fsl_foundation::bound::TemporalInterval) -> String {
-    use fsl_foundation::bound::TemporalUpper;
+fn interval_spelling(interval: filament_semantic_value::bound::TemporalInterval) -> String {
+    use filament_semantic_value::bound::TemporalUpper;
     match interval.upper() {
         TemporalUpper::Finite(upper) => format!("steps:{}..{upper}", interval.lower()),
         TemporalUpper::Open => format!("steps:{}..inf", interval.lower()),
@@ -8285,6 +8922,7 @@ fn exact_decimal_or_ratio(value: &filament_exact::Rational) -> String {
 }
 
 /// The body-walk operands of [`derived_operands`].
+#[implements("FR-093-AC-78")]
 fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
     use filament_exact::PathSegment;
     struct Walk {
@@ -8350,32 +8988,36 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             }
         }
         fn member(&mut self, member: &MemberTerm) {
-            match member {
-                MemberTerm::Leaf(leaf) => self.leaf(leaf),
-                MemberTerm::Group(group) => self.group(group),
-                MemberTerm::Binding(binding) => {
-                    self.text(&binding.name);
-                    // A `let`'s binder is part of its identity, read or not.
-                    if let Some(binder) = &binding.binder {
-                        self.node(binder);
-                    }
-                    match &binding.value {
-                        BindingValue::Leaf(leaf) => self.leaf(leaf),
-                        BindingValue::Group(group) => self.group(group),
-                        BindingValue::Tuple(tuple) => {
-                            for member in &tuple.members {
-                                match member {
-                                    TupleMember::Leaf(leaf) => self.leaf(leaf),
-                                    TupleMember::Group(group) => self.group(group),
+            // A pending stack, so a nested aggregate does not recurse: its
+            // members are pushed in reverse and so are walked in order,
+            // before the members that follow it.
+            let mut pending = vec![member];
+            while let Some(member) = pending.pop() {
+                match member {
+                    MemberTerm::Leaf(leaf) => self.leaf(leaf),
+                    MemberTerm::Group(group) => self.group(group),
+                    MemberTerm::Binding(binding) => {
+                        self.text(&binding.name);
+                        // A `let`'s binder is part of its identity, read or not.
+                        if let Some(binder) = &binding.binder {
+                            self.node(binder);
+                        }
+                        match &binding.value {
+                            BindingValue::Leaf(leaf) => self.leaf(leaf),
+                            BindingValue::Group(group) => self.group(group),
+                            BindingValue::Tuple(tuple) => {
+                                for member in &tuple.members {
+                                    match member {
+                                        TupleMember::Leaf(leaf) => self.leaf(leaf),
+                                        TupleMember::Group(group) => self.group(group),
+                                    }
                                 }
                             }
-                        }
-                        BindingValue::Aggregate(aggregate) => {
-                            for member in &aggregate.members {
-                                self.member(member);
+                            BindingValue::Aggregate(aggregate) => {
+                                pending.extend(aggregate.members.iter().rev());
                             }
+                            BindingValue::ExecutionPoint(_) => {}
                         }
-                        BindingValue::ExecutionPoint(_) => {}
                     }
                 }
             }
@@ -8439,25 +9081,80 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                     interval: Some(interval),
                 }) => walk.text(&interval_spelling(*interval)),
                 Some(Member::TimedInterval(timed)) => walk.text(&timed_interval_spelling(timed)),
-                // FSpec FR-322 "Named type arguments": an alias is part of
-                // the application's identity, after the declaration operand.
-                Some(Member::TypeArgument {
+                // FSpec FR-322 "Named type arguments": the declaration is the
+                // member's operand, and an alias follows it.
+                Some(Member::TypeArgument { declaration, alias }) => {
+                    walk.push(PathSegment::Node(declaration.clone()));
+                    if let Some(alias) = alias {
+                        walk.text(&alias.node);
+                    }
+                }
+                // FSpec FR-322: a model member is named by its declaring node
+                // and its name, and a history read's path holds both.
+                Some(
+                    Member::Operation { declaration, name } | Member::History { declaration, name },
+                ) => {
+                    walk.push(PathSegment::Node(declaration.clone()));
+                    walk.text(name.as_str());
+                }
+                // FSpec FR-322 "Population link of a `reaches`": the end is
+                // named by the relationship node and its role, and the
+                // population follows when present. `destination_type` is no
+                // operand: its node may be absent from the graph.
+                Some(Member::RelationshipEnd {
                     declaration,
-                    alias: Some(alias),
+                    name,
+                    destination_type: _,
+                    population,
                 }) => {
                     walk.push(PathSegment::Node(declaration.clone()));
-                    walk.text(&alias.node);
+                    walk.text(name.as_str());
+                    if let Some(population) = population {
+                        walk.push(PathSegment::Node(population.clone()));
+                    }
                 }
-                Some(Member::Field {
-                    explicit_deref: Some(explicit_deref),
-                    ..
+                Some(Member::Position {
+                    declaration,
+                    position,
                 }) => {
+                    walk.push(PathSegment::Node(declaration.clone()));
+                    walk.text(&position.to_string());
+                }
+                Some(Member::Element { declaration }) => {
+                    walk.push(PathSegment::Node(declaration.clone()));
+                }
+                // FSpec FR-322: an operator name is a string operand.
+                Some(Member::ProfileOperator { operator }) => walk.text(operator.as_str()),
+                // FSpec FR-322: a field member's operands are its declaring
+                // node and its field name, so two fields are two nodes.
+                Some(Member::Field {
+                    declaration,
+                    name,
+                    explicit_deref,
+                    population,
+                }) => {
+                    walk.push(PathSegment::Node(declaration.clone()));
+                    walk.text(name.as_str());
                     // FR-322 read_form is a checked semantic distinction,
                     // so equal operands and result types must not alias its
                     // bare and explicit source forms under one node key.
-                    walk.text(if *explicit_deref { "true" } else { "false" });
+                    if let Some(explicit_deref) = explicit_deref {
+                        walk.text(if *explicit_deref {
+                            "explicit_deref"
+                        } else {
+                            "bare"
+                        });
+                    }
+                    // FSpec FR-322 "Population link of a `reaches`": the
+                    // population is part of the path when present.
+                    if let Some(population) = population {
+                        walk.push(PathSegment::Node(population.clone()));
+                    }
                 }
-                _ => {}
+                // A state clause's path is built by `derived_operands`, and an
+                // unbounded temporal operator contributes no interval operand.
+                Some(Member::StateClause { .. } | Member::TemporalInterval { interval: None })
+                | None => {}
             }
             for law in operation.laws() {
                 walk.text(&law.definition.identity);
@@ -8499,6 +9196,7 @@ fn literal_operand_text(value: &LiteralValue) -> String {
             text.strip_suffix("/1")
                 .map_or_else(|| text.clone(), str::to_owned)
         }
+        LiteralValue::ClockBound(value) => super::node_key::quantity_spelling(value),
         LiteralValue::Decimal(text) => text.clone(),
         LiteralValue::Float32Bits(bits) => format!("{bits:08x}"),
         LiteralValue::Float64Bits(bits) => format!("{bits:016x}"),
@@ -8721,6 +9419,30 @@ pub(crate) fn generated_location() -> Location {
     Location::root(Origin::Expression)
 }
 
+/// `node`, or the operand under its `pre` operators, which take their
+/// operand's type node.
+fn under_pre(mut node: CheckedNode<'_>) -> CheckedNode<'_> {
+    while let NodeKind::Pre(operand) = node.kind() {
+        node = node.at(*operand);
+    }
+    node
+}
+
+/// The bare scalar form the model package types `node` at, where `node` reads
+/// a floating model member.
+fn float_member_scalar(node: CheckedNode<'_>) -> Option<&'static str> {
+    if !matches!(node.kind(), NodeKind::Attribute { .. }) {
+        return None;
+    }
+    match &*node.lowered_value_type() {
+        ValueType::Float(float) => Some(match float.width() {
+            filament_exact::IeeeWidth::Binary32 => "float32",
+            filament_exact::IeeeWidth::Binary64 => "float64",
+        }),
+        _ => None,
+    }
+}
+
 /// Whether `identity` is an integer operator whose integer literal operands
 /// are inline literal terms: the FR-357 operators `add`, `sub`, `mul` and
 /// `negate`, and the integer `eq` and `ne` of FR-358 step 6.
@@ -8737,4 +9459,1194 @@ fn takes_inline_integer_literals(identity: &str) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests;
+
+/// FR-356-AC-9: the lowering walks over operands, member terms and map key
+/// types keep the native stack constant, and agree with the recursive walks
+/// they replaced.
+#[cfg(test)]
+mod stack_safe {
+    use super::*;
+    use crate::check::family::fixtures::{fixture_source, scope_with};
+    use crate::check::ir::CheckedBody;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::{MapType, PathSegment, Presence};
+    use filament_semantic_value::declaration::{
+        CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+    };
+    use ix_trace_rs::trace;
+
+    /// The recursive walk `next_operand` replaced, kept as the oracle.
+    impl<'a> Lowering<'a> {
+        fn next_operand_recursive<'n>(
+            &mut self,
+            mut frame: Box<OperandsFrame<'n>>,
+            frames: &mut Vec<LowerFrame<'n>>,
+        ) -> Result<LowerStep<'n>, SemanticCheckRefusal> {
+            if let Some(operand) = frame.operands.get(frame.next) {
+                frame.next += 1;
+                let mut operand = frame.node.at(operand);
+                // QSL-2178 retains a selected collection Index beneath a
+                // PlaceReference so the definedness walk can prove that the
+                // element exists. The emitted place identity still carries the
+                // selector itself, not the indexed element value.
+                if frame.next > 1 && matches!(frame.node.kind(), NodeKind::PlaceReference { .. }) {
+                    if let NodeKind::Index { index, .. } = operand.kind() {
+                        operand = frame.node.at(*index);
+                    }
+                }
+                // FR-358, ADR-013 O-09: an integer literal operand of an FR-357
+                // scalar operator or of an integer `eq`/`ne` is a literal term in
+                // the application's argument, never a node of its own.
+                if let Keyed::Application(_, operation) = &frame.keyed {
+                    if takes_inline_integer_literals(&operation.identity) {
+                        if let NodeKind::Literal(CheckedLiteral(Value::Integer(value))) =
+                            operand.kind()
+                        {
+                            let term = self.integer_literal(value.clone(), operand.location())?;
+                            frame.terms.push(CapturedLeaf::atomic(term));
+                            return self.next_operand_recursive(frame, frames);
+                        }
+                    }
+                }
+                let node = frame.node;
+                if let NodeKind::IeeeNumericEquality(left, right) = node.kind() {
+                    let other = if frame.next == 1 { right } else { left };
+                    if let Some(term) =
+                        self.member_compared_literal(node, operand, node.at(*other))?
+                    {
+                        self.retain_checked_node(operand, &term);
+                        frame.terms.push(CapturedLeaf::atomic(term));
+                        return self.next_operand_recursive(frame, frames);
+                    }
+                }
+                frames.push(LowerFrame::Operands(frame));
+                return Ok(LowerStep::Descend(operand));
+            }
+            let OperandsFrame {
+                node, terms, keyed, ..
+            } = *frame;
+            match keyed {
+                Keyed::Application(operator, operation) => {
+                    let equality_producer = node.equality_producer().cloned();
+                    let location = node.location();
+                    let dispatch_operation = match node.kind() {
+                        NodeKind::Dispatch { operation, .. } => Some(*operation),
+                        _ => None,
+                    };
+                    let arguments = terms.into_iter().map(CapturedLeaf::member).collect();
+                    let term = self.captured_application(node, operator, operation, arguments)?;
+                    if let Some(data) = equality_producer {
+                        let LeafTerm::Reference {
+                            target: NodeRef::Admitted(key),
+                        } = &term.term
+                        else {
+                            return Err(fault(location, KeyFault::UnresolvedDraft));
+                        };
+                        let identity =
+                            self.equality_identity(node, key.clone(), location.clone(), &data)?;
+                        let data = data_at_lowered_types(node, data);
+                        self.equality_producer_data
+                            .insert((key.clone(), location.clone()), data);
+                        self.equality_producer_identities
+                            .insert((key.clone(), location.clone()), identity);
+                    }
+                    if let Some(operation_index) = dispatch_operation {
+                        let LeafTerm::Reference {
+                            target: NodeRef::Admitted(application),
+                        } = &term.term
+                        else {
+                            return Err(fault(location, KeyFault::UnresolvedDraft));
+                        };
+                        let selected = self
+                            .scope
+                            .dispatch_operations()
+                            .get(operation_index)
+                            .cloned()
+                            .ok_or_else(|| {
+                                fault(
+                                    location,
+                                    KeyFault::DispatchOperationOutOfRange {
+                                        index: operation_index,
+                                    },
+                                )
+                            })?;
+                        let table = self
+                            .dispatch_tables
+                            .get(selected.table)
+                            .cloned()
+                            .ok_or_else(|| {
+                                fault(
+                                    location,
+                                    KeyFault::DispatchTableOutOfRange {
+                                        index: selected.table,
+                                    },
+                                )
+                            })?;
+                        let declaring_node =
+                            self.object_node(selected.selected_operation_owner.clone(), location)?;
+                        let context_node =
+                            self.object_node(selected.receiver_type.clone(), location)?;
+                        self.dispatch_producer_decisions.insert(
+                            (application.clone(), location.clone()),
+                            DispatchProducerDecision {
+                                operation: selected,
+                                table,
+                                declaring_node,
+                                context_node,
+                            },
+                        );
+                    }
+                    Ok(term)
+                }
+                Keyed::Value(form, semantic_type) => {
+                    let children = terms.iter().filter_map(|term| term.edge).collect();
+                    self.captured_value_node(
+                        node,
+                        form,
+                        semantic_type,
+                        BodyTerm::aggregate(
+                            terms
+                                .into_iter()
+                                .map(|term| MemberTerm::Leaf(term.term))
+                                .collect(),
+                        ),
+                        children,
+                    )
+                }
+                Keyed::MapValue(semantic_type) => {
+                    let children = terms.iter().filter_map(|term| term.edge).collect();
+                    let entries = terms
+                        .chunks_exact(2)
+                        .map(|pair| {
+                            MemberTerm::Group(GroupTerm::new(vec![
+                                GroupMember::Leaf(pair[0].term.clone()),
+                                GroupMember::Leaf(pair[1].term.clone()),
+                            ]))
+                        })
+                        .collect();
+                    self.captured_value_node(
+                        node,
+                        "map_value",
+                        semantic_type,
+                        BodyTerm::aggregate(entries),
+                        children,
+                    )
+                }
+                Keyed::UnionValue {
+                    semantic_type,
+                    member,
+                } => {
+                    let children = terms.iter().filter_map(|term| term.edge).collect();
+                    let payload = GroupTerm::new(
+                        terms
+                            .into_iter()
+                            .map(|term| GroupMember::Leaf(term.term))
+                            .collect(),
+                    );
+                    self.captured_value_node(
+                        node,
+                        "union_value",
+                        semantic_type,
+                        BodyTerm::aggregate(vec![MemberTerm::binding(
+                            member,
+                            BindingValue::Group(payload),
+                        )]),
+                        children,
+                    )
+                }
+                Keyed::OptionValue(semantic_type) => {
+                    let child = terms
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| fault(node.location(), KeyFault::RecordSlotCount))?;
+                    self.captured_value_node(
+                        node,
+                        "option_value",
+                        semantic_type,
+                        BodyTerm::aggregate(vec![MemberTerm::binding(
+                            "value",
+                            BindingValue::Leaf(child.term),
+                        )]),
+                        child.edge.into_iter().collect(),
+                    )
+                }
+            }
+            .map(LowerStep::Lowered)
+        }
+    }
+
+    fn walked_operands_recursive(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
+        use filament_exact::PathSegment;
+        struct Walk {
+            seen: HashSet<PathSegment>,
+            operands: Vec<PathSegment>,
+            /// Whether a repeated text operand is kept: integer and decimal ranges
+            /// retain each named bound even when its text equals another bound's,
+            /// so only a repeated node is dropped.
+            keep_text_repeats: bool,
+            /// Whether every operand position is kept (a computation node).
+            keep_repeats: bool,
+        }
+        impl Walk {
+            fn push(&mut self, segment: PathSegment) {
+                let repeatable = self.keep_repeats
+                    || (self.keep_text_repeats && matches!(segment, PathSegment::Text(_)));
+                if repeatable || self.seen.insert(segment.clone()) {
+                    self.operands.push(segment);
+                }
+            }
+            fn text(&mut self, text: &str) {
+                self.push(PathSegment::Text(text.to_owned()));
+            }
+            fn node(&mut self, node: &NodeRef) {
+                if let NodeRef::Admitted(key) = node {
+                    self.push(PathSegment::Node(key.clone()));
+                }
+            }
+            /// A dependency's declaration is no node of this graph, so it is
+            /// named by its package and declaration path, all strings (FSpec
+            /// FR-322 "Operand index segments": an index segment names a node
+            /// of the same graph).
+            fn dependency(&mut self, node: &NodeRef) {
+                let NodeRef::Admitted(key) = node else {
+                    return;
+                };
+                if !self.keep_repeats && !self.seen.insert(PathSegment::Node(key.clone())) {
+                    return;
+                }
+                self.operands
+                    .push(PathSegment::Text(key.package().to_owned()));
+                self.operands.extend(key.path());
+            }
+            fn leaf(&mut self, leaf: &LeafTerm) {
+                match leaf {
+                    LeafTerm::Literal { ty, value } => {
+                        self.node(ty);
+                        self.text(&literal_operand_text(value));
+                    }
+                    LeafTerm::Reference { target } => self.node(target),
+                    LeafTerm::DependencyReference { node } => self.dependency(node),
+                }
+            }
+            fn group(&mut self, group: &GroupTerm) {
+                for member in &group.members {
+                    match member {
+                        GroupMember::Leaf(leaf) => self.leaf(leaf),
+                        GroupMember::Binding(binding) => {
+                            self.text(&binding.name);
+                            self.leaf(&binding.value);
+                        }
+                    }
+                }
+            }
+            fn member(&mut self, member: &MemberTerm) {
+                match member {
+                    MemberTerm::Leaf(leaf) => self.leaf(leaf),
+                    MemberTerm::Group(group) => self.group(group),
+                    MemberTerm::Binding(binding) => {
+                        self.text(&binding.name);
+                        // A `let`'s binder is part of its identity, read or not.
+                        if let Some(binder) = &binding.binder {
+                            self.node(binder);
+                        }
+                        match &binding.value {
+                            BindingValue::Leaf(leaf) => self.leaf(leaf),
+                            BindingValue::Group(group) => self.group(group),
+                            BindingValue::Tuple(tuple) => {
+                                for member in &tuple.members {
+                                    match member {
+                                        TupleMember::Leaf(leaf) => self.leaf(leaf),
+                                        TupleMember::Group(group) => self.group(group),
+                                    }
+                                }
+                            }
+                            BindingValue::Aggregate(aggregate) => {
+                                for member in &aggregate.members {
+                                    self.member(member);
+                                }
+                            }
+                            BindingValue::ExecutionPoint(_) => {}
+                        }
+                    }
+                }
+            }
+        }
+        let mut walk = Walk {
+            seen: HashSet::new(),
+            operands: Vec::new(),
+            keep_text_repeats: retains_bound_text(content),
+            keep_repeats: matches!(content.node_tag, NodeTag::Expression | NodeTag::Temporal),
+        };
+        match &content.body {
+            BodyTerm::Leaf(leaf) => walk.leaf(leaf),
+            BodyTerm::Aggregate(aggregate) => {
+                for member in &aggregate.members {
+                    walk.member(member);
+                }
+            }
+            BodyTerm::Application(application) => {
+                for argument in &application.arguments {
+                    walk.member(argument);
+                }
+                let operation = &application.operation;
+                walk.text(operation.identity());
+                match operation.member() {
+                    Some(Member::Fairness { target, .. }) => match target {
+                        crate::value::member::FairnessTarget::Operation { declaration, name }
+                        | crate::value::member::FairnessTarget::HybridTransition {
+                            declaration,
+                            name,
+                        } => {
+                            // The declaring node and member name retain the
+                            // historical semantic key. The wire target kind
+                            // distinguishes the checked union arm, while the
+                            // typed node identity already distinguishes these
+                            // declarations for interning.
+                            walk.push(PathSegment::Node(declaration.clone()));
+                            walk.text(name.as_str());
+                        }
+                        crate::value::member::FairnessTarget::ProtocolRoot { node } => {
+                            walk.text("protocol_root");
+                            walk.push(PathSegment::Node(node.clone()));
+                        }
+                        crate::value::member::FairnessTarget::AttemptNode { node } => {
+                            walk.text("attempt_node");
+                            walk.push(PathSegment::Node(node.clone()));
+                        }
+                        crate::value::member::FairnessTarget::ParallelBranch {
+                            parallel,
+                            branch,
+                        } => {
+                            walk.text("parallel_branch");
+                            walk.push(PathSegment::Node(parallel.clone()));
+                            walk.text(branch.as_str());
+                        }
+                        crate::value::member::FairnessTarget::CompensationTemplate { node } => {
+                            walk.text("compensation_template");
+                            walk.push(PathSegment::Node(node.clone()));
+                        }
+                    },
+                    // FSpec FR-498: an operator's interval is part of its
+                    // identity, so `always[0,2]` and `always[0,3]` are two nodes.
+                    Some(Member::TemporalInterval {
+                        interval: Some(interval),
+                    }) => walk.text(&interval_spelling(*interval)),
+                    Some(Member::TimedInterval(timed)) => {
+                        walk.text(&timed_interval_spelling(timed))
+                    }
+                    // FSpec FR-322 "Named type arguments": the declaration is the
+                    // member's operand, and an alias follows it.
+                    Some(Member::TypeArgument { declaration, alias }) => {
+                        walk.push(PathSegment::Node(declaration.clone()));
+                        if let Some(alias) = alias {
+                            walk.text(&alias.node);
+                        }
+                    }
+                    // FSpec FR-322: a model member is named by its declaring node
+                    // and its name, and a history read's path holds both.
+                    Some(
+                        Member::Operation { declaration, name }
+                        | Member::History { declaration, name },
+                    ) => {
+                        walk.push(PathSegment::Node(declaration.clone()));
+                        walk.text(name.as_str());
+                    }
+                    // FSpec FR-322 "Population link of a `reaches`": the end is
+                    // named by the relationship node and its role, and the
+                    // population follows when present. `destination_type` is no
+                    // operand: its node may be absent from the graph.
+                    Some(Member::RelationshipEnd {
+                        declaration,
+                        name,
+                        destination_type: _,
+                        population,
+                    }) => {
+                        walk.push(PathSegment::Node(declaration.clone()));
+                        walk.text(name.as_str());
+                        if let Some(population) = population {
+                            walk.push(PathSegment::Node(population.clone()));
+                        }
+                    }
+                    Some(Member::Position {
+                        declaration,
+                        position,
+                    }) => {
+                        walk.push(PathSegment::Node(declaration.clone()));
+                        walk.text(&position.to_string());
+                    }
+                    Some(Member::Element { declaration }) => {
+                        walk.push(PathSegment::Node(declaration.clone()));
+                    }
+                    // FSpec FR-322: an operator name is a string operand.
+                    Some(Member::ProfileOperator { operator }) => walk.text(operator.as_str()),
+                    // FSpec FR-322: a field member's operands are its declaring
+                    // node and its field name, so two fields are two nodes.
+                    Some(Member::Field {
+                        declaration,
+                        name,
+                        explicit_deref,
+                        population,
+                    }) => {
+                        walk.push(PathSegment::Node(declaration.clone()));
+                        walk.text(name.as_str());
+                        // FR-322 read_form is a checked semantic distinction,
+                        // so equal operands and result types must not alias its
+                        // bare and explicit source forms under one node key.
+                        if let Some(explicit_deref) = explicit_deref {
+                            walk.text(if *explicit_deref {
+                                "explicit_deref"
+                            } else {
+                                "bare"
+                            });
+                        }
+                        // FSpec FR-322 "Population link of a `reaches`": the
+                        // population is part of the path when present.
+                        if let Some(population) = population {
+                            walk.push(PathSegment::Node(population.clone()));
+                        }
+                    }
+                    // A state clause's path is built by `derived_operands`, and an
+                    // unbounded temporal operator contributes no interval operand.
+                    Some(
+                        Member::StateClause { .. } | Member::TemporalInterval { interval: None },
+                    )
+                    | None => {}
+                }
+                for law in operation.laws() {
+                    walk.text(&law.definition.identity);
+                }
+                walk.text(application.operator.wire_name());
+                walk.node(&application.result_type);
+            }
+            BodyTerm::Frame(_)
+            | BodyTerm::Abstraction(_)
+            | BodyTerm::Extension(_)
+            | BodyTerm::ImplementationGuarantee(_)
+            | BodyTerm::Composition(_) => {}
+        }
+        // FSpec FR-772: a slot domain's path ends in the result type's operand
+        // segment once, and its `semantic_type` is that same node.
+        let names_result_type = matches!(
+            &content.body,
+            BodyTerm::Application(application)
+                if application.operator == Operator::Slots
+                    && content.semantic_type.as_ref() == Some(&application.result_type)
+        );
+        if let Some(semantic_type) = &content.semantic_type {
+            if !names_result_type {
+                walk.node(semantic_type);
+            }
+        }
+        walk.operands
+    }
+
+    fn timed_body_operands_recursive(body: &BodyTerm) -> Option<Vec<filament_exact::PathSegment>> {
+        use filament_exact::PathSegment;
+
+        fn leaf(term: &LeafTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+            match term {
+                LeafTerm::Reference {
+                    target: NodeRef::Admitted(key),
+                } => crate::check::push_timed_reference(out, key),
+                LeafTerm::Literal {
+                    ty: NodeRef::Admitted(ty),
+                    value,
+                } => crate::check::push_timed_literal(out, ty, &literal_operand_text(value)),
+                _ => return None,
+            }
+            Some(())
+        }
+        fn group(term: &GroupTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+            for member in &term.members {
+                match member {
+                    GroupMember::Leaf(term) => leaf(term, out)?,
+                    GroupMember::Binding(binding) => {
+                        crate::check::push_timed_binding(out, &binding.name);
+                        leaf(&binding.value, out)?;
+                    }
+                }
+            }
+            Some(())
+        }
+        fn aggregate(term: &AggregateTerm, out: &mut Vec<PathSegment>) -> Option<()> {
+            for member in &term.members {
+                match member {
+                    MemberTerm::Leaf(term) => leaf(term, out)?,
+                    MemberTerm::Group(term) => group(term, out)?,
+                    MemberTerm::Binding(binding) => {
+                        crate::check::push_timed_binding(out, &binding.name);
+                        match &binding.value {
+                            BindingValue::Leaf(term) => leaf(term, out)?,
+                            BindingValue::Group(term) => group(term, out)?,
+                            BindingValue::Aggregate(term) => aggregate(term, out)?,
+                            BindingValue::Tuple(tuple) => {
+                                for member in &tuple.members {
+                                    match member {
+                                        TupleMember::Leaf(term) => leaf(term, out)?,
+                                        TupleMember::Group(term) => group(term, out)?,
+                                    }
+                                }
+                            }
+                            _ => return None,
+                        }
+                    }
+                }
+            }
+            Some(())
+        }
+        let BodyTerm::Aggregate(term) = body else {
+            return None;
+        };
+        let mut operands = Vec::new();
+        aggregate(term, &mut operands)?;
+        Some(operands)
+    }
+
+    /// Run `body` over a fresh lowering of `scope`.
+    fn with_lowering<T>(scope: &Scope, body: impl FnOnce(&mut Lowering<'_>) -> T) -> T {
+        let owner = SourceOwner::from(&fixture_source());
+        let mut occurrences = OccurrenceMap::default();
+        let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+        let mut lowering = Lowering::new_with_source_owners(
+            scope,
+            &owner,
+            &std::collections::BTreeMap::new(),
+            &[],
+            &[],
+            scope.types().units().clone(),
+            None,
+            0,
+            &mut occurrences,
+            &mut meter,
+            "fixture",
+        );
+        body(&mut lowering)
+    }
+
+    fn node_key(name: &str, ordinal: u64) -> NodeKey {
+        NodeKey::new(
+            "fixture".to_owned(),
+            vec![PathSegment::Text(name.to_owned())],
+            ordinal,
+        )
+        .expect("a structural fixture key")
+    }
+
+    // ---- next_operand
+
+    #[derive(Debug, PartialEq)]
+    enum Step {
+        Descend(NodeId, usize, usize),
+        Lowered(LeafTerm, Option<usize>),
+        Refused(String),
+    }
+
+    /// `operands` are `1` (an integer literal, lowered inline), or `s` (a
+    /// string literal, which has a node of its own).
+    fn operand_body(operands: &str) -> (CheckedBody, Vec<NodeId>) {
+        let mut nodes = vec![
+            (
+                NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::from(1_i64)))),
+                ValueType::Integer,
+            ),
+            (
+                NodeKind::Literal(CheckedLiteral(Value::String("s".to_owned()))),
+                ValueType::String,
+            ),
+        ];
+        nodes.push(nodes[0].clone());
+        let ids = operands
+            .chars()
+            .map(|operand| CheckedBody::id_at(usize::from(operand == 's')))
+            .collect();
+        (CheckedBody::from_nodes(nodes), ids)
+    }
+
+    fn operand_step(
+        lowering: &mut Lowering<'_>,
+        body: &CheckedBody,
+        ids: &[NodeId],
+        recursive: bool,
+    ) -> Step {
+        let frame = Box::new(OperandsFrame {
+            node: body.root(),
+            operands: Operands::Each(ids),
+            next: 0,
+            terms: Vec::new(),
+            keyed: Keyed::Application(
+                Operator::Binary,
+                Operation::plain("filament.op.integer.add"),
+            ),
+        });
+        let mut frames = Vec::new();
+        let step = if recursive {
+            lowering.next_operand_recursive(frame, &mut frames)
+        } else {
+            lowering.next_operand(frame, &mut frames)
+        };
+        match step {
+            Ok(LowerStep::Descend(node)) => {
+                let Some(LowerFrame::Operands(frame)) = frames.pop() else {
+                    panic!("a descent leaves its frame");
+                };
+                Step::Descend(node.id(), frame.next, frame.terms.len())
+            }
+            Ok(LowerStep::Lowered(leaf)) => Step::Lowered(leaf.term, leaf.edge),
+            Err(refusal) => Step::Refused(format!("{refusal:?}")),
+        }
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_next_operand_matches_recursive() {
+        let scope = scope_with(TypeEnvironment::default(), Vec::new());
+        let mut shapes = vec![String::new()];
+        for length in 1..=4_usize {
+            for bits in 0..(1_usize << length) {
+                shapes.push(
+                    (0..length)
+                        .map(|at| if bits >> at & 1 == 1 { 's' } else { '1' })
+                        .collect(),
+                );
+            }
+        }
+        let (mut inline, mut descended) = (0, 0);
+        for shape in shapes {
+            let (body, ids) = operand_body(&shape);
+            let new = with_lowering(&scope, |lowering| {
+                operand_step(lowering, &body, &ids, false)
+            });
+            let old = with_lowering(&scope, |lowering| operand_step(lowering, &body, &ids, true));
+            assert_eq!(new, old, "{shape:?}");
+            if matches!(new, Step::Descend(..)) {
+                descended += 1;
+            } else {
+                inline += 1;
+            }
+        }
+        assert!(inline >= 2 && descended >= 16, "{inline} {descended}");
+    }
+
+    /// `100,000` integer literal operands are lowered inline by one loop.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_next_operand_deep() {
+        on_small_stack(|| {
+            let scope = scope_with(TypeEnvironment::default(), Vec::new());
+            let (body, _) = operand_body("");
+            let ids = vec![CheckedBody::id_at(0); 100_000];
+            let step = with_lowering(&scope, |lowering| {
+                operand_step(lowering, &body, &ids, false)
+            });
+            assert!(!matches!(step, Step::Descend(..)), "{step:?}");
+        });
+    }
+
+    // ---- member term walks
+
+    /// Levels `0..depth`, each `[ref k, "b" = aggregate(next), ref t]` and
+    /// at the bottom `[ref k]`; `group` adds a group member to each level and
+    /// `dependency` ends the bottom with a dependency reference.
+    fn nested(depth: usize, group: bool, dependency: bool) -> BodyTerm {
+        let key = |level: usize, form: &str| node_key(&format!("{form}{}", level % 3), 0);
+        let mut inner = vec![MemberTerm::reference(key(depth, "k"))];
+        if dependency {
+            inner.push(MemberTerm::Leaf(LeafTerm::DependencyReference {
+                node: NodeRef::from(key(depth, "d")),
+            }));
+        }
+        for level in (0..depth).rev() {
+            let mut members = vec![MemberTerm::reference(key(level, "k"))];
+            if group {
+                members.push(MemberTerm::Group(GroupTerm::new(vec![GroupMember::Leaf(
+                    LeafTerm::reference_node(NodeRef::from(key(level, "g"))),
+                )])));
+            }
+            members.push(MemberTerm::binding(
+                format!("b{}", level % 2),
+                BindingValue::Aggregate(AggregateTerm::new(inner)),
+            ));
+            members.push(MemberTerm::reference(key(level, "t")));
+            inner = members;
+        }
+        BodyTerm::aggregate(inner)
+    }
+
+    fn content(tag: NodeTag, body: BodyTerm) -> NodeContent {
+        NodeContent {
+            node_tag: tag,
+            semantic_form: "fixture",
+            semantic_type: None,
+            declaration: None,
+            owner: None,
+            owner_model: None,
+            body,
+        }
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_walk_member_matches_recursive() {
+        let mut compared = 0;
+        for tag in [NodeTag::Expression, NodeTag::CompositeType] {
+            for depth in 0..=7 {
+                for (group, dependency) in [(false, false), (true, false), (true, true)] {
+                    let content = content(tag, nested(depth, group, dependency));
+                    assert_eq!(
+                        walked_operands(&content),
+                        walked_operands_recursive(&content),
+                        "{depth} {group} {dependency}"
+                    );
+                    compared += 1;
+                }
+            }
+        }
+        assert_eq!(compared, 48);
+    }
+
+    /// A member `100,000` aggregates deep is walked in order by one loop.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_walk_member_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let content = content(NodeTag::Expression, nested(DEPTH, false, false));
+            let operands = walked_operands(&content);
+            let node = |level: usize, form: &str| {
+                PathSegment::Node(node_key(&format!("{form}{}", level % 3), 0))
+            };
+            let mut expected = Vec::new();
+            for level in 0..DEPTH {
+                expected.push(node(level, "k"));
+                expected.push(PathSegment::Text(format!("b{}", level % 2)));
+            }
+            expected.push(node(DEPTH, "k"));
+            for level in (0..DEPTH).rev() {
+                expected.push(node(level, "t"));
+            }
+            assert_eq!(operands, expected);
+        });
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_timed_aggregate_matches_recursive() {
+        let (mut some, mut none) = (0, 0);
+        for depth in 0..=7 {
+            for (group, dependency) in [(false, false), (true, false), (false, true)] {
+                let body = nested(depth, group, dependency);
+                let new = timed_body_operands(&body);
+                assert_eq!(
+                    new,
+                    timed_body_operands_recursive(&body),
+                    "{depth} {group} {dependency}"
+                );
+                if new.is_some() {
+                    some += 1;
+                } else {
+                    none += 1;
+                }
+            }
+        }
+        assert!(some > 4 && none > 4, "{some} {none}");
+    }
+
+    /// A closed timed body `100,000` aggregates deep keys in body order.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_timed_aggregate_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let body = nested(DEPTH, false, false);
+            let operands = timed_body_operands(&body).expect("the body is closed");
+            let key = |level: usize, form: &str| node_key(&format!("{form}{}", level % 3), 0);
+            let mut expected = Vec::new();
+            for level in 0..DEPTH {
+                crate::check::push_timed_reference(&mut expected, &key(level, "k"));
+                crate::check::push_timed_binding(&mut expected, &format!("b{}", level % 2));
+            }
+            crate::check::push_timed_reference(&mut expected, &key(DEPTH, "k"));
+            for level in (0..DEPTH).rev() {
+                crate::check::push_timed_reference(&mut expected, &key(level, "t"));
+            }
+            assert_eq!(operands, expected);
+        });
+    }
+
+    // ---- map key types
+
+    fn map_of(key: ValueType, values: ValueType) -> ValueType {
+        ValueType::Map(std::sync::Arc::new(
+            MapType::new(key, values, None).expect("a leaf key"),
+        ))
+    }
+
+    fn record(level: usize, fields: Vec<FieldDeclaration>) -> CompositeDeclaration {
+        CompositeDeclaration::new(
+            node_key(&format!("r{level}"), 0),
+            format!("R{level}"),
+            CompositeShape::Record(fields),
+        )
+    }
+
+    /// The type-node walk as it was before the map key was a frame of the
+    /// loop (base 499f9b3ddc, verbatim but for the names): the oracle.
+    impl<'a> Lowering<'a> {
+        fn build_type_node_recursive<'v>(
+            &mut self,
+            value_type: &'v ValueType,
+            location: &Location,
+        ) -> Result<NodeRef, SemanticCheckRefusal>
+        where
+            'a: 'v,
+        {
+            let mut frames: Vec<TypeFrame<'v>> = Vec::new();
+            let mut step = TypeStep::Descend(value_type);
+            loop {
+                step = match step {
+                    TypeStep::Descend(value_type) => {
+                        self.descend_recursive(value_type, location, &mut frames)?
+                    }
+                    TypeStep::Built(key) => match frames.pop() {
+                        None => return Ok(key),
+                        Some(TypeFrame::Option) => {
+                            TypeStep::Built(self.option_type(key, location)?)
+                        }
+                        Some(TypeFrame::Collection(collection)) => {
+                            TypeStep::Built(self.collection_type(collection, key, location)?)
+                        }
+                        Some(TypeFrame::Map(map, map_key)) => {
+                            TypeStep::Built(self.map_type(map, map_key, key, location)?)
+                        }
+                        Some(TypeFrame::MapKey(_)) => unreachable!("the old walk has no key frame"),
+                        Some(TypeFrame::Composite(mut composite)) => {
+                            composite.accept(key);
+                            self.advance(composite, location, &mut frames)?
+                        }
+                    },
+                };
+            }
+        }
+
+        /// Start `value_type`'s node: a type with no type inside it
+        /// is built now; an `option`, a collection or a composite not yet built
+        /// pushes its frame and descends into its first inner type.
+        fn descend_recursive<'v>(
+            &mut self,
+            value_type: &'v ValueType,
+            location: &Location,
+            frames: &mut Vec<TypeFrame<'v>>,
+        ) -> Result<TypeStep<'v>, SemanticCheckRefusal>
+        where
+            'a: 'v,
+        {
+            let key = match value_type {
+                ValueType::Option(payload) => {
+                    frames.push(TypeFrame::Option);
+                    return Ok(TypeStep::Descend(payload));
+                }
+                ValueType::Collection(collection) => {
+                    frames.push(TypeFrame::Collection(collection));
+                    return Ok(TypeStep::Descend(collection.element()));
+                }
+                ValueType::Map(map) => {
+                    // FSpec FR-322 "Derived type forms": the `key` binding is
+                    // the node of the map's declared key type (FR-386), built
+                    // before the value type. A key nests no type, so this
+                    // builds one node and recurses no deeper.
+                    // A String key, the only key a package map has (FR-357), is
+                    // the bare Text scalar node: Contract IR reads a map row's
+                    // key node as that scalar (FSpec FR-322).
+                    let key = self.map_key_node_recursive(map.key(), location)?;
+                    frames.push(TypeFrame::Map(map, key));
+                    return Ok(TypeStep::Descend(map.values()));
+                }
+                ValueType::Composite(declaration) => {
+                    return match self.open_composite(declaration.clone(), location)? {
+                        OpenComposite::Built(key) => Ok(TypeStep::Built(key)),
+                        OpenComposite::Open(composite) => self.advance(composite, location, frames),
+                    };
+                }
+                ValueType::Boolean => self.scalar("boolean", location).map(NodeRef::from),
+                ValueType::Integer => self.scalar("integer", location).map(NodeRef::from),
+                ValueType::Int(interval) => {
+                    let base = self.scalar("integer", location)?;
+                    let min = self.integer_literal(interval.lower().clone(), location)?;
+                    let max = self.integer_literal(interval.upper().clone(), location)?;
+                    let node = self.bounded(
+                        "integer_range",
+                        base,
+                        vec![("min", min), ("max", max)],
+                        location,
+                    )?;
+                    let key = require_admitted(node.clone(), location)?;
+                    self.graph
+                        .integer_intervals
+                        .insert((interval.lower().clone(), interval.upper().clone()), key);
+                    Ok(node)
+                }
+                ValueType::Rational(domain) => {
+                    let base = self.scalar("rational", location)?;
+                    let numerator_min =
+                        self.integer_literal(domain.numerator().lower().clone(), location)?;
+                    let numerator_max =
+                        self.integer_literal(domain.numerator().upper().clone(), location)?;
+                    let denominator_min =
+                        self.integer_literal(domain.denominator().lower().clone(), location)?;
+                    let denominator_max =
+                        self.integer_literal(domain.denominator().upper().clone(), location)?;
+                    self.bounded(
+                        "rational_range",
+                        base,
+                        vec![
+                            ("numerator_min", numerator_min),
+                            ("numerator_max", numerator_max),
+                            ("denominator_min", denominator_min),
+                            ("denominator_max", denominator_max),
+                        ],
+                        location,
+                    )
+                }
+                ValueType::Decimal(decimal) => {
+                    let base = self.scalar("decimal", location)?;
+                    let coefficient_min =
+                        self.integer_literal(decimal.lower().clone(), location)?;
+                    let coefficient_max =
+                        self.integer_literal(decimal.upper().clone(), location)?;
+                    let scale_min = self
+                        .integer_literal(Integer::from(u64::from(decimal.min_scale())), location)?;
+                    let scale_max = self
+                        .integer_literal(Integer::from(u64::from(decimal.max_scale())), location)?;
+                    let rounding = self.text_literal(decimal.rounding().as_str(), location)?;
+                    self.bounded(
+                        "decimal_range",
+                        base,
+                        vec![
+                            ("coefficient_min", coefficient_min),
+                            ("coefficient_max", coefficient_max),
+                            ("scale_min", scale_min),
+                            ("scale_max", scale_max),
+                            ("rounding", rounding),
+                        ],
+                        location,
+                    )
+                }
+                ValueType::Float(float) => {
+                    let form = match float.width() {
+                        filament_exact::IeeeWidth::Binary32 => "float32",
+                        filament_exact::IeeeWidth::Binary64 => "float64",
+                    };
+                    let base = self.scalar(form, location)?;
+                    let rounding = self.text_literal(float.rounding().as_str(), location)?;
+                    self.bounded(
+                        "float_rounding",
+                        base,
+                        vec![("rounding", rounding)],
+                        location,
+                    )
+                }
+                ValueType::Text(text) => {
+                    let base = self.scalar("text", location)?;
+                    let min = self.integer_literal(Integer::from(text.min()), location)?;
+                    let max = self.integer_literal(Integer::from(text.max()), location)?;
+                    let profile = self.text_literal(text.profile().as_str(), location)?;
+                    self.bounded(
+                        "text_bounds",
+                        base,
+                        vec![("min", min), ("max", max), ("text_profile", profile)],
+                        location,
+                    )
+                }
+                ValueType::Enum(shape) => {
+                    // FR-092 rule 1: an enum type is its FSpec nominal
+                    // declaration node, `value::enumeration`'s key.
+                    let scope: &'a Scope = self.scope;
+                    if let Some(binding) = scope.enum_binding_of(shape) {
+                        Ok(NodeRef::from(binding.declaration.key()))
+                    } else if let Some(variant) = scope.variant_type_of(shape) {
+                        // FR-360 item 12: a model variant type is its
+                        // `model`/`variant_type` node.
+                        self.variant_type_nodes(variant, location)
+                            .map(NodeRef::from)
+                    } else {
+                        Err(refuse(
+                            location,
+                            CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
+                        ))
+                    }
+                }
+                ValueType::Quantity(unit) => self
+                    .quantity_type(unit.clone(), location)
+                    .map(NodeRef::from),
+                ValueType::CarriedQuantity(carried) => self
+                    .carried_quantity_type(carried, location)
+                    .map(NodeRef::from),
+                ValueType::BoundedQuantity(bounded) => self
+                    .bounded_quantity_type(bounded, location)
+                    .map(NodeRef::from),
+                ValueType::Reference(target) => self
+                    .reference_type(target.clone(), location)
+                    .map(NodeRef::from),
+                // FR-230-AC-71: the clock-place reference is its own native
+                // scalar node, never a reference to an object type.
+                ValueType::ClockReference => {
+                    self.scalar("clock_reference", location).map(NodeRef::from)
+                }
+                // FR-094: a `Population<T>[N]` node is built from its binding's
+                // resolved type form ([`Self::binder_type`]); the checked type
+                // alone carries no `T`.
+                ValueType::Population(_) => Err(fault(location, KeyFault::UntargetedPopulation)),
+                // FR-056: the native String, UUID and Timestamp each a distinct
+                // bare scalar node, as a record or event field carries them.
+                ValueType::String => self.scalar("string", location).map(NodeRef::from),
+                ValueType::Uuid => self.scalar("uuid", location).map(NodeRef::from),
+                ValueType::Timestamp => self.scalar("timestamp", location).map(NodeRef::from),
+                ValueType::Bytes => self.scalar("bytes", location).map(NodeRef::from),
+                ValueType::JsonObject => self.scalar("json_object", location).map(NodeRef::from),
+            }?;
+            Ok(TypeStep::Built(key))
+        }
+        fn map_key_node_recursive<'v>(
+            &mut self,
+            key: &'v ValueType,
+            location: &Location,
+        ) -> Result<NodeRef, SemanticCheckRefusal>
+        where
+            'a: 'v,
+        {
+            match key {
+                ValueType::String => Ok(NodeRef::from(self.scalar("text", location)?)),
+                other => self.build_type_node_recursive(other, location),
+            }
+        }
+    }
+
+    /// The map's node as the old walk built it.
+    fn map_node_recursive(
+        lowering: &mut Lowering<'_>,
+        whole: &ValueType,
+        location: &Location,
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
+        let node = lowering.build_type_node_recursive(whole, location)?;
+        require_admitted(node, location)
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_map_key_node_matches_recursive() {
+        let point = node_key("r0", 0);
+        let scope = scope_with(
+            TypeEnvironment::new(
+                [
+                    record(
+                        0,
+                        vec![FieldDeclaration::new(
+                            "x",
+                            ValueType::Integer,
+                            Presence::Required,
+                        )],
+                    ),
+                    // `R1` holds a map keyed by `R0`, so a key that is a
+                    // record nests a map whose key is a record: the arm the
+                    // key frame serves.
+                    record(
+                        1,
+                        vec![FieldDeclaration::new(
+                            "m",
+                            map_of(ValueType::Composite(point.clone()), ValueType::Integer),
+                            Presence::Required,
+                        )],
+                    ),
+                ],
+                [],
+            )
+            .expect("the record admits"),
+            Vec::new(),
+        );
+        let keys = [
+            ValueType::String,
+            ValueType::Integer,
+            ValueType::Boolean,
+            ValueType::Composite(point),
+            ValueType::Composite(node_key("r1", 0)),
+        ];
+        let values = [
+            ValueType::Integer,
+            ValueType::String,
+            ValueType::option(ValueType::Boolean),
+            map_of(ValueType::String, ValueType::Integer),
+            map_of(
+                ValueType::Integer,
+                map_of(ValueType::Boolean, ValueType::String),
+            ),
+        ];
+        let location = generated_location();
+        let mut built = std::collections::BTreeSet::new();
+        for key in &keys {
+            for value in &values {
+                let whole = map_of(key.clone(), value.clone());
+                let (new, old) = with_lowering(&scope, |lowering| {
+                    let new = lowering.type_node(&whole, &location);
+                    let old = map_node_recursive(lowering, &whole, &location);
+                    (new, old)
+                });
+                assert_eq!(
+                    new.as_ref()
+                        .map(ToString::to_string)
+                        .map_err(|e| format!("{e:?}")),
+                    old.as_ref()
+                        .map(ToString::to_string)
+                        .map_err(|e| format!("{e:?}")),
+                    "{whole:?}"
+                );
+                built.insert(new.expect("the map keys").to_string());
+            }
+        }
+        assert_eq!(built.len(), keys.len() * values.len());
+    }
+
+    /// A map whose key is a record holding a map keyed by a record, `100,000`
+    /// records deep, builds its type node in one loop.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_map_key_node_deep() {
+        const DEPTH: usize = 100_000;
+        let mut records = vec![record(
+            0,
+            vec![FieldDeclaration::new(
+                "x",
+                ValueType::Integer,
+                Presence::Required,
+            )],
+        )];
+        for level in 1..=DEPTH {
+            records.push(record(
+                level,
+                vec![FieldDeclaration::new(
+                    "m",
+                    map_of(
+                        ValueType::Composite(node_key(&format!("r{}", level - 1), 0)),
+                        ValueType::Integer,
+                    ),
+                    Presence::Required,
+                )],
+            ));
+        }
+        let types = TypeEnvironment::new(records, []).expect("the records admit");
+        on_small_stack(move || {
+            let scope = scope_with(types, Vec::new());
+            let top = map_of(
+                ValueType::Composite(node_key(&format!("r{DEPTH}"), 0)),
+                ValueType::Integer,
+            );
+            let location = generated_location();
+            with_lowering(&scope, |lowering| {
+                lowering.type_node(&top, &location).expect("the map keys");
+            });
+        });
+    }
+}

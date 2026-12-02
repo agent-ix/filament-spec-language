@@ -60,10 +60,12 @@ specifies. They do not make a model structural node or package key a byte
 preimage: FR-259-AC-2 and AC-4 retire those preimages, so model admission does
 not use those keys to exercise `identity.input_bytes`.
 
-- Model normalization SHALL charge `model.declaration_records` one record for
-  each declared type, field, operation, operation parameter, operation result
-  and frame entry (`modifies`, `creates`, `deletes`), so that an entry
-  counted by the legacy `entries` limit is counted here.
+- Model normalization SHALL charge `model.declaration_records` once for each
+  declaration record intake builds from a domain-package IR node: object type,
+  field, relationship, operation, clause, population, part, port, interface,
+  connection or allocation. Operation parameters, operation results, frame
+  entries (`modifies`, `creates`, `deletes`) and nested variant cases do not
+  each add a declaration-record charge.
 - `model.sequence_maximum` is a member of FSL's model intake limits, an FSL-owned
   member beside the intake limits type of FR-260 (not a field of FSpec's
   `ModelNormalizationLimitsV1`, which FSL cannot extend), set through the library
@@ -92,7 +94,7 @@ not use those keys to exercise `identity.input_bytes`.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-506-AC-1 | A package of N model records, with one field per type, one operation with one parameter, one result and one `modifies`, one `creates` and one `deletes` entry, charges `model.declaration_records` exactly its count of declared types, fields, operations, parameters, results and frame entries: with the limit set to that count the package admits, with the count less one it is `resource_exhausted` at `model.declaration_records` and nothing is published, and with 0 it is `resource_exhausted` (zero never disables). | Test (TC-1301) |
+| FR-506-AC-1 | A package with three top-level declaration records (two types and one population), two fields and one operation charges `model.declaration_records` exactly 6; its one parameter, one result and three frame entries do not add charges. With the limit set to 6 the package admits, with 5 it is `resource_exhausted` at `model.declaration_records` and nothing is published, and with 0 it is `resource_exhausted` (zero never disables). | Test (TC-1301) |
 | FR-506-AC-2 | A field with multiplicity upper bound 10,000, a nested option of a sequence of maximum 10,000, and an unused declaration with maximum 10,000 all admit at the default; the same shapes with maximum 10,001 each refuse `resource_exhausted` naming `model.sequence_maximum`, 10,000 and 10,001, the unused one included; setting `model.sequence_maximum` to 10,001 admits all three. The refusal exits 22. | Test (TC-1301) |
 | FR-506-AC-3 | `model.sequence_maximum` 0 refuses every package that declares any collection; a limit of 3 admits a maximum 3 and refuses 4 at the exact boundary. | Test (TC-1301) |
 | FR-506-AC-4 | A Text value type with `maxLength` 1,048,576 admits and with 1,048,577 refuses `unsupported_construct`/`declaration-form` naming the bound, whatever the limits. | Test (TC-1301) |

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-485: in-process checked-closure acquisition and application through the replay facade.
 
+use ix_trace_rs::implements;
+
 use filament_checked::node::NodeKind;
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use filament_eval::{
-    Admission, Body, BodyFactory, BodyFailure, CallFailure, Evaluation, LiveContext, Progress,
-    Registry, Resume, Session, SessionLimits, Signature, Transition,
+    Admission, BodyFactory, CallFailure, Evaluation, Progress, Registry, Session, SessionLimits,
+    Signature,
 };
 use filament_exact::{
     Identifier, Meter, NodeKey, Origin as OccurrenceOrigin, Presence, Role, UnionMember, Value,
@@ -515,11 +515,11 @@ impl CheckedClosureHandle {
     }
 
     /// Create a fresh registry over the designated FSL adapter and leaf scheduler.
+    #[implements("FR-284-AC-4")]
     pub fn registry(&self) -> ApplicationRegistry {
         ApplicationRegistry {
             acquisition: Arc::clone(&self.acquisition),
             inner: Registry::new(PackageClosure::new(Arc::clone(&self.package))),
-            host_bindings: BTreeSet::new(),
         }
     }
 }
@@ -536,7 +536,7 @@ fn has_node(package: &CheckedPackage, node: &NodeKey) -> bool {
 /// signature and its nested record, tuple and union members. Any broken link
 /// in the checked owner's own descriptor makes the result inconsistent.
 fn reachable_composites(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     signature: &Signature,
 ) -> Result<BTreeSet<NodeKey>, ()> {
     let mut pending = signature
@@ -881,11 +881,11 @@ pub enum ApplicationBeginRefusal {
 pub struct ApplicationRegistry {
     acquisition: Arc<()>,
     inner: Registry<Adapter>,
-    host_bindings: BTreeSet<NodeKey>,
 }
 
 impl ApplicationRegistry {
     /// Bind a generated body after checking acquisition identity.
+    #[implements("FR-284-AC-4")]
     pub fn register(
         &mut self,
         selection: &CallableSelection,
@@ -895,21 +895,16 @@ impl ApplicationRegistry {
         if !Arc::ptr_eq(&self.acquisition, &selection.acquisition) {
             return Err(SelectionRefusal::WrongAcquisition);
         }
-        let admission = self.inner.register(
-            selection.key.clone(),
-            signature,
-            ChildRequestTrackingFactory(factory),
-        );
-        if admission == Admission::Accepted {
-            self.host_bindings.insert(selection.key.clone());
-        }
-        Ok(admission)
+        Ok(self
+            .inner
+            .register(selection.key.clone(), signature, factory))
     }
 
     /// Begin a call under the leaf's admission and permanent sealing rules.
     ///
     /// The caller's `limits` are forwarded unchanged; set `held` when an
     /// enclosing application already owns live frames.
+    #[implements("FR-284-AC-4", "FR-485-AC-19")]
     pub fn begin_call<'a>(
         &mut self,
         selection: &CallableSelection,
@@ -921,8 +916,6 @@ impl ApplicationRegistry {
         if !Arc::ptr_eq(&self.acquisition, &selection.acquisition) {
             return Err(ApplicationBeginRefusal::WrongAcquisition);
         }
-        let host_root = self.host_bindings.contains(&selection.key);
-        let child_requested = Arc::new(AtomicBool::new(false));
         self.inner
             .begin_call(
                 selection.key.clone(),
@@ -931,12 +924,7 @@ impl ApplicationRegistry {
                 &environment.0,
                 meter,
             )
-            .map(|inner| CheckedApplicationSession {
-                inner,
-                host_root,
-                held: limits.held,
-                child_requested,
-            })
+            .map(|inner| CheckedApplicationSession { inner })
             .map_err(ApplicationBeginRefusal::Call)
     }
 
@@ -944,6 +932,7 @@ impl ApplicationRegistry {
     ///
     /// Use [`Self::begin_call`] when this call inherits a caller's bound or
     /// held live-occurrence count.
+    #[implements("FR-284-AC-4")]
     pub fn begin_call_default<'a>(
         &mut self,
         selection: &CallableSelection,
@@ -969,32 +958,15 @@ impl ApplicationRegistry {
 /// A live leaf application whose meter belongs to its caller.
 pub struct CheckedApplicationSession<'a> {
     inner: Session<'a, Adapter>,
-    host_root: bool,
-    held: u64,
-    child_requested: Arc<AtomicBool>,
 }
 
 impl<'a> CheckedApplicationSession<'a> {
     /// Take one leaf transition, consuming this session.
+    #[implements("FR-284-AC-4")]
     pub fn step(self) -> CheckedApplicationProgress<'a> {
-        let host_root = self.host_root;
-        let held = self.held;
-        let child_requested = Arc::clone(&self.child_requested);
-        // Every admitted frame charges at least one occurrence, so a count
-        // above `held` proves the registered root was pushed successfully.
-        let host_root_opened = host_root && self.inner.live_occurrences() > held;
-        let _active_request = ActiveChildRequest::enter(Arc::clone(&child_requested));
         match self.inner.step() {
-            Progress::Runnable(inner) => CheckedApplicationProgress::Runnable(Self {
-                inner,
-                host_root,
-                held,
-                child_requested,
-            }),
-            Progress::Terminal(result) => {
-                let count_host_root = host_root_opened && child_requested.load(Ordering::Relaxed);
-                CheckedApplicationProgress::Terminal(account_for_host_root(result, count_host_root))
-            }
+            Progress::Runnable(inner) => CheckedApplicationProgress::Runnable(Self { inner }),
+            Progress::Terminal(result) => CheckedApplicationProgress::Terminal(result),
         }
     }
 
@@ -1008,80 +980,6 @@ impl<'a> CheckedApplicationSession<'a> {
             }
         }
     }
-}
-
-struct ChildRequestTrackingFactory<F>(F);
-
-impl<F: BodyFactory> BodyFactory for ChildRequestTrackingFactory<F> {
-    fn begin(&self) -> Box<dyn Body> {
-        Box::new(ChildRequestTrackingBody(self.0.begin()))
-    }
-}
-
-struct ChildRequestTrackingBody(Box<dyn Body>);
-
-impl Body for ChildRequestTrackingBody {
-    fn resume(
-        &mut self,
-        input: Resume,
-        context: &mut LiveContext,
-        meter: &mut Meter,
-    ) -> Result<Transition, BodyFailure> {
-        let transition = self.0.resume(input, context, meter)?;
-        if matches!(&transition, Transition::Call(_)) {
-            ACTIVE_CHILD_REQUEST.with(|active| {
-                if let Some(tracker) = active.borrow().as_ref() {
-                    tracker.store(true, Ordering::Relaxed);
-                }
-            });
-        }
-        Ok(transition)
-    }
-}
-
-thread_local! {
-    // Body::resume has no session argument; this scoped tracker keeps child
-    // requests associated with the CheckedApplicationSession being stepped.
-    static ACTIVE_CHILD_REQUEST: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
-}
-
-struct ActiveChildRequest(Option<Arc<AtomicBool>>);
-
-impl ActiveChildRequest {
-    fn enter(tracker: Arc<AtomicBool>) -> Self {
-        let previous = ACTIVE_CHILD_REQUEST.with(|active| active.replace(Some(tracker)));
-        Self(previous)
-    }
-}
-
-impl Drop for ActiveChildRequest {
-    fn drop(&mut self) {
-        ACTIVE_CHILD_REQUEST.with(|active| {
-            active.replace(self.0.take());
-        });
-    }
-}
-
-/// A live-occurrence stop inside a child frame terminates before the scheduler
-/// resumes its host caller. Count that registered root once, matching the
-/// caller frame retained by the interpreted Machine path.
-fn account_for_host_root(
-    result: Result<Evaluation, CallFailure>,
-    count_host_caller: bool,
-) -> Result<Evaluation, CallFailure> {
-    result.map(|mut evaluation| {
-        if count_host_caller
-            && matches!(
-                &evaluation.outcome,
-                filament_eval::FamilyOutcome::Evaluated(
-                    filament_exact::Outcome::Incomplete(incomplete),
-                ) if incomplete.limit_kind == filament_exact::LimitKind::LiveOccurrences
-            )
-        {
-            evaluation.frame_depth = evaluation.frame_depth.saturating_add(1);
-        }
-        evaluation
-    })
 }
 
 /// The runnable or terminal state of one leaf step.
@@ -1650,7 +1548,9 @@ mod tests {
         let name =
             crate::QualifiedName::new(vec![crate::Identifier::new("f").expect("identifier")])
                 .expect("function name");
+        let parser_context = fsl_cst::ParserContext::new();
         let site = crate::call_site(
+            &parser_context,
             identity("unit"),
             crate::CallSiteUnit::new("fixture", "unit.native", source.as_bytes()),
             [],

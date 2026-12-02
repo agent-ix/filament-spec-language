@@ -13,6 +13,8 @@
 use ix_trace_rs::trace;
 use std::collections::HashMap;
 
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ChargePoint, Integer, Meter, Rational, ScalarLimits, Undefined};
 use fsl_eval::automaton::{translate_position_negation, Atom, Letter, TimedClaim};
 use fsl_eval::temporal::{
@@ -21,8 +23,8 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_clauses, Activation, CheckedTemporalClause, ClockOp, FormulaNode, FormulaNodeId,
-    ModelTimeSource, PackageDeclarations, TemporalProfile, TimeSourceKind, SCALAR_LIMITS_UNLIMITED,
+    check_clauses, CheckedTemporalClause, FormulaNode, ModelTimeSource, PackageDeclarations,
+    TemporalProfile, TimeSourceKind, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input};
@@ -35,7 +37,8 @@ const TIMED: &str = "filament.temporal.timed/v1";
 
 pub(crate) struct Fixture {
     text: String,
-    pub(crate) clause: CheckedTemporalClause,
+    pub(crate) clause: filament_checked::model::temporal::CheckedTemporalClause,
+    pub(crate) source_clause: CheckedTemporalClause,
 }
 
 /// The clause `C` under the timed profile over `c: M::Counter`, `M` timed in
@@ -46,6 +49,7 @@ pub(crate) fn timed(body: &str) -> Fixture {
 
 /// [`timed`] under `activation`.
 pub(crate) fn timed_on(activation: &str, body: &str) -> Fixture {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = counters_document(vec![increment()], false);
     let packages = package_input([document.as_slice()]).unwrap();
     let text = format!(
@@ -59,6 +63,7 @@ pub(crate) fn timed_on(activation: &str, body: &str) -> Fixture {
          temporal C using t0 over (c: M::Counter) clock \"model-time\" {activation} {{ {body} }}\n",
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -109,7 +114,12 @@ pub(crate) fn timed_on(activation: &str, body: &str) -> Fixture {
         other => panic!("{body}: one checked clause, not {other:?}"),
     };
     assert_eq!(clause.profile(), TemporalProfile::Timed);
-    Fixture { text, clause }
+    let evaluator_clause = clause.evaluator_view();
+    Fixture {
+        text,
+        clause: evaluator_clause,
+        source_clause: clause,
+    }
 }
 
 /// Reads `holds(c.level = k)` over the trace's `c.level` at each position.
@@ -127,8 +137,12 @@ impl TemporalLetters for Levels<'_> {
         position: TemporalPosition,
         _meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
-        let Some(FormulaNode::Holds { span }) =
-            self.fixture.clause.formula().nodes().get(atom.index())
+        let Some(FormulaNode::Holds { span }) = self
+            .fixture
+            .source_clause
+            .formula()
+            .nodes()
+            .get(atom.index())
         else {
             panic!("the letter reads only holds atoms");
         };
@@ -328,7 +342,7 @@ fn timed_traces_and_timed_clauses_are_read_by_the_timed_evaluator_only() {
             &mut meter
         ),
         Err(TemporalRefusal::ProfileNotEvaluated {
-            profile: TemporalProfile::Timed
+            profile: filament_checked::model::temporal::TemporalProfile::Timed
         })
     );
 }
@@ -631,7 +645,7 @@ fn the_position_negation_answers_to_the_timed_evaluator() {
             .iter()
             .map(|node| {
                 let Some(FormulaNode::Holds { span }) =
-                    fixture.clause.formula().nodes().get(node.index())
+                    fixture.source_clause.formula().nodes().get(node.index())
                 else {
                     panic!("{body}: an atom is a holds atom");
                 };
@@ -1306,7 +1320,7 @@ fn levels_of(fixture: &Fixture, atoms: &[FormulaNodeId]) -> Vec<i64> {
         .iter()
         .map(|node| {
             let Some(FormulaNode::Holds { span }) =
-                fixture.clause.formula().nodes().get(node.index())
+                fixture.source_clause.formula().nodes().get(node.index())
             else {
                 panic!("an atom is a holds atom");
             };
@@ -1346,7 +1360,10 @@ fn evaluator_refutes(
     loop_start: usize,
     period: u64,
 ) -> bool {
-    let each = matches!(fixture.clause.activation(), Activation::Each { .. });
+    let each = matches!(
+        fixture.source_clause.activation(),
+        fsl_semantics::check::Activation::Each { .. }
+    );
     let copies = if each { 12 / period + 2 } else { 0 };
     let (mut long_stamps, mut long_levels) = (stamps.to_vec(), levels.to_vec());
     for copy in 1..=copies {

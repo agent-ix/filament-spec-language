@@ -7,6 +7,7 @@ use fsl_foundation::diagnostic::Code;
 
 use crate::reference_budget::{NormalizationReferenceBudget, PhysicalReferenceBudget};
 use crate::reference_codec::{ReferenceCodecError, ReferenceFailure};
+use ix_trace_rs::implements;
 
 pub(crate) fn catalog_refusal(
     cause: fsl_package::ReferenceCatalogError,
@@ -104,7 +105,7 @@ pub(crate) fn write_run_value(
             enums,
             variants,
             enum_members,
-            fsl_foundation::IdentityLimits {
+            filament_semantic_value::identity_limits::IdentityLimits {
                 input_bytes: u64::MAX,
             },
         ),
@@ -204,9 +205,14 @@ pub(crate) fn take_normalization_refusal(
     })
 }
 
+/// The catalog code of a codec refusal. A well-formed reference the selected
+/// observation does not hold is a dangling reference, the one code its cause
+/// `absent-target-in-complete-population` belongs to (FR-106).
+#[implements("FR-940-AC-62")]
 pub(crate) fn reference_error_code(error: &ReferenceCodecError) -> Code {
     use fsl_semantics::model::observation::AdmissionFailure;
     match error {
+        ReferenceCodecError::HelperUnavailable { .. } => Code::UnknownRequiredFeature,
         ReferenceCodecError::IdentityCopy { cause, .. } => match cause {
             filament_exact::IdentityCopyError::Policy(source) => key_code(source),
             filament_exact::IdentityCopyError::Allocation { .. }
@@ -228,12 +234,14 @@ pub(crate) fn reference_error_code(error: &ReferenceCodecError) -> Code {
         ReferenceCodecError::Refused { reason, .. } => match reason {
             ReferenceFailure::MalformedWire
             | ReferenceFailure::UnknownDeclaration
+            | ReferenceFailure::MissingObservation
             | ReferenceFailure::InvalidIdentity
             | ReferenceFailure::MissingPopulation
             | ReferenceFailure::WrongPopulation => Code::InvalidRuntimeInput,
-            ReferenceFailure::ForeignCatalog | ReferenceFailure::IncompatibleUniverse => {
-                Code::ForeignReference
-            }
+            ReferenceFailure::UnknownObject => Code::DanglingReference,
+            ReferenceFailure::ForeignCatalog
+            | ReferenceFailure::ForeignObservation
+            | ReferenceFailure::IncompatibleUniverse => Code::ForeignReference,
             ReferenceFailure::DepthLimit => Code::ResourceExhausted,
         },
         ReferenceCodecError::Key { source, .. } => key_code(source),
@@ -256,7 +264,8 @@ fn key_code(error: &ModelKeyError) -> Code {
 
 pub(crate) fn reference_error_pointer(error: &ReferenceCodecError) -> &str {
     match error {
-        ReferenceCodecError::Normalization { pointer, .. }
+        ReferenceCodecError::HelperUnavailable { pointer, .. }
+        | ReferenceCodecError::Normalization { pointer, .. }
         | ReferenceCodecError::IdentityCopy { pointer, .. }
         | ReferenceCodecError::Universe { pointer, .. }
         | ReferenceCodecError::Native { pointer, .. }
@@ -266,9 +275,25 @@ pub(crate) fn reference_error_pointer(error: &ReferenceCodecError) -> &str {
     }
 }
 
+pub(crate) fn reference_helper_details(
+    error: &ReferenceCodecError,
+) -> Option<(&'static str, &'static str)> {
+    let ReferenceCodecError::HelperUnavailable {
+        helper, tracking, ..
+    } = error
+    else {
+        return None;
+    };
+    let helper = match helper {
+        crate::ReferenceHelper::RationalConstruction => "rational-construction",
+    };
+    Some((helper, *tracking))
+}
+
 pub(crate) fn reference_error_cause(error: &ReferenceCodecError) -> Option<&'static str> {
     use fsl_semantics::model::observation::AdmissionFailure;
     match error {
+        ReferenceCodecError::HelperUnavailable { .. } => Some("helper-unavailable"),
         ReferenceCodecError::Normalization { .. } => Some("normalization-limit"),
         ReferenceCodecError::Native { cause, .. } => match cause {
             AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
@@ -281,6 +306,9 @@ pub(crate) fn reference_error_cause(error: &ReferenceCodecError) -> Option<&'sta
                 "wrong-value-kind"
             }
             ReferenceFailure::ForeignCatalog => "foreign-model-selection",
+            ReferenceFailure::ForeignObservation => "foreign-observation",
+            ReferenceFailure::MissingObservation => "missing-observation",
+            ReferenceFailure::UnknownObject => "absent-target-in-complete-population",
             ReferenceFailure::IncompatibleUniverse => "foreign-universe",
             ReferenceFailure::InvalidIdentity => "invalid-value",
             ReferenceFailure::MissingPopulation => "missing-member",
@@ -306,12 +334,75 @@ pub(crate) fn reference_cancel_cause(
             cause: filament_exact::IdentityCopyError::Policy(ModelKeyError::Cancelled(cause)),
             ..
         } => Some(*cause),
-        ReferenceCodecError::Normalization { .. }
+        ReferenceCodecError::HelperUnavailable { .. }
+        | ReferenceCodecError::Normalization { .. }
         | ReferenceCodecError::IdentityCopy { .. }
         | ReferenceCodecError::Universe { .. }
         | ReferenceCodecError::Key { .. }
         | ReferenceCodecError::Native { .. }
         | ReferenceCodecError::Refused { .. }
         | ReferenceCodecError::Transition { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-277-AC-15")]
+    #[test]
+    fn unavailable_rational_helper_keeps_its_typed_tracking_and_nested_member() {
+        let error = ReferenceCodecError::HelperUnavailable {
+            helper: crate::ReferenceHelper::RationalConstruction,
+            tracking: "QSL-3916",
+            pointer: "/task_product/queue_bounds/1/interarrival".to_owned(),
+        };
+        assert_eq!(reference_error_code(&error), Code::UnknownRequiredFeature);
+        assert_eq!(reference_error_cause(&error), Some("helper-unavailable"));
+        assert_eq!(reference_cancel_cause(&error), None);
+        let refusal = crate::spine::RunRefusal::Reference(Box::new(error));
+        assert_eq!(refusal.code(), Code::UnknownRequiredFeature);
+        assert_eq!(
+            refusal.details(),
+            serde_json::json!({
+                "path": "/task_product/queue_bounds/1/interarrival",
+                "helper": "rational-construction",
+                "tracking": "QSL-3916",
+            })
+            .as_object()
+            .cloned(),
+        );
+    }
+
+    #[trace("FR-940-AC-62")]
+    #[test]
+    fn observation_membership_refusals_keep_their_code_cause_and_member_pointer() {
+        for (reason, code, cause) in [
+            (
+                ReferenceFailure::MissingObservation,
+                Code::InvalidRuntimeInput,
+                "missing-observation",
+            ),
+            (
+                ReferenceFailure::ForeignObservation,
+                Code::ForeignReference,
+                "foreign-observation",
+            ),
+            (
+                ReferenceFailure::UnknownObject,
+                Code::DanglingReference,
+                "absent-target-in-complete-population",
+            ),
+        ] {
+            let error = ReferenceCodecError::Refused {
+                reason,
+                pointer: "/receiver/identity".to_owned(),
+            };
+            assert_eq!(reference_error_code(&error), code);
+            assert_eq!(reference_error_cause(&error), Some(cause));
+            assert_eq!(reference_error_pointer(&error), "/receiver/identity");
+            assert_eq!(reference_cancel_cause(&error), None);
+        }
     }
 }

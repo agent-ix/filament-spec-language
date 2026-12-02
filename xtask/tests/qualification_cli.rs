@@ -49,6 +49,79 @@ fn copy_fixture(temp: &TempDir) -> PathBuf {
     root.to_path_buf()
 }
 
+#[derive(Clone, Copy)]
+enum EmptyScopeCorpus {
+    MonitorOnly,
+    LanguageWithUnknownProfile,
+    Mixed,
+}
+
+fn write_empty_scope_corpus(temp: &TempDir, kind: EmptyScopeCorpus) -> PathBuf {
+    let corpus = copy_fixture(temp);
+    let corpus_file = corpus.join("complete-v1.json");
+    let mut value: Value = serde_json::from_slice(&fs::read(&corpus_file).unwrap()).unwrap();
+    let mut monitor_capability = value["coverage"]["primary"][0].clone();
+    monitor_capability["capability_id"] = Value::String("CAP-F".into());
+    monitor_capability["applicability"]["consumer_types"] = serde_json::json!(["monitor"]);
+    let mut monitor_vector = value["vectors"][0].clone();
+    monitor_vector["capability_id"] = Value::String("CAP-F".into());
+    monitor_vector["subject"]["consumer_type"] = Value::String("monitor".into());
+    monitor_vector["applicability"]["consumer_types"] = serde_json::json!(["monitor"]);
+
+    match kind {
+        EmptyScopeCorpus::MonitorOnly => {
+            value["coverage"]["primary"] = serde_json::json!([monitor_capability]);
+            value["vectors"] = serde_json::json!([monitor_vector]);
+            value["coverage"]["consumer_rollups"] = serde_json::json!([{
+                "consumer_type": "monitor",
+                "capability_ids": ["CAP-F"]
+            }]);
+        }
+        EmptyScopeCorpus::LanguageWithUnknownProfile => {
+            let mut capability = value["coverage"]["primary"][0].clone();
+            capability["capability_id"] = Value::String("CAP-G".into());
+            capability["applicability"]["consumer_types"] = serde_json::json!(["language"]);
+            capability["applicability"]["semantic_profiles"] =
+                serde_json::json!(["filament.profile.absent/v1"]);
+            let mut vector = value["vectors"][0].clone();
+            vector["capability_id"] = Value::String("CAP-G".into());
+            vector["subject"]["consumer_type"] = Value::String("language".into());
+            vector["subject"]["operation"] = Value::String("compile".into());
+            vector["applicability"]["consumer_types"] = serde_json::json!(["language"]);
+            value["coverage"]["primary"] = serde_json::json!([capability]);
+            value["vectors"] = serde_json::json!([vector]);
+            value["coverage"]["consumer_rollups"] = serde_json::json!([{
+                "consumer_type": "language",
+                "capability_ids": ["CAP-G"]
+            }]);
+        }
+        EmptyScopeCorpus::Mixed => {
+            let mut language_capability = value["coverage"]["primary"][0].clone();
+            language_capability["capability_id"] = Value::String("CAP-G".into());
+            language_capability["applicability"]["consumer_types"] =
+                serde_json::json!(["language"]);
+            language_capability["applicability"]["semantic_profiles"] =
+                serde_json::json!(["filament.profile.absent/v1"]);
+            let mut language_vector = value["vectors"][0].clone();
+            language_vector["id"] = Value::String("CAP-G-vector".into());
+            language_vector["capability_id"] = Value::String("CAP-G".into());
+            language_vector["subject"]["consumer_type"] = Value::String("language".into());
+            language_vector["subject"]["operation"] = Value::String("compile".into());
+            language_vector["applicability"]["consumer_types"] = serde_json::json!(["language"]);
+            value["coverage"]["primary"] =
+                serde_json::json!([monitor_capability, language_capability]);
+            value["vectors"] = serde_json::json!([monitor_vector, language_vector]);
+            value["coverage"]["consumer_rollups"] = serde_json::json!([
+                {"consumer_type":"monitor", "capability_ids":["CAP-F"]},
+                {"consumer_type":"language", "capability_ids":["CAP-G"]}
+            ]);
+        }
+    }
+    value["coverage"]["criteria_rollups"] = serde_json::json!([]);
+    write_canonical(&corpus_file, &value);
+    corpus
+}
+
 fn write_canonical(path: &Path, value: &Value) {
     let bytes = serde_json_canonicalizer::to_vec(value).expect("canonical corpus");
     fs::write(path, bytes).expect("write canonical corpus");
@@ -109,19 +182,22 @@ fn qualify_scoped_passing_capability_keeps_all_gate_parts() {
         .as_array_mut()
         .unwrap()
         .push(refusal_rollup);
-    value["vectors"].as_array_mut().unwrap().push(serde_json::json!({
-        "id": "V1-SRC-003-ill-typed-refusal",
-        "capability_id": "V1-SRC-003",
-        "class": "refusal",
-        "subject": {"consumer_type": "language", "operation": "compile"},
-        "applicability": {"consumer_types": ["language"]},
-        "input": {"files": [{"kind": "source", "path": "inputs/refusal.native"}]},
-        "expected": {
-            "disposition": "refusal",
-            "code": "ill_typed",
-            "cause": "type-mismatch"
-        }
-    }));
+    value["vectors"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "V1-SRC-003-ill-typed-refusal",
+            "capability_id": "V1-SRC-003",
+            "class": "refusal",
+            "subject": {"consumer_type": "language", "operation": "compile"},
+            "applicability": {"consumer_types": ["language"]},
+            "input": {"files": [{"kind": "source", "path": "inputs/refusal.native"}]},
+            "expected": {
+                "disposition": "refusal",
+                "code": "ill_typed",
+                "cause": "type-mismatch"
+            }
+        }));
     write_canonical(&corpus_file, &value);
 
     let passing = run(&["qualify", "--corpus", corpus.to_str().unwrap()]);
@@ -134,7 +210,10 @@ fn qualify_scoped_passing_capability_keeps_all_gate_parts() {
     assert_eq!(control.status.code(), Some(1), "{}", utf8(&control.stderr));
     let control_report: Value = serde_json::from_slice(&control.stdout).expect("JSON report");
     assert_eq!(control_report["verdict"], "not-qualified");
-    assert_eq!(control_report["scope"], serde_json::json!(["V1-SRC-003", "V1-TOOL-004"]));
+    assert_eq!(
+        control_report["scope"],
+        serde_json::json!(["V1-SRC-003", "V1-TOOL-004"])
+    );
     assert_eq!(control_report["capabilities"][0]["outcome"], "failed");
 
     let output = run(&[
@@ -161,7 +240,7 @@ fn qualify_scoped_passing_capability_keeps_all_gate_parts() {
         .find(|part| part["part"] == "parity")
         .expect("backend parity remains in the verdict");
     assert_eq!(lifecycle["result"], "passed");
-    assert_eq!(parity["result"], "no-backend");
+    assert_eq!(parity["result"], "passed");
 }
 
 #[test]
@@ -225,6 +304,42 @@ fn qualify_refuses_a_schema_invalid_corpus_before_execution() {
         "a refusal has no verdict or report"
     );
     assert!(utf8(&output.stderr).contains("expected"));
+}
+
+#[test]
+#[trace("TC-881", "FR-353-AC-5")]
+fn qualify_empty_default_scope_refusal_names_cause_and_resolved_scope() {
+    for kind in [
+        EmptyScopeCorpus::MonitorOnly,
+        EmptyScopeCorpus::LanguageWithUnknownProfile,
+        EmptyScopeCorpus::Mixed,
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let corpus = write_empty_scope_corpus(&temp, kind);
+        for text_mode in [false, true] {
+            let mut arguments = vec!["qualify", "--corpus", corpus.to_str().unwrap()];
+            if text_mode {
+                arguments.push("--text");
+            }
+            let output = run(&arguments);
+
+            assert_eq!(output.status.code(), Some(2), "{}", utf8(&output.stderr));
+            assert!(
+                output.stdout.is_empty(),
+                "a refusal has no verdict or report"
+            );
+            assert!(
+                utf8(&output.stderr).contains("empty-scope"),
+                "{}",
+                utf8(&output.stderr)
+            );
+            assert!(
+                utf8(&output.stderr).contains("resolved-scope"),
+                "{}",
+                utf8(&output.stderr)
+            );
+        }
+    }
 }
 
 #[test]

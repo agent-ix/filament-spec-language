@@ -55,7 +55,7 @@ fn history_updates_select_their_own_pre_and_post_observations() {
             let mut meter = Meter::new(UNLIMITED);
             let evaluation = fsl_eval::value::evaluate_history_update(
                 &world.package,
-                &update.expression,
+                &update.expression.evaluator_view(),
                 (&pre, &post),
                 vec![
                     Value::Reference(world.reference("Slot", "s0")),
@@ -107,7 +107,7 @@ fn history_reads_use_the_observed_history_value_and_refuse_a_missing_field() {
         let mut meter = Meter::new(UNLIMITED);
         let evaluation = evaluate_refinement_row(
             &world.package,
-            &field.expression,
+            &field.expression.evaluator_view(),
             &environment,
             vec![Value::Reference(receiver.clone())],
             &mut meter,
@@ -130,7 +130,7 @@ fn history_reads_use_the_observed_history_value_and_refuse_a_missing_field() {
     let mut meter = Meter::new(UNLIMITED);
     let missing = evaluate_refinement_row(
         &world.package,
-        &field.expression,
+        &field.expression.evaluator_view(),
         &world.observe(&state),
         vec![Value::Reference(receiver)],
         &mut meter,

@@ -10,7 +10,7 @@ use filament_exact::{
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckCause, CheckRefusal, Obligation};
+use fsl_semantics::check::{CheckCause, Obligation, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
@@ -34,13 +34,13 @@ fn units_and(functions: &str) -> String {
 
 /// The one refusal `functions` check with. The unit is refused whole, so no
 /// package, checked graph or node exists, and checking runs under no charge.
-fn refusal(functions: &str) -> CheckRefusal {
+fn refusal(functions: &str) -> SemanticCheckRefusal {
     let mut refusals = package_with(&units_and(functions)).expect_err("the unit refuses");
     assert_eq!(refusals.len(), 1, "{refusals:?}");
     refusals.remove(0)
 }
 
-fn assert_at(refusal: &CheckRefusal, path: &[usize]) {
+fn assert_at(refusal: &SemanticCheckRefusal, path: &[usize]) {
     assert_eq!(
         refusal.location,
         Location::at(refusal.location.origin.clone(), path),
@@ -122,6 +122,25 @@ fn a_quantity_negation_evaluates_to_the_exact_negation_in_its_own_unit() {
     assert_eq!(quantity(&package, "b").magnitude(), &integer(-1));
     // In `ms`, not in the root unit.
     assert_eq!(quantity(&package, "c").magnitude(), &integer(-3));
+    let mut negation_meter = Meter::new(UNLIMITED);
+    let negated = package
+        .call(
+            &QualifiedName::unqualified("c").expect("an identifier"),
+            vec![],
+            &ObjectEnvironment::default(),
+            &mut negation_meter,
+        )
+        .expect("negation runs");
+    assert!(matches!(
+        negated.outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(ref value)))
+            if value.magnitude() == &integer(-3)
+    ));
+    assert_eq!(
+        negation_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        0,
+        "U39 unary negation traverses no unit edge"
+    );
     assert_eq!(quantity(&package, "c2"), quantity(&package, "c"));
     assert_eq!(quantity(&package, "z").magnitude(), &integer(0));
     for name in ["q", "v2", "v2_value"] {

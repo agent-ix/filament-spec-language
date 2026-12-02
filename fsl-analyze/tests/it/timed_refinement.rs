@@ -3,6 +3,8 @@
 //! admits timed abstract models while refusing a clock read in a concrete
 //! mapping row; EN-6 decides the safety half on a combined-clock product.
 
+mod false_claim;
+
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, check_timed_model, check_timed_refinement, TimedLivenessHalf,
@@ -77,7 +79,7 @@ pub(crate) fn the_refinement(world: &Refining) -> &CheckedRefinement {
 /// occurrence: only a proof's certificate reads it.
 pub(crate) fn obligation(world: &Refining) -> ItemObligation<&'static str> {
     let unrecorded = || {
-        fsl_foundation::source::provenance::OccurrenceKey::new(
+        filament_semantic_value::provenance::OccurrenceKey::new(
             crate::fixture_ids::node_key([0]),
             filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
         )
@@ -140,7 +142,8 @@ pub(crate) fn free_delay_world(abstract_guard: &str) -> Refining {
 /// FR-245's request for checking a certificate of `world`'s one refinement.
 pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_> {
     ZoneCertificateRequest {
-        simulation: world.concrete_request(),
+        subject: fsl_replay::checked_subject(&(world.concrete_request()), Vec::new())
+            .expect("the zone subject names its package"),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: CertifiedItem::Refinement {
@@ -206,20 +209,20 @@ fn the_timed_refinement_record_routes_to_en6_alone() {
         .expect("the refinement has a record");
     let record = graph.requirements().get(occurrence).expect("its record");
     assert!(record.requirements().timed());
-    let registry = crate::dense_route::registry();
+    let registry = crate::dense_route_support::registry();
     let items = items_from_requirements(graph.requirements(), &registry, None);
     let item = items
         .iter()
         .find(|item| item.occurrence() == occurrence)
         .expect("the record's item");
     assert_eq!(
-        crate::dense_route::ids(item.candidates()),
+        crate::dense_route_support::ids(item.candidates()),
         [en6::BACKEND_ID]
     );
 
     let subject = "treq";
     let initial = [world.abstract_initial.clone()];
-    let derived: Vec<_> = crate::derived_request::derived_items(
+    let derived: Vec<_> = crate::derived_request_support::derived_items(
         &[],
         &[ModelRefinementItem {
             refinement,
@@ -235,7 +238,7 @@ fn the_timed_refinement_record_routes_to_en6_alone() {
         assert_eq!(obligation.subject, subject);
         (
             item.item_kind(),
-            crate::dense_route::ids(item.candidates().expect("its candidates")),
+            crate::dense_route_support::ids(item.candidates().expect("its candidates")),
         )
     })
     .collect();
@@ -571,7 +574,7 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
         assert!(
             matches!(
                 &domain.member,
-                fsl_foundation::bound::DomainKey::Node { path, .. }
+                filament_semantic_value::bound::DomainKey::Node { path, .. }
                     if path.get(1) == Some(&r_field_index)
             ),
             "the domain path begins at concrete object field `r`: {domain:?}"
@@ -1272,6 +1275,16 @@ fn an_undetermined_step_is_undecided_whatever_its_post_state() {
 /// The record `analyze` settles for `world`'s one refinement on EN-6,
 /// through `timed_refinement_item` and FR-145's replay over FR-241's delays.
 pub(crate) fn analyzed(world: &Refining) -> fsl_analyze::analyze::AnalyzeRecord {
+    analyzed_with_reference_budget(world, None)
+}
+
+fn analyzed_with_reference_budget(
+    world: &Refining,
+    reference_budget: Option<(
+        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    )>,
+) -> fsl_analyze::analyze::AnalyzeRecord {
     use fsl_analyze::analyze::{
         analyze_items, timed_refinement_item, Engines, TimedRefinementItem,
     };
@@ -1279,8 +1292,15 @@ pub(crate) fn analyzed(world: &Refining) -> fsl_analyze::analyze::AnalyzeRecord 
         panic!("one refinement");
     };
     let concrete = world.concrete_request();
+    let mut request = safety_request(world);
+    if let Some((budget, identity)) = reference_budget {
+        request.concrete.input = request
+            .concrete
+            .input
+            .with_reference_budget(budget, identity);
+    }
     let item = TimedRefinementItem {
-        request: safety_request(world),
+        request,
         certificate: certificate_request(world),
         certificate_limits: fsl_replay::CertificateCheckLimits::default(),
         replay: Box::new(move |payload| {
@@ -1305,9 +1325,64 @@ pub(crate) fn analyzed(world: &Refining) -> fsl_analyze::analyze::AnalyzeRecord 
             item,
         )],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     assert_eq!(records.len(), 1);
     records.remove(0)
+}
+
+#[test]
+#[trace("FR-940-AC-61", "FR-277-AC-14", "FR-430-AC-1")]
+#[trace("FSpec-FR-181-AC-21")]
+fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    let body = refinement("self.inflight").replace("-> A::Call::send(self)", "-> stutter");
+    let world = refining(&req(), &treq(), &format!("{DENSE}{CONTRACTS}{body}"))
+        .unwrap_or_else(|refusals| panic!("{refusals:?}"));
+    let original = analyzed(&world);
+    let original_trace = original
+        .counterexample()
+        .expect("native replayed trace")
+        .clone();
+    let budget = std::sync::Arc::new(std::sync::Mutex::new(
+        fsl_package::V2ReadLimits::fixture().native_join_budget(),
+    ));
+    let record = analyzed_with_reference_budget(&world, Some((budget, IdentityLimits::default())));
+    assert_eq!(
+        record.terminal().expect("settled").value(),
+        &fsl_replay::TerminalValue::Refuted
+    );
+    assert_eq!(record.counterexample(), Some(&original_trace));
+    let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
+    let [found] = counterexamples.as_slice() else {
+        panic!("one refutation");
+    };
+    let wire = found.wire.as_ref().expect("backend trace");
+    let prefix = wire["prefix"].as_array().expect("prefix");
+    assert!(!prefix.is_empty(), "{wire}");
+    assert_eq!(
+        prefix[0]["transition"]["receiver"]["object_type"],
+        json!({"owner_effective_type": null, "original": {
+            "package": "test/timed", "node": "ix://test/timed/Call"}}),
+        "{wire}"
+    );
+    let budget = std::sync::Arc::new(std::sync::Mutex::new(
+        fsl_package::V2ReadLimits::fixture().native_join_budget(),
+    ));
+    let limited =
+        analyzed_with_reference_budget(&world, Some((budget, IdentityLimits { input_bytes: 1 })));
+    assert!(
+        limited.reference_output_error.is_some(),
+        "original output refusal retained"
+    );
+    assert!(matches!(
+        limited.terminal().expect("settled").value(),
+        fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+            limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
+            value: 1,
+            ..
+        })
+    ));
 }
 
 /// FR-430-AC-1 and FR-144 end to end (TC-1170): the `TReq` refinement with

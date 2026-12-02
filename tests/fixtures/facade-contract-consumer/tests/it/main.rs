@@ -84,8 +84,10 @@ mod code_generation {
 
     #[test]
     fn fr_913_01_format_emit_graph_and_reader_verdict_agree() {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let source = fsl_foundation::SourceIdentity::new("consumer", "format-readback");
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             source.clone(),
             "unit.native",
             UNIT.as_bytes(),
@@ -156,10 +158,12 @@ mod code_generation {
     fn cf_cg_01_01_call_site_returns_the_selected_function_and_package() {
         let source = fsl_replay::SourceIdentity::new("consumer", "call-site");
         let selected = fsl_replay::QualifiedName::new(vec![
-            filament_exact::Identifier::new("f").expect("identifier"),
+            filament_exact::Identifier::new("f").expect("identifier")
         ])
         .expect("qualified name");
+        let parser_context = fsl_cst::ParserContext::new();
         let site = fsl_replay::call_site(
+            &parser_context,
             source,
             fsl_replay::CallSiteUnit::new("consumer", "unit.native", UNIT.as_bytes()),
             [],
@@ -189,7 +193,9 @@ mod code_generation {
             library: fsl_replay::LibraryName::new("test/math").expect("library name"),
             function: filament_exact::Identifier::new("increment").expect("function name"),
         };
+        let parser_context = fsl_cst::ParserContext::new();
         let site = fsl_replay::call_site(
+            &parser_context,
             fsl_replay::SourceIdentity::new("consumer", "imported-call-site"),
             fsl_replay::CallSiteUnit::new("consumer", "unit.native", unit.as_bytes()),
             [],
@@ -210,7 +216,9 @@ mod code_generation {
             filament_exact::Identifier::new("f").expect("function name"),
         ])
         .expect("qualified function name");
+        let function_parser_context = fsl_cst::ParserContext::new();
         let function = fsl_replay::call_site(
+            &function_parser_context,
             fsl_replay::SourceIdentity::new("consumer", "function-obligation"),
             fsl_replay::CallSiteUnit::new("consumer", "unit.native", UNIT.as_bytes()),
             [],
@@ -228,7 +236,9 @@ mod code_generation {
             operation: filament_exact::Identifier::new("touch").expect("operation"),
         };
         let unit = "language \"ix:native\" edition \"1-draft\";\nprofile m = \"filament.model.complete/v1\";\nmodel M = \"acme/orders\";\npost Touch using m on M::Widget::touch { true }\n";
+        let operation_parser_context = fsl_cst::ParserContext::new();
         let site = fsl_replay::call_site(
+            &operation_parser_context,
             fsl_replay::SourceIdentity::new("consumer", "operation-call-site"),
             fsl_replay::CallSiteUnit::new("consumer", "unit.native", unit.as_bytes()),
             [&model[..]],
@@ -254,10 +264,12 @@ schedulable CtlFp on Ctl under fixed_priority;\n\
 function f using v(x: Integer): Integer pure { x }\n";
         let source = fsl_replay::SourceIdentity::new("consumer", "closed-form-check");
         let function = fsl_replay::QualifiedName::new(vec![
-            filament_exact::Identifier::new("f").expect("function name"),
+            filament_exact::Identifier::new("f").expect("function name")
         ])
         .expect("qualified function name");
+        let parser_context = fsl_cst::ParserContext::new();
         let site = fsl_replay::call_site(
+            &parser_context,
             source,
             fsl_replay::CallSiteUnit::new("consumer", "unit.native", unit.as_bytes()),
             [],
@@ -280,7 +292,9 @@ function f using v(x: Integer): Integer pure { x }\n";
             panic!("one schedulability claim root: {roots:?}")
         };
         let claim = root.occurrence().clone();
-        let obligation = root.obligation_identity();
+        let obligation = root
+            .obligation_identity()
+            .expect("claim ordinal fits the identity");
 
         let replay_limits = fsl_replay::ReplayLimits::default();
         let request = fsl_replay::ReplayRequest::decode(
@@ -298,6 +312,18 @@ function f using v(x: Integer): Integer pure { x }\n";
                     parameter: site.site.parameters[0].1.clone(),
                     value: fsl_replay::WitnessValue::Integer(1),
                 }]),
+                invocation: Some(fsl_replay::InvocationDocumentRef {
+                    authority: "test".to_owned(),
+                    identity: "ix://test/invocation".to_owned(),
+                    revision_namespace: "test-revisions".to_owned(),
+                    revision: "test-revision-1".to_owned(),
+                }),
+                source_invocation: Some(fsl_replay::InvocationDocumentRef {
+                    authority: "test".to_owned(),
+                    identity: "ix://test/invocation".to_owned(),
+                    revision_namespace: "test-revisions".to_owned(),
+                    revision: "test-revision-1".to_owned(),
+                }),
                 obligation_identity: site.site.obligation_identity().clone(),
                 backend: "kani-backend-1".to_owned(),
                 state_environment: fsl_replay::StateEnvironment::new(vec![]),
@@ -338,7 +364,7 @@ function f using v(x: Integer): Integer pure { x }\n";
         let subject = fsl_replay::ScheduleSubject::new(
             fsl_replay::TaskSet::new(
                 fsl_replay::QualifiedName::new(vec![
-                    filament_exact::Identifier::new("Ctl").expect("task-set name"),
+                    filament_exact::Identifier::new("Ctl").expect("task-set name")
                 ])
                 .expect("qualified task-set name"),
                 vec![fsl_replay::Task {
@@ -517,7 +543,9 @@ schedulable CtlFp on Ctl under fixed_priority;\n";
         let [root] = roots.as_slice() else {
             panic!("one schedulability root: {roots:?}")
         };
-        let identity = root.obligation_identity();
+        let identity = root
+            .obligation_identity()
+            .expect("claim ordinal fits the identity");
         assert_eq!(identity.node(), root.occurrence().node());
         assert_eq!(identity.model(), None);
         assert_eq!(
@@ -529,6 +557,7 @@ schedulable CtlFp on Ctl under fixed_priority;\n";
     #[test]
     #[trace("TC-2575", "FR-911-AC-2")]
     fn cf_ir_02_01_import_view_exposes_checked_exports() {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         use fsl_semantics::check::PackageDeclarations;
 
@@ -537,6 +566,7 @@ profile v = \"filament.value.complete/v1\";\n\
 function increment using v(x: Integer): Integer pure { x + 1 }\n";
         let source = fsl_foundation::SourceIdentity::new("consumer", "exported-library");
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             source,
             "library.native",
             source_text.as_bytes(),
@@ -596,6 +626,7 @@ mod driver {
     fn cf_dr_02_01_driver_writer_and_bounded_reader_round_trip() {
         use fsl_replay::{ClauseDisposition, ClauseRunReport, NativeRunLimits, NativeRunResult};
         let report = ClauseRunReport {
+            binding: None,
             disposition: ClauseDisposition::MissingName {
                 name: "Absent".into(),
             },
@@ -642,7 +673,7 @@ mod driver {
     fn cf_dr_03_01_native_run_result_exposes_command_error_fields() {
         let value = serde_json::json!({
             "format": "native-run-result/2", "stage": "profile",
-            "code": "unknown_edition", "message": "bad edition",
+            "code": "unknown_edition", "cause": "unsupported-selection", "message": "bad edition",
             "details": {"phase": "profile", "code": "unknown_edition", "path": "unit.native"},
             "basis": "unavailable",
         });

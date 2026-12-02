@@ -9,12 +9,12 @@
 //! caller gives it. A result is the FR-107 [`Evaluation`] of the invariant.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::type_invariant::{CheckedTypeInvariant, TypeSlot};
 use filament_eval::FamilyOutcome;
 use filament_exact::{FieldValue, Incomplete, Meter, ObjectReference, Outcome, Presence, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedTypeInvariant, TypeSlot};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     AdmittedObservations, Observation, SelfKind, ValueInvariantObservations,
@@ -288,7 +288,6 @@ fn push_object<'a>(
     let mut walks = Vec::new();
     for attribute in attributes {
         let slot = environment
-            .objects()
             .attribute(types, reference, &attribute.identity())
             .ok_or_else(|| fault("admitted-object-member-not-stored"))?;
         let FieldValue::Present(value) = slot else {
@@ -398,7 +397,8 @@ fn walk(
             | Value::Enum(_)
             | Value::Union(_)
             | Value::ClockReference(_)
-            | Value::Population(_) => {}
+            | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence => {}
         }
     }
     Ok(())
@@ -413,7 +413,7 @@ pub(super) fn evaluate(
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
     evaluate_values(
         package,
-        collect(package.graph().scope().types(), observations)?,
+        collect(package.graph().evaluator_scope().types(), observations)?,
         meter,
     )
 }
@@ -427,7 +427,7 @@ pub(crate) fn evaluate_current(
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
     evaluate_values(
         package,
-        collect_current(package.graph().scope().types(), current)?,
+        collect_current(package.graph().evaluator_scope().types(), current)?,
         meter,
     )
 }
@@ -441,7 +441,7 @@ pub(crate) fn evaluate_selection(
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
     evaluate_values(
         package,
-        collect_selection(package.graph().scope().types(), observations)?,
+        collect_selection(package.graph().evaluator_scope().types(), observations)?,
         meter,
     )
 }
@@ -452,7 +452,7 @@ fn evaluate_values(
     meter: &mut Meter,
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
     let graph = package.graph();
-    let invariants = graph.type_invariants();
+    let invariants = graph.evaluator_type_invariants();
     let mut tasks: Vec<(&CheckedTypeInvariant, Pending<'_>)> = Vec::new();
     for value in values {
         for invariant in invariants
@@ -480,13 +480,13 @@ fn evaluate_values(
     for (invariant, task) in tasks {
         let objects = task.environment.unwrap_or(&empty);
         let evaluation = Machine::with_pre(
-            graph.scope(),
+            graph.evaluator_scope(),
             graph,
             objects,
             None,
             Some(&no_reads),
             meter,
-            graph.dispatch_tables(),
+            graph.evaluator_dispatch_tables(),
         )
         .run(invariant.body(), invariant.slots(), vec![task.value])
         .map_err(CallFailure::Fault)?;

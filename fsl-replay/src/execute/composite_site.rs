@@ -16,8 +16,8 @@ use filament_exact::{Meter, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::evaluate_closed_with_frame;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_semantics::check::CheckedNode;
 
 use super::operator_parity::ScalarIdentityMismatch;

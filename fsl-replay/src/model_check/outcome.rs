@@ -12,13 +12,22 @@ use crate::proof_result::{
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::simulation::model::TimedVacuity;
 use fsl_eval::simulation::protocol::WeakAccessShape;
 use fsl_eval::simulation::SubjectTransition;
 use fsl_foundation::ReductionKind;
+use ix_trace_rs::implements;
 
 /// The counts of one run, whatever ended it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[implements("FR-126-AC-26")]
 pub struct RunStats {
+    /// Model initial states generated in this run (test-support attribution).
+    #[cfg(feature = "test-support")]
+    pub generated_model_initial_states: u64,
+    /// Protocol initial states constructed in this run (test-support attribution).
+    #[cfg(feature = "test-support")]
+    pub constructed_protocol_initial_states: u64,
     /// Distinct product states created.
     pub product_states: u64,
     /// Product edges explored.
@@ -86,6 +95,17 @@ impl UndecidedCause {
             Self::InstanceBoundReached { bound, states } => {
                 InconclusiveCause::InstanceBoundReached { bound, states }
             }
+        }
+    }
+}
+
+/// The timed outcome layer's classification as an EN-1 run states it.
+impl From<TimedVacuity> for UndecidedCause {
+    fn from(vacuity: TimedVacuity) -> Self {
+        match vacuity {
+            TimedVacuity::NoInitialState => Self::NoInitialState,
+            TimedVacuity::NoInstance => Self::NoInstance,
+            TimedVacuity::NoAdmittedBehaviour => Self::NoAdmittedBehaviour,
         }
     }
 }
@@ -179,6 +199,18 @@ pub enum ModelCheckOutcome<T: SubjectTransition = ModelTransition> {
         /// The run's counts.
         stats: RunStats,
     },
+    /// FR-126-AC-33: an inexact fingerprint search completed without finding
+    /// decisive evidence. It carries neither a proof basis nor a certificate.
+    FingerprintComplete {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact 32-byte HMAC seed.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
+        /// The completed search's counts.
+        stats: RunStats,
+    },
     /// A run under reductions settled `inconclusive` (ADR-021 RV-2 to RV-4)
     /// or `unsupported` (RV-6).
     Reduction {
@@ -250,6 +282,7 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
         match self {
             Self::Holds { stats, .. }
             | Self::HoldsReduced { stats, .. }
+            | Self::FingerprintComplete { stats, .. }
             | Self::Reduction { stats, .. }
             | Self::Memory { stats, .. }
             | Self::RecoveryView { stats, .. }
@@ -259,5 +292,25 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
             | Self::Undecided { stats, .. }
             | Self::Stopped { stats, .. } => *stats,
         }
+    }
+
+    /// The same outcome carrying `stats`: a binding's outcome is settled
+    /// before the run's totals are known.
+    #[must_use]
+    pub fn with_stats(mut self, stats: RunStats) -> Self {
+        match &mut self {
+            Self::Holds { stats: slot, .. }
+            | Self::HoldsReduced { stats: slot, .. }
+            | Self::FingerprintComplete { stats: slot, .. }
+            | Self::Reduction { stats: slot, .. }
+            | Self::Memory { stats: slot, .. }
+            | Self::RecoveryView { stats: slot, .. }
+            | Self::Violated { stats: slot, .. }
+            | Self::RefutedIgnoringConstraints { stats: slot }
+            | Self::BoundReached { stats: slot, .. }
+            | Self::Undecided { stats: slot, .. }
+            | Self::Stopped { stats: slot, .. } => *slot = stats,
+        }
+        self
     }
 }

@@ -2,9 +2,12 @@
 //! FR-710: compile an FSL model unit to its FR-154 domain-package document.
 
 use agent_ix_extraction_frontend::identity::PackageIdentity;
-use fsl_forms::cst::{self, CompleteCause, CompleteCode, CompleteDiagnostic, ParsedSource};
+use fsl_forms::cst::{
+    self, CompleteCause, CompleteCode, CompleteDiagnostic, FormsSource, ParserContext,
+};
 use fsl_foundation::diagnostic::{Code, Diagnostic};
 use fsl_foundation::{Phase, Source, SourceIdentity, Span};
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use crate::model::accounting::ModelNormalizationLimits;
@@ -17,14 +20,16 @@ pub struct CompiledModelUnit {
 }
 
 /// Whether bytes begin with an FSL model-unit header and `domain` selection.
-pub(super) fn looks_like_model_unit(bytes: &[u8]) -> bool {
+#[ix_trace_rs::string_edge]
+#[implements("NFR-141-AC-10")]
+pub(super) fn looks_like_model_unit(context: &ParserContext, bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
     if !text.trim_start().starts_with("language") {
         return false;
     }
-    let Ok(parsed) = cst::parse(
+    let Ok(parsed) = context.parse(
         SourceIdentity::new("filament", "model-unit-probe"),
         "model-unit.fsl",
         bytes,
@@ -43,22 +48,26 @@ pub(super) fn looks_like_model_unit(bytes: &[u8]) -> bool {
 }
 
 /// Whether source bytes are an admitted FSL model unit with a `domain` identity.
+#[implements("NFR-141-AC-10")]
 pub fn is_model_unit_source(bytes: &[u8]) -> bool {
-    looks_like_model_unit(bytes)
+    looks_like_model_unit(&ParserContext::new(), bytes)
 }
 
 /// Compile one anonymous model-unit byte source using its domain as the
 /// source identity label.
+#[implements("NFR-141-AC-10")]
 pub(super) fn compile_model_unit_bytes(
+    context: &ParserContext,
     bytes: &[u8],
 ) -> Result<CompiledModelUnit, super::ModelRefusal> {
-    let probe = cst::parse(
-        SourceIdentity::new("filament", "model-unit-probe"),
-        "model-unit.fsl",
-        bytes,
-        cst::Limits::default(),
-    )
-    .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
+    let probe = context
+        .parse(
+            SourceIdentity::new("filament", "model-unit-probe"),
+            "model-unit.fsl",
+            bytes,
+            cst::Limits::default(),
+        )
+        .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
     let tokens = probe
         .cst()
         .tokens()
@@ -77,7 +86,8 @@ pub(super) fn compile_model_unit_bytes(
         cst::Limits::default().source_bytes(),
     )
     .map_err(|error| refusal(format!("{error}")))?;
-    let parsed = cst::parse_source(source, cst::Limits::default())
+    let parsed = context
+        .parse_source(source, cst::Limits::default())
         .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
     compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default()).map_err(
         |diagnostics| {
@@ -91,12 +101,15 @@ pub(super) fn compile_model_unit_bytes(
 
 /// Compile already-labelled sources to package input, preserving each source
 /// identity in node origins.
+#[implements("NFR-141-AC-10")]
 pub fn package_input_from_sources<'a>(
     sources: impl IntoIterator<Item = (&'a str, &'a Source)>,
 ) -> Result<super::PackageInput, super::ModelRefusal> {
     let mut documents = Vec::new();
+    let parser_context = ParserContext::new();
     for (selected_identity, source) in sources {
-        let parsed = cst::parse_source(source.clone(), cst::Limits::default())
+        let parsed = parser_context
+            .parse_source(source.clone(), cst::Limits::default())
             .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
         let compiled = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
             .map_err(|diagnostics| {
@@ -109,7 +122,10 @@ pub fn package_input_from_sources<'a>(
     }
     let mut packages = super::PackageInput::new();
     for (identity, bytes) in documents {
-        if packages.insert(identity.clone(), bytes).is_some() {
+        if packages
+            .insert(identity.clone(), std::sync::Arc::new(bytes))
+            .is_some()
+        {
             return Err(super::ModelRefusal {
                 code: fsl_foundation::Code::InvalidPackage,
                 cause: super::ModelRefusalCause::ConflictingPackage {
@@ -163,7 +179,7 @@ struct ConnectionDeclaration {
 /// Compile an admitted model unit. Source labels and declaration spans are
 /// retained in each document node's `origin`.
 pub fn compile_model_unit(
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
     limits: ModelNormalizationLimits,
 ) -> Result<CompiledModelUnit, Vec<Diagnostic>> {
     compile_model_unit_with_causes(parsed, limits).map_err(|diagnostics| {
@@ -176,8 +192,10 @@ pub fn compile_model_unit(
 
 /// Compile a model unit while retaining the complete-V1 diagnostic causes
 /// needed by command outcome projection.
+#[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-4")]
 pub fn compile_model_unit_with_causes(
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
     limits: ModelNormalizationLimits,
 ) -> Result<CompiledModelUnit, Vec<CompleteDiagnostic>> {
     if !parsed.is_admissible() {
@@ -282,6 +300,18 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         object.name_span,
                         format!("object {} is declared more than once", object.name),
+                    )]);
+                }
+                if let Some((member_name, span)) = duplicate_member_name(&object.member_names) {
+                    return Err(vec![diagnostic(
+                        parsed,
+                        CompleteCode::AmbiguousDeclaration,
+                        CompleteCause::AmbiguousName,
+                        span,
+                        format!(
+                            "member {member_name:?} is declared more than once on object {:?}",
+                            object.name
+                        ),
                     )]);
                 }
                 references.extend(object.relationship_targets.iter().cloned());
@@ -609,6 +639,18 @@ pub fn compile_model_unit_with_causes(
                         CompleteCause::AmbiguousName,
                         tokens[declaration_start + 1].span,
                         format!("declaration {} is declared more than once", process.name),
+                    )]);
+                }
+                if let Some((member_name, span)) = duplicate_member_name(&process.member_names) {
+                    return Err(vec![diagnostic(
+                        parsed,
+                        CompleteCode::AmbiguousDeclaration,
+                        CompleteCause::AmbiguousName,
+                        span,
+                        format!(
+                            "member {member_name:?} is declared more than once on process {:?}",
+                            process.name
+                        ),
                     )]);
                 }
                 push_model_type(
@@ -1088,6 +1130,15 @@ pub fn compile_model_unit_with_causes(
     Ok(CompiledModelUnit { identity, bytes })
 }
 
+#[implements("FR-710-AC-4")]
+fn duplicate_member_name(members: &[(String, Span)]) -> Option<(&str, Span)> {
+    let mut seen = std::collections::BTreeSet::new();
+    members
+        .iter()
+        .find_map(|(name, span)| (!seen.insert(name.as_str())).then_some((name.as_str(), *span)))
+}
+
+#[ix_trace_rs::string_edge]
 fn record_operation_span(tokens: &[Token], mut index: usize) -> Option<Span> {
     while tokens.get(index)?.text != "{" {
         index += 1;
@@ -1115,6 +1166,7 @@ fn record_operation_span(tokens: &[Token], mut index: usize) -> Option<Span> {
     None
 }
 
+#[ix_trace_rs::string_edge]
 fn read_identity(tokens: &[Token], cursor: &mut usize) -> Option<String> {
     if tokens.get(*cursor)?.text != "language" {
         return None;
@@ -1141,10 +1193,11 @@ fn read_identity(tokens: &[Token], cursor: &mut usize) -> Option<String> {
 }
 
 /// Keep the generic member reader within FR-710's per-declaration grammar.
+#[ix_trace_rs::string_edge]
 fn validate_declaration_inheritance_syntax(
     tokens: &[Token],
     index: usize,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Result<(), Vec<CompleteDiagnostic>> {
     let Some(kind) = tokens.get(index).map(|token| token.text.as_str()) else {
         return Ok(());
@@ -1241,7 +1294,7 @@ fn validate_nonobject_links(
     tree: &Value,
     encoded: &[u8],
     objects: &[ObjectLinks],
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
     limits: ModelNormalizationLimits,
 ) -> Result<(), Vec<CompleteDiagnostic>> {
     let changed: Vec<_> = objects
@@ -1292,7 +1345,7 @@ fn validate_nonobject_links(
 }
 
 fn project_link_refusal(
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
     span: Span,
     refusal: &super::ModelRefusal,
 ) -> CompleteDiagnostic {
@@ -1344,7 +1397,7 @@ fn link_inheritance(
     types: &mut [Value],
     objects: &[ObjectLinks],
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Result<(), Vec<CompleteDiagnostic>> {
     let by_name: std::collections::BTreeMap<&str, &ObjectLinks> = objects
         .iter()
@@ -1484,6 +1537,7 @@ struct ObjectRead {
     additional_types: Vec<Value>,
     /// Existing FCD constrained-field aliases and their authored type spans.
     inline_integers: Vec<(String, Span)>,
+    member_names: Vec<(String, Span)>,
     relationship_targets: Vec<(String, Span)>,
     links: ObjectLinks,
 }
@@ -1522,11 +1576,13 @@ struct MemberTarget {
     member_span: Span,
 }
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-4")]
 fn read_object(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(ObjectRead, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
@@ -1581,13 +1637,16 @@ fn read_object(
     let mut relationship_targets = Vec::new();
     let mut field_links = Vec::new();
     let mut operation_links = Vec::new();
+    let mut member_names = Vec::new();
     while tokens.get(index)?.text != "}" {
         let member_start = tokens.get(index)?.span.start;
         match tokens.get(index)?.text.as_str() {
             "relationship" => {
                 let start = index;
                 index += 1;
+                let relationship_name_span = tokens.get(index)?.span;
                 let relationship_name = tokens.get(index)?.text.clone();
+                member_names.push((relationship_name.clone(), relationship_name_span));
                 index += 1;
                 if tokens.get(index)?.text != ":" {
                     return None;
@@ -1638,11 +1697,14 @@ fn read_object(
                 }));
             }
             "operation" if tokens.get(index + 1).is_some_and(|next| next.text != ":") => {
-                let (operation, links, next) =
-                    read_operation(tokens, index, &name, package, parsed)?;
-                operation_links.push(links);
-                operations.push(operation);
-                index = next;
+                let operation_name = tokens.get(index + 1)?;
+                member_names.push((operation_name.text.clone(), operation_name.span));
+                let operation = read_operation(tokens, index, &name, package, parsed)?;
+                operation_links.push(operation.links);
+                operations.push(operation.operation);
+                clauses.extend(operation.clauses);
+                member_names.extend(operation.member_names);
+                index = operation.next;
             }
             "occurs" => {
                 index = skip_statement(tokens, index)?;
@@ -1651,13 +1713,17 @@ fn read_object(
                 index = skip_statement(tokens, index)?;
             }
             "invariant" => {
+                let clause_name = tokens.get(index + 1)?;
+                member_names.push((clause_name.text.clone(), clause_name.span));
                 let (clause, next) =
                     read_clause_declaration(tokens, index, &name, package, parsed, true)?;
                 clauses.push(clause);
                 index = next;
             }
             _ => {
+                let field_name_span = tokens.get(index)?.span;
                 let field_name = tokens.get(index)?.text.clone();
+                member_names.push((field_name.clone(), field_name_span));
                 index += 1;
                 if tokens.get(index)?.text != ":" {
                     return None;
@@ -1854,17 +1920,19 @@ fn read_object(
             wire,
             additional_types,
             inline_integers,
+            member_names,
             relationship_targets,
         },
         index,
     ))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_scalar_alias(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(Value, String, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
@@ -1938,6 +2006,7 @@ fn scalar_type_definition(
     })
 }
 
+#[ix_trace_rs::string_edge]
 fn read_scalar_bounds(
     tokens: &[Token],
     mut index: usize,
@@ -1960,6 +2029,7 @@ fn read_scalar_bounds(
     Some((bounds, index))
 }
 
+#[ix_trace_rs::string_edge]
 fn signed_integer(tokens: &[Token], index: &mut usize) -> Option<String> {
     let negative = tokens.get(*index)?.text == "-";
     if negative {
@@ -1977,11 +2047,12 @@ fn signed_integer(tokens: &[Token], index: &mut usize) -> Option<String> {
     })
 }
 
+#[ix_trace_rs::string_edge]
 fn read_variant_type(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(Value, String, usize)> {
     let start = tokens.get(index)?.span.start;
     if tokens.get(index)?.text == "ordered" {
@@ -2059,11 +2130,12 @@ fn read_variant_type(
     ))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_map_type(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(Value, String, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
@@ -2144,11 +2216,12 @@ fn read_map_type(
     ))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_event_type(
     tokens: &[Token],
     index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(ObjectRead, usize)> {
     let occurs_index = (index..tokens.len()).find(|candidate| {
         tokens[*candidate].text == "occurs"
@@ -2168,11 +2241,12 @@ fn read_event_type(
     Some((event, next))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_namespace(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(Value, String, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
@@ -2240,11 +2314,12 @@ fn read_namespace(
     ))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_systems_interface(
     tokens: &[Token],
     index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(ObjectRead, usize)> {
     let (mut interface, next) = read_object(tokens, index, package, parsed)?;
     interface.wire["kind"]["name"] = json!("interface");
@@ -2286,11 +2361,12 @@ fn read_systems_interface(
     Some((interface, next))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_systems_part(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(Value, String, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
@@ -2331,11 +2407,12 @@ fn read_systems_part(
     ))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_systems_port(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(Value, String, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
@@ -2382,11 +2459,12 @@ fn read_systems_port(
     ))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_systems_connection(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<ConnectionDeclaration> {
     let start = tokens.get(index)?.span.start;
     index += 1;
@@ -2452,8 +2530,9 @@ fn read_systems_connection(
     })
 }
 
+#[ix_trace_rs::string_edge]
 fn validate_connection_end(
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
     package: &str,
     types: &[Value],
     other_declarations: &[(&[Value], &str)],
@@ -2515,11 +2594,12 @@ fn validate_connection_end(
     Ok(())
 }
 
+#[ix_trace_rs::string_edge]
 fn read_systems_allocation(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(Value, String, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
@@ -2567,11 +2647,12 @@ fn read_systems_allocation(
     ))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_state_machine(
     tokens: &[Token],
     index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(ObjectRead, usize)> {
     let (mut machine, next) = read_object(tokens, index, package, parsed)?;
     let name = machine.name.clone();
@@ -2648,11 +2729,13 @@ fn read_state_machine(
     Some((machine, next))
 }
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-4")]
 fn read_process(
     tokens: &[Token],
     index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(ObjectRead, usize)> {
     let (mut process, next) = read_object(tokens, index, package, parsed)?;
     let name = process.name.clone();
@@ -2665,7 +2748,11 @@ fn read_process(
         }
         let start = tokens[cursor].span.start;
         cursor += 1;
+        let step_name_span = tokens.get(cursor)?.span;
         let step_name = tokens.get(cursor)?.text.clone();
+        process
+            .member_names
+            .push((step_name.clone(), step_name_span));
         cursor += 1;
         if tokens.get(cursor)?.text != ":" {
             return None;
@@ -2710,6 +2797,7 @@ fn read_process(
         }));
         cursor += 1;
     }
+    process.member_names.sort_by_key(|(_, span)| span.start);
     process.wire["kind"]["name"] = json!("process");
     process.wire["identityFields"] = if process.links.supertypes.is_empty() {
         json!(process.wire["fields"]
@@ -2725,11 +2813,12 @@ fn read_process(
     Some((process, next))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_store(
     tokens: &[Token],
     index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(ObjectRead, usize)> {
     let (mut store, next) = read_object(tokens, index, package, parsed)?;
     let mut cursor = index + 2;
@@ -2753,11 +2842,12 @@ fn read_store(
     Some((store, next))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_dimension(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(Value, String, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
@@ -2781,11 +2871,12 @@ fn read_dimension(
     ))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_unit(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(Value, String, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
@@ -2839,11 +2930,12 @@ fn read_unit(
     ))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_tuple_type(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(Value, String, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
@@ -2913,6 +3005,7 @@ fn end_multiplicity(lower: u64, upper: Option<u64>, ordered: bool, unique: bool)
     multiplicity
 }
 
+#[ix_trace_rs::string_edge]
 fn read_multiplicity(
     tokens: &[Token],
     mut index: usize,
@@ -2953,13 +3046,15 @@ fn read_multiplicity(
     Some((lower, upper, ordered, unique, index))
 }
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-4")]
 fn read_operation(
     tokens: &[Token],
     mut index: usize,
     owner: &str,
     package: &str,
-    parsed: &ParsedSource,
-) -> Option<(Value, OperationLink, usize)> {
+    parsed: &FormsSource,
+) -> Option<OperationRead> {
     let start = tokens.get(index)?.span.start;
     index += 1;
     let name = tokens.get(index)?.text.clone();
@@ -3064,6 +3159,8 @@ fn read_operation(
     }
     let mut preconditions = Vec::new();
     let mut postconditions = Vec::new();
+    let mut clauses = Vec::new();
+    let mut clause_member_names = Vec::new();
     if tokens.get(index)?.text == ";" {
         index += 1;
     } else {
@@ -3076,12 +3173,16 @@ fn read_operation(
             if member != "pre" && member != "post" {
                 return None;
             }
+            let clause_name = tokens.get(index + 1)?;
+            clause_member_names.push((clause_name.text.clone(), clause_name.span));
             let (clause, next) =
-                read_clause_declaration(tokens, index, &name, package, parsed, false)?;
+                read_clause_declaration(tokens, index, owner, package, parsed, true)?;
+            let clause_id = clause["clauseId"].as_str()?.to_owned();
+            clauses.push(clause);
             if member == "pre" {
-                preconditions.push(clause);
+                preconditions.push(json!(clause_id));
             } else {
-                postconditions.push(clause);
+                postconditions.push(json!(clause_id));
             }
             index = next;
         }
@@ -3097,19 +3198,31 @@ fn read_operation(
     if let Some(returns) = returns {
         operation["returns"] = returns;
     }
-    Some((
+    Some(OperationRead {
         operation,
-        OperationLink {
+        links: OperationLink {
             name,
             redefines,
             receiver_fields,
         },
-        index,
-    ))
+        clauses,
+        member_names: clause_member_names,
+        next: index,
+    })
+}
+
+/// Parsed operation output and the source spans of its clause members.
+struct OperationRead {
+    operation: Value,
+    links: OperationLink,
+    clauses: Vec<Value>,
+    member_names: Vec<(String, Span)>,
+    next: usize,
 }
 
 /// An optional `redefines Owner :: member` at `index`, which it advances past.
 /// `None` is a malformed target, `Some(None)` an absent one.
+#[ix_trace_rs::string_edge]
 fn read_member_target(tokens: &[Token], index: &mut usize) -> Option<Option<MemberTarget>> {
     if tokens
         .get(*index)
@@ -3131,12 +3244,13 @@ fn read_member_target(tokens: &[Token], index: &mut usize) -> Option<Option<Memb
     }))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_clause_declaration(
     tokens: &[Token],
     mut index: usize,
     owner: &str,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
     include_identity: bool,
 ) -> Option<(Value, usize)> {
     let clause_kind = tokens.get(index)?.text.as_str();
@@ -3188,11 +3302,12 @@ fn read_clause_declaration(
     Some((clause, index))
 }
 
+#[ix_trace_rs::string_edge]
 fn read_population(
     tokens: &[Token],
     mut index: usize,
     package: &str,
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
 ) -> Option<(Value, usize)> {
     let start = tokens.get(index)?.span.start;
     let open = tokens.get(index)?.text == "open";
@@ -3237,6 +3352,7 @@ fn read_population(
     ))
 }
 
+#[ix_trace_rs::string_edge]
 fn skip_statement(tokens: &[Token], mut index: usize) -> Option<usize> {
     while tokens.get(index)?.text != ";" {
         index += 1;
@@ -3244,6 +3360,7 @@ fn skip_statement(tokens: &[Token], mut index: usize) -> Option<usize> {
     Some(index + 1)
 }
 
+#[ix_trace_rs::string_edge]
 fn type_ref(type_name: &str, package: &str) -> String {
     let native = match type_name {
         "Boolean" => "Boolean",
@@ -3266,6 +3383,7 @@ fn type_ref(type_name: &str, package: &str) -> String {
     format!("ix://filament/native/{native}")
 }
 
+#[ix_trace_rs::string_edge]
 fn read_member_type_ref(
     tokens: &[Token],
     index: usize,
@@ -3282,7 +3400,7 @@ fn read_member_type_ref(
     Some((type_ref(type_name, package), index + 1))
 }
 
-fn source_origin(parsed: &ParsedSource, span: Span) -> Value {
+fn source_origin(parsed: &FormsSource, span: Span) -> Value {
     let source = parsed.source();
     let position = source.locate(Span {
         end: span.end,
@@ -3297,7 +3415,7 @@ fn source_origin(parsed: &ParsedSource, span: Span) -> Value {
     }})
 }
 
-fn source_span(parsed: &ParsedSource, span: Span) -> Value {
+fn source_span(parsed: &FormsSource, span: Span) -> Value {
     let source = parsed.source();
     let position = source.locate(Span {
         end: span.end,
@@ -3316,7 +3434,7 @@ fn source_span(parsed: &ParsedSource, span: Span) -> Value {
 }
 
 fn diagnostic(
-    parsed: &ParsedSource,
+    parsed: &FormsSource,
     code: CompleteCode,
     cause: CompleteCause,
     span: Span,

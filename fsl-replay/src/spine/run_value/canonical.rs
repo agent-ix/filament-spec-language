@@ -3,6 +3,7 @@
 //! admissions. Numeric, membership and object-world decisions remain theirs.
 
 use super::*;
+use ix_trace_rs::implements;
 
 struct Position<'a> {
     argument: usize,
@@ -117,6 +118,7 @@ impl Position<'_> {
 }
 
 impl Forms<'_> {
+    #[cfg(test)]
     pub(crate) fn read_canonical(
         &self,
         form: &Json,
@@ -124,6 +126,20 @@ impl Forms<'_> {
         argument: usize,
         run: &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
     ) -> Result<Value, ReadStop> {
+        self.read_canonical_with_form(form, declared, argument, run)
+            .map(|(value, _)| value)
+    }
+
+    /// The value a canonical `form` spells, with the native form it was read
+    /// as, which a later check of the value locates its pointer through.
+    #[implements("FR-650-AC-25")]
+    pub(crate) fn read_canonical_with_form(
+        &self,
+        form: &Json,
+        declared: &ValueType,
+        argument: usize,
+        run: &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
+    ) -> Result<(Value, Json), ReadStop> {
         let normalized = self.canonical_input(
             form,
             declared,
@@ -134,16 +150,20 @@ impl Forms<'_> {
                 run,
             },
         )?;
-        self.read(&normalized, declared).map_err(|stop| match stop {
-            ReadStop::Defect(mut defect) => {
-                defect.path = canonical_pointer(form, &normalized, &defect.path);
-                ReadStop::Defect(defect)
-            }
-            fault @ ReadStop::Fault(_) => fault,
-            refusal @ ReadStop::Refusal(_) => refusal,
-        })
+        let value = self
+            .read(&normalized, declared)
+            .map_err(|stop| match stop {
+                ReadStop::Defect(mut defect) => {
+                    defect.path = canonical_pointer(form, &normalized, &defect.path);
+                    ReadStop::Defect(defect)
+                }
+                fault @ ReadStop::Fault(_) => fault,
+                refusal @ ReadStop::Refusal(_) => refusal,
+            })?;
+        Ok((value, normalized))
     }
 
+    #[ix_trace_rs::string_edge]
     fn canonical_input(
         &self,
         form: &Json,
@@ -407,7 +427,11 @@ impl Forms<'_> {
             if let ReadStop::Refusal(ref mut refusal) = error {
                 if let super::super::RunRefusal::Reference(ref mut reference) = **refusal {
                     let pointer = match reference.as_mut() {
-                        crate::reference_codec::ReferenceCodecError::IdentityCopy {
+                        crate::reference_codec::ReferenceCodecError::HelperUnavailable {
+                            pointer,
+                            ..
+                        }
+                        | crate::reference_codec::ReferenceCodecError::IdentityCopy {
                             pointer,
                             ..
                         }
@@ -691,7 +715,9 @@ fn declaration_form(key: &NodeKey) -> Result<Json, ReadStop> {
 
 /// Preserve the typed reader's refusal while locating it in the caller's
 /// canonical tree, including record slots and native optional-field wrappers.
-fn canonical_pointer(mut canonical: &Json, mut native: &Json, pointer: &str) -> String {
+#[implements("FR-650-AC-25")]
+#[ix_trace_rs::string_edge]
+pub(super) fn canonical_pointer(mut canonical: &Json, mut native: &Json, pointer: &str) -> String {
     let mut path = Path::new();
     let mut segments = pointer
         .strip_prefix('/')

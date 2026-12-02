@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1038 (FSpec FR-824): a `native-run/1` request's `verification_plan`
 //! member. [`request`] is its strict reader and [`outcome`] the writer of the
-//! `filament.verification-plan-outcome/v1` document; [`run_bytes`] compiles
+//! `filament.verification-plan-outcome/v1` document; `run_bytes` compiles
 //! the program, selects one emitted plan, hands its inputs to FR-753's
 //! coordinator and writes the outcome.
 
@@ -11,7 +11,7 @@ pub mod request;
 use std::path::Path;
 
 use fsl_analyze::analyze::document::SubjectSelection;
-use fsl_analyze::analyze::SourceProvision;
+use fsl_analyze::analyze::{GraphUnavailable, SourceProvision};
 use fsl_analyze::plan::{execute_plan, plan_consumers, PlanInputs, PlanRefusal};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::Code;
@@ -19,6 +19,7 @@ use fsl_package::verification_plan::{
     emit_verification_plans, VerificationPlan, VerificationPlanRefusal,
 };
 use fsl_semantics::model::observation::DocumentProvision;
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::settle::Settle;
@@ -84,6 +85,8 @@ fn refuse(code: Code, pointer: &str, cause: &'static str, reason: impl Into<Stri
 /// # Errors
 ///
 /// A refusal at the member's pointer, or the compile's refusal.
+#[implements("FR-480-AC-2", "FR-1038-AC-2", "FR-1052-AC-17", "FSpec-FR-824-AC-2")]
+#[implements("FR-621-AC-31")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -94,6 +97,7 @@ pub(super) fn run_bytes(
     let Some((request::Route::Source, plan_request)) = member(bytes)? else {
         return Ok(None);
     };
+    super::overrides::admit(super::overrides::RunRoute::VerificationPlan, overrides)?;
     let mut request: wire::Request = super::request_with_overrides(bytes, overrides)?;
     // A `synthesis` beside this member is refused by the synthesis run's own
     // mutual-exclusion check (FR-1037), which names every excluded member.
@@ -123,13 +127,16 @@ pub(super) fn run_bytes(
         });
     }
     let integer_division = request_integer_division(request.integer_division.take())?;
+    let certification =
+        super::analyze::read_certification_override(request.require_certified.take())?;
     let program = super::required_program(&request)?;
     let mut intake = intake_with_bytes(
         directory,
         FileCounts {
             programs: request.libraries.len().saturating_add(1),
             models: request.models.len(),
-            observations: usize::from(plan_request.initial.is_some()),
+            observations: usize::from(plan_request.initial.is_some())
+                + usize::from(plan_request.universe_snapshot.is_some()),
             extensions: request.extensions.len(),
         },
         limits.dependent_bytes,
@@ -173,18 +180,138 @@ pub(super) fn run_bytes(
     let sources = std::slice::from_ref(&source);
     let result = check_sources(
         &compile,
+        None,
         &mut intake,
         sources,
         false,
-        overrides.limits.copied().unwrap_or_default(),
+        overrides.spine_limits(),
         integer_division,
         None,
-        |intake, checked, _, _, packages, units, _, _, _, _| {
+        super::SourceClockSelections::Available,
+        |intake, checked, selections, _, packages, units, _, _, _, _, _| {
             let package = checked.package();
-            let plans = emit_verification_plans(package);
-            let plan = select(&plans, plan_request.plan.as_deref())?;
+            let plans = emit_verification_plans(package).map_err(|refusal| {
+                RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
+            })?;
+            let non_plan_form = plan_request
+                .plan
+                .as_deref()
+                .and_then(|name| non_plan_declaration_form(package.graph(), name));
+            let plan = select(&plans, plan_request.plan.as_deref(), non_plan_form)?;
+            let mut provision =
+                SourceProvision::default().with_temporal_selections(selections.to_vec());
+            for unit in std::iter::once(&source).chain(units) {
+                provision.insert(
+                    unit.source().reference(),
+                    unit.source().text().as_bytes().to_vec(),
+                );
+            }
+            let mut inputs = PlanInputs {
+                backend: requirements.call.backend.clone(),
+                backend_options: requirements.call.options.clone(),
+                bindings: std::collections::BTreeMap::new(),
+                provision,
+                seed: plan_request.seed,
+                max_trace_length: plan_request.max_trace_length,
+                max_value_bits: plan_request.max_value_bits,
+                certification: super::analyze::certification_for_profile(
+                    certification,
+                    package.graph().assurance_profile_selected(),
+                ),
+            };
+            // The native-run request carries no analysis limits or deadline member
+            // (FSpec FR-824 "no member sets a step's limits"), so the limits are
+            // the analyze route's own over its empty `limits` member.
+            let analyze_limits = super::overrides::analyze_limits(
+                super::analyze::analyze_limits(&wire::AnalyzeLimits::default(), None),
+                overrides,
+            );
+            if plan_request.universe_snapshot.is_some()
+                && plan_consumers(package, plan, &inputs, &analyze_limits)
+                    .map_err(plan_refusal)?
+                    .initial
+                    .is_empty()
+            {
+                return Err(refuse(
+                    Code::InvalidRuntimeInput,
+                    "/universe_snapshot",
+                    "unknown-member",
+                    "no selected step consumes a population universe",
+                ));
+            }
             let mut documents = DocumentProvision::default();
             let mut initial = Vec::new();
+            let mut universe = None;
+            if let Some(file) = &plan_request.universe_snapshot {
+                let bytes = intake
+                    .file(file, intake.remaining)
+                    .map_err(|error| match error {
+                        RunCause::Io { .. } => refuse(
+                            Code::IoError,
+                            "/universe_snapshot",
+                            "io-error",
+                            error.to_string(),
+                        ),
+                        other => other,
+                    })?;
+                let read = fsl_replay::spine::SuppliedObservation::from_document(
+                    "verification_plan.universe_snapshot",
+                    bytes,
+                )
+                .map_err(|error| {
+                    refuse(
+                        Code::InvalidRuntimeInput,
+                        "/universe_snapshot",
+                        "invalid-value",
+                        error.reason,
+                    )
+                })?;
+                universe = Some(read.reference.clone());
+                documents.insert(read.reference.clone(), read.bytes);
+                let input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+                fsl_semantics::model::observation::admit_current_snapshot(
+                    fsl_semantics::model::observation::ModelSelections::new(
+                        package.graph().model_selections(),
+                        package.graph().source_packages(),
+                    ),
+                    input.types,
+                    &packages,
+                    fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+                    &documents,
+                    &read.reference,
+                    fsl_semantics::model::observation::ObservationLimits::default(),
+                )
+                .map_err(|failure| match failure {
+                    fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+                    | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
+                        let mut pointer = "/universe_snapshot".to_owned();
+                        for step in &record.path {
+                            use fsl_semantics::model::observation::PathStep;
+                            match step {
+                                PathStep::Field(name) => {
+                                    pointer.push('/');
+                                    pointer.push_str(&name.replace('~', "~0").replace('/', "~1"));
+                                }
+                                PathStep::Index(index) => {
+                                    pointer.push('/');
+                                    pointer.push_str(&index.to_string());
+                                }
+                                PathStep::OptionValue => pointer.push_str("/value"),
+                            }
+                        }
+                        refuse(
+                            Code::from_code(record.catalog.code())
+                                .unwrap_or(Code::InvalidRuntimeInput),
+                            &pointer,
+                            record.catalog.cause(),
+                            format!("universe snapshot admission: {record:?}"),
+                        )
+                    }
+                    fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
+                        RunCause::AnalyzeFault
+                    }
+                })?;
+            }
             if let Some(file) = &plan_request.initial {
                 let bytes = intake.file(file, intake.remaining)?;
                 let read = fsl_replay::spine::SuppliedObservation::from_document(
@@ -199,45 +326,49 @@ pub(super) fn run_bytes(
                         error.reason,
                     )
                 })?;
+                if documents
+                    .get(&read.reference)
+                    .is_some_and(|bytes| *bytes != read.bytes)
+                {
+                    return Err(refuse(
+                        Code::InvalidRuntimeInput,
+                        "/initial",
+                        "conflicting-identity",
+                        "initial and universe snapshots reuse one identity for different documents",
+                    ));
+                }
                 initial.push(read.reference.clone());
                 documents.insert(read.reference, read.bytes);
             }
             // FSpec FR-824: `initial` is the state each consuming step starts
             // from, and its complete populations are the subject's universes.
-            let mut binding =
-                SubjectSelection::default_over(&documents).binding(&packages, &documents);
+            let mut selection = SubjectSelection::default_over(&documents);
+            if let Some(reference) = universe {
+                selection.universes = vec![fsl_analyze::analyze::document::DocumentSelection {
+                    authority: reference.authority,
+                    identity: reference.identity,
+                }];
+            }
+            let mut binding = selection
+                .binding_with_source_packages(
+                    &packages,
+                    &documents,
+                    package.graph().source_packages(),
+                )
+                .map_err(|ambiguity| {
+                    refuse(
+                        Code::AmbiguousDeclaration,
+                        "/initial",
+                        "ambiguous-name",
+                        ambiguity.to_string(),
+                    )
+                })?;
             binding.initial = initial;
-            let mut provision = SourceProvision::default();
-            for unit in std::iter::once(&source).chain(units) {
-                provision.insert(
-                    unit.source().reference(),
-                    unit.source().text().as_bytes().to_vec(),
-                );
-            }
-            let inputs = PlanInputs {
-                backend: requirements.call.backend.clone(),
-                backend_options: requirements.call.options.clone(),
-                bindings: plan
-                    .nodes
-                    .iter()
-                    .map(|node| (node.name.clone(), binding.clone()))
-                    .collect(),
-                provision,
-                seed: plan_request.seed,
-                max_trace_length: plan_request.max_trace_length,
-                max_value_bits: plan_request.max_value_bits,
-            };
-            // The native-run request carries no analysis limits or deadline member
-            // (FSpec FR-824 "no member sets a step's limits"), so the limits are
-            // the analyze route's own over its empty `limits` member.
-            let mut analyze_limits =
-                super::analyze::analyze_limits(&wire::AnalyzeLimits::default(), None);
-            if let Some(accounting) = overrides.accounting {
-                analyze_limits.accounting = *accounting;
-            }
-            if let Some(observation) = overrides.observation {
-                analyze_limits.observation = *observation;
-            }
+            inputs.bindings = plan
+                .nodes
+                .iter()
+                .map(|node| (node.name.clone(), binding.clone()))
+                .collect();
             let consumers =
                 plan_consumers(package, plan, &inputs, &analyze_limits).map_err(plan_refusal)?;
             plan_request.close_by_plan(&request::Consumers {
@@ -300,7 +431,12 @@ fn first(steps: &[String]) -> Option<&str> {
 /// FSpec FR-824 "Selection": the plan `name` selects among `plans` by the
 /// last segment of a plan's `qualified_name` (a bare name) or its whole path
 /// (a qualified name); an absent name selects the only plan.
-fn select<'p>(plans: &'p [VerificationPlan], name: Option<&str>) -> Result<&'p VerificationPlan> {
+#[implements("FSpec-FR-824-AC-2")]
+fn select<'p>(
+    plans: &'p [VerificationPlan],
+    name: Option<&str>,
+    non_plan_form: Option<&str>,
+) -> Result<&'p VerificationPlan> {
     let names = || {
         plans
             .iter()
@@ -346,7 +482,10 @@ fn select<'p>(plans: &'p [VerificationPlan], name: Option<&str>) -> Result<&'p V
             Code::MissingDeclaration,
             "/plan",
             "missing-name",
-            format!("`{name}` names no verification plan"),
+            non_plan_form.map_or_else(
+                || format!("`{name}` names no verification plan"),
+                |form| format!("`{name}` names a {form}, not a verification plan"),
+            ),
         )),
         _ => Err(refuse(
             Code::AmbiguousDeclaration,
@@ -362,6 +501,52 @@ fn select<'p>(plans: &'p [VerificationPlan], name: Option<&str>) -> Result<&'p V
             ),
         )),
     }
+}
+
+/// The non-plan declaration form named by an FR-824 plan selection.
+///
+/// FR-824 requires missing-name refusals to identify the form when the name
+/// resolves to a declaration that is not a verification plan.
+#[implements("FSpec-FR-824-AC-2")]
+fn non_plan_declaration_form(
+    graph: &fsl_semantics::CheckedGraph,
+    name: &str,
+) -> Option<&'static str> {
+    let is_claim = graph
+        .state_clauses()
+        .iter()
+        .any(|claim| claim.name() == name)
+        || graph
+            .temporal_clauses()
+            .iter()
+            .any(|claim| claim.clause().name() == name)
+        || graph
+            .state_graph_claims()
+            .iter()
+            .any(|claim| claim.name() == name)
+        || graph
+            .hybrid_claim_sites()
+            .iter()
+            .any(|claim| claim.name == name)
+        || graph
+            .hyper_clauses()
+            .iter()
+            .any(|claim| claim.name() == name)
+        || graph
+            .task_sets()
+            .claims()
+            .iter()
+            .any(|claim| claim.name == name)
+        || graph.refinements().iter().any(|claim| claim.name() == name)
+        || graph.probabilistic_model().claim(name).is_some();
+    if is_claim {
+        return Some("claim");
+    }
+    graph
+        .synthesis_claims()
+        .iter()
+        .any(|declaration| declaration.name() == name)
+        .then_some("synthesis")
 }
 
 /// A coordinator refusal at its request pointer (FSpec FR-824): a missing
@@ -403,5 +588,85 @@ fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
             "invalid-value",
             reason,
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fsl_foundation::Code;
+    use fsl_package::verification_plan::VerificationPlan;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    use super::{select, RunCause};
+
+    /// A plan named `Release` declared in the scope `scope`.
+    fn release_in(scope: &str) -> VerificationPlan {
+        serde_json::from_value(json!({
+            "format": "filament.verification-plan/v1",
+            "package": "test:plans",
+            "plan": {"name": "Release", "qualified_name": [scope, "Release"],
+                "source_location": {
+                    "source": {"authority": "agent-ix", "identity": "test:plans"},
+                    "start": 0, "end": 1}},
+            "profile": "v",
+            "nodes": [],
+            "edges": []
+        }))
+        .expect("a plan document")
+    }
+
+    /// FSpec FR-824-AC-2, its ambiguous selection: a bare `Release` matching
+    /// `A::Release` and `B::Release` refuses at the `plan` pointer, naming
+    /// both, with the refusal exit.
+    #[test]
+    #[trace("FSpec-TC-2039", "FSpec-FR-824-AC-2")]
+    fn a_bare_name_matching_two_plans_refuses_ambiguous_naming_both() {
+        let plans = [release_in("A"), release_in("B")];
+        let refusal = select(&plans, Some("Release"), None).expect_err("two plans match");
+        assert_eq!(refusal.category().exit_code(), 20, "{refusal}");
+        let RunCause::PlanRequest {
+            code,
+            path,
+            cause,
+            reason,
+        } = refusal
+        else {
+            panic!("a plan request refusal: {refusal}");
+        };
+        assert_eq!(code, Code::AmbiguousDeclaration);
+        assert_eq!(cause, "ambiguous-name");
+        assert_eq!(path, "/request/verification_plan/plan");
+        assert_eq!(
+            reason,
+            "`Release` names several plans: A::Release, B::Release"
+        );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-824-AC-2")]
+    fn a_missing_plan_name_refusal_identifies_non_plan_declaration_form() {
+        let plans = [];
+        for form in ["claim", "synthesis"] {
+            let refusal = select(&plans, Some("Safe"), Some(form))
+                .expect_err("a non-plan declaration is not a plan");
+            assert_eq!(refusal.category().exit_code(), 20, "{refusal}");
+            let RunCause::PlanRequest {
+                code,
+                path,
+                cause,
+                reason,
+            } = refusal
+            else {
+                panic!("a plan request refusal: {refusal}");
+            };
+            assert_eq!(code, Code::MissingDeclaration);
+            assert_eq!(cause, "missing-name");
+            assert_eq!(path, "/request/verification_plan/plan");
+            assert_eq!(
+                reason,
+                format!("`Safe` names a {form}, not a verification plan")
+            );
+        }
     }
 }

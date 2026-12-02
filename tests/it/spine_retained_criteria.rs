@@ -5,14 +5,15 @@
 //! FR-048-AC-2 and AC-3 (a checked protocol's channels and control nodes).
 
 use filament_exact::Cancel;
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
 use fsl_cst::{CompleteCause, CompleteCode};
-use fsl_forms::ProtocolNodeKind;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     check, parse, refusal_or_fault, select, CheckedUnit, CompileRefusal, DependencyInput,
     ParseRequest, SpineLimits,
 };
-use fsl_semantics::check::{ChannelCapacity, ChannelDelivery, ChannelOverflow, CheckedOrdering};
+use fsl_semantics::check::CheckedOrdering;
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\

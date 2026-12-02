@@ -3,9 +3,9 @@
 //! (FR-107): the evaluator owns the temporal meaning of a trace, and a
 //! [`TemporalLetters`] reads each atom of the clause at a position.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Incomplete, Meter};
 use filament_semantic_value::catalog::{InternalFault, UndefinedRecord};
-use fsl_semantics::check::FormulaNodeId;
 
 use super::finite_window::Valuation;
 use super::position::TemporalPosition;
@@ -57,6 +57,8 @@ pub enum AtomReading {
 pub enum LetterStop {
     /// The work budget ran out (ADR-014 TR-5).
     Incomplete(Incomplete),
+    /// A family reported a semantic incomplete result, not a meter denial.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// A window aggregate outgrew `max_window_values` (ADR-018 V-7).
     WindowLimit(WindowLimitReached),
     /// A window cannot be read on the trace.

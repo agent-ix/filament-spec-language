@@ -81,6 +81,7 @@ pub(super) struct RewardGraph {
 }
 
 /// Resolve the actual checked model reward and selected numeric unit.
+#[implements("FR-940-AC-39")]
 pub(super) fn objective(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -89,16 +90,11 @@ pub(super) fn objective(
     cancel: &Cancel,
     storage: &mut u64,
 ) -> Result<ProbabilityRewardObjective, ProbabilityDocumentError> {
-    let declarations = system.input().probabilistic;
-    let declared = declarations
-        .rewards()
-        .iter()
-        .find(|reward| {
-            reward.name() == name.as_str() && reward.operation().model() == claim.subject.alias
-        })
+    let value_type = system
+        .reward_value_type(&claim.subject, name.as_str())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     charge(storage, limits.storage_bytes, name.as_str().len() as u64)?;
-    let unit = match declared.value_type() {
+    let unit = match value_type {
         ValueType::Integer | ValueType::Int(_) => None,
         ValueType::Quantity(unit) => {
             if let Some(terms) = unit.compound_terms() {
@@ -124,14 +120,32 @@ pub(super) fn objective(
         }
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
-    let model = system
-        .source_package()
-        .ok_or(ProbabilityDocumentError::Unsupported)?
-        .graph()
-        .model_roots()
-        .find(|(selection, _)| **selection == claim.subject.package)
-        .map(|(_, node)| node)
-        .ok_or(ProbabilityDocumentError::Unsupported)?;
+    let model = if let Some(package) = system.source_package() {
+        package
+            .graph()
+            .model_roots()
+            .find(|(selection, _)| **selection == claim.subject.package)
+            .map(|(_, node)| node)
+            .ok_or(ProbabilityDocumentError::Unsupported)?
+    } else {
+        let package = system
+            .input()
+            .package_owner()
+            .ok_or(ProbabilityDocumentError::Unsupported)?
+            .package();
+        let occurrence = claim
+            .occurrence()
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        let read = package
+            .package()
+            .probabilistic_claims()
+            .iter()
+            .find(|read| package.node_key(&read.node).as_ref() == Some(occurrence.node()))
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        package
+            .node_key(&read.subject)
+            .ok_or(ProbabilityDocumentError::Unsupported)?
+    };
     Ok(ProbabilityRewardObjective {
         model,
         name: name.clone(),
@@ -140,17 +154,19 @@ pub(super) fn objective(
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[implements("FR-201-AC-68")]
 pub(super) fn enumerate(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     name: &Identifier,
     until: &CheckedPredicate,
-    binding: Option<&ObjectReference>,
+    bindings: &[Option<&ObjectReference>],
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     profile: RewardProfile,
+    expand: Option<&BTreeSet<ProbabilityProductKey>>,
     meter: &mut filament_exact::Meter,
     used: &mut u64,
     control: &RewardControl<'_>,
@@ -178,7 +194,7 @@ pub(super) fn enumerate(
     let issue = std::cell::RefCell::new(None);
     let mut remaining_edges = limits.edges;
     let meter = std::cell::RefCell::new(meter);
-    let key_of = |state: &ModelSimState| {
+    let key_of = |state: &ModelSimState, binding: Option<&ObjectReference>| {
         control
             .phase(RewardProbabilityPhase::Key)
             .map_err(|error| {
@@ -209,14 +225,15 @@ pub(super) fn enumerate(
     };
     let collect_costs = std::cell::Cell::new(profile == RewardProfile::Acyclic);
     let mut explore = |target: Option<&CheckedPredicate>, stop_at_target: bool| {
-        enumerate_model_graph_visiting(
+        enumerate_model_graph_visiting_bindings(
             system,
             target,
-            binding,
+            bindings,
             limits.states,
             limits.edges,
             cancel,
             stop_at_target,
+            expand,
             &key_of,
             &mut |bytes| {
                 charge(
@@ -359,11 +376,13 @@ pub(super) fn enumerate(
         cancel,
     )?;
     topological_order(&graph, cancel)?;
-    if graph
-        .states
-        .values()
-        .any(|state| state.choices.is_empty() && state.terminal != Some(true))
-    {
+    // A state a partial product leaves unexpanded has no choices to read, so
+    // only an expanded one can be a non-target terminal.
+    if graph.states.iter().any(|(key, state)| {
+        expand.is_none_or(|named| named.contains(key))
+            && state.choices.is_empty()
+            && state.terminal != Some(true)
+    }) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     for key in graph.states.keys() {
@@ -374,8 +393,12 @@ pub(super) fn enumerate(
             .saturating_add(std::mem::size_of::<(ProbabilityProductKey, CheckerState)>() as u64);
         charge(&mut storage.borrow_mut(), limits.storage_bytes, bytes)?;
     }
-    let mut pending = VecDeque::from([graph.initial.clone()]);
-    let mut queued = BTreeSet::from([graph.initial.clone()]);
+    let mut pending = VecDeque::from(graph.initial_states.clone());
+    let mut queued = graph
+        .initial_states
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let mut stopped = BTreeMap::new();
     while let Some(key) = pending.pop_front() {
         poll_cancel(cancel)?;
@@ -441,6 +464,43 @@ pub(super) fn enumerate(
         ranks.insert(key, rank);
     }
     Ok((graph, ranks, RewardGraph { objective, costs }))
+}
+
+/// [`enumerate`] over every admitted `over` binding, retaining separate
+/// complete product keys for each binding's initial vector.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn enumerate_bindings(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    name: &Identifier,
+    until: &CheckedPredicate,
+    bindings: &[ObjectReference],
+    workload: Option<&Workload>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    profile: RewardProfile,
+    expand: Option<&BTreeSet<ProbabilityProductKey>>,
+    meter: &mut filament_exact::Meter,
+    used: &mut u64,
+    control: &RewardControl<'_>,
+) -> Result<
+    (
+        CheckerGraph,
+        BTreeMap<ProbabilityProductKey, u64>,
+        RewardGraph,
+    ),
+    ProbabilityDocumentError,
+> {
+    let bindings: Vec<Option<&ObjectReference>> = if bindings.is_empty() {
+        vec![None]
+    } else {
+        bindings.iter().map(Some).collect()
+    };
+    enumerate(
+        system, claim, name, until, &bindings, workload, limits, cancel, identity, profile, expand,
+        meter, used, control,
+    )
 }
 
 fn finish_graph(
@@ -681,7 +741,7 @@ fn step_costs(
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     storage: &mut u64,
     meter: &mut filament_exact::Meter,
     remaining_edges: &mut usize,
@@ -693,6 +753,7 @@ fn step_costs(
             Unsteppable::NotMarkov(cause) => crate::ExactProbBuildIssue::NotMarkov(cause),
             Unsteppable::UndecidedSuccessor(_) => crate::ExactProbBuildIssue::UndecidedSuccessor,
         }))
+        .retain_reference_output(system, cancel)
     };
     if let Some(workload) = workload {
         let mut admission =

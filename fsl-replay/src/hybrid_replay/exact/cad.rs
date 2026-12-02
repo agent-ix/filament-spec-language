@@ -19,6 +19,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use filament_exact::Rational;
+use ix_trace_rs::implements;
 
 use super::super::poly::{square_of_words, Poly};
 use super::super::real::ExactReal;
@@ -324,32 +325,39 @@ impl<'a> Kernel<'a> {
         self.sign_over(p, self.prefix.len())
     }
 
+    #[implements("FR-356-AC-5")]
     fn sign_over(&mut self, p: &Polynomial, depth: usize) -> Result<Ordering> {
-        self.meter.charge_by(p.size())?;
-        if p.0.is_empty() {
-            return Ok(Ordering::Equal);
-        }
-        if depth == 0 {
-            let p = p.univariate(self.meter)?;
-            return self.time.sign_with(&p, &mut |w| self.meter.charge_by(w));
-        }
-        if p.degree(depth) == Some(0) {
-            return self.sign_over(p, depth - 1);
-        }
-        match self.prefix[depth - 1].clone() {
-            Coordinate::Rational(q) => {
-                let p = p.at(depth, &q, self.meter)?;
-                self.sign_over(&p, depth - 1)
+        let mut depth = depth;
+        let mut p = std::borrow::Cow::Borrowed(p);
+        loop {
+            self.meter.charge_by(p.size())?;
+            if p.0.is_empty() {
+                return Ok(Ordering::Equal);
             }
-            Coordinate::Root(root) => {
-                let value = self.tarski(
-                    &root.polynomial,
-                    p,
-                    depth,
-                    &Bound::At(root.low),
-                    &Bound::At(root.high),
-                )?;
-                Ok(value.cmp(&0))
+            if depth == 0 {
+                let p = p.univariate(self.meter)?;
+                return self.time.sign_with(&p, &mut |w| self.meter.charge_by(w));
+            }
+            if p.degree(depth) == Some(0) {
+                depth -= 1;
+                continue;
+            }
+            match self.prefix[depth - 1].clone() {
+                Coordinate::Rational(q) => {
+                    let next = p.at(depth, &q, self.meter)?;
+                    p = std::borrow::Cow::Owned(next);
+                    depth -= 1;
+                }
+                Coordinate::Root(root) => {
+                    let value = self.tarski(
+                        &root.polynomial,
+                        &p,
+                        depth,
+                        &Bound::At(root.low),
+                        &Bound::At(root.high),
+                    )?;
+                    return Ok(value.cmp(&0));
+                }
             }
         }
     }
@@ -673,22 +681,38 @@ impl<'a> Kernel<'a> {
         }
     }
 
-    pub(super) fn exists(
+    #[implements("FR-356-AC-5")]
+    pub(super) fn has_witness(
         &mut self,
         levels: &[Vec<Polynomial>],
         predicate: &mut impl FnMut(&mut Self) -> Result<bool>,
     ) -> Result<bool> {
-        if self.prefix.len() == levels.len() {
+        let base = self.prefix.len();
+        if base == levels.len() {
             return predicate(self);
         }
-        let coordinate = self.prefix.len() + 1;
-        for sample in self.samples(&levels[coordinate - 1], coordinate)? {
+        // One frame per coordinate level: the samples still to try there.
+        let mut frames = vec![self.samples(&levels[base], base + 1)?.into_iter()];
+        while let Some(frame) = frames.last_mut() {
+            let Some(sample) = frame.next() else {
+                frames.pop();
+                if !frames.is_empty() {
+                    self.prefix.pop();
+                }
+                continue;
+            };
             self.meter.charge()?;
             self.prefix.push(sample);
-            let found = self.exists(levels, predicate)?;
-            self.prefix.pop();
-            if found {
-                return Ok(true);
+            if self.prefix.len() == levels.len() {
+                let found = predicate(self)?;
+                self.prefix.pop();
+                if found {
+                    self.prefix.truncate(base);
+                    return Ok(true);
+                }
+            } else {
+                let depth = self.prefix.len();
+                frames.push(self.samples(&levels[depth], depth + 1)?.into_iter());
             }
         }
         Ok(false)
@@ -698,46 +722,98 @@ impl<'a> Kernel<'a> {
 /// Division-free determinant over the polynomial coefficient ring. Expansion
 /// is expensive but complete; every minor and arithmetic operation is charged
 /// before execution, so caller WorkUnits bound it without a degree cutoff.
+#[implements("FR-356-AC-5")]
 fn determinant(rows: &[Vec<Polynomial>], meter: &mut HybridReplayMeter) -> Result<Polynomial> {
-    meter.charge_by(
-        rows.iter()
-            .flatten()
-            .map(Polynomial::size)
-            .fold(1, u64::saturating_add),
-    )?;
-    let Some(first) = rows.first() else {
-        return Ok(Polynomial::constant(one()));
-    };
-    let mut value = Polynomial::constant(zero());
-    for (column, entry) in first.iter().enumerate() {
-        if entry.0.is_empty() {
-            continue;
-        }
-        let weight = rows
-            .iter()
-            .flatten()
-            .map(Polynomial::size)
-            .fold(1, u64::saturating_add);
-        let minor = prepaid(meter, weight, || {
-            rows[1..]
-                .iter()
-                .map(|row| {
-                    row.iter()
-                        .enumerate()
-                        .filter(|(i, _)| *i != column)
-                        .map(|(_, p)| p.clone())
-                        .collect()
-                })
-                .collect::<Vec<_>>()
-        })?;
-        let term = entry.mul(&determinant(&minor, meter)?, meter)?;
-        value = if column % 2 == 0 {
-            value.add(&term, meter)?
-        } else {
-            value.sub(&term, meter)?
-        };
+    /// One expansion along a first row: the minors' determinants are folded
+    /// in as the explicit stack returns them.
+    struct Frame {
+        rows: Vec<Vec<Polynomial>>,
+        next: usize,
+        value: Polynomial,
+        waiting: Option<usize>,
     }
-    Ok(value)
+    enum Opened {
+        Done(Polynomial),
+        Open(Frame),
+    }
+    fn open(rows: Vec<Vec<Polynomial>>, meter: &mut HybridReplayMeter) -> Result<Opened> {
+        meter.charge_by(
+            rows.iter()
+                .flatten()
+                .map(Polynomial::size)
+                .fold(1, u64::saturating_add),
+        )?;
+        if rows.is_empty() {
+            return Ok(Opened::Done(Polynomial::constant(one())));
+        }
+        Ok(Opened::Open(Frame {
+            rows,
+            next: 0,
+            value: Polynomial::constant(zero()),
+            waiting: None,
+        }))
+    }
+    let mut frames: Vec<Frame> = Vec::new();
+    match open(rows.to_vec(), meter)? {
+        Opened::Done(value) => return Ok(value),
+        Opened::Open(frame) => frames.push(frame),
+    }
+    let mut returned: Option<Polynomial> = None;
+    loop {
+        let frame = frames.last_mut().expect("an open expansion");
+        if let (Some(det), Some(column)) = (returned.take(), frame.waiting.take()) {
+            let term = frame.rows[0][column].mul(&det, meter)?;
+            frame.value = if column % 2 == 0 {
+                frame.value.add(&term, meter)?
+            } else {
+                frame.value.sub(&term, meter)?
+            };
+        }
+        let mut child = None;
+        while frame.next < frame.rows[0].len() {
+            let column = frame.next;
+            frame.next += 1;
+            if frame.rows[0][column].0.is_empty() {
+                continue;
+            }
+            let weight = frame
+                .rows
+                .iter()
+                .flatten()
+                .map(Polynomial::size)
+                .fold(1, u64::saturating_add);
+            let minor = prepaid(meter, weight, || {
+                frame.rows[1..]
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .enumerate()
+                            .filter(|(i, _)| *i != column)
+                            .map(|(_, p)| p.clone())
+                            .collect()
+                    })
+                    .collect::<Vec<_>>()
+            })?;
+            child = Some((column, minor));
+            break;
+        }
+        match child {
+            Some((column, minor)) => {
+                frame.waiting = Some(column);
+                match open(minor, meter)? {
+                    Opened::Done(value) => returned = Some(value),
+                    Opened::Open(next) => frames.push(next),
+                }
+            }
+            None => {
+                let finished = frames.pop().expect("an open expansion");
+                if frames.is_empty() {
+                    return Ok(finished.value);
+                }
+                returned = Some(finished.value);
+            }
+        }
+    }
 }
 
 fn principal_subresultant(
@@ -1183,5 +1259,77 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::super::super::deep::{on_small_stack, on_stack, DEPTH, TIGHT_STACK};
+    use super::*;
+
+    /// TC-902: the sign of a polynomial over a 100,000-coordinate prefix,
+    /// and the witness search over 100,000 levels, run on a 512 KiB stack.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn deep_coordinate_prefixes_finish_on_a_small_stack() {
+        on_small_stack(|| {
+            let time = ExactReal::Rational(Rational::from_integer(0_i64.into()));
+            let mut meter = HybridReplayMeter::new(u64::MAX);
+            let mut kernel = Kernel::new(&time, &mut meter);
+            let one = Rational::from_integer(1_i64.into());
+            kernel.prefix = vec![Coordinate::Rational(one.clone()); DEPTH];
+            // The top coordinate itself, `x_DEPTH`, at 1.
+            let mut powers = vec![0; DEPTH + 1];
+            powers[DEPTH] = 1;
+            let top = Polynomial(BTreeMap::from([(powers, one)]));
+            assert_eq!(
+                kernel.sign_over(&top, DEPTH).expect("a sign"),
+                Ordering::Greater
+            );
+            kernel.prefix.clear();
+            let levels = vec![Vec::new(); DEPTH];
+            let found = kernel
+                .has_witness(&levels, &mut |kernel| Ok(kernel.prefix.len() == DEPTH))
+                .expect("a search");
+            assert!(found);
+            assert!(kernel.prefix.is_empty());
+        });
+    }
+
+    /// TC-902: the determinant of a 400-square matrix with one nonzero entry
+    /// in each first row expands 400 levels deep. The minors are copied at
+    /// every level, so the depth is limited by cost; the stack is cut to
+    /// `TIGHT_STACK` instead, which a recursive expansion overflows.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn a_deep_determinant_expansion_finishes_on_a_small_stack() {
+        on_stack(TIGHT_STACK, || {
+            let mut meter = HybridReplayMeter::new(u64::MAX);
+            let size = 400;
+            let two = Polynomial::constant(Rational::from_integer(2_i64.into()));
+            let rows: Vec<Vec<Polynomial>> = (0..size)
+                .map(|row| {
+                    (0..size)
+                        .map(|column| {
+                            if row == column {
+                                two.clone()
+                            } else {
+                                Polynomial::constant(zero())
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            let value = determinant(&rows, &mut meter).expect("a determinant");
+            assert_eq!(value.constant_sign(), Some(Ordering::Greater));
+            let small: Vec<Vec<Polynomial>> = rows[..3].iter().map(|r| r[..3].to_vec()).collect();
+            let eight = determinant(&small, &mut meter).expect("a determinant");
+            assert_eq!(
+                eight,
+                Polynomial::constant(Rational::from_integer(8_i64.into()))
+            );
+        });
     }
 }

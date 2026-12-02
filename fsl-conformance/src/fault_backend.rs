@@ -72,4 +72,15 @@ impl PreparedEntries for FaultInjectingPrepared {
     ) -> Result<Evaluation, CallFailure> {
         Err(fault())
     }
+
+    fn evaluate_expression(
+        &self,
+        _expression: &fsl_semantics::check::CheckedExpression,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &CallLimits,
+        _cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(fault())
+    }
 }

@@ -9,22 +9,27 @@ const ASYMMETRIC: &str = "hyper Equal using t0 over behaviours (c: M::Counter) \
     forall trace a of M forall trace b of M \
     { always holds(c.value @ a <= 3 and c.value @ b <= 2) }";
 
-fn atom(clause: &CheckedHyperClause) -> FormulaNodeId {
-    FormulaNodeId::from_arena_index(
+fn atom(
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+) -> filament_checked::model::temporal::FormulaNodeId {
+    filament_checked::model::temporal::FormulaNodeId::from_arena_index(
         clause
-            .body()
+            .formula()
             .nodes()
             .iter()
-            .position(|node| matches!(node, FormulaNode::Holds { .. }))
+            .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
             .expect("one holds atom"),
     )
 }
 
-fn slots(clause: &CheckedHyperClause, components: &[&ObjectEnvironment]) -> Vec<HyperSlot> {
+fn slots(
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    components: &[&ObjectEnvironment],
+) -> Vec<HyperSlot> {
     clause
         .atom_slots()
         .iter()
-        .map(|slot| HyperSlot::Bound(Value::Reference(counter(components[slot.trace]))))
+        .map(|slot| HyperSlot::Bound(Value::Reference(counter(components[slot.trace()]))))
         .collect()
 }
 
@@ -52,7 +57,9 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
     let rebuilt =
         CheckedHyperClause::of_package_form(form, bare.world().expect("world").types(), 1_000_000)
             .expect("the package clause");
+    let rebuilt = rebuilt.evaluator_view();
     assert!(rebuilt.condition(atom(&rebuilt)).is_none());
+    let source = source.evaluator_view();
     std::fs::write(ws.path("program.fsl"), b"not a native unit").expect("overwrite source");
     std::fs::remove_dir_all(ws.path(HANDOFF).join("sources")).expect("remove retained sources");
     for (left, right, expected) in [(0, 3, false), (3, 0, true), (0, 2, true), (3, 3, false)] {
@@ -62,9 +69,9 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
         let mut bare_meter = Meter::new(UNLIMITED);
         let source_result = source_package
             .evaluate_hyper_holds(
-                source,
-                atom(source),
-                slots(source, &components),
+                &source,
+                atom(&source),
+                slots(&source, &components),
                 &components,
                 &mut source_meter,
             )
@@ -106,9 +113,9 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
             let mut bare_meter = Meter::new(limits);
             let source_result = source_package
                 .evaluate_hyper_holds(
-                    source,
-                    atom(source),
-                    slots(source, &components),
+                    &source,
+                    atom(&source),
+                    slots(&source, &components),
                     &components,
                     &mut source_meter,
                 )
@@ -161,6 +168,8 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
     let rebuilt =
         CheckedHyperClause::of_package_form(form, bare.world().expect("world").types(), 1_000_000)
             .expect("the package clause");
+    let source = source.evaluator_view();
+    let rebuilt = rebuilt.evaluator_view();
     let present = objects(&handoff, 0);
     let absent = ObjectEnvironment::default();
     let reference = counter(&present);
@@ -170,12 +179,12 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
         } else {
             [&present, &absent]
         };
-        let bindings = |clause: &CheckedHyperClause| {
+        let bindings = |clause: &filament_checked::model::hyper::CheckedHyperClause| {
             clause
                 .atom_slots()
                 .iter()
                 .map(|slot| {
-                    if slot.trace == missing {
+                    if slot.trace() == missing {
                         HyperSlot::Absent {
                             key: reference.clone(),
                             population: crate::counter::key("counters").node,
@@ -190,9 +199,9 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
         let mut bare_meter = Meter::new(UNLIMITED);
         let source_result = source_package
             .evaluate_hyper_holds(
-                source,
-                atom(source),
-                bindings(source),
+                &source,
+                atom(&source),
+                bindings(&source),
                 &components,
                 &mut source_meter,
             )
@@ -244,6 +253,8 @@ fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
     let rebuilt =
         CheckedHyperClause::of_package_form(form, bare.world().expect("world").types(), 1_000_000)
             .expect("the package clause");
+    let claim = rebuilt.assembled_occurrence().expect("claim occurrence");
+    let rebuilt = rebuilt.evaluator_view();
     let environment = objects(&handoff, 0);
     for (bindings, components) in [
         (vec![], vec![&environment, &environment]),
@@ -261,7 +272,6 @@ fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
         );
         assert!(meter.admitted_charges().is_empty());
     }
-    let claim = rebuilt.assembled_occurrence().expect("claim occurrence");
     assert!(matches!(bare.project_hyper_holds(claim, usize::MAX),
         Err(fsl_package::BareClauseRefusal::Selection(fsl_package::BareSelectionFailure::Slot(
             fsl_package::SlotSelectionFailure::MalformedNode(node)))) if node == *claim.node()));
@@ -324,7 +334,9 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                 1_000_000,
             )
             .expect("the package clause");
+            let rebuilt = rebuilt.evaluator_view();
             assert!(rebuilt.condition(atom(&rebuilt)).is_none());
+            let source_clause = clause.evaluator_view();
             let observed = |parent: bool, version: i64| {
                 let selected = DocumentRef {
                     authority: "test".to_owned(),
@@ -373,12 +385,12 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                 ([&absent, &one], selected == 1),
                 ([&one, &absent], selected == 0),
             ] {
-                let bindings = |clause: &CheckedHyperClause| {
+                let bindings = |clause: &filament_checked::model::hyper::CheckedHyperClause| {
                     clause
                         .atom_slots()
                         .iter()
                         .map(|slot| {
-                            let head = components[slot.trace]
+                            let head = components[slot.trace()]
                                 .references()
                                 .iter()
                                 .find(|reference| reference.object().as_str() == "head")
@@ -391,9 +403,9 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                 let mut bare_meter = Meter::new(UNLIMITED);
                 let source_result = package
                     .evaluate_hyper_holds(
-                        clause,
-                        atom(clause),
-                        bindings(clause),
+                        &source_clause,
+                        atom(&source_clause),
+                        bindings(&source_clause),
                         &components,
                         &mut source_meter,
                     )

@@ -4,13 +4,16 @@
 //! Fixtures F1/F2 are transcribed from the TC-195 procedure.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_semantics::model::accounting::{
-    NormalizationChargePoint, NormalizationLimitKind, ModelNormalizationLimits, NormalizationIncomplete,
+    ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
+    NormalizationLimitKind,
 };
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, OperationEffect, OperationMemberRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    OperationEffect, OperationMemberRecord, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::{
     EffectiveId, Fact, RuleRef, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
 };
@@ -664,18 +667,19 @@ fn r07_a_same_node_owner_genuinely_dominated_across_packages_is_excluded_from_th
 /// Finds the effective member declared with original identity
 /// `original_identity` under owner effective type `owner`, regardless of
 /// its `visible` bit — phase 4 retains hidden entries in the view.
-fn find_member<'a>(
-    view: &'a fsl_semantics::model::normalize::EffectiveView,
+fn find_member(
+    view: &fsl_semantics::model::normalize::EffectiveView,
     owner: &EffectiveId,
     original_identity: &str,
-) -> &'a fsl_semantics::model::normalize::ViewEntry {
+) -> fsl_semantics::model::normalize::ViewEntry {
     view.declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner)
-                && entry.preimage.original.node == original_identity
+            entry.owner_effective_type().as_ref() == Some(owner)
+                && entry.original().node == original_identity
         })
         .unwrap_or_else(|| panic!("no member {original_identity} owned by {owner:?} in {view:?}"))
+        .to_entry()
 }
 
 fn completed(
@@ -690,17 +694,17 @@ fn completed(
 
 /// Finds the type-level effective declaration with original identity
 /// `original_identity` (an object type has no owner).
-fn find_type<'a>(
-    view: &'a fsl_semantics::model::normalize::EffectiveView,
+fn find_type(
+    view: &fsl_semantics::model::normalize::EffectiveView,
     original_identity: &str,
-) -> &'a fsl_semantics::model::normalize::ViewEntry {
+) -> fsl_semantics::model::normalize::ViewEntry {
     view.declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.is_none()
-                && entry.preimage.original.node == original_identity
+            entry.owner_effective_type().is_none() && entry.original().node == original_identity
         })
         .unwrap_or_else(|| panic!("no type declaration {original_identity} in {view:?}"))
+        .to_entry()
 }
 
 #[trace("FSpec-TC-195", "FSpec-FR-150-AC-1", "FSpec-FR-150-AC-3")]
@@ -776,9 +780,7 @@ fn n02_normalizes_f2_diamond_inheritance_to_stable_deterministic_identities() {
             assert_ne!(entry.effective_id, other.effective_id);
         }
     }
-    let [type_a, type_b, type_c, type_d] = types[..] else {
-        unreachable!("exactly four types were looked up")
-    };
+    let [type_a, type_b, type_c, type_d] = &types;
     assert_eq!(
         type_d.preimage.derivation.len(),
         3,
@@ -795,7 +797,7 @@ fn n02_normalizes_f2_diamond_inheritance_to_stable_deterministic_identities() {
             );
         }
     }
-    let member_d_x = members[3];
+    let member_d_x = &members[3];
     let path = |nodes: [&str; 2]| -> Vec<DeclarationKey> {
         nodes
             .map(|node| DeclarationKey::fixture(format!("ix://test/orders/{node}")))
@@ -878,8 +880,8 @@ fn n03_equal_shaped_members_from_distinct_originals_stay_distinct_effective_decl
         d_cy.preimage.derivation[0].inputs,
         keys(&["ix://test/orders/C", "ix://test/orders/C/y"])
     );
-    assert_eq!(rules_of(d_by), vec![RULE_INHERIT.identity]);
-    assert_eq!(rules_of(d_cy), vec![RULE_INHERIT.identity]);
+    assert_eq!(rules_of(&d_by), vec![RULE_INHERIT.identity]);
+    assert_eq!(rules_of(&d_cy), vec![RULE_INHERIT.identity]);
     // The declaring owners keep their own qualify-only members.
     for (owner, member) in [("B", "B/y"), ("C", "C/y")] {
         let own = find_member(
@@ -887,7 +889,7 @@ fn n03_equal_shaped_members_from_distinct_originals_stay_distinct_effective_decl
             &type_of(owner).effective_id,
             &format!("ix://test/orders/{member}"),
         );
-        assert_eq!(rules_of(own), vec![RULE_QUALIFY.identity]);
+        assert_eq!(rules_of(&own), vec![RULE_QUALIFY.identity]);
     }
 }
 
@@ -2075,6 +2077,52 @@ fn n10_unsorted_derivation_refuses_by_the_semantic_check() {
     );
 }
 
+/// FSpec TC-195 N01's type B retains its qualification fact followed by its
+/// direct inheritance link to A; exchanging those rows while preserving their
+/// ordinals is an unsorted derivation.
+#[trace("FSpec-TC-195", "FR-400-AC-15")]
+#[test]
+fn n01_type_b_preimage_validates_then_rejects_swapped_facts() {
+    let view = completed(&fixture_f1(), ModelNormalizationLimits::UNLIMITED);
+    let type_a = find_type(&view, "ix://test/orders/A");
+    let type_b = find_type(&view, "ix://test/orders/B");
+    let expected = vec![
+        Fact {
+            ordinal: 0,
+            rule: RULE_QUALIFY,
+            inputs: keys(&["ix://test/orders/B"]),
+            parent: None,
+        },
+        Fact {
+            ordinal: 1,
+            rule: RULE_INHERIT,
+            inputs: keys(&["ix://test/orders/A"]),
+            parent: Some(type_a.effective_id.clone()),
+        },
+    ];
+    assert_eq!(type_b.preimage.owner_effective_type, None);
+    assert_eq!(
+        type_b.preimage.original,
+        DeclarationKey::fixture("ix://test/orders/B")
+    );
+    assert_eq!(type_b.preimage.derivation, expected);
+    assert_eq!(type_b.preimage.validate_derivation(), Ok(()));
+
+    let mut swapped = type_b.preimage.clone();
+    swapped.derivation.swap(0, 1);
+    let (cause, _) = swapped
+        .validate_derivation()
+        .expect_err("swapping N01's fact rows leaves the old ordinals invalid");
+    assert_eq!(
+        cause,
+        ModelRefusalCause::UnsortedDerivation {
+            original: DeclarationKey::fixture("ix://test/orders/B"),
+            position: 0,
+            ordinal: 1,
+        }
+    );
+}
+
 #[trace("FSpec-TC-195")]
 #[test]
 fn n10_duplicate_path_refuses_by_the_semantic_check() {
@@ -2179,7 +2227,9 @@ fn n01_charges_the_exact_ground_truth_sequence_in_order() {
         other => panic!("expected Completed, got {other:?}"),
     }
 
-    use NormalizationChargePoint::{NormalizeCycleCheck, NormalizeDeclaration, NormalizeFact, NormalizeRecord};
+    use NormalizationChargePoint::{
+        NormalizeCycleCheck, NormalizeDeclaration, NormalizeFact, NormalizeRecord,
+    };
     let expected = vec![
         NormalizeRecord,
         NormalizeRecord,
@@ -2553,7 +2603,10 @@ fn n06_conflict_check_charges_exactly_sigma_c_minus_1_times_f_o() {
             assert_eq!(incomplete.limit, 51);
             assert_eq!(incomplete.consumed, 51);
             assert_eq!(incomplete.next_charge, 14);
-            assert_eq!(incomplete.charge_point, NormalizationChargePoint::NormalizeConflictCheck);
+            assert_eq!(
+                incomplete.charge_point,
+                NormalizationChargePoint::NormalizeConflictCheck
+            );
         }
         other => panic!("expected Incomplete at normalize.conflict-check, got {other:?}"),
     }
@@ -2675,14 +2728,13 @@ fn n06_wide_ancestry_with_a_single_uncontested_redefiner_completes() {
             .declarations()
             .iter()
             .find(|entry| {
-                entry.preimage.original.node == "model.Owner.x2"
-                    && entry.preimage.owner_effective_type.is_some()
+                entry.original().node == "model.Owner.x2" && entry.owner_effective_type().is_some()
             })
             .unwrap_or_else(|| {
                 panic!("no declaration for model.Owner.x2 in {n_parents}-parent view")
             });
         assert!(
-            winner.visible,
+            winner.visible(),
             "Owner.x2 is the only redefiner and must win outright"
         );
     }
@@ -2690,31 +2742,35 @@ fn n06_wide_ancestry_with_a_single_uncontested_redefiner_completes() {
 
 /// The `edges.len() < 2` guard above only ever fixed the *uncontested*
 /// wide-ancestry case. `Owner` (`O`) still declares `n_parents` direct
-/// generalizations, one of them to `Base` (`G000`), but now `G000` itself
-/// also declares a second field, `G000.w`, that redefines `G000.x` — a
-/// genuine two-redefiner contest (`c = 2`: `O.z` and `G000.w`) whose
+/// generalizations, including `Base` (`G000`) and `G001`; `G001` itself
+/// generalizes `G000` and declares `G001.w` redefining `G000.x` — a valid
+/// two-redefiner contest (`c = 2`: `O.z` and `G001.w`) whose
 /// dominance resolution, before this fix, still built `G000`'s own
 /// [`crate::model::conformance::ancestor_closure`] and exceeded
 /// `MAX_CONFORMANCE_DEPTH` on `O`'s breadth alone, exactly as the
-/// uncontested case did. `O` is a proper descendant of `G000` (one of its
-/// `n_parents` direct generalizations), so `O` dominates `G000` and `O.z`
-/// wins outright.
+/// uncontested case did. `O` is a proper descendant of both redefining
+/// owners, so `O` dominates `G001` and `O.z` wins outright.
 fn fixture_wide_ancestry_contested_redefiners(n_parents: usize) -> DomainPackage {
     let mut records = vec![
         object_type("model.G000", vec![]),
         field_member("model.G000.x", "model.G000", "model.G000"),
-        field_member_redefining(
-            "model.G000.w",
-            "model.G000",
-            "model.G000",
-            Some("model.G000.x"),
-            vec![],
-        ),
     ];
     let parent_ids: Vec<String> = (1..n_parents).map(|i| format!("model.G{i:03}")).collect();
     for id in &parent_ids {
-        records.push(object_type(id, vec![]));
+        let supertypes = if id == "model.G001" {
+            vec!["model.G000"]
+        } else {
+            vec![]
+        };
+        records.push(object_type(id, supertypes));
     }
+    records.push(field_member_redefining(
+        "model.G001.w",
+        "model.G001",
+        "model.G000",
+        Some("model.G000.x"),
+        vec![],
+    ));
     let mut owner_supertypes: Vec<&str> = vec!["model.G000"];
     owner_supertypes.extend(parent_ids.iter().map(String::as_str));
     records.push(object_type("model.O", owner_supertypes));
@@ -2743,7 +2799,7 @@ fn fixture_wide_ancestry_contested_redefiners(n_parents: usize) -> DomainPackage
 /// the original `conformance-depth` refusal at both widths — confirmed by
 /// hand: reintroducing that walk locally makes this test fail at both 128
 /// and 200, restoring the fix returns it to green.
-#[trace("FSpec-TC-195", "FSpec-TC-196", "FSpec-FR-151-AC-2")]
+#[trace("FSpec-TC-195", "FSpec-TC-196")]
 #[test]
 fn n06_wide_ancestry_with_two_contesting_redefiners_completes() {
     for n_parents in [128usize, 200usize] {
@@ -2768,10 +2824,10 @@ fn n06_wide_ancestry_with_two_contesting_redefiners_completes() {
         if n_parents == 128 {
             assert_eq!(
                 view.declarations().len(),
-                134,
-                "129 type declarations (G000..G127, O) plus 5 member \
-                 declarations (G000.x and G000.w at G000's own view; O's own \
-                 inherited x and w plus its direct z)"
+                135,
+                "129 type declarations (G000..G127, O) plus 6 member \
+                 declarations (G000.x; G001's inherited x and own w; and \
+                 O's inherited x and w plus its direct z)"
             );
         }
 
@@ -2779,22 +2835,21 @@ fn n06_wide_ancestry_with_two_contesting_redefiners_completes() {
             .declarations()
             .iter()
             .find(|entry| {
-                entry.preimage.owner_effective_type.is_none()
-                    && entry.preimage.original.node == "model.O"
+                entry.owner_effective_type().is_none() && entry.original().node == "model.O"
             })
             .unwrap_or_else(|| panic!("no type declaration for model.O in {n_parents}-parent view"))
-            .effective_id
+            .effective_id()
             .clone();
 
         let winner = find_member(&view, &owner_o, "model.O.z");
         assert!(
             winner.visible,
-            "O properly dominates G000, so O.z must win over G000.w"
+            "O properly dominates G001, so O.z must win over G001.w"
         );
-        let loser = find_member(&view, &owner_o, "model.G000.w");
+        let loser = find_member(&view, &owner_o, "model.G001.w");
         assert!(
             !loser.visible,
-            "G000.w loses to the more-derived O.z at O's own effective view"
+            "G001.w loses to the more-derived O.z at O's own effective view"
         );
     }
 }
@@ -2875,24 +2930,23 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
         .declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner_a)
-                && entry.preimage.original == DeclarationKey::fixture("model.A.op")
+            entry.owner_effective_type().as_ref() == Some(owner_a)
+                && *entry.original() == DeclarationKey::fixture("model.A.op")
         })
         .expect("A contains its direct operation");
     assert_eq!(
         direct
-            .preimage
-            .derivation
+            .derivation()
             .iter()
             .map(|fact| fact.rule.identity)
             .collect::<Vec<_>>(),
         vec![RULE_QUALIFY.identity]
     );
     assert_eq!(
-        direct.preimage.derivation[0].inputs,
+        direct.derivation()[0].inputs,
         vec![DeclarationKey::fixture("model.A.op")]
     );
-    assert!(direct.visible);
+    assert!(direct.visible());
     let owner = view
         .type_identities()
         .get(&DeclarationKey::fixture("model.B"))
@@ -2901,59 +2955,57 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
         .declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner)
-                && entry.preimage.original == DeclarationKey::fixture("model.A.op")
+            entry.owner_effective_type().as_ref() == Some(owner)
+                && *entry.original() == DeclarationKey::fixture("model.A.op")
         })
         .expect("B contains inherited A.op");
     assert_eq!(
         inherited
-            .preimage
-            .derivation
+            .derivation()
             .iter()
             .map(|fact| fact.rule.identity)
             .collect::<Vec<_>>(),
         vec![RULE_INHERIT.identity, RULE_REDEFINE.identity]
     );
     assert_eq!(
-        inherited.preimage.derivation[0].inputs,
+        inherited.derivation()[0].inputs,
         vec![
             DeclarationKey::fixture("model.A"),
             DeclarationKey::fixture("model.A.op")
         ]
     );
     assert_eq!(
-        inherited.preimage.derivation[1].inputs,
+        inherited.derivation()[1].inputs,
         vec![
             DeclarationKey::fixture("model.B.op2"),
             DeclarationKey::fixture("model.A.op")
         ]
     );
-    assert!(!inherited.visible);
+    assert!(!inherited.visible());
     let redefining = view
         .declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner)
-                && entry.preimage.original == DeclarationKey::fixture("model.B.op2")
+            entry.owner_effective_type().as_ref() == Some(owner)
+                && *entry.original() == DeclarationKey::fixture("model.B.op2")
         })
         .expect("B contains direct B.op2");
     assert_eq!(
         redefining
-            .preimage
-            .derivation
+            .derivation()
             .iter()
             .map(|fact| fact.rule.identity)
             .collect::<Vec<_>>(),
         vec![RULE_QUALIFY.identity, RULE_REDEFINE.identity]
     );
     assert_eq!(
-        redefining.preimage.derivation[1].inputs,
+        redefining.derivation()[1].inputs,
         vec![
             DeclarationKey::fixture("model.B.op2"),
             DeclarationKey::fixture("model.A.op")
         ]
     );
-    assert!(redefining.visible);
+    assert!(redefining.visible());
 
     for (fact_limit, expected_work) in [(4, 9), (7, 14)] {
         let mut limits = ModelNormalizationLimits::UNLIMITED;
@@ -2961,11 +3013,20 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
         let (limited, limited_meter) = normalize_with_meter(&domain_package, limits);
         match limited {
             NormalizeOutcome::Incomplete(incomplete) => {
-                assert_eq!(incomplete.limit_kind, NormalizationLimitKind::DerivationFacts);
+                assert_eq!(
+                    incomplete.limit_kind,
+                    NormalizationLimitKind::DerivationFacts
+                );
                 assert_eq!(incomplete.consumed, fact_limit);
                 assert_eq!(incomplete.next_charge, fact_limit + 1);
-                assert_eq!(incomplete.charge_point, NormalizationChargePoint::NormalizeFact);
-                assert_eq!(limited_meter.consumed(NormalizationLimitKind::WorkUnits), expected_work);
+                assert_eq!(
+                    incomplete.charge_point,
+                    NormalizationChargePoint::NormalizeFact
+                );
+                assert_eq!(
+                    limited_meter.consumed(NormalizationLimitKind::WorkUnits),
+                    expected_work
+                );
             }
             other => panic!("expected operation fact cap {fact_limit} to deny, got {other:?}"),
         }
@@ -3097,7 +3158,10 @@ fn operation_redefinition_group_with_two_or_more_redefiners_is_charged_a_conflic
                 incomplete.next_charge, 4,
                 "(c-1) * (f(B)+f(B)) = 1 * (2+2) = 4"
             );
-            assert_eq!(incomplete.charge_point, NormalizationChargePoint::NormalizeConflictCheck);
+            assert_eq!(
+                incomplete.charge_point,
+                NormalizationChargePoint::NormalizeConflictCheck
+            );
         }
         other => panic!("expected Incomplete at normalize.conflict-check, got {other:?}"),
     }
@@ -3445,7 +3509,10 @@ fn conflict_check_charges_interleave_field_and_operation_groups_by_target_key() 
                 "model.A.a sorts before model.A.z, so the operation group's \
                  charge (12) is denied before the field group's (4)"
             );
-            assert_eq!(incomplete.charge_point, NormalizationChargePoint::NormalizeConflictCheck);
+            assert_eq!(
+                incomplete.charge_point,
+                NormalizationChargePoint::NormalizeConflictCheck
+            );
         }
         other => panic!("expected Incomplete at normalize.conflict-check, got {other:?}"),
     }
@@ -4860,14 +4927,17 @@ fn a_subsetting_field_derives_one_phase_4_subset_fact() {
         7,
         "four qualify, two inherit and one subset fact"
     );
-    assert_eq!(count(NormalizationChargePoint::NormalizeRedefinitionCheck), 0);
+    assert_eq!(
+        count(NormalizationChargePoint::NormalizeRedefinitionCheck),
+        0
+    );
     assert_eq!(count(NormalizationChargePoint::NormalizeConflictCheck), 0);
     assert_eq!(meter.consumed(NormalizationLimitKind::WorkUnits), 17);
 
     let b = type_owner(&view, "model.B");
     let subsetting = find_member(&view, &b, "model.B.y");
     assert_eq!(
-        rules_of(subsetting),
+        rules_of(&subsetting),
         vec![RULE_QUALIFY.identity, RULE_SUBSET.identity]
     );
     assert_eq!(
@@ -4876,15 +4946,21 @@ fn a_subsetting_field_derives_one_phase_4_subset_fact() {
     );
     assert!(subsetting.visible, "subsetting derives no replacement");
     let inherited = find_member(&view, &b, "model.A.x");
-    assert_eq!(rules_of(inherited), vec![RULE_INHERIT.identity]);
+    assert_eq!(rules_of(&inherited), vec![RULE_INHERIT.identity]);
     assert!(inherited.visible);
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.derivation_facts = 6;
     match normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::DerivationFacts);
-            assert_eq!(incomplete.charge_point, NormalizationChargePoint::NormalizeFact);
+            assert_eq!(
+                incomplete.limit_kind,
+                NormalizationLimitKind::DerivationFacts
+            );
+            assert_eq!(
+                incomplete.charge_point,
+                NormalizationChargePoint::NormalizeFact
+            );
             assert_eq!(incomplete.next_charge, 7);
         }
         other => panic!("expected the subset fact to be denied, got {other:?}"),
@@ -4922,7 +4998,7 @@ fn an_inherited_subsetting_field_derives_a_subset_fact_at_each_descendant() {
     );
     let at_b = find_member(&view, &type_owner(&view, "model.B"), "model.B.y");
     assert_eq!(
-        rules_of(at_b),
+        rules_of(&at_b),
         vec![RULE_QUALIFY.identity, RULE_SUBSET.identity]
     );
     assert_eq!(
@@ -4931,7 +5007,7 @@ fn an_inherited_subsetting_field_derives_a_subset_fact_at_each_descendant() {
     );
     let at_c = find_member(&view, &type_owner(&view, "model.C"), "model.B.y");
     assert_eq!(
-        rules_of(at_c),
+        rules_of(&at_c),
         vec![RULE_INHERIT.identity, RULE_SUBSET.identity]
     );
     assert_eq!(
@@ -4978,7 +5054,7 @@ fn subset_and_redefine_facts_of_one_member_are_ordered_together() {
     );
     let member = find_member(&view, &type_owner(&view, "model.B"), "model.B.y");
     assert_eq!(
-        rules_of(member),
+        rules_of(&member),
         vec![
             RULE_QUALIFY.identity,
             RULE_SUBSET.identity,

@@ -4,6 +4,7 @@
 //! bound side, and never by a path-set search.
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use fsl_analyze::analyze::{claim_binding, claim_identity};
 use fsl_analyze::exact_probabilistic::{
     product_construction_counts, reset_product_construction_counts,
 };
@@ -206,8 +207,8 @@ fn offered_for(
         .collect::<Vec<_>>();
     edit(&mut named);
     named.sort_by(|a, b| a.0.cmp(&b.0));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+    let base = reidentified_base(&document(found), world.claim(name));
+    let item = base.identity.clone();
     let values = named
         .iter()
         .map(|(state, value, _)| fsl_replay::ExactProbabilityValue {
@@ -222,15 +223,14 @@ fn offered_for(
     let mut offered = found.clone();
     offered.item = item.clone();
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::value_bound(
-            &system,
-            world.package.graph().probabilistic_model().claims(),
-            &item,
+        fsl_replay::ProbabilitySubsystemCertificate::from_value_bound(
+            &base,
             fsl_replay::SubsystemBoundKind::Lower,
             &values,
             Some(&ranking),
             limits(),
             &Cancel::new(),
+            None,
         )
         .unwrap(),
     ));
@@ -241,10 +241,8 @@ fn replay(
     world: &World,
     offered: &ProbabilisticCounterexample,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
+    let subject = world.checker();
+    subject.replay_witness(
         &offered.item,
         offered,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -279,7 +277,13 @@ fn settle_tampered(
         world.request(name, ModelCheckLimits::default()),
         tamper,
     );
-    analyze_items(&Engines::fsl().unwrap(), vec![item], &Cancel::new()).remove(0)
+    analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0)
 }
 
 /// `ok` (phase 0) keeps P and moves to `ok` or `down` (phase 1) with 1/2
@@ -834,10 +838,16 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
     ));
 
     let checked_claim = world.claim("FairEmpty");
-    let item_identity = fsl_replay::probabilistic_claim_identity(checked_claim).unwrap();
+    let item_identity = claim_identity(checked_claim).unwrap();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let binding = claim_binding(&system, checked_claim).unwrap().unwrap();
-    let raw = system.state_key(&system.initial()[0]).unwrap().0;
+    let raw = system
+        .state_key(
+            &system.initial()[0],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
     let initial = ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap();
     let malformed = json!({
         "identity": {

@@ -93,6 +93,11 @@ fn stub_workspace_with(extra_crates: &[&str], extra_edges: &[(&str, &str)]) -> t
         );
         write(&base, &format!("{name}/src/lib.rs"), "pub fn stub() {}\n");
     }
+    write(
+        &root,
+        "fsl-definitional-reference/src/lib.rs",
+        "pub fn reference_fixture() {}\n",
+    );
     let lock = Command::new("cargo")
         .args(["generate-lockfile", "--offline", "--manifest-path"])
         .arg(root.join("Cargo.toml"))
@@ -212,13 +217,15 @@ const AMBIENT_SEEDS: [(&str, &str); 6] = [
 ];
 
 /// Source the scan must pass: ambient spellings inside a comment, a string
-/// literal and `#[cfg(test)]` code, and an atomic counter static.
+/// literal and `#[cfg(test)]` code, and an immutable static. An atomic
+/// static is mutable global state and is seeded as a failure in the crate's
+/// own scan tests.
 const AMBIENT_EXCLUSIONS: &str = "pub fn stub() {}
 // std::env::var(\"HOME\") in a comment
 pub fn text() -> &'static str {
     \"std::env::var(HOME) std::process::exit(1)\"
 }
-pub static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub static NAMES: &[&str] = &[\"a\", \"b\"];
 #[cfg(test)]
 mod tests {
     #[test]

@@ -11,26 +11,28 @@
 //! replays through `replay_model_trace` naming the invariant as its
 //! `state_clause` target (FR-128).
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
 use fsl_foundation::RequestIndex;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     CertificateRequest, ModelCheckItem, QualifiedName, ReplayTargetMembers, RequestTargetWire,
     TemporalCounterexample,
 };
 use fsl_semantics::check::DeclarationFamily;
+use ix_trace_rs::implements;
 
-use super::clause_item::{CLAUSE_TRANSCRIPT, ReplayInputs, ReplayShape, replay_over};
+use super::clause_item::{replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
 use super::derived_item::NoLetters;
-use super::items::{CounterexampleReplayFn, ModelItem, run_model_item};
+use super::items::{run_model_item, CounterexampleReplayFn, ModelItem};
 use super::{AnalyzeItem, AnalyzeLimits, SourceProvision, SubjectBinding, TemporalItem};
-use crate::model_check::ModelCheckRequest;
 use crate::model_check::manifest as en1;
+use crate::model_check::ModelCheckRequest;
 
 /// The EN-1 item that decides the `invariant` state clause at `claim` (its
 /// `state_clause` node and `claim` occurrence) over the binding, with the
 /// budgets of `form`; `None` when `claim` names no checked invariant.
+#[implements("FR-1051-AC-4")]
 pub(super) fn invariant_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -71,6 +73,8 @@ pub(super) fn invariant_item<'a>(
         clause: fsl_replay::InvariantClause::of(clause),
     };
     let request = ModelCheckRequest {
+        fingerprint: limits.model_check_search.fingerprint,
+        spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
         workers: 1,
         temporal_clock_selections: &[],
         subject: subject(binding),
@@ -83,8 +87,11 @@ pub(super) fn invariant_item<'a>(
     };
     let certificate = CertificateRequest {
         temporal_clock_selections: &[],
-        subject: subject(binding),
-        item,
+        subject: super::checked_model_subject(&subject(binding))?,
+        item: fsl_replay::CheckItem::Invariant {
+            node: clause.node(),
+            claim: clause.claim(),
+        },
         smt_encoding: form.smt_encoding.unwrap_or_default(),
     };
     let replay_binding = binding.clone();
@@ -102,6 +109,7 @@ pub(super) fn invariant_item<'a>(
                     max_candidates,
                     timed: None,
                     stutter_closure: false,
+                    invocation: None,
                 },
                 ReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),
@@ -122,6 +130,7 @@ pub(super) fn invariant_item<'a>(
                 request,
                 stutter_closure: false,
                 certificate,
+                engines: limits.engines,
                 replay,
             },
         )
@@ -138,6 +147,7 @@ pub(super) fn invariant_item<'a>(
 /// provision.
 pub struct PackageInvariantSubject<'a> {
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
+    owner: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     clause: &'a fsl_eval::simulation::model::StateClauseEntry,
     claim: OccurrenceKey,
     binding: SubjectBinding<'a>,
@@ -164,16 +174,22 @@ pub struct PackageItemInputs<'a> {
 }
 
 impl<'a> PackageInvariantSubject<'a> {
-    /// The invariant subject of the state clause at `claim`, with the item's
-    /// settings `form`; `None` when no state clause row names `claim`.
+    /// The invariant subject of the `invariant` state clause at `claim`, with
+    /// the item's settings `form`; `None` when no `invariant` row names
+    /// `claim`, as on the source route, so a `pre` or `post` clause that names
+    /// EN-1 is never checked as an invariant.
     pub fn new(
         inputs: PackageItemInputs<'a>,
         claim: &OccurrenceKey,
         form: &TemporalItem,
     ) -> Option<Self> {
-        let clause = inputs.input.state_clause(claim.node(), claim.origin())?;
+        let clause = inputs
+            .input
+            .state_clause(claim.node(), claim.origin())
+            .filter(|clause| clause.invariant)?;
         Some(Self {
             input: inputs.input.input(),
+            owner: inputs.input,
             clause,
             claim: claim.clone(),
             binding: inputs.binding,
@@ -202,7 +218,8 @@ impl<'a> PackageInvariantSubject<'a> {
     }
 
     /// The item that decides the invariant at `index` as the source route's
-    /// [`invariant_item`] does.
+    /// `invariant_item` does.
+    #[implements("FR-1051-AC-4")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let clause = fsl_replay::InvariantClause {
             name: &self.clause.name,
@@ -214,6 +231,8 @@ impl<'a> PackageInvariantSubject<'a> {
             proof_bounds: self.form.proof_bounds.clone(),
         };
         let request = ModelCheckRequest {
+            fingerprint: self.limits.model_check_search.fingerprint,
+            spill_memory_ceiling_bytes: self.limits.model_check_search.spill_memory_ceiling_bytes,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(),
@@ -226,8 +245,16 @@ impl<'a> PackageInvariantSubject<'a> {
         };
         let certificate = CertificateRequest {
             temporal_clock_selections: &[],
-            subject: subject(),
-            item: ModelCheckItem::Invariant { clause },
+            subject: fsl_replay::CheckedSubject {
+                package: fsl_replay::SubjectPackage::Package(self.owner),
+                binding: self.binding.clone(),
+                limits: super::subject_run_limits(&self.simulation()),
+                proof_bounds: self.form.proof_bounds.clone(),
+            },
+            item: fsl_replay::CheckItem::Invariant {
+                node: &self.clause.identity,
+                claim: &self.clause.claim,
+            },
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
         };
         let claim = self.claim.clone();
@@ -238,6 +265,7 @@ impl<'a> PackageInvariantSubject<'a> {
                 request,
                 stutter_closure: false,
                 certificate,
+                engines: self.limits.engines,
                 replay: Box::new(move |payload: &TemporalCounterexample| self.replay(payload)),
             },
         )
@@ -267,6 +295,7 @@ impl<'a> PackageInvariantSubject<'a> {
                 limits: &self.limits,
                 byte_provision: Vec::new(),
                 backend: en1::BACKEND_ID,
+                invocation: None,
             },
             ReplayShape {
                 target: RequestTargetWire::state_clause(name.clone()),

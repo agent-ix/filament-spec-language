@@ -38,3 +38,41 @@ pub(crate) fn variant_id(seed: impl AsRef<[u8]>) -> VariantId {
 pub(crate) fn obligation_identity() -> fsl_package::ObligationIdentity {
     fsl_package::ObligationIdentity::new(node_key([3]), None, 0)
 }
+
+/// The RFC 8785 bytes of FSpec FR-393's document for `evidence` of `claim`
+/// over `simulation`: what the replay boundary reads back.
+pub(crate) fn evidence_document(
+    package: &fsl_package::CheckedPackage,
+    simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>,
+    claim: &fsl_semantics::check::CheckedStateGraphClaim,
+    evidence: &fsl_replay::GraphEvidence,
+) -> Vec<u8> {
+    let system =
+        fsl_eval::simulation::model::ModelSystem::new(simulation).expect("the subject admits");
+    let parameter = claim.over();
+    let over = match (parameter, evidence.over().first()) {
+        (Some(parameter), Some(instance)) => Some(
+            system
+                .written_reference(parameter.object.clone(), instance)
+                .expect("the instance has a reference"),
+        ),
+        _ => None,
+    };
+    let form = match fsl_route::StateGraphFormKind::of(claim.form()) {
+        fsl_route::StateGraphFormKind::Possible => fsl_replay::StateGraphPropertyForm::Possible,
+        fsl_route::StateGraphFormKind::AlwaysPossible => {
+            fsl_replay::StateGraphPropertyForm::AlwaysPossible
+        }
+        fsl_route::StateGraphFormKind::UniquePath => fsl_replay::StateGraphPropertyForm::UniquePath,
+    };
+    let wire = fsl_replay::graph_evidence_wire(
+        evidence,
+        form,
+        parameter.map(|over| over.name.as_str()),
+        over.as_ref(),
+        fsl_replay::graph_undefined_occurrence(package, evidence, claim.occurrence()).as_ref(),
+    )
+    .expect("the evidence spells");
+    quire_canonical::to_vec(&wire, quire_canonical::Limits::new(u64::MAX))
+        .expect("the evidence is canonical")
+}

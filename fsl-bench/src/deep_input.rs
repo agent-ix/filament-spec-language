@@ -7,17 +7,19 @@
 //! [`DeepInput::from_bytes`] turns fuzzer bytes into one complete-V1 unit
 //! nested 1 to 100,000 levels deep: nested brackets, a sum, an `else if`
 //! chain, nested `let`s, a mix of those four chosen level by level, or a
-//! nested `Option` type. [`DeepInput::compile`] runs it through the S1
+//! nested `Option` type. [`DeepInput::compile_with_context`] runs it through the S1
 //! parser, S2 forms and the S3 checker (`fsl_replay::spine`'s `parse`,
 //! `select`, `check` and `package`)
 //! under size and work limits raised to fit it, so a refusal is the stage's
 //! own outcome for the input, not a default size limit.
 
-use std::collections::BTreeMap;
+use ix_trace_rs::implements;
+
 use std::fmt::Write as _;
 
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
+use fsl_cst::ParserContext;
 use fsl_replay::spine::{
     DependencyInput, EmittedUnit, FrontEndFailure, PackageLimits, ParseRequest, SpineLimits,
 };
@@ -52,7 +54,7 @@ fn header() -> String {
 pub enum Level {
     /// `( ... )`.
     Bracket,
-    /// `x + ...`.
+    /// `x + ...`, with an inner `if` or `let` in brackets.
     Sum,
     /// `if true then x else ...`.
     ElseIf,
@@ -67,9 +69,16 @@ impl Level {
         Self::ALL[usize::from(byte) % Self::ALL.len()]
     }
 
-    /// The text that opens level `index`. Each `let` binds its own name,
-    /// so the chain nests rather than redeclaring one name.
-    fn open(self, index: usize, source: &mut String) {
+    /// Whether this level brackets the level it encloses: the right operand
+    /// of `+` cannot start with `if` or `let`.
+    fn brackets(self, inner: Option<Self>) -> bool {
+        self == Self::Sum && matches!(inner, Some(Self::ElseIf | Self::Let))
+    }
+
+    /// The text that opens level `index`, which encloses `inner`. Each `let`
+    /// binds its own name, so the chain nests rather than redeclaring one
+    /// name.
+    fn open(self, index: usize, inner: Option<Self>, source: &mut String) {
         match self {
             Self::Bracket => source.push('('),
             Self::Sum => source.push_str("x + "),
@@ -78,12 +87,17 @@ impl Level {
                 let _ = write!(source, "let v{index} = x in ");
             }
         }
+        if self.brackets(inner) {
+            source.push('(');
+        }
     }
 
-    fn suffix(self) -> &'static str {
-        match self {
-            Self::Bracket => ")",
-            Self::Sum | Self::ElseIf | Self::Let => "",
+    /// The text that closes this level, which encloses `inner`.
+    fn suffix(self, inner: Option<Self>) -> &'static str {
+        if self == Self::Bracket || self.brackets(inner) {
+            ")"
+        } else {
+            ""
         }
     }
 }
@@ -152,11 +166,11 @@ impl DeepInput {
             Shape::Expression(levels) => {
                 source.push_str("function f using v(x: Integer): Integer pure { ");
                 for (index, level) in levels.iter().enumerate() {
-                    level.open(index, &mut source);
+                    level.open(index, levels.get(index + 1).copied(), &mut source);
                 }
                 source.push('x');
-                for level in levels.iter().rev() {
-                    source.push_str(level.suffix());
+                for (index, level) in levels.iter().enumerate().rev() {
+                    source.push_str(level.suffix(levels.get(index + 1).copied()));
                 }
                 source.push_str(" }\n");
             }
@@ -197,17 +211,25 @@ impl DeepInput {
         limits
     }
 
-    /// Compile the input through S1 to S4.
-    pub fn compile(&self) -> Result<EmittedUnit, FrontEndFailure> {
-        self.compile_under(self.limits())
+    /// Compile the input using a parser context owned by the process entry.
+    #[implements("NFR-141-AC-10")]
+    pub fn compile_with_context(
+        &self,
+        parser: &ParserContext,
+    ) -> Result<EmittedUnit, FrontEndFailure> {
+        self.compile_under(self.limits(), parser)
     }
 
     /// Compile the input through S1 to S4 under `limits`.
-    fn compile_under(&self, limits: SpineLimits) -> Result<EmittedUnit, FrontEndFailure> {
-        use fsl_replay::spine::{check, package, parse, select};
+    fn compile_under(
+        &self,
+        limits: SpineLimits,
+        parser: &ParserContext,
+    ) -> Result<EmittedUnit, FrontEndFailure> {
+        use fsl_replay::spine::{check, package, parse_with_context, select};
         let cancel = Cancel::new();
         let source = SourceIdentity::new("agent-ix", "fsl-bench");
-        let parsed = parse(
+        let parsed = parse_with_context(
             &ParseRequest {
                 source: &source,
                 path: "deep-input.native",
@@ -215,9 +237,16 @@ impl DeepInput {
             },
             limits.source,
             &cancel,
+            parser,
         )?
         .into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, &cancel)?.into_value();
+        let models = select(
+            &parsed,
+            &fsl_semantics::model::intake::PackageInput::new(),
+            limits.model,
+            &cancel,
+        )?
+        .into_value();
         let checked = check(
             &parsed,
             String::from("fsl-bench"),
@@ -239,27 +268,59 @@ mod tests {
     /// resolves and every shape reaches the checker and passes it.
     #[test]
     fn shallow_units_of_every_shape_compile() {
+        let parser = ParserContext::new();
         for level in Level::ALL {
             let input = DeepInput::new(Shape::Expression(vec![level; 3]));
-            if let Err(refusal) = input.compile() {
+            if let Err(refusal) = input.compile_with_context(&parser) {
                 panic!("{level:?}: {refusal:?}\n{}", input.source);
             }
         }
         let input = DeepInput::new(Shape::OptionType(3));
-        if let Err(refusal) = input.compile() {
+        if let Err(refusal) = input.compile_with_context(&parser) {
             panic!("Option: {refusal:?}\n{}", input.source);
+        }
+    }
+
+    /// A sum renders an inner `else if` or `let` in brackets, and every
+    /// nesting of three level kinds compiles.
+    #[test]
+    fn every_mix_of_level_kinds_compiles() {
+        let body = |levels: &[Level]| {
+            let source = DeepInput::new(Shape::Expression(levels.to_vec())).source;
+            let (_, body) = source
+                .split_once("pure { ")
+                .expect("a generated function body");
+            body.to_owned()
+        };
+        assert_eq!(
+            body(&[Level::Sum, Level::ElseIf]),
+            "x + (if true then x else x) }\n"
+        );
+        assert_eq!(
+            body(&[Level::Sum, Level::Let, Level::Sum]),
+            "x + (let v1 = x in x + x) }\n"
+        );
+        for outer in Level::ALL {
+            for middle in Level::ALL {
+                for inner in Level::ALL {
+                    let input = DeepInput::new(Shape::Expression(vec![outer, middle, inner]));
+                    if let Err(refusal) = input.compile_with_context(&ParserContext::new()) {
+                        panic!("{refusal:?}\n{}", input.source);
+                    }
+                }
+            }
         }
     }
 
     /// The deepest `Option` nest S1 admits at its default limits, found by
     /// bisection.
-    fn deepest_admitted_options() -> usize {
+    fn deepest_admitted_options(parser: &ParserContext) -> usize {
         let limits = SpineLimits::default().source;
         let (mut low, mut high) = (0_usize, 200_000_usize);
         while low + 1 < high {
             let middle = (low + high) / 2;
             let input = DeepInput::new(Shape::OptionType(middle));
-            let parsed = fsl_cst::parse(
+            let parsed = parser.parse(
                 SourceIdentity::new("agent-ix", "fsl-bench"),
                 "deep-input.native",
                 input.source.as_bytes(),
@@ -282,11 +343,12 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(2 * 1024 * 1024)
             .spawn(|| {
-                let depth = deepest_admitted_options();
+                let parser = ParserContext::new();
+                let depth = deepest_admitted_options(&parser);
                 assert!(depth > 64, "S1 has no nesting ceiling: {depth}");
                 let input = DeepInput::new(Shape::OptionType(depth));
                 // Either outcome is a result; the test is that one arrives.
-                let _outcome = input.compile_under(SpineLimits::default());
+                let _outcome = input.compile_under(SpineLimits::default(), &parser);
             })
             .expect("spawn a 2 MiB thread")
             .join()

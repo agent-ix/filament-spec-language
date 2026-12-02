@@ -9,18 +9,20 @@
 //! Scalar vector limits are calibrated to the remaining budget at the tested
 //! node. The source function's `FunctionCall` charge is accounted separately.
 
+use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
     ChargePoint, Integer, LimitKind, Meter, Outcome, Rational, ScalarLimits, Value,
 };
+use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    AssemblyCause, CheckCause, CheckRefusal, CheckingLimitKind, DecimalLiteralLimits,
-    PackageDeclarations,
+    AssemblyCause, CheckCause, CheckingLimitKind, DecimalLiteralLimits, PackageDeclarations,
+    SemanticCheckRefusal,
 };
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
@@ -52,7 +54,7 @@ fn limits(integer_bits: u64, decimal_digits: u64, scale_expansion: u64, work: u6
     }
 }
 
-fn compile(declarations: &str) -> Result<CheckedPackage, Vec<CheckRefusal>> {
+fn compile(declarations: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
     compile_limited(declarations, DecimalLiteralLimits::default())
 }
 
@@ -60,12 +62,13 @@ fn compile(declarations: &str) -> Result<CheckedPackage, Vec<CheckRefusal>> {
 fn compile_limited(
     declarations: &str,
     limits: DecimalLiteralLimits,
-) -> Result<CheckedPackage, Vec<CheckRefusal>> {
+) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{declarations}"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -504,6 +507,47 @@ fn a_decimal_literal_takes_only_a_decimal_expected_type_it_is_a_member_of() {
     );
 }
 
+/// TC-185 D19: the maximal-scale boundary value has no source literal that
+/// binds it; a runtime value of that kind is rejected at parameter admission.
+#[trace("FSpec-FR-140-AC-5", "FSpec-TC-185")]
+#[test]
+fn d19_maximum_scale_boundary_has_no_source_or_call_form() {
+    let ty = "Decimal[0, 10; 4294967295, 4294967295; exact]";
+    let zero = compile(&format!(
+        "function f using v(): {ty} pure {{ decimal(0, 0) }}\n"
+    ));
+    assert!(zero.is_ok(), "zero is a member: {:?}", zero.err());
+
+    let nonzero = compile(&format!(
+        "function f using v(): {ty} pure {{ decimal(1, 0) }}\n"
+    ));
+    assert_eq!(
+        nonzero
+            .err()
+            .and_then(|refusals| refusals.first().map(|refusal| (
+                refusal.cause.code().as_str().to_owned(),
+                refusal.cause.cause().map(str::to_owned),
+            ))),
+        Some(("ill_typed".to_owned(), Some("type-mismatch".to_owned())))
+    );
+
+    let package = compile(&format!(
+        "function f using v(candidate: {ty}): {ty} pure {{ candidate }}\n"
+    ))
+    .expect("the parameter type itself is admitted");
+    assert!(matches!(
+        package.call(
+            &QualifiedName::unqualified("f").expect("f is an identifier"),
+            vec![Value::Decimal(filament_exact::Decimal::new(int(1), 0))],
+            &ObjectEnvironment::default(),
+            &mut Meter::new(UNLIMITED),
+        ),
+        Err(CallFailure::Input(InputRefusal::WrongValueKind {
+            parameter: 0
+        }))
+    ));
+}
+
 const P: &str =
     "type P = Decimal[0, 1000; 2, 2; exact];\ntype R = Decimal[0, 1000; 1, 1; exact];\n";
 
@@ -564,6 +608,58 @@ fn the_six_d25_expressions_check_or_refuse_as_the_criterion_states() {
     ))
     .unwrap_or_else(|refusals| panic!("the declared subrange proves membership: {refusals:?}"));
     assert!(compile(&case("", "P", "decimal(15, 1) + decimal(225, 2)")).is_ok());
+}
+
+/// TC-185 D01: decimal equality normalizes values while each evaluated source
+/// literal retains its own coefficient and scale provenance.
+#[trace("FSpec-FR-140-AC-3", "FSpec-TC-185")]
+#[test]
+fn d01_equal_literals_retain_both_source_pairs() {
+    let literal = |name: &str, coefficient: i64, scale: u32| {
+        let package = compile(&format!(
+            "function f using v(): Decimal[0, 1000; 0, 2; exact] pure {{ decimal({coefficient}, {scale}) }}\n"
+        ))
+        .unwrap_or_else(|refusals| panic!("{name} source literal is admitted: {refusals:?}"));
+        let result = call(&package, Vec::new(), UNLIMITED);
+        let Outcome::Completed(Value::Decimal(value)) = result.outcome else {
+            panic!(
+                "{name} source literal evaluates to Decimal, got {:?}",
+                result.outcome
+            );
+        };
+        assert_eq!(value.representation().coefficient(), &int(coefficient));
+        assert_eq!(value.representation().scale(), scale);
+    };
+    literal("(10,1)", 10, 1);
+    literal("(100,2)", 100, 2);
+
+    let package = compile(
+        "function left using v(): Decimal[0, 1000; 0, 2; exact] pure { decimal(10, 1) }\n\
+         function right using v(): Decimal[0, 1000; 0, 2; exact] pure { decimal(100, 2) }\n\
+         function f using v(): Boolean pure { left() = right() }\n",
+    )
+    .expect("the equivalent source literals have an expected decimal type");
+    assert!(matches!(
+        call(&package, Vec::new(), UNLIMITED).outcome,
+        Outcome::Completed(Value::Boolean(true))
+    ));
+}
+
+/// TC-185 D25: the admitted `decimal(15, 1)` operand is interpreted at the
+/// typed peer's `P` scale when the expression runs.
+#[trace("FSpec-FR-140-AC-3", "FSpec-TC-185")]
+#[test]
+fn d25_admitted_literal_runs_at_the_peer_type_p() {
+    let package = compile(&format!(
+        "{P}function f using v(p: P): P pure {{ p + decimal(15, 1) }}\n"
+    ))
+    .expect("the D25 typed-peer expression is admitted");
+    let result = call(
+        &package,
+        vec![Value::Decimal(filament_exact::Decimal::new(int(100), 2))],
+        UNLIMITED,
+    );
+    assert_eq!(result.decimal(), (int(250), 2));
 }
 
 /// FR-104-AC-13 (TC-1084): a `decimal(c, s)` operand takes the unique
@@ -1067,6 +1163,7 @@ fn a_float_converts_to_no_decimal() {
          function f using v(a: Float64[nearest-even]): Decimal[0, 100; 0, 3; nearest-even] pure \
          { convert<Decimal[0, 100; 0, 3; nearest-even]>(a) }\n";
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -1113,6 +1210,7 @@ fn a_unit_declarations_scale_is_limited_by_the_assembly_setting() {
          dimension Length;\nunit m : Length = rational(1, 1);\n\
          unit c : Length = decimal(1, 5000) * m;\n";
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -1153,6 +1251,7 @@ fn an_ambiguous_comparison_is_refused_at_its_first_literal() {
          function f using v(): Boolean pure {{ {body} }}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

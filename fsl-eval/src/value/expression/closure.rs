@@ -42,14 +42,13 @@ use filament_exact::{Meter, NodeKey, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation as Location;
-use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
-use fsl_semantics::check::CheckedExpression;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::CheckedExpression;
 
 use super::evaluate::Machine;
 use super::family::EvaluationEnv;
 use super::s6a::S6aFamilyKind;
-use super::{admit_arguments, evaluate_declaration, EvaluationTarget};
+use super::{admit_arguments_under_meter, evaluate_declaration, EvaluationTarget};
 use filament_eval::CallFailure;
 use fsl_package::CheckedPackage;
 
@@ -135,7 +134,8 @@ where
             }
             if package
                 .graph()
-                .callable_by_identity(identity.clone())
+                .evaluator_functions()
+                .callable_by_identity(&identity)
                 .is_some()
             {
                 return Some(package);
@@ -154,16 +154,12 @@ where
     ) -> Result<(), CallFailure> {
         // The meter's installed handle is the session's: a handle cancelled
         // before `Begin` ends it as `Cancelled`, before any charge.
-        let cancel = meter.cancel().cloned().unwrap_or_default();
-        let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel).map_err(|stop| {
-            CallFailure::from(filament_semantic_value::supplied_stop::SuppliedFailure::Stop(stop))
-        })?;
-        admit_arguments(
+        admit_arguments_under_meter(
             parameters,
             arguments,
             environment,
-            self.package.graph().scope().types(),
-            &mut run,
+            self.package.graph().evaluator_scope().types(),
+            meter,
         )
     }
 }
@@ -197,14 +193,17 @@ where
 
     fn signature(&self, callable: &NodeKey) -> Option<Signature> {
         let package = self.declaring(callable.clone())?;
-        let function = package.graph().callable_by_identity(callable.clone())?;
+        let function = package
+            .graph()
+            .evaluator_functions()
+            .callable_by_identity(callable)?;
         Some(Signature::new(
             function
-                .parameters
+                .parameters()
                 .iter()
                 .map(|(_, value_type)| value_type.clone())
                 .collect::<Vec<_>>(),
-            function.result.clone(),
+            function.result().clone(),
         ))
     }
 
@@ -213,8 +212,9 @@ where
         Some(
             package
                 .graph()
-                .function_by_identity(callable.clone())?
-                .body
+                .evaluator_functions()
+                .function_by_identity(callable)?
+                .body()
                 .location()
                 .clone(),
         )
@@ -235,9 +235,10 @@ where
         }
         let function = package
             .graph()
-            .callable_by_identity(callable.clone())
+            .evaluator_functions()
+            .callable_by_identity(callable)
             .ok_or_else(|| InputRefusal::UnknownFunction(identity_spelling(callable)))?;
-        self.admit(function.parameters, arguments, environment, meter)
+        self.admit(function.parameters(), arguments, environment, meter)
     }
 
     fn admit_request(
@@ -248,19 +249,24 @@ where
     ) -> Result<(), RequestRefusal> {
         let function = self
             .declaring(callable.clone())
-            .and_then(|package| package.graph().callable_by_identity(callable.clone()))
+            .and_then(|package| {
+                package
+                    .graph()
+                    .evaluator_functions()
+                    .callable_by_identity(callable)
+            })
             .ok_or(RequestRefusal::NotAdmitted)?;
-        if function.parameters.len() != arguments.len() {
+        if function.parameters().len() != arguments.len() {
             return Err(RequestRefusal::NotAdmitted);
         }
         let types = self
             .declaring(callable.clone())
             .ok_or(RequestRefusal::NotAdmitted)?
             .graph()
-            .scope()
+            .evaluator_scope()
             .types();
         for (parameter, ((_, value_type), argument)) in
-            function.parameters.iter().zip(arguments).enumerate()
+            function.parameters().iter().zip(arguments).enumerate()
         {
             let member = match (value_type, argument) {
                 // `Population<T>[N]` is admitted by its resolved binding's
@@ -364,21 +370,26 @@ where
                 parameters,
             } => {
                 let graph = self.package.graph();
+                let evaluator_expression = expression.evaluator_view();
+                let evaluator_formed_units = expression.formed_units().evaluator_view();
                 let mut machine = Machine::new(
-                    graph.scope(),
+                    graph.evaluator_scope(),
                     graph,
                     environment,
                     meter,
-                    graph.dispatch_tables(),
+                    graph.evaluator_dispatch_tables(),
                 )
                 .with_session_limits(self.session_limits)
                 .with_live_context(context.clone())
-                .with_formed_units(expression.formed_units());
+                .with_formed_units(&evaluator_formed_units);
                 if let Some(peak) = self.peak_live_occurrences.as_ref() {
                     machine = machine.with_peak_live_occurrences_sink(Arc::clone(peak));
                 }
-                let evaluation =
-                    machine.run_expression(expression.root(), expression.slots(), parameters)?;
+                let evaluation = machine.run_expression(
+                    evaluator_expression.body().root(),
+                    evaluator_expression.slots(),
+                    parameters,
+                )?;
                 context.reach(evaluation.peak_live_occurrences);
                 Ok(Transition::Done(evaluation))
             }

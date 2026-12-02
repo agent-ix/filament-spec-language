@@ -12,11 +12,12 @@ use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    ApplicationTerm, BindingValue, BodyTerm, CheckCause, CheckRefusal, CheckedGraph, I128Limit,
-    IntegerOutsideI128, IntegerSite, LawRole, LeafTerm, LiteralValue, MemberTerm, NodeTag,
-    OperationMode, PackageDeclarations, SemanticNode,
+    ApplicationTerm, BindingValue, BodyTerm, CheckCause, I128Limit, IntegerOutsideI128,
+    IntegerSite, LawRole, LeafTerm, LiteralValue, MemberTerm, NodeTag, OperationMode,
+    PackageDeclarations, SemanticCheckRefusal, SemanticNode,
 };
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -27,9 +28,10 @@ const U2: &str = "00112233-4455-6677-8899-aabbccddeefe";
 const MIN: &str = "170141183460469231731687303715884105728";
 const MAX: &str = "170141183460469231731687303715884105727";
 
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("test", "literals"),
         "literals.native",
         text.as_bytes(),
@@ -72,7 +74,7 @@ fn literal_of(node: &SemanticNode) -> Option<(&'static str, String)> {
 }
 
 /// The one refusal of `declarations`.
-fn refused(declarations: &str) -> CheckRefusal {
+fn refused(declarations: &str) -> SemanticCheckRefusal {
     let mut refusals = check(declarations).expect_err("the unit does not check");
     assert_eq!(refusals.len(), 1, "{declarations}: {refusals:?}");
     refusals.remove(0)

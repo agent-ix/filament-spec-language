@@ -19,7 +19,7 @@ pub mod conformance;
 pub mod dispatch;
 pub mod domain_package;
 #[cfg(any(test, feature = "test-support"))]
-mod domain_package_fixture;
+pub mod domain_package_fixture;
 pub mod effective_state_machine;
 mod event;
 pub mod index;
@@ -46,3 +46,5 @@ pub mod systems;
 mod tuple_value_type;
 pub mod type_invariant;
 mod variant_type;
+pub mod view_declarations;
+mod view_rows;

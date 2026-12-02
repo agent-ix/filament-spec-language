@@ -18,14 +18,14 @@ use ix_trace_rs::trace;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::fairness::PropertyForm;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::protocol::{
     MemoryModel, MemorySelection, ProtocolTransition, Ra, StepKind, Tso,
 };
 use fsl_eval::simulation::{Location, SubjectSystem, TransitionSystem};
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::MemoryModelName;
 use fsl_replay::node_occurrence;
 use fsl_replay::{
     check_protocol_closure, CertificateRule, CounterexampleKind, DisagreementCause,
@@ -43,13 +43,14 @@ use fsl_semantics::check::Capability;
 use fsl_semantics::family::{ClaimExtent, Requirements};
 use serde_json::{json, Value as Json};
 
-use crate::dense_route::{ids, registry};
-use crate::derived_request::{
+use crate::dense_route_support::{ids, registry};
+use crate::derived_request_support::{
     derived_subjects, items_of_kind, protocol_request, protocol_request_under, settled,
 };
 use crate::fill::tcb_01_event_position_selection;
 use crate::litmus::{attempt, contracts, protocol, protocol_with, NO_BOTH_ZERO};
-use crate::weak_memory::{litmus_run, load_ordered, select, steps, Case, MP};
+use crate::weak_memory::{litmus_run, MP};
+use crate::weak_memory_support::{load_ordered, select, steps, Case};
 
 /// `SB::Main::Both` resolved to `tso`.
 fn tso() -> [MemorySelection; 1] {
@@ -208,7 +209,9 @@ fn has_reachable_non_atomic_access<M: MemoryModel>(
     selection: &[MemorySelection],
     memory: M,
 ) -> bool {
-    let system = case.concrete_system(selection, memory).expect("protocol system");
+    let system = case
+        .concrete_system(selection, memory)
+        .expect("protocol system");
     let mut queue: VecDeque<_> = system.try_initial().expect("initial states settle").into();
     let mut seen = BTreeSet::new();
     while let Some(state) = queue.pop_front() {
@@ -708,6 +711,8 @@ fn the_race_freedom_item_over_a_model_subject_is_refused() {
     let subject = model_subject(&package, &documents, vec![start], &["c"], UNLIMITED);
     let refusal = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: model_subject(&package, &documents, vec![second], &["c"], UNLIMITED),
@@ -760,14 +765,16 @@ fn a_closure_certificate_over_a_racy_edge_is_rejected_bad_state() {
         state.automaton_state = key.clone();
     }
     let checked = check_protocol_closure(
-        &ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: relaxed.subject(&ra()),
-            item: ModelCheckItem::RaceFreedom,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        &fsl_analyze::model_check::protocol_certificate_request(
+            relaxed.subject(&ra()),
+            &[],
+            ModelCheckItem::RaceFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
         &forged,
         &ModelCheckLimits::default(),
         &Cancel::new(),
@@ -1822,6 +1829,8 @@ fn protocol_run<'c>(
     let race = matches!(item, ModelCheckItem::RaceFreedom);
     ProtocolItem {
         request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: case.temporal_clock_selections(),
             subject: case.subject(selection),
@@ -1833,14 +1842,17 @@ fn protocol_run<'c>(
             max_live_instances: None,
             limits: ModelCheckLimits::default(),
         },
-        certificate: ProtocolCertificateRequest {
-            temporal_clock_selections: case.temporal_clock_selections(),
-            subject: case.subject(selection),
-            item: certified,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        certificate: fsl_analyze::model_check::protocol_certificate_request(
+            case.subject(selection),
+            case.temporal_clock_selections(),
+            certified,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
+        engines: Default::default(),
         replay: Box::new(move |payload| {
             if race {
                 case.replay_race(selection, payload.clone())
@@ -1911,6 +1923,7 @@ fn analyzed(items: Vec<fsl_analyze::analyze::AnalyzeItem<'_>>) -> Vec<AnalyzeRec
         &Engines::fsl().expect("the layer-A manifests register"),
         items,
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
 }
 
@@ -2225,7 +2238,7 @@ fn a_protocol_derived_item_refuses_a_run_over_other_resolved_models() {
         );
         // The run over ra, its certificate check over tso.
         let mut mixed = protocol_run(&case, &ra_selection, item, item);
-        mixed.certificate.subject = case.subject(&tso_selection);
+        mixed.certificate.subject.memory = case.subject(&tso_selection).memory;
         assert_eq!(
             derived_protocol_item(&derived, &obligation, mixed).err(),
             mismatch,

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-010-AC-8: stable native codes round-trip and match their documentation.
 
-use fsl_foundation::diagnostic::Code;
+use filament_semantic_value::catalog::Category;
+use fsl_foundation::diagnostic::{catalog_category, Code};
 use std::collections::BTreeSet;
 
 const DOCUMENTATION: &str = include_str!("../../docs/native-error-codes.md");
@@ -41,6 +42,7 @@ fn every_code_round_trips_through_the_catalogue() {
 /// FR-301/FR-285: exit class is a function of the stable code. This table
 /// covers the complete diagnostic refusal corpus, including unsupported,
 /// incomplete and internal-failure codes.
+#[ix_trace_rs::trace("TC-769", "FR-285-AC-1")]
 #[test]
 fn every_code_maps_to_its_exit_class() {
     let cases = [
@@ -88,11 +90,13 @@ fn every_code_maps_to_its_exit_class() {
         (Code::ForeignReference, 20),
         (Code::CardinalityOutOfBound, 20),
         (Code::DuplicateSelection, 20),
+        (Code::DuplicateObject, 20),
         (Code::StageLimitExceeded, 22),
         (Code::NoncanonicalWire, 20),
         (Code::UnimplementedCapability, 21),
         (Code::InvalidProbabilisticModel, 20),
         (Code::InvalidTimedModel, 20),
+        (Code::RunTokenExhausted, 20),
     ];
 
     assert_eq!(cases.len(), Code::all().len(), "table covers every code");
@@ -105,4 +109,14 @@ fn every_code_maps_to_its_exit_class() {
             code.as_str()
         );
     }
+}
+
+/// FR-404-AC-11: exhaustion is a refusal in the native catalog.
+#[ix_trace_rs::trace("TC-1173", "FR-404-AC-11")]
+#[test]
+fn run_token_exhaustion_is_catalogued_as_refusal() {
+    assert_eq!(
+        catalog_category(Code::RunTokenExhausted.as_str()),
+        Some(Category::Refusal)
+    );
 }

@@ -17,25 +17,36 @@
 //! may pass, what an edge's identity is) is decided here. The checker then
 //! recomputes all of it; a mistake the two share would have to be in the
 //! lowering itself.
+//!
+//! Every symbolic state, edge, stored zone byte, retained byte and unit of
+//! work is charged to the item's [`Budget`] before it is stored or taken
+//! (FR-239).
 
-use std::cell::Cell;
+use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, VecDeque};
+use std::mem::size_of;
+use std::rc::Rc;
 
-use filament_exact::{Cancel, CancelCause, Rational};
+use filament_exact::Rational;
 use fsl_eval::simulation::model::{
-    AllowancePhase, CertificationRefusal, ClockAtom, EdgeKind, JobPhase, LocationInfo,
+    AllowancePhase, CertificationRefusal, ClockAtom, EdgeKind, JobPhase, LiveJob, LocationInfo,
     TaskAutomaton, TaskAutomatonRefusal, TaskEdge, TaskLocation, TaskTemplate,
 };
 use fsl_eval::simulation::StateKey;
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::Setting;
 use fsl_replay::{
     TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskProductKey, TaskSchedulerControl,
     TaskTransitionTemplate,
 };
+use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, Zero};
 
-use super::dbm::{Bound, Dbm};
+use super::dbm::{Bound, ConstraintEffect, Dbm};
+use super::search::{widen, zone_bytes};
 
 /// A clock bounded below and above and the position of the lower bound's
 /// guard, as a cycle's advance rule reads it.
@@ -133,10 +144,8 @@ pub struct SymbolicGraph {
 /// Why the symbolic pass produced no quotient.
 #[derive(Debug)]
 pub enum SymbolicStop {
-    /// The work limit.
-    WorkLimit(u64),
-    /// A cancel.
-    Cancelled(CancelCause),
+    /// A `zone_check.*` or `analysis.retained_bytes` bound, or a cancel.
+    Budget(BudgetStop),
     /// The lowering cannot certify the set, or an allocation past a task's
     /// slot bound or a subtraction outside its guarded range is reachable.
     Uncertified,
@@ -182,41 +191,19 @@ impl<T: Into<SymbolicStop>> From<T> for Failure {
 
 type Done<T> = Result<T, Failure>;
 
-/// The meter: one unit per elementary step, polling `cancel`.
-struct Work<'c> {
-    used: Cell<u64>,
-    limit: u64,
-    cancel: &'c Cancel,
-}
-
-impl Work<'_> {
-    fn charge(&self) -> Result<(), SymbolicStop> {
-        if self.cancel.poll() {
-            return Err(SymbolicStop::Cancelled(
-                self.cancel.cause().unwrap_or(CancelCause::Requested),
-            ));
-        }
-        let used = self.used.get().saturating_add(1);
-        self.used.set(used);
-        if used > self.limit {
-            return Err(SymbolicStop::WorkLimit(self.limit));
-        }
-        Ok(())
-    }
-}
-
-/// Explores `automaton` into its closed refined-region quotient under the
-/// work limit `max_work`, choosing the least scale that makes every constant
-/// an integer.
+/// Explores `automaton` into its closed refined-region quotient, charging
+/// `budget` and choosing the least scale that makes every constant an
+/// integer. A rescaled attempt starts over; what the dropped attempt charged
+/// stays charged.
 ///
 /// # Errors
 ///
-/// [`SymbolicStop`] when the set is not certifiable, a limit or a cancel
-/// stops the pass, or the lowering refuses.
+/// [`SymbolicStop`] when the set is not certifiable, a bound of `budget` or a
+/// cancel stops the pass, or the lowering refuses.
+#[implements("FR-239-AC-8")]
 pub fn explore(
     automaton: &TaskAutomaton<'_, '_, '_>,
-    max_work: u64,
-    cancel: &Cancel,
+    budget: &Budget,
 ) -> Result<SymbolicGraph, SymbolicStop> {
     match automaton.certification() {
         Ok(()) => {}
@@ -227,14 +214,9 @@ pub fn explore(
             | CertificationRefusal::Jitter,
         ) => return Err(SymbolicStop::Uncertified),
     }
-    let work = Work {
-        used: Cell::new(0),
-        limit: max_work,
-        cancel,
-    };
     let mut scale = BigInt::one();
     loop {
-        match Explorer::run(automaton, &scale, &work) {
+        match Explorer::run(automaton, &scale, budget) {
             Ok(graph) => return Ok(graph),
             Err(Failure::Stop(stop)) => return Err(stop),
             Err(Failure::Rescale(Rescale(denominator))) => {
@@ -274,6 +256,8 @@ struct Diagonal {
 /// A constraint `x_i - x_j ≺ value`.
 type Cut = (usize, usize, BigInt, bool);
 
+type RegionViews<'r, 'm> = (Cow<'r, Dbm>, Cow<'m, Dbm>);
+
 fn bound_of(cut: &Cut) -> Bound {
     if cut.3 {
         Bound::lt(cut.2.clone())
@@ -282,16 +266,50 @@ fn bound_of(cut: &Cut) -> Bound {
     }
 }
 
+/// Intersect sibling views without copying an unchanged parent matrix.
+#[implements("FR-238-AC-2", "FR-249-AC-8")]
+fn narrowed_views<'r, 'm>(
+    region: &'r Dbm,
+    meet: &'m Dbm,
+    cuts: &[Cut],
+) -> Result<Option<RegionViews<'r, 'm>>, super::dbm::DbmError> {
+    let (mut region, mut meet) = (Cow::Borrowed(region), Cow::Borrowed(meet));
+    for cut in cuts {
+        let bound = bound_of(cut);
+        match meet.constraint_effect(cut.0, cut.1, &bound)? {
+            ConstraintEffect::Empty => return Ok(None),
+            ConstraintEffect::Implied => {}
+            ConstraintEffect::Tightens => {
+                meet.to_mut().constrain(cut.0, cut.1, bound.clone())?;
+            }
+        }
+        if meet.is_empty() {
+            return Ok(None);
+        }
+        // In the walk, meet is a subset of region. Preserve the existing
+        // mutation even for an empty region supplied outside that invariant.
+        if !matches!(
+            region.constraint_effect(cut.0, cut.1, &bound)?,
+            ConstraintEffect::Implied
+        ) {
+            region.to_mut().constrain(cut.0, cut.1, bound)?;
+        }
+    }
+    Ok(Some((region, meet)))
+}
+
 struct Explorer<'t, 's, 'a, 'c> {
     automaton: &'t TaskAutomaton<'t, 's, 'a>,
     scale: &'c BigInt,
-    work: &'c Work<'c>,
+    budget: &'c Budget,
     dim: usize,
     ceilings: Vec<BigInt>,
     diagonals: Vec<Diagonal>,
     data: BTreeMap<StateKey, std::rc::Rc<LocationData>>,
     locations: Vec<TaskLocation>,
     index: BTreeMap<(StateKey, Fingerprint), usize>,
+    /// The position in `graph.identities` of each identity.
+    identities: BTreeMap<IdentityKey, usize>,
     graph: SymbolicGraph,
 }
 
@@ -299,10 +317,55 @@ struct LocationData {
     info: LocationInfo,
     edges: Option<Vec<TaskEdge>>,
     overflows: Vec<fsl_eval::simulation::model::Overflow>,
+    /// Per edge, its identity's position, filled when first expanded.
+    identities: Vec<OnceCell<usize>>,
+    /// Per edge, whether its subtraction rows are recorded.
+    recorded: Vec<OnceCell<()>>,
+}
+
+/// What makes two edge identities the same: the wire spelling of their
+/// transitions, as `same_identity` and `same_source_transition` compare them.
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+enum IdentityKey {
+    Source(String),
+    Template {
+        action: u8,
+        task_set: String,
+        task: String,
+        job_rank: u64,
+        slot: u64,
+        priority: Option<u64>,
+        release: String,
+        source: Option<String>,
+    },
 }
 
 /// A zone's bounds, row by row, `None` for infinity.
 type Fingerprint = Vec<Option<(BigInt, bool)>>;
+
+/// The retained-byte estimate of one symbolic vertex (FR-255 Behavior 14):
+/// the fixed size of the vertex, its index entry and its location, and the
+/// lengths of the buffers they own.
+#[implements("FR-239-AC-8")]
+fn retained_bytes(location: &TaskLocation, key: &StateKey, zone: &Dbm) -> u64 {
+    let cells = zone.dim() * zone.dim();
+    let limbs: u64 = (0..zone.dim())
+        .flat_map(|i| (0..zone.dim()).map(move |j| (i, j)))
+        .map(|(i, j)| match zone.bound(i, j) {
+            Ok(Bound::Finite { value, .. }) => value.bits().div_ceil(64),
+            _ => 0,
+        })
+        .sum();
+    let control = location.control();
+    let fixed = size_of::<SymbolicVertex>() + size_of::<TaskLocation>() + size_of::<usize>();
+    let buffers = 2 * key.as_bytes().len()
+        + cells * (size_of::<Bound>() + size_of::<Option<(BigInt, bool)>>())
+        + location.source_key().as_bytes().len()
+        + control.arrival_started.len()
+        + control.jobs.len() * size_of::<LiveJob>();
+    // The vertex's zone and its fingerprint each hold the limbs.
+    widen(fixed + buffers).saturating_add(limbs.saturating_mul(16))
+}
 
 fn fingerprint(zone: &Dbm) -> Fingerprint {
     let dim = zone.dim();
@@ -318,11 +381,421 @@ fn fingerprint(zone: &Dbm) -> Fingerprint {
     cells
 }
 
+/// The refinement of one zone into regions ([`Explorer::regions`]): the
+/// budget each narrowing charges, and the clock ceilings and diagonals it
+/// cuts by.
+struct RegionWalk<'w> {
+    budget: &'w Budget,
+    dim: usize,
+    ceilings: &'w [BigInt],
+    diagonals: &'w [Diagonal],
+}
+
+/// A region, or its part of the zone, held by an open level of the walk: the
+/// zone itself, or a matrix shared with the levels whose cuts left it
+/// unchanged, so an unchanged parent is never copied.
+#[derive(Clone)]
+enum View<'z> {
+    Zone(&'z Dbm),
+    Shared(Rc<Dbm>),
+}
+
+impl std::ops::Deref for View<'_> {
+    type Target = Dbm;
+
+    fn deref(&self) -> &Dbm {
+        match self {
+            Self::Zone(matrix) => matrix,
+            Self::Shared(matrix) => matrix,
+        }
+    }
+}
+
+impl View<'_> {
+    /// The view of `parent` after a narrowing: `parent`'s own matrix when the
+    /// cuts left it unchanged.
+    fn narrowed(&self, narrowed: Cow<'_, Dbm>) -> Self {
+        match narrowed {
+            Cow::Borrowed(_) => self.clone(),
+            Cow::Owned(matrix) => Self::Shared(Rc::new(matrix)),
+        }
+    }
+
+    fn into_owned(self) -> Dbm {
+        match self {
+            Self::Zone(matrix) => matrix.clone(),
+            Self::Shared(matrix) => {
+                Rc::try_unwrap(matrix).unwrap_or_else(|shared| (*shared).clone())
+            }
+        }
+    }
+}
+
+/// A level of the region walk not yet entered: a clock to class, a
+/// fractional order to decide, or a diagonal whose truth to decide.
+enum Node<'z> {
+    Clock {
+        clock: usize,
+        region: View<'z>,
+        meet: View<'z>,
+    },
+    Pairs {
+        pairs: Rc<[(usize, usize, BigInt)]>,
+        at: usize,
+        region: View<'z>,
+        meet: View<'z>,
+    },
+    Diagonals {
+        index: usize,
+        region: View<'z>,
+        meet: View<'z>,
+    },
+}
+
+/// The next cut a clock level tries at its current class `k`.
+#[derive(Clone, Copy)]
+enum ClockCut {
+    /// The clock is exactly `k`.
+    Whole,
+    /// Above the ceiling, once `k` reached it.
+    Above,
+    /// Strictly between `k` and `k + 1`.
+    Open,
+    /// Move to `k + 1`, or stop at the zone's highest value.
+    Next,
+    Done,
+}
+
+/// An open level of the region walk, with where it resumes once its current
+/// child is finished. A level holds one class of one clock, one pair of open
+/// clocks or one diagonal, so the heap stack holds one entry per clock, pair
+/// and diagonal on the current path.
+enum Level<'z> {
+    Clock {
+        clock: usize,
+        region: View<'z>,
+        meet: View<'z>,
+        ceiling: BigInt,
+        highest: Option<BigInt>,
+        k: BigInt,
+        next: ClockCut,
+        /// Whether this level pushed a place for its current child.
+        placed: bool,
+    },
+    Pairs {
+        pairs: Rc<[(usize, usize, BigInt)]>,
+        at: usize,
+        region: View<'z>,
+        meet: View<'z>,
+        /// The next of the pair's three fractional orders to try.
+        next: usize,
+    },
+    Diagonals {
+        index: usize,
+        region: View<'z>,
+        meet: View<'z>,
+        /// The next of the diagonal's two truths to try.
+        next: usize,
+    },
+}
+
+impl RegionWalk<'_> {
+    /// The refined regions `zone` meets, in the order the classes, orders
+    /// and truths are tried. Each level is a frame on an explicit heap stack,
+    /// so the walk's native stack use does not grow with the clock, pair or
+    /// diagonal count.
+    #[implements("FR-249-AC-8")]
+    fn regions(&self, zone: &Dbm) -> Done<Vec<Dbm>> {
+        let mut out = Vec::new();
+        if zone.is_empty() {
+            return Ok(out);
+        }
+        let mut places = Vec::new();
+        let root = Node::Clock {
+            clock: 1,
+            region: View::Shared(Rc::new(Dbm::universe(self.dim))),
+            meet: View::Zone(zone),
+        };
+        let mut stack: Vec<Level<'_>> = self.enter(root, &places, &mut out)?.into_iter().collect();
+        while let Some(level) = stack.last_mut() {
+            match self.resume(level, &mut places)? {
+                Some(child) => stack.extend(self.enter(child, &places, &mut out)?),
+                None => {
+                    stack.pop();
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Narrows a region and its part of the zone by `cuts`; `None` when the
+    /// part is empty. One unit of work per call.
+    #[implements("FR-239-AC-9", "FR-249-AC-8")]
+    fn narrow<'r, 'm>(
+        &self,
+        region: &'r Dbm,
+        meet: &'m Dbm,
+        cuts: &[Cut],
+    ) -> Done<Option<RegionViews<'r, 'm>>> {
+        self.budget
+            .charge(Setting::ZoneCheckMaxCheckWork, 1)
+            .map_err(|stop| Failure::Stop(SymbolicStop::Budget(stop)))?;
+        narrowed_views(region, meet, cuts).map_err(Failure::from)
+    }
+
+    /// Enter `node`: the open level it starts, or `None` when it is a leaf,
+    /// whose region is pushed onto `out`. A clock past the last starts the
+    /// fractional orders of the open clocks in `places`, and the orders past
+    /// the last pair start the diagonals.
+    #[implements("FR-249-AC-8")]
+    fn enter<'z>(
+        &self,
+        mut node: Node<'z>,
+        places: &[Place],
+        out: &mut Vec<Dbm>,
+    ) -> Done<Option<Level<'z>>> {
+        loop {
+            node = match node {
+                Node::Clock {
+                    clock,
+                    region,
+                    meet,
+                } if clock == self.dim => {
+                    let open: Vec<(usize, &BigInt)> = places
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, place)| match place {
+                            Place::Open(base) => Some((k + 1, base)),
+                            _ => None,
+                        })
+                        .collect();
+                    let mut pairs = Vec::new();
+                    for (position, &(a, base_a)) in open.iter().enumerate() {
+                        for &(b, base_b) in &open[position + 1..] {
+                            pairs.push((a, b, base_a - base_b));
+                        }
+                    }
+                    Node::Pairs {
+                        pairs: pairs.into(),
+                        at: 0,
+                        region,
+                        meet,
+                    }
+                }
+                Node::Clock {
+                    clock,
+                    region,
+                    meet,
+                } => {
+                    let ceiling = self.ceilings[clock - 1].clone();
+                    let lowest = match meet.bound(0, clock)? {
+                        Bound::Finite { value, .. } if -value > BigInt::zero() => -value,
+                        _ => BigInt::zero(),
+                    };
+                    let highest = match meet.bound(clock, 0)? {
+                        Bound::Finite { value, .. } => Some(value.clone()),
+                        Bound::Infinite => None,
+                    };
+                    let k = if lowest < ceiling {
+                        lowest
+                    } else {
+                        ceiling.clone()
+                    };
+                    return Ok(Some(Level::Clock {
+                        clock,
+                        region,
+                        meet,
+                        ceiling,
+                        highest,
+                        k,
+                        next: ClockCut::Whole,
+                        placed: false,
+                    }));
+                }
+                Node::Pairs {
+                    pairs,
+                    at,
+                    region,
+                    meet,
+                } if at == pairs.len() => Node::Diagonals {
+                    index: 0,
+                    region,
+                    meet,
+                },
+                Node::Pairs {
+                    pairs,
+                    at,
+                    region,
+                    meet,
+                } => {
+                    return Ok(Some(Level::Pairs {
+                        pairs,
+                        at,
+                        region,
+                        meet,
+                        next: 0,
+                    }))
+                }
+                Node::Diagonals { index, region, .. } if index == self.diagonals.len() => {
+                    out.push(region.into_owned());
+                    return Ok(None);
+                }
+                Node::Diagonals {
+                    index,
+                    region,
+                    meet,
+                } => {
+                    return Ok(Some(Level::Diagonals {
+                        index,
+                        region,
+                        meet,
+                        next: 0,
+                    }))
+                }
+            };
+        }
+    }
+
+    /// Resume `level` after its last child finished: the next child to
+    /// enter, or `None` when the level is done. Each narrowing is charged
+    /// here, after the previous child's whole subtree, as the recursive
+    /// walk charged it.
+    #[implements("FR-249-AC-8")]
+    fn resume<'z>(&self, level: &mut Level<'z>, places: &mut Vec<Place>) -> Done<Option<Node<'z>>> {
+        match level {
+            Level::Clock {
+                clock,
+                region,
+                meet,
+                ceiling,
+                highest,
+                k,
+                next,
+                placed,
+            } => {
+                if *placed {
+                    places.pop();
+                    *placed = false;
+                }
+                let clock = *clock;
+                loop {
+                    let (cuts, place): (Vec<Cut>, Place) = match *next {
+                        ClockCut::Whole => {
+                            *next = ClockCut::Above;
+                            (
+                                vec![(clock, 0, k.clone(), false), (0, clock, -k.clone(), false)],
+                                Place::Whole,
+                            )
+                        }
+                        ClockCut::Above if *k >= *ceiling => {
+                            *next = ClockCut::Done;
+                            (vec![(0, clock, -ceiling.clone(), true)], Place::Saturated)
+                        }
+                        ClockCut::Above => {
+                            *next = ClockCut::Open;
+                            continue;
+                        }
+                        ClockCut::Open => {
+                            *next = ClockCut::Next;
+                            let upper = &*k + BigInt::one();
+                            (
+                                vec![(0, clock, -k.clone(), true), (clock, 0, upper, true)],
+                                Place::Open(k.clone()),
+                            )
+                        }
+                        ClockCut::Next => {
+                            if highest.as_ref().is_some_and(|top| *k >= *top) {
+                                *next = ClockCut::Done;
+                            } else {
+                                *k += BigInt::one();
+                                *next = ClockCut::Whole;
+                            }
+                            continue;
+                        }
+                        ClockCut::Done => return Ok(None),
+                    };
+                    if let Some((r, m)) = self.narrow(region, meet, &cuts)? {
+                        let child = Node::Clock {
+                            clock: clock + 1,
+                            region: region.narrowed(r),
+                            meet: meet.narrowed(m),
+                        };
+                        places.push(place);
+                        *placed = true;
+                        return Ok(Some(child));
+                    }
+                }
+            }
+            Level::Pairs {
+                pairs,
+                at,
+                region,
+                meet,
+                next,
+            } => {
+                let (a, b, gap) = &pairs[*at];
+                while *next < 3 {
+                    let minus = -gap.clone();
+                    let cuts: Vec<Cut> = match *next {
+                        0 => vec![(*a, *b, gap.clone(), true)],
+                        1 => vec![(*a, *b, gap.clone(), false), (*b, *a, minus, false)],
+                        _ => vec![(*b, *a, minus, true)],
+                    };
+                    *next += 1;
+                    if let Some((r, m)) = self.narrow(region, meet, &cuts)? {
+                        return Ok(Some(Node::Pairs {
+                            pairs: Rc::clone(pairs),
+                            at: *at + 1,
+                            region: region.narrowed(r),
+                            meet: meet.narrowed(m),
+                        }));
+                    }
+                }
+                Ok(None)
+            }
+            Level::Diagonals {
+                index,
+                region,
+                meet,
+                next,
+            } => {
+                let diagonal = &self.diagonals[*index];
+                while *next < 2 {
+                    let cuts: Vec<Cut> = if *next == 0 {
+                        vec![(
+                            diagonal.left,
+                            diagonal.right,
+                            diagonal.value.clone(),
+                            diagonal.strict,
+                        )]
+                    } else {
+                        vec![(
+                            diagonal.right,
+                            diagonal.left,
+                            -diagonal.value.clone(),
+                            !diagonal.strict,
+                        )]
+                    };
+                    *next += 1;
+                    if let Some((r, m)) = self.narrow(region, meet, &cuts)? {
+                        return Ok(Some(Node::Diagonals {
+                            index: *index + 1,
+                            region: region.narrowed(r),
+                            meet: meet.narrowed(m),
+                        }));
+                    }
+                }
+                Ok(None)
+            }
+        }
+    }
+}
+
 impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
     fn run(
         automaton: &'t TaskAutomaton<'t, 's, 'a>,
         scale: &'c BigInt,
-        work: &'c Work<'c>,
+        budget: &'c Budget,
     ) -> Done<SymbolicGraph> {
         let mut ceilings = Vec::new();
         for clock in automaton.clocks() {
@@ -342,13 +815,14 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         let mut explorer = Explorer {
             automaton,
             scale,
-            work,
+            budget,
             dim: automaton.clocks().len() + 1,
             ceilings: ceilings.clone(),
             diagonals,
             data: BTreeMap::new(),
             locations: Vec::new(),
             index: BTreeMap::new(),
+            identities: BTreeMap::new(),
             graph: SymbolicGraph {
                 scale: scale.clone(),
                 vertices: Vec::new(),
@@ -371,12 +845,19 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         graph.discrete.dedup();
         graph.time.sort_unstable();
         graph.time.dedup();
-        graph.work = work.used.get();
+        graph.work = budget.consumed(Setting::ZoneCheckMaxCheckWork);
         Ok(graph)
     }
 
+    /// One unit per elementary step.
     fn spend(&self) -> Done<()> {
-        self.work.charge().map_err(Failure::Stop)
+        self.charge(Setting::ZoneCheckMaxCheckWork, 1)
+    }
+
+    fn charge(&self, setting: Setting, amount: u64) -> Done<()> {
+        self.budget
+            .charge(setting, amount)
+            .map_err(|stop| Failure::Stop(SymbolicStop::Budget(stop)))
     }
 
     fn sc(&self, value: &Rational) -> Done<BigInt> {
@@ -402,169 +883,20 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
     /// The refined regions the zone meets: each clock's class up to its
     /// ceiling, the order of the fractional parts of the open clocks, then
     /// the truth of every declared diagonal.
+    #[implements("FR-249-AC-8")]
     fn regions(&self, zone: &Dbm) -> Done<Vec<Dbm>> {
-        let mut out = Vec::new();
-        if zone.is_empty() {
-            return Ok(out);
+        RegionWalk {
+            budget: self.budget,
+            dim: self.dim,
+            ceilings: &self.ceilings,
+            diagonals: &self.diagonals,
         }
-        self.walk_clock(
-            1,
-            Dbm::universe(self.dim),
-            zone.clone(),
-            &mut Vec::new(),
-            &mut out,
-        )?;
-        Ok(out)
+        .regions(zone)
     }
 
-    /// Narrows a region and its part of the zone by `cuts`; `None` when the
-    /// part is empty. One unit of work per call.
-    fn narrow(&self, region: &Dbm, meet: &Dbm, cuts: &[Cut]) -> Done<Option<(Dbm, Dbm)>> {
-        self.spend()?;
-        let (mut region, mut meet) = (region.clone(), meet.clone());
-        for cut in cuts {
-            meet.constrain(cut.0, cut.1, bound_of(cut))?;
-            if meet.is_empty() {
-                return Ok(None);
-            }
-            region.constrain(cut.0, cut.1, bound_of(cut))?;
-        }
-        Ok(Some((region, meet)))
-    }
-
-    fn walk_clock(
-        &self,
-        clock: usize,
-        region: Dbm,
-        meet: Dbm,
-        places: &mut Vec<Place>,
-        out: &mut Vec<Dbm>,
-    ) -> Done<()> {
-        if clock == self.dim {
-            return self.walk_fractions(places, region, meet, out);
-        }
-        let ceiling = self.ceilings[clock - 1].clone();
-        let lowest = match meet.bound(0, clock)? {
-            Bound::Finite { value, .. } if -value > BigInt::zero() => -value,
-            _ => BigInt::zero(),
-        };
-        let highest = match meet.bound(clock, 0)? {
-            Bound::Finite { value, .. } => Some(value.clone()),
-            Bound::Infinite => None,
-        };
-        let mut k = if lowest < ceiling {
-            lowest
-        } else {
-            ceiling.clone()
-        };
-        loop {
-            let whole = [(clock, 0, k.clone(), false), (0, clock, -k.clone(), false)];
-            if let Some((r, m)) = self.narrow(&region, &meet, &whole)? {
-                places.push(Place::Whole);
-                self.walk_clock(clock + 1, r, m, places, out)?;
-                places.pop();
-            }
-            if k >= ceiling {
-                let above = [(0, clock, -ceiling.clone(), true)];
-                if let Some((r, m)) = self.narrow(&region, &meet, &above)? {
-                    places.push(Place::Saturated);
-                    self.walk_clock(clock + 1, r, m, places, out)?;
-                    places.pop();
-                }
-                return Ok(());
-            }
-            let upper = &k + BigInt::one();
-            let open = [
-                (0, clock, -k.clone(), true),
-                (clock, 0, upper.clone(), true),
-            ];
-            if let Some((r, m)) = self.narrow(&region, &meet, &open)? {
-                places.push(Place::Open(k.clone()));
-                self.walk_clock(clock + 1, r, m, places, out)?;
-                places.pop();
-            }
-            if highest.as_ref().is_some_and(|top| k >= *top) {
-                return Ok(());
-            }
-            k = upper;
-        }
-    }
-
-    fn walk_fractions(
-        &self,
-        places: &[Place],
-        region: Dbm,
-        meet: Dbm,
-        out: &mut Vec<Dbm>,
-    ) -> Done<()> {
-        let open: Vec<(usize, &BigInt)> = places
-            .iter()
-            .enumerate()
-            .filter_map(|(k, place)| match place {
-                Place::Open(base) => Some((k + 1, base)),
-                _ => None,
-            })
-            .collect();
-        let mut pairs = Vec::new();
-        for (position, &(a, base_a)) in open.iter().enumerate() {
-            for &(b, base_b) in &open[position + 1..] {
-                pairs.push((a, b, base_a - base_b));
-            }
-        }
-        self.walk_pairs(&pairs, region, meet, out)
-    }
-
-    fn walk_pairs(
-        &self,
-        pairs: &[(usize, usize, BigInt)],
-        region: Dbm,
-        meet: Dbm,
-        out: &mut Vec<Dbm>,
-    ) -> Done<()> {
-        let Some(((a, b, gap), rest)) = pairs.split_first() else {
-            return self.walk_diagonals(0, region, meet, out);
-        };
-        let minus = -gap.clone();
-        let orders: [Vec<Cut>; 3] = [
-            vec![(*a, *b, gap.clone(), true)],
-            vec![(*a, *b, gap.clone(), false), (*b, *a, minus.clone(), false)],
-            vec![(*b, *a, minus, true)],
-        ];
-        for cuts in orders {
-            if let Some((r, m)) = self.narrow(&region, &meet, &cuts)? {
-                self.walk_pairs(rest, r, m, out)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn walk_diagonals(&self, index: usize, region: Dbm, meet: Dbm, out: &mut Vec<Dbm>) -> Done<()> {
-        let Some(diagonal) = self.diagonals.get(index) else {
-            out.push(region);
-            return Ok(());
-        };
-        let truths: [Vec<Cut>; 2] = [
-            vec![(
-                diagonal.left,
-                diagonal.right,
-                diagonal.value.clone(),
-                diagonal.strict,
-            )],
-            vec![(
-                diagonal.right,
-                diagonal.left,
-                -diagonal.value.clone(),
-                !diagonal.strict,
-            )],
-        ];
-        for cuts in truths {
-            if let Some((r, m)) = self.narrow(&region, &meet, &cuts)? {
-                self.walk_diagonals(index + 1, r, m, out)?;
-            }
-        }
-        Ok(())
-    }
-
+    /// The data of the discrete location `location`, one automaton state of
+    /// the product, charged once before it is stored.
+    #[implements("FR-239-AC-8")]
     fn location(&mut self, location: &TaskLocation) -> Done<(StateKey, std::rc::Rc<LocationData>)> {
         let key = product_key(location).ok_or(Failure::Stop(SymbolicStop::Fault("key")))?;
         if let Some(found) = self.data.get(&key) {
@@ -577,15 +909,22 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             let successors = self.automaton.successors(location)?;
             (Some(successors.edges), successors.overflows)
         };
+        let count = edges.as_ref().map_or(0, Vec::len);
+        self.charge(Setting::ZoneCheckMaxAutomatonStates, 1)?;
         let data = std::rc::Rc::new(LocationData {
             info,
             edges,
             overflows,
+            identities: vec![OnceCell::new(); count],
+            recorded: vec![OnceCell::new(); count],
         });
         self.data.insert(key.clone(), std::rc::Rc::clone(&data));
         Ok((key, data))
     }
 
+    /// The vertex of `zone` at `location`, stored once its state, zone bytes
+    /// and retained bytes are charged.
+    #[implements("FR-239-AC-8")]
     fn vertex(
         &mut self,
         location: &TaskLocation,
@@ -599,6 +938,12 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         if location.control().missed {
             return Err(Failure::Stop(SymbolicStop::Missed));
         }
+        self.charge(Setting::ZoneCheckMaxSymbolicStates, 1)?;
+        self.charge(Setting::ZoneCheckMaxZoneBytes, zone_bytes(&zone))?;
+        self.charge(
+            Setting::AnalysisRetainedBytes,
+            retained_bytes(location, key, &zone),
+        )?;
         let id = self.graph.vertices.len();
         self.graph.vertices.push(SymbolicVertex {
             key: key.clone(),
@@ -610,26 +955,19 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         Ok((id, true))
     }
 
-    fn identity(&mut self, wanted: SymbolicIdentity) -> usize {
-        let same = |known: &SymbolicIdentity| match (known, &wanted) {
-            (SymbolicIdentity::Source(left), SymbolicIdentity::Source(right)) => {
-                fsl_replay::same_source_transition(left, right)
-            }
-            (SymbolicIdentity::Template(left), SymbolicIdentity::Template(right)) => {
-                left.same_identity(right)
-            }
-            _ => false,
-        };
-        if let Some(found) = self.graph.identities.iter().position(same) {
-            return found;
+    fn identity(&mut self, wanted: SymbolicIdentity) -> Done<usize> {
+        let key = identity_key(&wanted).ok_or(Failure::Stop(SymbolicStop::Fault("identity")))?;
+        let next = self.graph.identities.len();
+        let found = *self.identities.entry(key).or_insert(next);
+        if found == next {
+            self.graph.identities.push(wanted);
         }
-        self.graph.identities.push(wanted);
-        self.graph.identities.len() - 1
+        Ok(found)
     }
 
     fn pin_dead(&self, zone: &mut Dbm, info: &LocationInfo) -> Done<()> {
-        for clock in 1..self.dim {
-            if !info.live[clock] {
+        for (clock, live) in info.live[..self.dim].iter().enumerate().skip(1) {
+            if !live {
                 zone.reset(clock, &BigInt::zero())?;
             }
         }
@@ -678,8 +1016,14 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             return Ok(());
         };
         self.delays(at, &location, &key, &zone, &data.info, queue)?;
-        for edge in edges {
-            let identity = self.identity(identity_of(edge));
+        for ((edge, identity), recorded) in edges.iter().zip(&data.identities).zip(&data.recorded) {
+            let identity = match identity.get() {
+                Some(&found) => found,
+                None => {
+                    let found = self.identity(identity_of(edge))?;
+                    *identity.get_or_init(|| found)
+                }
+            };
             for alternative in edge.guard.alternatives() {
                 self.spend()?;
                 let mut post = zone.clone();
@@ -704,7 +1048,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
                 if post.is_empty() {
                     continue;
                 }
-                self.rows(edge)?;
+                self.rows(edge, recorded)?;
                 let carries: Vec<(usize, usize)> =
                     edge.carries.iter().map(|c| (c.to, c.from)).collect();
                 let mut resets = Vec::new();
@@ -721,6 +1065,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
                     if new {
                         queue.push_back(to);
                     }
+                    self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
                     self.graph.discrete.push(SymbolicEdge {
                         from: at,
                         identity,
@@ -767,9 +1112,13 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         Ok(self.graph.effects.len() - 1)
     }
 
-    fn rows(&mut self, edge: &TaskEdge) -> Done<()> {
+    /// Records `edge`'s subtraction rows, once per `recorded`.
+    fn rows(&mut self, edge: &TaskEdge, recorded: &OnceCell<()>) -> Done<()> {
         for subtraction in &edge.subtractions {
             self.spend()?;
+            if recorded.get().is_some() {
+                continue;
+            }
             let row = SymbolicSubtraction {
                 template: template_of(&subtraction.template),
                 clock: self.automaton.clocks()[subtraction.clock - 1].name.clone(),
@@ -784,6 +1133,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
                 self.graph.subtractions.push(row);
             }
         }
+        recorded.get_or_init(|| ());
         Ok(())
     }
 
@@ -859,6 +1209,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
                 if new {
                     queue.push_back(to);
                 }
+                self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
                 self.graph.time.push((at, to));
             }
         }
@@ -877,6 +1228,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             }
         }
         if saturated {
+            self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
             self.graph.time.push((at, at));
         }
         Ok(())
@@ -907,6 +1259,32 @@ fn identity_of(edge: &TaskEdge) -> SymbolicIdentity {
         },
         EdgeKind::Scheduler(template) => SymbolicIdentity::Template(template_of(template)),
     }
+}
+
+/// The index key of `identity`, or `None` when a transition has no wire
+/// spelling.
+fn identity_key(identity: &SymbolicIdentity) -> Option<IdentityKey> {
+    let spelled = |transition: &filament_semantic_value::model_transition::ModelTransition| {
+        fsl_replay::task_source_transition_wire(transition)
+            .ok()
+            .map(|wire| wire.to_string())
+    };
+    Some(match identity {
+        SymbolicIdentity::Source(transition) => IdentityKey::Source(spelled(transition)?),
+        SymbolicIdentity::Template(template) => IdentityKey::Template {
+            action: template.action as u8,
+            task_set: template.task_set.clone(),
+            task: template.task.clone(),
+            job_rank: template.job_rank,
+            slot: template.slot,
+            priority: template.priority,
+            release: spelled(&template.release)?,
+            source: match &template.source_transition {
+                Some(source) => Some(spelled(source)?),
+                None => None,
+            },
+        },
+    })
 }
 
 /// The complete source-plus-scheduler product key of a location. The queue
@@ -963,3 +1341,6 @@ fn product_key(location: &TaskLocation) -> Option<StateKey> {
     .octets()
     .ok()
 }
+
+#[cfg(test)]
+mod tests;

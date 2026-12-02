@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use filament_exact::Rational;
 use fsl_semantics::check::{ArithmeticOp, CompareOp, LogicOp};
+use ix_trace_rs::implements;
 
 use super::super::eval::{Constant, Env};
 use super::super::expand::Exp;
@@ -87,80 +88,172 @@ enum Decision {
     },
 }
 
+impl Drop for Decision {
+    fn drop(&mut self) {
+        fsl_foundation::walk::drop_children(self, Self::take_children);
+    }
+}
+
+impl Decision {
+    /// Move the branches this node alone owns onto `out`; a branch another
+    /// node shares is left to its last owner (the iterative drop of
+    /// FR-356-AC-8).
+    fn take_children(&mut self, out: &mut Vec<Self>) {
+        if let Self::Sign {
+            less,
+            equal,
+            greater,
+            ..
+        } = self
+        {
+            let placeholder = Rc::new(Self::Undefined);
+            for child in [less, equal, greater] {
+                if Rc::strong_count(child) == 1 {
+                    let owned = std::mem::replace(child, placeholder.clone());
+                    if let Ok(decision) = Rc::try_unwrap(owned) {
+                        out.push(decision);
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl Decision {
     fn boolean(value: bool) -> Node {
         Rc::new(Self::Boolean(value))
     }
 
+    #[implements("FR-356-AC-5")]
     fn select(
         condition: &Node,
         yes: &Node,
         no: &Node,
         meter: &mut HybridReplayMeter,
     ) -> Result<Node> {
-        meter.charge()?;
-        Ok(match condition.as_ref() {
-            Self::Boolean(true) => yes.clone(),
-            Self::Boolean(false) => no.clone(),
-            Self::Undefined => condition.clone(),
-            Self::Number(_) => return Err(ExactGap::IllKindedTerm.into()),
-            Self::Sign {
-                polynomial,
-                less,
-                equal,
-                greater,
-            } => Rc::new(Self::Sign {
-                polynomial: polynomial.clone(),
-                less: Self::select(less, yes, no, meter)?,
-                equal: Self::select(equal, yes, no, meter)?,
-                greater: Self::select(greater, yes, no, meter)?,
-            }),
-        })
+        enum Task<'n> {
+            Enter(&'n Node),
+            Leave(&'n Polynomial),
+        }
+        let mut work = vec![Task::Enter(condition)];
+        let mut done: Vec<Node> = Vec::new();
+        while let Some(task) = work.pop() {
+            match task {
+                Task::Enter(node) => {
+                    meter.charge()?;
+                    match node.as_ref() {
+                        Self::Boolean(true) => done.push(yes.clone()),
+                        Self::Boolean(false) => done.push(no.clone()),
+                        Self::Undefined => done.push(node.clone()),
+                        Self::Number(_) => return Err(ExactGap::IllKindedTerm.into()),
+                        Self::Sign {
+                            polynomial,
+                            less,
+                            equal,
+                            greater,
+                        } => {
+                            work.push(Task::Leave(polynomial));
+                            work.push(Task::Enter(greater));
+                            work.push(Task::Enter(equal));
+                            work.push(Task::Enter(less));
+                        }
+                    }
+                }
+                Task::Leave(polynomial) => {
+                    let greater = done.pop().expect("a greater branch");
+                    let equal = done.pop().expect("an equal branch");
+                    let less = done.pop().expect("a less branch");
+                    done.push(Rc::new(Self::Sign {
+                        polynomial: polynomial.clone(),
+                        less,
+                        equal,
+                        greater,
+                    }));
+                }
+            }
+        }
+        Ok(done.pop().expect("the root's decision"))
     }
 
+    #[implements("FR-356-AC-5")]
     fn binary(a: &Node, b: &Node, op: Operation, meter: &mut HybridReplayMeter) -> Result<Node> {
-        meter.charge()?;
-        let split = |polynomial: &Polynomial,
-                     less: &Node,
-                     equal: &Node,
-                     greater: &Node,
-                     left: bool,
-                     meter: &mut HybridReplayMeter|
-         -> Result<Node> {
-            let mut apply = |child: &Node| {
-                if left {
-                    Self::binary(child, b, op, meter)
-                } else {
-                    Self::binary(a, child, op, meter)
+        enum Task<'n> {
+            Enter(&'n Node, &'n Node),
+            Leave(&'n Polynomial),
+        }
+        let mut work = vec![Task::Enter(a, b)];
+        let mut done: Vec<Node> = Vec::new();
+        while let Some(task) = work.pop() {
+            match task {
+                Task::Enter(a, b) => {
+                    meter.charge()?;
+                    // Split over the left operand's branches first, then the
+                    // right's, each against the other held fixed.
+                    let split = match (a.as_ref(), b.as_ref()) {
+                        (Self::Undefined, _) => {
+                            done.push(a.clone());
+                            continue;
+                        }
+                        (
+                            Self::Sign {
+                                polynomial,
+                                less,
+                                equal,
+                                greater,
+                            },
+                            _,
+                        ) => Some((polynomial, [less, equal, greater], true)),
+                        (_, Self::Undefined) => {
+                            done.push(b.clone());
+                            continue;
+                        }
+                        (
+                            _,
+                            Self::Sign {
+                                polynomial,
+                                less,
+                                equal,
+                                greater,
+                            },
+                        ) => Some((polynomial, [less, equal, greater], false)),
+                        _ => None,
+                    };
+                    if let Some((polynomial, children, left)) = split {
+                        work.push(Task::Leave(polynomial));
+                        for child in children.into_iter().rev() {
+                            work.push(if left {
+                                Task::Enter(child, b)
+                            } else {
+                                Task::Enter(a, child)
+                            });
+                        }
+                    } else {
+                        done.push(Self::binary_leaf(a, b, op, meter)?);
+                    }
                 }
-            };
-            Ok(Rc::new(Self::Sign {
-                polynomial: polynomial.clone(),
-                less: apply(less)?,
-                equal: apply(equal)?,
-                greater: apply(greater)?,
-            }))
-        };
-        match a.as_ref() {
-            Self::Undefined => return Ok(a.clone()),
-            Self::Sign {
-                polynomial,
-                less,
-                equal,
-                greater,
-            } => return split(polynomial, less, equal, greater, true, meter),
-            Self::Number(_) | Self::Boolean(_) => {}
+                Task::Leave(polynomial) => {
+                    let greater = done.pop().expect("a greater branch");
+                    let equal = done.pop().expect("an equal branch");
+                    let less = done.pop().expect("a less branch");
+                    done.push(Rc::new(Self::Sign {
+                        polynomial: polynomial.clone(),
+                        less,
+                        equal,
+                        greater,
+                    }));
+                }
+            }
         }
-        match b.as_ref() {
-            Self::Undefined => return Ok(b.clone()),
-            Self::Sign {
-                polynomial,
-                less,
-                equal,
-                greater,
-            } => return split(polynomial, less, equal, greater, false, meter),
-            Self::Number(_) | Self::Boolean(_) => {}
-        }
+        Ok(done.pop().expect("the root's decision"))
+    }
+
+    /// `op` over two values that split on no polynomial.
+    fn binary_leaf(
+        a: &Node,
+        b: &Node,
+        op: Operation,
+        meter: &mut HybridReplayMeter,
+    ) -> Result<Node> {
         let (Self::Number(a), Self::Number(b)) = (a.as_ref(), b.as_ref()) else {
             return Err(ExactGap::IllKindedTerm.into());
         };
@@ -215,54 +308,59 @@ impl Decision {
         })
     }
 
+    #[implements("FR-356-AC-5")]
     fn collect(
         node: &Node,
         set: &mut Vec<Polynomial>,
         visited: &mut std::collections::BTreeSet<usize>,
         meter: &mut HybridReplayMeter,
     ) -> Result<()> {
-        meter.charge()?;
-        // Rc identity avoids traversing shared continuations repeatedly.
-        if !visited.insert(Rc::as_ptr(node) as usize) {
-            return Ok(());
-        }
-        match node.as_ref() {
-            Self::Sign {
-                polynomial,
-                less,
-                equal,
-                greater,
-            } => {
-                if !set.contains(polynomial) {
-                    set.push(polynomial.clone());
-                }
-                for child in [less, equal, greater] {
-                    Self::collect(child, set, visited, meter)?;
-                }
+        let mut pending = vec![node];
+        while let Some(node) = pending.pop() {
+            meter.charge()?;
+            // Rc identity avoids traversing shared continuations repeatedly.
+            if !visited.insert(Rc::as_ptr(node) as usize) {
+                continue;
             }
-            Self::Number(_) | Self::Boolean(_) | Self::Undefined => {}
+            match node.as_ref() {
+                Self::Sign {
+                    polynomial,
+                    less,
+                    equal,
+                    greater,
+                } => {
+                    if !set.contains(polynomial) {
+                        set.push(polynomial.clone());
+                    }
+                    pending.extend([greater, equal, less]);
+                }
+                Self::Number(_) | Self::Boolean(_) | Self::Undefined => {}
+            }
         }
         Ok(())
     }
 
+    #[implements("FR-356-AC-5")]
     fn holds(node: &Node, kernel: &mut Kernel<'_>) -> Result<bool> {
-        kernel.meter.charge()?;
-        match node.as_ref() {
-            Self::Boolean(value) => Ok(*value),
-            Self::Undefined => Ok(false),
-            Self::Number(_) => Err(ExactGap::IllKindedTerm.into()),
-            Self::Sign {
-                polynomial,
-                less,
-                equal,
-                greater,
-            } => {
-                let child = match kernel.sign(polynomial)? {
-                    Ordering::Less => less,
-                    Ordering::Equal => equal,
-                    Ordering::Greater => greater,
-                };
-                Self::holds(child, kernel)
+        let mut node = node;
+        loop {
+            kernel.meter.charge()?;
+            match node.as_ref() {
+                Self::Boolean(value) => return Ok(*value),
+                Self::Undefined => return Ok(false),
+                Self::Number(_) => return Err(ExactGap::IllKindedTerm.into()),
+                Self::Sign {
+                    polynomial,
+                    less,
+                    equal,
+                    greater,
+                } => {
+                    node = match kernel.sign(polynomial)? {
+                        Ordering::Less => less,
+                        Ordering::Equal => equal,
+                        Ordering::Greater => greater,
+                    };
+                }
             }
         }
     }
@@ -275,89 +373,151 @@ enum Operation {
 }
 
 impl Joint {
+    #[implements("FR-356-AC-5")]
     fn lower(&self, exp: &Exp, env: &Env<'_>, meter: &mut HybridReplayMeter) -> Result<Node> {
-        meter.charge()?;
+        enum Task<'e> {
+            Enter(&'e Exp),
+            Leave(&'e Exp),
+        }
         let number = |p| Rc::new(Decision::Number(Fraction::of(p)));
-        Ok(match exp {
-            Exp::Number(q) => number(Polynomial::constant(q.clone())),
-            Exp::Boolean(b) => Decision::boolean(*b),
-            Exp::Variable(i) => {
-                if let Some(coordinate) = self.variables.iter().position(|v| v == i) {
-                    number(Polynomial::variable(coordinate + 1))
-                } else {
-                    number(Polynomial::time(
-                        env.variables.get(*i).ok_or(ExactGap::IllKindedTerm)?,
-                    ))
-                }
-            }
-            Exp::Activation(i) => number(Polynomial::time(
-                env.activation.get(*i).ok_or(ExactGap::IllKindedTerm)?,
-            )),
-            Exp::Capture(i) => match env.captures.get(*i).ok_or(ExactGap::IllKindedTerm)? {
-                Constant::Number(q) => number(Polynomial::constant(q.clone())),
-                Constant::Boolean(b) => Decision::boolean(*b),
-            },
-            Exp::Parameter(_) | Exp::Recursive(_) => return Err(ExactGap::RecursiveCall.into()),
-            Exp::Negate(a) => Decision::binary(
-                &number(Polynomial::constant(Rational::from_integer(0_i64.into()))),
-                &self.lower(a, env, meter)?,
-                Operation::Arithmetic(ArithmeticOp::Sub),
-                meter,
-            )?,
-            Exp::Not(a) => Decision::select(
-                &self.lower(a, env, meter)?,
-                &Decision::boolean(false),
-                &Decision::boolean(true),
-                meter,
-            )?,
-            Exp::Arithmetic(op, a, b, _) => Decision::binary(
-                &self.lower(a, env, meter)?,
-                &self.lower(b, env, meter)?,
-                Operation::Arithmetic(*op),
-                meter,
-            )?,
-            Exp::Compare(op, a, b) => Decision::binary(
-                &self.lower(a, env, meter)?,
-                &self.lower(b, env, meter)?,
-                Operation::Compare(*op),
-                meter,
-            )?,
-            Exp::Logic(op, a, b) => {
-                let a = self.lower(a, env, meter)?;
-                let b = self.lower(b, env, meter)?;
-                match op {
-                    LogicOp::And => Decision::select(&a, &b, &Decision::boolean(false), meter)?,
-                    LogicOp::Or => Decision::select(&a, &Decision::boolean(true), &b, meter)?,
-                    LogicOp::Implies => Decision::select(&a, &b, &Decision::boolean(true), meter)?,
-                }
-            }
-            Exp::Conditional(c, a, b, _) => Decision::select(
-                &self.lower(c, env, meter)?,
-                &self.lower(a, env, meter)?,
-                &self.lower(b, env, meter)?,
-                meter,
-            )?,
-            Exp::Ranged { value, range, .. } => {
-                let value = self.lower(value, env, meter)?;
-                let mut inside = Decision::boolean(true);
-                for (bound, op) in [(&range.lower, CompareOp::Ge), (&range.upper, CompareOp::Le)] {
-                    if let Some(bound) = bound {
-                        let check = Decision::binary(
-                            &value,
-                            &number(Polynomial::constant(bound.clone())),
-                            Operation::Compare(op),
-                            meter,
-                        )?;
-                        inside =
-                            Decision::select(&inside, &check, &Decision::boolean(false), meter)?;
+        let mut work = vec![Task::Enter(exp)];
+        let mut done: Vec<Node> = Vec::new();
+        while let Some(task) = work.pop() {
+            match task {
+                Task::Enter(exp) => {
+                    meter.charge()?;
+                    match exp {
+                        Exp::Number(q) => done.push(number(Polynomial::constant(q.clone()))),
+                        Exp::Boolean(b) => done.push(Decision::boolean(*b)),
+                        Exp::Variable(i) => {
+                            done.push(
+                                if let Some(coordinate) = self.variables.iter().position(|v| v == i)
+                                {
+                                    number(Polynomial::variable(coordinate + 1))
+                                } else {
+                                    number(Polynomial::time(
+                                        env.variables.get(*i).ok_or(ExactGap::IllKindedTerm)?,
+                                    ))
+                                },
+                            );
+                        }
+                        Exp::Activation(i) => done.push(number(Polynomial::time(
+                            env.activation.get(*i).ok_or(ExactGap::IllKindedTerm)?,
+                        ))),
+                        Exp::Capture(i) => {
+                            done.push(
+                                match env.captures.get(*i).ok_or(ExactGap::IllKindedTerm)? {
+                                    Constant::Number(q) => number(Polynomial::constant(q.clone())),
+                                    Constant::Boolean(b) => Decision::boolean(*b),
+                                },
+                            );
+                        }
+                        Exp::Parameter(_) | Exp::Recursive(_) => {
+                            return Err(ExactGap::RecursiveCall.into())
+                        }
+                        Exp::Negate(a) | Exp::Not(a) | Exp::Ranged { value: a, .. } => {
+                            work.push(Task::Leave(exp));
+                            work.push(Task::Enter(a));
+                        }
+                        Exp::Arithmetic(_, a, b, _)
+                        | Exp::Compare(_, a, b)
+                        | Exp::Logic(_, a, b) => {
+                            work.push(Task::Leave(exp));
+                            work.push(Task::Enter(b));
+                            work.push(Task::Enter(a));
+                        }
+                        Exp::Conditional(c, a, b, _) => {
+                            work.push(Task::Leave(exp));
+                            work.push(Task::Enter(b));
+                            work.push(Task::Enter(a));
+                            work.push(Task::Enter(c));
+                        }
                     }
                 }
-                Decision::select(&inside, &value, &Rc::new(Decision::Undefined), meter)?
+                Task::Leave(exp) => {
+                    let lowered = match exp {
+                        Exp::Negate(_) => {
+                            let a = done.pop().expect("an operand");
+                            Decision::binary(
+                                &number(Polynomial::constant(Rational::from_integer(0_i64.into()))),
+                                &a,
+                                Operation::Arithmetic(ArithmeticOp::Sub),
+                                meter,
+                            )?
+                        }
+                        Exp::Not(_) => {
+                            let a = done.pop().expect("an operand");
+                            Decision::select(
+                                &a,
+                                &Decision::boolean(false),
+                                &Decision::boolean(true),
+                                meter,
+                            )?
+                        }
+                        Exp::Arithmetic(op, ..) => {
+                            let b = done.pop().expect("a right operand");
+                            let a = done.pop().expect("a left operand");
+                            Decision::binary(&a, &b, Operation::Arithmetic(*op), meter)?
+                        }
+                        Exp::Compare(op, ..) => {
+                            let b = done.pop().expect("a right operand");
+                            let a = done.pop().expect("a left operand");
+                            Decision::binary(&a, &b, Operation::Compare(*op), meter)?
+                        }
+                        Exp::Logic(op, ..) => {
+                            let b = done.pop().expect("a right operand");
+                            let a = done.pop().expect("a left operand");
+                            match op {
+                                LogicOp::And => {
+                                    Decision::select(&a, &b, &Decision::boolean(false), meter)?
+                                }
+                                LogicOp::Or => {
+                                    Decision::select(&a, &Decision::boolean(true), &b, meter)?
+                                }
+                                LogicOp::Implies => {
+                                    Decision::select(&a, &b, &Decision::boolean(true), meter)?
+                                }
+                            }
+                        }
+                        Exp::Conditional(..) => {
+                            let b = done.pop().expect("an else operand");
+                            let a = done.pop().expect("a then operand");
+                            let c = done.pop().expect("a condition");
+                            Decision::select(&c, &a, &b, meter)?
+                        }
+                        Exp::Ranged { range, .. } => {
+                            let value = done.pop().expect("an operand");
+                            let mut inside = Decision::boolean(true);
+                            for (bound, op) in
+                                [(&range.lower, CompareOp::Ge), (&range.upper, CompareOp::Le)]
+                            {
+                                if let Some(bound) = bound {
+                                    let check = Decision::binary(
+                                        &value,
+                                        &number(Polynomial::constant(bound.clone())),
+                                        Operation::Compare(op),
+                                        meter,
+                                    )?;
+                                    inside = Decision::select(
+                                        &inside,
+                                        &check,
+                                        &Decision::boolean(false),
+                                        meter,
+                                    )?;
+                                }
+                            }
+                            Decision::select(&inside, &value, &Rc::new(Decision::Undefined), meter)?
+                        }
+                        _ => unreachable!("a leaf is never left"),
+                    };
+                    done.push(lowered);
+                }
             }
-        })
+        }
+        Ok(done.pop().expect("the root's decision"))
     }
 
-    pub(super) fn exists(
+    pub(super) fn has_witness(
         &self,
         env: &Env<'_>,
         at: &ExactReal,
@@ -378,7 +538,7 @@ impl Joint {
         )?;
         let (levels, projected) = cad::project(set, self.variables.len(), meter)?;
         decisions.extend(projected);
-        Kernel::new(at, meter).exists(&levels, &mut |kernel| Decision::holds(&body, kernel))
+        Kernel::new(at, meter).has_witness(&levels, &mut |kernel| Decision::holds(&body, kernel))
     }
 }
 #[cfg(test)]
@@ -440,7 +600,7 @@ mod tests {
         let mut decisions = Vec::new();
         let mut meter = HybridReplayMeter::new(u64::MAX);
         let found = joint
-            .exists(&env, at, &mut decisions, &mut meter)
+            .has_witness(&env, at, &mut decisions, &mut meter)
             .expect("an unmetered linear elimination");
         (found, decisions)
     }
@@ -570,7 +730,7 @@ mod nonlinear_tests {
         };
         let mut decisions = Vec::new();
         let mut meter = HybridReplayMeter::new(bound);
-        let result = joint.exists(&env, at, &mut decisions, &mut meter);
+        let result = joint.has_witness(&env, at, &mut decisions, &mut meter);
         (result, decisions, meter.consumed)
     }
 
@@ -808,5 +968,87 @@ mod nonlinear_tests {
             .0,
             Ok(true)
         );
+    }
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::super::super::deep::{negate_chain, on_small_stack, DEPTH};
+    use super::*;
+
+    fn one() -> Rational {
+        Rational::from_integer(1_i64.into())
+    }
+
+    fn leaf() -> Node {
+        Rc::new(Decision::Number(Fraction::of(Polynomial::constant(one()))))
+    }
+
+    /// A decision tree `depth` signs deep, each reading the constant `1`
+    /// (always positive), ending in `end`.
+    fn chain(depth: usize, end: Node) -> Node {
+        let mut node = end;
+        for _ in 0..depth {
+            node = Rc::new(Decision::Sign {
+                polynomial: Polynomial::constant(one()),
+                less: Rc::new(Decision::Undefined),
+                equal: Rc::new(Decision::Undefined),
+                greater: node,
+            });
+        }
+        node
+    }
+
+    /// TC-902: lowering a 100,000-deep term, then selecting over, combining,
+    /// collecting and deciding a 100,000-deep decision tree, run on a 512 KiB
+    /// stack, and the tree drops there.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn deep_terms_and_decision_trees_finish_on_a_small_stack() {
+        on_small_stack(|| {
+            let mut meter = HybridReplayMeter::new(u64::MAX);
+            let joint = Joint {
+                variables: vec![0],
+                conjuncts: Vec::new(),
+            };
+            let solution = [Poly::zero()];
+            let env = Env {
+                variables: &solution,
+                captures: &[],
+                activation: &solution,
+            };
+            // The lowering of -(-(... 1)) is the number it negates to.
+            let lowered = joint
+                .lower(&negate_chain(DEPTH), &env, &mut meter)
+                .expect("the term lowers");
+            assert!(matches!(lowered.as_ref(), Decision::Number(_)));
+
+            let yes = Decision::boolean(true);
+            let no = Decision::boolean(false);
+            let tree = chain(DEPTH, yes.clone());
+            let selected = Decision::select(&tree, &yes, &no, &mut meter).expect("select");
+            let sum = Decision::binary(
+                &chain(DEPTH, leaf()),
+                &leaf(),
+                Operation::Arithmetic(ArithmeticOp::Add),
+                &mut meter,
+            )
+            .expect("binary");
+            let mut set = Vec::new();
+            Decision::collect(
+                &selected,
+                &mut set,
+                &mut std::collections::BTreeSet::new(),
+                &mut meter,
+            )
+            .expect("collect");
+            assert_eq!(set.len(), 1);
+            let at = ExactReal::Rational(Rational::from_integer(0_i64.into()));
+            let mut kernel = Kernel::new(&at, &mut meter);
+            assert!(Decision::holds(&selected, &mut kernel).expect("holds"));
+            assert!(matches!(sum.as_ref(), Decision::Sign { .. }));
+        });
     }
 }

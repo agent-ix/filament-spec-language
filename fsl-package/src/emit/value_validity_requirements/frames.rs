@@ -14,15 +14,17 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedNodeId, CheckedOccurrenceRole, CheckedSemanticNodeV2,
-    CheckedSourceMapEntry, CheckedSourceRef, CheckedTerm, LiteralKind, PathConditionFrame,
-    PathConditionFrameId,
+    CheckedSourceMapEntry, CheckedSourceRef, CheckedTerm, PathConditionFrame, PathConditionFrameId,
 };
 use filament_exact::NodeKey;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::StructuralIds;
-use fsl_semantics::check::{Capability, CheckedGraph, RequirementRecord};
+use fsl_semantics::check::{Capability, RequirementRecord};
+use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::{EmitRefusal, Omitted};
+use crate::emit::id_map::IdMap;
 use crate::emit::node_id;
 
 /// The shared table and each guarded record's terminal frame.
@@ -51,18 +53,18 @@ struct Candidate {
 }
 
 #[derive(Default)]
-struct Table {
+struct Table<'visit> {
     rows: Vec<Candidate>,
     lookup: HashMap<(Option<usize>, usize, u64, bool), usize>,
     /// Whether an owner's walk has touched the row yet.
     touched: Vec<bool>,
     /// The rows the current owner's walk touched first, in visit order.
     first_touched: Vec<usize>,
-    /// The node position of every visit the walks make, in visit order.
-    visited: Vec<usize>,
+    /// Consume visits as they occur; guard-only walks retain no visit history.
+    on_visit: Option<&'visit mut dyn FnMut(Visit)>,
 }
 
-impl Table {
+impl Table<'_> {
     fn intern(
         &mut self,
         parent: Option<usize>,
@@ -88,13 +90,29 @@ impl Table {
         }
         row
     }
+
+    /// Finish one owner's walk and make first-touch tracking owner-local.
+    fn take_owner_touches(&mut self) -> Vec<usize> {
+        let touched = std::mem::take(&mut self.first_touched);
+        for &row in &touched {
+            self.touched[row] = false;
+        }
+        touched
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SyntaxContext {
+    owner: usize,
+    measure: bool,
+    scope: usize,
 }
 
 enum Task<'a> {
     /// Leave the node at the position: its body is fully walked.
-    Leave(usize),
-    Node(&'a CheckedNodeId, Option<usize>),
-    Term(&'a CheckedTerm, Option<usize>),
+    Leave(usize, Option<usize>),
+    Node(&'a CheckedNodeId, Option<usize>, SyntaxContext),
+    Term(&'a CheckedTerm, Option<usize>, SyntaxContext),
 }
 
 fn reference(term: &CheckedTerm) -> Option<&CheckedNodeId> {
@@ -146,13 +164,34 @@ fn function_measure_root(term: &CheckedTerm) -> Option<&CheckedNodeId> {
     })
 }
 
+/// Each node's position in `nodes` by node id.
+fn positions(nodes: &[CheckedSemanticNodeV2]) -> IdMap<'_, usize> {
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(position, node)| (&node.node_id, position))
+        .collect()
+}
+
 /// The walk of one owner's body over the emitted graph.
 struct Walk<'a> {
     nodes: &'a [CheckedSemanticNodeV2],
-    index: &'a BTreeMap<&'a CheckedNodeId, usize>,
+    index: &'a IdMap<'a, usize>,
+    resolved: HashMap<*const CheckedNodeId, usize>,
 }
 
 impl<'a> Walk<'a> {
+    #[implements("FSpec-FR-825-AC-11")]
+    fn position(&mut self, id: &CheckedNodeId) -> Option<usize> {
+        let pointer = std::ptr::from_ref(id);
+        if let Some(&position) = self.resolved.get(&pointer) {
+            return Some(position);
+        }
+        let position = *self.index.get(id)?;
+        self.resolved.insert(pointer, position);
+        Some(position)
+    }
+
     /// The `nth` expression occurrence ordinal of the node at `position`.
     fn expression_ordinal(&self, position: usize, nth: usize) -> Option<u64> {
         self.nodes[position]
@@ -163,81 +202,117 @@ impl<'a> Walk<'a> {
             .map(|occurrence| occurrence.ordinal)
     }
 
-    /// The Boolean literal a guard reference names, if it names one.
-    fn literal(&self, term: &CheckedTerm) -> Option<bool> {
-        let position = *self.index.get(reference(term)?)?;
-        let node = &self.nodes[position];
-        if node.node_tag.as_ref() != "value" {
-            return None;
-        }
-        match &node.body {
-            CheckedTerm::Literal {
-                value_kind: LiteralKind::Boolean,
-                value,
-                ..
-            } => value.as_bool(),
-            _ => None,
-        }
-    }
-
     /// The guard of `term` as its node position and the expression occurrence
     /// the walk reads next at it.
-    fn guard(&self, term: &CheckedTerm, visits: &HashMap<usize, usize>) -> Option<(usize, u64)> {
-        let position = *self.index.get(reference(term)?)?;
+    fn guard(
+        &mut self,
+        term: &CheckedTerm,
+        visits: &HashMap<usize, usize>,
+    ) -> Option<(usize, u64)> {
+        let position = self.position(reference(term)?)?;
         let ordinal = self.expression_ordinal(position, *visits.get(&position).unwrap_or(&0))?;
         Some((position, ordinal))
     }
 
     /// Walk the body rooted at `root`: the terminal frame of every
     /// application occurrence, keyed by node position and occurrence.
+    #[implements("FSpec-FR-825-AC-11")]
+    #[ix_trace_rs::string_edge]
     fn owner(
-        &self,
+        &mut self,
+        root_owner: usize,
         root: &'a CheckedNodeId,
         derive: bool,
+        syntax_measure: bool,
         visits: &mut HashMap<usize, usize>,
-        table: &mut Table,
+        table: &mut Table<'_>,
     ) -> HashMap<(usize, u64), Option<usize>> {
         let mut derived = HashMap::new();
-        let mut pending = vec![Task::Node(root, None)];
+        let mut pending = vec![Task::Node(
+            root,
+            None,
+            SyntaxContext {
+                owner: root_owner,
+                measure: syntax_measure,
+                scope: 0,
+            },
+        )];
+        let mut next_scope = 1_usize;
+        let mut syntax_visits = HashMap::<usize, HashMap<usize, usize>>::new();
         // The nodes whose bodies the walk is inside. A reference back to one is
         // a recursive call: the walk does not enter it again, so a recursive
-        // owner is walked once, not without end.
-        let mut active = HashSet::<usize>::new();
+        // owner is walked once, not without end. The owner's own function node
+        // is inside its body and measure from the start, so a self-call does
+        // not enter it (FSpec FR-825).
+        let mut active = HashSet::from([root_owner]);
         while let Some(task) = pending.pop() {
             match task {
-                Task::Leave(position) => {
+                Task::Leave(position, scope) => {
                     active.remove(&position);
+                    if let Some(scope) = scope {
+                        // No pending task can refer to a completed callee's
+                        // syntax scope. Keep only scopes still on the walk.
+                        syntax_visits.remove(&scope);
+                    }
                 }
-                Task::Node(id, terminal) => {
-                    let Some(&position) = self.index.get(id) else {
+                Task::Node(id, terminal, mut syntax) => {
+                    let Some(position) = self.position(id) else {
                         continue;
                     };
-                    // Function bodies and termination measures are walked by
-                    // their own package owner. A call's callee reference names
-                    // the declaration node; entering it here would misattribute
-                    // its occurrences to the caller's body or measure.
-                    if self.nodes[position].node_tag.as_ref() == "function" {
-                        continue;
-                    }
                     if !active.insert(position) {
                         continue;
                     }
+                    // A call reaches the callee's declaration node. Follow its
+                    // body so transitive syntax uses take their package
+                    // ordinals, but reset the syntax owner and scope so those
+                    // uses retain the callee's lexical source region. The
+                    // active set stops recursive call cycles; the package-wide
+                    // owner loop still derives each function's records under
+                    // that function's own owner.
+                    let mut completed_scope = None;
+                    if self.nodes[position].node_tag.as_ref() == "function" {
+                        syntax.owner = position;
+                        syntax.measure = false;
+                        syntax.scope = next_scope;
+                        next_scope = next_scope.saturating_add(1);
+                        // A saturated scope id can be reused; retain its
+                        // counters just as the original walk did.
+                        if syntax.scope != usize::MAX {
+                            completed_scope = Some(syntax.scope);
+                        }
+                    }
+                    let syntax_counter = syntax_visits
+                        .entry(syntax.scope)
+                        .or_default()
+                        .entry(position)
+                        .or_default();
+                    let syntax_ordinal = *syntax_counter;
+                    *syntax_counter += 1;
                     let visit = visits.entry(position).or_default();
-                    table.visited.push(position);
+                    if let Some(on_visit) = &mut table.on_visit {
+                        on_visit(Visit {
+                            owner: root_owner,
+                            syntax_owner: syntax.owner,
+                            syntax_measure: syntax.measure,
+                            syntax_ordinal,
+                            measure: syntax_measure,
+                            node: position,
+                        });
+                    }
                     let occurrence = self.expression_ordinal(position, *visit);
                     *visit += 1;
                     let node = &self.nodes[position];
-                    if let (true, Some(ordinal), CheckedTerm::Application { .. }) =
+                    if let (true, Some(expression_ordinal), CheckedTerm::Application { .. }) =
                         (derive, occurrence, &node.body)
                     {
-                        derived.insert((position, ordinal), terminal);
+                        derived.insert((position, expression_ordinal), terminal);
                     }
-                    pending.push(Task::Leave(position));
-                    pending.push(Task::Term(&node.body, terminal));
+                    pending.push(Task::Leave(position, completed_scope));
+                    pending.push(Task::Term(&node.body, terminal, syntax));
                 }
-                Task::Term(term, terminal) => match term {
+                Task::Term(term, terminal, syntax) => match term {
                     CheckedTerm::Reference { target } => {
-                        pending.push(Task::Node(target, terminal));
+                        pending.push(Task::Node(target, terminal, syntax));
                     }
                     CheckedTerm::Application {
                         operation,
@@ -252,27 +327,15 @@ impl<'a> Walk<'a> {
                             let Some((guard, occurrence)) = self.guard(&arguments[0], visits)
                             else {
                                 for argument in arguments.iter().rev() {
-                                    pending.push(Task::Term(argument, terminal));
+                                    pending.push(Task::Term(argument, terminal, syntax));
                                 }
                                 continue;
                             };
-                            match self.literal(&arguments[0]) {
-                                Some(true) => {
-                                    let then = table.intern(terminal, guard, occurrence, true);
-                                    pending.push(Task::Term(&arguments[1], Some(then)));
-                                }
-                                Some(false) => {
-                                    let other = table.intern(terminal, guard, occurrence, false);
-                                    pending.push(Task::Term(&arguments[2], Some(other)));
-                                }
-                                None => {
-                                    let then = table.intern(terminal, guard, occurrence, true);
-                                    let other = table.intern(terminal, guard, occurrence, false);
-                                    pending.push(Task::Term(&arguments[2], Some(other)));
-                                    pending.push(Task::Term(&arguments[1], Some(then)));
-                                }
-                            }
-                            pending.push(Task::Term(&arguments[0], terminal));
+                            let then = table.intern(terminal, guard, occurrence, true);
+                            let other = table.intern(terminal, guard, occurrence, false);
+                            pending.push(Task::Term(&arguments[2], Some(other), syntax));
+                            pending.push(Task::Term(&arguments[1], Some(then), syntax));
+                            pending.push(Task::Term(&arguments[0], terminal, syntax));
                         } else if derive
                             && matches!(
                                 identity,
@@ -285,40 +348,36 @@ impl<'a> Walk<'a> {
                             && arguments.len() == 2
                         {
                             let holds = identity != Some("filament.op.boolean.or");
-                            let literal = self.literal(&arguments[0]);
-                            let short_circuited = match identity {
-                                Some("filament.op.boolean.and" | "filament.op.boolean.implies") => {
-                                    literal == Some(false)
+                            let right = match self.guard(&arguments[0], visits) {
+                                Some((guard, occurrence)) => {
+                                    Some(table.intern(terminal, guard, occurrence, holds))
                                 }
-                                Some("filament.op.boolean.or") => literal == Some(true),
-                                _ => false,
+                                None => terminal,
                             };
-                            let right = if short_circuited {
-                                terminal
-                            } else if let Some((guard, occurrence)) =
-                                self.guard(&arguments[0], visits)
-                            {
-                                Some(table.intern(terminal, guard, occurrence, holds))
-                            } else {
-                                terminal
-                            };
-                            if !short_circuited {
-                                pending.push(Task::Term(&arguments[1], right));
-                            }
-                            pending.push(Task::Term(&arguments[0], terminal));
+                            pending.push(Task::Term(&arguments[1], right, syntax));
+                            pending.push(Task::Term(&arguments[0], terminal, syntax));
                         } else {
                             for argument in arguments.iter().rev() {
-                                pending.push(Task::Term(argument, terminal));
+                                pending.push(Task::Term(argument, terminal, syntax));
                             }
                         }
                     }
                     CheckedTerm::Aggregate { members, .. } => {
                         for member in members.iter().rev() {
-                            pending.push(Task::Term(member, terminal));
+                            pending.push(Task::Term(member, terminal, syntax));
                         }
                     }
-                    CheckedTerm::Binding { value, .. } => {
-                        pending.push(Task::Term(value, terminal));
+                    CheckedTerm::Binding { name, value, .. } => {
+                        let measure = match name.kind() {
+                            CheckedBindingNameKind::Body => false,
+                            CheckedBindingNameKind::Other("decreases" | "measure") => true,
+                            _ => syntax.measure,
+                        };
+                        pending.push(Task::Term(
+                            value,
+                            terminal,
+                            SyntaxContext { measure, ..syntax },
+                        ));
                     }
                     _ => {}
                 },
@@ -330,6 +389,7 @@ impl<'a> Walk<'a> {
 
 /// The function owners with a body in FR-322's package-wide walk order:
 /// declaration source position, then node id.
+#[ix_trace_rs::string_edge]
 pub(super) fn owner_order(
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
@@ -366,73 +426,64 @@ pub(super) fn owner_order(
 }
 
 /// One visit of the package-wide owner walk (FSpec FR-322 "Expression
-/// occurrence ordinals"): the function owner whose walk made it, whether it
-/// is a visit of the owner's termination measure, and the visited node.
+/// occurrence ordinals"): the root function whose walk made this visit, the
+/// function whose syntax is visited, their measure/body contexts, and the node.
 pub(super) struct Visit {
+    /// The root function whose package-wide walk made this visit.
     pub(super) owner: usize,
+    /// The function body that lexically owns the visited syntax.
+    pub(super) syntax_owner: usize,
+    /// Whether the visited syntax belongs to that owner's measure.
+    pub(super) syntax_measure: bool,
+    /// The ordinal of this node among visits in the current syntax scope.
+    pub(super) syntax_ordinal: usize,
     pub(super) measure: bool,
     pub(super) node: usize,
 }
 
-/// Every visit of the package-wide owner walk over `nodes`, in walk order: the
+/// Consume every kept visit of the package-wide owner walk over `nodes`: the
 /// function owners in FR-322's order, each owner's body and then its
-/// termination measure, with the guard-literal pruning of FSpec FR-825.
+/// termination measure. Consumers retain only the fields they need, rather
+/// than keeping a second package-wide copy of all transitive visits.
+#[implements("FSpec-FR-825-AC-11")]
 pub(super) fn visits(
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     keep: &[bool],
-) -> Vec<Visit> {
-    let index: BTreeMap<&CheckedNodeId, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(position, node)| (&node.node_id, position))
-        .collect();
-    let walk = Walk {
+    mut on_visit: impl FnMut(Visit),
+) {
+    let index = positions(nodes);
+    let mut walk = Walk {
         nodes,
         index: &index,
+        resolved: HashMap::new(),
     };
-    let mut table = Table::default();
+    let mut kept_visit = |visit: Visit| {
+        if keep[visit.node] {
+            on_visit(visit);
+        }
+    };
+    let mut table = Table {
+        on_visit: Some(&mut kept_visit),
+        ..Table::default()
+    };
     let mut counters = HashMap::<usize, usize>::new();
-    let mut found = Vec::new();
     for owner in owner_order(nodes, source_map) {
         let Some(root) = function_body_root(&nodes[owner].body) else {
             continue;
         };
-        walk.owner(root, true, &mut counters, &mut table);
-        found.extend(
-            table
-                .visited
-                .drain(..)
-                .filter(|&node| keep[node])
-                .map(|node| Visit {
-                    owner,
-                    measure: false,
-                    node,
-                }),
-        );
+        walk.owner(owner, root, true, false, &mut counters, &mut table);
         if let Some(measure) = function_measure_root(&nodes[owner].body) {
-            walk.owner(measure, false, &mut counters, &mut table);
-            found.extend(
-                table
-                    .visited
-                    .drain(..)
-                    .filter(|&node| keep[node])
-                    .map(|node| Visit {
-                        owner,
-                        measure: true,
-                        node,
-                    }),
-            );
+            walk.owner(owner, measure, false, true, &mut counters, &mut table);
         }
     }
-    found
 }
 
 /// The frames some record's chain holds, in the reader's canonical order, and
 /// each candidate row's id in that table.
 fn canonical(
     nodes: &[CheckedSemanticNodeV2],
-    table: &Table,
+    table: &Table<'_>,
     mut touched_by: Vec<(usize, Vec<usize>)>,
     terminals: &[usize],
 ) -> Result<(Vec<PathConditionFrame>, Vec<usize>), EmitRefusal> {
@@ -476,18 +527,6 @@ fn canonical(
     Ok((rows, renumbered))
 }
 
-/// Charge the emit meter for one owner's walk: the visits it logged and the
-/// terminals it derived.
-fn charge_walk(
-    meter: &mut crate::emit::OutputMeter,
-    table: &Table,
-    derived: usize,
-) -> Result<(), EmitRefusal> {
-    let bytes = table.visited.len() * std::mem::size_of::<usize>()
-        + derived * std::mem::size_of::<((usize, u64), Option<usize>)>();
-    meter.charge_bytes(bytes as u64)
-}
-
 /// The shared table of `graph`'s written value-validity records and each
 /// guarded record's terminal frame, derived from the emitted owner bodies in
 /// `nodes` and compared with the checker's own guard chain.
@@ -498,7 +537,6 @@ pub(super) fn derive(
     source_map: &[CheckedSourceMapEntry],
     omitted: &Omitted,
     renumbering: &super::ordinals::Renumbering,
-    meter: &mut crate::emit::OutputMeter,
 ) -> Result<Frames, EmitRefusal> {
     // Written owners holding a guarded record, in structural-key order.
     let mut owners = BTreeMap::<NodeKey, Vec<(&OccurrenceKey, &RequirementRecord)>>::new();
@@ -527,14 +565,11 @@ pub(super) fn derive(
     if owners.is_empty() {
         return Ok(Frames::default());
     }
-    let index: BTreeMap<&CheckedNodeId, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(position, node)| (&node.node_id, position))
-        .collect();
-    let walk = Walk {
+    let index = positions(nodes);
+    let mut walk = Walk {
         nodes,
         index: &index,
+        resolved: HashMap::new(),
     };
     // The reader walks every function owner, in FR-322's package-wide order
     // (declaration source position, then node id), with each node's
@@ -559,28 +594,25 @@ pub(super) fn derive(
         let owner_id = &nodes[position].node_id;
         let root =
             function_body_root(&nodes[position].body).ok_or(EmitRefusal::SourceMapInvariant)?;
-        let derived = walk.owner(root, true, &mut visits, &mut table);
+        let derived = walk.owner(position, root, true, false, &mut visits, &mut table);
         // The termination measure takes occurrences but derives no frame.
         if let Some(measure) = function_measure_root(&nodes[position].body) {
-            walk.owner(measure, false, &mut visits, &mut table);
+            walk.owner(position, measure, false, true, &mut visits, &mut table);
         }
-        touched_by.push((position, std::mem::take(&mut table.first_touched)));
-        charge_walk(meter, &table, derived.len())?;
-        table.visited.clear();
+        touched_by.push((position, table.take_owner_touches()));
         let Some(records) = records_of.get(owner_id) else {
             continue;
         };
         for &(claim, source) in records.iter() {
+            let application_id = node_id(ids, claim.node());
             let application = *index
-                .get(&node_id(ids, claim.node()))
+                .get(&application_id)
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
+            let ordinal = renumbering
+                .ordinal(claim.node(), claim.origin().ordinal())
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let terminal = derived
-                .get(&(
-                    application,
-                    renumbering
-                        .ordinal(claim.node(), claim.origin().ordinal())
-                        .ok_or(EmitRefusal::SourceMapInvariant)?,
-                ))
+                .get(&(application, ordinal))
                 .copied()
                 .flatten()
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
@@ -596,7 +628,8 @@ pub(super) fn derive(
     for &(_, source, terminal) in &terminals {
         let mut at = Some(terminal);
         for guard in source.path_condition().iter().rev() {
-            let frame = &table.rows[at.ok_or(EmitRefusal::SourceMapInvariant)?];
+            let frame_at = at.ok_or(EmitRefusal::SourceMapInvariant)?;
+            let frame = &table.rows[frame_at];
             let same = nodes[frame.guard].node_id == node_id(ids, guard.occurrence().node())
                 && frame.holds == guard.holds();
             if !same {
@@ -635,16 +668,12 @@ pub(super) fn rederive(
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     records: &[CarriedRecord<'_>],
-    meter: &mut crate::emit::OutputMeter,
 ) -> Result<(Vec<PathConditionFrame>, Vec<PathConditionFrameId>), EmitRefusal> {
-    let index: BTreeMap<&CheckedNodeId, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(position, node)| (&node.node_id, position))
-        .collect();
-    let walk = Walk {
+    let index = positions(nodes);
+    let mut walk = Walk {
         nodes,
         index: &index,
+        resolved: HashMap::new(),
     };
     let mut wanted = HashMap::<usize, Vec<(usize, usize, u64)>>::new();
     for (at, record) in records.iter().enumerate() {
@@ -666,13 +695,11 @@ pub(super) fn rederive(
     for position in owner_order(nodes, source_map) {
         let root =
             function_body_root(&nodes[position].body).ok_or(EmitRefusal::SourceMapInvariant)?;
-        let derived = walk.owner(root, true, &mut visits, &mut table);
+        let derived = walk.owner(position, root, true, false, &mut visits, &mut table);
         if let Some(measure) = function_measure_root(&nodes[position].body) {
-            walk.owner(measure, false, &mut visits, &mut table);
+            walk.owner(position, measure, false, true, &mut visits, &mut table);
         }
-        touched_by.push((position, std::mem::take(&mut table.first_touched)));
-        charge_walk(meter, &table, derived.len())?;
-        table.visited.clear();
+        touched_by.push((position, table.take_owner_touches()));
         for &(at, application, occurrence) in wanted.get(&position).into_iter().flatten() {
             terminals[at] = derived
                 .get(&(application, occurrence))

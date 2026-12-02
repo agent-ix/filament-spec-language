@@ -5,7 +5,6 @@
 //! need `fsl-route`, which only the root crate's tests hold.
 
 use filament_semantic_value::checking::CheckMode;
-use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
@@ -14,8 +13,8 @@ use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     replay, run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
-    DependencyInput, InconclusiveCause, Integer, ObjectEnvironment, ReplayLimits, TerminalRecord,
-    TerminalValue, Value, WitnessValue,
+    DependencyInput, InconclusiveCause, Integer, InvocationDocumentRef, ObjectEnvironment,
+    ReplayLimits, TerminalRecord, TerminalValue, Value, WitnessValue,
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
@@ -53,9 +52,11 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         "fixture".to_owned(),
         "unit.native",
         SOURCE.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
+        invocation_ref("source"),
+        invocation_ref("product"),
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),
@@ -63,6 +64,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
     .expect("the call runs");
 
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         SOURCE.as_bytes(),
@@ -73,7 +75,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("the model is admitted");
@@ -105,7 +107,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
     let wire = result
         .context()
         .request(
-            result.package_id(),
+            result.context().run_token(),
             member.request_index(),
             item.proof_bounds(),
             &plugin,
@@ -127,4 +129,13 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
     ));
     assert_eq!(record.backend(), Some(&plugin));
+}
+
+fn invocation_ref(identity: &str) -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "1".to_owned(),
+    }
 }

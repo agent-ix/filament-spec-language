@@ -15,18 +15,19 @@ use std::collections::BTreeMap;
 
 use filament_checked::node::NodeKind;
 use filament_exact::ValueType;
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_forms::StateClauseKind;
-use fsl_foundation::bound::DomainKey;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{AssemblyCause, AssemblyError, CheckCause, CheckRefusal, CheckedGraph};
+use fsl_semantics::check::{AssemblyCause, AssemblyError, CheckCause, SemanticCheckRefusal};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::clause_observation::Observation;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::model_operations::{
@@ -78,12 +79,12 @@ fn check(document: &[u8], body: &str) -> Result<CheckedGraph, Vec<(Code, Option<
         })
 }
 
-/// Like [`check`], but keeps the raw [`CheckRefusal`] of a check-stage
+/// Like [`check`], but keeps the raw [`SemanticCheckRefusal`] of a check-stage
 /// refusal (never an assembly one -- callers use this only where the
 /// refusal it wants is `check`'s own: `CheckCause::UnanchoredResult`'s
 /// payload (FR-104-AC-2), or a refusal's own `location.path` (FR-096;
 /// empty at the checked declaration's root, non-empty at a subexpression).
-fn check_refusals(document: &[u8], body: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+fn check_refusals(document: &[u8], body: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let declarations = admit_and_assemble_with_body(document, body)
         .unwrap_or_else(|refusal| panic!("assembly refused: {refusal:?}"));
     declarations.check(
@@ -234,7 +235,7 @@ fn the_configversion_state_clauses_check() {
 /// and a missing field, a missing operation, a scalar used as a reference and
 /// a field read straight off the reference carrier each refuse with no
 /// checked clause.
-#[trace("TC-044", "FR-015-AC-5")]
+#[trace("TC-044", "FR-015-AC-5", "FR-363-AC-9", "FR-056-AC-9")]
 #[test]
 fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
     let document = config_version_document(
@@ -291,7 +292,7 @@ fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
         (
             "invariant M using v on Config::ConfigVersion at current { \
              present(self.parent) implies deref(value(self.parent)).missing <= 1 }\n",
-            (Code::IllTyped, Some("type-mismatch")),
+            (Code::MissingDeclaration, Some("missing-name")),
         ),
         (
             "invariant S using v on Config::ConfigVersion at current { \
@@ -309,12 +310,11 @@ fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
     }
 }
 
-/// TC-044 / FR-015-AC-5, CHANGED CODE: an absent declared field after `deref`
-/// is a typing failure (`ill_typed`/`type-mismatch`) located at the field
-/// read, not a declaration lookup (`missing_declaration`).
-#[trace("TC-044", "FR-015-AC-5")]
+/// TC-044 / FR-015-AC-5: an absent declared field after `deref` is a missing
+/// declaration located at the field read, with the owner's field locus kept.
+#[trace("TC-044", "FR-015-AC-5", "FR-363-AC-9", "FR-056-AC-9")]
 #[test]
-fn an_absent_field_after_deref_refuses_ill_typed_at_the_field_read() {
+fn an_absent_field_after_deref_refuses_missing_name_at_the_field_read() {
     let document = config_version_document(
         attempt_update_modifies_version_number(),
         Vec::new(),
@@ -327,8 +327,8 @@ fn an_absent_field_after_deref_refuses_ill_typed_at_the_field_read() {
     let [refusal] = refusals.as_slice() else {
         panic!("one refusal, got {refusals:?}");
     };
-    assert_eq!(refusal.cause.code(), Code::IllTyped);
-    assert_eq!(refusal.cause.cause(), Some("type-mismatch"));
+    assert_eq!(refusal.cause.code(), Code::MissingDeclaration);
+    assert_eq!(refusal.cause.cause(), Some("missing-name"));
     assert_eq!(
         refusal.location,
         Location::at(
@@ -432,7 +432,8 @@ fn a_complete_function_does_not_enable_integer_operators_in_a_state_only_clause(
         admit_and_assemble_with_body(&document, body).expect("assembly succeeds");
     assert_eq!(declarations.functions.len(), 1);
     assert_eq!(declarations.state_clauses.len(), 1);
-    declarations.state_clauses[0].selection.identity = "filament.state.finite/v1".to_owned();
+    declarations.state_clauses[0].selection.selection.identity =
+        "filament.state.finite/v1".to_owned();
     let refusals = declarations
         .check(
             CheckMode::Linked,
@@ -1817,7 +1818,7 @@ fn assert_wrong_invocation(
 /// selected one is refused `wrong_snapshot`/`wrong-invocation`, located at
 /// that snapshot, whichever of `pre` and `post` names it, for a
 /// postcondition and for a precondition over the same invocation.
-#[trace("FSpec-FR-012-AC-1", "FSpec-V1-EXPR-020")]
+#[trace("FR-106-AC-3", "FSpec-FR-012-AC-1", "FSpec-V1-EXPR-020")]
 #[test]
 fn a_snapshot_naming_another_invocation_refuses_wrong_invocation() {
     let post = run_bound_frame_clause(
@@ -1842,6 +1843,7 @@ fn a_snapshot_naming_another_invocation_refuses_wrong_invocation() {
 
 /// Snapshots that name the selected invocation, and snapshots that name no
 /// invocation, admit.
+#[trace("FR-106-AC-3")]
 #[test]
 fn snapshots_naming_the_selected_invocation_or_none_admit() {
     for clause in ["AttemptUpdatePost", "AttemptUpdatePre"] {
@@ -3938,7 +3940,7 @@ fn tc465_row15_unknown_population_refuses_wrong_role_mapping() {
 /// Row 16 (check 6.3): a second object keyed `root`.
 #[trace("TC-465", "TC-1308", "FR-106-AC-3", "FR-513-AC-14")]
 #[test]
-fn tc465_row16_duplicate_key_refuses_conflicting_identity() {
+fn tc465_row16_duplicate_key_refuses_duplicate_object() {
     let document = tc465_document();
     let result = run_tc465_current(&document, |value| {
         let objects = value["populations"][0]["objects"]
@@ -3949,7 +3951,30 @@ fn tc465_row16_duplicate_key_refuses_conflicting_identity() {
         objects.push(objects[0].clone());
         value["populations"][0]["objects"] = json!(objects);
     });
-    assert_tc465_refused(result, "invalid_runtime_input", "conflicting-identity");
+    assert_tc465_refused(result, "duplicate_object", "duplicate-identity");
+}
+
+/// FR-106-AC-3: a repeated population key is a duplicate even when the two
+/// valid objects have different member type identities.
+#[trace("TC-465", "FR-106-AC-3")]
+#[test]
+fn duplicate_key_across_two_valid_member_types_refuses_duplicate_object() {
+    let document = tc465_document_with_tag_type_sharing_a_field_name();
+    let result = run_tc465_current(&document, |value| {
+        value["populations"][0]["objects"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "key": "root",
+                "type": "ix://example/config-version/Tag",
+                "fields": {"versionNumber": {"integer": "9"}},
+            }));
+    });
+    let record = assert_tc465_refused(result, "duplicate_object", "duplicate-identity");
+    assert_eq!(
+        record.fields.get("object").map(String::as_str),
+        Some("root")
+    );
 }
 
 /// FR-106-AC-70 (FR-513-AC-14, TC-1308 row 24): the occurrence identity of an
@@ -4076,12 +4101,10 @@ fn pre_and_post_snapshots_admitted_under_two_reference_pairs_keep_each_identity(
     assert_eq!(first.self_object.object().as_str(), "root");
 }
 
-/// FR-513-AC-14 (TC-1308 row 24), the cases `tc465_row15`, `row16`, `row32`
-/// and `row34` do not assert: a second record with different content under an
-/// existing storage key refuses `conflicting-identity` naming that key
-/// (row 16 repeats an identical record), and a member whose type no model
-/// declares refuses `wrong-role-mapping` naming the object (row 32's type is
-/// declared but not taken by the population).
+/// FR-513-AC-14 (TC-1308 row 24), a repeated object key refuses
+/// `duplicate_object` regardless of the later object's field content. A
+/// member whose type is not admitted by the population still refuses
+/// `wrong-role-mapping` first (row 32, check 6.1 before duplicate check 6.3).
 #[trace("TC-1308", "FR-513-AC-14", "FR-106-AC-3")]
 #[test]
 fn a_second_record_under_one_key_and_a_member_of_an_undeclared_type_each_refuse() {
@@ -4094,11 +4117,103 @@ fn a_second_record_under_one_key_and_a_member_of_an_undeclared_type_each_refuse(
             .unwrap()
             .push(object);
     });
-    let record = assert_tc465_refused(other, "invalid_runtime_input", "conflicting-identity");
+    let record = assert_tc465_refused(other, "duplicate_object", "duplicate-identity");
     assert_eq!(
         record.fields.get("object").map(String::as_str),
         Some("root")
     );
+
+    // Declare a record-valued field so the nested record reaches duplicate
+    // comparison as a valid value. Build the two record spellings as text:
+    // serde_json::Value canonicalizes member order before serialization.
+    use crate::model_operations::{
+        config_version_identity, version_number_identity, wire_construct, wire_field, wire_type,
+        PACKAGE_IDENTITY,
+    };
+    use fsl_semantics::model::intake::meaning;
+
+    let pair = format!("ix://{PACKAGE_IDENTITY}/Pair");
+    let mut model: serde_json::Value = serde_json::from_slice(&document).unwrap();
+    model["constructs"]
+        .as_array_mut()
+        .unwrap()
+        .push(wire_construct(
+            "record_value_type",
+            meaning::RECORD_VALUE_TYPE,
+            json!({}),
+        ));
+    let pair_type = wire_type(
+        &pair,
+        "record_value_type",
+        json!({
+            "fields": [
+                wire_field(&format!("{pair}/first"), "first", &version_number_identity(), "required", 1),
+                wire_field(&format!("{pair}/second"), "second", &version_number_identity(), "required", 1),
+            ]
+        }),
+    );
+    model["types"].as_array_mut().unwrap().push(pair_type);
+    let config_version = format!("ix://{PACKAGE_IDENTITY}/ConfigVersion");
+    let config_type = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["identity"] == config_version)
+        .expect("ConfigVersion is declared");
+    config_type["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(wire_field(
+            &config_version_identity("pair"),
+            "pair",
+            &pair,
+            "optional",
+            1,
+        ));
+    let document = serde_json::to_vec(&model).unwrap();
+
+    let pair_value = json!({
+        "present": {"record": {
+            "type": pair,
+            "fields": {"first": {"integer": "1"}, "second": {"integer": "2"}}
+        }}
+    });
+    let root = json!({
+        "fields": {
+            "pair": pair_value.clone(),
+            "parent": {"absent": {}},
+            "versionNumber": {"integer": "1"}
+        },
+        "key": "root",
+        "type": config_version
+    });
+    let root_text = root.to_string();
+    let duplicate_text = root_text.replace(
+        r#""first":{"integer":"1"},"second":{"integer":"2"}"#,
+        r#""second":{"integer":"2"},"first":{"integer":"1"}"#,
+    );
+    assert_ne!(
+        duplicate_text, root_text,
+        "nested record fields are reordered"
+    );
+    let reordered_nested = run_tc465_current_text(
+        &document,
+        |text| {
+            let text = text.replace(r#""parent":"#, r#""pair":{"absent":{}},"parent":"#);
+            let text = text.replacen(
+                r#""pair":{"absent":{}}"#,
+                &format!(r#""pair":{}"#, pair_value),
+                1,
+            );
+            assert!(
+                text.contains(&root_text),
+                "root object is present in snapshot"
+            );
+            text.replacen(&root_text, &format!("{root_text},{duplicate_text}"), 1)
+        },
+        fsl_semantics::model::observation::ObservationLimits::default(),
+    );
+    assert_tc465_refused(reordered_nested, "duplicate_object", "duplicate-identity");
 
     let foreign = run_tc465_current(&document, |value| {
         value["populations"][0]["objects"][0]["type"] = json!("ix://example/config-version/Absent");
@@ -5045,6 +5160,14 @@ fn tc465_row35_missing_parameter_refuses_missing_member() {
         record.fields.get("field").map(String::as_str),
         Some("target")
     );
+    assert_eq!(
+        record.fields.get("member").map(String::as_str),
+        Some("target")
+    );
+    assert_eq!(
+        record.fields.get("path").map(String::as_str),
+        Some("/parameters/target")
+    );
 }
 
 /// Row 36 (check 10): probe invocation with an extra parameter `other`.
@@ -5062,6 +5185,14 @@ fn tc465_row36_unknown_parameter_refuses_unknown_member() {
         record.fields.get("field").map(String::as_str),
         Some("other")
     );
+    assert_eq!(
+        record.fields.get("member").map(String::as_str),
+        Some("other")
+    );
+    assert_eq!(
+        record.fields.get("path").map(String::as_str),
+        Some("/parameters/other")
+    );
 }
 
 /// Row 37 (check 10): probe invocation with `target` `{"integer": "1"}`.
@@ -5072,7 +5203,15 @@ fn tc465_row37_wrong_parameter_kind_refuses_wrong_value_kind() {
     let result = run_tc465_probe(&document, |value| {
         value["parameters"]["target"] = json!({"integer": "1"});
     });
-    assert_tc465_refused(result, "invalid_runtime_input", "wrong-value-kind");
+    let record = assert_tc465_refused(result, "invalid_runtime_input", "wrong-value-kind");
+    assert_eq!(
+        record.fields.get("field").map(String::as_str),
+        Some("target")
+    );
+    assert_eq!(
+        record.fields.get("path").map(String::as_str),
+        Some("/parameters/target")
+    );
 }
 
 /// Row 38 (check 10): probe invocation with `result` `{"boolean": true}`
@@ -5089,7 +5228,19 @@ fn tc465_row38_result_for_a_no_result_operation_refuses_unknown_member() {
         |_| {},
         |value| value["result"] = json!({"boolean": true}),
     );
-    assert_tc465_refused(result, "invalid_runtime_input", "unknown-member");
+    let record = assert_tc465_refused(result, "invalid_runtime_input", "unknown-member");
+    assert_eq!(
+        record.fields.get("field").map(String::as_str),
+        Some("result")
+    );
+    assert_eq!(
+        record.fields.get("member").map(String::as_str),
+        Some("result")
+    );
+    assert_eq!(
+        record.fields.get("path").map(String::as_str),
+        Some("/result")
+    );
 }
 
 /// Row 43 (check 8 over a check-10 value; SR-771 FND-001): probe
@@ -5118,6 +5269,14 @@ fn tc465_row43_dangling_reference_parameter_refuses_dangling_reference() {
     assert_eq!(
         record.fields.get("population").map(String::as_str),
         Some(population)
+    );
+    assert_eq!(
+        record.fields.get("field").map(String::as_str),
+        Some("target")
+    );
+    assert_eq!(
+        record.fields.get("path").map(String::as_str),
+        Some("/parameters/target")
     );
 }
 

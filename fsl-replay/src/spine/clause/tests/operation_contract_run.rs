@@ -9,26 +9,46 @@ use super::frame::{frame_input, object, run};
 use super::*;
 use filament_semantic_value::catalog::Category;
 
-/// Sets the `pre` and `post` lists of the `attemptUpdate` operation found
-/// anywhere under `value` to `requires` and `ensures` as `quire` clauses.
+/// Declares `requires` and `ensures` as `quire` clauses of the type that owns
+/// `attemptUpdate`, found anywhere under `value`, and names them by clause id
+/// in the operation's `pre` and `post` lists (FR-103).
 fn set_contract(value: &mut serde_json::Value, requires: &[&str], ensures: &[&str]) -> bool {
     match value {
         serde_json::Value::Object(map) => {
-            if map.get("name").and_then(serde_json::Value::as_str) == Some("attemptUpdate")
-                && map.contains_key("frame")
-            {
-                let origin = map
-                    .get("origin")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null);
-                let clauses = |texts: &[&str]| -> serde_json::Value {
-                    texts
-                        .iter()
-                        .map(|text| json!({"language": "quire", "text": text, "origin": origin.clone()}))
-                        .collect()
-                };
-                map.insert("pre".to_owned(), clauses(requires));
-                map.insert("post".to_owned(), clauses(ensures));
+            let owner = map
+                .get("identity")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            let mut declared = Vec::new();
+            let operation = map
+                .get_mut("operations")
+                .and_then(serde_json::Value::as_array_mut)
+                .and_then(|operations| {
+                    operations
+                        .iter_mut()
+                        .find(|operation| operation["name"] == "attemptUpdate")
+                });
+            if let (Some(owner), Some(operation)) = (owner, operation) {
+                for (member, kind, texts) in
+                    [("pre", "requires", requires), ("post", "ensures", ensures)]
+                {
+                    let mut ids = Vec::new();
+                    for (position, text) in texts.iter().enumerate() {
+                        let id = format!("{kind}{position}");
+                        declared.push(json!({
+                            "identity": format!("{owner}/{id}"),
+                            "clauseId": id,
+                            "language": "quire",
+                            "text": text,
+                            // A source-originated clause carries its span.
+                            "sourceSpan": operation["origin"]["source"].clone(),
+                            "origin": operation["origin"].clone(),
+                        }));
+                        ids.push(id);
+                    }
+                    operation[member] = json!(ids);
+                }
+                map.insert("clauses".to_owned(), json!(declared));
                 return true;
             }
             map.values_mut()

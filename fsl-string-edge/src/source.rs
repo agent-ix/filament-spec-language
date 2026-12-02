@@ -3,9 +3,11 @@
 //! root's production Rust source (FR-064 "Inputs" and "Reusable consumer
 //! interface").
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use ix_trace_rs::string_edge;
+use filament_walk::Children;
+use ix_trace_rs::{implements, string_edge};
 
 use crate::detector::has_cfg_test;
 use crate::error::{Error, Result};
@@ -79,8 +81,7 @@ pub(crate) fn load_root(
     roots: &[PathBuf],
 ) -> Result<Vec<(String, syn::File)>> {
     let mut relative_files = Vec::new();
-    let mut ancestors = vec![root.to_path_buf()];
-    walk(base, roots, root, root, &mut ancestors, &mut relative_files)?;
+    walk(base, roots, root, root, &mut relative_files)?;
     relative_files.sort();
     let mut parsed = Vec::with_capacity(relative_files.len());
     for relative in relative_files {
@@ -114,74 +115,169 @@ pub(crate) fn load_root(
 /// directory link the walk followed. `resolved_dir` is `dir` with its links
 /// resolved, as is every `ancestors` entry; a link that leaves `base` or
 /// leads back into an ancestor is an error, so the walk never follows a
-/// cycle. A filesystem-walk edge: converts directory-entry names into an
-/// include/exclude decision, not a family dispatch.
-#[string_edge]
+/// cycle. Each directory is read in full before its entries are walked, in
+/// the order the directory lists them.
+#[implements("FR-356-AC-10")]
 fn walk(
     base: &Path,
     roots: &[PathBuf],
     dir: &Path,
     resolved_dir: &Path,
-    ancestors: &mut Vec<PathBuf>,
     files: &mut Vec<String>,
 ) -> Result<()> {
-    let entries = fs::read_dir(dir).map_err(|source| Error::Read {
-        path: dir.to_path_buf(),
-        source,
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|source| Error::Read {
-            path: dir.to_path_buf(),
-            source,
-        })?;
-        let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        let metadata = fs::symlink_metadata(&path).map_err(|source| Error::Read {
-            path: path.clone(),
-            source,
-        })?;
-        let is_rust = path.extension().is_some_and(|extension| extension == "rs");
-        let (is_dir, resolved) = if metadata.is_symlink() {
-            match fs::canonicalize(&path) {
-                Ok(target) => {
-                    if !target.starts_with(base) {
-                        return Err(Error::LinkEscapesBase { path });
+    let mut sources = Sources {
+        base,
+        roots,
+        ancestors: Vec::new(),
+        files,
+    };
+    match filament_walk::walk(
+        &mut sources,
+        SourceDir::Dir {
+            dir: dir.to_path_buf(),
+            resolved_dir: resolved_dir.to_path_buf(),
+        },
+    ) {
+        ControlFlow::Continue(()) => Ok(()),
+        ControlFlow::Break(error) => Err(error),
+    }
+}
+
+/// One step of [`walk`]: read a directory, or continue its entries.
+enum SourceDir {
+    Dir {
+        dir: PathBuf,
+        resolved_dir: PathBuf,
+    },
+    Entries {
+        entries: std::vec::IntoIter<std::io::Result<fs::DirEntry>>,
+        dir: PathBuf,
+        resolved_dir: PathBuf,
+    },
+}
+
+struct Sources<'a> {
+    base: &'a Path,
+    roots: &'a [PathBuf],
+    /// The resolved directories open on the walk's current path.
+    ancestors: Vec<PathBuf>,
+    files: &'a mut Vec<String>,
+}
+
+impl Sources<'_> {
+    /// Walk `entries` of `dir` up to the next directory to descend. A
+    /// filesystem-walk edge: converts directory-entry names into an
+    /// include/exclude decision, not a family dispatch.
+    #[string_edge]
+    fn entries(
+        &mut self,
+        mut entries: std::vec::IntoIter<std::io::Result<fs::DirEntry>>,
+        dir: PathBuf,
+        resolved_dir: PathBuf,
+        children: &mut Children<'_, SourceDir>,
+    ) -> ControlFlow<Error> {
+        while let Some(entry) = entries.next() {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(source) => return ControlFlow::Break(Error::Read { path: dir, source }),
+            };
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(source) => return ControlFlow::Break(Error::Read { path, source }),
+            };
+            let is_rust = path.extension().is_some_and(|extension| extension == "rs");
+            let (is_dir, resolved) = if metadata.is_symlink() {
+                match fs::canonicalize(&path) {
+                    Ok(target) => {
+                        if !target.starts_with(self.base) {
+                            return ControlFlow::Break(Error::LinkEscapesBase { path });
+                        }
+                        // The target's source is already scanned under its own
+                        // root (or the target holds a selected root); following the link would report it twice.
+                        if self
+                            .roots
+                            .iter()
+                            .any(|root| target.starts_with(root) || root.starts_with(&target))
+                            && !self.ancestors.contains(&target)
+                        {
+                            return ControlFlow::Break(Error::LinkIntoRoot { path });
+                        }
+                        (target.is_dir(), Some(target))
                     }
-                    // The target's source is already scanned under its own
-                    // root (or the target holds a selected root); following the link would report it twice.
-                    if roots
-                        .iter()
-                        .any(|root| target.starts_with(root) || root.starts_with(&target))
-                        && !ancestors.contains(&target)
-                    {
-                        return Err(Error::LinkIntoRoot { path });
-                    }
-                    (target.is_dir(), Some(target))
+                    // A dangling link to a non-Rust name selects no source.
+                    Err(_) if !is_rust => continue,
+                    Err(source) => return ControlFlow::Break(Error::Read { path, source }),
                 }
-                // A dangling link to a non-Rust name selects no source.
-                Err(_) if !is_rust => continue,
-                Err(source) => return Err(Error::Read { path, source }),
+            } else {
+                (metadata.is_dir(), None)
+            };
+            if is_dir {
+                if name == "tests" {
+                    continue;
+                }
+                let resolved_child = resolved.unwrap_or_else(|| resolved_dir.join(&*name));
+                if self.ancestors.contains(&resolved_child) {
+                    return ControlFlow::Break(Error::LinkCycle { path });
+                }
+                children.push(SourceDir::Dir {
+                    dir: path,
+                    resolved_dir: resolved_child,
+                });
+                children.push(SourceDir::Entries {
+                    entries,
+                    dir,
+                    resolved_dir,
+                });
+                return ControlFlow::Continue(());
+            } else if is_rust {
+                self.files.push(relative_name(self.base, &path));
             }
-        } else {
-            (metadata.is_dir(), None)
-        };
-        if is_dir {
-            if name == "tests" {
-                continue;
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+impl filament_walk::Walk for Sources<'_> {
+    type Node = SourceDir;
+    /// Whether the node opened a directory.
+    type Frame = bool;
+    type Stop = Error;
+
+    fn enter(
+        &mut self,
+        node: SourceDir,
+        children: &mut Children<'_, SourceDir>,
+    ) -> ControlFlow<Error, bool> {
+        match node {
+            SourceDir::Dir { dir, resolved_dir } => {
+                let entries = match fs::read_dir(&dir) {
+                    Ok(entries) => entries.collect::<Vec<_>>(),
+                    Err(source) => return ControlFlow::Break(Error::Read { path: dir, source }),
+                };
+                self.ancestors.push(resolved_dir.clone());
+                self.entries(entries.into_iter(), dir, resolved_dir, children)?;
+                ControlFlow::Continue(true)
             }
-            let resolved_child = resolved.unwrap_or_else(|| resolved_dir.join(&*name));
-            if ancestors.contains(&resolved_child) {
-                return Err(Error::LinkCycle { path });
+            SourceDir::Entries {
+                entries,
+                dir,
+                resolved_dir,
+            } => {
+                self.entries(entries, dir, resolved_dir, children)?;
+                ControlFlow::Continue(false)
             }
-            ancestors.push(resolved_child.clone());
-            walk(base, roots, &path, &resolved_child, ancestors, files)?;
-            ancestors.pop();
-        } else if is_rust {
-            files.push(relative_name(base, &path));
         }
     }
-    Ok(())
+
+    fn exit(&mut self, opened: bool) -> ControlFlow<Error> {
+        if opened {
+            self.ancestors.pop();
+        }
+        ControlFlow::Continue(())
+    }
 }
 
 /// `path` (which lies under `base`) as a base-relative name with `/`
@@ -239,4 +335,129 @@ fn cfg_test_module_paths(files: &[(String, syn::File)]) -> Vec<PathBuf> {
 #[string_edge]
 fn is_module_root_stem(stem: &Path) -> bool {
     matches!(stem.to_str(), Some("mod" | "lib" | "main"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// The host's `PATH_MAX`, terminating NUL included: 1,024 bytes on
+    /// macOS, iOS and the BSDs, 4,096 bytes elsewhere.
+    const PATH_MAX: usize = if cfg!(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    )) {
+        1_024
+    } else {
+        4_096
+    };
+
+    /// Bytes kept free below `PATH_MAX`, for a symbolic link the host
+    /// resolves inside the base (macOS `/var` to `/private/var`).
+    const PATH_MARGIN: usize = 64;
+
+    /// The fewest levels a directory-chain test accepts. Fewer would not
+    /// tell an iterative walk from a recursive one, so the test fails
+    /// instead of shrinking the chain.
+    const MIN_DIRECTORY_LEVELS: usize = 300;
+
+    /// Stack bytes allowed per directory level. A recursive walk's frame
+    /// holds at least a `PathBuf`, a `ReadDir` handle and its return state,
+    /// over 100 bytes, so it overflows a stack of 42 bytes per level.
+    const STACK_BYTES_PER_LEVEL: usize = 42;
+
+    /// The deepest `a/…/a/leaf.rs` chain whose path, below a base of
+    /// `base_len` bytes, stays `PATH_MARGIN` bytes under `path_max`: two
+    /// bytes per `/a` level.
+    fn directory_levels(path_max: usize, base_len: usize) -> usize {
+        path_max.saturating_sub(1 + base_len + PATH_MARGIN + "/leaf.rs".len()) / 2
+    }
+
+    /// The thread stack for a `levels`-deep chain: `STACK_BYTES_PER_LEVEL`
+    /// per level, rounded up to 16 KiB, at most 64 KiB.
+    fn directory_stack(levels: usize) -> usize {
+        const STEP: usize = 16 * 1024;
+        (levels * STACK_BYTES_PER_LEVEL)
+            .div_ceil(STEP)
+            .saturating_mul(STEP)
+            .min(64 * 1024)
+    }
+
+    /// The level count for a chain below `base`, failing the test when the
+    /// host leaves fewer than `MIN_DIRECTORY_LEVELS`.
+    fn directory_levels_below(base: &Path) -> usize {
+        let levels = directory_levels(PATH_MAX, base.as_os_str().len());
+        assert!(
+            levels >= MIN_DIRECTORY_LEVELS,
+            "the temporary directory {} ({} bytes) leaves {levels} directory levels under the \
+             {PATH_MAX}-byte PATH_MAX, fewer than the {MIN_DIRECTORY_LEVELS} this test needs; \
+             set TMPDIR to a shorter directory",
+            base.display(),
+            base.as_os_str().len(),
+        );
+        levels
+    }
+
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn directory_levels_fit_the_host_path_max_and_temp_directory() {
+        // macOS: a 90-byte `/var/folders/…` temporary directory.
+        assert_eq!(directory_levels(1_024, 90), 430);
+        assert_eq!(directory_stack(430), 32 * 1024);
+        // macOS with a 949-byte temporary directory: too few levels.
+        assert!(directory_levels(1_024, 949) < MIN_DIRECTORY_LEVELS);
+        // Linux: a 100-byte temporary directory.
+        assert_eq!(directory_levels(4_096, 100), 1_961);
+        assert_eq!(directory_stack(1_961), 64 * 1024);
+        // A base longer than `PATH_MAX` leaves no levels rather than wrapping.
+        assert_eq!(directory_levels(1_024, 4_096), 0);
+        assert_eq!(directory_stack(MIN_DIRECTORY_LEVELS), 16 * 1024);
+    }
+
+    /// FR-356-AC-10: the deepest directory chain the host's `PATH_MAX`
+    /// allows below the temporary directory, holding one `.rs` file with a
+    /// dangling link beside it, is walked on a stack of 42 bytes per level.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_directory_chain_walks_on_a_small_stack() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let base = fs::canonicalize(temp.path()).expect("the base resolves");
+        let levels = directory_levels_below(&base);
+        let mut leaf = base.clone();
+        let mut name = vec!["a"; levels];
+        for _ in 0..levels {
+            leaf.push("a");
+        }
+        fs::create_dir_all(&leaf).expect("create the directory chain");
+        fs::write(leaf.join("leaf.rs"), "").expect("write the leaf file");
+        // A relative target keeps the link short whatever the base's length:
+        // XFS caps a link's target at 1,024 bytes.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("missing", base.join("notes")).expect("link to nothing");
+        name.push("leaf.rs");
+        let walked = base.clone();
+        let found = std::thread::Builder::new()
+            .stack_size(directory_stack(levels))
+            .spawn(move || {
+                let mut files = Vec::new();
+                walk(
+                    &walked,
+                    std::slice::from_ref(&walked),
+                    &walked,
+                    &walked,
+                    &mut files,
+                )
+                .map(|()| files)
+                .map_err(|error| error.to_string())
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(found, Ok(vec![name.join("/")]));
+    }
 }

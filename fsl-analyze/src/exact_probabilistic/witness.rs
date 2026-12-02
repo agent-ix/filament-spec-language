@@ -32,6 +32,7 @@ use std::rc::Rc;
 
 use filament_exact::{Identifier, Integer, Rational, Value};
 use fsl_eval::simulation::model::same_rewards;
+use ix_trace_rs::implements;
 
 use super::finite_horizon::rational_fits;
 use super::rows::{
@@ -76,6 +77,11 @@ pub struct ProducedStep {
     pub elapsed: Rational,
     /// The post-state.
     pub to: ProbStateId,
+    /// The position, among [`ProbProduct::outgoing`] of the source state, of
+    /// the edge the step takes; of one that runs an operation, where a merged
+    /// `FreeDelays` step has one. Edges that differ only in the operation they
+    /// run are told apart by this alone.
+    pub edge: usize,
     /// The step's rewards, in ascending name order.
     pub rewards: Vec<(Identifier, Value)>,
 }
@@ -186,20 +192,9 @@ pub fn induced_chain(product: &ProbProduct, policy: &[Option<usize>]) -> ProbPro
     chain
 }
 
-/// The position of `action` among the distinct choices of `state` in edge
-/// order: the index a policy selects it by.
-pub(crate) fn choice_index(
-    product: &ProbProduct,
-    state: ProbStateId,
-    action: &ProductAction,
-) -> Option<usize> {
-    choices_at(product, state)
-        .iter()
-        .position(|choice| same_action(choice, action))
-}
-
 /// The distinct choices of `state` in edge order.
-fn choices_at(product: &ProbProduct, state: ProbStateId) -> Vec<&ProductAction> {
+#[implements("FR-201-AC-82", "FR-202-AC-3")]
+pub(crate) fn choices_at(product: &ProbProduct, state: ProbStateId) -> Vec<&ProductAction> {
     let mut choices: Vec<&ProductAction> = Vec::new();
     for edge in product.outgoing(state) {
         if !choices
@@ -360,7 +355,7 @@ pub fn action_steps(
     if let ProductAction::FreeDelays(rows) = action {
         for row in rows {
             let mut offered = false;
-            for edge in edges.iter().filter(|edge| {
+            for (position, edge) in edges.iter().enumerate().filter(|(_, edge)| {
                 matches!(&edge.choice, ProductAction::FreeDelays(body)
                     if matches!(body.as_slice(), [only] if only == row))
             }) {
@@ -371,13 +366,19 @@ pub fn action_steps(
                         && same_rewards(&step.rewards, &edge.rewards)
                 });
                 match merged {
-                    Some(step) => step.probability = step.probability.add(&edge.probability),
+                    Some(step) => {
+                        step.probability = step.probability.add(&edge.probability);
+                        if edges.get(step.edge).is_some_and(|own| own.action.is_none()) {
+                            step.edge = position;
+                        }
+                    }
                     None => steps.push(ProducedStep {
                         action: action.clone(),
                         draw: None,
                         probability: edge.probability.clone(),
                         elapsed: edge.elapsed.clone(),
                         to: edge.to,
+                        edge: position,
                         rewards: edge.rewards.clone(),
                     }),
                 }
@@ -391,13 +392,15 @@ pub fn action_steps(
         steps.extend(
             edges
                 .iter()
-                .filter(|edge| dtmc || same_action(&edge.choice, action))
-                .map(|edge| ProducedStep {
+                .enumerate()
+                .filter(|(_, edge)| dtmc || same_action(&edge.choice, action))
+                .map(|(position, edge)| ProducedStep {
                     action: edge.choice.clone(),
                     draw: edge.draw.clone(),
                     probability: edge.probability.clone(),
                     elapsed: edge.elapsed.clone(),
                     to: edge.to,
+                    edge: position,
                     rewards: edge.rewards.clone(),
                 }),
         );
@@ -585,13 +588,19 @@ fn native_steps(
     steps
         .try_reserve_exact(count)
         .map_err(|_| WitnessError::InvalidState)?;
-    for edge in product.outgoing(state).iter().filter(selected) {
+    for (position, edge) in product
+        .outgoing(state)
+        .iter()
+        .enumerate()
+        .filter(|(_, edge)| selected(edge))
+    {
         steps.push(ProducedStep {
             action: edge.choice.clone(),
             draw: edge.draw.clone(),
             probability: edge.probability.clone(),
             elapsed: edge.elapsed.clone(),
             to: edge.to,
+            edge: position,
             rewards: edge.rewards.clone(),
         });
         control(WitnessWork::MaterializedStep)?;
@@ -773,6 +782,161 @@ pub(crate) fn produce_witness_stopping(
         initial,
         accepting,
         stopped,
+        WitnessGoal::Mass(past),
+        limits,
+        control,
+    )
+}
+
+/// The product, policy and limits needed to search represented rejecting
+/// cylinders of a bounded partial product.
+pub(crate) struct PartialRejectingWitnessInput<'a> {
+    pub(crate) product: &'a ProbProduct,
+    pub(crate) policy_product: &'a ProbProduct,
+    pub(crate) policy: &'a [Option<usize>],
+    pub(crate) scope: WitnessScope,
+    pub(crate) initial: ProbStateId,
+    pub(crate) rejecting: &'a [bool],
+    pub(crate) stopped: &'a [bool],
+    pub(crate) past: &'a Rational,
+    pub(crate) limits: &'a ExactProbLimits,
+}
+
+/// Search the represented rejecting cylinders of a bounded partial product.
+///
+/// Unlike [`produce_witness_stopping`], this candidate search deliberately
+/// accepts incomplete transition rows: the partial product may have omitted
+/// successors at its state limit. It only sums paths that are present and end
+/// at a decided rejecting monitor state. It never assigns probability to an
+/// omitted edge. The caller must independently replay the returned path set
+/// before settling a refutation.
+#[implements("FR-203-AC-40")]
+pub(crate) fn produce_partial_rejecting_witness(
+    input: PartialRejectingWitnessInput<'_>,
+    control: &mut impl FnMut(WitnessWork<'_>) -> Result<(), WitnessError>,
+) -> Result<Option<ProducedWitness>, WitnessError> {
+    let PartialRejectingWitnessInput {
+        product,
+        policy_product,
+        policy,
+        scope,
+        initial,
+        rejecting,
+        stopped,
+        past,
+        limits,
+    } = input;
+    if rejecting.len() != product.states.len()
+        || stopped.len() != product.states.len()
+        || policy_product.states.len() < product.states.len()
+        || initial.index() >= product.states.len()
+    {
+        return Err(WitnessError::InvalidState);
+    }
+
+    let mut induced = Induced::new();
+    let mut queue = VecDeque::new();
+    control(WitnessWork::Slots(std::mem::size_of::<ProbStateId>()))?;
+    queue
+        .try_reserve_exact(1)
+        .map_err(|_| WitnessError::InvalidState)?;
+    queue.push_back(initial);
+
+    while let Some(state) = queue.pop_front() {
+        control(WitnessWork::Visit)?;
+        if stopped[state.index()] || induced.contains_key(&state) {
+            continue;
+        }
+        let edges = product.outgoing(state);
+        if edges.is_empty() {
+            continue;
+        }
+
+        // A single edge-choice group is a product-internal continuation
+        // (for example, a post-state step). At scheduler states, use the
+        // candidate policy chosen on the lower completion.
+        let mut choices = Vec::<&ProductAction>::new();
+        for edge in edges {
+            control(WitnessWork::Visit)?;
+            if !choices
+                .iter()
+                .any(|choice| same_action(choice, &edge.choice))
+            {
+                control(WitnessWork::Slots(std::mem::size_of::<&ProductAction>()))?;
+                choices
+                    .try_reserve_exact(1)
+                    .map_err(|_| WitnessError::InvalidState)?;
+                choices.push(&edge.choice);
+            }
+        }
+        let action = if choices.len() == 1 {
+            (*choices[0]).clone()
+        } else if product.kind == ProductKind::Dtmc {
+            // A workload product has no scheduler decision. Do not combine
+            // distinct action groups into one stochastic row.
+            return Ok(None);
+        } else {
+            let Some(action) = policy_action(policy_product, state, policy) else {
+                return Ok(None);
+            };
+            action
+        };
+        if !matches!(
+            &action,
+            ProductAction::Identity(_)
+                | ProductAction::PostState(_)
+                | ProductAction::TerminalStutter
+        ) {
+            // Timed row-factor and other choice forms have their own evidence
+            // semantics; this bounded ordinary-product candidate does not
+            // reinterpret them.
+            return Ok(None);
+        }
+        control(WitnessWork::Action(&action))?;
+
+        let selected = |edge: &super::ProbEdge| same_action(&edge.choice, &action);
+        let count = edges.iter().filter(|edge| selected(edge)).count();
+        if count == 0 {
+            continue;
+        }
+        control(WitnessWork::Slots(slots(
+            count,
+            std::mem::size_of::<ProducedStep>(),
+        )?))?;
+        let mut steps = Vec::new();
+        steps
+            .try_reserve_exact(count)
+            .map_err(|_| WitnessError::InvalidState)?;
+        for (position, edge) in edges.iter().enumerate().filter(|(_, edge)| selected(edge)) {
+            control(WitnessWork::Step {
+                action: &edge.choice,
+                draw: edge.draw.as_deref(),
+                probability: &edge.probability,
+                rewards: &edge.rewards,
+            })?;
+            steps.push(ProducedStep {
+                action: edge.choice.clone(),
+                draw: edge.draw.clone(),
+                probability: edge.probability.clone(),
+                elapsed: edge.elapsed.clone(),
+                to: edge.to,
+                edge: position,
+                rewards: edge.rewards.clone(),
+            });
+            control(WitnessWork::MaterializedStep)?;
+        }
+        queue
+            .try_reserve_exact(steps.len())
+            .map_err(|_| WitnessError::InvalidState)?;
+        queue.extend(steps.iter().map(|step| step.to));
+        induced.insert(state, (action, steps));
+    }
+
+    search_induced(
+        induced,
+        scope,
+        initial,
+        rejecting,
         WitnessGoal::Mass(past),
         limits,
         control,
@@ -1145,6 +1309,7 @@ fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
         WitnessScope::Workload => match action {
             ProductAction::UnitDelay
             | ProductAction::EnterIdleDelay
+            | ProductAction::EnterIdleTail
             | ProductAction::IdleDelay
             | ProductAction::IdleObserve
             | ProductAction::WorkloadResolve { .. }
@@ -1173,9 +1338,9 @@ mod tests {
         ProbProduct {
             states: vec![ProbKey {
                 binding: None,
+                activation_binding: None,
                 model: vec![0],
                 monitor: None,
-                timed_history: None,
                 accumulator: None,
                 pending: None,
                 certificate_state: None,

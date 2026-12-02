@@ -31,10 +31,12 @@ use ix_trace_rs::trace;
 
 use crate::timed_world::{document, world, World, DENSE};
 use crate::zone_search::{
-    claim, delays, exact, lock, operations, retried_at, rpc, rpc_variant, short_of_data_claim,
-    stall, stall_resetting, ticker, time_lock_item, violated, windowed, Outcome, INFINITE, TIMED,
+    claim, delays, lock, operations, retried_at, rpc, rpc_variant, short_of_data_claim, stall,
+    stall_resetting, ticker, time_lock_item, violated, windowed, Outcome, INFINITE, TIMED,
 };
+use crate::zone_support::exact;
 
+#[path = "zone_replay/replay_boundary_cases.rs"]
 mod replay_boundary_cases;
 
 /// Replay `payload` over `world`'s timed subject: as its first clause's
@@ -59,10 +61,11 @@ fn replay_with_hints(
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let node = &world.package.graph().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("letters");
+    let evaluator_clause = node.clause().evaluator_view();
     fsl_replay::replay_timed_counterexample(
         &timed,
         payload,
-        (!derived).then(|| node.clause()),
+        (!derived).then_some(&evaluator_clause),
         &letters,
         system.meter_limits(),
         exploration,
@@ -96,7 +99,7 @@ fn refusal(result: Result<ModelTraceSettlement, ReplayRefusal>) -> (ModelTraceRe
 
 /// The steps `moves` take from `world`'s initial state, each after its
 /// delay, by the first step of the named operation enabled then.
-fn walk(world: &World, moves: &[(&str, Rational)]) -> Vec<ModelStep> {
+pub(crate) fn walk(world: &World, moves: &[(&str, Rational)]) -> Vec<ModelStep> {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let mut state: TimedState = timed.initial().remove(0);
@@ -123,7 +126,7 @@ fn walk(world: &World, moves: &[(&str, Rational)]) -> Vec<ModelStep> {
 }
 
 /// A counterexample of `kind` with `prefix`, over `world`'s instance `c`.
-fn payload(
+pub(crate) fn payload(
     world: &World,
     prefix: Vec<ModelStep>,
     kind: CounterexampleKind,
@@ -149,7 +152,7 @@ fn payload(
     }
 }
 
-fn whole(value: i64) -> Rational {
+pub(crate) fn whole(value: i64) -> Rational {
     exact(value, 1)
 }
 
@@ -306,7 +309,7 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
     let request = world.request();
     for selected in [false, true] {
         let refused = fsl_replay::replay_model_trace(
-            crate::model_settle::request(
+            crate::model_settle_support::request(
                 &world.package,
                 &[],
                 &world.document,
@@ -325,7 +328,7 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
                 expansion: request.expansion,
                 stutter_closure: selected,
             },
-            &crate::model_settle::envelope_at(
+            &crate::model_settle_support::envelope_at(
                 counterexample.clone(),
                 node.identity(),
                 fsl_replay::OccurrenceKey::new(node.identity(), node.claim().clone()),
@@ -580,8 +583,15 @@ pub(crate) fn lock_resetting(resets: bool) -> World {
     )
 }
 
-/// FR-237-AC-6: over `Lock`, the counterexample `go` after delay 0 to
-/// `always holds(c.phase = A)` settles `inconclusive`: the replayed state
+/// FR-237-AC-6 (and FR-1051-AC-16, route R-52): over `Lock`, the claim
+/// `always holds(c.phase = A)` is true when `ping` resets nothing. Hand
+/// derivation: `go` is the only step out of phase `A` and leads to phase `B`,
+/// where the invariant `x <= 1` holds and no step resets `x` (`ping` changes
+/// nothing), so from `B` time can pass for 1 ms at most; a run that enters
+/// `B` is not time-divergent and is no behaviour of the model, while every
+/// time-divergent run stays in `A` forever. So the claim holds, and the
+/// counterexample `go` after delay 0 is forged for a true claim: it settles
+/// `inconclusive` with the disagreement `Verdicts`: the replayed state
 /// `(B, x = 0)` has no time-divergent continuation, since `x <= 1` holds
 /// in B and `ping` resets nothing. Where `ping` resets `x` the same
 /// counterexample reproduces; with an exploration limit of one state the
@@ -619,7 +629,13 @@ fn a_violation_on_time_locked_behaviour_does_not_reproduce() {
                 "{stopped:?}"
             );
         } else {
-            assert!(parity(&settlement), "{settlement:?}");
+            let ModelTraceSettlement::Inconclusive(cause) = &settlement else {
+                panic!("the forged violation is not reproduced: {settlement:?}");
+            };
+            assert!(
+                matches!(cause, DisagreementCause::Verdicts { .. }),
+                "{cause:?}"
+            );
         }
     }
 }

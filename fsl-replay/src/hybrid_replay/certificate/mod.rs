@@ -10,7 +10,8 @@
 use std::collections::BTreeSet;
 
 use filament_exact::Rational;
-use fsl_semantics::check::{CheckedGraph, CheckedHybridClaim, CheckedHybridModel};
+use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
+use fsl_semantics::CheckedGraph;
 
 use super::{
     ExactInterval, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, HybridTrace,
@@ -94,6 +95,12 @@ impl Rule {
             Self::WitnessViolation => "witness-violation",
             Self::WorkLimit => "work-limit",
         }
+    }
+}
+
+impl serde::Serialize for Rule {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.spelling())
     }
 }
 

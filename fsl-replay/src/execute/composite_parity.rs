@@ -17,12 +17,12 @@ use std::collections::BTreeMap;
 
 use filament_exact::{plan_equality, planned_equality, Meter, Outcome, ScalarLimits, Value};
 use filament_exact::{Cancel, IntegerInterval};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedPhase, SuppliedRun, SuppliedStop,
 };
-use fsl_foundation::bound::DomainKey;
 
 use super::argument::{self, Stopped};
 use super::composite_domain::derive;
@@ -225,7 +225,7 @@ pub(super) fn parity_preimage(
 /// the operands CG decoded from the falsifying draw with the retained shadow
 /// comparison, the driver's native observation and the refinement evidence.
 ///
-/// `replay_limits` is `replay.input_bytes`, as [`crate::replay`] takes it.
+/// `replay_limits` is `replay.input_bytes`, as [`crate::replay`](fn@crate::replay) takes it.
 /// The common steps refuse first, with the full claim carried
 /// ([`CompositeParityReport::claim`]). Then the first matching row settles:
 /// F-1 a refinement disagreement, F-2 a native stop, F-3 an operand failing

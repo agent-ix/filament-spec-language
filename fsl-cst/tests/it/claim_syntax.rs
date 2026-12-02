@@ -11,7 +11,9 @@ pub(super) fn unit(fragment: &str) -> String {
 }
 
 pub(super) fn parse(text: &str) -> ParsedSource {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("claim-contracts", "claim-near-misses"),
         "claims.native",
         text.as_bytes(),

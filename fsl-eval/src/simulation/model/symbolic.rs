@@ -12,7 +12,7 @@ use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::CheckedStateClause;
+use fsl_semantics::source::CheckedStateClause;
 
 use super::domain::Domain;
 use super::encode::{reference_enc, value_enc, Typing};
@@ -197,11 +197,11 @@ impl<'a> ModelSystem<'a> {
             .ok_or_else(|| fault("smt-encoding-reads-source-forms"))?;
         let first = self.initial_base.first().ok_or(Refusal::NoInitialState)?;
         let mut rows: Vec<(DeclarationKey, String, DeclarationKey)> = Vec::new();
-        for (population, objects) in &first.state.populations {
-            for (key, object) in objects {
+        for (population, objects) in &first.state().populations {
+            for (key, object) in objects.iter() {
                 rows.push((
                     population.clone(),
-                    key.clone(),
+                    key.to_string(),
                     object.type_identity.clone(),
                 ));
             }
@@ -223,16 +223,16 @@ impl<'a> ModelSystem<'a> {
                 .iter()
                 .find(|(population, key, type_key)| {
                     !state
-                        .state
+                        .state()
                         .populations
                         .get(population)
-                        .and_then(|objects| objects.get(key))
+                        .and_then(|objects| objects.get(key.as_str()))
                         .is_some_and(|object| &object.type_identity == type_key)
                 })
                 .map(|row| row.1.clone())
                 .or_else(|| {
                     state
-                        .state
+                        .state()
                         .populations
                         .iter()
                         .find_map(|(population, objects)| {
@@ -240,10 +240,10 @@ impl<'a> ModelSystem<'a> {
                                 .keys()
                                 .find(|key| {
                                     !rows.iter().any(|(held, held_key, _)| {
-                                        held == population && held_key == *key
+                                        held == population && held_key.as_str() == key.as_ref()
                                     })
                                 })
-                                .cloned()
+                                .map(|key| key.to_string())
                         })
                 });
             if let Some(object) = mismatch {
@@ -326,10 +326,10 @@ impl<'a> ModelSystem<'a> {
                     .iter()
                     .map(|object| {
                         let held = state
-                            .state
+                            .state()
                             .populations
                             .get(&object.population)
-                            .and_then(|held| held.get(&object.key));
+                            .and_then(|held| held.get(object.key.as_str()));
                         object
                             .fields
                             .iter()

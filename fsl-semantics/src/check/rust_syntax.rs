@@ -8,7 +8,7 @@
 //! in Unicode Normalization Form C. These are lexical keys: this module
 //! resolves none of them.
 
-use ix_trace_rs::string_edge;
+use ix_trace_rs::{implements, string_edge};
 use unicode_normalization::is_nfc;
 
 /// The 2021 edition's strict and reserved keywords.
@@ -56,11 +56,12 @@ fn is_identifier(segment: &str) -> bool {
 
 /// The first segment of `content` that is not a Rust identifier, or `None`
 /// when `content` is a `rust-path`.
+#[implements("FR-304-AC-6")]
 #[string_edge]
 pub fn path_defect(content: &str) -> Option<PathDefect> {
     let mut offset = 0;
     for segment in content.split("::") {
-        if !is_identifier(segment) {
+        if identifier_defect(segment).is_some() {
             return Some(PathDefect {
                 segment: segment.to_owned(),
                 offset,
@@ -71,7 +72,33 @@ pub fn path_defect(content: &str) -> Option<PathDefect> {
     None
 }
 
-#[cfg(test)]
+/// The first malformed Rust identifier, or `None` when `content` is one.
+#[implements("FR-304-AC-6")]
+#[string_edge]
+pub fn identifier_defect(content: &str) -> Option<PathDefect> {
+    (!is_identifier(content)).then(|| PathDefect {
+        segment: content.to_owned(),
+        offset: 0,
+    })
+}
+
+/// A Rust struct or tuple field spelling: an identifier or an ASCII tuple
+/// index without leading zeroes (FSpec FR-450).
+#[implements("FR-304-AC-6")]
+#[string_edge]
+pub fn field_defect(content: &str) -> Option<PathDefect> {
+    let is_tuple_index = content == "0"
+        || (!content.is_empty()
+            && !content.starts_with('0')
+            && content.bytes().all(|byte| byte.is_ascii_digit()));
+    if is_tuple_index {
+        None
+    } else {
+        identifier_defect(content)
+    }
+}
+
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
 
@@ -91,5 +118,14 @@ mod tests {
         assert!(path_defect("r#self").is_some());
         assert!(path_defect("a\\b").is_some());
         assert!(path_defect("").is_some());
+        assert_eq!(identifier_defect("r#type"), None);
+        assert_eq!(
+            identifier_defect("type").map(|d| d.segment),
+            Some("type".into())
+        );
+        assert_eq!(field_defect("0"), None);
+        assert_eq!(field_defect("12"), None);
+        assert_eq!(field_defect("01").map(|d| d.segment), Some("01".into()));
+        assert_eq!(field_defect("name"), None);
     }
 }

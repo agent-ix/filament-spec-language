@@ -14,9 +14,10 @@ use filament_semantic_value::catalog::{CatalogCode, Category};
 use fsl_eval::simulation::model::{ClauseOutcome, ExpansionLimits};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::{BackendId, RequestIndex};
+use ix_trace_rs::implements;
 
 use super::{
-    ClaimForm, Decision, StatisticalLimit, StatisticalMethod, StatisticalOutcome,
+    ClaimForm, Decision, OnEachRead, StatisticalLimit, StatisticalMethod, StatisticalOutcome,
     StatisticalRefusal, StatisticalStop, StatisticalUnsupported, UndecidedCause,
 };
 use crate::model_check::limits::{meter_bound, ModelCheckLimit};
@@ -24,10 +25,12 @@ use crate::proof_result::{
     IncompleteCause, InconclusiveCause, StatisticalRequestRefusal, TerminalRecord, TerminalValue,
     UnavailabilityCause,
 };
+use crate::{ExactProbabilityGraphError, ProbabilityDocumentError};
 
 /// `runtime_invariant`/`established-invariant-broken`: the diagnostic of an
 /// internal failure (ADR-013 O-16).
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
+const NOT_YET: CatalogCode = CatalogCode::new("unsupported_construct", "not-yet-implemented");
 
 /// The FR-120 limits of a statistical request's subject: the configured
 /// bound a `Stopped` by an expansion that names a limit takes as its value,
@@ -79,6 +82,7 @@ impl StatisticalRecord {
             | TerminalValue::Incomplete(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => None,
         }
     }
@@ -189,6 +193,14 @@ pub fn settle_statistical(
                 required: Some(required.clone()),
             })),
             StatisticalStop::Expansion(stop) => expansion_stop(stop, subject),
+            StatisticalStop::FamilyIncomplete(cause) => {
+                StatisticalRecord::of(TerminalValue::Incomplete(
+                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
+                ))
+            }
+            StatisticalStop::IdleTailUndecided(stop) => StatisticalRecord::of(
+                TerminalValue::Incomplete(IncompleteCause::IdleTailUndecided(stop.clone())),
+            ),
             StatisticalStop::AutomatonStates { value } => {
                 StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::MaxAutomatonStates,
@@ -214,12 +226,12 @@ pub fn settle_statistical(
                 }
                 StatisticalUnsupported::NotStochastic { state, identity } => {
                     UnavailabilityCause::NotStochastic {
-                        state: state.clone(),
+                        state: crate::proof_result::NotStochasticState::Model(state.clone()),
                         identity: identity.clone(),
                     }
                 }
-                StatisticalUnsupported::TimeLockedSample { state } => {
-                    UnavailabilityCause::TimeLockedSample {
+                StatisticalUnsupported::NotStochasticIdleTail { state } => {
+                    UnavailabilityCause::NotStochasticIdleTail {
                         state: state.clone(),
                     }
                 }
@@ -289,6 +301,7 @@ pub fn settle_statistical_refusal(
         StatisticalRefusal::FractionForEvent => {
             request(StatisticalRequestRefusal::FractionForEvent)
         }
+        StatisticalRefusal::OnEach(read) => settle_on_each(read)?,
         StatisticalRefusal::EveryScheduler => request(StatisticalRequestRefusal::EveryScheduler),
         StatisticalRefusal::ExactOnlyForm => request(StatisticalRequestRefusal::ExactOnlyForm),
         StatisticalRefusal::MissingConfidence => {
@@ -301,7 +314,60 @@ pub fn settle_statistical_refusal(
         StatisticalRefusal::NoTest => StatisticalRecord::of(TerminalValue::Inconclusive(
             InconclusiveCause::NoInitialState,
         )),
+        StatisticalRefusal::NoInstance => {
+            StatisticalRecord::of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
+        }
         StatisticalRefusal::Internal(fault) => StatisticalRecord::failed(fault.catalog_code()),
+    })
+}
+
+/// FR-875 "Profile boundary": the record of an `on each` claim requested with
+/// statistical evidence.
+#[implements("FR-875-AC-1", "FR-875-AC-5")]
+fn settle_on_each(read: &OnEachRead) -> Result<StatisticalRecord, UnsettledRefusal> {
+    use ExactProbabilityGraphError as Graph;
+    use ProbabilityDocumentError as Document;
+    let not_yet = || StatisticalRecord {
+        diagnostic: Some(NOT_YET),
+        ..StatisticalRecord::of(TerminalValue::Unsupported(UnavailabilityCause::Disposition))
+    };
+    let cancelled = |source| {
+        StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source,
+        }))
+    };
+    Ok(match read {
+        OnEachRead::NoInitialState => StatisticalRecord::of(TerminalValue::Inconclusive(
+            InconclusiveCause::NoInitialState,
+        )),
+        OnEachRead::NoInstance => {
+            StatisticalRecord::of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
+        }
+        OnEachRead::Unimplemented => not_yet(),
+        OnEachRead::Admission(_) => return Err(UnsettledRefusal::Admission),
+        OnEachRead::Cancelled(cause)
+        | OnEachRead::Document(
+            Document::Cancelled(cause) | Document::Graph(Graph::Cancelled(cause)),
+        ) => cancelled(*cause),
+        OnEachRead::Document(Document::Graph(Graph::RequiresBound)) => {
+            return Err(UnsettledRefusal::RequiresBound)
+        }
+        OnEachRead::Document(Document::Graph(Graph::ExtentLimit)) => StatisticalRecord::of(
+            TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+        ),
+        OnEachRead::Document(Document::Graph(Graph::NoInitialState)) => StatisticalRecord::of(
+            TerminalValue::Inconclusive(InconclusiveCause::NoInitialState),
+        ),
+        OnEachRead::Document(Document::Graph(Graph::NoInstance)) => {
+            StatisticalRecord::of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
+        }
+        OnEachRead::Document(
+            Document::Graph(
+                Graph::UnsupportedBinding | Graph::ExpansionRefused | Graph::ConflictingIdentity,
+            )
+            | Document::Unsupported,
+        ) => not_yet(),
+        OnEachRead::Document(_) => StatisticalRecord::failed(BROKEN),
     })
 }
 
@@ -328,6 +394,9 @@ fn predicate_refused(outcome: &ClauseOutcome) -> StatisticalRecord {
                 required: None,
             }))
         }
+        ClauseOutcome::FamilyIncomplete(cause) => StatisticalRecord::of(TerminalValue::Incomplete(
+            IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
+        )),
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::NotBoolean => StatisticalRecord::failed(BROKEN),
@@ -339,7 +408,7 @@ mod tests {
     use filament_exact::{CancelCause, Integer, Rational};
     use filament_semantic_value::catalog::InternalFault;
     use filament_semantic_value::model_transition::ModelTransition;
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_foundation::AccountingSetting;
     use ix_trace_rs::trace;
 
@@ -429,6 +498,7 @@ mod tests {
             provenance: provenance(),
             tests: Vec::new(),
             witnesses: Vec::new(),
+            witnesses_found: 0,
         }))
     }
 
@@ -729,16 +799,10 @@ mod tests {
         assert_eq!(race["cause"]["kind"], "not-stochastic");
         assert_eq!(race["cause"]["state"]["key"], "WzAsW11d");
         assert_eq!(race["cause"]["identity"]["type"], "transition");
-        assert_eq!(race["cause"]["identity"]["operation"]["name"], "timeout");
-
-        let lock = settle(&StatisticalOutcome::Unsupported {
-            cause: StatisticalUnsupported::TimeLockedSample { state },
-            provenance: provenance(),
-        });
-        let lock = wire(lock);
-        assert_eq!(lock["result"], "unsupported");
-        assert_eq!(lock["cause"]["kind"], "time-locked-sample");
-        assert_eq!(lock["cause"]["state"]["key"], "WzAsW11d");
+        assert_eq!(
+            race["cause"]["identity"]["operation"],
+            r#"{"name":"timeout"}"#
+        );
     }
 
     /// FR-192's refusal rows: `NoTest` settles `inconclusive`,
@@ -749,6 +813,7 @@ mod tests {
     /// `runtime_invariant`/`established-invariant-broken`; `NotStatistical`
     /// settles no record, with `invalid_capability`/`not-statistical`.
     #[trace("TC-627", "FR-192-AC-1")]
+    #[trace("TC-630", "FR-195-AC-5")]
     #[test]
     fn each_refusal_row_settles_as_the_map_states() {
         let settled = |refusal: StatisticalRefusal| {
@@ -761,6 +826,10 @@ mod tests {
         assert_eq!(
             settled(StatisticalRefusal::NoTest).value,
             TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
+        );
+        assert_eq!(
+            settled(StatisticalRefusal::NoInstance).value,
+            TerminalValue::Inconclusive(InconclusiveCause::NoInstance)
         );
         let precision = settled(StatisticalRefusal::ConfidenceBeyondPrecision);
         let TerminalValue::Unsupported(cause) = &precision.value else {

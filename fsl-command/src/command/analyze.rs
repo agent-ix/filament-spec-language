@@ -10,20 +10,21 @@ use std::path::Path;
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::document::{
-    AnalyzeDocumentError, AnalyzeRun, ItemSelection, Negotiate, PackageRun, PackageRunError,
-    SettledRun, SubjectSelection, resolve_items, settle_package_run, settle_run,
+    resolve_items, settle_package_run, settle_run, AnalyzeDocumentError, AnalyzeRun, ItemSelection,
+    Negotiate, PackageRun, PackageRunError, ResolvedItem, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::provider::ProviderOptions;
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
+use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
+use ix_trace_rs::implements;
 
 use super::limits::CommandLimits;
 use super::settle::Settle;
 use super::{
-    FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
     check_sources, intake_with_bytes, request, request_integer_division, require_native_header,
-    wire,
+    wire, FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
 };
 
 fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
@@ -33,13 +34,27 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
     }
 }
 
+#[implements("FR-940-AC-61")]
+pub(super) fn reference_output_cause(error: Box<fsl_replay::ReferenceOutputError>) -> RunCause {
+    let catalog = error.catalog_code();
+    RunCause::AnalyzePackage {
+        code: fsl_foundation::Code::from_code(catalog.code())
+            .unwrap_or(fsl_foundation::Code::RuntimeInvariant),
+        cause: (!catalog.cause().is_empty()).then(|| catalog.cause().to_owned()),
+        pointer: (!error.pointer().is_empty()).then(|| error.pointer().to_owned()),
+        message: error.to_string(),
+    }
+}
+
 fn receipt_failure(
     error: fsl_analyze::analyze::document::effect_decision::ReceiptError,
 ) -> RunCause {
     match error.into_analyze_error() {
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+        AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+        AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
     }
 }
 
@@ -65,6 +80,48 @@ fn receipt_identity(
         value.insert(name.to_owned(), serde_json::Value::String(text.to_owned()));
     }
     serde_json::from_value(serde_json::Value::Object(value)).map_err(|_| malformed())
+}
+
+#[cfg(test)]
+mod dependency_join_cause_tests {
+    use super::*;
+    use fsl_foundation::{Code, Setting};
+    use ix_trace_rs::trace;
+
+    /// A refused artifact name is `invalid_package` with no cause and no stage
+    /// limit; a native denial stays the stage limit.
+    #[test]
+    #[trace("TC-1331", "FR-531-AC-61")]
+    fn a_refused_artifact_name_is_never_a_stage_limit() {
+        let name = fsl_package::DependencyJoinRefusal::Name {
+            package: "dep".to_owned(),
+        };
+        let RunCause::AnalyzePackage {
+            code,
+            cause,
+            pointer,
+            message,
+        } = dependency_join_cause(name)
+        else {
+            panic!("a refused name is a package refusal");
+        };
+        assert_eq!(code, Code::InvalidPackage);
+        assert_eq!((cause, pointer), (None, None));
+        assert!(message.contains("`dep`"), "{message}");
+        assert!(!message.contains("stage_limit_exceeded"), "{message}");
+
+        let denial = fsl_package::NativeJoinFailure::UnitDefinitions {
+            setting: Setting::I2WorkUnits,
+        };
+        let control = dependency_join_cause(denial.into());
+        assert!(matches!(
+            control,
+            RunCause::AnalyzePackage {
+                code: Code::StageLimitExceeded,
+                ..
+            }
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -256,6 +313,9 @@ pub struct PreparedAnalyze {
 pub struct AnalyzeInput {
     /// The program source.
     pub source: FormalSource,
+    /// The caller-selected identity for function-target replay, when the
+    /// selected items can produce one (FSL FR-620).
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
     /// The caller's domain-package selections, compile request members and
     /// libraries, compiled as FR-027 compiles them.
     compile: wire::CompileRequest,
@@ -272,6 +332,8 @@ pub struct AnalyzeInput {
     pub limits: AnalyzeLimits,
     /// The run's deadline in milliseconds.
     pub deadline_ms: Option<u64>,
+    /// Which proofs settle `proved` (FR-1052).
+    pub certification_override: Option<CertificationPolicy>,
     /// The optional request-supplied integer-division law.
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
 }
@@ -302,9 +364,7 @@ pub fn prepare_analyze(
 
 fn prepare_bytes(directory: &Path, bytes: &[u8], limits: RunLimits) -> Result<PreparedAnalyze> {
     match read(directory, bytes, limits, &CommandLimits::analyze())? {
-        Readout::Source(input, _) => Ok(PreparedAnalyze {
-            input: Box::new(input),
-        }),
+        Readout::Source(input, _) => Ok(PreparedAnalyze { input }),
         // A prepared run holds the source it compiles; a package request
         // has none to prepare (FR-850).
         Readout::Package(_) => Err(RunCause::AnalyzeNotYetImplemented {
@@ -318,8 +378,8 @@ fn prepare_bytes(directory: &Path, bytes: &[u8], limits: RunLimits) -> Result<Pr
 /// What [`read`] read: a `program` request's inputs with the intake that
 /// still charges compilation, or a `package` request's admitted package.
 enum Readout<'d> {
-    Source(AnalyzeInput, super::Intake<'d>),
-    Package(PackageSelection),
+    Source(Box<AnalyzeInput>, super::Intake<'d>),
+    Package(Box<PackageSelection>),
 }
 
 /// A `package` request (FR-850): the package the strict reader admitted
@@ -330,6 +390,7 @@ struct PackageSelection {
     memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
     items: Option<Vec<ItemSelection>>,
     deadline_ms: Option<u64>,
+    certification_override: Option<CertificationPolicy>,
 }
 
 /// FR-531 "Denial is its own typed refusal": a denied identity join names the
@@ -345,6 +406,22 @@ fn native_join_cause(failure: fsl_package::NativeJoinFailure) -> RunCause {
             .map(|limit| limit.kind().catalog_cause().to_owned()),
         pointer: None,
         message: format!("stage_limit_exceeded: {setting}: {failure:?}"),
+    }
+}
+
+/// FR-531 "Dependency artifact names": a refused artifact name is
+/// `invalid_package` with no cause, never a stage limit. A native join
+/// refusal is [`native_join_cause`]'s.
+#[implements("FR-531-AC-61")]
+pub(super) fn dependency_join_cause(refusal: fsl_package::DependencyJoinRefusal) -> RunCause {
+    match refusal {
+        fsl_package::DependencyJoinRefusal::Native(failure) => native_join_cause(failure),
+        name @ fsl_package::DependencyJoinRefusal::Name { .. } => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::InvalidPackage,
+            cause: None,
+            pointer: None,
+            message: name.to_string(),
+        },
     }
 }
 
@@ -390,12 +467,14 @@ fn run_package(
         memory,
         items,
         deadline_ms,
+        certification_override,
     } = selection;
     let AdmittedHandoff {
         package: admitted,
         identities,
         equality,
         mut budget,
+        definition_catalog,
         supplied,
         package_bytes,
         identity_bytes,
@@ -406,19 +485,22 @@ fn run_package(
         .with_canonical_bytes(&package_bytes)
         .with_dependency_artifacts(&dependencies, &mut budget)
         .and_then(|package| {
-            package.with_supply(
-                fsl_package::BareSupply {
-                    identities: &identities,
-                    equality: equality.as_ref(),
-                },
-                &mut budget,
-            )
+            package
+                .with_supply(
+                    fsl_package::BareSupply {
+                        identities: &identities,
+                        equality: equality.as_ref(),
+                    },
+                    &mut budget,
+                )
+                .map_err(fsl_package::DependencyJoinRefusal::from)
         })
-        .map_err(native_join_cause)?;
+        .map_err(dependency_join_cause)?;
     let RunMembers {
         documents,
         mut subject,
         limits,
+        invocation,
     } = *members;
     check_memory_using(&memory, |protocol, entries| {
         use fsl_package::AnalysisView;
@@ -437,6 +519,7 @@ fn run_package(
             dependencies: &dependencies,
             identities: &identity_bytes,
             equality: equality_bytes.as_deref(),
+            definition_catalog: &definition_catalog,
         },
         subject,
         binding,
@@ -444,6 +527,11 @@ fn run_package(
         engines: &engines,
         limits,
         budget,
+        certification: certification_from_profile_selections(
+            certification_override,
+            &admitted.lock().profile_selections,
+        ),
+        invocation,
     };
     let mut settled = with_deadline(cancel, deadline_ms, || {
         settle_package_run(run, negotiate, cancel).map_err(Box::new)
@@ -451,15 +539,27 @@ fn run_package(
     .map_err(|failure| match *failure {
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package.package().name()),
         PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),
+        PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::InvalidPackage,
+            cause: refusal.operation_effect_cause().map(str::to_owned),
+            pointer: None,
+            message: refusal.to_string(),
+        },
         PackageRunError::Pending(pending) => RunCause::AnalyzeNotYetImplemented {
             member: "package",
             detail: pending.detail(),
             locus: pending.locus(),
         },
         PackageRunError::Document(AnalyzeDocumentError::Refused(refusal)) => {
-            RunCause::AnalyzeRefused(Box::new(refusal))
+            admission_cause(refusal)
+        }
+        PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(error)) => {
+            reference_output_cause(error)
         }
         PackageRunError::Document(AnalyzeDocumentError::Fault) => RunCause::AnalyzeFault,
+        PackageRunError::Document(AnalyzeDocumentError::TemporalSmtOutcome(_)) => {
+            RunCause::AnalyzeFault
+        }
         PackageRunError::Composition { node, refusal } => {
             package_composition_cause(&node, &refusal)
         }
@@ -471,8 +571,10 @@ fn run_package(
         .bind_effect_decisions(items.as_deref().unwrap_or_default(), &documents)
         .map_err(|failure| match failure {
             AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+            AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
             AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
             AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+            AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
         })?;
     Ok(RunResult {
         exit_code: settled.exit_code,
@@ -547,6 +649,12 @@ fn package_input_refusal(
             ),
             locus: None,
         },
+        PendingPackageForm::MultipleTimedPreconditions { node, count } => {
+            RunCause::AnalyzeAmbiguousTimedPrecondition { node, count }
+        }
+        PendingPackageForm::MultipleTimedPostconditions { node, count } => {
+            RunCause::AnalyzeAmbiguousTimedPostcondition { node, count }
+        }
         refusal @ (PendingPackageForm::ProbabilisticNodes(_)
         | PendingPackageForm::Probabilistic(_)
         | PendingPackageForm::SourceModel(_)) => RunCause::AnalyzePackage {
@@ -603,9 +711,9 @@ mod package_intake_tests {
     use super::*;
     use filament_semantic_value::catalog::{CatalogCode, InternalFault};
     use fsl_eval::simulation::model::PendingPackageForm;
-    use fsl_foundation::Span;
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::setting::Setting;
+    use fsl_foundation::Span;
     use fsl_semantics::check::{
         AssemblyCause, AssemblyError, AssemblyRefusal, PackageClauseRefusal,
     };
@@ -674,6 +782,55 @@ mod package_intake_tests {
             "test",
         );
         assert_eq!(cause.code().as_str(), "incomplete_population");
+    }
+
+    /// FR-940-AC-39: ambiguous timed preconditions and postconditions remain
+    /// named unsupported causes instead of being reported as missing code.
+    #[trace("FR-940-AC-39")]
+    #[test]
+    fn timed_clause_ambiguities_keep_distinct_typed_causes() {
+        let node = || fsl_package::CheckedNodeId {
+            package: "test/timed".into(),
+            path: Vec::new(),
+            ordinal: 0,
+        };
+        let precondition = package_input_refusal(
+            PendingPackageForm::MultipleTimedPreconditions {
+                node: node(),
+                count: 2,
+            },
+            "test/timed",
+        );
+        assert!(matches!(
+            precondition,
+            RunCause::AnalyzeAmbiguousTimedPrecondition { count: 2, .. }
+        ));
+        assert_eq!(
+            precondition.code(),
+            fsl_foundation::Code::UnsupportedConstruct
+        );
+        assert!(precondition
+            .to_string()
+            .starts_with("unsupported_construct/ambiguous-timed-precondition:"));
+
+        let postcondition = package_input_refusal(
+            PendingPackageForm::MultipleTimedPostconditions {
+                node: node(),
+                count: 2,
+            },
+            "test/timed",
+        );
+        assert!(matches!(
+            postcondition,
+            RunCause::AnalyzeAmbiguousTimedPostcondition { count: 2, .. }
+        ));
+        assert_eq!(
+            postcondition.code(),
+            fsl_foundation::Code::UnsupportedConstruct
+        );
+        assert!(postcondition
+            .to_string()
+            .starts_with("unsupported_construct/ambiguous-timed-postcondition:"));
     }
 
     /// A real builder domain limit retains its configured bound and limit class.
@@ -804,18 +961,20 @@ fn read<'d>(
         cause => cause,
     })?;
     validate_items(request.items.as_deref())?;
+    let certification = read_certification_override(request.require_certified.take())?;
     if let Some(package) = &request.package {
         let (admitted, mut intake) =
             admit_package(directory, dependent_bytes, &request, package, caller)?;
         let memory = read_memory(&request.memory)?;
         let members = Box::new(read_run_members(&request, &mut intake, caller)?);
-        return Ok(Readout::Package(PackageSelection {
+        return Ok(Readout::Package(Box::new(PackageSelection {
             admitted,
             members,
             memory,
             items: request.items,
             deadline_ms: request.deadline_ms,
-        }));
+            certification_override: certification,
+        })));
     }
     let integer_division = request_integer_division(request.integer_division.take())?;
     let Some(program) = &request.program else {
@@ -828,7 +987,7 @@ fn read<'d>(
             programs: request.libraries.len().saturating_add(1),
             models: request.models.len(),
             observations: request.documents.len(),
-            extensions: 0,
+            extensions: request.extensions.len(),
         },
         dependent_bytes,
     )?;
@@ -838,6 +997,7 @@ fn read<'d>(
         documents,
         mut subject,
         limits,
+        invocation,
     } = read_run_members(&request, &mut intake, caller)?;
     subject.memory.clone_from(&memory);
     let compile = wire::CompileRequest {
@@ -848,7 +1008,7 @@ fn read<'d>(
         },
         refinement_internals: request.refinement_internals,
         libraries: Some(request.libraries),
-        extensions: Vec::new(),
+        extensions: request.extensions,
         clocks: (!request.clocks.is_empty()).then_some(request.clocks),
         output: None,
         handoff: None,
@@ -857,7 +1017,7 @@ fn read<'d>(
         check_mode: filament_semantic_value::checking::CheckMode::Linked,
     };
     Ok(Readout::Source(
-        AnalyzeInput {
+        Box::new(AnalyzeInput {
             source,
             compile,
             documents,
@@ -866,10 +1026,127 @@ fn read<'d>(
             items: request.items,
             limits,
             deadline_ms: request.deadline_ms,
+            certification_override: certification,
             integer_division,
-        },
+            invocation,
+        }),
         intake,
     ))
+}
+
+/// FR-620 "Reading": `require_certified` selects the certification policy.
+#[implements("FR-1052-AC-7")]
+pub(super) fn read_certification(member: Option<serde_json::Value>) -> Result<CertificationPolicy> {
+    Ok(read_certification_override(member)?.unwrap_or(CertificationPolicy::AdmitAny))
+}
+
+/// FR-1052: retain whether the request explicitly selected a certification
+/// policy so an assurance profile can supply the absent-member default.
+pub(super) fn read_certification_override(
+    member: Option<serde_json::Value>,
+) -> Result<Option<CertificationPolicy>> {
+    match member {
+        None => Ok(None),
+        Some(serde_json::Value::Bool(false)) => Ok(Some(CertificationPolicy::AdmitAny)),
+        Some(serde_json::Value::Bool(true)) => Ok(Some(CertificationPolicy::RequireCertified)),
+        Some(_) => Err(invalid(
+            "require_certified",
+            "require_certified must be a boolean",
+        )),
+    }
+}
+
+/// The explicit request policy wins; otherwise the checked assurance role
+/// chooses the default.
+#[implements("FR-1052-AC-17")]
+pub(super) fn certification_from_profile_selections(
+    requested: Option<CertificationPolicy>,
+    selections: &[filament_contract_model::CheckedSelection],
+) -> CertificationPolicy {
+    certification_for_profile(
+        requested,
+        selections.iter().any(|selection| {
+            selection.role == filament_contract_model::CheckedSelectionRole::AssuranceProfile
+                && selection.definition.authority.as_ref() == "agent-ix"
+                && selection.definition.identity.as_ref()
+                    == fsl_semantics::check::AssuranceProfile::Certified.identity()
+        }),
+    )
+}
+
+/// Apply the request override or derive its default from the checked source.
+pub(super) fn certification_for_profile(
+    requested: Option<CertificationPolicy>,
+    profile_selected: bool,
+) -> CertificationPolicy {
+    requested.unwrap_or(if profile_selected {
+        CertificationPolicy::RequireCertified
+    } else {
+        CertificationPolicy::AdmitAny
+    })
+}
+
+#[cfg(test)]
+mod assurance_profile_policy_tests {
+    use super::{certification_for_profile, certification_from_profile_selections};
+    use filament_contract_model::{CheckedArtifactRef, CheckedSelection, CheckedSelectionRole};
+    use fsl_replay::CertificationPolicy;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-3240", "FR-1052-AC-17")]
+    fn profile_default_respects_explicit_overrides_and_exact_lock_identity() {
+        let selected = CheckedSelection {
+            role: CheckedSelectionRole::AssuranceProfile,
+            definition: CheckedArtifactRef {
+                authority: "agent-ix".into(),
+                identity: "filament.assurance.certified/v1".into(),
+            },
+        };
+        let other_authority = CheckedSelection {
+            definition: CheckedArtifactRef {
+                authority: "other".into(),
+                identity: "filament.assurance.certified/v1".into(),
+            },
+            ..selected.clone()
+        };
+        let other_identity = CheckedSelection {
+            definition: CheckedArtifactRef {
+                authority: "agent-ix".into(),
+                identity: "filament.assurance.other/v1".into(),
+            },
+            ..selected.clone()
+        };
+
+        assert_eq!(
+            certification_from_profile_selections(None, std::slice::from_ref(&selected)),
+            CertificationPolicy::RequireCertified
+        );
+        assert_eq!(
+            certification_from_profile_selections(
+                Some(CertificationPolicy::AdmitAny),
+                std::slice::from_ref(&selected)
+            ),
+            CertificationPolicy::AdmitAny
+        );
+        assert_eq!(
+            certification_from_profile_selections(
+                Some(CertificationPolicy::RequireCertified),
+                std::slice::from_ref(&selected)
+            ),
+            CertificationPolicy::RequireCertified
+        );
+        for non_profile in [&other_authority, &other_identity] {
+            assert_eq!(
+                certification_from_profile_selections(None, std::slice::from_ref(non_profile)),
+                CertificationPolicy::AdmitAny
+            );
+        }
+        assert_eq!(
+            certification_for_profile(None, false),
+            CertificationPolicy::AdmitAny
+        );
+    }
 }
 
 /// Read the `native-analyze/1` request at `path`, compile its program,
@@ -974,9 +1251,9 @@ pub fn analyze_with_providers_and_limits(
         })?;
     super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
         let (input, mut intake) = match read(directory, bytes, limits, caller)? {
-            Readout::Source(input, intake) => (input, intake),
+            Readout::Source(input, intake) => (*input, intake),
             Readout::Package(selection) => {
-                return run_package(selection, negotiate, providers, options, cancel);
+                return run_package(*selection, negotiate, providers, options, cancel);
             }
         };
         let mut result = run_input(
@@ -1013,6 +1290,7 @@ pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) ->
     Ok(engines)
 }
 
+#[implements("FR-621-AC-31")]
 fn run_input(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
@@ -1034,7 +1312,9 @@ fn run_input(
         items,
         limits,
         deadline_ms,
+        certification_override,
         integer_division,
+        invocation,
     } = input;
     let routed = RoutedItems {
         documents,
@@ -1043,17 +1323,21 @@ fn run_input(
         items,
         limits,
         deadline_ms,
+        certification: certification_override,
+        invocation,
     };
     let sources = std::slice::from_ref(&source);
     check_sources(
         &compile,
+        None,
         intake,
         sources,
         false,
         caller.spine(),
         integer_division,
         None,
-        |_intake, checked, selections, _, packages, libraries, _, _, _, _| {
+        super::SourceClockSelections::Available,
+        |_intake, checked, selections, _, packages, libraries, _, _, _, _, _| {
             let units = std::iter::once(&source).chain(libraries);
             let settled = settle_items(
                 checked.package(),
@@ -1094,6 +1378,10 @@ pub(super) struct RoutedItems {
     pub limits: AnalyzeLimits,
     /// The run's deadline in milliseconds.
     pub deadline_ms: Option<u64>,
+    /// Which proofs settle `proved` (FR-1052).
+    pub certification: Option<CertificationPolicy>,
+    /// The caller-selected function invocation identity, when required.
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// The FR-620 settlement of `routed` over the compiled `package`: each item
@@ -1107,6 +1395,8 @@ pub(super) struct RoutedItems {
 ///
 /// A whole-request refusal (FR-624) of the subject binding or source
 /// provision, or an internal fault.
+#[implements("FR-480-AC-2")]
+#[implements("FR-620-AC-17")]
 pub(super) fn settle_items<'u>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,
@@ -1131,7 +1421,19 @@ pub(super) fn settle_items<'u>(
             .map_err(|_| RunCause::AnalyzeFault)?;
     }
     check_memory(package, &routed.memory)?;
-    let binding = routed.subject.binding(packages, &routed.documents);
+    let binding = routed
+        .subject
+        .binding_with_source_packages(
+            packages,
+            &routed.documents,
+            package.graph().source_packages(),
+        )
+        .map_err(|ambiguity| RunCause::AnalyzePackage {
+            code: fsl_foundation::diagnostic::Code::AmbiguousDeclaration,
+            cause: Some("ambiguous-name".to_owned()),
+            pointer: None,
+            message: ambiguity.to_string(),
+        })?;
     let resolved = resolve_items(
         package,
         &routed.subject,
@@ -1141,21 +1443,53 @@ pub(super) fn settle_items<'u>(
         &binding,
         &routed.limits,
     );
+    if resolved.iter().any(|resolved| match resolved {
+        ResolvedItem::Claim(claim) => {
+            fsl_analyze::analyze::claim_requires_function_invocation(&claim.item)
+        }
+        ResolvedItem::Simulation(_)
+        | ResolvedItem::Composition(_)
+        | ResolvedItem::Settled { .. } => false,
+    }) && routed.invocation.is_none()
+    {
+        return Err(invalid(
+            "invocation",
+            "a selected function-target replay requires the caller-selected invocation DocumentRef",
+        ));
+    }
+    routed
+        .limits
+        .engines
+        .admit_source_items(
+            package,
+            &binding,
+            routed.items.as_deref().unwrap_or_default(),
+            &resolved,
+        )
+        .map_err(admission_cause)?;
     let run = AnalyzeRun {
+        selections: routed.items.as_deref().unwrap_or_default(),
         package,
         binding,
         provision,
         items: resolved,
         engines: settle.engines,
         limits: routed.limits,
+        certification: certification_for_profile(
+            routed.certification,
+            package.graph().assurance_profile_selected(),
+        ),
+        invocation: routed.invocation.clone(),
     };
     let mut settled = with_deadline(settle.cancel, routed.deadline_ms, || {
         settle_run(run, settle.negotiate, settle.cancel)
     })
     .map_err(|error| match error {
-        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+        AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
+        AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+        AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
     })?;
     settled
         .bind_effect_decisions(
@@ -1164,8 +1498,10 @@ pub(super) fn settle_items<'u>(
         )
         .map_err(|error| match error {
             AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+            AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
             AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
             AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+            AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
         })?;
     Ok(settled)
 }
@@ -1203,6 +1539,8 @@ fn with_deadline<T>(cancel: &Cancel, deadline_ms: Option<u64>, work: impl FnOnce
 /// before any item resolves when a compile member sits beside it, the reader
 /// refuses the bytes, a recorded domain package is not supplied, or a
 /// supplied one is not recorded.
+#[implements("FR-110-AC-16")]
+#[ix_trace_rs::string_edge]
 fn admit_package<'d>(
     directory: &'d Path,
     dependent_bytes: usize,
@@ -1241,7 +1579,7 @@ fn admit_package<'d>(
             programs: 2,
             models: request.models.len(),
             observations: request.documents.len(),
-            extensions: 0,
+            extensions: request.extensions.len(),
         },
         dependent_bytes,
     )?;
@@ -1271,19 +1609,24 @@ fn admit_package<'d>(
         .enumerate()
         .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
         .collect::<Result<Vec<_>>>()?;
-    let supplied = super::package_input_from_selected_models(&request.models, &documents).map_err(
-        |cause| match cause {
-            RunCause::ClauseRequest { member, reason } if member == "models" => {
-                RunCause::AnalyzeRequest { member, reason }
-            }
-            cause => cause,
-        },
-    )?;
+    let supplied = super::package_input_from_selected_models(
+        intake.parser_context(),
+        &request.models,
+        &documents,
+    )
+    .map_err(|cause| match cause {
+        RunCause::ClauseRequest { member, reason } if member == "models" => {
+            RunCause::AnalyzeRequest { member, reason }
+        }
+        cause => cause,
+    })?;
+    let definition_catalog = super::extension_catalog(&request.extensions, &mut intake)?;
     let loaded = super::handoff::admit(
         &mut intake,
         &handoff,
         bytes,
         &supplied,
+        &definition_catalog,
         caller.spine().imports,
     )
     .map_err(super::handoff::AdmissionFailure::for_analyze)?;
@@ -1293,6 +1636,7 @@ fn admit_package<'d>(
             identities: loaded.identities,
             equality: loaded.equality,
             budget: loaded.budget,
+            definition_catalog,
             supplied,
             package_bytes: loaded.bytes,
             identity_bytes: loaded.identity_bytes,
@@ -1314,6 +1658,7 @@ struct AdmittedHandoff {
     identities: fsl_package::ReadIdentityRows,
     equality: Option<fsl_package::ReadEqualityRows>,
     budget: filament_contract_model::NativeJoinBudget,
+    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     /// The request's domain packages, bound to the package's model
     /// selections.
     supplied: fsl_semantics::model::intake::PackageInput,
@@ -1362,7 +1707,7 @@ fn witness_refusal(file: &str, cause: &str, detail: &str) -> RunCause {
 fn read_memory(
     entries: &[serde_json::Value],
 ) -> Result<Vec<fsl_eval::simulation::protocol::MemorySelection>> {
-    use fsl_foundation::MemoryModelName;
+    use filament_semantic_value::memory::MemoryModelName;
 
     entries
         .iter()
@@ -1477,11 +1822,15 @@ struct RunMembers {
     documents: DocumentProvision,
     subject: SubjectSelection,
     limits: AnalyzeLimits,
+    invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// Read `request`'s [`RunMembers`] through `intake`, refusing a malformed
 /// or unprovisioned document, trace or recording and an incomplete
 /// universe as FR-620 states.
+#[implements("FR-1050-AC-9")]
+#[implements("FSpec-FR-520-AC-11")]
+#[implements("FR-620-AC-17")]
 fn read_run_members(
     request: &wire::AnalyzeRequest,
     intake: &mut super::Intake<'_>,
@@ -1490,12 +1839,21 @@ fn read_run_members(
     let documents = read_documents(intake, &request.documents, request.items.as_deref())?;
     let mut limits = analyze_limits(&request.limits, request.deadline_ms);
     caller.apply_to_analyze(&mut limits);
+    limits.diagnostics = request
+        .diagnostics
+        .map(|diagnostics| diagnostics.load_buffering);
     refuse_engine_conflict(request.items.as_deref(), &limits)?;
     let subject = read_subject(request.subject.clone(), &documents)?;
+    if let Some(protocol) = &subject.protocol {
+        protocol
+            .validate_quire_assignments()
+            .map_err(|reason| invalid("subject.protocol.roles", reason))?;
+    }
     Ok(RunMembers {
         documents,
         subject,
         limits,
+        invocation: request.invocation_document_ref()?,
     })
 }
 
@@ -1507,16 +1865,42 @@ pub(super) fn refuse_engine_conflict(
     items: Option<&[ItemSelection]>,
     limits: &AnalyzeLimits,
 ) -> Result<()> {
+    limits.engines.admit_bounds().map_err(admission_cause)?;
     match limits.engines.conflict(items.unwrap_or_default()) {
-        Some((position, setting)) => Err(invalid(
-            &format!("items[{position}]"),
-            format!(
-                "states a limit the caller also set with `--limit {}`; give it once",
-                setting.name()
-            ),
-        )),
+        Some(conflict) => Err(engine_conflict(conflict)),
         None => Ok(()),
     }
+}
+
+/// A run refusal as the command writes it: a caller limit one item also
+/// states, or one no item can carry, is `invalid-request`.
+#[implements("FR-255-AC-49")]
+fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
+    use fsl_analyze::analyze::AnalyzeRefusal;
+    match refusal {
+        AnalyzeRefusal::EngineConflict { position, setting } => {
+            engine_conflict((position, setting))
+        }
+        AnalyzeRefusal::CallerBound { setting, .. } => invalid(
+            setting.name(),
+            format!(
+                "`--limit {}` must be from 1 to 9007199254740991",
+                setting.name()
+            ),
+        ),
+        other => RunCause::AnalyzeRefused(Box::new(other)),
+    }
+}
+
+/// The refusal of the item at `position` stating a limit the caller set too.
+fn engine_conflict((position, setting): (usize, fsl_foundation::Setting)) -> RunCause {
+    invalid(
+        &format!("items[{position}]"),
+        format!(
+            "states a limit the caller also set with `--limit {}`; give it once",
+            setting.name()
+        ),
+    )
 }
 
 /// FR-620's item checks that need no compiled program: `recording` and
@@ -1735,7 +2119,9 @@ pub(super) fn read_documents(
             authority: identity.authority.clone(),
             identity: identity.identity.clone(),
         };
-        if format.as_deref() == Some("filament.protocol-recording/1") {
+        if format.as_deref()
+            == Some(fsl_foundation::wire_format::WireFormat::ProtocolRecording.as_str())
+        {
             recording_documents.insert((reference.authority.clone(), reference.identity.clone()));
         }
         if documents.insert(reference, bytes).is_some() {
@@ -1801,7 +2187,7 @@ pub(super) fn analyze_limits(
     request: &wire::AnalyzeLimits,
     deadline_ms: Option<u64>,
 ) -> AnalyzeLimits {
-    let mut limits = AnalyzeLimits::unbounded();
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut accounting = fsl_replay::AccountingLimits(limits.accounting);
     for (setting, bound) in request.accounting.entries() {
         accounting.set_bound(setting, bound);
@@ -1835,4 +2221,106 @@ pub(super) fn read_subject(
         }
         None => default_subject,
     })
+}
+
+#[cfg(test)]
+mod diagnostic_grant_intake_tests {
+    use super::*;
+    use fsl_foundation::budget::DiagnosticGrant;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    fn grant(cap: u64) -> Value {
+        let count = cap.to_string();
+        json!({
+            "retained_bytes": count,
+            "scalar_limits": {
+                "integer_bits": count, "decimal_digits": count, "scale_expansion": count,
+                "text_input_bytes": count, "text_scalars": count, "normalized_scalars": count,
+                "unit_edges": count, "value_occurrences": count, "work_units": count,
+                "result_units": count
+            },
+            "expansion_limits": {"max_candidates": count}
+        })
+    }
+
+    fn document(package: bool, grant: Value) -> Value {
+        let mut request = json!({"items": [], "diagnostics": {"load_buffering": grant}});
+        if package {
+            request["package"] = json!({"directory": "not-provisioned-handoff"});
+        } else {
+            request["program"] = json!({"source": {
+                "file": "not-provisioned.native", "authority": "test",
+                "identity": "diagnostic-intake", "document": "Diagnostics", "formal_revision": 1
+            }});
+        }
+        json!({"format": "native-analyze/1", "request": request})
+    }
+
+    #[trace("FR-226-AC-13", "FSpec-FR-520-AC-11")]
+    #[test]
+    fn source_and_package_request_readers_retain_explicit_exact_diagnostic_caps() {
+        for package in [false, true] {
+            for cap in [0, u64::MAX] {
+                let original = grant(cap);
+                let encoded = serde_json::to_vec(&document(package, original.clone())).unwrap();
+                let read: wire::AnalyzeRequest = super::super::request(&encoded).unwrap();
+                let grant: DiagnosticGrant = read.diagnostics.unwrap().load_buffering;
+                assert_eq!(serde_json::to_value(grant).unwrap(), original);
+                assert_eq!(grant.scalar_limits.work_units, cap);
+                assert_eq!(grant.retained_bytes, cap);
+                assert_eq!(grant.max_candidates, cap);
+                assert_eq!(read.package.is_some(), package);
+                assert_eq!(read.program.is_some(), !package);
+                let mut intake = intake_with_bytes(
+                    Path::new("/not-provisioned-diagnostic-intake"),
+                    FileCounts {
+                        programs: usize::from(!package),
+                        models: 0,
+                        observations: 0,
+                        extensions: 0,
+                    },
+                    RunLimits::default().dependent_bytes,
+                )
+                .unwrap();
+                let members =
+                    read_run_members(&read, &mut intake, &CommandLimits::analyze()).unwrap();
+                assert_eq!(members.limits.diagnostics, Some(grant));
+            }
+        }
+    }
+
+    #[trace("FR-226-AC-13", "FSpec-FR-520-AC-11")]
+    #[test]
+    fn malformed_diagnostic_caps_refuse_before_source_or_package_intake() {
+        for package in [false, true] {
+            for (pointer, bad, member) in [
+                ("/scalar_limits/work_units", json!(0), "work_units"),
+                ("/retained_bytes", json!(null), "retained_bytes"),
+                (
+                    "/expansion_limits/max_candidates",
+                    json!("18446744073709551616"),
+                    "max_candidates",
+                ),
+            ] {
+                let mut value = grant(1);
+                *value.pointer_mut(pointer).unwrap() = bad;
+                let bytes = serde_json::to_vec(&document(package, value)).unwrap();
+                let Err(cause) = read(
+                    Path::new("/not-provisioned-diagnostic-intake"),
+                    &bytes,
+                    RunLimits::default(),
+                    &CommandLimits::analyze(),
+                ) else {
+                    panic!("a malformed diagnostic cap cannot reach acquisition");
+                };
+                assert_eq!(cause.code(), fsl_foundation::Code::InvalidRequest);
+                let detail = format!("{cause:?}");
+                assert!(
+                    detail.contains("diagnostics") && detail.contains(member),
+                    "{detail}"
+                );
+            }
+        }
+    }
 }

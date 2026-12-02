@@ -16,7 +16,7 @@ relationships:
   - target: ix://agent-ix/filament-spec-language/FR-225
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-331
-    type: references
+    type: depends_on
   - target: ix://agent-ix/filament-specification/FR-370
     type: references
 ---
@@ -988,8 +988,106 @@ fixture, not an invented value. The following state bodies are exact
 ASCII octets, with no invisible suffix. The full key embeds the body
 after the encoded C and comma and ends with one additional `]`.
 
+#### Qualified formula monitor state
+
+For the bounded probability formula shape with a nested eventually/always
+operator, the reached product monitor state SHALL preserve the complete
+member set of its bad-prefix monitor. Its state body SHALL be
+`["qualified-formula-state/v1", members]`, where `members` is a duplicate-free
+array containing, for each member state `s`, one JSON string whose value is
+the UTF-8 decoding of the complete `K_P(S_s)` octets. `P` is the member
+property automaton's context, distinct from the outer qualified monitor's
+rederived item context `C`; `S_s` is that member's `property-state/v1`
+body defined below. `K_P(S_s)` is the same `filament.automaton-state-key/v1` envelope with
+`P` and `S_s` in its context and state positions. The property context is
+`["property-automaton-context/v1", kind, subject, atoms, formula, initial,
+activation]`: `kind` is `bounded`, `safety` or `liveness`; `subject` is
+`ordinary` or `protocol`; `atoms` is the ordered vector of the checked
+formula's `holds` atoms in clause-node order; `formula` is
+`[nodes, has_future, cores]`, the complete deterministic lowered-formula
+context. Each node table entry is `[index,node]`, in index order. Node forms
+are `["constant",bool]`, `["atom",index]`, `["not",operand]`,
+`["and",left,right]`, `["or",left,right]`,
+`["past",kind,window,left-or-null,right]` and
+`["future",kind,window,left-or-null,right]`; a window is
+`["closed",lower,upper]` or `["from",lower]`. `has_future` is the Boolean
+vector for those nodes and `cores` their lower-bound core indexes. `initial`
+is the translation's initial `property-state/v1` body; and `activation` is the ordered
+vector `[when, live, uncounted, activation_root, guarded]`, using JSON `null`
+for any absent member and a Boolean when `guarded` applies. All indexes inside `P`
+are canonical decimal strings local to those ordered vectors or tables,
+never reached-state ids. These values are rederived from the checked formula
+and item; a member key is not copied from provider input. Thus each member
+string includes the automaton-key discriminator and its own property
+context, while the outer `K_C` adds the checked root, profile, activation and
+binding. Sort
+`members` by the complete member-key octets in ascending unsigned
+lexicographic order before encoding. The empty member set is `[]`. The outer
+`K_C` does not replace or omit any member's `P`. Local member ids,
+discovery order, caches and a digest of the member set are not state facts.
+
+For the admitted `eventually[0,100] always[0,10] holds(P)` formula, the
+lowered node table is exactly the atom at index 0, its `not` at 1, the
+positive `always[0,10]` at 2 (operand 0), its dual `eventually[0,10]` at 3
+(operand 1), the positive `eventually[0,100]` at 4 (operand 2), and its dual
+`always[0,100]` at 5 (operand 3). The atom's letter index is 0; `atoms`
+contains its checked formula-node index. Both lower bounds are zero, so
+`cores` is `["0","1","2","3","4","5"]`, and `has_future` is
+`[false,false,true,true,true,true]`. The initial body is
+`["property-state/v1",["4"],[],[],[]]`; all five activation members are
+null. This fixes the complete property context independently of a producer's
+lowering or reached-state numbering.
+
+A reached member body is `["property-state/v1",must,counters,shifts,memory]`.
+For this admitted formula `must`, `shifts` and `memory` are empty after each
+observation. A still available outer choice with `d` counted positions left
+is the one counter `["4","deadline",true,d]`; a selected inner obligation
+with `d` positions left is `["2","extent",true,d]`. Each is a separate
+member with that single counter. A completed inner obligation contributes
+the empty-counter member `["property-state/v1",[],[],[],[]]`, which remains
+present on later observations. No member id is encoded.
+
+Read position zero as well as both closed endpoints. An outer choice may
+start the inner obligation at every position from 0 through 100, retaining
+the later outer choices until that endpoint. A true letter starts an inner
+obligation with distance 10; each subsequent true letter reduces its distance
+by one, and the eleventh consecutive true letter completes it. A false
+letter removes every unfinished inner obligation. Thus at position 0 a
+false letter leaves only outer distance 100; a true letter leaves that
+member and inner distance 10. At position 100, a true letter can start the
+last inner obligation; at 110 its eleventh true letter settles acceptance.
+An outer distance `d` contributes rank `11*d`, an inner distance `d` rank
+`d`; an undecided subset has their maximum, while a decided verdict has
+rank zero. On a terminal trace all remaining letters through the horizon
+are false, so an undecided monitor rejects. These are semantic and byte
+oracles for the checker, not calls to the producer's monitor or key writer.
+
+For a settled qualified formula decision, the state body is
+`["qualified-formula-state/v1",["decided",accepted]]`, with `accepted` a JSON
+Boolean. This decision body is distinct from a reached member set and carries
+no remaining horizon. `K_C` applies to both forms. When an inner key is
+embedded as a member string, RFC 8785 JSON string escaping applies to its
+quotes and other characters; it is the exact UTF-8 text of the inner key,
+not its base64url transport.
+
+The qualified vector oracle is compositional and hand-derivable from the
+member and outer contexts: for any reached member bodies `S_1,...,S_n`, first
+compute each exact member string `q_i` as the UTF-8 text of `K_P(S_i)`, sort
+the `q_i` by their complete UTF-8 octets, then encode
+`["filament.automaton-state-key/v1",C,["qualified-formula-state/v1",[q_1,...,q_n]]]`
+as one JCS value. In particular, an empty member set has the exact outer
+state body `["qualified-formula-state/v1",[]]`, and a settled-true decision
+has body `["qualified-formula-state/v1",["decided",true]]`. These bodies
+and their full `K_C` octets SHALL be checked independently of the encoder
+under test. Reversing member insertion order SHALL leave the complete octets
+equal; changing one member key SHALL change them.
+
 | Checked situation | Exact state-body octets / required relation |
 | --- | --- |
+| Qualified nested eventually/always formula with an empty bad-prefix member set | `["qualified-formula-state/v1",[]]`; the complete key is `K_C` of this exact body under the checked formula's context. |
+| Qualified nested eventually/always formula settled true | `["qualified-formula-state/v1",["decided",true]]`; the complete key is `K_C` of this exact body under the checked formula's context. |
+| Qualified formula with reached member bodies `S_1,...,S_n` | The complete key is the compositional vector above with each `q_i` independently derived as the full property-context-bearing `K_P(S_i)` text; reversed member insertion order produces equal bytes. |
+| Two-context encoding oracle (codec only; not a request-admission vector) | With `C_0 = [["deadlock-freedom"],"filament.temporal.infinite-trace/v1","infinite",[]]`, `P_0 = ["property-automaton-context/v1","bounded","ordinary",[],[[["0",["constant",true]],["1",["constant",false]]],[false,false],["0","1"]],[[],[],[],[]],[null,null,null,null,null]]`, and member bodies `S_1 = [[[[],"positive"]],[],[],[]]` and `S_2 = [[],[],[],[]]`, the complete outer key is the exact byte string below; the sorted member order is `S_1,S_2`. |
 | `always holds(false)` bad prefix, TP-1 | `["safety",[]]` |
 | `always holds(true)`, TP-1, after a position | `["safety",[[[[[],"positive"]],[],[],[]]]]`; the retained root G obligation is carried. |
 | TP-4 `eventually holds(p)` `on each`, before selection | `["each-buchi","waiting",[[],[],[],[]]]`; the context activation is `"each"`. |
@@ -1020,6 +1118,14 @@ parameter-free; its binding is exactly `[]`. Replacing the profile with
 refuses for this derived item. Changing only the activation to `origin`
 also refuses. The clause-root lexical vector above independently checks
 string ordinal zero/max versus number zero/overflow.
+
+The two-context encoding oracle's complete outer key is shown as ASCII below;
+it tests JSON string escaping and member order only, and makes no claim that
+`C_0` admits a qualified probability item:
+
+```json
+["filament.automaton-state-key/v1",[["deadlock-freedom"],"filament.temporal.infinite-trace/v1","infinite",[]],["qualified-formula-state/v1",["[\"filament.automaton-state-key/v1\",[\"property-automaton-context/v1\",\"bounded\",\"ordinary\",[],[[[\"0\",[\"constant\",true]],[\"1\",[\"constant\",false]]],[false,false],[\"0\",\"1\"]],[[],[],[],[]],[null,null,null,null,null]],[[[[],\"positive\"]],[],[],[]]]","[\"filament.automaton-state-key/v1\",[\"property-automaton-context/v1\",\"bounded\",\"ordinary\",[],[[[\"0\",[\"constant\",true]],[\"1\",[\"constant\",false]]],[false,false],[\"0\",\"1\"]],[[],[],[],[]],[null,null,null,null,null]],[[],[],[],[]]]"]]]
+```
 
 Additional semantic vectors: for `p until[1,*] q`, p false at origin and
 q true at distance one accepts, as finite `p until[1,1] q` on the same
@@ -1074,6 +1180,14 @@ different materialization orders SHALL produce identical full octets.
   FR-127 settles it `Incomplete` with those same fields.
 
 ## Behavior
+
+For FR-621's source-analysis exception, identity resolution MAY use the
+canonical emitter's retained typed declaration-identity table for an
+available temporal, state-graph or hyper claim. This SHALL change neither
+the subject admission nor the production letters, expansion, certificate
+context or certificate checks. An unavailable or unresolved identity SHALL
+NOT be accepted as a checked proof. Byte-package inputs remain strictly
+admitted; the retained graph is no evaluation package.
 
 - The checker SHALL rebuild the item's property automaton with
   `fsl-eval`'s translation, and SHALL read nothing from the engine but the
@@ -1171,8 +1285,8 @@ Note: a rejected certificate settles `inconclusive`, `CertificateRejected`
 |----|----------|--------------|
 | FR-338-AC-1 | Accepted vector: over ADR-018 §6's subject, FR-126-AC-2's TP-1 claim `always holds(c.versionNumber <= 1000)` returns `Holds` with a `ClosureCertificate` of its explored product states, and `check_closure` accepts it. | Test (TC-525) |
 | FR-338-AC-2 | Rejected vectors: AC-1's certificate with the product state for model state `(1, 0)` removed is rejected `SuccessorMissing` at that state; with the initial product state removed, `InitialMissing` at it; over the `Counter` subject with no `terminal` declaration, a certificate holding every reachable state, offered for the deadlock-freedom item, is rejected `BadState` at value 3 (deadlocked), while the same certificate for `always holds(c.value <= 3)` is accepted, since the deadlock at 3 changes no authored claim (ADR-018 DL-6). | Test (TC-525) |
-| FR-338-AC-3 | Over the `Counter` subject with `pre CanInc { 6 mod (2 - self.value) >= 0 }`, a certificate holding values 0 to 2 for `always holds(true)` is rejected `BadState` at value 2, whose expansion records `ContractUndetermined` for the undefined `pre CanInc`. | Test (TC-525) |
-| FR-338-AC-4 | The canonical octet vectors have exactly the specified state bodies and full `K_C` octets; reversing subset/window insertion order leaves bytes equal, distinct occurrence paths and differing live facts leave bytes unequal, and no graph enumeration index enters the key. | Test |
+| FR-338-AC-3 | Over the `Counter` subject with `pre CanInc { odd_value(self.value) }`, where `function odd_value using v(n: Int[0, 3]): Boolean pure { 6 mod (2 - n) >= 0 }` has its body checked under `CheckMode::Kernel` and the Linked precondition calls it (FR-495-AC-3, FR-952), a certificate holding values 0 to 2 for `always holds(true)` is rejected `BadState` at value 2, whose expansion records `ContractUndetermined` for the undefined `pre CanInc`. | Test (TC-525) |
+| FR-338-AC-4 | The canonical octet vectors have exactly the specified ordinary and qualified formula state bodies and full `K_C` octets; qualified member strings contain complete property-context-bearing `K_P` keys and sort by their unsigned octets; reversing subset/window/member insertion order leaves bytes equal, distinct occurrence paths and differing live facts leave bytes unequal, and no graph or monitor enumeration index enters the key. | Test (TC-525) |
 | FR-338-AC-5 | Each listed admission negative refuses before the key is used for membership: a waiting `each-buchi` state carrying the well-formed shift window of its checked `eventually[1,*]` root, a `buchi` state under an unguarded `on each` context, an `each-buchi` state under an origin or `each-when` context, and a TP-4 key under a timed profile are refused; a same-shaped state under a foreign item, profile or activation is not admitted by the original context. | Test |
 | FR-338-AC-6 | `eventually[0,1] p` on origin with p false then true advances to accept, false then false to reject; the final counted-distance region and terminal false-extension give the evaluator's same result; zero-distance protocol steps read letters without reducing debts, open-upper until/release retain IV-2 prefix semantics, and an ordinary open-upper `F/U[a,open]` gains its least-fixed-point acceptance set only after the lower shift completes; the non-progress lasso vectors distinguish starvation from actual counted progress without invented fairness, and on each retains an older unfulfilled activation after creating a new one; auxiliary exhaustion/cancellation returns typed Stopped with exact limit/value/setting/source and settles Incomplete rather than a certificate defect. | Test |
 | FR-338-AC-7 | Canonical keys retain past memory, general offset sets, shifts and Büchi acceptance facts; changing any fact affecting a future move changes the key, while common IV-3 subsumption produces one identical counter key. u64::MAX bounds and b+1 saturation remain exact, and a reached resource budget yields no truncated key. | Analysis |
@@ -1193,7 +1307,7 @@ Note: a rejected certificate settles `inconclusive`, `CertificateRejected`
 | FR-338-AC-27 | Capture vectors. FR-337-AC-12's `on origin` monitor `always holds(c.value >= n)` with `capture n: Int[0, 3] = c.value;` returns `Holds` with a certificate whose every obligation ends in `["captures", [[<n node>, <Int 0>]], null]`, accepted by the checker; the same certificate with that vector replaced by one holding 1, with the vector omitted, or with a second member for an unread capture is rejected `ShapeMismatch` at the first such `ProductState`. Over FSpec FR-828-AC-8's `Once` protocol, the message obligation's keys carry `bound` `["instance","0","live"]` until the step that removes the first instance and `["instance","0","removed"]` with the captured message replaced by `null` after it, so the states after the two lifetimes' removals coincide; a certificate keeping the dead message is rejected `ShapeMismatch`. A clause reading no capture yields keys byte-equal to those it yielded before capture vectors existed. FSpec FR-828-AC-8's `on origin` variant over an `on each` `Once` has context `activation` `"each-activate"`. | Test (TC-525) |
 | FR-338-AC-28 | Bounded `on each` windows. Over the Counter subject (values 0 to 3, then the terminal state), `on each eventually[0,2] holds(c.value >= 2)` returns `Holds` whose certificate holds value 0 with body `["bounded",["each"],[[[],[],[[[],"positive","deadline","2"]],[]]]]`, value 1 with deadline `"1"` (the older deadline of two live activations) and values 2 and 3 with body `["bounded",["each"],[[[],[],[],[]]]]`, and `check_closure` accepts it; the same certificate with the value-1 state under deadline `"2"`, with a clock `["each","1"]` or `["origin","1"]` or with a second window or branch in any state is rejected (`SuccessorMissing` at the value-1 product state for the first, `ShapeMismatch` at the least refused state for the others). `on each always[0,0] holds(c.value <= 3)` is accepted with every value under extent `"0"`, and the same certificate with an extent of `"1"` is rejected `ShapeMismatch`. `on each always[0,1] holds(c.value <= 3)` is refuted, a certificate of the extent states being rejected `BadState` at the terminal state. | Test (TC-525) |
 | FR-338-AC-29 | TP-3 safety branches. Over the Counter subject (values 0 to 3, then the terminal stutter), an infinite-trace `on origin` TP-3 clause returns `Holds` whose certificate keys each explored model state with the `["safety", branches]` body of the bad-prefix monitor state it was read to, and `check_closure` accepts it. For `always (holds(p) implies once[1,1] holds(q))` the state after a position at which `q` holds has body `["safety",[[[[[],"positive"]],[[["0","1"],"history",[[["0","1","0"],["1"]]]]],[],[]]]]`, and after a further position at which `q` is false the offsets are `[]`; for `always (holds(p) implies eventually[0,2] holds(q))` the state after a position at which `p` holds and `q` does not has the window `[["0","1"],"positive","deadline","2"]`, then `"1"`, and a position at which `q` holds clears it. The certificate with one reached product state removed is rejected `SuccessorMissing` at it, and with that state's key replaced by another reached state's key, `SuccessorMissing` at the reached state; the empty certificate offered for a clause violated at the origin, or whose atom is undefined there, is rejected `BadState` at the origin under `["safety",[]]`; a certificate offered for a clause violated later, or whose atom is undefined at a later model state, is rejected `BadState` at that model state under `["safety",[]]`. | Test (TC-525) |
-| FR-338-AC-30 | Unguarded `on each` TP-3. Over the Counter subject (values 0 to 3, then the terminal stutter), the infinite-trace clause `on each (q: Counter)` with the body `holds(c.value = 1) implies once[1,1] holds(c.value = 0)` returns `Holds` whose certificate keys every product state with activation `"infinite"` and a `["safety", branches]` body, and `check_closure` accepts it, so FR-127 settles `proved`, `Certified`. Each of these clauses, `on each (q: Counter)`, returns `Violated`, and a certificate keyed under that clause's own context that holds the states its engine walk reached is rejected `BadState` at the stated model state under `["safety",[]]`: the body `holds(c.value = 2) implies once[1,1] holds(c.value = 0)`, prefix `0 -inc-> 1 -inc-> 2`, at model state 2, since the activation at position 2 reads position 1; the body `holds(c.value = 3) implies once[1,1] holds(c.value = 2)`, at the terminal stutter at model state 3, whose previous position holds 3 (FR-1030-AC-5); and the body `holds(c.value <= 1) implies eventually[0,2] holds(c.value = 3)`, prefix `0 -inc-> 1 -inc-> 2`, at model state 2, because the activation at position 0 keeps its earlier deadline `"2"` although the newer activation at position 1 would be satisfied at position 3, so a checker that keeps only the newest activation's window accepts it wrongly. The accepted clause's certificate offered under the root of any of these other clauses is a foreign context and is rejected `ShapeMismatch` at the least refused product state, never `BadState`. The accepted certificate with one reached product state removed is rejected `SuccessorMissing` at it, and with every key's activation replaced by `"each"`, `ShapeMismatch` at the least refused product state. With the guard `when (c.value >= 2)` (activation `"each-when"`, FR-337-AC-6's package form) and the body `holds(c.value = 2) implies once[1,1] holds(c.value = 1)`, `Holds` carries a certificate that `check_closure` accepts. Failure domain, over the accepted clause: with `max_states` one below the product states its closure holds, the check returns `Stopped(LimitReached{MaxStates, value, setting})` with the consumed value and the request's setting (FR-339-AC-6), which FR-127 settles `incomplete`; cancelled with source `Requested` after its first charge it returns `Stopped(Cancelled{source: Requested})`, settled `incomplete`; neither is `Rejected` nor `Accepted`. With the atom `c.value = 1` read undefined at model state 2 by the test's letter seam (FR-126-AC-16's form), the engine ends the run with `kind: UndefinedEvaluation` at position 2 and a certificate under the clause's own context is rejected `BadState` at model state 2 under `["safety",[]]`, as an undefined atom is under `on origin` (AC-29). | Test (TC-525) |
+| FR-338-AC-30 | Unguarded `on each` TP-3. Over the Counter subject (values 0 to 3, then the terminal stutter), the infinite-trace clause `on each (q: Counter)` with the body `holds(c.value = 1) implies once[1,1] holds(c.value = 0)` returns `Holds` whose certificate keys every product state with activation `"infinite"` and a `["safety", branches]` body, and `check_closure` accepts it, so FR-127 settles `proved`, `Certified`. Each of these clauses, `on each (q: Counter)`, returns `Violated`, and a certificate keyed under that clause's own context that holds the states its engine walk reached is rejected `BadState` at the stated model state under `["safety",[]]`: the body `holds(c.value = 2) implies once[1,1] holds(c.value = 0)`, prefix `0 -inc-> 1 -inc-> 2`, at model state 2, since the activation at position 2 reads position 1; the body `holds(c.value = 3) implies once[1,1] holds(c.value = 2)`, at the terminal stutter at model state 3, whose previous position holds 3 (FR-1030-AC-5); and the body `holds(c.value <= 1) implies eventually[0,2] holds(c.value = 3)`, prefix `0 -inc-> 1 -inc-> 2`, at model state 2, because the activation at position 0 keeps its earlier deadline `"2"` although the newer activation at position 1 would be satisfied at position 3, so a checker that keeps only the newest activation's window accepts it wrongly. The accepted clause's certificate offered under the root of any of these other clauses is a foreign context and is rejected `ShapeMismatch` at the least refused product state, never `BadState`. The accepted certificate with one reached product state removed is rejected `SuccessorMissing` at it, and with every key's activation replaced by `"each"`, `ShapeMismatch` at the least refused product state. With the guard `when (c.value >= 2)` (activation `"each-when"`, FR-337-AC-6's package form) and the body `holds(c.value = 2) implies once[1,1] holds(c.value = 1)`, `Holds` carries a certificate that `check_closure` accepts. Failure domain, over the accepted clause: with `max_states` one below the product states its closure holds, the check returns `Stopped(LimitReached{MaxStates, value, setting})` with the consumed value and the request's setting (FR-339-AC-6), which FR-127 settles `incomplete`; cancelled with source `Requested` after its first charge it returns `Stopped(Cancelled{source: Requested})`, settled `incomplete`; neither is `Rejected` nor `Accepted`. For the package-authored Kernel function `odd_value(n: Int[0, 3]): Boolean pure { 6 mod (2 - n) >= 0 }` and the body `not holds(odd_value(c.value)) implies once[1,1] holds(c.value = 0)`, the antecedent is false at values 0 and 1 and its atom is undefined at model state 2. The engine ends the run with `kind: UndefinedEvaluation` at position 2 and a certificate under the clause's own context is rejected `BadState` at model state 2 under `["safety",[]]`, as an undefined atom is under `on origin` (AC-29). | Test (TC-525) |
 | FR-338-AC-31 | TP-3 over a protocol subject, from a source run and from the S4 checked package, with the same value, certification and checker verdict. Over ADR-027 §7's repaired `Fill`, whose counted steps are `attempt(B)` and `attempt(A)` and whose `fork`, `join` and `finish` are uncounted (FR-213-AC-1): (past) the clause `always (holds(k.v = 0) implies not once[1,2] holds(k.v >= 1))` returns `Holds` with a certificate whose keys carry a `[o,"distance-history",buckets,null]` entry for `once[1,2]` in the `past` member, whose protocol components are cycle keys, and `check_protocol_closure` accepts it, so FR-127 settles `proved`, `Certified`; the key after `fork` keeps every bucket distance of the key before it, and the key after an `attempt` raises each bucket distance by one and adds a distance-zero bucket (counted steps only); the certificate with that post-`attempt` key replaced by the pre-`attempt` key is rejected `SuccessorMissing` at the reached state. (future) `always (holds(k.v = 0) implies eventually[0,2] holds(k.v >= 2))` returns `Holds` whose key after `fork` carries the `deadline` window `"2"` of its older activation, equal to the initial key's, accepted, and the clause with `eventually[0,1] holds(k.v = 3)` in its place returns `Violated` with a prefix on which no position at counted distance 0 or 1 from position 0 has `k.v = 3` (FR-213-AC-3), an offered certificate under that clause's own context being rejected `BadState` under `["safety",[]]`; the accepted certificate with every key's activation replaced by `"each"` is rejected `ShapeMismatch`. Over FR-205-AC-10's `Echo`, whose `duplicate` and `lose` steps are uncounted and whose atoms are constant: the clause `over (c: M::Cell)` `on each (q: M::Cell)` with the body `holds(c.v = 0) implies eventually[1,2] holds(c.v = 0)` has open debt only at an activation after the origin, since the origin's debt is discharged by the counted `send`; the certificate holding every reached product state of the run, with cycle keys, is offered under two requests. Over the default package, whose root scheduler constraint the `duplicate`, `lose` loop never takes while `Rcv` stays enabled (FR-329-AC-10), the loop is unfair, so `check_protocol_closure` accepts it and FR-127 settles `proved`, `Certified`. Over the package that declares `scheduling adversarial` the loop is fair, the engine returns `Violated` with prefix `send(Snd)` and loop `duplicate(ch, delivery 0)`, `lose(ch, delivery 0)` that FR-128 replays, and the same certificate is rejected `WitnessFails` at the canonical first product-state locus of the first passing auxiliary component, ordered by complete product-state then auxiliary bytes (not at the origin); a checker that starts the negated root only at the origin accepts it wrongly. A request whose `max_store_buffer`, `max_messages` or `max_live_instances` differs from the run's is checked as FR-338-AC-21 and AC-22 state; `max_states` one below the closure's product states stops `LimitReached{MaxStates, ..}`, settled `incomplete`. | Test (TC-525) |
 
 ## Dependencies

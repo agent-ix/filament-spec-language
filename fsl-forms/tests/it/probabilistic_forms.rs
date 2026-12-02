@@ -3,12 +3,13 @@
 //! `reward`, `workload` and the `probabilistic` claim -- on real complete-V1
 //! source through `fsl_cst::parse` and `build_unit` (TC-890, TC-1077).
 
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::temporal::TemporalOperator;
 use fsl_forms::{
     build_unit, ActivationForm, BoundOp, ConfidenceKey, DeclarationForm, DelayDistributionForm,
     DelayForm, EventForm, ExactValueForm, ExactValueKind, ExpectedQuantity, ExprNode,
-    ExpressionForm, FairnessGranularity, FairnessKind, HorizonForm, MeasureForm, ParsedUnit,
-    ProbabilisticBody, ProbabilisticForm, RandomForm, RewardForm, SchedulerForm, TemporalNodeForm,
-    TemporalOperator, WorkloadForm,
+    ExpressionForm, HorizonForm, MeasureForm, ParsedUnit, ProbabilisticBody, ProbabilisticForm,
+    RandomForm, RewardForm, SchedulerForm, TemporalNodeForm, WorkloadForm,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
@@ -28,7 +29,9 @@ fn header(profile: &str, padding: usize) -> String {
 }
 
 fn parse(text: &str) -> fsl_cst::ParsedSource {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

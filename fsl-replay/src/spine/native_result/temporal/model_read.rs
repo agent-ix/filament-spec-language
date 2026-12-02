@@ -1,36 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Structural model-arm members of FR-267's temporal result reader.
 
-use base64::Engine;
 use filament_exact::{ObjectId, ObjectReference, UniverseId};
 use filament_semantic_value::model_transition::ModelTransition;
-use serde::{Deserialize, Deserializer};
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::EffectiveIdRead;
-
-/// A model state key's canonical unpadded base64url spelling.
-/// Reading it checks the encoding, not membership in the supplied model.
-#[derive(Debug, Deserialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct StateRead {
-    #[serde(deserialize_with = "state_key")]
-    key: String,
-}
-
-impl StateRead {
-    /// The exact canonical base64url spelling in the result.
-    pub fn key(&self) -> &str {
-        &self.key
-    }
-}
-
-fn state_key<'de, D: Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
-    let key = String::deserialize(decoder)?;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(&key)
-        .map_err(serde::de::Error::custom)?;
-    Ok(key)
-}
+use crate::shared_wire::{StateLocus, TransitionIdentity};
 
 /// The existing canonical typed reference bound to a model clause's `over`.
 #[derive(Debug, Deserialize)]
@@ -64,7 +41,9 @@ enum ReferenceTag {
 }
 
 fn object_identity<'de, D: Deserializer<'de>>(decoder: D) -> Result<ObjectId, D::Error> {
-    ObjectId::new(String::deserialize(decoder)?).map_err(serde::de::Error::custom)
+    let identity = crate::shared_wire::identity_from_wire(&String::deserialize(decoder)?)
+        .ok_or_else(|| serde::de::Error::custom("expected lowercase hex identity bytes"))?;
+    ObjectId::new(identity).map_err(serde::de::Error::custom)
 }
 
 fn universe<'de, D: Deserializer<'de>>(decoder: D) -> Result<UniverseId, D::Error> {
@@ -73,21 +52,39 @@ fn universe<'de, D: Deserializer<'de>>(decoder: D) -> Result<UniverseId, D::Erro
         .map_err(|_| serde::de::Error::custom("expected a closed universe node identity"))
 }
 
-/// One structurally checked source-model transition and its post-state key.
-#[derive(Debug, Deserialize)]
+/// One structurally checked model step: the transition identity and its
+/// post-state key. FSpec FR-393's graph step also writes `type`, and a timed
+/// path's step its `delay`; FR-267's temporal result steps write neither.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelStepRead {
-    /// The source operation or terminal stutter identity.
+    /// A graph step's `type`.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<StepTag>,
+    /// The source operation, task transition or terminal stutter identity.
     pub transition: ModelTransitionRead,
     /// The recorded post-state key, without successor authentication.
-    pub post_state: StateRead,
+    pub post_state: StateLocus,
+    /// The time that passes before the transition, as a `Rational` object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay: Option<serde_json::Value>,
 }
 
-/// The two transition identities admitted by an authored model clause run.
-#[derive(Debug)]
+/// A graph step's `type`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StepTag {
+    /// `step`.
+    Step,
+}
+
+/// The transition identities a model step names.
+#[derive(Clone, Debug)]
 pub enum ModelTransitionRead {
     /// The existing closed, typed source-operation identity.
     Transition(ModelTransition),
+    /// FSpec FR-181's task-transition identity.
+    Task(Box<crate::outcome::TaskTransitionWire>),
     /// The one terminal stutter identity, which carries no other members.
     TerminalStutter,
 }
@@ -112,9 +109,30 @@ impl<'de> Deserialize<'de> for ModelTransitionRead {
             let TerminalTag::TerminalStutter = terminal.kind;
             return Ok(Self::TerminalStutter);
         }
+        if value.get("type").and_then(serde_json::Value::as_str) == Some("task-transition") {
+            return serde_json::from_value(value)
+                .map(|task| Self::Task(Box::new(task)))
+                .map_err(serde::de::Error::custom);
+        }
         crate::certificate::task_product::source_transition(&value, "")
             .map(Self::Transition)
             .map_err(serde::de::Error::custom)
+    }
+}
+
+impl Serialize for ModelTransitionRead {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Transition(transition) => {
+                TransitionIdentity::borrowed(transition).serialize(serializer)
+            }
+            Self::Task(task) => task.serialize(serializer),
+            Self::TerminalStutter => {
+                let mut written = serializer.serialize_struct("TerminalStutter", 1)?;
+                written.serialize_field("type", "terminal-stutter")?;
+                written.end()
+            }
+        }
     }
 }
 
@@ -125,6 +143,7 @@ mod tests {
 
     use super::super::{decode, validate_counterexample, CounterexampleRead, TemporalRecord};
     use super::*;
+    use base64::Engine as _;
 
     // These fixtures establish structural read behavior only. A valid key or
     // reference can still fail the model's separate semantic replay checks.
@@ -143,8 +162,12 @@ mod tests {
             ),
             ObjectId::new("a").expect("a nonempty authored object identity"),
         );
-        fsl_eval::simulation::model::value_json(&filament_exact::Value::Reference(reference))
-            .expect("the existing canonical producer encodes the reference")
+        let mut written =
+            fsl_eval::simulation::model::value_json(&filament_exact::Value::Reference(reference))
+                .expect("the existing canonical producer encodes the reference");
+        // FSpec FR-181: the UTF-8 bytes of "a" in lowercase hexadecimal.
+        written["identity"] = json!("61");
+        written
     }
 
     fn state(octets: &[u8]) -> Value {
@@ -177,15 +200,38 @@ mod tests {
                 .map_err(|error| error.to_string())?;
         let counterexample = match record {
             TemporalRecord::Violated { counterexample, .. }
-            | TemporalRecord::Undefined {
-                counterexample: Some(counterexample),
-                ..
-            } => counterexample,
+            | TemporalRecord::Undefined { counterexample, .. } => counterexample,
             other => panic!("expected a carried counterexample: {other:?}"),
         };
         validate_counterexample(&counterexample, position, reason)
             .map_err(|error| error.to_string())?;
         Ok(counterexample)
+    }
+
+    /// FR-267-AC-30, FR-120-AC-39: the model arm reads a source step's written
+    /// `node` URI and a written name as that name's JSON string; resolving the
+    /// URI to a declaration identity text needs the checked package, which the
+    /// native result reader does not hold.
+    #[test]
+    #[trace("TC-1160", "FR-267-AC-30", "TC-471", "FR-120-AC-39")]
+    fn a_source_step_reads_back_its_declaration_identity() {
+        for (written, identity) in [
+            (
+                "ix://test/counters/Counter/increment",
+                r#""ix://test/counters/Counter/increment""#,
+            ),
+            ("tick", r#""tick""#),
+        ] {
+            let mut value = model();
+            value["prefix"][0]["transition"] = json!({"type": "transition", "operation": written,
+                "receiver": null, "arguments": []});
+            let read = read(&value, 1, None).expect("a structurally valid model counterexample");
+            let step = read.model_prefix().next().expect("the prefix step");
+            let ModelTransitionRead::Transition(transition) = &step.transition else {
+                panic!("a transition");
+            };
+            assert_eq!(transition.operation(), identity, "{written}");
+        }
     }
 
     #[test]
@@ -206,7 +252,7 @@ mod tests {
             .next()
             .expect("the recorded prefix step");
         assert_eq!(
-            step.post_state.key(),
+            step.post_state.key_text(),
             value["prefix"][0]["post_state"]["key"].as_str().unwrap()
         );
         assert!(matches!(
@@ -219,7 +265,9 @@ mod tests {
             .typed();
         let encoded = fsl_eval::simulation::model::reference_canonical_text(&reference)
             .expect("canonical reference");
-        assert_eq!(serde_json::from_str::<Value>(&encoded).unwrap(), binding());
+        let mut expected = binding();
+        expected["identity"] = json!("a");
+        assert_eq!(serde_json::from_str::<Value>(&encoded).unwrap(), expected);
     }
 
     #[test]
@@ -238,7 +286,7 @@ mod tests {
             ModelTransitionRead::TerminalStutter
         ));
         assert_eq!(
-            terminal.post_state.key(),
+            terminal.post_state.key_text(),
             state(b"[0,[]]")["key"].as_str().unwrap()
         );
     }
@@ -394,7 +442,10 @@ mod tests {
         let parsed =
             read(&value, 1, Some("division-by-zero")).expect("a finite model undefined prefix");
         assert_eq!(
-            parsed.undefined_state().expect("the model locus").key(),
+            parsed
+                .undefined_state()
+                .expect("the model locus")
+                .key_text(),
             state(b"[1,[]]")["key"].as_str().unwrap()
         );
         for identity in [

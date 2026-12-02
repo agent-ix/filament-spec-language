@@ -9,10 +9,10 @@ use std::collections::BTreeMap;
 use filament_exact::{Integer, ScalarLimits, Value};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
-    CanonicalAssignment, DependencyInput, EnvelopeSource, Identifier, NoPayload, ProfileSelection,
-    QualifiedName, ReplayLimits, ReplayRequest, ReplayRequestWire, RequestTargetWire,
-    ScalarOutcome, StateEnvironment, TracePosition, ValueClaim, ValueParityResult, WitnessEnvelope,
-    WitnessValue, call_site, replay_value_parity,
+    call_site, replay_value_parity, CanonicalAssignment, DependencyInput, EnvelopeSource,
+    Identifier, NoPayload, ProfileSelection, QualifiedName, ReplayLimits, ReplayRequest,
+    ReplayRequestWire, RequestTargetWire, ScalarOutcome, StateEnvironment, TracePosition,
+    ValueClaim, ValueParityResult, WitnessEnvelope, WitnessValue,
 };
 use fsl_replay::{ReplayTargetMembers, WitnessPacket};
 use ix_trace_rs::trace;
@@ -70,6 +70,7 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
     let source = uc();
     let located = call_site(
+        &fsl_cst::ParserContext::new(),
         source_identity(),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "uc.native", source.as_bytes()),
         [document],
@@ -128,6 +129,18 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(inc(), envelope.occurrence_key().clone()),
         source: envelope.source().clone().into(),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: envelope.obligation_identity(),
         backend: envelope.backend().as_str().to_owned(),
         state_environment: StateEnvironment::new(vec![]),

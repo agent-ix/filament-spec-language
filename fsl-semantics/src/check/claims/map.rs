@@ -14,12 +14,13 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use fsl_foundation::source::node_table::{DebugTable, DebugWith, With, standalone};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, With};
+use ix_trace_rs::implements;
 
-use super::RequirementRecord;
-use crate::check::Capability;
+use super::{PathConditionBuilder, RequirementRecord};
 use crate::check::key_order;
+use crate::check::Capability;
 
 /// Requirement records keyed by occurrence and capability, iterated in
 /// ascending occurrence order.
@@ -39,10 +40,13 @@ impl RequirementMap {
 
     /// `records` ranked by occurrence, then capability label. Later duplicate
     /// occurrence and capability pairs replace earlier records.
+    #[implements("FR-062-AC-13")]
     fn ranked(records: impl IntoIterator<Item = (OccurrenceKey, RequirementRecord)>) -> Self {
         let mut entries: Vec<(OccurrenceKey, RequirementRecord)> = Vec::new();
         let mut positions: HashMap<(OccurrenceKey, Capability), usize> = HashMap::new();
-        for (occurrence, record) in records {
+        let mut path_conditions = PathConditionBuilder::default();
+        for (occurrence, mut record) in records {
+            record.path_condition = path_conditions.intern_path(&record.path_condition);
             let pair = (occurrence.clone(), record.requirements().kind());
             if let Some(&at) = positions.get(&pair) {
                 entries[at].1 = record;
@@ -86,6 +90,18 @@ impl RequirementMap {
         let mut all = self.entries;
         all.extend(records);
         Ok(Self::ranked(all))
+    }
+
+    /// The map without the records of `occurrences`.
+    pub(crate) fn without(self, occurrences: &std::collections::HashSet<OccurrenceKey>) -> Self {
+        if occurrences.is_empty() {
+            return self;
+        }
+        Self::ranked(
+            self.entries
+                .into_iter()
+                .filter(|(occurrence, _)| !occurrences.contains(occurrence)),
+        )
     }
 
     /// The sole record at `key`, or `None` when absent or ambiguous by kind.
@@ -212,7 +228,7 @@ impl fmt::Debug for RequirementMap {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use std::collections::BTreeMap;
 

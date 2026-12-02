@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 //! The probabilistic models of FR-196's tests (TC-631, TC-641, TC-630): each
 //! a `test/<name>` domain package with one object type in one population
 //! over the universe `{<key>}`, a unit selecting it as `M` that writes its
@@ -21,12 +25,15 @@ use fsl_eval::value::S6aRewardEvaluator;
 use fsl_package::CheckedPackage;
 use fsl_replay::ModelCheckLimits;
 use fsl_semantics::check::{
-    CheckRefusal, CheckedGraph, CheckedProbabilisticClaim, PackageDeclarations, Reward,
-    RewardEvaluationFailure, RewardEvaluator,
+    CheckedProbabilisticClaim, PackageDeclarations, Reward, RewardEvaluationFailure,
+    RewardEvaluator, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
-use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::model::observation::{
+    declared_type_universe_for, DocumentRef, ObservationLimits,
+};
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 /// Cancel a request at its first dense elimination poll, after row conversion.
@@ -96,17 +103,44 @@ pub(crate) struct Model {
 }
 
 impl Model {
+    fn time_profile(&self) -> &'static str {
+        if self
+            .fields
+            .iter()
+            .any(|(_, reference)| reference == "ix://filament/native/Clock")
+        {
+            "profile t = \"filament.temporal.complete/v1\";\n"
+        } else {
+            ""
+        }
+    }
+
     /// The unit that selects this model as `M` and the model's domain
     /// package document, as a compile request reads them from files.
     pub(crate) fn unit_and_document(&self) -> (String, Vec<u8>) {
+        self.unit_and_document_with_frames(false, false)
+    }
+
+    /// The same unit with receiver-scoped operation frames and an explicitly
+    /// non-symmetric population, for multi-object probabilistic fixtures.
+    pub(crate) fn unit_and_receiver_scoped_document(&self) -> (String, Vec<u8>) {
+        self.unit_and_document_with_frames(false, true)
+    }
+
+    fn unit_and_document_with_frames(
+        &self,
+        symmetric: bool,
+        receiver_scoped: bool,
+    ) -> (String, Vec<u8>) {
+        let time_profile = self.time_profile();
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n\
              profile ev = \"filament.temporal.event-position.false-extension/v1\";\n\
              profile inf = \"filament.temporal.infinite-trace/v1\";\n\
-             model M = \"{}\";\n{}\n",
+             {time_profile}model M = \"{}\";\n{}\n",
             self.package, self.body
         );
-        (unit, self.document(false))
+        (unit, self.document_with_frames(symmetric, receiver_scoped))
     }
 
     /// The identity of `suffix` in this package.
@@ -154,7 +188,8 @@ impl Model {
         json!({
             "identity": identity.clone(), "name": name, "typeRef": type_ref,
             "presence": "required", "nullable": false, "defaultKind": "none",
-            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false,
+                "unique": type_ref != "ix://filament/native/Clock"},
             "origin": Self::origin(&identity),
         })
     }
@@ -195,6 +230,10 @@ impl Model {
 
     /// The domain package document.
     pub(crate) fn document(&self, symmetric: bool) -> Vec<u8> {
+        self.document_with_frames(symmetric, symmetric)
+    }
+
+    fn document_with_frames(&self, symmetric: bool, receiver_scoped: bool) -> Vec<u8> {
         let mut kinds = vec![
             ("object_type", meaning::OBJECT_TYPE),
             ("population", meaning::POPULATION),
@@ -231,7 +270,7 @@ impl Model {
             "object_type",
             json!({
                 "supertypes": [], "fields": fields,
-                "operations": self.operations.iter().map(|operation| self.operation(operation, symmetric))
+                "operations": self.operations.iter().map(|operation| self.operation(operation, receiver_scoped))
                     .collect::<Vec<_>>(),
                 "relationships": [],
             }),
@@ -268,22 +307,7 @@ pub(crate) struct World {
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: Vec<DocumentRef>,
     universe: PopulationUniverse,
-}
-
-/// Require the independent workload, rather than the stochastic subject,
-/// to be the declaration that prevents whole-unit emission.
-pub(crate) fn assert_unemittable_workload(refusal: &fsl_package::EmitRefusal) {
-    assert!(
-        matches!(
-            refusal,
-            fsl_package::EmitRefusal::ProbabilisticModelNotEmitted {
-                declaration,
-                feature: fsl_semantics::check::ProbabilisticFeature::Workload,
-                ..
-            } if declaration == "Both"
-        ),
-        "the independent Both workload refuses emission: {refusal:?}"
-    );
+    source_universe: Option<PopulationUniverse>,
 }
 
 /// The evaluation budget: ample for every fixture.
@@ -322,7 +346,7 @@ impl World {
     pub(crate) fn try_new_with_evaluator(
         model: &Model,
         evaluator: &dyn RewardEvaluator,
-    ) -> Result<Self, Vec<CheckRefusal>> {
+    ) -> Result<Self, Vec<SemanticCheckRefusal>> {
         Self::try_build_with_mode_and_evaluator(
             model,
             &[model.key],
@@ -348,9 +372,10 @@ impl World {
         )
     }
 
-    /// `model` with an independent, S4-refused workload. The stochastic
-    /// model, its selected workload and its initial binding are unchanged.
-    pub(crate) fn with_unemittable_workload(model: &Model) -> Self {
+    /// `model` with a workload selected from an independent package. The
+    /// stochastic model, its selected workload and its initial binding are
+    /// unchanged.
+    pub(crate) fn with_mixed_workload(model: &Model) -> Self {
         Self::try_build_with_mode_and_evaluator(
             model,
             &[model.key],
@@ -384,7 +409,7 @@ impl World {
     pub(crate) fn try_new_with_mode(
         model: &Model,
         mode: CheckMode,
-    ) -> Result<Self, Vec<CheckRefusal>> {
+    ) -> Result<Self, Vec<SemanticCheckRefusal>> {
         Self::try_build_with_mode(
             model,
             &[model.key],
@@ -398,7 +423,7 @@ impl World {
 
     /// `model`'s S3 check result, exposed for acceptance tests of pre-sampling
     /// refusals.
-    pub(crate) fn try_new(model: &Model) -> Result<Self, Vec<CheckRefusal>> {
+    pub(crate) fn try_new(model: &Model) -> Result<Self, Vec<SemanticCheckRefusal>> {
         Self::try_build(
             model,
             &[model.key],
@@ -429,7 +454,8 @@ impl World {
     }
 
     /// `model`, over live `keys`, with one initial snapshot per field set of
-    /// `initials`, in order.
+    /// `initials`, in order. An entry `{"objects": {key: null}}` gives that
+    /// snapshot no object at `key`; it then names every other key's fields.
     pub(crate) fn with_object_initials(model: &Model, keys: &[&str], initials: &[Json]) -> Self {
         let initials: Vec<&Json> = initials.iter().collect();
         Self::build(model, keys, keys, &initials, false, false)
@@ -469,7 +495,7 @@ impl World {
         initials: &[&Json],
         symmetric: bool,
         value_profile: bool,
-    ) -> Result<Self, Vec<CheckRefusal>> {
+    ) -> Result<Self, Vec<SemanticCheckRefusal>> {
         Self::try_build_with_mode(
             model,
             keys,
@@ -489,7 +515,7 @@ impl World {
         symmetric: bool,
         value_profile: bool,
         mode: CheckMode,
-    ) -> Result<Self, Vec<CheckRefusal>> {
+    ) -> Result<Self, Vec<SemanticCheckRefusal>> {
         Self::try_build_with_mode_and_evaluator(
             model,
             keys,
@@ -516,30 +542,32 @@ impl World {
         value_profile: bool,
         mode: CheckMode,
         evaluator: &dyn RewardEvaluator,
-        unemittable_workload: bool,
-    ) -> Result<Self, Vec<CheckRefusal>> {
+        mixed_workload: bool,
+    ) -> Result<Self, Vec<SemanticCheckRefusal>> {
         let document = model.document(symmetric);
         let mut documents = vec![document.as_slice()];
-        if unemittable_workload {
+        if mixed_workload {
             documents.push(
                 include_bytes!("../../../fsl-conformance/cases/mixed-workload-package.json")
                     .as_slice(),
             );
         }
         let packages = package_input(documents).expect("the fixture model packages admit");
-        let (selection, supplement) = if unemittable_workload {
+        let (selection, supplement) = if mixed_workload {
             (
-                "model Unemittable = \"test/mixed-workload\";\n",
-                "workload Both on Unemittable { weight A::step = 1; weight B::step = 1; }\n",
+                "model Other = \"test/mixed-workload\";\n",
+                "workload Both on Other { weight A::step = 1; weight B::step = 1; }\n",
             )
         } else {
             ("", "")
         };
+        let time_profile = model.time_profile();
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n\
              profile ev = \"filament.temporal.event-position.false-extension/v1\";\n\
-             profile inf = \"filament.temporal.infinite-trace/v1\";\n{}\
+             profile inf = \"filament.temporal.infinite-trace/v1\";\n\
              profile sup = \"filament.temporal.infinite-trace/v1\";\n\
+             {time_profile}profile d = \"filament.value.integer-division.euclidean/v1\";\n{}\
              model M = \"{}\";\n{selection}{}\n{supplement}",
             if value_profile {
                 "profile vc = \"filament.value.complete/v1\";\n"
@@ -550,6 +578,7 @@ impl World {
             model.body
         );
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("test", "fr-188"),
             "fr-188.native",
             unit.as_bytes(),
@@ -565,7 +594,11 @@ impl World {
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+            fsl_forms::parse_clause_text(
+                &fsl_cst::ParserContext::new(),
+                text,
+                fsl_cst::Limits::default(),
+            )
         })
         .expect("the kept operation clauses parse");
         let graph = PackageDeclarations::assemble(
@@ -589,10 +622,12 @@ impl World {
                 "observation": "current", "model": header,
                 "anchor": {"kind": "initialization", "name": "start"},
                 "populations": [{"population": model.ident(model.population), "complete": true,
-                    "objects": live.iter().map(|key| json!({"key": key,
-                        "type": model.ident(model.object),
-                        "fields": fields.get("objects").and_then(|each| each.get(key))
-                            .unwrap_or(fields)}))
+                    "objects": live.iter().filter_map(|key| {
+                        let fields = fields.get("objects").and_then(|each| each.get(key))
+                            .unwrap_or(fields);
+                        (!fields.is_null()).then(|| json!({"key": key,
+                            "type": model.ident(model.object), "fields": fields}))
+                    })
                         .collect::<Vec<_>>()}],
             })
             .to_string()
@@ -624,7 +659,123 @@ impl World {
                 population,
                 keys: keys.iter().map(|key| (*key).to_owned()).collect(),
             },
+            source_universe: None,
         })
+    }
+
+    /// The world of `analyzed`, checked together with `other` as one package
+    /// of two units: each unit binds the alias `M` to its own model's package
+    /// and writes that model's declarations (FR-480 "Selections and
+    /// imports"). The snapshot, universe and claims read are `analyzed`'s;
+    /// `other` is the second package under the same alias.
+    pub(crate) fn alongside(analyzed: &Model, other: &Model, analyzed_first: bool) -> Self {
+        let mut world = Self::new(analyzed);
+        // Two units of one package share its one document.
+        let mut documents = vec![analyzed.document(false)];
+        if other.package != analyzed.package {
+            documents.push(other.document(false));
+        }
+        let packages = package_input(documents.iter().map(Vec::as_slice))
+            .expect("the fixture model packages admit");
+        let texts = [analyzed.unit_and_document().0, other.unit_and_document().0];
+        let order: [usize; 2] = if analyzed_first { [0, 1] } else { [1, 0] };
+        let units: Vec<_> = order
+            .iter()
+            .map(|&at| {
+                // Units sort by identity: the analyzed model's unit is the first
+                // (primary) one when `analyzed_first`, and the second otherwise.
+                let rank = usize::from((at == 0) != analyzed_first);
+                let parsed = fsl_cst::parse(
+                    &fsl_cst::ParserContext::new(),
+                    fsl_foundation::SourceIdentity::new("test", format!("unit-{rank}")),
+                    "unit.native",
+                    texts[at].as_bytes(),
+                    fsl_cst::Limits::default(),
+                )
+                .expect("S1 parses the unit");
+                assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
+                let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+                (parsed.source().reference().clone(), unit)
+            })
+            .collect();
+        let sources: Vec<_> = units.iter().map(|(source, _)| source.clone()).collect();
+        let selections: Vec<_> = units
+            .iter()
+            .map(|(_, unit)| unit.selections().models.as_slice())
+            .collect();
+        let models = fsl_semantics::model::intake::admit_units_with_cancel(
+            &selections,
+            &packages,
+            ModelNormalizationLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("each unit's model selection admits");
+        let graph = PackageDeclarations::assemble_units(
+            "package".to_owned(),
+            units,
+            models,
+            Vec::new(),
+            fsl_semantics::check::AssemblyLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("the units assemble")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the units check: {refusals:#?}"));
+        let mut provision = fsl_analyze::analyze::SourceProvision::default();
+        for (&at, source) in order.iter().zip(&sources) {
+            provision.insert(source, texts[at].as_bytes().to_vec());
+        }
+        world.provision = provision;
+        world.package = CheckedPackage::link(graph);
+        world.packages = packages;
+        world
+    }
+
+    /// Adds the object `key` of the unit's own object type `object`, holding
+    /// `fields`, to every initial snapshot in the unit's own population
+    /// `population`, with that population's universe.
+    pub(crate) fn add_source_object(
+        &mut self,
+        population: &str,
+        object: &str,
+        key: &str,
+        fields: &Json,
+    ) {
+        let declared = source_population(&self.package, population);
+        let row = json!({"population": population, "complete": true,
+            "objects": [{"key": key, "type": object, "fields": fields}]});
+        self.snapshots = std::mem::take(&mut self.snapshots)
+            .into_values()
+            .map(|bytes| {
+                let mut snapshot: Json =
+                    serde_json::from_slice(&bytes).expect("a snapshot is JSON");
+                snapshot["populations"]
+                    .as_array_mut()
+                    .expect("a snapshot lists populations")
+                    .push(row.clone());
+                let bytes = snapshot.to_string().into_bytes();
+                (
+                    fsl_semantics::model::observation::document_reference(&bytes)
+                        .expect("a document names itself"),
+                    bytes,
+                )
+            })
+            .collect();
+        self.source_universe = Some(PopulationUniverse {
+            population: declared,
+            keys: vec![key.to_owned()],
+        });
+    }
+
+    fn universes(&self) -> Vec<PopulationUniverse> {
+        std::iter::once(&self.universe)
+            .chain(&self.source_universe)
+            .cloned()
+            .collect()
     }
 
     fn simulation(&self) -> ModelSimulationRequest<'_> {
@@ -635,13 +786,136 @@ impl World {
             normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
             initial: self.initial.clone(),
-            universes: vec![self.universe.clone()],
+            universes: self.universes(),
             observation: ObservationLimits::default(),
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
             meter: UNLIMITED,
         }
+    }
+
+    /// The checker subject's input over this world's initial snapshot.
+    pub(crate) fn subject_input(&self) -> fsl_replay::ProbabilitySubjectInput<'_> {
+        fsl_replay::ProbabilitySubjectInput {
+            packages: &self.packages,
+            normalization: ModelNormalizationLimits::default(),
+            snapshots: &self.snapshots,
+            initial: self.initial.clone(),
+            universes: self.universes(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: UNLIMITED,
+            emit: fsl_package::EmitLimits::fixture(),
+        }
+    }
+
+    /// The checker subject of this world's checked package (the source
+    /// route), over [`Self::subject_input`].
+    pub(crate) fn checker(&self) -> fsl_replay::ProbabilityCheckSubject<'_> {
+        self.checker_with(self.subject_input())
+    }
+
+    /// The checker subject of this world's checked package over `input`.
+    pub(crate) fn checker_with<'w>(
+        &'w self,
+        input: fsl_replay::ProbabilitySubjectInput<'w>,
+    ) -> fsl_replay::ProbabilityCheckSubject<'w> {
+        fsl_replay::ProbabilityCheckSubject::from_checked(
+            &self.package,
+            input,
+            &filament_exact::Cancel::new(),
+        )
+        .expect("the source subject admits")
+    }
+
+    /// Run `check` once over a checker subject of each route: the source
+    /// route (`from_checked`) and the package route (`from_package`, over the
+    /// package emitted, read back and rebuilt from its wire bytes). `check`
+    /// gets the route's name, its subject and the claim list that subject's
+    /// system was built from, which is the only list its entries take.
+    pub(crate) fn on_both_routes(
+        &self,
+        mut check: impl FnMut(
+            &str,
+            &fsl_replay::ProbabilityCheckSubject<'_>,
+            &[CheckedProbabilisticClaim],
+        ),
+    ) {
+        let cancel = filament_exact::Cancel::new();
+        let source = fsl_replay::ProbabilityCheckSubject::from_checked(
+            &self.package,
+            self.subject_input(),
+            &cancel,
+        )
+        .expect("the source subject admits");
+        check(
+            "source",
+            &source,
+            self.package.graph().probabilistic_model().claims(),
+        );
+        let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+        let emission = fsl_package::emit_checked(&self.package, fsl_package::EmitLimits::fixture())
+            .expect("the checked package emits");
+        let admitted =
+            fsl_package::admit_checked_package(emission.package().bytes(), &self.packages, limits)
+                .expect("the emitted bytes admit");
+        let mut budget = limits.native_join_limits().budget();
+        let identities = emission
+            .identity_rows(&admitted, &mut budget)
+            .expect("the identity rows join the package");
+        let equality = emission
+            .equality_witness(&admitted, &mut budget)
+            .expect("the equality rows join the package");
+        let bare = fsl_package::BarePackage::new(&admitted)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &mut budget,
+            )
+            .expect("the supply joins");
+        let owner = fsl_eval::simulation::model::PackageModelInput::of(
+            &bare,
+            &self.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .unwrap_or_else(|pending| panic!("the package input admits: {pending}"));
+        let package = fsl_replay::ProbabilityCheckSubject::from_package(
+            &owner,
+            self.subject_input(),
+            &cancel,
+        )
+        .expect("the package subject admits");
+        let input = owner.input();
+        let package_claims = input
+            .source_probabilistic
+            .expect("the package route keeps its source claims")
+            .claims();
+        check("package", &package, package_claims);
+    }
+
+    /// The reference of the object `key` of `model`'s object type.
+    pub(crate) fn reference(&self, model: &Model, key: &str) -> filament_exact::ObjectReference {
+        let (effective, universe) = declared_type_universe_for(
+            self.package.graph().model_selections(),
+            &self.packages,
+            ModelNormalizationLimits::default(),
+            &filament_checked::key::DeclarationKey {
+                package: model.package.to_owned(),
+                node: model.ident(model.object),
+            },
+        )
+        .expect("the universe derives")
+        .expect("the type is declared");
+        filament_exact::ObjectReference::new(
+            universe,
+            effective,
+            filament_exact::ObjectId::new(key).expect("an id"),
+        )
     }
 
     /// The claim declared `name`.
@@ -667,7 +941,7 @@ impl World {
             packages: &self.packages,
             snapshots: &self.snapshots,
             initial: self.initial.clone(),
-            universes: vec![self.universe.clone()],
+            universes: self.universes(),
         }
     }
 
@@ -682,6 +956,28 @@ impl World {
             },
         }
     }
+}
+
+/// The key of the population the unit's own `object` declarations name
+/// `population`.
+pub(crate) fn source_population(
+    package: &CheckedPackage,
+    population: &str,
+) -> filament_checked::key::DeclarationKey {
+    package
+        .graph()
+        .source_packages()
+        .iter()
+        .flat_map(|source| &source.records)
+        .find_map(|record| match record {
+            fsl_semantics::model::domain_package::DomainPackageRecord::Population(found)
+                if found.key.node.rsplit('/').next() == Some(population) =>
+            {
+                Some(found.key.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the unit declares the population {population}"))
 }
 
 fn int(package: &'static str, name: &str) -> String {
@@ -1063,6 +1359,86 @@ pub(crate) fn process_coin2(extra: &str) -> Model {
     }
 }
 
+/// `s` and `u` form one SCC; `z_go` is enabled at `s` only and may leave it
+/// for the target `g`. Strong fairness to `z_go` removes `s`, leaving the fair
+/// non-target end component `{u}`.
+pub(crate) fn fair_mec_refinement(extra: &str) -> Model {
+    Model {
+        package: "test/fair-mec-refinement",
+        object: "W",
+        population: "ws",
+        key: "w",
+        integers: vec![],
+        fields: vec![
+            ("s", BOOLEAN.to_owned()),
+            ("u", BOOLEAN.to_owned()),
+            ("g", BOOLEAN.to_owned()),
+        ],
+        operations: vec![
+            Operation { name: "a_wait", parameters: vec![], modifies: vec!["s"], deletes: false },
+            Operation { name: "z_go", parameters: vec![("success", BOOLEAN.to_owned())], modifies: vec!["s", "u", "g"], deletes: false },
+            Operation { name: "drift", parameters: vec![], modifies: vec!["s", "u"], deletes: false },
+            Operation { name: "loop", parameters: vec![], modifies: vec!["u"], deletes: false },
+            Operation { name: "return", parameters: vec![], modifies: vec!["s", "u"], deletes: false },
+        ],
+        body: format!(concat!(
+            "pre WaitAtS using v on M::W::a_wait {{ self.s }}\n",
+            "post Waited using v on M::W::a_wait {{ self.s = true }}\n",
+            "pre GoAtS using v on M::W::z_go {{ self.s }}\n",
+            "post Went using v on M::W::z_go {{ self.s = false and self.u = not success and self.g = success }}\n",
+            "pre DriftAtS using v on M::W::drift {{ self.s }}\n",
+            "post Drifted using v on M::W::drift {{ self.s = false and self.u = true }}\n",
+            "pre LoopAtU using v on M::W::loop {{ self.u }}\n",
+            "post Looped using v on M::W::loop {{ self.u = true }}\n",
+            "pre ReturnAtU using v on M::W::return {{ self.u }}\n",
+            "post Returned using v on M::W::return {{ self.u = false and self.s = true }}\n",
+            "random W::z_go(success) ~ {{ true: 1, false: 1 }};\n",
+            "terminal Done using v on M when {{ self.g }};\n",
+            "workload Equal on M {{ weight W::a_wait = 1; weight W::z_go = 1; weight W::drift = 1; weight W::loop = 1; weight W::return = 1; }}\n",
+            "{}"
+        ), extra),
+        initial: json!({"s": {"boolean": true}, "u": {"boolean": false}, "g": {"boolean": false}}),
+    }
+}
+
+/// `go` takes `s` to the target `g` and `back` returns, so `s` and `g` form one
+/// SCC of the whole product that no non-target component lies in.
+pub(crate) fn fair_returning_target(extra: &str) -> Model {
+    Model {
+        package: "test/fair-returning-target",
+        object: "W",
+        population: "ws",
+        key: "w",
+        integers: vec![],
+        fields: vec![("s", BOOLEAN.to_owned()), ("g", BOOLEAN.to_owned())],
+        operations: vec![
+            Operation {
+                name: "go",
+                parameters: vec![],
+                modifies: vec!["s", "g"],
+                deletes: false,
+            },
+            Operation {
+                name: "back",
+                parameters: vec![],
+                modifies: vec!["s", "g"],
+                deletes: false,
+            },
+        ],
+        body: format!(
+            concat!(
+                "pre GoAtS using v on M::W::go {{ self.s }}\n",
+                "post Went using v on M::W::go {{ self.s = false and self.g = true }}\n",
+                "pre BackAtG using v on M::W::back {{ self.g }}\n",
+                "post Returned using v on M::W::back {{ self.s = true and self.g = false }}\n",
+                "{}"
+            ),
+            extra
+        ),
+        initial: json!({"s": {"boolean": true}, "g": {"boolean": false}}),
+    }
+}
+
 /// FR-1041/FR-412 fair-minimum witness model: `drift` reaches `u`, where the
 /// only action loops and `go` is disabled; `wait` instead exposes an unfair
 /// live cycle at `s`.
@@ -1090,6 +1466,42 @@ pub(crate) fn fair_bounds_w(extra: &str) -> Model {
             "random W::go(success) ~ {{ true: 1, false: 1 }};\n",
             "terminal Stop using v on M when {{ self.g or self.f }};\n",
             "workload Equal on M {{ weight W::wait = 1; weight W::go = 1; }}\n",
+            "{}"
+        ), extra),
+        initial: json!({"s": {"boolean": true}, "g": {"boolean": false}, "f": {"boolean": false}}),
+    }
+}
+
+/// Low-level fair-product fixture for FR-200's FreeDelays evaluator tests:
+/// `draw` supplies a distinct given-delay identity, while `wait` and `go` are
+/// the free scheduler choices. The focused tests rewrite its product into the
+/// row-factored form because checked-source workloads do not carry fairness.
+pub(crate) fn fair_free_delays(extra: &str) -> Model {
+    Model {
+        package: "test/fair-free-delays",
+        object: "W",
+        population: "ws",
+        key: "w",
+        integers: vec![],
+        fields: vec![
+            ("s", BOOLEAN.to_owned()),
+            ("g", BOOLEAN.to_owned()),
+            ("f", BOOLEAN.to_owned()),
+        ],
+        operations: vec![
+            Operation { name: "wait", parameters: vec![], modifies: vec!["s"], deletes: false },
+            Operation { name: "draw", parameters: vec![], modifies: vec!["s"], deletes: false },
+            Operation { name: "go", parameters: vec![("success", BOOLEAN.to_owned())], modifies: vec!["s", "g", "f"], deletes: false },
+        ],
+        body: format!(concat!(
+            "pre WaitAtS using v on M::W::wait {{ self.s }}\n",
+            "post Waited using v on M::W::wait {{ self.s = true }}\n",
+            "pre DrawAtS using v on M::W::draw {{ self.s }}\n",
+            "post Drew using v on M::W::draw {{ self.s = true }}\n",
+            "pre GoAtS using v on M::W::go {{ self.s }}\n",
+            "post Went using v on M::W::go {{ self.s = false and self.g = success and self.f = not success }}\n",
+            "random W::go(success) ~ {{ true: 1, false: 1 }};\n",
+            "terminal Stop using v on M when {{ self.g or self.f }};\n",
             "{}"
         ), extra),
         initial: json!({"s": {"boolean": true}, "g": {"boolean": false}, "f": {"boolean": false}}),
@@ -1137,6 +1549,69 @@ pub(crate) fn fair_drift(extra: &str) -> Model {
         initial: json!({
             "s": {"boolean": true},
             "u": {"boolean": false},
+            "g": {"boolean": false},
+            "f": {"boolean": false},
+        }),
+    }
+}
+
+/// FR-1041-AC-9's `W`: `wait` loops at `s` and `go` reaches the delivered `g`
+/// with weight `hit` or the undelivered terminal `f` with weight `miss`.
+pub(crate) fn fair_weighted_w(hit: u32, miss: u32, extra: &str) -> Model {
+    const EVEN: &str = "random W::go(success) ~ { true: 1, false: 1 };";
+    let mut model = fair_bounds_w(extra);
+    assert!(model.body.contains(EVEN), "fair_bounds_w draws go evenly");
+    model.body = model.body.replace(
+        EVEN,
+        &format!("random W::go(success) ~ {{ true: {hit}, false: {miss} }};"),
+    );
+    model
+}
+
+/// FR-1041-AC-8's `R`: from `s`, `wait` loops and `go` draws `d`, reaching
+/// the undelivered terminal `f` with 3/4, the delivered `g` with 1/8 or the
+/// retry state `t` with 1/8; `t`'s only action `back` returns to `s` with
+/// 1/3 or ends at `f` with 2/3. The fair minimum at `s` is 3/23.
+pub(crate) fn fair_retry(extra: &str) -> Model {
+    fair_retry_weighted(6, 1, 1, extra)
+}
+
+/// `R` with `go`'s weights to `f` (`miss`), `g` (`hit`) and `t` (`retry`).
+pub(crate) fn fair_retry_weighted(miss: u32, hit: u32, retry: u32, extra: &str) -> Model {
+    const PACKAGE: &str = "test/fair-retry";
+    Model {
+        package: PACKAGE,
+        object: "W",
+        population: "ws",
+        key: "w",
+        integers: vec![("Outcome", 0, 2)],
+        fields: vec![
+            ("s", BOOLEAN.to_owned()),
+            ("t", BOOLEAN.to_owned()),
+            ("g", BOOLEAN.to_owned()),
+            ("f", BOOLEAN.to_owned()),
+        ],
+        operations: vec![
+            Operation { name: "wait", parameters: vec![], modifies: vec!["s"], deletes: false },
+            Operation { name: "go", parameters: vec![("d", int(PACKAGE, "Outcome"))], modifies: vec!["s", "t", "g", "f"], deletes: false },
+            Operation { name: "back", parameters: vec![("ok", BOOLEAN.to_owned())], modifies: vec!["s", "t", "f"], deletes: false },
+        ],
+        body: format!(
+            "pre WaitAtS using v on M::W::wait {{ self.s }}\n\
+             post Waited using v on M::W::wait {{ self.s = true }}\n\
+             pre GoAtS using v on M::W::go {{ self.s }}\n\
+             post Went using v on M::W::go {{ self.s = false and self.f = (d = 0) and self.g = (d = 1) and self.t = (d = 2) }}\n\
+             pre BackAtT using v on M::W::back {{ self.t }}\n\
+             post Backed using v on M::W::back {{ self.t = false and self.s = ok and self.f = not ok }}\n\
+             random W::go(d) ~ {{ 0: {miss}, 1: {hit}, 2: {retry} }};\n\
+             random W::back(ok) ~ {{ true: 1, false: 2 }};\n\
+             terminal Stop using v on M when {{ self.g or self.f }};\n\
+             workload Equal on M {{ weight W::wait = 1; weight W::go = 1; weight W::back = 1; }}\n\
+             {extra}"
+        ),
+        initial: json!({
+            "s": {"boolean": true},
+            "t": {"boolean": false},
             "g": {"boolean": false},
             "f": {"boolean": false},
         }),

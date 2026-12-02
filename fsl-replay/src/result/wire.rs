@@ -17,15 +17,15 @@ use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Declaration, OperationClauseKind,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::catalog_category;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::witness::{
-    InvocationBinding, ObservationIdentity, RuntimeValuePath, SeparationStep, ValuePathStep,
-    ValuePathSubject,
+    InvocationBinding, InvocationDocumentRef, ObservationIdentity, RuntimeValuePath,
+    SeparationStep, ValuePathStep, ValuePathSubject,
 };
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedHybridModel;
-use ix_trace_rs::string_edge;
+use ix_trace_rs::{implements, string_edge};
 use quire_canonical::{Document, Encode, Limits, Node, NodeRef, Sink, Writer};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
@@ -1301,6 +1301,22 @@ struct ObservationWire {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InvocationDocumentWire {
+    authority: String,
+    identity: String,
+    revision_namespace: String,
+    revision: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum InvocationWire {
+    Snapshot(ObservationWire),
+    Function(InvocationDocumentWire),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tag", rename_all = "snake_case", deny_unknown_fields)]
 enum SubjectWire {
     Object {
@@ -1310,7 +1326,7 @@ enum SubjectWire {
         object_identity: String,
     },
     Invocation {
-        invocation: ObservationWire,
+        invocation: InvocationWire,
         binding: InvocationBindingWire,
         #[serde(skip_serializing_if = "Option::is_none")]
         parameter: Option<String>,
@@ -1367,11 +1383,29 @@ impl PathWire {
                 binding,
                 parameter,
             } => {
-                if invocation.authority.is_empty() {
-                    return Err(CauseCodecError::Empty("authority"));
-                }
-                if invocation.identity.is_empty() {
-                    return Err(CauseCodecError::Empty("identity"));
+                match invocation {
+                    InvocationWire::Snapshot(invocation) => {
+                        if invocation.authority.is_empty() {
+                            return Err(CauseCodecError::Empty("authority"));
+                        }
+                        if invocation.identity.is_empty() {
+                            return Err(CauseCodecError::Empty("identity"));
+                        }
+                    }
+                    InvocationWire::Function(invocation) => {
+                        if invocation.authority.is_empty() {
+                            return Err(CauseCodecError::Empty("authority"));
+                        }
+                        if invocation.identity.is_empty() {
+                            return Err(CauseCodecError::Empty("identity"));
+                        }
+                        if invocation.revision_namespace.is_empty() {
+                            return Err(CauseCodecError::Empty("revision_namespace"));
+                        }
+                        if invocation.revision.is_empty() {
+                            return Err(CauseCodecError::Empty("revision"));
+                        }
+                    }
                 }
                 match (binding, parameter) {
                     (InvocationBindingWire::Parameter, Some(parameter))
@@ -1406,6 +1440,7 @@ impl PathWire {
         Ok(())
     }
 
+    #[implements("FSpec-FR-207-AC-13")]
     pub(super) fn of(path: &RuntimeValuePath) -> Self {
         let observation = &path.observation;
         Self {
@@ -1435,10 +1470,32 @@ impl PathWire {
                             InvocationBinding::Receiver => (InvocationBindingWire::Receiver, None),
                         };
                         SubjectWire::Invocation {
-                            invocation: ObservationWire {
+                            invocation: InvocationWire::Snapshot(ObservationWire {
                                 authority: invocation.authority.clone(),
                                 identity: invocation.identity.clone(),
-                            },
+                            }),
+                            binding,
+                            parameter,
+                        }
+                    }
+                    ValuePathSubject::FunctionInvocation {
+                        invocation,
+                        binding,
+                    } => {
+                        let (binding, parameter) = match binding {
+                            InvocationBinding::Parameter(parameter) => {
+                                (InvocationBindingWire::Parameter, Some(parameter.clone()))
+                            }
+                            InvocationBinding::Result => (InvocationBindingWire::Result, None),
+                            InvocationBinding::Receiver => (InvocationBindingWire::Receiver, None),
+                        };
+                        SubjectWire::Invocation {
+                            invocation: InvocationWire::Function(InvocationDocumentWire {
+                                authority: invocation.authority.clone(),
+                                identity: invocation.identity.clone(),
+                                revision_namespace: invocation.revision_namespace.clone(),
+                                revision: invocation.revision.clone(),
+                            }),
                             binding,
                             parameter,
                         }
@@ -1470,6 +1527,7 @@ impl PathWire {
         }
     }
 
+    #[implements("FSpec-FR-207-AC-13")]
     fn read(self, keys: Keys<'_>) -> Result<RuntimeValuePath, CauseCodecError> {
         let PathKind::RuntimeValue = self.kind;
         let observation = self.root.observation;
@@ -1493,20 +1551,36 @@ impl PathWire {
                     invocation,
                     binding,
                     parameter,
-                } => ValuePathSubject::Invocation {
-                    invocation: ObservationIdentity {
-                        authority: invocation.authority,
-                        identity: invocation.identity,
-                    },
-                    binding: match (binding, parameter) {
+                } => {
+                    let binding = match (binding, parameter) {
                         (InvocationBindingWire::Parameter, Some(parameter)) => {
                             InvocationBinding::Parameter(parameter)
                         }
                         (InvocationBindingWire::Result, None) => InvocationBinding::Result,
                         (InvocationBindingWire::Receiver, None) => InvocationBinding::Receiver,
                         _ => return Err(CauseCodecError::Shape("invocation_binding")),
-                    },
-                },
+                    };
+                    match invocation {
+                        InvocationWire::Snapshot(invocation) => ValuePathSubject::Invocation {
+                            invocation: ObservationIdentity {
+                                authority: invocation.authority,
+                                identity: invocation.identity,
+                            },
+                            binding,
+                        },
+                        InvocationWire::Function(invocation) => {
+                            ValuePathSubject::FunctionInvocation {
+                                invocation: InvocationDocumentRef {
+                                    authority: invocation.authority,
+                                    identity: invocation.identity,
+                                    revision_namespace: invocation.revision_namespace,
+                                    revision: invocation.revision,
+                                },
+                                binding,
+                            }
+                        }
+                    }
+                }
                 SubjectWire::Built { occurrence } => ValuePathSubject::Built(occurrence.read()?),
             },
             steps: self
@@ -1893,6 +1967,52 @@ mod tc235_path_tests {
         let mut unknown_binding = receiver_json;
         unknown_binding["root"]["subject"]["binding"] = serde_json::json!("context");
         assert!(serde_json::from_value::<PathWire>(unknown_binding).is_err());
+    }
+
+    #[trace("FSpec-TC-429", "FSpec-FR-207-AC-13", "FSpec-FR-323-AC-50")]
+    #[test]
+    fn function_parameter_paths_keep_the_four_label_invocation_identity() {
+        let path = |revision: &str| RuntimeValuePath {
+            observation: ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "q1".to_owned(),
+            },
+            subject: ValuePathSubject::FunctionInvocation {
+                invocation: InvocationDocumentRef {
+                    authority: "test".to_owned(),
+                    identity: "ix://test/invocation".to_owned(),
+                    revision_namespace: "commits".to_owned(),
+                    revision: revision.to_owned(),
+                },
+                binding: InvocationBinding::Parameter("q".to_owned()),
+            },
+            steps: vec![ValuePathStep::Index(2)],
+        };
+        let first = path("a1");
+        let second = path("b2");
+        assert_ne!(first, second);
+
+        let json = serde_json::to_value(PathWire::of(&first)).unwrap();
+        assert_eq!(json["root"]["subject"]["tag"], "invocation");
+        assert_eq!(json["root"]["subject"]["invocation"]["authority"], "test");
+        assert_eq!(
+            json["root"]["subject"]["invocation"]["identity"],
+            "ix://test/invocation"
+        );
+        assert_eq!(
+            json["root"]["subject"]["invocation"]["revision_namespace"],
+            "commits"
+        );
+        assert_eq!(json["root"]["subject"]["invocation"]["revision"], "a1");
+        assert_eq!(json["root"]["subject"]["binding"], "parameter");
+        assert_eq!(json["root"]["subject"]["parameter"], "q");
+        assert_eq!(
+            json["steps"],
+            serde_json::json!([{"tag": "index", "index": 2}])
+        );
+        let wire: PathWire = serde_json::from_value(json.clone()).unwrap();
+        wire.validate_shape().unwrap();
+        assert_eq!(serde_json::to_value(wire).unwrap(), json);
     }
 
     /// A `reference` step carries the referenced object's declared identity

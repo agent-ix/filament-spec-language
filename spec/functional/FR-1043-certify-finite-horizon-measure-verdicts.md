@@ -21,6 +21,8 @@ relationships:
     type: references
   - target: ix://agent-ix/filament-specification/FR-412
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-413
+    type: depends_on
   - target: ix://agent-ix/filament-specification/FR-407
     type: depends_on
 ---
@@ -98,6 +100,11 @@ Mean refutation evidence SHALL follow the distinct role below.
   then certified through the `shifted` payoff, which under a workload that
   leaves no choice equals `Pr(act) · (ratio − q)` and so has the ratio's
   sign.
+- A quantile of a time-window measure over a timed subject (FR-204
+  "Time-window measures") is certified by this profile's documents over
+  FR-204's digital window product, each key being FR-920's
+  time-window-measure key of the state with nothing written around it
+  (FR-920-AC-13).
 
 ### Objective
 
@@ -148,6 +155,11 @@ Mean refutation evidence SHALL follow the distinct role below.
   completed fraction (true count over position count, or true weight over
   total weight). A censored amount exceeds every finite threshold; an
   above-bound amount exceeds `threshold`.
+- At each decided state, an `exact` document's value SHALL equal this computed
+  payoff. For a bound document under FR-1042, the decided payoff SHALL be
+  contained directionally: a `lower` value SHALL be at most the payoff and an
+  `upper` value SHALL be at least the payoff. Thus an outward-rounded bound
+  need not equal the decided payoff.
 - On a fraction's final departing step from position `h`, the evaluator
   SHALL first tentatively add that resolved step's weight to the total and,
   when the predicate held at the departing position, to the true sum, then
@@ -185,8 +197,13 @@ Mean refutation evidence SHALL follow the distinct role below.
   the rederived count SHALL be rejected `RankBroken` at the first differing
   key.
 - `values` and `ranking` SHALL cover exactly the product reachable from the
-  initial key, decided states included and not expanded. Values SHALL lie
-  in [0,1] except for `shifted`, in `[−level, 1 − level]`.
+  initial key, decided states included and not expanded. Values in an `exact`
+  document SHALL lie in [0,1] except for `shifted`, in `[−level, 1 − level]`.
+  These exact-value ranges do not constrain entries of an FR-1042 `lower` or
+  `upper` document: an outward-rounded bound MAY extend beyond them only when
+  its Bellman inequalities and other certificate conditions, directional
+  containment of every decided payoff, and (for the claim-side document) the
+  claim-side threshold condition in FR-1042 hold.
 
 ### Checking, bounds and results
 

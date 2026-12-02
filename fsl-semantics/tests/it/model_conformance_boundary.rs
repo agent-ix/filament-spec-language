@@ -9,13 +9,16 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    CheckCause, CheckRefusal, ModelConformanceFailure, PackageDeclarations, RefinementObligation,
+    CheckCause, ModelConformanceFailure, PackageDeclarations, RefinementObligation,
+    SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::{
-    NormalizationChargePoint, NormalizationLimitKind, ModelNormalizationLimits, NormalizationIncomplete,
+    ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
+    NormalizationLimitKind,
 };
+use fsl_semantics::model::domain_package::ValueTypeRef;
 use fsl_semantics::model::intake::{admit_unit, package_input, UnitIntakeCause};
-use fsl_semantics::model::normalize::ModelRefusalCause;
+use fsl_semantics::model::normalize::{EffectiveParameterType, ModelRefusalCause};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -205,7 +208,7 @@ fn document(types: impl FnOnce(&Value) -> Vec<Value>) -> Vec<u8> {
 /// `budget` is the `work_units` limit the run was admitted under.
 struct Run {
     n: u64,
-    outcome: Result<(), Vec<CheckRefusal>>,
+    outcome: Result<(), Vec<SemanticCheckRefusal>>,
 }
 
 fn admit_n(unit: &str, packages: &fsl_semantics::model::intake::PackageInput) -> u64 {
@@ -231,6 +234,7 @@ fn run_unit(
     packages: &fsl_semantics::model::intake::PackageInput,
     extra: Option<u64>,
 ) -> Run {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let n = admit_n(unit, packages);
     let limits = ModelNormalizationLimits {
         work_units: extra.map_or(u64::MAX, |extra| n + extra),
@@ -240,7 +244,7 @@ fn run_unit(
     let selected = admit_unit(&built.selections().models, packages, limits)
         .expect("normalization fits before the conformance stage")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
         })
         .expect("kept clauses parse");
     assert_eq!(
@@ -249,6 +253,7 @@ fn run_unit(
         "the admission operation's own work"
     );
     let raw = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-196"),
         "unit.native",
         unit.as_bytes(),
@@ -272,7 +277,7 @@ fn run_unit(
     Run { n, outcome }
 }
 
-fn failures(refusals: &[CheckRefusal]) -> Vec<&ModelConformanceFailure> {
+fn failures(refusals: &[SemanticCheckRefusal]) -> Vec<&ModelConformanceFailure> {
     refusals
         .iter()
         .map(|refusal| match &*refusal.cause {
@@ -283,7 +288,7 @@ fn failures(refusals: &[CheckRefusal]) -> Vec<&ModelConformanceFailure> {
 }
 
 fn tuples(
-    outcome: &Result<(), Vec<CheckRefusal>>,
+    outcome: &Result<(), Vec<SemanticCheckRefusal>>,
 ) -> Result<(), Vec<(Code, Option<&'static str>)>> {
     outcome.as_ref().map(|_| ()).map_err(|refusals| {
         refusals
@@ -297,7 +302,7 @@ fn check(document: &[u8], body: &str) -> Result<(), Vec<(Code, Option<&'static s
     tuples(&run(document, body, None).outcome)
 }
 
-fn denial(refusals: &[CheckRefusal]) -> NormalizationIncomplete {
+fn denial(refusals: &[SemanticCheckRefusal]) -> NormalizationIncomplete {
     assert_eq!(
         refusals.len(),
         1,
@@ -316,7 +321,7 @@ fn assert_complete_at_total_and_exact_denial_one_less(
     document: &[u8],
     body: &str,
     total: u64,
-    expect: impl FnOnce(&Result<(), Vec<CheckRefusal>>),
+    expect: impl FnOnce(&Result<(), Vec<SemanticCheckRefusal>>),
 ) {
     let complete = run(document, body, Some(total));
     expect(&complete.outcome);
@@ -1572,13 +1577,12 @@ fn one_actual_member_can_subset_and_redefine_the_same_parent() {
             .declarations()
             .iter()
             .find(|entry| {
-                entry.preimage.owner_effective_type == Some(owner.clone())
-                    && entry.preimage.original == key("B/xb")
+                entry.owner_effective_type() == Some(owner.clone())
+                    && *entry.original() == key("B/xb")
             })
             .expect("the member's effective entry");
         let rules: Vec<_> = entry
-            .preimage
-            .derivation
+            .derivation()
             .iter()
             .map(|fact| fact.rule.clone())
             .collect();
@@ -1675,6 +1679,7 @@ fn diamond_redefinition_walks_every_lineage_and_reports_each_verdict() {
 #[trace("FSpec-FR-110-AC-3", "FSpec-TC-196")]
 #[test]
 fn staged_admission_spends_the_work_of_strict_admission() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     for bytes in [chain(3), diamond(3, false)] {
         let (unit, packages) = config_unit_with_body(&bytes, NOOP);
         let built = parse_and_build(&unit);
@@ -1685,6 +1690,7 @@ fn staged_admission_spends_the_work_of_strict_admission() {
         )
         .expect("admits");
         let raw = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "tc-196"),
             "unit.native",
             unit.as_bytes(),
@@ -1908,5 +1914,97 @@ fn equal_presence_and_equal_multiplicity_engage_no_refinement_obligation() {
             ]
         });
         assert_eq!(check(&bytes, NOOP), Ok(()), "{presence} [{lower},{upper}]");
+    }
+}
+
+/// `Order.note(firstApprover: Staff, secondApprover)` redefined by
+/// `Rush.note`, each `secondApprover` stated as `(type, presence)`. `Staff`
+/// is an object type and `OptStaff` the option value type over it.
+fn optional_parameter_pair(base: (&str, &str), child: (&str, &str)) -> Vec<u8> {
+    let note = |owner: &str, second: (&str, &str), parent: Option<&str>| {
+        let mut value = signed_writer(
+            owner,
+            &[("Staff", 1, 1), (second.0, 1, 1)],
+            None,
+            &[],
+            &[],
+            parent,
+        );
+        value["params"][1]["presence"] = json!(second.1);
+        value
+    };
+    document(|_| {
+        vec![
+            object("Person", &[], vec![], vec![]),
+            object("Staff", &["Person"], vec![], vec![]),
+            json!({"identity": identity("OptStaff"), "displayName": "OptStaff",
+                "kind": "option", "inner": identity("Staff"), "roles": [],
+                "origin": origin("OptStaff"), "constraints": [], "extensions": [],
+                "unknownPolicy": "reject"}),
+            object("Order", &[], vec![], vec![note("Order", base, None)]),
+            object(
+                "Rush",
+                &["Order"],
+                vec![],
+                vec![note("Rush", child, Some("Order/set"))],
+            ),
+        ]
+    })
+}
+
+/// FSpec TC-2054 step 5: the parameter type axis compares the types presence
+/// gives, so `optional Staff` and `required OptStaff` are one type, while an
+/// optional and a required `Staff` differ in either direction. Presence adds
+/// no axis, and a parameter type axis costs the facts of the type walked: two
+/// for `Staff` (it has a supertype) under either spelling of the option, so
+/// the two-parameter operation costs twelve units.
+#[trace("FSpec-TC-2054", "FSpec-FR-151-AC-21")]
+#[test]
+fn optional_parameter_presence_is_compared_by_the_parameter_type_axis() {
+    let optional = ("Staff", "optional");
+    let required = ("Staff", "required");
+    let option_type = ("OptStaff", "required");
+    for (base, child) in [
+        (optional, optional),
+        (optional, option_type),
+        (option_type, optional),
+    ] {
+        let bytes = optional_parameter_pair(base, child);
+        assert_eq!(check(&bytes, NOOP), Ok(()), "{base:?} then {child:?}");
+        assert_eq!(stage_total(&bytes, NOOP), 12, "{base:?} then {child:?}");
+    }
+    let staff = |optional| EffectiveParameterType {
+        optional,
+        value_type: ValueTypeRef::Package(key("Staff")),
+    };
+    for (base, child, expected, actual) in [
+        (required, optional, false, true),
+        (optional, required, true, false),
+        (required, option_type, false, true),
+        (option_type, required, true, false),
+    ] {
+        let bytes = optional_parameter_pair(base, child);
+        let refusals = run(&bytes, NOOP, None)
+            .outcome
+            .expect_err("Option<Staff> and Staff do not conform");
+        let failures = failures(&refusals);
+        let [failure] = failures.as_slice() else {
+            panic!("{base:?} then {child:?}: one failed axis, {failures:?}");
+        };
+        assert_eq!(failure.axis, "parameter-type", "{base:?} then {child:?}");
+        assert_eq!(failure.code, Code::IllTyped);
+        assert_eq!(failure.cause.as_str(), "variance-parameter");
+        assert_eq!(failure.member, key("Rush/set"));
+        assert_eq!(failure.parent, key("Order/set"));
+        // The receiver is parameter 0, so `secondApprover` is parameter 2.
+        assert_eq!(
+            failure.cause,
+            ModelRefusalCause::VarianceParameter {
+                index: 2,
+                declared: staff(expected),
+                redefined: staff(actual),
+            },
+            "{base:?} then {child:?}"
+        );
     }
 }

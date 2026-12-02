@@ -393,8 +393,8 @@ Snapshot, format `filament.state.snapshot/v1`:
   `{"integer": "<decimal>"}`, `{"absent": {}}`, `{"present": <value>}`,
   `{"reference": {"population": ..., "key": ...}}`,
   `{"sequence": [<value>, ...]}`, `{"set": [<value>, ...]}`,
-  `{"bag": [<value>, ...]}`, `{"ordered-set": [<value>, ...]}`, the record
-  form below, the variant form of
+  `{"bag": [<value>, ...]}`, `{"ordered-set": [<value>, ...]}`, the record,
+  tuple and payload-bearing union forms below, the variant form of
   FR-360 and the eleven payload object forms below, `{"kind": "string",
   "text": "<any Unicode scalar sequence>"}`, `{"kind": "uuid", "text":
   "<canonical UUID>"}`, `{"kind": "timestamp", "nanoseconds":
@@ -533,20 +533,24 @@ FSpec FR-829, using FR-230's canonical `place/v2` identity.
 > `missing-type-representation`, before any snapshot is read (QSL-2776). The
 > QSL-2776 handoff must supply the package route's declaration table.
 
-> Current STEP2 implementation boundary: the shared object closure cannot
-> retain two explicitly listed populations of the same declared type with
-> the same local object key as distinct occurrences. Admission refuses this
-> overlap at the second population binding as
+> Current STEP2 implementation boundary: when two explicitly listed
+> populations have the same declared type and local object key, admission
+> retains one shared object only if that type owns no Clock and both records
+> have identical admitted field values. Both population membership rows
+> remain available. If the type owns a Clock or any field values differ,
+> admission refuses the second population binding as
 > `unknown_required_feature`/`unsupported-feature`, naming
 > `population-qualified-object-identity`, both populations and the key.
-> One population and populations with distinct keys remain supported. This
-> partial boundary leaves the same-key population identity criteria unmet;
+> One population and populations with distinct keys remain supported;
 > map-keyed clock identities also remain unsupported. Clock-reference
 > enumeration follows the normative domain contract above; ordinary
 > native-Clock timed simulation retains its existing bounds and selectors.
-> An unseeded refinement-row receiver supplies no population authority and
-> is not a v2 Clock-reference producer; seeded clause and protocol inputs
-> remain the supported authority seams.
+> Raw Clock DATA admitted under AC-72/73 does not grant a refinement row a
+> clock origin: reading that value through an unseeded receiver may return the
+> typed `unknown_required_feature`/`unsupported-feature` refusal with reason
+> `clock-owner-population-authority`. A removed place remains dangling during
+> admission under AC-73. Refinement rows do not mint place identities; seeded
+> clause and protocol inputs remain the supported authority seams.
 > Source-owned Bare raw object materialization also remains outside this
 > implementation: it refuses the existing typed
 > `unknown_required_feature`/`unsupported-feature`, naming
@@ -654,19 +658,90 @@ collection values" admission:
 
 A record value is `{"record": {"type": "<declaration identity>",
 "fields": {"<field name>": <value>, ...}}}`. The outer object has exactly
-the `record` tag; its payload has exactly `type` and `fields`. `type` is the
+the `record` tag; its payload has exactly `type` and `fields`. A missing
+payload member refuses `invalid_runtime_input`/`missing-member` and an extra
+one `unknown-member`. `type` is the
 IR node identity of the value's most-specific admitted record value type,
 not a display name or an object reference. `fields` has exactly one entry
-for every exposed effective field of that type, own and inherited, keyed by
-the exact field name; an optional field is present with `{"absent": {}}`
-or `{"present": <value>}`. Its field values use this same closed value
-grammar, so nested records, optionals and sequence elements may contain
-records. A record's actual type SHALL conform to the field, parameter or
-result's declared record type by FSpec FR-208's record specialization rule.
+for every exposed effective field of that type that carries data, own and
+inherited, keyed by the exact field name; an optional field is present with
+`{"absent": {}}` or `{"present": <value>}`. A field that is a clock entry (the
+clock rule below) has no entry, an optional one included, and an entry
+supplied for it refuses `unknown-member`. Its field values use this same
+closed value grammar, so nested records, optionals and sequence elements may
+contain records. A record's actual type SHALL conform to the field, parameter
+or result's declared record type by FSpec FR-208's record specialization rule.
 The record carries no object key, population or identity, and an object
 `reference` tag cannot stand in for it. Two admitted records compare under
 FR-208 by most-specific type and every effective field; JSON member order
 does not affect the typed value.
+
+A tuple value is `{"tuple":{"type":"<declaration identity>","components":[<value>, ...]}}`.
+The outer object has exactly the `tuple` tag, and its payload has exactly
+`type` and `components`. `type` is the exact checked declaration identity of
+the nominal tuple type selected from the admitted model; `components` is an
+array in the tuple declaration's positional order, with exactly one value for
+each declared component. A missing payload member refuses
+`invalid_runtime_input`/`missing-member`, an extra one `unknown-member`, a
+`type` naming another declaration `wrong-value-kind`, and a component count
+other than the declared arity `invalid-value`. Admission checks each value
+against the declared type at that position using this same closed value
+grammar, including nested references. It retains the tuple declaration
+identity and component order. A tuple value is not a record and cannot be
+supplied with named fields.
+
+A clock place carries no data (FR-230 "Clock-typed positions"; FSpec
+FR-415's data part). A record field, tuple position or union payload position
+that is a clock entry (FR-531: a `Clock` or an alias of it, an
+`Option<Clock>`, or a clock collection whose element holds no data) therefore
+has no entry in `fields` or `components`. In the tuple and union forms, a
+component is a position that carries data, and the declared arity counts only
+those. A tuple with no such position has `"components": []`.
+
+A payload-bearing union value is
+`{"variant":{"type":"<declaration identity>","case":"<member>","components":[<value>, ...]}}`.
+The outer object has exactly the `variant` tag. Its payload has exactly
+`type`, `case` and `components`; `type` is the exact checked declaration
+identity of the nominal union type, and `case` is one declared member name.
+`components` contains exactly one value for each of the active member's
+declared components, in declaration order. The nullary form
+`{"variant":{"type":"<declaration identity>","case":"<member>"}}`
+is the spelling for a member with no components, which includes a member
+whose payload positions are all clock entries (FR-230-AC-63's `Armed`), and
+has exactly `type` and `case`. A missing `type` or `case`, or a missing
+`components` on a member that declares components, refuses
+`invalid_runtime_input`/`missing-member`. `components` on a member that
+declares none, or any other extra payload member, refuses `unknown-member`. A
+`type` naming another declaration refuses `wrong-value-kind`. A `case` that
+names no declared member (FR-360 item 9) and a component count other than the
+active member's declared arity refuse `invalid-value`. Admission checks each
+component against the corresponding declared type using this same closed value
+grammar, including nested references. The admitted value retains the nominal
+union identity, active member and ordered components. A union value is not a
+record or tuple and cannot be supplied using either carrier's tag.
+
+A record, tuple or payload-bearing union value with several defects refuses
+the first in this order, which extends FR-360 item 9's order to these forms.
+Each refusal is `invalid_runtime_input`:
+
+1. a value tag other than the slot's tag, a payload that is not an object, a
+   `type` or `case` that is not a string, or a record's `fields` that is not an
+   object: `wrong-value-kind`;
+2. a missing `type`, then a missing `fields` (record), `components` (tuple) or
+   `case` (union): `missing-member`;
+3. an extra payload member: `unknown-member`. A union payload's `components`
+   is judged at step 6;
+4. a `type` naming a declaration the slot does not admit: `wrong-value-kind`;
+5. for a union, a `case` that names no declared member: `invalid-value`;
+6. for a union, `components` missing on a member that declares components:
+   `missing-member`; `components` present on a member that declares none:
+   `unknown-member`;
+7. for a tuple or union, a `components` that is not an array:
+   `wrong-value-kind`;
+8. for a tuple or union, a component count other than the declared arity:
+   `invalid-value`;
+9. the contained values: each component in declaration order, or the record's
+   fields under check 6.5.
 
 A **native payload value** is a String, a UUID, a Timestamp, a Bytes or a
 JsonObject, the closed wire objects of FR-056's K2 canonical native payloads
@@ -1118,8 +1193,8 @@ completeness.
       so a type with no FSpec FR-181 form), then admission SHALL refuse
       `unknown_required_feature`/`unsupported-feature` at that field.
    3. If an object's key repeats an earlier key of its population, then
-      admission SHALL refuse `invalid_runtime_input`/`conflicting-identity`
-      at the later object.
+      admission SHALL refuse `duplicate_object`/`duplicate-identity`, naming
+      the later object, regardless of its type identity or field values.
    4. If a declared field is missing, then admission SHALL refuse
       `invalid_runtime_input`/`missing-member`; if an undeclared field is
       present, `invalid_runtime_input`/`unknown-member`. The refusal's
@@ -1140,7 +1215,7 @@ completeness.
       object reference.
       For a record value, admission SHALL resolve its `type` to an admitted
       record declaration, check conformance to the expected record type,
-      require exactly its effective fields, and validate each field value
+      require exactly its effective data fields, and validate each field value
       under that field's declared type. A missing field refuses
       `missing-member`, an extra field `unknown-member`, an incompatible
       record type or value tag `wrong-value-kind`, and a malformed scalar
@@ -1355,7 +1430,24 @@ completeness.
     population the package does not declare included), then
     admission SHALL refuse `dangling_reference`/
     `absent-target-in-complete-population`, naming it and its population
-    (check 8's closure rule).
+    (check 8's closure rule). If an argument of a `PreCall` or `Invocation`
+    selection, or a result that admission reads, violates a unit bound on its
+    parameter or on the operation's result (FSpec FR-154 "Unit bounds"), then
+    admission SHALL refuse `invalid_runtime_input`/`invalid-value`, naming the
+    parameter (or the result), the constraint, its keyword and its bound, at
+    `/parameters/NAME` (or `/result`), whichever clause is selected. The
+    parameters and result are those the type the operation is invoked on and
+    its supertypes declare; for a state machine that type is the one the
+    invocation's `context` names.
+    A state-machine context field is bounded as an object field is: a context
+    entry whose field holds a quantity beyond a unit bound SHALL refuse
+    `invalid_runtime_input`/`invalid-value`, naming the snapshot, the entry, the
+    machine, the field, the constraint, its keyword and its bound, at
+    `/contexts/N/fields/NAME`, on the `pre` and the `post` side; a post value
+    admitted under `PostStateRange::Witness` is the successor's and is not refused
+    here. A unit bound applies whichever type node of the package carries it
+    (FSpec FR-154 "Unit bounds"), and reaches the fields a record inherits and each
+    value of a map.
 11. Frame and delta check. For an invocation selected for a postcondition or
     by `Context` with `side` `post`, admission SHALL run the frame
     check (`enforce_frame` through `admit_invocation`, with the operation's
@@ -1478,7 +1570,7 @@ completeness.
 |----|----------|--------------|
 | FR-106-AC-1 | The healthy-parent current snapshot above, selected with anchor `handler validate` and `self` = `child` for `ParentOrder`, admits: one observation with population `config_history` complete, objects `root` and `child` with `versionNumber` 1 and 2, `child.parent` present and naming `root`, and the snapshot's identity retained. Re-serializing the document with other whitespace and member order gives the same admitted value. Over a package variant where `Sub` specializes `ConfigVersion` and a second population `archive` has member type `Sub`, the same snapshot with `child.parent` naming `k`, a `Sub` object of a complete `archive`, admits with `child.parent` naming `k` typed `Sub`. | Test |
 | FR-106-AC-2 | The changed-version invocation (pre: `child` at 2; post: `child` at 4; result `true`; no parameters, created or deleted) selected for `VersionAdvances` admits, with the pre and post observations distinct and `result` true; the advanced-version invocation (post: `child` at 3; result `true`) and the unchanged-version invocation (post: `child` at 2; result `false`) admit the same way with their own results. Admission reads the change against the frame only: each of the three changes only `versionNumber`, so none refuses, whatever the postcondition then decides. | Test |
-| FR-106-AC-3 | Each condition of checks 1 to 6, 9 and 10 has one case that fails only it and returns exactly its code and cause, as TC-465 lists: among them an absent document, a 1 MiB + 1 byte document, bytes the shared reader refuses (`invalid_runtime_input`/`invalid-value` at the document root), `format` `native-state-input/1` (`unknown_wire`/`unsupported-wire`), a missing `populations`, an extra member, a blank `authority`, `Current` selecting `VersionAdvances`, a `pre` document selected as current, anchor `handler other`, another model identity, operation `other`, an unknown population, a duplicate `root` key, a field typed a set of `String`, `versionNumber` `{"boolean": true}`, `"01"`, `"-1"` and `"1001"`, `self` = `ghost`, a `result` of `null` for `attemptUpdate`, an object of a type that is not a member type of its population, a missing declared field, an undeclared field, `child.parent` naming an object of a type unrelated to `ConfigVersion` (`wrong-value-kind` at `child`, `parent`), and, for an operation `probe(target: ConfigVersion)` with no result, a missing, an unknown and an ill-typed parameter, and a result value on an invocation selected for a postcondition on `probe` (a precondition selected by `Invocation` reads no result, AC-9). | Test |
+| FR-106-AC-3 | Each condition of checks 1 to 6, 9 and 10 has one case that fails only it and returns exactly its code and cause, as TC-465 lists: among them an absent document, a 1 MiB + 1 byte document, bytes the shared reader refuses (`invalid_runtime_input`/`invalid-value` at the document root), `format` `native-state-input/1` (`unknown_wire`/`unsupported-wire`), a missing `populations`, an extra member, a blank `authority`, `Current` selecting `VersionAdvances`, a `pre` document selected as current, anchor `handler other`, another model identity, operation `other`, an unknown population, a duplicate `root` key regardless of its type identity or field values (`duplicate_object`/`duplicate-identity`), a field typed a set of `String`, `versionNumber` `{"boolean": true}`, `"01"`, `"-1"` and `"1001"`, `self` = `ghost`, a `result` of `null` for `attemptUpdate`, an object of a type that is not a member type of its population, a missing declared field, an undeclared field, `child.parent` naming an object of a type unrelated to `ConfigVersion` (`wrong-value-kind` at `child`, `parent`), and, for an operation `probe(target: ConfigVersion)` with no result, a missing, an unknown and an ill-typed parameter, and a result value on an invocation selected for a postcondition on `probe` (a precondition selected by `Invocation` reads no result, AC-9). | Test |
 | FR-106-AC-4 | The incomplete-population snapshot (`complete: false`, `child.parent` naming `missing`) gives `Incomplete` with `incomplete_population`/`incomplete-scope` and no dangling refusal; the same snapshot with `complete: true` gives `Refused` with `dangling_reference`, naming `missing` and `config_history`. A second, incomplete population that no reference value names does not make a healthy case incomplete. | Test |
 | FR-106-AC-5 | The forbidden-parent-change invocation (post sets `child.parent` absent) refuses `frame_violation`/`unauthorized-change` naming `child` and `parent`. A package whose `attemptUpdate` frame modifies only `parent`, with an invocation that changes only `versionNumber`, refuses `frame_violation`/`unauthorized-change` naming `versionNumber` (a scalar field). An invocation declaring `created: [child]` refuses `population_delta_mismatch`/`delta-disagreement`. A post snapshot that adds a population `archive` absent from the pre snapshot, holding `a1`, refuses `frame_violation`/`unauthorized-change` naming the creation of `a1` (the pre side is an empty document). | Test |
 | FR-106-AC-6 | Running admission twice over the same inputs gives equal results, and admission builds its result without reading the filesystem (the provisions are in-memory maps; a test with no files on disk passes). | Test |
@@ -1489,7 +1581,7 @@ completeness.
 | FR-106-AC-12 | Inputs are refused, outputs are evidence. Over a package whose operation declares a parameter `Int[0, 1000]`, an invocation or `PreCall` argument of `-1` refuses `invalid_runtime_input`/`invalid-value` naming the parameter, both under the default limits and under `PostStateRange::Witness`; `1000` admits. Over the ConfigVersion model's `versionNumber` (`Int[0, 1000]`), a postcondition invocation's post snapshot holding `-1` under `PostStateRange::Witness` admits, and the post observation reports one `OutOfRange` naming the object `child`, the field `versionNumber`, the range `[0, 1000]`, the exact observed -1 and no index; a pre snapshot holding `-1` or `1001` under `Witness` still refuses `invalid-value`. A sequence field of `Int[0, 1000]` elements holding `5`, `1001` in a post snapshot under `Witness` admits exactly and reports the element at index 1; under `Refuse` it refuses. An in-range value reports nothing. | Test |
 | FR-106-AC-13 | The default is `Refuse`. The wrapping debit (`child.versionNumber` 0 to -1) refuses `invalid_runtime_input`/`invalid-value` naming `child` and `versionNumber` under `admit_observations` with default limits, through `run_clause`'s `Clause` selection of `VersionAdvances`, and through `run_clause`'s `Frame` selection of `attemptUpdate`. | Test |
 | FR-106-AC-14 | A current snapshot of `Account` whose required `address: Address` field is `{"record":{"type":"ix://example/model/PostalAddress","fields":{"street":{"present":{"record":{"type":"ix://example/model/Street","fields":{"name":{"integer":"7"}}}}},"zip":{"integer":"42"}}}}` admits when `PostalAddress` specializes `Address`, its effective `street` field is optional `Street`, its `zip` field is `Integer`, and `Street.name` is `Integer`. Reordering JSON object members yields the same typed observation. The two nested records retain their most-specific types and are reached by distinct FR-207 field and option-value paths. | Test |
-| FR-106-AC-15 | A record payload with a missing effective field refuses `invalid_runtime_input`/`missing-member`; one with an extra field refuses `unknown-member`; a `type` naming an object type, an unrelated record subtype, or no selected record refuses `wrong-value-kind`; and an object reference in place of a record refuses `wrong-value-kind`. Each refusal names the first nested path reached in field order, including an index for a sequence element. The same cases in a parameter or result use the invocation binding as the path root. | Test |
+| FR-106-AC-15 | A record payload with a missing effective data field refuses `invalid_runtime_input`/`missing-member`; one with an extra field refuses `unknown-member`; a `type` naming an object type, an unrelated record subtype, or no selected record refuses `wrong-value-kind`; and an object reference in place of a record refuses `wrong-value-kind`. Each refusal names the first nested path reached in field order, including an index for a sequence element. The same cases in a parameter or result use the invocation binding as the path root. | Test |
 | FR-106-AC-16 | A finite `Node { next?: Node }` value nested through 10,000 present `next` fields admits when byte and value limits allow it, with no reader or validator stack-depth refusal. At the exact values-per-document bound the document admits; one more nested value returns `stage_limit_exceeded`/`node-count-exceeded` naming `observation.values`, the bound and the count reached, before that value is admitted. A false invariant on one nested `Node` is reported as a logical violation at its FR-207 runtime value path after admission, not as an input refusal. | Test |
 | FR-106-AC-17 | An invocation changing `Account.address` from one admitted record value to another admits its frame when the selected `modifies` grant covers that declared object field. Without that grant it refuses `frame_violation`/`unauthorized-change` naming `Account.address`, whether the change is to a record member or its most-specific type. The existing FSpec FR-013 and FR-340 receiver and grant semantics apply. | Test |
 | FR-106-AC-18 | Over the TC-1029 fixture, a current snapshot whose `child` holds `token` `{"kind":"uuid","text":"00112233-4455-6677-8899-aabbccddeeff"}` and `stamp` `{"kind":"timestamp","nanoseconds":"0"}` admits both as a UUID and a Timestamp value of the retained canonical payloads; reordering the members of either object, and the whitespace of the document, gives the same typed observation. Nil (`00000000-0000-0000-0000-000000000000`), Max (`ffffffff-ffff-ffff-ffff-ffffffffffff`), a UUID whose version nibble is `0`, outside RFC 9562's version table (`00112233-4455-0677-8899-aabbccddeeff`), and Timestamps `1`, `-1`, `170141183460469231731687303715884105727` and `-170141183460469231731687303715884105728` admit unchanged. A present optional `prior`, each element of a `Sequence<Timestamp>` field `seen`, and the `id` and `at` parameters and a UUID `result` of an invocation admit by the same rule, and each object counts as one value toward `observation.values`. | Test (TC-1029) |
@@ -1501,7 +1593,7 @@ completeness.
 | FR-106-AC-24 | Each of checks 6.6 to 6.9 has one case that fails only it and returns exactly its code and cause, naming the relationship and the zero-based instance index: an entry without `instances`, an entry with an unexpected member, a `complete` of `"yes"`; a `relationship` that is a connection, and separately an unknown identity; two entries for one relationship; an instance without `target`, an instance with an unexpected member other than FR-364's `positions`, with a numeric `key`; a `population` naming no population of the package; a `Tank` `t1` at the `source` end of `Sys-composition-Pump`, and separately at its `target` end; a repeated `s1`-`p1` instance where the ends are unique. A repeated instance admits as two instances when both ends of the relationship declare `unique: false`, and refuses when only one does. Checks run entry by entry and instance by instance: a repeat at instance 1 with a wrong end type at instance 2 refuses the repeat, and a wrong end type at instance 0 of the first composition entry refuses before a second composition entry does. | Test (TC-1035) |
 | FR-106-AC-25 | A target `t9` of a `Pump-housing-Tank` instance that `Q` does not list, with `Q` complete, refuses `dangling_reference`/`absent-target-in-complete-population` naming the relationship, the instance and end `target`, `t9` and `Q`; the same snapshot with `Q` `"complete": false` returns `Incomplete` with `incomplete_population`/`incomplete-scope` and no dangling record. A dangling `reference` value and a dangling instance end in one snapshot report the `reference` value. Over a variant in which the `Tank` object `t1` lives in a second population `Tanks` marked `"complete": false`, an instance `p1`-`t1` makes `Tanks` required and returns `Incomplete` naming `Tanks`, while the same snapshot without the instance admits. An extent listed `"complete": false` admits. An instance end naming an unlisted key of a population that is not complete, with no end in a required population, returns `Incomplete` naming that population; the same end naming a listed key admits. | Test (TC-1035) |
 | FR-106-AC-26 | An invocation of the operation `rehome` on `Pump`, selected for its postcondition `RehomePost`, whose pre snapshot lists `Pump-housing-Tank` complete with `p1`-`t1` and `p2`-`t1` and whose post lists it complete with `p1`-`t2` and `p2`-`t1` admits its frame when `rehome` modifies `Pump-housing-Tank`, and refuses `frame_violation`/`unauthorized-change` naming the relationship and the instance `p1`-`t1` `removed` when it does not. A post that deletes `p2` and drops `p2`-`t1` admits under a frame that deletes `Pump` and does not modify the relationship; a post that creates `p3` with `p3`-`t1` under a frame that creates `Pump` and does not modify the relationship refuses naming `p3`-`t1` `added`. A relationship listed in only one of the two snapshots changes nothing. | Test (TC-1035) |
-| FR-106-AC-27 | Each instance counts as one value against `observation.values`: a snapshot whose objects and instances reach the bound exactly admits and one more instance returns `stage_limit_exceeded`/`node-count-exceeded` naming `observation.values`, the bound and the count reached. An invocation selected for a precondition admits and gives its `PreCall` verdict when its `post` snapshot lists a malformed `relationships` entry. | Test (TC-1035) |
+| FR-106-AC-27 | Each value form counts one against `observation.values`, and each relationship instance counts as one such value: a snapshot whose value forms and instances reach the bound exactly admits and one more instance returns `stage_limit_exceeded`/`node-count-exceeded` naming `observation.values`, the bound and the count reached. An invocation selected for a precondition admits and gives its `PreCall` verdict when its `post` snapshot lists a malformed `relationships` entry. | Test (TC-1035) |
 | FR-106-AC-28 | Over the TC-1036 fixture, a current snapshot whose `child` holds `label` `{"kind":"string","text":"ready"}`, an absent `note` and an empty `tags` admits `label` as a String value of the retained scalar sequence; reordering the members of the object, and the whitespace of the document, gives the same typed observation. These `label` texts each admit unchanged: the empty String, `"  ready  "`, `"READY"`, `"\u00e9"` (U+00E9), `"e\u0301"` (U+0065 U+0301), `"00112233-4455-6677-8899-aabbccddeeff"`, `"\u0000"`, `"a\u001fb"`, `"\ufffe"`, `"a;b>>>c"`, a text of 65,536 scalars and the paired escape `"\ud83d\ude00"`, which gives the value of the literal U+1F600. U+00E9 and U+0065 U+0301 are two unequal values. A present `note`, each element of `tags` and the `name` parameter and the String `result` of an invocation admit by the same rule, and each object counts as one value toward `observation.values`. | Test (TC-1036) |
 | FR-106-AC-29 | String objects refuse in the order of the native payload rule: `kind` as `1`, `null` or `{}` refuses `wrong-value-kind` naming `kind`, even beside a missing `text`; `kind` `"String"`, `"STRING"` and `"Text"`, and `{"kind":"blob","value":"x"}`, refuse `invalid-value` naming `kind`, the members unexamined; `{"kind":"string"}` and `{"kind":"string","nanoseconds":"0"}` refuse `missing-member` naming `text`; `{"kind":"string","text":"x","extra":1}` refuses `unknown-member` naming `extra` and `{"kind":"string","text":"x","nanoseconds":"0"}` naming `nanoseconds`; `text` as `5`, `null`, `true`, `["x"]` and `{}` refuses `wrong-value-kind` naming `text`; an object with both an extra member and a `text` of `5` refuses `unknown-member`. No `text` makes a String object refuse `invalid-value`: every Unicode scalar sequence is a String. | Test (TC-1036) |
 | FR-106-AC-30 | A String object in the UUID field `token`, the Timestamp field `stamp`, the integer field `versionNumber`, the `Reference` field `parent`, a `{"present": ...}` of the optional UUID `prior` and as an element of `seen`; a UUID object, a Timestamp object, `{"integer":"5"}`, `{"boolean":true}`, `{"absent":{}}` and the bare JSON string `"ready"` in the String field `label`; and a String object whose text is a canonical UUID in `token` each refuse `invalid_runtime_input`/`wrong-value-kind` at the nested path (the sequence element with its index) and read the text as no other kind. `{"kind":"string","text":5}` in `token` refuses `wrong-value-kind` naming `text`, and `{"kind":"string","text":"x","extra":1}` in `versionNumber` refuses `unknown-member`, because both defects come before type fit. The same cases in a parameter or result use the invocation binding as the path root. | Test (TC-1036) |
@@ -1557,7 +1649,12 @@ completeness.
 | FR-106-AC-80 | A finite reference domain includes identities producible within the declared or exploration-derived selector range plus every valid `Reference<Clock>` identity admitted from the initial snapshots, including identities for absent slots with indices greater than the `model_check.max_clocks`-derived selector maximum. Those seed values remain available for equality, state-key encoding and data propagation without being truncated, refused or counted as live clocks; selectors invalid for the declared template still refuse `invalid_runtime_input`/`invalid-value`. The generic model check without a selector maximum returns `NotSimulated::RequiresBound` with the relevant `ClockReferenceDomain`; the timed check derives exploration selectors from `model_check.max_clocks`, and a state exceeding the live-clock limit stops incomplete with `TimedStop::MaxClocks` naming `model_check.max_clocks`, without a completed or partial state result. An unbounded ordinary carrier or missing complete owner-population authority retains its existing typed `RequiresBound` refusal. The out-of-range seed value is exercised by AC-81, not by AC-78. | Test (TC-3084, TC-464) |
 | FR-106-AC-81 | In the planned `fsl-eval/tests/it/clock_reference_v2.rs::clock_reference_seed_ref_outside_timed_selector_range_remains_admitted` vector, extend the TC-464 `Call` fixture with `q: Sequence<Clock>` having no declared maximum, use a complete `calls` population containing `c1` with `q` empty, and set `r` to `{"reference":{"population":<calls declaration> ,"key":<canonical place/v2 id>}}`. Construct that id from `P` = `Call`'s `calls` population declaration, `K` = `c1`, `S` = the selected `Call` model scope, `T` = the declared `Call.q` collection-of-Clock path, and `J` = `[["slot","1","7"]]`. With `model_check.max_clocks` 4 and the fixture's four live scalar places, slot 7 is outside the derived selector range but valid for the unbounded declared template. Source and Bare admission retain `r` as the exact reference data value; `q[7]` is not a live clock, and a stored-field read, equality comparison and state-key encoding preserve the identity. The timed engine admits the input without refusing or truncating that reference. | Test (TC-464) |
 | FR-106-AC-82 | Over TC-465's `ConfigVersion` snapshot with `versionNumber` removed from the first object, admission refuses `invalid_runtime_input`/`missing-member` with `object` `root`, `field` and `member` `versionNumber`, and `path` `/populations/0/objects/0/fields/versionNumber`, the pointer of the absent member; the unknown, invalid-value and wrong-kind field refusals name `/populations/0/objects/0/fields/NAME` and a duplicate key `/populations/0/objects/2/key`; the native result retains the same `path`. | Test (TC-465) |
-| FR-106-AC-83 | When an unseeded refinement-row receiver admits an initial snapshot whose raw `Clock` reference targets a declared or removed place identity, admission refuses before refinement evaluation with `unknown_required_feature`/`unsupported-feature`, `reason` `missing-route-neutral-place-identity`, `document` equal to the `DocumentRef.identity` member of the snapshot (for identity `test/clock-snapshot`, the field value is `clock-snapshot`, not the authority or combined identity), `target` equal to the exact supplied place identity, and `path` `/populations/0/objects/0/fields/r`. It produces no admitted observation or truth value. For the TC-464 `Call` fixture with snapshot identity `test/clock-snapshot`, each of `c1.x` and `c1.removed` exercises the refusal at the same `r` field path and retains its own exact target identity. | Test (TC-464) |
+| FR-106-AC-84 | Over TC-464 step 11's `Box`, `Pair` and `Holder` fields, admit a record using the existing `record`/`fields` carrier, a nominal tuple using `{"tuple":{"type":"<Pair declaration identity>","components":[<Reference<Ring> value>,{"boolean":true}]}}`, and the `Holder::Has` union case using `{"variant":{"type":"<Holder declaration identity>","case":"Has","components":[<Reference<Ring> value>]}}`; retain the selected declaration identities and component order, and recursively admit each nested reference as the same checked reference value. The `Holder::Empty` nullary case is `{"variant":{"type":"<Holder declaration identity>","case":"Empty"}}`. An extra record, tuple or variant payload member refuses `invalid_runtime_input`/`unknown-member`; a tuple component count other than two, a `Has` component count other than one, and an unknown case each refuse `invalid_runtime_input`/`invalid-value`; each refusal occurs before an observation is produced. | Test (TC-464) |
+| FR-106-AC-85 | With `Item` carrying `max` `3` on `ix://filament/unit/ms` and an operation `meter(q: ms): ms` (FSpec FR-154 "Unit bounds"), an argument `4 ms` refuses `invalid_runtime_input`/`invalid-value` naming parameter `q`, the constraint, keyword `max` and bound `3`, with `field` `q` and `path` `/parameters/q`, under a `PreCall` selection, under an `Invocation` selected for a precondition or a postcondition and under a `Frame` run; `3 ms` admits under each. | Test (TC-465) |
+| FR-106-AC-86 | With TC-1045's `Pump` carrying `max` `3` on `ix://filament/unit/ms` and an operation `expedite(q: ms): ms` of `ExpressLifecycle`, which `OrderLifecycle` does not declare, `Consistent` of `OrderLifecycle` selected by `Context` with `side` `post` over an invocation of `expedite` refuses `invalid_runtime_input`/`invalid-value`, keyword `max` and bound `3`, for the argument `4 ms` at `/parameters/q` and for the result `4 ms` at `/result`; `3 ms` for both admits. | Test (TC-1045) |
+| FR-106-AC-87 | With TC-1045's `Pump` carrying `max` `3` on `ix://filament/unit/ms` and `ExpressLifecycle` declaring the context field `delay: ms`, `Bounded` selected by `Context` over `expedite` admits `3 ms` on both sides and refuses `4 ms` with `invalid_runtime_input`/`invalid-value`, naming the snapshot, entry `0`, the machine, the field `delay`, the constraint, `max` and `3`, at `/contexts/0/fields/delay`, in the pre snapshot on side `pre` and in the post snapshot on side `post`. | Test (TC-1045) |
+| FR-106-AC-88 | A unit bound is read from the type node that carries it, whichever kind it is: carried by a state machine it bounds that machine's operation's parameter and result as FR-106-AC-86 states; carried by a record value type it bounds an object field of its unit; and one whose `appliesTo` names an alias bounds the members typed by that alias and no other member of the unit. | Test (TC-465, TC-1045) |
+| FR-106-AC-89 | A unit bound reaches a quantity held by a field a record inherits from the record it specializes, and each value of a map: over `Span` specializing `Base { d: ms }` the bound applies at `d`, and over `Map<Text, ms>` holding `1 ms` and `4 ms` under `max` `3` the second entry violates it. | Test (TC-465) |
 
 ## Dependencies
 

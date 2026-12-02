@@ -12,6 +12,8 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
+use fsl_semantics::source::PlaceStep;
+use ix_trace_rs::implements;
 use quire_canonical::{Error, Limits, Sink, Writer};
 
 use super::{DeclarationRecord, Enc, KeyNames, Placeholder, Typing};
@@ -114,6 +116,7 @@ pub(super) trait ValueSink: StructuralSink {
         fields: &'t BTreeMap<DeclarationKey, Vec<StateField>>,
         object_type: &DeclarationKey,
     ) -> Result<Option<&'t [StateField]>, Self::Error>;
+    fn select_object(&mut self, _population: &DeclarationKey, _key: &str) {}
     fn field<'v>(
         &mut self,
         object: &'v StateObject,
@@ -128,12 +131,12 @@ pub(super) trait ValueSink: StructuralSink {
 }
 
 /// Values layered over admitted model objects by a lazy initial-state recipe.
-pub(super) type InitialOverrides = BTreeMap<usize, BTreeMap<DeclarationKey, Value>>;
+pub(super) type InitialOverrides =
+    BTreeMap<DeclarationKey, BTreeMap<String, BTreeMap<DeclarationKey, Value>>>;
 
 /// Object-key renames a canonical symmetry permutation applies to identities
 /// and nested references during virtual key projection.
-pub(super) type InitialRenaming =
-    Vec<(Vec<filament_exact::UniverseId>, BTreeMap<String, String>)>;
+pub(super) type InitialRenaming = Vec<(Vec<filament_exact::UniverseId>, BTreeMap<String, String>)>;
 
 enum Frame {
     Object {
@@ -432,6 +435,7 @@ impl StructuralSink for Retained {
 struct InitialProjectionSink<'a> {
     retained: Retained,
     overrides: &'a InitialOverrides,
+    selected: Option<&'a BTreeMap<DeclarationKey, Value>>,
     renaming: &'a InitialRenaming,
 }
 
@@ -556,16 +560,20 @@ impl ValueSink for InitialProjectionSink<'_> {
     ) -> Result<Option<&'t [StateField]>, Self::Error> {
         self.retained.cached_fields(fields, object_type)
     }
+    #[implements("FR-120-AC-37", "FR-126-AC-26")]
+    fn select_object(&mut self, population: &DeclarationKey, key: &str) {
+        self.selected = self
+            .overrides
+            .get(population)
+            .and_then(|objects| objects.get(key));
+    }
+    #[implements("FR-120-AC-37", "FR-126-AC-26")]
     fn field<'v>(
         &mut self,
         object: &'v StateObject,
         key: &DeclarationKey,
     ) -> Result<Option<std::borrow::Cow<'v, Value>>, Self::Error> {
-        if let Some(value) = self
-            .overrides
-            .get(&(object as *const StateObject as usize))
-            .and_then(|fields| fields.get(key))
-        {
+        if let Some(value) = self.selected.and_then(|fields| fields.get(key)) {
             return Ok(Some(std::borrow::Cow::Owned(value.clone())));
         }
         self.retained.field(object, key)
@@ -638,6 +646,81 @@ pub(super) fn reference(source: &ObjectReference) -> Enc {
     retained(|sink| project_reference(sink, source))
 }
 
+pub(super) fn clock_place(
+    object: &ObjectReference,
+    field: &DeclarationKey,
+    path: &[PlaceStep],
+    slots: &[usize],
+) -> Enc {
+    retained(|sink| project_clock_place(sink, object, field, path, slots))
+}
+
+pub(super) fn clock_place_step(step: &PlaceStep, slot: Option<usize>) -> Enc {
+    retained(|sink| project_clock_place_step(sink, step, slot))
+}
+
+/// The original clock selector's one field/path projection, consumed by the
+/// retained legacy sink and the caller-admitted canonical sink alike.
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+pub(super) fn project_clock_place<S: ValueSink>(
+    sink: &mut S,
+    object: &ObjectReference,
+    field: &DeclarationKey,
+    path: &[PlaceStep],
+    slots: &[usize],
+) -> Result<(), S::Error> {
+    sink.visit()?;
+    tagged(sink, "clock_place", |sink| {
+        sink.name("object")?;
+        sink.reference(object)?;
+        sink.name("field")?;
+        project_declaration(sink, DeclarationRecord::of_key(field))?;
+        sink.name("path")?;
+        sink.begin_array(ArrayOrder::Retained)?;
+        let mut slots = slots.iter();
+        for step in path {
+            let slot = if matches!(step, PlaceStep::Slot(_)) {
+                slots.next().copied()
+            } else {
+                None
+            };
+            project_clock_place_step(sink, step, slot)?;
+        }
+        sink.end_array()
+    })
+}
+
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+fn project_clock_place_step<S: ValueSink>(
+    sink: &mut S,
+    step: &PlaceStep,
+    slot: Option<usize>,
+) -> Result<(), S::Error> {
+    sink.visit()?;
+    match step {
+        PlaceStep::Field(name) => tagged(sink, "field", |sink| {
+            sink.name("name")?;
+            sink.text(name.as_str())
+        }),
+        PlaceStep::Union(case) => tagged(sink, "union", |sink| {
+            sink.name("case")?;
+            sink.text(case.as_str())
+        }),
+        PlaceStep::Slot(_) => tagged(sink, "slot", |sink| {
+            sink.name("index")?;
+            match slot {
+                Some(index) => match u64::try_from(index) {
+                    Ok(index) => sink.scalar(Scalar::Integer(&Integer::from(index))),
+                    Err(_) => sink.scalar(Scalar::Unencodable("clock selector index")),
+                },
+                // The legacy retained owner writes an empty index when its
+                // internal selector list lacks the required slot.
+                None => sink.text(""),
+            }
+        }),
+    }
+}
+
 pub(super) fn write_reference<S: Sink + ?Sized>(
     source: &ObjectReference,
     writer: &mut Writer<'_, S>,
@@ -681,9 +764,11 @@ pub(super) fn object(
     retained(|sink| project_object(sink, model, source, typing, Some(placeholder)))
 }
 
+#[implements("FR-120-AC-37", "FR-126-AC-26")]
 pub(super) fn initial_object(
     model: &StateModel,
     source: &StateObject,
+    identity: (&DeclarationKey, &str),
     typing: Typing<'_>,
     placeholder: &Placeholder<'_>,
     overrides: &InitialOverrides,
@@ -692,8 +777,10 @@ pub(super) fn initial_object(
     let mut sink = InitialProjectionSink {
         retained: Retained::default(),
         overrides,
+        selected: None,
         renaming,
     };
+    sink.select_object(identity.0, identity.1);
     let _ = project_object(&mut sink, model, source, typing, Some(placeholder));
     sink.finish()
 }
@@ -702,6 +789,7 @@ pub(super) fn model_state(model: &StateModel, state: &ModelState, typing: Typing
     retained(|sink| project_model_state(sink, model, state, typing))
 }
 
+#[implements("FR-120-AC-37", "FR-126-AC-26")]
 pub(super) fn initial_model_state(
     model: &StateModel,
     state: &ModelState,
@@ -712,6 +800,7 @@ pub(super) fn initial_model_state(
     let mut sink = InitialProjectionSink {
         retained: Retained::default(),
         overrides,
+        selected: None,
         renaming,
     };
     let _ = project_model_state(&mut sink, model, state, typing);
@@ -766,6 +855,7 @@ pub(super) fn project_population<S: ValueSink>(
     })
 }
 
+#[implements("FR-120-AC-4")]
 pub(super) fn project_semantic<S: ValueSink>(
     sink: &mut S,
     model: &StateModel,
@@ -782,7 +872,7 @@ pub(super) fn project_semantic<S: ValueSink>(
                 |sink| sink.scalar(Scalar::PopulationName { population, names }),
                 |sink| {
                     map(sink, ArrayOrder::MapKeys, |sink| {
-                        for (key, object) in objects {
+                        for (key, object) in objects.iter() {
                             sink.visit()?;
                             entry(
                                 sink,
@@ -794,7 +884,10 @@ pub(super) fn project_semantic<S: ValueSink>(
                                         names,
                                     })
                                 },
-                                |sink| project_object(sink, model, object, typing, None),
+                                |sink| {
+                                    sink.select_object(population, key);
+                                    project_object(sink, model, object, typing, None)
+                                },
                             )?;
                         }
                         Ok(())
@@ -1015,6 +1108,7 @@ fn project_clock_shell<S: ValueSink>(sink: &mut S) -> Result<(), S::Error> {
     })
 }
 
+#[implements("FR-120-AC-4")]
 pub(super) fn project_model_state<S: ValueSink>(
     sink: &mut S,
     model: &StateModel,
@@ -1158,6 +1252,7 @@ pub(super) fn project_reference_parts<S: StructuralSink>(
     })
 }
 
+#[implements("FR-120-AC-16")]
 pub(super) fn project_unit<S: ValueSink>(sink: &mut S, source: &UnitId) -> Result<(), S::Error> {
     sink.begin_object()?;
     if let Some(node) = source.declared_key() {
@@ -1196,6 +1291,7 @@ fn pending_slot<'a>(value: &'a FieldValue, normalize: bool) -> ValueTask<'a> {
     }
 }
 
+#[implements("FR-120-AC-16")]
 pub(super) fn project_value<'a, S: ValueSink>(
     sink: &mut S,
     value: &'a Value,
@@ -1393,6 +1489,9 @@ pub(super) fn project_value<'a, S: ValueSink>(
                 None => sink.scalar(Scalar::Unencodable("an undeclared enum value")),
             },
             Value::Population(_) => sink.scalar(Scalar::Unencodable("a population value")),
+            Value::UnavailableSequenceOccurrence => {
+                sink.scalar(Scalar::Unencodable("an unavailable sequence occurrence"))
+            }
             Value::Composite(value) => {
                 match match typing.types {
                     Some(types) => sink.composite(types, value.declaration())?,
@@ -1697,7 +1796,7 @@ mod tests {
         let state_key = |value: &Enc| {
             crate::simulation::key::canonical_state_key(
                 value,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .expect("a typed clock reference has a state key")
         };

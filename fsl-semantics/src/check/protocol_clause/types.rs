@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The checked protocol's identity types: [`ProtocolNodeId`], the S3-level
 //! [`BoundAttempt`] and the lowered [`CheckedAttempt`] and
 //! [`CheckedProtocol`] (FR-113 Outputs, FR-114 Outputs).
@@ -6,7 +7,7 @@ use crate::check::protocol_controls::CheckedChannel;
 use crate::check::protocol_obligation::CheckedObligations;
 use crate::check::state_clause::{ClauseOperation, PopulationDomain};
 use fsl_foundation::source::node_table::{
-    DebugTable, DebugWith, NodeKeyDebug, NodeList, With, standalone,
+    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 
 /// The identity of one static protocol node: its index into the
@@ -566,7 +567,7 @@ pub enum ControlStep {
 impl CheckedControl {
     /// How a protocol system walks this control.
     pub fn step(&self) -> ControlStep {
-        use fsl_forms::ProtocolNodeKind as K;
+        use filament_semantic_value::protocol::ProtocolNodeKind as K;
         match self.kind {
             K::Sequence => ControlStep::Sequence,
             K::Branch => ControlStep::Branch,
@@ -675,7 +676,7 @@ pub struct CheckedControl {
     /// The node.
     pub node: ProtocolNodeId,
     /// Its kind.
-    pub kind: fsl_forms::ProtocolNodeKind,
+    pub kind: filament_semantic_value::protocol::ProtocolNodeKind,
     /// Its own name.
     pub name: String,
     /// The names of the nodes from the `run` root down to and including

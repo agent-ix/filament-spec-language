@@ -7,6 +7,7 @@ use std::fmt;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use fsl_replay::{OutcomeDiagnostic, TerminalRecord};
 use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord, DocumentProvision};
+use ix_trace_rs::implements;
 use quire_canonical::{Encode, Node, NodeRef};
 use serde_json::{Map, Value};
 
@@ -319,6 +320,7 @@ pub struct SelectorRefusal {
 ///
 /// # Errors
 /// Refuses non-arrays and malformed closed document references at their pointer.
+#[implements("FR-1046-AC-8")]
 pub fn selections(items: &[ItemSelection]) -> Result<Vec<Vec<DocumentSelection>>, SelectorRefusal> {
     items
         .iter()
@@ -367,6 +369,7 @@ struct Receipt {
     effect_request: Vec<u8>,
 }
 
+#[ix_trace_rs::string_edge]
 fn read(bytes: &[u8], at: &ReceiptLocation) -> Result<Receipt, ReceiptError> {
     let malformed = |cause, pointer: &str| {
         ReceiptError::Refusal(Box::new(ReceiptRefusal::Malformed {
@@ -568,6 +571,7 @@ fn invalid_integer(root: NodeRef<'_>) -> Option<String> {
 ///
 /// # Errors
 /// Returns a typed FR-272 refusal for non-canonical or malformed receipts.
+#[implements("FR-1046-AC-2", "FR-1046-AC-7")]
 pub fn validate(
     bytes: &[u8],
     item: usize,
@@ -577,6 +581,19 @@ pub fn validate(
     read(bytes, &location(item, position, document, "")).map(|_| ())
 }
 
+/// `recommendation` (canonical JSON in the engine's spelling) as the document
+/// the counterexample writes: object identities in FSpec FR-181's lowercase
+/// hexadecimal, by the one shared writer.
+#[implements("FR-741-AC-7")]
+fn written_recommendation(recommendation: &[u8]) -> Result<Vec<u8>, super::AnalyzeDocumentError> {
+    let text =
+        std::str::from_utf8(recommendation).map_err(|_| super::AnalyzeDocumentError::Fault)?;
+    let written = fsl_replay::shared_wire::typed_value_wire(text)
+        .map_err(|_| super::AnalyzeDocumentError::Fault)?;
+    quire_canonical::to_vec(&written, quire_canonical::Limits::new(u64::MAX))
+        .map_err(|_| super::AnalyzeDocumentError::Fault)
+}
+
 impl SettledRun {
     /// Bind canonical receipts to actual occurrences in each item's native trace.
     /// Unsettled items without an eligible trace keep their original outcome.
@@ -584,6 +601,7 @@ impl SettledRun {
     /// # Errors
     /// Malformed selectors or canonical documents refuse the request; an internal
     /// projection fault is reported separately from a binding refusal.
+    #[implements("FR-1046-AC-4", "FR-1046-AC-5")]
     pub fn bind_effect_decisions(
         &mut self,
         items: &[ItemSelection],
@@ -634,7 +652,9 @@ impl SettledRun {
                     .recommendation_document()
                     .map_err(|_| super::AnalyzeDocumentError::Fault)?
                 {
-                    let count = occurrences.entry(record).or_default();
+                    let count = occurrences
+                        .entry(written_recommendation(&record)?)
+                        .or_default();
                     if counterexample
                         .lasso
                         .as_ref()
@@ -732,6 +752,7 @@ impl SettledRun {
                     axes: fsl_replay::OutcomeAxes::of_record(record.value(), true),
                     producer: None,
                     disposed: true,
+                    smt_cross_check_disagreement: None,
                 },
             );
         }

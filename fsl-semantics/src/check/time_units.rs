@@ -12,10 +12,12 @@
 //! it; the `time` member's own reading waits on FR-230's facet gate.
 
 use fsl_foundation::source::node_table::{
-    DebugTable, DebugWith, NodeKeyDebug, NodeValueMap, ValueMap, With, standalone,
+    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeValueMap, ValueMap, With,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
+
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 
 use filament_exact::{Integer, NodeKey, Rational};
 use filament_semantic_value::quantity::UnitTable;
@@ -463,29 +465,7 @@ impl TimeUnits {
         &self,
         roots: impl IntoIterator<Item = NodeKey>,
     ) -> Vec<TimeNominalNode> {
-        fn visit(
-            key: NodeKey,
-            nodes: &BTreeMap<NodeKey, TimeNominalNode>,
-            seen: &mut BTreeSet<NodeKey>,
-            ordered: &mut Vec<TimeNominalNode>,
-        ) {
-            if !seen.insert(key.clone()) {
-                return;
-            }
-            let Some(node) = nodes.get(&key) else {
-                return;
-            };
-            for dependency in &node.dependencies {
-                visit(dependency.clone(), nodes, seen, ordered);
-            }
-            ordered.push(node.clone());
-        }
-        let mut seen = BTreeSet::new();
-        let mut ordered = Vec::new();
-        for key in roots {
-            visit(key, &self.nominal_nodes, &mut seen, &mut ordered);
-        }
-        ordered
+        nominal_closure(roots, &self.nominal_nodes)
     }
 
     /// `magnitude` of the time unit `from` converted exactly to `to`
@@ -582,6 +562,57 @@ pub(crate) fn scalar_type_key(
     .ok()
 }
 
+/// The nominal nodes `roots` depend on, each after the nodes it depends on
+/// and once (FR-356-AC-9: a fold, so a long dependency chain keeps the native
+/// stack constant).
+fn nominal_closure(
+    roots: impl IntoIterator<Item = NodeKey>,
+    nodes: &BTreeMap<NodeKey, TimeNominalNode>,
+) -> Vec<TimeNominalNode> {
+    struct Closure<'n> {
+        nodes: &'n BTreeMap<NodeKey, TimeNominalNode>,
+        seen: BTreeSet<NodeKey>,
+        ordered: Vec<TimeNominalNode>,
+    }
+    impl<'n> Fold for Closure<'n> {
+        type Node = NodeKey;
+        type Frame = &'n TimeNominalNode;
+        type Out = ();
+        type Err = std::convert::Infallible;
+
+        fn enter(
+            &mut self,
+            key: NodeKey,
+            kids: &mut Kids<'_, '_, NodeKey>,
+        ) -> Result<Entered<&'n TimeNominalNode, ()>, Self::Err> {
+            if !self.seen.insert(key.clone()) {
+                return Ok(Entered::Done(()));
+            }
+            let Some(node) = self.nodes.get(&key) else {
+                return Ok(Entered::Done(()));
+            };
+            kids.extend(node.dependencies.iter().cloned());
+            Ok(Entered::Open(node))
+        }
+
+        fn exit(&mut self, node: &'n TimeNominalNode, _kids: &mut [()]) -> Result<(), Self::Err> {
+            self.ordered.push(node.clone());
+            Ok(())
+        }
+    }
+    let mut site = Closure {
+        nodes,
+        seen: BTreeSet::new(),
+        ordered: Vec::new(),
+    };
+    for key in roots {
+        if let Err(never) = fold(&mut site, key) {
+            match never {}
+        }
+    }
+    site.ordered
+}
+
 /// The nominal nodes of an admitted package unit and its target chain.
 fn package_unit_nominal_nodes(
     start: &PackageUnitRecord,
@@ -589,30 +620,30 @@ fn package_unit_nominal_nodes(
     dimension: NodeKey,
     identity: &str,
 ) -> Option<Vec<TimeNominalNode>> {
-    fn resolve(
-        unit: &PackageUnitRecord,
-        units: &[PackageUnitRecord],
-        dimension: NodeKey,
-        identity: &str,
-        seen: &mut BTreeSet<filament_checked::key::DeclarationKey>,
-    ) -> Option<Vec<TimeNominalNode>> {
+    // The target chain from `start`, each unit checked for a repeat before
+    // its target is looked up, then the nodes built from the end of the chain
+    // back to `start`: the same order of refusals as the recursive walk.
+    let mut seen = BTreeSet::new();
+    let mut chain = Vec::new();
+    let mut unit = start;
+    loop {
         if !seen.insert(unit.key.clone()) {
             return None;
         }
-        let target_nodes = match &unit.target {
-            Some(key) => {
-                let target = units.iter().find(|candidate| candidate.key == *key)?;
-                resolve(target, units, dimension.clone(), identity, seen)?
-            }
-            None => Vec::new(),
-        };
-        let target = target_nodes.last().map(|node| node.key.clone());
+        chain.push(unit);
+        match &unit.target {
+            Some(key) => unit = units.iter().find(|candidate| candidate.key == *key)?,
+            None => break,
+        }
+    }
+    let mut nodes: Vec<TimeNominalNode> = Vec::new();
+    for unit in chain.into_iter().rev() {
+        let target = nodes.last().map(|node| node.key.clone());
         let factor = rational(&unit.scale)?;
         let offset = rational(&unit.offset)?;
         // The reader pins a model-owned unit's path to its wire tag and form:
         // `[scalar_type, unit, <declaration>]`, like the `Time` dimension.
         let key = scalar_type_key(&unit.key, "unit")?;
-        let mut nodes = target_nodes;
         nodes.push(TimeNominalNode {
             key,
             form: TimeNominalForm::Unit,
@@ -626,12 +657,10 @@ fn package_unit_nominal_nodes(
                 factor,
                 offset,
             ))),
-            dependencies: std::iter::once(dimension).chain(target).collect(),
+            dependencies: std::iter::once(dimension.clone()).chain(target).collect(),
         });
-        Some(nodes)
     }
-
-    resolve(start, units, dimension, identity, &mut BTreeSet::new())
+    Some(nodes)
 }
 
 /// A canonical FCD integer or `n/d` coefficient as an exact rational.
@@ -673,5 +702,255 @@ impl TimeScale {
     /// Nominal dimension/unit nodes needed by this conversion target.
     pub fn nominal_nodes(&self) -> &[TimeNominalNode] {
         &self.nominal_nodes
+    }
+}
+
+/// FR-356-AC-9, FR-356-AC-11, TC-902: the unit-graph walks keep the native
+/// stack constant. The old recursive bodies stay here as the oracles.
+#[cfg(test)]
+mod stack_safe {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::PathSegment;
+    use ix_trace_rs::trace;
+
+    fn key(name: &str) -> NodeKey {
+        NodeKey::new("t", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
+    }
+
+    fn nominal(name: &str, dependencies: &[&str]) -> TimeNominalNode {
+        TimeNominalNode {
+            key: key(name),
+            form: TimeNominalForm::Unit,
+            origin: TimeNominalOrigin::Model(ModelSubject {
+                identity: "id".to_owned(),
+                node: name.to_owned(),
+            }),
+            nominal: None,
+            dependencies: dependencies.iter().map(|name| key(name)).collect(),
+        }
+    }
+
+    /// The old recursive `visit` of `nominal_dependency_closure`.
+    fn nominal_closure_recursive(
+        roots: impl IntoIterator<Item = NodeKey>,
+        nodes: &BTreeMap<NodeKey, TimeNominalNode>,
+    ) -> Vec<TimeNominalNode> {
+        fn visit(
+            key: NodeKey,
+            nodes: &BTreeMap<NodeKey, TimeNominalNode>,
+            seen: &mut BTreeSet<NodeKey>,
+            ordered: &mut Vec<TimeNominalNode>,
+        ) {
+            if !seen.insert(key.clone()) {
+                return;
+            }
+            let Some(node) = nodes.get(&key) else {
+                return;
+            };
+            for dependency in &node.dependencies {
+                visit(dependency.clone(), nodes, seen, ordered);
+            }
+            ordered.push(node.clone());
+        }
+        let mut seen = BTreeSet::new();
+        let mut ordered = Vec::new();
+        for key in roots {
+            visit(key, nodes, &mut seen, &mut ordered);
+        }
+        ordered
+    }
+
+    /// Every graph of three nodes `a`, `b`, `c` whose dependencies are any
+    /// subset of `a`, `b`, `c` and one absent node `z` (cycles, diamonds and
+    /// dangling edges included), from every root list of one or two roots.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_time_units_visit_matches_recursive() {
+        let names = ["a", "b", "c", "z"];
+        let subsets: Vec<Vec<&str>> = (0..16)
+            .map(|mask| {
+                names
+                    .iter()
+                    .enumerate()
+                    .filter(|(at, _)| mask & (1 << at) != 0)
+                    .map(|(_, name)| *name)
+                    .collect()
+            })
+            .collect();
+        let mut graphs = 0;
+        for code in 0..16_usize.pow(3) {
+            let nodes: BTreeMap<NodeKey, TimeNominalNode> = ["a", "b", "c"]
+                .iter()
+                .enumerate()
+                .map(|(at, name)| {
+                    let dependencies = &subsets[(code >> (4 * at)) & 15];
+                    (key(name), nominal(name, dependencies))
+                })
+                .collect();
+            for roots in [vec!["a"], vec!["b", "a"], vec!["z", "c"]] {
+                let roots = || roots.iter().map(|name| key(name));
+                assert_eq!(
+                    nominal_closure(roots(), &nodes) == nominal_closure_recursive(roots(), &nodes),
+                    true,
+                    "graph {code}"
+                );
+            }
+            graphs += 1;
+        }
+        assert_eq!(graphs, 4096);
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_time_units_visit_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let name = |at: usize| format!("n{at}");
+            let nodes: BTreeMap<NodeKey, TimeNominalNode> = (0..DEPTH)
+                .map(|at| {
+                    let next = name(at + 1);
+                    let dependencies: Vec<&str> = if at + 1 < DEPTH {
+                        vec![next.as_str()]
+                    } else {
+                        Vec::new()
+                    };
+                    (key(&name(at)), nominal(&name(at), &dependencies))
+                })
+                .collect();
+            let ordered = nominal_closure([key("n0")], &nodes);
+            assert_eq!(ordered.len(), DEPTH);
+            assert_eq!(ordered[0].key, key(&name(DEPTH - 1)));
+            assert_eq!(ordered[DEPTH - 1].key, key("n0"));
+        });
+    }
+
+    fn unit_key(at: usize) -> DeclarationKey {
+        DeclarationKey {
+            package: "t".to_owned(),
+            node: format!("u{at}"),
+        }
+    }
+
+    fn unit(at: usize, target: Option<usize>, scale: &str, offset: &str) -> PackageUnitRecord {
+        PackageUnitRecord {
+            key: unit_key(at),
+            name: format!("u{at}"),
+            dimension: unit_key(900),
+            target: target.map(unit_key),
+            scale: scale.to_owned(),
+            offset: offset.to_owned(),
+        }
+    }
+
+    /// The old recursive `resolve` of `package_unit_nominal_nodes`.
+    fn package_unit_nominal_nodes_recursive(
+        start: &PackageUnitRecord,
+        units: &[PackageUnitRecord],
+        dimension: NodeKey,
+        identity: &str,
+    ) -> Option<Vec<TimeNominalNode>> {
+        fn resolve(
+            unit: &PackageUnitRecord,
+            units: &[PackageUnitRecord],
+            dimension: NodeKey,
+            identity: &str,
+            seen: &mut BTreeSet<filament_checked::key::DeclarationKey>,
+        ) -> Option<Vec<TimeNominalNode>> {
+            if !seen.insert(unit.key.clone()) {
+                return None;
+            }
+            let target_nodes = match &unit.target {
+                Some(key) => {
+                    let target = units.iter().find(|candidate| candidate.key == *key)?;
+                    resolve(target, units, dimension.clone(), identity, seen)?
+                }
+                None => Vec::new(),
+            };
+            let target = target_nodes.last().map(|node| node.key.clone());
+            let factor = rational(&unit.scale)?;
+            let offset = rational(&unit.offset)?;
+            let key = scalar_type_key(&unit.key, "unit")?;
+            let mut nodes = target_nodes;
+            nodes.push(TimeNominalNode {
+                key,
+                form: TimeNominalForm::Unit,
+                origin: TimeNominalOrigin::Model(ModelSubject {
+                    identity: identity.to_owned(),
+                    node: unit.key.node.clone(),
+                }),
+                nominal: Some(NominalPayload::Unit(UnitPayload::new(
+                    dimension.clone(),
+                    target.clone(),
+                    factor,
+                    offset,
+                ))),
+                dependencies: std::iter::once(dimension).chain(target).collect(),
+            });
+            Some(nodes)
+        }
+        resolve(start, units, dimension, identity, &mut BTreeSet::new())
+    }
+
+    /// Chains of up to four units over every combination of a good or bad
+    /// scale and offset per unit, a dangling target, and a target cycle.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_time_units_resolve_matches_recursive() {
+        let dimension = key("Time");
+        let spellings = [("2", "0"), ("1/3", "1/2"), ("x", "0"), ("2", "y")];
+        let mut cases = 0;
+        for length in 1..=4_usize {
+            // The last unit's target: none, a missing unit, or back to the start.
+            for end in 0..3 {
+                for code in 0..4_usize.pow(length as u32) {
+                    let units: Vec<PackageUnitRecord> = (0..length)
+                        .map(|at| {
+                            let (scale, offset) = spellings[(code >> (2 * at)) & 3];
+                            let target = if at + 1 < length {
+                                Some(at + 1)
+                            } else {
+                                match end {
+                                    0 => None,
+                                    1 => Some(77),
+                                    _ => Some(0),
+                                }
+                            };
+                            unit(at, target, scale, offset)
+                        })
+                        .collect();
+                    let new =
+                        package_unit_nominal_nodes(&units[0], &units, dimension.clone(), "id");
+                    let old = package_unit_nominal_nodes_recursive(
+                        &units[0],
+                        &units,
+                        dimension.clone(),
+                        "id",
+                    );
+                    assert!(new == old, "length {length}, end {end}, code {code}");
+                    cases += 1;
+                }
+            }
+        }
+        assert_eq!(cases, 3 * (4 + 16 + 64 + 256));
+    }
+
+    /// A 20,000-unit target chain: the per-link `find` keeps the walk
+    /// quadratic in the chain, which is why the depth is not 100,000; the
+    /// recursion overflows 512 KiB long before 20,000 links.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_time_units_resolve_deep() {
+        const DEPTH: usize = 20_000;
+        on_small_stack(|| {
+            let units: Vec<PackageUnitRecord> = (0..DEPTH)
+                .map(|at| unit(at, (at + 1 < DEPTH).then_some(at + 1), "2", "0"))
+                .collect();
+            let nodes = package_unit_nominal_nodes(&units[0], &units, key("Time"), "id")
+                .expect("the chain resolves");
+            assert_eq!(nodes.len(), DEPTH);
+            assert_eq!(nodes[DEPTH - 1].dependencies.len(), 2);
+        });
     }
 }

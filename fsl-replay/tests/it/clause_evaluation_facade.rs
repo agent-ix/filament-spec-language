@@ -2,9 +2,9 @@
 //! TC-1274 (FR-491-AC-1 to -5, -8; AC-6 is `clause_evaluation_root_only.rs`, AC-7 a unit test): `evaluate_clause` evaluates one
 //! state clause at a kind-correct current or pre-call observation and returns
 //! a typed `Completed`, `Undefined`, `Refused` or `Incomplete` result. The
-//! calls and result types reach only the `fsl_replay` root (FR-491-AC-6);
-//! this file names no `fsl_replay::spine` item. The unit is the
-//! `example/config-version` model.
+//! FR-491 calls and result types reach only the `fsl_replay` root (FR-491-AC-6).
+//! A shared `ParentOrder` fixture also supports outcome-facade tests of a
+//! real clause-run violation. The unit is the `example/config-version` model.
 
 use std::collections::BTreeMap;
 
@@ -133,6 +133,65 @@ fn evaluate_source(
         observation_limits: ObservationLimits::default(),
         accounting: accounting(work_units),
     })
+}
+
+/// Reuse this module's config-version package, source and snapshot fixture when
+/// another integration test needs the `ParentOrder` violation document.
+pub(super) fn parent_order_violation_document_bytes(child_version: i64) -> Vec<u8> {
+    use fsl_replay::spine::{run_clause, ClauseRunRequest, ClauseRunSelection, ClauseRunSource};
+    use fsl_replay::{OutcomeDocument, OutcomeStage};
+    use fsl_semantics::model::observation::{
+        document_reference, ClauseSelection, ClauseSelectionInput, DocumentRef,
+    };
+
+    let source = unit();
+    let packages = fsl_semantics::model::intake::package_input([MODEL.as_bytes()])
+        .expect("the checked-in config-version model is valid");
+    let label = DocumentRef {
+        authority: "t".to_owned(),
+        identity: "ix://t/current".to_owned(),
+    };
+    let snapshot = snapshot("current", &rows_with_parent(child_version));
+    let selection = ClauseSelection {
+        name: "ParentOrder".to_owned(),
+        input: ClauseSelectionInput::Current {
+            snapshot: label.clone(),
+            anchor: SelectedAnchor {
+                kind: AnchorKind::Handler,
+                name: "validate".to_owned(),
+            },
+            self_object: object("child"),
+        },
+    };
+    let request = ClauseRunRequest {
+        source: ClauseRunSource::Program {
+            identity: SourceIdentity::new("a", "u"),
+            path: "unit.native".to_owned(),
+            bytes: source.into_bytes(),
+        },
+        package_name: "fixture".to_owned(),
+        packages,
+        dependencies: DependencyInput::default(),
+        snapshots: BTreeMap::from([(
+            document_reference(&snapshot).expect("snapshot identity"),
+            snapshot,
+        )]),
+        invocations: BTreeMap::new(),
+        selection: ClauseRunSelection::Clause(selection),
+        limits: SpineLimits::default(),
+        observation_limits: ObservationLimits::default(),
+        accounting: accounting(1_000_000),
+        clocks: Default::default(),
+    };
+    let report = run_clause(request).expect("the well-formed clause request produces a report");
+    assert_eq!(
+        report.disposition.category(),
+        filament_semantic_value::catalog::Category::Violation
+    );
+    let document =
+        OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [("ParentOrder", &report)])
+            .expect("a violation settles as an outcome item");
+    document.to_bytes().expect("encodes")
 }
 
 #[trace("TC-1274", "FR-491-AC-1")]

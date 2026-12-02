@@ -3,7 +3,7 @@
 //! guarantee declaration, a `Relation` family declaration beside the
 //! abstraction relation (ADR-012 §3, ADR-017 AR-1).
 //!
-//! [`CheckedGraph::check_declared_guarantees`] applies FSpec FR-490 "Static
+//! [`FslCheckedGraph::check_declared_guarantees`] applies FSpec FR-490 "Static
 //! checks" 2 to 6 in order and produces one [`CheckedImplementationGuarantee`]
 //! per declaration, or the first refusal of each declaration that is
 //! refused. The guarantee's constructor is private to this module, so the
@@ -26,17 +26,16 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{
     GuaranteeDeclarationForm, GuaranteeMeasureForm, GuaranteeMemberForm, GuaranteeSuppliesForm,
     NameForm, TypeFormHead,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{Code, Span};
 
-use super::CheckedGraph;
-use super::TemporalClauseNode;
 use super::abstraction::{
-    AbstractionKey, CheckedAbstractionRelation, CheckedBinding, OperationKey, RustPath, name_parts,
+    name_parts, AbstractionKey, AbstractionNodeRefusal, CheckedAbstractionRelation, CheckedBinding,
+    OperationKey, RustPath,
 };
 use super::capability::{Capability, DeclarationFamily};
 use super::lowering::SemanticNode;
@@ -46,6 +45,8 @@ use super::node_key::{
 use super::profile::TemporalProfile;
 use super::rust_syntax::path_defect;
 use super::temporal_clause::{CheckedFormula, FormulaNode};
+use super::FslCheckedGraph;
+use super::TemporalClauseNode;
 
 /// What a refused name was written for.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -163,7 +164,7 @@ pub enum GuaranteeRefusal {
         /// The span of the name `A`.
         span: Span,
         /// Why.
-        reason: String,
+        reason: Box<AbstractionNodeRefusal>,
     },
     /// A check invariant is broken.
     Internal(InternalFault),
@@ -623,7 +624,7 @@ impl CheckedImplementationGuarantee {
     /// has no previous operator, so none is named.
     pub fn fragment_operator(&self) -> Option<String> {
         use super::temporal_clause::{BinaryTemporal, CheckedInterval, UnaryTemporal};
-        use fsl_foundation::bound::TemporalUpper;
+        use filament_semantic_value::bound::TemporalUpper;
         let nodes = self.clause.formula.nodes();
         let mut under = vec![false; nodes.len()];
         for (index, node) in nodes.iter().enumerate() {
@@ -1017,7 +1018,7 @@ pub(crate) fn declaration_origin(name: &str) -> String {
     format!("guarantee {name}")
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// FSpec FR-490: the unit's checked `guarantee` declarations, in
     /// declaration order.
     pub fn implementation_guarantees(&self) -> &[CheckedImplementationGuarantee] {
@@ -1221,10 +1222,15 @@ impl CheckedGraph {
             .ok_or_else(|| internal("guarantee-relation-is-checked"))?;
         let relation_node = self
             .abstraction_nodes(relation)
-            .map_err(|reason| GuaranteeRefusal::RelationNode {
-                span: form.relation.span,
-                reason: reason.to_string(),
-            })?
+            .map_err(
+                |reason| match super::abstraction::classify_node_refusal(reason) {
+                    Err(fault) => GuaranteeRefusal::Internal(fault),
+                    Ok(reason) => GuaranteeRefusal::RelationNode {
+                        span: form.relation.span,
+                        reason: Box::new(reason),
+                    },
+                },
+            )?
             .relation()
             .key();
         let key = self
@@ -1337,7 +1343,7 @@ impl CheckedGraph {
         let parts = name_parts(name, 3).ok_or_else(missing)?;
         let declaring = self
             .model_names
-            .get(parts[0].as_str())
+            .read(parts[0].as_str(), None)
             .and_then(|model| model.export(&parts[1]))
             .ok_or_else(missing)?;
         let owner = self.object_types.get(declaring).ok_or_else(missing)?;
@@ -1502,7 +1508,7 @@ pub struct ReadGuarantee {
     pub spans: GuaranteeSpans,
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// FSpec FR-490 "Checked-package node", the reader's steps after the
     /// shape, identity, term and canonical-order checks: each target is a
     /// node of the package of the kind its member needs, then static checks 4

@@ -7,7 +7,8 @@ use filament_semantic_value::checking::CheckMode;
 use std::time::{Duration, Instant};
 
 use filament_exact::Origin;
-use fsl_foundation::source::provenance::{OccurrenceKey, PackageSourceMap};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::PackageSourceMap;
 
 use super::*;
 use filament_contract_model::CheckedNodePathSegment;
@@ -157,12 +158,14 @@ fn the_checked_package_debug_output_grows_linearly_with_depth() {
 
 /// A real source-backed package, including spans for its later emission.
 fn source_package_for_debug(body: &str) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          function f using v(a: Boolean, x: Integer): Integer pure {{ {body} }}\n"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
@@ -323,7 +326,7 @@ fn canonical_record_field_debug_keeps_complete_keys_as_the_body_grows() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types();
         declarations.functions = vec![FunctionDeclaration::new(

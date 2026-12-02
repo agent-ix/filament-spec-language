@@ -58,6 +58,7 @@ use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
 };
+use ix_trace_rs::implements;
 
 use crate::emit_checked_v2::{self, Compiled};
 
@@ -66,15 +67,19 @@ pub use inventory::{Inventory, InventoryReadError, InventoryRow, InventorySource
 pub use selection::{Selection, SelectionAxis, SelectionReadError, SelectionRefusal};
 
 /// The format of `selection.json`.
-pub const SELECTION_FORMAT: &str = "filament.checked-handoff.selection/1";
+pub const SELECTION_FORMAT: &str =
+    fsl_foundation::wire_format::WireFormat::HandoffSelection.as_str();
 
 /// The format of `inventory.json`.
-pub const INVENTORY_FORMAT: &str = "filament.checked-handoff.inventory/1";
+pub const INVENTORY_FORMAT: &str =
+    fsl_foundation::wire_format::WireFormat::HandoffInventory.as_str();
 
 /// The format of `mutations/manifest.json`.
-pub const MUTATIONS_FORMAT: &str = "filament.checked-handoff.mutations/1";
+pub const MUTATIONS_FORMAT: &str =
+    fsl_foundation::wire_format::WireFormat::HandoffMutations.as_str();
 
-const DEPENDENCIES_FORMAT: &str = "filament.checked-handoff.dependencies/1";
+const DEPENDENCIES_FORMAT: &str =
+    fsl_foundation::wire_format::WireFormat::HandoffDependencies.as_str();
 
 #[derive(serde::Serialize)]
 struct DependencyManifest<'a> {
@@ -358,13 +363,17 @@ pub const READ_LIMITS: CheckedPackageReadLimits = CheckedPackageReadLimits::boun
 
 /// Compile `request` and write its handoff directory at `directory`, a path
 /// that does not exist yet. See the module documentation for the layout.
+#[ix_trace_rs::implements("NFR-141-AC-10")]
 pub fn write(request: &CheckedHandoffRequest, directory: &Path) -> Result<(), Error> {
-    write_with(request, directory, &RealEnvironment)
+    let parser = fsl_cst::ParserContext::new();
+    write_with(&parser, request, directory, &RealEnvironment)
 }
 
 /// [`write()`] over `environment`, which a test replaces to inject a refusal or
 /// a failure.
+#[ix_trace_rs::implements("NFR-141-AC-10")]
 pub fn write_with(
+    parser: &fsl_cst::ParserContext,
     request: &CheckedHandoffRequest,
     directory: &Path,
     environment: &dyn Environment,
@@ -374,7 +383,7 @@ pub fn write_with(
             path: directory.display().to_string(),
         });
     }
-    let compiled = emit_checked_v2::compile(&request.emit)?;
+    let compiled = emit_checked_v2::compile(parser, &request.emit)?;
     write_compiled(request, directory, environment, compiled, None)
 }
 
@@ -568,14 +577,16 @@ impl CompiledHandoff {
 /// [`Error::Compile`] for the compiler's refusal, [`Error::ReadBackDiffers`]
 /// when the recompiled bytes are not `checked-package.json` or the admitted
 /// package departs from the sidecar, and the reader's refusals.
+#[ix_trace_rs::implements("NFR-141-AC-10")]
 pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
+    let parser = fsl_cst::ParserContext::new();
     let package_ceiling = usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX);
     let selection = Selection::read(&tree::read(directory, "selection.json", package_ceiling)?)?;
     let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let inputs = selection
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;
     let named_selections = inputs.temporal_selections.clone();
-    let compiled = emit_checked_v2::compile_inputs(inputs)?;
+    let compiled = emit_checked_v2::compile_inputs(&parser, inputs)?;
     if compiled.emitted.package().bytes() != bytes.as_slice() {
         return Err(Error::ReadBackDiffers {
             detail: "the sources compile to bytes other than checked-package.json".to_owned(),
@@ -611,13 +622,18 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
     })
 }
 
-/// Verify a handoff directory by compiling its named inputs and checking the
-/// emitted package against the strict reader and selection sidecar.
+/// Verify a handoff directory: read `checked-package.json` with the strict
+/// reader, bound to a definition catalog with no extension definition, using
+/// the evidence its named inputs compile to, then check the admitted package
+/// against the selection sidecar.
 ///
 /// The command's inspect/read-back surface uses this entry point; the return
 /// value retains the admitted package and the checked in-process package for
 /// callers that need them.
+#[ix_trace_rs::implements("NFR-141-AC-10")]
+#[implements("FR-665-AC-2", "FR-665-AC-6")]
 pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
+    let parser = fsl_cst::ParserContext::new();
     let _ = std::fs::read_dir(directory).map_err(|source| Error::Read {
         path: directory.display().to_string(),
         source,
@@ -627,13 +643,46 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let inputs = selection
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;
-    let compiled = emit_checked_v2::compile_inputs(inputs)?;
+    let compiled = emit_checked_v2::compile_inputs(&parser, inputs)?;
     let evidence = read_evidence(&compiled)?;
-    let admitted = admit(read_checked_package(&bytes, READ_LIMITS, &evidence))?;
+    let admitted = read_catalog_bound(&bytes, &evidence)?;
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
     Ok(admitted)
+}
+
+/// The strict read of bytes this process did not necessarily write, bound to
+/// a catalog with no extension definition: a handoff supplies none.
+fn read_catalog_bound(
+    bytes: &[u8],
+    evidence: &CheckedPackageEvidence,
+) -> Result<Box<CheckedPackageV2>, Error> {
+    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+    let limits = fsl_package::V2ReadLimits::bounded(1 << 24)
+        .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
+    let mut budget = limits
+        .native_join_budget()
+        .with_read_storage_limit(u64::MAX);
+    match fsl_package::read_checked_package_with_extensions(
+        bytes,
+        evidence,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        limits,
+        &mut budget,
+    ) {
+        Read::AdmittedV2(package) => Ok(package),
+        Read::Refused(refusal) => Err(Error::ReaderRefused(Box::new(refusal))),
+        Read::BudgetIncomplete(incomplete) => {
+            Err(Error::ReaderIncomplete(format!("{incomplete:?}")))
+        }
+        Read::Exhausted(exhausted) => Err(Error::ReaderIncomplete(format!("{exhausted:?}"))),
+        Read::Incomplete(incomplete) => Err(Error::ReaderIncomplete(format!("{incomplete:?}"))),
+        Read::CatalogUnavailable(unavailable) => {
+            Err(Error::ReaderCatalogUnavailable(format!("{unavailable:?}")))
+        }
+        Read::HostAllocationFailed(failure) => Err(Error::ReaderHostAllocationFailed(failure)),
+    }
 }
 
 /// `inventory.json` (FR-517 "The inventory file"): `fsl_inventory` over the
@@ -743,8 +792,10 @@ fn insert_inputs(
 
 /// The evidence Contract IR's reader needs to read the package `request`
 /// compiles to.
+#[ix_trace_rs::implements("NFR-141-AC-10")]
 pub fn evidence(request: &CheckedHandoffRequest) -> Result<CheckedPackageEvidence, Error> {
-    read_evidence(&emit_checked_v2::compile(&request.emit)?)
+    let parser = fsl_cst::ParserContext::new();
+    read_evidence(&emit_checked_v2::compile(&parser, &request.emit)?)
 }
 
 /// The compiler's evidence, the domain package documents the writer holds,
@@ -753,6 +804,7 @@ fn read_evidence(compiled: &Compiled) -> Result<CheckedPackageEvidence, Error> {
     acquire_evidence(compiled).map(|(evidence, _)| evidence)
 }
 
+#[implements("FR-640-AC-17")]
 fn acquire_evidence(
     compiled: &Compiled,
 ) -> Result<(CheckedPackageEvidence, BTreeMap<String, DependencyArtifact>), Error> {
@@ -764,37 +816,21 @@ fn acquire_evidence(
     let mut evidence = compiled.emitted.evidence().clone();
     supply_documents(&mut evidence, &documents, "the unit")?;
     let root = compiled.checked.package();
-    let mut held = BTreeMap::new();
-    let mut pending = vec![root];
-    while let Some(package) = pending.pop() {
-        for (identity, dependency) in package.dependencies() {
-            if held
-                .insert(identity.as_str().to_owned(), dependency.as_ref())
-                .is_none()
-            {
-                pending.push(dependency);
-            }
-        }
-    }
     let mut artifacts: BTreeMap<String, DependencyArtifact> = BTreeMap::new();
-    for (identity, dependency) in held {
-        let emission = dependency
-            .remembered_emission()
-            .ok_or_else(|| Error::Dependency {
-                identity: identity.clone(),
-                detail: "the checked acquisition retained no library emission".to_owned(),
-            })?
-            .clone();
-        let selected = fsl_semantics::library::LibraryName::new(&identity).map_err(|error| {
-            Error::Dependency {
-                identity: identity.clone(),
-                detail: error.to_string(),
-            }
-        })?;
+    // The root's closure, each library as the root linked it.
+    for selected in root.dependency_selections().keys() {
+        let identity = selected.as_str().to_owned();
+        let emission =
+            root.dependency_emission(selected)
+                .cloned()
+                .ok_or_else(|| Error::Dependency {
+                    identity: identity.clone(),
+                    detail: "the checked acquisition retained no library emission".to_owned(),
+                })?;
         let package = compiled
             .checked
             .admitted_libraries()
-            .shared_package(&selected)
+            .shared_package(selected)
             .ok_or_else(|| Error::Dependency {
                 identity: identity.clone(),
                 detail: "the checked acquisition retained no library admission".to_owned(),

@@ -14,8 +14,9 @@ use std::collections::BTreeMap;
 use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_semantics::check::{CheckedStateGraphClaim, PredicateRole, StatePredicate};
 use fsl_semantics::model::object_environment::PlacePresences;
+use fsl_semantics::source::{CheckedStateGraphClaim, PredicateRole, StatePredicate};
+use ix_trace_rs::implements;
 
 use super::contracts::{verdict, Verdict};
 use super::walk::{exhausted, stop, walk_of};
@@ -165,6 +166,7 @@ impl ModelSystem<'_> {
                 (None, Some(occurrence)) => self.evaluator().evaluate_state_graph_predicate(
                     occurrence,
                     *role,
+                    self.input().types,
                     &walk.observation.environment,
                     bound,
                     Vec::new(),
@@ -207,6 +209,7 @@ impl ModelSystem<'_> {
         self.state_predicates_with_impl(state, predicates, presence, None)
     }
 
+    #[implements("FR-940-AC-39")]
     fn state_predicates_with_impl<P: StatePredicate>(
         &self,
         state: &ModelSimState,
@@ -241,7 +244,9 @@ impl ModelSystem<'_> {
             if let Some(cancel) = cancel {
                 meter = meter.with_cancel(cancel.clone());
             }
-            let evaluation = if let Some(package) = self.source_package() {
+            let evaluation = if let Some(package) =
+                self.source_package().filter(|_| predicate.body().is_some())
+            {
                 evaluate_state_predicate_with_reference_bindings(
                     package,
                     *predicate,
@@ -253,9 +258,14 @@ impl ModelSystem<'_> {
                 )
                 .map_err(|_| stop(BROKEN))?
             } else if let Some(claim) = predicate.package_claim() {
+                let node = predicate
+                    .package_predicate_node()
+                    .ok_or_else(|| stop(BROKEN))?;
                 self.evaluator()
                     .evaluate_probability_predicate(
                         claim,
+                        node,
+                        self.input().types,
                         &walk.observation.environment,
                         bound,
                         &mut meter,
@@ -265,6 +275,7 @@ impl ModelSystem<'_> {
                 self.evaluator()
                     .evaluate_state_predicate(
                         *predicate,
+                        self.input().types,
                         &walk.observation.environment,
                         bound,
                         further.clone(),

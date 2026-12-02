@@ -81,7 +81,7 @@ pub(super) fn certificate_graph(
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     stage: &mut dyn FnMut(Stage) -> Result<(), ProbabilityDocumentError>,
@@ -95,7 +95,7 @@ pub(super) fn certificate_graph(
         || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
             != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
         || *threshold <= rational(0)
@@ -269,6 +269,7 @@ pub(super) fn certificate_graph(
         states.insert(key, state);
     }
     let mut graph = CheckerGraph {
+        initial_states: vec![initial.clone()],
         initial,
         states,
         scheduler_actions: Default::default(),
@@ -535,30 +536,6 @@ fn claim_value(
         Bound::AtLeast(_) => complement(violated, limits, cancel, meter),
         Bound::AtMost(_) => Ok(violated.clone()),
     }
-}
-
-/// Convert EN-5's solution of the claim into the violated quantity the
-/// profile certifies, over exactly the rows of `graph`.
-pub(super) fn violated_values(
-    graph: &CheckerGraph,
-    certificate: &ExactProbabilityCertificate,
-    bound: &Bound,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
-    let mut values = Vec::new();
-    for row in &certificate.values {
-        visit(cancel, meter)?;
-        if !graph.states.contains_key(&row.state) {
-            continue;
-        }
-        values.push(ExactProbabilityValue {
-            state: row.state.clone(),
-            value: claim_value(bound, &row.value, limits, cancel, meter)?,
-        });
-    }
-    Ok(ExactProbabilityCertificate { values })
 }
 
 /// Report an accepted violated-quantity check as the claim's own value and

@@ -30,6 +30,13 @@ pub use source_enum_catalog::{
 mod reference_catalog;
 #[cfg(feature = "std")]
 pub use reference_catalog::{ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration};
+#[cfg(feature = "std")]
+mod semantic_reference;
+#[cfg(feature = "std")]
+pub use semantic_reference::{
+    consume_semantic_reference, SemanticReferenceError, SemanticReferenceErrorCode,
+    SemanticReferenceSupport,
+};
 
 /// FR-286: the typed refusal pairs produced by package admission and emission.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
@@ -39,19 +46,29 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 
 #[cfg(feature = "std")]
+mod abstraction_bindings;
+#[cfg(feature = "std")]
+mod analysis_emission;
+#[cfg(feature = "std")]
 mod analysis_view;
+#[cfg(feature = "std")]
+pub use analysis_emission::{
+    AnalysisEmission, EmissionGraph, EmissionIdentity, EmissionIdentityKind,
+};
 #[cfg(feature = "std")]
 mod composition_context;
 #[cfg(feature = "std")]
 pub use composition_context::{CompositionModelContext, CompositionModelContextRefusal};
 #[cfg(feature = "std")]
 mod composition_view;
+#[cfg(feature = "std")]
 mod refinement_view;
 #[cfg(feature = "std")]
 pub use composition_view::{
     CompositionMember, CompositionMemberValue, CompositionView, CompositionViewRefusal,
     OwnedNodeRef,
 };
+#[cfg(feature = "std")]
 pub use refinement_view::{
     RefinementRowRefusal, RefinementView, RefinementViewCode, RefinementViewRefusal,
 };
@@ -59,6 +76,8 @@ pub use refinement_view::{
 mod model_relation_form;
 #[cfg(feature = "std")]
 pub mod occurrence_source;
+#[cfg(feature = "std")]
+pub use abstraction_bindings::{AbstractionBindingRefusal, PackageAbstractionBindings};
 #[cfg(feature = "std")]
 pub use analysis_view::{AnalysisView, ClaimOccurrence, DependencyClosure};
 #[cfg(feature = "std")]
@@ -68,6 +87,8 @@ pub use model_relation_form::{
     BareModelRelation, ModelRelationFormRefusal, ModelRelationRead, ModelRelationSubject,
     PackageModelRelationForm,
 };
+#[cfg(feature = "std")]
+pub use occurrence_source::{UseSourceCoordinate, UseSourceRefusal};
 #[cfg(feature = "std")]
 mod bare;
 #[cfg(feature = "std")]
@@ -85,9 +106,13 @@ mod bare_synthesis;
 #[cfg(feature = "std")]
 mod bare_term;
 #[cfg(feature = "std")]
+pub use bare_term::BareUseProjectionRefusal;
+#[cfg(feature = "std")]
 mod bare_terminal;
 #[cfg(feature = "std")]
 mod bare_timed;
+#[cfg(feature = "std")]
+pub use bare_timed::BareTimedModelFailure;
 #[cfg(feature = "std")]
 mod bare_units;
 #[cfg(feature = "std")]
@@ -106,6 +131,8 @@ mod emit;
 mod equality_file;
 pub mod evaluation_view;
 mod export;
+#[cfg(all(test, feature = "std"))]
+mod heavy_test;
 #[cfg(feature = "std")]
 mod introduced_binders;
 #[cfg(feature = "std")]
@@ -117,6 +144,8 @@ mod obligation_identity;
 mod probabilistic_read;
 #[cfg(feature = "std")]
 mod source_model_read;
+#[cfg(feature = "std")]
+mod term_scan;
 #[cfg(feature = "std")]
 pub use probabilistic_read::ProbabilisticReadFault;
 #[cfg(feature = "std")]
@@ -133,6 +162,8 @@ mod protocol_occurrence;
 #[cfg(feature = "std")]
 mod protocol_occurrence_key;
 mod protocol_selection;
+mod source_operation;
+pub use source_operation::SourceOperationClause;
 #[cfg(feature = "std")]
 pub mod protocol_view;
 #[cfg(feature = "std")]
@@ -148,7 +179,8 @@ pub use bare::{
 };
 #[cfg(feature = "std")]
 pub use bare_slot::{
-    BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure, SourceOperationClause,
+    BareProtocolProof, BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure,
+    ProtocolProofKind,
 };
 #[cfg(feature = "std")]
 #[cfg(feature = "std")]
@@ -181,7 +213,7 @@ pub use checked_v2::{
     HyperRootUnresolved, ImportViewRefusal, NativeJoinLimits, PackageTerminal,
     PackageTerminalDeclaration, ReadHybridClaim, ReadHybridModel, ReadTerminal,
     ReadTerminalDeclaration, ResolvedClockPathStep, SchedulabilityRoot, SourceMapDefect,
-    SourceWitnessSupplier, StateGraphKind, StateGraphRoot, TerminalResolveRefusal,
+    SourceRead, SourceWitnessSupplier, StateGraphKind, StateGraphRoot, TerminalResolveRefusal,
     TimedLiteralTypes, TimedNodeMetadata, UnsupportedWire, V2ReadLimits, V2ReadRefusal,
     WitnessSupplyFailure,
 };
@@ -192,18 +224,19 @@ pub use emit::write_operand_slots;
 #[cfg(feature = "std")]
 pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
-    declaration_less_function_id, emit_checked, emit_checked_with_cancel,
+    declaration_less_function_id, emit_checked, emit_checked_for_analysis,
+    emit_checked_for_analysis_with_cancel, emit_checked_with_cancel,
     emit_checked_with_protocol_results,
     emit_checked_with_protocol_results_and_temporal_selections_and_cancel,
     emit_checked_with_temporal_selections, emit_checked_with_temporal_selections_and_cancel,
-    emit_dependency_with_temporal_selections_and_cancel, emit_monitor_plan_over, emit_package,
-    emit_package_with_temporal_selections, emit_timed_models, hyper_clock_name, hyper_wrapper,
-    is_model_binding_name, profile_clock_kind, ClockSelectionCause, ClockSelectionDeclaration,
-    ClockSelectionRefusal, Emission, EmitRefusal, MonitorPlanWire, OmissionCause, OmittedNode,
-    ProtocolEmission, ProtocolEmissionAggregate, ProtocolEmissionResult,
-    SelectedSourceCollectionRow, SelectedSourceRecordMemberRow, SelectedSourceRecordRow,
-    SourceObjectMemberFacts, SourceObjectOperationFacts, TemporalBindingRows, TemporalClauseRef,
-    TemporalClockSelection, TemporalRows, TimedOrderFault,
+    emit_dependency_with_temporal_selections_and_cancel, emit_linked_dependency,
+    emit_monitor_plan_over, emit_package, emit_package_with_temporal_selections, emit_timed_models,
+    hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind,
+    ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Emission, EmitRefusal,
+    MonitorPlanWire, OmissionCause, OmittedNode, ProtocolEmission, ProtocolEmissionAggregate,
+    ProtocolEmissionResult, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
+    SelectedSourceRecordRow, SourceObjectMemberFacts, SourceObjectOperationFacts,
+    TemporalBindingRows, TemporalClauseRef, TemporalClockSelection, TemporalRows, TimedOrderFault,
 };
 #[cfg(feature = "std")]
 pub use equality_file::{
@@ -218,11 +251,12 @@ pub use evaluation_view::{
 pub use export::{export_bindings, BoundItem, ExportRefusal, UnboundElement};
 #[cfg(feature = "std")]
 pub use filament_contract_model::{
-    CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeKind, CheckedTerm, ValueForm,
+    CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeKind, CheckedTerm,
+    CheckedUseLocationSlot, ValueForm,
 };
 #[cfg(feature = "std")]
 pub use native_row::{NativeRowError, NativeRowErrorCode};
-pub use obligation_identity::{ModelIdentity, ObligationIdentity};
+pub use obligation_identity::{ModelIdentity, ObligationIdentity, ObligationIdentityError};
 #[cfg(feature = "std")]
 pub use protocol_occurrence::{
     protocol_occurrence_schemas_from_read, CompensationEntry, ControlEntry, ControlOperator,
@@ -242,11 +276,11 @@ pub use reader_protocol_projection::{
 };
 #[cfg(feature = "std")]
 pub use verification_plan::{
-    emit_verification_plans, read_verification_plan, VerificationPlan, VerificationPlanClaim,
-    VerificationPlanDeclarationKey, VerificationPlanEdge, VerificationPlanIdentity,
-    VerificationPlanMethod, VerificationPlanNode, VerificationPlanNodeIdentity,
-    VerificationPlanPathSegment, VerificationPlanRefusal, VerificationPlanSource,
-    VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
+    clock_claim_unnamed, emit_verification_plans, read_verification_plan, VerificationPlan,
+    VerificationPlanClaim, VerificationPlanDeclarationKey, VerificationPlanEdge,
+    VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
+    VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanRefusal,
+    VerificationPlanSource, VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
 };
 
 #[cfg(feature = "std")]
@@ -266,6 +300,100 @@ pub use filament_contract_model::{
 // compiles into no shipped build.
 #[cfg(all(feature = "std", feature = "test-support"))]
 pub use emit::{checked_node_id_of, emit_checked_with_fault};
+#[cfg(all(feature = "std", any(test, feature = "test-support")))]
+pub use emit::{
+    emit_checked_with_probe,
+    emit_checked_with_protocol_results_and_temporal_selections_and_cancel_with_probe,
+};
+
+/// Test-only instrumentation for focused emitter regression tests.
+#[cfg(all(feature = "std", any(test, feature = "test-support")))]
+#[doc(hidden)]
+pub mod test_support {
+    pub use crate::emit::EmitProbe;
+
+    /// How many strict `filament.checked-package/v2` reads the calling thread
+    /// has started; a test takes the difference across one operation.
+    pub fn strict_read_count() -> usize {
+        crate::checked_v2::strict_read_count()
+    }
+    /// Timings for major S4 emission subphases, in microseconds.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct S4PhaseTimes {
+        /// Graph/node and temporal setup before lock assembly.
+        pub pre_lock_graph_temporal_us: u128,
+        /// Lock assembly.
+        pub lock_us: u128,
+        /// Inspection source-map construction.
+        pub inspection_us: u128,
+        /// Node and sidecar index rewriting.
+        pub index_us: u128,
+        /// Producer, temporal, claim and term rows.
+        pub producer_temporal_claim_term_us: u128,
+        /// Source, requirement and operand rows.
+        pub source_requirement_operand_us: u128,
+        /// Final canonical package encoding.
+        pub final_encode_us: u128,
+        /// Retained-node and post-encode construction.
+        pub retained_post_encode_us: u128,
+        /// Retained-node summary construction.
+        pub retained_summary_us: u128,
+        /// Exact-row selection and typed-graph conversion/drop.
+        pub retained_disposition_us: u128,
+        /// Emission value assembly.
+        pub retained_emission_assembly_us: u128,
+        /// Exact identity-row membership selection.
+        pub retained_identity_selection_us: u128,
+    }
+
+    pub use crate::emit::{
+        DocumentNodeDiagnostics, EmitProbeEvent, S4Phase, S4RetainedCounts, WriteIndexDiagnostics,
+    };
+
+    /// Configuration and event forwarding for one emission. The observer
+    /// closure belongs to the caller, which owns all counters and timing.
+    pub struct EmissionProbe<'a> {
+        repeated_operand_rewrite: bool,
+        repeated_read_index_rewrite: bool,
+        repeated_compile_index_rewrites: bool,
+        observer: &'a mut (dyn for<'event> FnMut(EmitProbeEvent<'event>) + 'a),
+    }
+
+    impl<'a> EmissionProbe<'a> {
+        pub fn new(observer: &'a mut (dyn for<'event> FnMut(EmitProbeEvent<'event>) + 'a)) -> Self {
+            Self {
+                repeated_operand_rewrite: false,
+                repeated_read_index_rewrite: false,
+                repeated_compile_index_rewrites: false,
+                observer,
+            }
+        }
+        pub fn force_repeated_operand_rewrite(&mut self) {
+            self.repeated_operand_rewrite = true;
+        }
+        pub fn force_repeated_read_index_rewrite(&mut self) {
+            self.repeated_read_index_rewrite = true;
+        }
+        pub fn force_repeated_compile_index_rewrites(&mut self) {
+            self.repeated_compile_index_rewrites = true;
+        }
+    }
+
+    impl crate::emit::EmitProbe for EmissionProbe<'_> {
+        fn repeated_operand_rewrite(&self) -> bool {
+            self.repeated_operand_rewrite
+        }
+        fn repeated_read_index_rewrite(&self) -> bool {
+            self.repeated_read_index_rewrite
+        }
+        fn repeated_compile_index_rewrites(&self) -> bool {
+            self.repeated_compile_index_rewrites
+        }
+        fn event(&mut self, event: crate::emit::EmitProbeEvent<'_>) {
+            (self.observer)(event);
+        }
+    }
+}
 
 // ADR-011 §4 I2: `read_checked_package_v2` and its staged outcome remain
 // crate-local. The public `read_import_view` returns a structural import
@@ -275,7 +403,7 @@ pub use emit::{checked_node_id_of, emit_checked_with_fault};
 /// wire do not resolve. One case per export.
 ///
 /// ```compile_fail,E0599
-/// fn named(graph: fsl_semantics::check::CheckedGraph) {
+/// fn named(graph: fsl_semantics::CheckedGraph) {
 ///     let _ = fsl_package::CheckedPackage::link_with(graph, Vec::new());
 /// }
 /// ```
@@ -417,7 +545,7 @@ pub use emit::{checked_node_id_of, emit_checked_with_fault};
 #[cfg(not(feature = "std"))]
 mod behind_std {}
 
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 const TEST_PACKAGE_NAME: &str = "pkg";
 
 #[cfg(feature = "std")]
@@ -428,11 +556,104 @@ mod package_admission;
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
 pub use package_admission::{
+    admit_checked_package_with_catalog, checked_package_evidence, incomplete_limit,
+    read_checked_package_with_extensions, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
+};
+#[cfg(all(feature = "std", feature = "test-support"))]
+mod package_admission_test_api {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use filament_contract_model::NativeJoinBudget;
+    use fsl_semantics::model::intake::PackageInput;
+
+    use crate::{CheckedPackageV2, PackageAdmissionRefusal, V2ReadLimits};
+    use filament_contract_model::CheckedPackageEvidence;
+
+    /// A test fixture's package documents, either before or after intake.
+    pub trait PackageDocumentSource {
+        /// Materializes the documents in the admission reader's owned form.
+        fn package_documents(&self) -> BTreeMap<String, Vec<u8>>;
+    }
+
+    impl PackageDocumentSource for BTreeMap<String, Vec<u8>> {
+        fn package_documents(&self) -> BTreeMap<String, Vec<u8>> {
+            self.clone()
+        }
+    }
+
+    impl PackageDocumentSource for PackageInput {
+        fn package_documents(&self) -> BTreeMap<String, Vec<u8>> {
+            self.iter()
+                .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+                .collect()
+        }
+    }
+
+    /// Admit a fixture package without an extension catalog. Test-only.
+    pub fn admit_checked_package<D: PackageDocumentSource + ?Sized>(
+        bytes: &[u8],
+        documents: &D,
+        limits: V2ReadLimits,
+    ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+        crate::package_admission::admit_checked_package(
+            bytes,
+            &documents.package_documents(),
+            limits,
+        )
+    }
+
+    /// Admit a fixture package with dependency evidence. Test-only.
+    pub fn admit_checked_package_with_dependencies<D: PackageDocumentSource + ?Sized>(
+        bytes: &[u8],
+        documents: &D,
+        dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+        limits: V2ReadLimits,
+    ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+        crate::package_admission::admit_checked_package_with_dependencies(
+            bytes,
+            &documents.package_documents(),
+            dependencies,
+            limits,
+        )
+    }
+
+    /// Admit a fixture package against evidence and a shared read budget. Test-only.
+    pub fn admit_checked_package_with_budget<D: PackageDocumentSource + ?Sized>(
+        bytes: &[u8],
+        documents: &D,
+        dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+        limits: V2ReadLimits,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+        crate::package_admission::admit_checked_package_with_budget(
+            bytes,
+            &documents.package_documents(),
+            dependencies,
+            limits,
+            budget,
+        )
+    }
+
+    /// Admit fixture bytes against supplied evidence and a shared read budget. Test-only.
+    pub fn admit_checked_package_with_evidence(
+        bytes: &[u8],
+        evidence: &CheckedPackageEvidence,
+        limits: V2ReadLimits,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+        crate::package_admission::admit_checked_package_with_evidence(
+            bytes, evidence, limits, budget,
+        )
+    }
+}
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use package_admission_test_api::{
     admit_checked_package, admit_checked_package_with_budget,
     admit_checked_package_with_dependencies, admit_checked_package_with_evidence,
-    checked_package_evidence, PackageAdmissionRefusal,
+    PackageDocumentSource,
 };
 #[cfg(feature = "std")]
 mod native_join_failure;
 #[cfg(feature = "std")]
-pub use native_join_failure::NativeJoinFailure;
+pub use native_join_failure::{DependencyJoinRefusal, NativeJoinFailure};

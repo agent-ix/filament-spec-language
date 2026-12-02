@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual MDP reward subjects, infinity coverage and cumulative caller controls.
-use super::long_run_certificate::{limits, produce};
+use super::long_run_certificate::produce;
+use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
 };
-use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
-    check_probability_certificate_document, probabilistic_claim_identity,
     read_probability_proof_document, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
 };
 use ix_trace_rs::trace;
-fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Model {
+pub(crate) fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Model {
     let package = "test/mdp-reward";
     let bpost = if trap {
         "self.phase = 2"
@@ -38,6 +38,7 @@ fn native_mixed_infinity_is_unsupported_even_with_finite_initial_minimum() {
             world.request("Cost", fsl_replay::ModelCheckLimits::default()),
         )],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     let Settlement::Disposed(disposal) = &records[0].settlement else {
         panic!("must not emit evidence: {records:?}");
@@ -56,21 +57,14 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     let bytes = produce(&world, "Cost");
     let document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
     assert!(document.is_cyclic_mdp_reward());
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = probabilistic_claim_identity(world.claim("Cost")).unwrap();
+    let subject = world.checker();
+    let item = claim_identity(world.claim("Cost")).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
     assert!(matches!(
-        check_probability_certificate_document(
-            &system,
-            claims,
-            &item,
-            &bytes,
-            limits(),
-            &Cancel::new()
-        ),
+        subject.check_document(claims, &item, &bytes, limits(), &Cancel::new()),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
-    use fsl_replay::RewardProbabilityPhase as P;
+    use fsl_replay::{PhaseProbe, RewardProbabilityPhase as P};
     for phase in [
         P::Original,
         P::Stopped,
@@ -84,22 +78,16 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     ] {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
-            let mut reached = false;
-            let stopped = fsl_replay::check_cyclic_reward_probability_certificate_observing(
-                &system,
+            let mut probe = PhaseProbe::stopping_at(phase, cause);
+            let stopped = subject.check_cyclic_reward_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
                 &cancel,
-                &mut |actual| {
-                    if actual == phase {
-                        reached = true;
-                        cancel.cancel(cause);
-                    }
-                },
+                &mut probe,
             );
-            assert!(reached, "{phase:?}");
+            assert!(probe.has_reached(phase), "{phase:?}");
             assert_eq!(
                 stopped,
                 Err(ProbabilityDocumentError::Cancelled(cause)),
@@ -110,7 +98,7 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     assert_eq!(
-        check_probability_certificate_document(&system, claims, &item, &bytes, limits(), &cancel),
+        subject.check_document(claims, &item, &bytes, limits(), &cancel),
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
     );
     for which in 0..7 {
@@ -125,15 +113,9 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
             _ => bound.scalar_bits = 1,
         }
         assert!(
-            check_probability_certificate_document(
-                &system,
-                claims,
-                &item,
-                &bytes,
-                bound,
-                &Cancel::new()
-            )
-            .is_err(),
+            subject
+                .check_document(claims, &item, &bytes, bound, &Cancel::new())
+                .is_err(),
             "quota {which}"
         );
     }

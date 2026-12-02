@@ -107,7 +107,10 @@ fn command_returns_typed_outcomes_without_stream_writes() {
     let document: Value = serde_json::from_slice(&ran.stdout).unwrap();
     assert_eq!(
         document["outcome"],
-        json!({"kind": "incomplete", "limit": "work_units"})
+        json!({
+            "kind": "incomplete", "limit": "work_units", "value": "0",
+            "setting": "accounting.work_units"
+        })
     );
     assert!(ran.stderr.is_empty());
 }

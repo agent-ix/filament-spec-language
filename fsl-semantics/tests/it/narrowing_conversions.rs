@@ -2,13 +2,15 @@
 //! Explicit conversion classes use declared bounds; guards prove obligations.
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{Code, SourceIdentity};
-use fsl_semantics::check::{CheckRefusal, CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
-fn check(source: &str, mode: CheckMode) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+fn check(source: &str, mode: CheckMode) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{source}");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("test", "narrowing"),
         "narrowing.native",
         text.as_bytes(),
@@ -318,6 +320,61 @@ fn an_unproved_narrowing_reports_the_target_range() {
         required_bounds("function f using v(x: Rational[0,20;1,1]): Decimal[-25,95;1,1;exact] pure { convert<Decimal[-25,95;1,1;exact]>(x) }"),
         bounds("-3", "10")
     );
+}
+
+/// A direct integer literal compared with an unconverted bounded integer is
+/// narrowed to its peer; an out-of-range literal refuses at the literal for
+/// either equality operator and operand order.
+#[trace("FR-093-AC-69", "TC-415")]
+#[test]
+fn out_of_range_integer_equality_literals_refuse_at_the_literal() {
+    use fsl_semantics::check::{CheckCause, Obligation};
+
+    for (parameter, expression, literal_path, required) in [
+        ("Int[-9,-4]", "c != 0", 1, (-9, -4)),
+        ("Int[4,9]", "c = 0", 1, (4, 9)),
+        ("Int[-9,-4]", "0 = c", 0, (-9, -4)),
+        ("Int[4,9]", "0 != c", 0, (4, 9)),
+    ] {
+        let source =
+            format!("function bad using v(c: {parameter}): Boolean pure {{ {expression} }}");
+        let refusals = check(&source, CheckMode::Linked).expect_err(&source);
+        assert_eq!(refusals.len(), 1, "{source}: {refusals:?}");
+
+        let refusal = &refusals[0];
+        assert_eq!(refusal.cause.code(), Code::UndefinedExpression, "{source}");
+        assert_eq!(refusal.cause.cause(), Some("unproved-range"), "{source}");
+        let CheckCause::Unproved(Obligation::Range {
+            required: range,
+            proved,
+            ..
+        }) = refusal.cause.as_ref()
+        else {
+            panic!(
+                "{source}: expected a range obligation, got {:?}",
+                refusal.cause
+            );
+        };
+        assert_eq!(
+            range.lower.as_ref().map(ToString::to_string),
+            Some(required.0.to_string()),
+            "{source} required lower bound"
+        );
+        assert_eq!(
+            range.upper.as_ref().map(ToString::to_string),
+            Some(required.1.to_string()),
+            "{source} required upper bound"
+        );
+        assert_eq!(
+            proved.lower.as_ref().map(ToString::to_string),
+            Some("0".into())
+        );
+        assert_eq!(
+            proved.upper.as_ref().map(ToString::to_string),
+            Some("0".into())
+        );
+        assert_eq!(refusal.location.path(), vec![literal_path], "{source}");
+    }
 }
 
 /// FR-093-AC-67: a decimal operand is proved by the declared ranges of its

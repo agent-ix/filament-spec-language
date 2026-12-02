@@ -17,7 +17,11 @@ use std::ops::ControlFlow;
 
 use filament_exact::{CollectionKind, Integer};
 pub(super) use filament_semantic_value::absence::AbsenceMode;
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use filament_semantic_value::temporal::{StateClauseKind, TemporalNodeId, TemporalOperator};
 use fsl_foundation::{Span, Spanned};
+use ix_trace_rs::implements;
 
 use super::protocol_control::{
     AwaitForm, ChannelForm, ParallelForm, ProtocolMemberForm, RepeatForm,
@@ -122,6 +126,10 @@ pub struct TypeForm {
     /// Declared bound or extent literals, spelled exactly as written, in
     /// source order.
     pub bounds: Vec<String>,
+    /// Inclusive quantity bounds written as `Quantity<u>[min, max]`.
+    /// These remain source forms until S3 resolves their units and exact
+    /// magnitudes.
+    pub quantity_bounds: Option<Box<(QuantityForm, QuantityForm)>>,
     /// The source span.
     pub span: Span,
 }
@@ -164,6 +172,7 @@ impl<'t> filament_walk::Walk for CloneTypes<'t> {
             head: node.head.clone(),
             arguments,
             bounds: node.bounds.clone(),
+            quantity_bounds: node.quantity_bounds.clone(),
             span: node.span,
         });
         ControlFlow::Continue(())
@@ -206,6 +215,7 @@ impl<'t> filament_walk::Walk for CompareTypes<'t> {
     ) -> ControlFlow<()> {
         if left.head != right.head
             || left.bounds != right.bounds
+            || left.quantity_bounds != right.quantity_bounds
             || left.span != right.span
             || left.arguments.len() != right.arguments.len()
         {
@@ -285,8 +295,8 @@ impl<'t> filament_walk::Walk for FormatTypes<'_, '_, 't> {
         self.gauge.exit();
         match write!(
             self.out,
-            "], bounds: {:?}, span: {:?} }}",
-            node.bounds, node.span
+            "], bounds: {:?}, quantity_bounds: {:?}, span: {:?} }}",
+            node.bounds, node.quantity_bounds, node.span
         ) {
             Ok(()) => ControlFlow::Continue(()),
             Err(error) => ControlFlow::Break(error),
@@ -314,11 +324,9 @@ impl fmt::Debug for TypeForm {
 impl Drop for TypeForm {
     /// Moves every descendant onto one heap stack and drops each with its
     /// arguments already taken, so dropping a deep type never recurses.
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
-        let mut pending = std::mem::take(&mut self.arguments);
-        while let Some(mut form) = pending.pop() {
-            pending.append(&mut form.arguments);
-        }
+        fsl_foundation::walk::drop_children(self, |form, out| out.append(&mut form.arguments));
     }
 }
 
@@ -329,6 +337,7 @@ impl TypeForm {
             head,
             arguments: Vec::new(),
             bounds: Vec::new(),
+            quantity_bounds: None,
             span,
         }
     }
@@ -362,6 +371,13 @@ impl TypeForm {
     #[must_use]
     pub fn with_bounds(mut self, bounds: Vec<String>) -> Self {
         self.bounds = bounds;
+        self
+    }
+
+    /// The two authored bounds of `Quantity<u>[min, max]`, in source order.
+    #[must_use]
+    pub fn with_quantity_bounds(mut self, bounds: (QuantityForm, QuantityForm)) -> Self {
+        self.quantity_bounds = Some(Box::new(bounds));
         self
     }
 }
@@ -1670,6 +1686,7 @@ impl Expression {
     }
 
     /// `read @ trace`.
+    #[implements("FR-171-AC-1")]
     pub fn indexed(read: Self, trace: impl Into<String>) -> Self {
         let trace = trace.into();
         Self::compose([read], |[read]| ExprNode::Indexed { read, trace })
@@ -1681,6 +1698,7 @@ impl Expression {
     }
 
     /// `trace.step.<label>`.
+    #[implements("FR-171-AC-1")]
     pub fn step_label(trace: impl Into<String>, label: StepLabelForm) -> Self {
         Self::single(ExprNode::StepLabel {
             trace: trace.into(),
@@ -2194,6 +2212,34 @@ impl Expression {
             id: ExprId(index),
             node,
         })
+    }
+
+    /// Fold each arena node once in ascending id order, after folding its
+    /// children. The callback receives the node and a slice of its children's
+    /// results in [`ExprNode::children`] order; the returned value for the
+    /// root is the result of the fold.
+    ///
+    /// The traversal uses a forward pass over the arena and does not recurse
+    /// with expression depth. It clones each child result into the callback's
+    /// ordered slice, so `T` must be `Clone`. Stack safety of the callback and
+    /// of dropping `T` is the caller's responsibility.
+    #[implements("FR-356-AC-13")]
+    pub fn fold<T: Clone>(&self, mut fold_node: impl FnMut(ExprRef<'_>, &[T]) -> T) -> T {
+        let mut results: Vec<T> = Vec::with_capacity(self.nodes.len());
+        for (index, node) in self.nodes.iter().enumerate() {
+            let child_results: Vec<T> = node
+                .children()
+                .into_iter()
+                .map(|child| results[child.index()].clone())
+                .collect();
+            let expression = ExprRef {
+                tree: self,
+                id: ExprId(index),
+                node,
+            };
+            results.push(fold_node(expression, &child_results));
+        }
+        results.pop().expect("an expression always has a root node")
     }
 
     /// Whether this tree contains an IEEE bit-pattern literal.
@@ -3077,25 +3123,6 @@ pub struct UnitForm {
     pub offset: Option<ExactNumberForm>,
 }
 
-/// A [`StateClauseForm`]'s kind (FR-102 "Outputs"): read from the leading
-/// token alone, `invariant` gives [`Self::Invariant`], `constraint` gives
-/// [`Self::Constraint`], `pre` gives
-/// [`Self::Precondition`] and `post` gives [`Self::Postcondition`]. An
-/// invariant's `at current` observation is carried as this kind itself: the
-/// grammar admits no other observation for an invariant, so no separate
-/// observation member is added.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum StateClauseKind {
-    /// `invariant N using p on M::T at current { e }`.
-    Invariant,
-    /// `constraint N using p on M::T at current { e }` (FR-102, FR-158).
-    Constraint,
-    /// `pre N using p on M::T::op { e }`.
-    Precondition,
-    /// `post N using p on M::T::op { e }`.
-    Postcondition,
-}
-
 /// `invariant N using p on M::T at current { e }`, `constraint N using p on
 /// M::T at current { e }`, `pre N using p on M::T::op { e }` or `post N using
 /// p on M::T::op { e }` (FR-102 "Outputs",
@@ -3284,74 +3311,6 @@ pub struct ScopedAnchorForm {
     pub owner: usize,
 }
 
-/// The kind of static protocol node a [`ProtocolNodeDeclaration`] names, or
-/// a [`ScopedAnchorForm`] resolves to (FR-113 Inputs and its wrong-kind
-/// table). Each variant's [`Self::label`] is the construct's own keyword,
-/// the word FR-113's refusals name a target's kind by.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProtocolNodeKind {
-    /// A `send` event node.
-    Send,
-    /// A `receive` event node.
-    Receive,
-    /// An `attempt` event node.
-    Attempt,
-    /// An `effect` event node.
-    Effect,
-    /// An `event` event node.
-    Event,
-    /// A bare `commit` node inside a control tree.
-    Commit,
-    /// The protocol's `finish` node.
-    Finish,
-    /// A top-level `compensate` template.
-    CompensateTemplate,
-    /// A `sequence` structural control.
-    Sequence,
-    /// A `choice` structural control.
-    Choice,
-    /// A `parallel` structural control.
-    Parallel,
-    /// A `repeat` structural control.
-    Repeat,
-    /// A `branch` of a `parallel`.
-    Branch,
-    /// A `case` of a `choice`.
-    Case,
-    /// An `await` structural control.
-    Await,
-    /// A `check` control.
-    Check,
-    /// A `fence` control.
-    Fence,
-}
-
-impl ProtocolNodeKind {
-    /// The construct's own keyword (FR-113's refusals name a target's kind
-    /// by this word).
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Send => "send",
-            Self::Receive => "receive",
-            Self::Attempt => "attempt",
-            Self::Effect => "effect",
-            Self::Event => "event",
-            Self::Commit => "commit",
-            Self::Finish => "finish",
-            Self::CompensateTemplate => "compensate",
-            Self::Sequence => "sequence",
-            Self::Choice => "choice",
-            Self::Parallel => "parallel",
-            Self::Repeat => "repeat",
-            Self::Branch => "branch",
-            Self::Case => "case",
-            Self::Await => "await",
-            Self::Check => "check",
-            Self::Fence => "fence",
-        }
-    }
-}
-
 /// One static protocol node a scope declares directly (FR-113 Inputs: "for
 /// each scope ..., the names of the static nodes it declares directly,
 /// with their spans"). `scope` follows the same convention as
@@ -3425,18 +3384,13 @@ pub enum BinderKind {
 /// empty top-level scope its own declaration lives in (FR-113-AC-5: a
 /// nested `capture` shadows it).
 ///
-/// `scope` locates a binder for FR-114's later binding pass; it plays no
-/// part in FR-113's own no-shadowing check. FSpec `shared-grammar.md`
-/// requires every binder "unique in their enclosing declaration" -- the
-/// checked protocol as a whole, not any one lexical scope inside it -- so
-/// the check (`fsl-semantics`' `shadow_refusals`) treats every binder name
-/// in the protocol as one flat namespace: a `finish` binder may shadow a
-/// `run`-tree binder, two different `compensate` declarations' binders of
-/// one name collide, and sibling `case`/`branch` binders of one name
-/// collide, the same as the composed lane's own `DuplicateBinder` checker
-/// (`src/linking/composed/scopes.rs`). Only a *different* protocol
-/// declaration is a separate "enclosing declaration": two protocols may
-/// reuse a binder name (FR-113 "Refusals").
+/// `scope` gives FR-113 the named-control ancestry used to determine which
+/// earlier local binders remain active at this declaration. A completed
+/// child scope and a disjoint sibling scope do not conflict with a later
+/// binder. The finish and compensation-template record binders are local to
+/// their owning declaration, whose identity S3 adds because neither has a
+/// named-control scope. Package aliases and native declarations remain
+/// visible independently of this local scope.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BinderForm {
     /// The binder's syntactic role.
@@ -3747,7 +3701,7 @@ pub struct AttemptForm {
     pub contracts: Vec<DeclaredName>,
     /// The `ordering o` memory order with the span of its text, when
     /// written (FR-220).
-    pub ordering: Option<Spanned<crate::protocol_control::AccessOrdering>>,
+    pub ordering: Option<Spanned<filament_semantic_value::protocol::AccessOrdering>>,
     /// True when this operation reference belongs to a side-effect-free
     /// `recommend` control rather than an `attempt`.
     pub recommendation: bool,
@@ -3852,37 +3806,6 @@ impl ProtocolDeclarationForm {
     }
 }
 
-/// A temporal operator: a connective or a unary or binary temporal operator
-/// of a `temporal` clause's formula (FR-325). Closed: S3 matches it
-/// exhaustively.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TemporalOperator {
-    /// `not`.
-    Not,
-    /// `and`.
-    And,
-    /// `or`.
-    Or,
-    /// `implies`.
-    Implies,
-    /// `eventually`.
-    Eventually,
-    /// `always`.
-    Always,
-    /// `once`.
-    Once,
-    /// `historically`.
-    Historically,
-    /// `until`.
-    Until,
-    /// `release`.
-    Release,
-    /// `since`.
-    Since,
-    /// `triggered`.
-    Triggered,
-}
-
 /// The upper bound of an [`IntervalForm`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IntervalUpper {
@@ -3950,25 +3873,6 @@ impl OperatorInterval {
             Self::Steps(interval) => interval.span,
             Self::Timed(interval) => interval.span,
         }
-    }
-}
-
-/// The index of one node of a [`TemporalFormulaForm`] arena. Minted only by
-/// the arena that holds the node.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct TemporalNodeId(pub(crate) usize);
-
-impl TemporalNodeId {
-    /// The node's position in its arena.
-    pub fn index(self) -> usize {
-        self.0
-    }
-
-    /// The id of the node at arena `index` of a formula a checked package
-    /// carries (FR-940): the package form of a clause names its operators
-    /// by the arena position the source form gives them.
-    pub const fn from_index(index: usize) -> Self {
-        Self(index)
     }
 }
 
@@ -4160,6 +4064,17 @@ pub enum TemporalNodeForm {
     Operator(TemporalOperatorForm),
 }
 
+impl TemporalNodeForm {
+    /// The node's whole source span: for an operator, the whole application.
+    pub fn span(&self) -> Span {
+        match self {
+            Self::Constant { span, .. } | Self::Holds { span, .. } => *span,
+            Self::AggregateAtom(atom) => atom.span,
+            Self::Operator(operator) => operator.span,
+        }
+    }
+}
+
 /// A temporal formula: an arena of nodes naming their operands by id, so
 /// building, comparing, cloning and dropping one never recurses however
 /// deep the formula (ADR-030 D-4.2).
@@ -4181,7 +4096,7 @@ impl TemporalFormulaForm {
 
     /// The node `id` names, or `None` when `id` is not this arena's.
     pub fn node(&self, id: TemporalNodeId) -> Option<&TemporalNodeForm> {
-        self.nodes.get(id.0)
+        self.nodes.get(id.index())
     }
 
     /// Every node, in arena order.
@@ -4195,7 +4110,7 @@ impl TemporalFormulaForm {
         self.nodes
             .iter()
             .enumerate()
-            .map(|(index, node)| (TemporalNodeId(index), node))
+            .map(|(index, node)| (TemporalNodeId::from_index(index), node))
     }
 }
 
@@ -4220,24 +4135,6 @@ pub enum ActivationForm {
         /// The `when` condition, when written.
         when: Option<ExpressionForm>,
     },
-}
-
-/// A fairness constraint's kind.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FairnessKind {
-    /// `weak`.
-    Weak,
-    /// `strong`.
-    Strong,
-}
-
-/// A fairness constraint's granularity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FairnessGranularity {
-    /// `whole`.
-    Whole,
-    /// `each`.
-    Each,
 }
 
 /// One `fair [kind] [granularity] Operation;` constraint, as written
@@ -5437,6 +5334,21 @@ mod tests {
         depths.last().copied().unwrap_or(0)
     }
 
+    /// FR-356-AC-8: a type form nested 1,000,000 deep drops, through
+    /// `drop_children`, on a 512 KiB stack.
+    #[trace("FR-356-AC-8")]
+    #[test]
+    fn deep_type_form_drops_through_drop_children_on_a_small_stack() {
+        on_small_stack(|| {
+            let span = Span { start: 0, end: 0 };
+            let mut form = TypeForm::name("T", span);
+            for _ in 0..1_000_000 {
+                form = TypeForm::name("T", span).with_arguments(vec![form]);
+            }
+            drop(form);
+        });
+    }
+
     #[test]
     fn expression_tree_equality_ignores_field_token_locations() {
         let field_read = |start| {
@@ -5512,6 +5424,70 @@ mod tests {
         });
     }
 
+    #[trace("TC-3302", "FR-356-AC-13")]
+    #[test]
+    fn expression_fold_visits_ids_in_order_and_preserves_child_positions() {
+        let mut builder = ExpressionBuilder::new();
+        let condition = builder.push(ExprNode::Name("condition".into())).unwrap();
+        let first_argument = builder.push(ExprNode::Name("first".into())).unwrap();
+        let second_argument = builder.push(ExprNode::Name("second".into())).unwrap();
+        let third_argument = builder.push(ExprNode::Name("third".into())).unwrap();
+        let otherwise = builder.push(ExprNode::Name("otherwise".into())).unwrap();
+        let call = builder
+            .push(ExprNode::Call {
+                name: "choose".into(),
+                arguments: vec![first_argument, second_argument, third_argument],
+            })
+            .unwrap();
+        builder
+            .push(ExprNode::If {
+                condition,
+                then: call,
+                otherwise,
+            })
+            .unwrap();
+        let expression = builder.build().expect("the builder holds one expression");
+
+        let mut visits = Vec::new();
+        let root = expression.fold(|node, children| {
+            let id = node.id().index();
+            visits.push((id, children.to_vec()));
+            id
+        });
+
+        assert_eq!(
+            visits.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            (0..expression.len()).collect::<Vec<_>>()
+        );
+        assert_eq!(visits[5].1, [1, 2, 3], "call arguments keep their order");
+        assert_eq!(
+            visits[6].1,
+            [0, 5, 4],
+            "if children follow condition, then, else"
+        );
+        assert_eq!(root, expression.root_id().index());
+    }
+
+    #[trace("TC-3302", "FR-356-AC-13")]
+    #[test]
+    fn deep_expression_fold_runs_on_a_small_stack() {
+        let mut builder = ExpressionBuilder::new();
+        let mut child = builder
+            .push(ExprNode::Name("leaf".into()))
+            .expect("the leaf is accepted");
+        for _ in 1..LEVELS {
+            child = builder
+                .push(ExprNode::Negate(child))
+                .expect("each unary node names an earlier node");
+        }
+        let expression = builder.build().expect("the builder holds one expression");
+
+        on_small_stack(move || {
+            let count = expression.fold(|_, children| 1 + children.iter().copied().sum::<usize>());
+            assert_eq!(count, LEVELS);
+        });
+    }
+
     /// Composing subtrees appends each one after the nodes already there and
     /// shifts its ids, so every child still names its own subtree.
     #[trace("TC-724", "FR-257-AC-1")]
@@ -5575,6 +5551,7 @@ mod tests {
     /// a build that would leave a node other than the root with no parent:
     /// what it builds is always one tree.
     #[trace("TC-724", "FR-257-AC-1")]
+    #[trace("TC-3302", "FR-356-AC-13")]
     #[test]
     fn a_builder_builds_only_one_tree() {
         let mut builder = ExpressionBuilder::new();

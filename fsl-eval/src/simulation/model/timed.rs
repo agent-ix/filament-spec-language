@@ -29,13 +29,18 @@
 //! is about. An object the state does not hold has no clocks to constrain:
 //! a predicate about it does not apply.
 
-use filament_exact::{EffectiveId, Integer, ObjectReference, Rational, ValueType};
-use filament_semantic_value::catalog::UndefinedReason;
-use filament_semantic_value::model_transition::ModelTransition;
+use std::sync::Arc;
 
-use fsl_semantics::check::{
-    CheckedTimedPredicate, ClockConstraint, ClockId, ClockOp, ElementBinding, ModelTimeSource,
-    PlaceStep, QuantifiedFamily, SlotRef, TimeSourceKind, TimedModel, Urgency,
+use filament_checked::model::task::ClockOp;
+use filament_exact::{EffectiveId, Integer, ObjectReference, Rational, Value};
+use filament_semantic_value::catalog::UndefinedReason;
+use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::model_transition::ModelTransition;
+use ix_trace_rs::implements;
+
+use fsl_semantics::source::{
+    CheckedTimedPredicate, ClockConstraint, ClockId, ElementBinding, ModelTimeSource, PlaceStep,
+    QuantifiedFamily, SlotRef, TimeSourceKind, TimedModel, Urgency,
 };
 
 use filament_checked::key::DeclarationKey;
@@ -44,7 +49,7 @@ use fsl_semantics::model::state::ModelState;
 
 use super::encode::declaration_text;
 use super::state_predicate::PredicateReading;
-use super::walk::{expand_enabled_with_clock_selectors, stop};
+use super::walk::stop;
 use super::BROKEN;
 use super::{ModelSimState, ModelSystem};
 use crate::simulation::expansion::ExpansionStop;
@@ -52,14 +57,22 @@ use crate::simulation::reduction::Permutation;
 use crate::temporal::UndefinedCause;
 use crate::value::Provenance;
 
+mod guarded_memo;
 mod over_time;
 pub use over_time::{DelayInterval, ScheduledWindow, TimeLock, TimedTerminalClass};
+pub mod admission;
+mod claim_predicate;
+pub use claim_predicate::{DelaySet, DelaySpan, TimedReading};
+mod window_start;
+pub use window_start::{AtOrigin, WindowStart};
 mod race;
+pub(crate) use race::quiescent_end;
 pub use race::{
-    TimedAdvance, TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample,
-    TimedSampleDisagreement, TimedSampleReplay, TimedSampleStop, TimedSchedulerChoice,
-    advance_timed, replay_timed_sample, sample_timed, sample_timed_race,
+    advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, TimedAdvance,
+    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleStop,
+    TimedSchedulerChoice,
 };
+pub(crate) use race::{tick_actions, workload_weight};
 
 /// One clock of the subject: a clock field of one object of its universe.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -69,8 +82,8 @@ pub struct ClockPlace {
     /// The slot index of each collection on the clock's path, outermost
     /// first (FR-230 "Clock collections"); empty outside collections.
     slots: Vec<usize>,
-    /// The population and key the object is held under.
-    instance: crate::model_subject::ModelInstance,
+    /// The populations whose universes list the object, in canonical order.
+    populations: Arc<[DeclarationKey]>,
 }
 
 impl ClockPlace {
@@ -95,10 +108,14 @@ impl ClockPlace {
         &self,
         state: &'s ModelState,
     ) -> Option<&'s fsl_semantics::model::state::StateObject> {
-        state
-            .populations
-            .get(&self.instance.population)?
-            .get(&self.instance.key)
+        let key = self.object.object().as_str();
+        self.populations.iter().find_map(|population| {
+            state
+                .populations
+                .get(population)?
+                .get(key)
+                .map(std::sync::Arc::as_ref)
+        })
     }
 
     /// The slot of each collection on the clock's path, outermost first.
@@ -312,6 +329,16 @@ pub struct PlaceConstraint {
     bound: Rational,
 }
 
+fn evaluator_clock_op(op: fsl_semantics::source::ClockOp) -> ClockOp {
+    match op {
+        fsl_semantics::source::ClockOp::Less => ClockOp::Less,
+        fsl_semantics::source::ClockOp::LessOrEqual => ClockOp::LessOrEqual,
+        fsl_semantics::source::ClockOp::Equal => ClockOp::Equal,
+        fsl_semantics::source::ClockOp::GreaterOrEqual => ClockOp::GreaterOrEqual,
+        fsl_semantics::source::ClockOp::Greater => ClockOp::Greater,
+    }
+}
+
 impl PlaceConstraint {
     /// `place op bound`, over a place index the caller names: one of
     /// [`TimedSystem::places`], or a clock an engine adds past them, such as
@@ -339,8 +366,64 @@ impl PlaceConstraint {
     pub fn holds(&self, clocks: &ClockValuation) -> bool {
         clocks
             .get(self.place)
-            .is_some_and(|value| self.op.holds(value, &self.bound))
+            .is_some_and(|value| clock_op_holds(self.op, value, &self.bound))
     }
+}
+
+pub(super) fn clock_op_holds(op: ClockOp, value: &Rational, bound: &Rational) -> bool {
+    match op {
+        ClockOp::Less => value < bound,
+        ClockOp::LessOrEqual => value <= bound,
+        ClockOp::Equal => value == bound,
+        ClockOp::GreaterOrEqual => value >= bound,
+        ClockOp::Greater => value > bound,
+    }
+}
+
+/// The guarded steps of a state and the first undefined finding of its
+/// expansion (ADR-018 UE-6).
+#[derive(Clone, Debug)]
+pub struct GuardedSteps {
+    /// The steps, in canonical transition order.
+    pub steps: Vec<GuardedStep>,
+    /// The first contract conjunction or protocol expression the expansion
+    /// evaluated undefined.
+    pub undefined: Option<super::ModelFinding>,
+    /// The first contract conjunction or protocol expression the expansion
+    /// refused, so the successor relation of the state is not exactly known
+    /// (ADR-018 V-6); a route that reads the steps settles nothing from them.
+    pub refused: Option<super::ModelFinding>,
+}
+
+impl GuardedSteps {
+    /// The transition whose precondition guard the first undefined finding
+    /// is, when it is one (ADR-018 UE-6): the `where` transition a replay
+    /// rebuilds the undefined site with.
+    pub fn undefined_guard_of(&self) -> Option<ModelTransition> {
+        self.undefined
+            .as_ref()
+            .and_then(super::ModelFinding::undefined_contract)
+            .and_then(|contract| contract.guard_of)
+    }
+}
+
+/// The first finding of an expansion that was refused (ADR-018 V-6).
+fn first_refused(findings: &[super::ModelFinding]) -> Option<super::ModelFinding> {
+    findings
+        .iter()
+        .find(|finding| finding.is_refused_contract())
+        .cloned()
+}
+
+/// The first finding of an expansion that evaluated undefined.
+fn first_undefined(findings: &[super::ModelFinding]) -> Option<super::ModelFinding> {
+    findings
+        .iter()
+        .find(|finding| {
+            finding.undefined_contract().is_some()
+                || finding.undefined_protocol_expression().is_some()
+        })
+        .cloned()
 }
 
 /// One discrete step enabled at a model state by its data precondition,
@@ -453,14 +536,20 @@ pub enum TimedSite {
         /// The postcondition's name.
         clause: String,
     },
+    /// A `terminal when` predicate.
+    Terminal {
+        /// The model declaration's selection identity.
+        model: String,
+    },
 }
 
-/// Why a timed move could not be decided.
+/// Why a timed move or a successor relation could not be decided.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TimedStop {
     /// The model state could not be expanded or observed.
     Expansion(ExpansionStop),
-    /// A timed member's predicate had no truth value at the state.
+    /// A timed member's predicate had no truth value, or the successor
+    /// relation was refused, at the state.
     Undecided(Box<UndecidedReading>),
     /// The state's live clocks exceed `max_clocks` (FR-230 "Clock
     /// collections", FSpec FR-415 "Cardinality bound"): the analysis stops
@@ -478,6 +567,11 @@ pub enum TimedStop {
         /// Those with a place.
         placed: u64,
     },
+    /// An expansion of the state evaluated a contract conjunction or a
+    /// protocol expression undefined (ADR-018 UE-6): the step set the state
+    /// yields reads it as a disabled step, so no verdict may be drawn from
+    /// that set. The finding is the expansion's first undefined one.
+    Undefined(Box<super::ModelFinding>),
 }
 
 /// What a time invariant's or an `urgent when`'s alternatives hold of at a
@@ -501,6 +595,12 @@ pub struct UndecidedReading {
     pub object: Option<ObjectReference>,
     /// Why it had none, when it was undefined.
     pub cause: Option<UndefinedCause>,
+    /// The transition whose data contract was undefined, when the finding
+    /// came from model expansion.
+    pub transition: Option<ModelTransition>,
+    /// The source expression that had no value, when its checker retained a
+    /// source location.
+    pub location: Option<ExpressionLocation>,
 }
 
 impl TimedStop {
@@ -513,6 +613,23 @@ impl TimedStop {
             site,
             object,
             cause,
+            transition: None,
+            location: None,
+        }))
+    }
+
+    fn undecided_at(
+        site: TimedSite,
+        object: Option<ObjectReference>,
+        cause: UndefinedCause,
+        location: Option<ExpressionLocation>,
+    ) -> Self {
+        Self::Undecided(Box::new(UndecidedReading {
+            site,
+            object,
+            cause: Some(cause),
+            transition: None,
+            location,
         }))
     }
 }
@@ -547,7 +664,7 @@ pub enum TimedSubjectRefusal {
         /// The clock place's name.
         clock: String,
     },
-    /// A clock owner's population has no universe, so its clocks cannot be
+    /// A clock owner's objects cannot be named, so its clocks cannot be
     /// listed.
     #[error("the clocks of `{clock}` have no universe to range over")]
     Unbounded {
@@ -661,10 +778,14 @@ pub struct TimedSystem<'s, 'a> {
     task_timing_rows: Vec<TaskTimingRow>,
     /// The checked source operations that release task jobs.
     task_releases: Vec<TaskReleaseBinding>,
+    task_guarded: Option<guarded_memo::GuardedMemo>,
 }
 
 impl<'s, 'a> TimedSystem<'s, 'a> {
     /// The timed subject of `system` under the timed model of `model`.
+    /// Two units may bind one alias to two packages (FR-480 "Selections and
+    /// imports"): the alias then names no timed model, and
+    /// [`Self::in_package`] names the package.
     ///
     /// # Errors
     ///
@@ -673,6 +794,33 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// universe.
     pub fn new(system: &'s ModelSystem<'a>, model: &str) -> Result<Self, TimedSubjectRefusal> {
         Self::with_max_clocks(system, model, DEFAULT_MAX_CLOCKS)
+    }
+
+    /// [`Self::new`] under the timed model of `model` on the package
+    /// `package`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    #[implements("FR-480-AC-22")]
+    pub fn in_package(
+        system: &'s ModelSystem<'a>,
+        model: &str,
+        package: &str,
+    ) -> Result<Self, TimedSubjectRefusal> {
+        Self::build(system, model, Some(package), DEFAULT_MAX_CLOCKS)
+    }
+
+    /// [`Self::in_package`] over the model a claim states its subject on.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn for_subject(
+        system: &'s ModelSystem<'a>,
+        subject: &fsl_semantics::source::ModelSubjectRef,
+    ) -> Result<Self, TimedSubjectRefusal> {
+        Self::in_package(system, &subject.alias, &subject.package.identity)
     }
 
     /// [`Self::new`] under the bound `max_clocks` on the live clocks of a
@@ -687,16 +835,30 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// As [`Self::new`], and [`TimedSubjectRefusal::NestedUnboundedCollection`]
     /// for a clock under two collections with no declared maximum.
+    #[implements("FR-125-AC-13")]
     pub fn with_max_clocks(
         system: &'s ModelSystem<'a>,
         model: &str,
+        max_clocks: std::num::NonZeroU64,
+    ) -> Result<Self, TimedSubjectRefusal> {
+        Self::build(system, model, None, max_clocks)
+    }
+
+    fn build(
+        system: &'s ModelSystem<'a>,
+        model: &str,
+        package: Option<&str>,
         max_clocks: std::num::NonZeroU64,
     ) -> Result<Self, TimedSubjectRefusal> {
         let input = system.input();
         let missing = || TimedSubjectRefusal::NoTimedModel {
             model: model.to_owned(),
         };
-        let timed = input.timed_model(model).ok_or_else(missing)?;
+        let timed = match package {
+            Some(package) => input.timed_model_in(model, package),
+            None => input.timed_model(model),
+        }
+        .ok_or_else(missing)?;
         let source = input
             .time_sources
             .iter()
@@ -713,7 +875,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .iter()
                     .any(|random| {
                         random.parameter() == name
-                            && random.operation().declaring() == guard.operation().declaring
+                            && random.operation().declaring() == &guard.operation().declaring
                             && random.operation().name() == guard.operation().declaration.name()
                     })
             };
@@ -734,24 +896,37 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let mut held = std::collections::BTreeMap::new();
         let mut instances_of = |owner: EffectiveId, name: &str| {
             if let Some(found) = held.get(&owner) {
-                return Ok::<
-                    Vec<(crate::model_subject::ModelInstance, ObjectReference)>,
-                    TimedSubjectRefusal,
-                >(Vec::clone(found));
+                return Ok::<Vec<(Arc<[DeclarationKey]>, ObjectReference)>, TimedSubjectRefusal>(
+                    Vec::clone(found),
+                );
             }
             let unbounded = || TimedSubjectRefusal::Unbounded {
                 clock: name.to_owned(),
             };
-            let instances = system
-                .instances(&ValueType::Reference(owner.clone()))
-                .map_err(|_| unbounded())?;
-            let references = instances
-                .iter()
-                .map(|instance| system.bound_reference(owner.clone(), instance))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| unbounded())?;
-            objects.insert(owner.clone(), references.clone());
-            let pairs: Vec<_> = instances.into_iter().zip(references).collect();
+            // A population with no universe refuses `RequiresBound`, naming
+            // it (FR-239, FR-230).
+            let members = system.universe_members(&owner)?;
+            // Overlapping populations can list the same object key. Keep
+            // one placement and allow its object to be held in any of them.
+            let mut by_key = std::collections::BTreeMap::new();
+            for (index, (population, key)) in members.enumerate() {
+                let (_, populations) = by_key.entry(key).or_insert_with(|| (index, Vec::new()));
+                populations.push(population.clone());
+            }
+            let mut owners: Vec<_> = by_key.into_iter().collect();
+            owners.sort_by_key(|(_, (index, _))| *index);
+            let owner_type = system.model.type_key(owner.clone()).ok_or_else(unbounded)?;
+            let mut pairs = Vec::with_capacity(owners.len());
+            let mut references = Vec::with_capacity(owners.len());
+            for (key, (_, populations)) in owners {
+                let reference = system
+                    .model
+                    .object_reference(owner_type, key)
+                    .map_err(|_| unbounded())?;
+                references.push(reference.clone());
+                pairs.push((Arc::from(populations), reference));
+            }
+            objects.insert(owner.clone(), references);
             held.insert(owner, pairs.clone());
             Ok(pairs)
         };
@@ -769,19 +944,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .map(|maximum| usize::try_from(*maximum).unwrap_or(usize::MAX))
                 .collect();
             let slots = slot_vectors(&maxima);
-            for (instance, object) in instances_of(field.owner(), field.name())? {
+            for (populations, object) in instances_of(field.owner(), field.name())? {
                 holders.push(ClockPlace {
                     object: object.clone(),
                     clock,
                     slots: Vec::new(),
-                    instance: instance.clone(),
+                    populations: Arc::clone(&populations),
                 });
                 for slots in &slots {
                     places.push(ClockPlace {
                         object: object.clone(),
                         clock,
                         slots: slots.clone(),
-                        instance: instance.clone(),
+                        populations: Arc::clone(&populations),
                     });
                 }
             }
@@ -826,6 +1001,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             holders,
             task_timing_rows: Vec::new(),
             task_releases: Vec::new(),
+            task_guarded: None,
         })
     }
 
@@ -833,6 +1009,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// product lowering. Ordinary timed subjects carry no task rows.
     #[must_use]
     pub fn with_task_timing_rows(mut self, rows: Vec<TaskTimingRow>) -> Self {
+        self.task_guarded = None;
         self.task_timing_rows = rows;
         self
     }
@@ -846,6 +1023,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// Attach the checked release bindings to this task-product subject.
     #[must_use]
     pub fn with_task_releases(mut self, releases: Vec<TaskReleaseBinding>) -> Self {
+        self.task_guarded = None;
         self.task_releases = releases;
         self
     }
@@ -883,6 +1061,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             holders: Vec::new(),
             task_timing_rows: Vec::new(),
             task_releases: Vec::new(),
+            task_guarded: None,
         })
     }
 
@@ -905,7 +1084,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let Some(field) = self.model.and_then(|model| model.clock(holder.clock)) else {
                 continue;
             };
-            let Some(stored) = holder.stored(state) else {
+            let Some(stored) = holder
+                .stored(state)
+                .filter(|stored| self.owner_type_matches(&holder.object, stored))
+            else {
                 continue;
             };
             // The steps through the innermost collection: the clock below
@@ -1077,19 +1259,27 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// FSpec FR-430 "Reductions over a dense-time subject": the image of
     /// each clock place under `permutation`, in place order. The place of
     /// clock `c` at slots `s` on the object held under key `k` maps to the
-    /// place of `c` at the same slots on the object held under the key `k`
-    /// is mapped to; `None` when that object has no such place.
+    /// place of `c` at the same slots on the object held under the mapped
+    /// key. Returns `None` if the populations disagree on the mapped key
+    /// or the mapped object has no corresponding place.
     pub fn place_images(&self, permutation: &Permutation) -> Option<Vec<usize>> {
         self.places
             .iter()
             .map(|place| {
-                let population = &place.instance.population;
-                let key = permutation.image(population, &place.instance.key);
+                let key = place.object.object().as_str();
+                let mut images = place
+                    .populations
+                    .iter()
+                    .map(|population| permutation.image(population, key));
+                let image = images.next()?;
+                if images.any(|candidate| candidate != image) {
+                    return None;
+                }
                 self.places.iter().position(|other| {
                     other.clock == place.clock
                         && other.slots == place.slots
-                        && other.instance.population == *population
-                        && other.instance.key == key
+                        && other.populations == place.populations
+                        && other.object.object().as_str() == image
                 })
             })
             .collect()
@@ -1380,7 +1570,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// [`Self::live`] in the model state `state`.
     fn live_in(&self, place: &ClockPlace, state: &ModelState) -> bool {
-        let Some(stored) = place.stored_in(state) else {
+        let Some(stored) = place
+            .stored_in(state)
+            .filter(|stored| self.owner_type_matches(&place.object, stored))
+        else {
             return false;
         };
         let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
@@ -1501,7 +1694,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .filter(|(_, _, _, max)| max.is_none())
             .flat_map(|(type_key, field, min, _)| {
                 state
-                    .state
+                    .state()
                     .populations
                     .iter()
                     .flat_map(move |(population, objects)| {
@@ -1509,7 +1702,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                             .iter()
                             .filter(move |(_, object)| object.type_identity == *type_key)
                             .map(move |(key, _)| {
-                                (population.clone(), key.clone(), field.key.clone(), *min)
+                                (population.clone(), key.to_string(), field.key.clone(), *min)
                             })
                     })
             })
@@ -1520,12 +1713,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let grown = |added: &[u64]| {
             let mut next = state.clone();
             for ((population, key, field, min), extra) in holders.iter().zip(added) {
-                let Some(object) = next
-                    .state
-                    .populations
-                    .get_mut(population)
-                    .and_then(|objects| objects.get_mut(key))
-                else {
+                let Some(object) = next.state_mut().object_mut(population, key) else {
                     continue;
                 };
                 object.fields.insert(
@@ -1563,18 +1751,20 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             PredicateReading::True => Ok(true),
             PredicateReading::False => Ok(false),
             PredicateReading::Undefined { cause, .. } if absent(&cause) => Ok(false),
-            PredicateReading::Undefined { cause, .. } => {
-                Err(TimedStop::undecided(site(), object.cloned(), Some(cause)))
-            }
+            PredicateReading::Undefined { cause, location } => Err(TimedStop::undecided_at(
+                site(),
+                object.cloned(),
+                cause,
+                location,
+            )),
             PredicateReading::Refused(_) => {
                 Err(TimedStop::undecided(site(), object.cloned(), None))
             }
         }
     }
 
-    /// The predicate at `state` about each object of `context`'s universe:
-    /// `true` when it holds, `false` when it does not or the state holds no
-    /// such object.
+    /// The predicate at `state` about each held object of `context`, in
+    /// universe order.
     fn about(
         &self,
         state: &ModelSimState,
@@ -1582,18 +1772,27 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         context: EffectiveId,
         site: &dyn Fn() -> TimedSite,
     ) -> Result<Vec<(ObjectReference, bool)>, TimedStop> {
-        let objects = self.objects.get(&context).map_or(&[][..], Vec::as_slice);
-        let bound: Vec<_> = objects
+        let present: Vec<_> = self
+            .objects
+            .get(&context)
+            .into_iter()
+            .flatten()
+            .filter(|object| {
+                self.stored(state, object)
+                    .is_some_and(|stored| self.owner_type_matches(object, stored))
+            })
+            .collect();
+        let bound: Vec<_> = present
             .iter()
-            .map(|object| (predicate, Some(object), Vec::new()))
+            .map(|&object| (predicate, Some(object), Vec::new()))
             .collect();
         let readings = self.system.state_predicates_with(
             state,
             &bound,
             self.place_presences(state.state()),
         )?;
-        objects
-            .iter()
+        present
+            .into_iter()
             .zip(readings)
             .map(|(object, reading)| {
                 Ok((object.clone(), Self::truth(reading, Some(object), site)?))
@@ -1686,7 +1885,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn applying(
         &self,
         state: &ModelSimState,
-        alternatives: &[fsl_semantics::check::StateAlternative],
+        alternatives: &[fsl_semantics::source::StateAlternative],
         context: EffectiveId,
         site: &dyn Fn() -> TimedSite,
     ) -> Result<Vec<ObjectReference>, TimedStop> {
@@ -1705,7 +1904,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn holding(
         &self,
         state: &ModelSimState,
-        alternatives: &[fsl_semantics::check::StateAlternative],
+        alternatives: &[fsl_semantics::source::StateAlternative],
         context: EffectiveId,
         site: &dyn Fn() -> TimedSite,
     ) -> Result<Holding, TimedStop> {
@@ -1766,7 +1965,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 })
                 .map(move |(place, _)| PlaceConstraint {
                     place,
-                    op: constraint.op(),
+                    op: evaluator_clock_op(constraint.op()),
                     bound: constraint.bound().clone(),
                 })
         })
@@ -1777,8 +1976,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     ///
-    /// [`TimedStop`] when the state cannot be expanded or a predicate has no
-    /// truth value.
+    /// [`TimedStop`] when the state cannot be expanded, a predicate has no
+    /// truth value, or a refused guard leaves urgency undecided.
+    #[implements("FR-231-AC-2")]
     pub fn is_urgent(&self, state: &ModelSimState) -> Result<bool, TimedStop> {
         if self.free_delay {
             return Ok(false);
@@ -1802,7 +2002,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if self.urgent_operations.is_empty() {
             return Ok(false);
         }
-        Ok(self.guarded_steps(state)?.iter().any(|step| {
+        // Undefined guards may be read as disabled by routes that refute
+        // them; refused guards leave the successor relation unknown (V-6).
+        let expanded = self.guarded_expansion(state)?;
+        if let Some(finding) = expanded.refused {
+            return Err(self.refused_stop(finding));
+        }
+        Ok(expanded.steps.iter().any(|step| {
             !step.parts.is_empty()
                 && self
                     .urgent_operations
@@ -1827,22 +2033,497 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     ///
-    /// [`TimedStop`] when the state cannot be expanded or a guard part's
-    /// predicate has no truth value.
+    /// [`TimedStop`] when the state cannot be expanded, a guard part's predicate
+    /// has no truth value, or a guard evaluation was refused.
+    #[implements("FR-852-AC-9", "FR-852-AC-13")]
     pub fn guarded_steps(&self, state: &ModelSimState) -> Result<Vec<GuardedStep>, TimedStop> {
+        let GuardedSteps {
+            steps,
+            undefined,
+            refused,
+        } = self.guarded_expansion(state)?;
+        match undefined {
+            Some(finding) => Err(self.undefined_stop(finding)),
+            None => match refused {
+                Some(finding) => Err(self.refused_stop(finding)),
+                None => Ok(steps),
+            },
+        }
+    }
+
+    /// Derive the timed move for one invocation already admitted by a native
+    /// plan cursor. This evaluates only that invocation's guard and reset
+    /// rules; it does not expand the model relation a second time.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    pub fn steps_for_candidate(
+        &self,
+        state: &TimedState,
+        invocation: &ModelTransition,
+        receiver: &ObjectReference,
+        arguments: &[Value],
+        post: &ModelSimState,
+    ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
+        let guarded = self.guarded_steps_for_candidate(
+            state.discrete(),
+            invocation,
+            receiver,
+            arguments,
+            post,
+        )?;
+        self.steps_over(guarded, state)
+    }
+
+    /// Apply an already derived candidate's guard and reset data at `state`.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    pub fn steps_over_candidates(
+        &self,
+        candidates: Vec<GuardedStep>,
+        state: &TimedState,
+    ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
+        self.steps_over(candidates, state)
+    }
+
+    /// The stop an undefined finding of an expansion is. A contract
+    /// conjunction with no value is an `Undecided` reading naming the
+    /// clause, the cause and the guarded transition (the one definition
+    /// every route reads); any other undefined finding is
+    /// [`TimedStop::Undefined`].
+    #[must_use]
+    pub fn undefined_stop(&self, finding: super::ModelFinding) -> TimedStop {
+        match finding.undefined_contract() {
+            Some(contract) => TimedStop::Undecided(Box::new(UndecidedReading {
+                site: TimedSite::Guard {
+                    clause: contract.clause.clone(),
+                },
+                object: None,
+                cause: Some(contract.cause),
+                transition: contract.guard_of,
+                location: self.system.state_clause_locus(&contract.clause),
+            })),
+            None => TimedStop::Undefined(Box::new(finding)),
+        }
+    }
+
+    /// The undecided stop for a refused expansion finding (ADR-018 V-6).
+    #[must_use]
+    pub fn refused_stop(&self, finding: super::ModelFinding) -> TimedStop {
+        let clause = match &finding {
+            super::ModelFinding::ContractUndetermined { clause, .. } => clause.clone(),
+            super::ModelFinding::ProtocolExpressionUndetermined { node, .. } => node.clone(),
+            _ => "successor relation".to_owned(),
+        };
+        TimedStop::undecided(TimedSite::Guard { clause }, None, None)
+    }
+
+    /// Concrete data actions evaluated with this timed subject's authenticated
+    /// post-place presence and clock-selector frame context. This entry does
+    /// not apply physical clock guards; combine it with guarded_expansion to
+    /// derive the feasible timed instances of each data action.
+    ///
+    /// # Errors
+    /// Returns the same expansion and evaluation stops as ModelSystem actions.
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43")]
+    pub fn actions_with_cancel(
+        &self,
+        state: &ModelSimState,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        Result<Vec<super::probabilistic::Action>, super::probabilistic::UndecidedSuccessor>,
+        ExpansionStop,
+    > {
+        let post_presence = |candidate: &ModelState| self.place_presences(candidate);
+        self.system.actions_with_timed_context(
+            state,
+            &post_presence,
+            &self.clock_selectors,
+            cancel,
+            None,
+        )
+    }
+
+    /// Timed concrete actions with cumulative admission for raw state keys.
+    ///
+    /// # Errors
+    /// Identity admission and ordinary expansion stops remain distinct.
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43", "FR-203-AC-29")]
+    pub fn actions_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        Result<Vec<super::probabilistic::Action>, super::probabilistic::UndecidedSuccessor>,
+        super::ModelKeyExpansionError,
+    > {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let post_presence = |candidate: &ModelState| self.place_presences(candidate);
+        scope.finish(self.system.actions_with_timed_context(
+            state,
+            &post_presence,
+            &self.clock_selectors,
+            cancel,
+            Some(&scope),
+        ))
+    }
+
+    /// The steps [`Self::guarded_steps`] returns, with the first contract
+    /// conjunction or protocol expression the expansion of `state`
+    /// evaluated undefined (ADR-018 UE-6). An undefined conjunct is read as
+    /// a disabled step, so a route that expands `state` to reach a verdict
+    /// refutes it as an undefined evaluation and never settles it from
+    /// `steps` alone.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::guarded_steps`], except for an undefined finding.
+    #[implements("FR-249-AC-8")]
+    pub fn guarded_expansion(&self, state: &ModelSimState) -> Result<GuardedSteps, TimedStop> {
         self.within_max_clocks(state)?;
+        let Some(memo) = self.task_guarded.as_ref().filter(|_| {
+            !self.system.shares_evaluation_meter()
+                && self.system.probability_work.is_none()
+                && self.system.probability_admission().is_none()
+        }) else {
+            return self.compute_guarded_expansion(state, None);
+        };
+        self.poll_source_cancel()?;
+        let Some((key, _)) = self.system.optional_source_key(state) else {
+            return self.compute_guarded_expansion(state, None);
+        };
+        if let Some(found) = memo.find(key, state.anchor()) {
+            let mut budget = self.system.budget();
+            for _ in 0..found.candidates {
+                self.poll_source_cancel()?;
+                budget.charge()?;
+            }
+            return Ok(found.steps.clone());
+        }
+        let candidates = std::cell::Cell::new(0);
+        let steps = self.compute_guarded_expansion(state, Some(&candidates))?;
+        if steps.undefined.is_none() && steps.refused.is_none() {
+            memo.retain(self.system, key, state.anchor(), &steps, candidates.get());
+        }
+        Ok(steps)
+    }
+
+    #[implements("FR-249-AC-8")]
+    pub(super) fn with_task_source_memo(mut self) -> Self {
+        self.task_guarded = Some(guarded_memo::GuardedMemo::default());
+        self
+    }
+
+    #[implements("FR-281-AC-12")]
+    fn poll_source_cancel(&self) -> Result<(), TimedStop> {
+        let cancel = self
+            .system
+            .request_cancel
+            .lock()
+            .expect("request cancellation lock")
+            .clone();
+        if cancel.as_ref().is_some_and(filament_exact::Cancel::poll)
+            || self
+                .system
+                .probability_cancel
+                .as_ref()
+                .is_some_and(filament_exact::Cancel::poll)
+        {
+            return Err(TimedStop::Expansion(super::walk::exhausted(
+                crate::simulation::ExpansionLimit::EvaluationMeter(
+                    filament_exact::LimitKind::WorkUnits,
+                ),
+            )));
+        }
+        Ok(())
+    }
+
+    /// Raw task-source expansion attempts performed by this subject.
+    #[cfg(feature = "test-support")]
+    pub fn task_source_expansion_count(&self) -> u64 {
+        self.task_guarded.as_ref().map_or(0, |memo| {
+            memo.computed.load(std::sync::atomic::Ordering::Relaxed)
+        })
+    }
+
+    /// Stable task-source expansions currently retained by this subject.
+    #[cfg(feature = "test-support")]
+    pub fn task_source_memo_entries(&self) -> usize {
+        self.task_guarded
+            .as_ref()
+            .map_or(0, guarded_memo::GuardedMemo::len)
+    }
+
+    /// The actual candidate count attached to a retained source expansion.
+    #[cfg(feature = "test-support")]
+    pub fn task_source_cached_candidates(&self, state: &ModelSimState) -> Option<u64> {
+        let key = self.system.canonical_state_key_ref(state).ok()?;
+        self.task_guarded
+            .as_ref()?
+            .find(key, state.anchor())
+            .map(|entry| entry.candidates)
+    }
+
+    /// Rebuild one admitted native invocation's guard and reset metadata.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    pub fn guarded_steps_for_candidate(
+        &self,
+        state: &ModelSimState,
+        invocation: &ModelTransition,
+        receiver: &ObjectReference,
+        arguments: &[Value],
+        post: &ModelSimState,
+    ) -> Result<Vec<GuardedStep>, TimedStop> {
+        let application = self
+            .system
+            .applications
+            .values()
+            .flatten()
+            .find(|application| application.text == invocation.operation())
+            .ok_or_else(|| stop(BROKEN))?;
+        let parameters = application.declaration.parameters();
+        if parameters.len() != arguments.len() {
+            return Err(TimedStop::Expansion(stop(BROKEN)));
+        }
+        let vector = super::frames::EnabledVector {
+            transition: invocation.clone(),
+            receiver: receiver.clone(),
+            declaring: application.declaring.clone(),
+            name: application.name.clone(),
+            operation: application.text.clone(),
+            args: parameters
+                .iter()
+                .zip(arguments)
+                .map(|((name, _), value)| (name.clone(), value.clone()))
+                .collect(),
+            successors: 0..1,
+        };
+        self.within_max_clocks(post)?;
+        let mut steps = Vec::new();
+        for instance in self.instances(&vector, state) {
+            if let Some(step) =
+                self.guarded_step_for_candidate(&vector, &instance, state, invocation, post)?
+            {
+                steps.push(step);
+            }
+        }
+        Ok(steps)
+    }
+
+    /// Derive one admitted transition's timed guard, reset, carry and task
+    /// metadata. Both full expansions and candidate replay use this path.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    fn guarded_step_for_candidate(
+        &self,
+        vector: &super::frames::EnabledVector,
+        instance: &[(usize, usize)],
+        state: &ModelSimState,
+        transition: &ModelTransition,
+        post: &ModelSimState,
+    ) -> Result<Option<GuardedStep>, TimedStop> {
+        if !self.bits_follow(vector, instance, state, post) {
+            return Ok(None);
+        }
+        let transition = self
+            .instance_transition(transition, instance)
+            .ok_or_else(|| stop(BROKEN))?;
+        let task_releases = self.task_releases_for(transition.operation())?;
+        let mut parts = vec![Vec::new()];
+        let mut guards = Vec::new();
+        for guard in self.model.into_iter().flat_map(|model| model.guards()) {
+            let operation = guard.operation();
+            if operation.declaring != vector.declaring
+                || operation.declaration.name() != vector.name
+            {
+                continue;
+            }
+            guards.push(guard.clause().to_owned());
+            let mut clause_parts = Vec::new();
+            for part in guard.parts() {
+                if !self.presences_hold(state, &vector.receiver, part.presences().iter().copied())
+                    || !self.element_presences_hold(
+                        state,
+                        &vector.receiver,
+                        part.element_presences(),
+                    )
+                {
+                    continue;
+                }
+                let data = match (
+                    part.data(),
+                    self.elements(state, &vector.receiver, part.elements()),
+                ) {
+                    (None, _) => true,
+                    (Some(_), None) => false,
+                    (Some(data), Some(elements)) => {
+                        self.about_one(state, data, &vector.receiver, elements, || {
+                            TimedSite::Guard {
+                                clause: guard.clause().to_owned(),
+                            }
+                        })?
+                    }
+                };
+                if data {
+                    let Some(base) =
+                        self.bound(state, &vector.receiver, part.clocks(), instance)?
+                    else {
+                        continue;
+                    };
+                    clause_parts.extend(self.instantiated(
+                        state,
+                        &vector.receiver,
+                        part.families(),
+                        base,
+                        &|| TimedSite::Guard {
+                            clause: guard.clause().to_owned(),
+                        },
+                    )?);
+                }
+            }
+            parts = parts
+                .iter()
+                .flat_map(|left| {
+                    clause_parts
+                        .iter()
+                        .map(move |right| left.iter().chain(right).cloned().collect::<Vec<_>>())
+                })
+                .collect();
+        }
+
+        let mut resets = Vec::new();
+        let mut carries = self.written(&vector.receiver, post, &mut resets);
+        let (whole, unwritten) = (resets.len(), {
+            self.matched(&vector.receiver, state, post, &mut resets, &mut carries);
+            resets.len()
+        });
+        for (clause, reset) in self
+            .model()
+            .resets()
+            .iter()
+            .filter(|resets| {
+                resets.operation().declaring == vector.declaring
+                    && resets.operation().declaration.name() == vector.name
+            })
+            .flat_map(|resets| resets.resets().iter().map(|reset| (resets.clause(), reset)))
+        {
+            let Some(selection) = reset.selection() else {
+                let place = match reset.parameter() {
+                    Some(parameter) => instance
+                        .iter()
+                        .find(|(position, _)| *position == parameter)
+                        .map(|(_, place)| *place)
+                        .filter(|place| {
+                            self.places
+                                .get(*place)
+                                .is_some_and(|held| held.clock == reset.clock())
+                        }),
+                    None if !reset.slots().is_empty() => {
+                        self.place_at(&vector.receiver, reset.clock(), reset.slots())
+                    }
+                    None => self.place(&vector.receiver, reset.clock()),
+                };
+                if let Some(place) = place {
+                    resets.push((place, reset.value().clone()));
+                }
+                continue;
+            };
+            for slot in 0_u64.. {
+                let Some(place) = self.place_at(&vector.receiver, reset.clock(), &[slot]) else {
+                    break;
+                };
+                let binding = ElementBinding::new(
+                    selection.name().to_owned(),
+                    selection.path().to_vec(),
+                    SlotRef::Held(slot),
+                );
+                let Some(elements) =
+                    self.elements(post, &vector.receiver, std::slice::from_ref(&binding))
+                else {
+                    continue;
+                };
+                if selection.presence_condition()
+                    && !self
+                        .places
+                        .get(place)
+                        .is_some_and(|held| self.live(held, post))
+                {
+                    continue;
+                }
+                let selected = match selection.predicate() {
+                    None => true,
+                    Some(predicate) => {
+                        self.about_one(post, predicate, &vector.receiver, elements, || {
+                            TimedSite::Reset {
+                                clause: clause.to_owned(),
+                            }
+                        })?
+                    }
+                };
+                if selected {
+                    resets.push((place, reset.value().clone()));
+                }
+            }
+        }
+        let writes: Vec<usize> = resets[..whole]
+            .iter()
+            .chain(&resets[unwritten..])
+            .map(|(place, _)| *place)
+            .collect();
+        if !self.slot_bits_follow(state, post, &writes) {
+            return Ok(None);
+        }
+        for (place, clock) in self.places.iter().enumerate() {
+            if !self.live(clock, state)
+                && self.live(clock, post)
+                && resets.iter().all(|(reset, _)| *reset != place)
+                && carries.iter().all(|(carried, _)| *carried != place)
+            {
+                resets.push((place, zero()));
+            }
+        }
+        Ok(Some(GuardedStep {
+            transition,
+            receiver: vector.receiver.clone(),
+            operation: vector.operation.clone(),
+            post: post.clone(),
+            parts,
+            resets,
+            carries,
+            guards,
+            task_releases,
+        }))
+    }
+
+    #[implements("FR-231-AC-1")]
+    fn compute_guarded_expansion(
+        &self,
+        state: &ModelSimState,
+        candidates: Option<&std::cell::Cell<u64>>,
+    ) -> Result<GuardedSteps, TimedStop> {
+        #[cfg(feature = "test-support")]
+        if let Some(memo) = &self.task_guarded {
+            memo.computed
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if self.free_delay {
-            return self.free_delay_steps(state);
+            return self.free_delay_steps(state, candidates);
         }
         // A postcondition's `present(self.v)` reads the candidate's presence
         // bits (FSpec FR-322 `CW-05`).
         let post_presence = |candidate: &ModelState| self.place_presences(candidate);
-        let (expansion, enabled) = expand_enabled_with_clock_selectors(
+        let (expansion, enabled) = super::walk::expand_enabled_counted(
             self.system,
             state,
             Some(&post_presence),
             Some(&self.clock_selectors),
+            candidates,
         )?;
+        let undefined = first_undefined(&expansion.findings);
+        let refused = first_refused(&expansion.findings);
         let mut steps = Vec::new();
         for vector in enabled {
             // Each binding of the operation's `Clock` parameters to places
@@ -1854,204 +2535,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 };
                 self.within_max_clocks(post)?;
                 for instance in &instances {
-                    if !self.bits_follow(&vector, instance, state, post) {
-                        continue;
-                    }
-                    let transition = &self
-                        .instance_transition(transition, instance)
-                        .ok_or_else(|| stop(BROKEN))?;
-                    let task_releases = self.task_releases_for(transition.operation())?;
-                    let mut parts = vec![Vec::new()];
-                    let mut guards = Vec::new();
-                    for guard in self.model.into_iter().flat_map(|model| model.guards()) {
-                        let operation = guard.operation();
-                        if operation.declaring != vector.declaring
-                            || operation.declaration.name() != vector.name
-                        {
-                            continue;
-                        }
-                        guards.push(guard.clause().to_owned());
-                        let mut clause_parts = Vec::new();
-                        for part in guard.parts() {
-                            if !self.presences_hold(
-                                state,
-                                &vector.receiver,
-                                part.presences().iter().copied(),
-                            ) || !self.element_presences_hold(
-                                state,
-                                &vector.receiver,
-                                part.element_presences(),
-                            ) {
-                                continue;
-                            }
-                            let data = match (
-                                part.data(),
-                                self.elements(state, &vector.receiver, part.elements()),
-                            ) {
-                                (None, _) => true,
-                                // A part reading a slot the collection does not
-                                // hold is not enabled.
-                                (Some(_), None) => false,
-                                (Some(data), Some(elements)) => {
-                                    self.about_one(state, data, &vector.receiver, elements, || {
-                                        TimedSite::Guard {
-                                            clause: guard.clause().to_owned(),
-                                        }
-                                    })?
-                                }
-                            };
-                            if data {
-                                // A part reading a `Clock` parameter bound to a
-                                // place of another clock is not this instance's.
-                                let Some(base) =
-                                    self.bound(state, &vector.receiver, part.clocks(), instance)?
-                                else {
-                                    continue;
-                                };
-                                clause_parts.extend(self.instantiated(
-                                    state,
-                                    &vector.receiver,
-                                    part.families(),
-                                    base,
-                                    &|| TimedSite::Guard {
-                                        clause: guard.clause().to_owned(),
-                                    },
-                                )?);
-                            }
-                        }
-                        parts = parts
-                            .iter()
-                            .flat_map(|left| {
-                                clause_parts.iter().map(move |right| {
-                                    left.iter().chain(right).cloned().collect::<Vec<_>>()
-                                })
-                            })
-                            .collect();
-                    }
-                    // The clocks the step carries with their elements and the
-                    // fresh elements' zeros first: a reset of the post-state
-                    // then writes the element the post-state holds.
-                    let mut resets: Vec<(usize, Rational)> = Vec::new();
-                    let mut carries = self.written(&vector.receiver, post, &mut resets);
-                    // The fresh elements a frame enumerates are no write.
-                    let (whole, unwritten) = (resets.len(), {
-                        self.matched(&vector.receiver, state, post, &mut resets, &mut carries);
-                        resets.len()
-                    });
-                    for (clause, reset) in self
-                        .model()
-                        .resets()
-                        .iter()
-                        .filter(|resets| {
-                            resets.operation().declaring == vector.declaring
-                                && resets.operation().declaration.name() == vector.name
-                        })
-                        .flat_map(|resets| {
-                            resets.resets().iter().map(|reset| (resets.clause(), reset))
-                        })
+                    if let Some(step) =
+                        self.guarded_step_for_candidate(&vector, instance, state, transition, post)?
                     {
-                        let Some(selection) = reset.selection() else {
-                            let place = match reset.parameter() {
-                                Some(parameter) => instance
-                                    .iter()
-                                    .find(|(position, _)| *position == parameter)
-                                    .map(|(_, place)| *place)
-                                    .filter(|place| {
-                                        self.places
-                                            .get(*place)
-                                            .is_some_and(|held| held.clock == reset.clock())
-                                    }),
-                                None if !reset.slots().is_empty() => {
-                                    self.place_at(&vector.receiver, reset.clock(), reset.slots())
-                                }
-                                None => self.place(&vector.receiver, reset.clock()),
-                            };
-                            if let Some(place) = place {
-                                resets.push((place, reset.value().clone()));
-                            }
-                            continue;
-                        };
-                        // Each slot the post-state holds whose element the
-                        // selection's predicate admits: the postcondition reads
-                        // the collection the step leaves.
-                        for slot in 0_u64.. {
-                            let Some(place) =
-                                self.place_at(&vector.receiver, reset.clock(), &[slot])
-                            else {
-                                break;
-                            };
-                            let binding = ElementBinding::new(
-                                selection.name().to_owned(),
-                                selection.path().to_vec(),
-                                SlotRef::Held(slot),
-                            );
-                            let Some(elements) = self.elements(
-                                post,
-                                &vector.receiver,
-                                std::slice::from_ref(&binding),
-                            ) else {
-                                continue;
-                            };
-                            // `present(e) implies e = c` resets the elements
-                            // present in the post-state alone: an absent
-                            // element is no write and stays absent (FSpec
-                            // FR-322 `SD-02`).
-                            if selection.presence_condition()
-                                && !self
-                                    .places
-                                    .get(place)
-                                    .is_some_and(|held| self.live(held, post))
-                            {
-                                continue;
-                            }
-                            let selected = match selection.predicate() {
-                                None => true,
-                                Some(predicate) => self.about_one(
-                                    post,
-                                    predicate,
-                                    &vector.receiver,
-                                    elements,
-                                    || TimedSite::Reset {
-                                        clause: clause.to_owned(),
-                                    },
-                                )?,
-                            };
-                            if selected {
-                                resets.push((place, reset.value().clone()));
-                            }
-                        }
+                        steps.push(step);
                     }
-                    let writes: Vec<usize> = resets[..whole]
-                        .iter()
-                        .chain(&resets[unwritten..])
-                        .map(|(place, _)| *place)
-                        .collect();
-                    if !self.slot_bits_follow(state, post, &writes) {
-                        continue;
-                    }
-                    // A clock whose object or slot the step makes live takes
-                    // the constant of its write, 0 when the step writes none
-                    // (FSpec FR-181 "Timed subjects").
-                    for (place, clock) in self.places.iter().enumerate() {
-                        if !self.live(clock, state)
-                            && self.live(clock, post)
-                            && resets.iter().all(|(reset, _)| *reset != place)
-                            && carries.iter().all(|(carried, _)| *carried != place)
-                        {
-                            resets.push((place, zero()));
-                        }
-                    }
-                    steps.push(GuardedStep {
-                        transition: transition.clone(),
-                        receiver: vector.receiver.clone(),
-                        operation: vector.operation.clone(),
-                        post: post.clone(),
-                        parts,
-                        resets,
-                        carries,
-                        guards,
-                        task_releases,
-                    });
                 }
             }
         }
@@ -2069,7 +2557,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .collect::<Result<Vec<_>, ExpansionStop>>()?;
         keyed.sort_by(|left, right| left.0.cmp(&right.0));
         let steps = keyed.into_iter().map(|(_, step)| step).collect();
-        Ok(steps)
+        Ok(GuardedSteps {
+            steps,
+            undefined,
+            refused,
+        })
     }
 
     fn task_releases_for(&self, operation: &str) -> Result<Vec<TaskReleaseBinding>, TimedStop> {
@@ -2087,13 +2579,21 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// Data-enabled steps of an untimed subject: no concrete clock guards,
     /// resets, carries or placements.
-    fn free_delay_steps(&self, state: &ModelSimState) -> Result<Vec<GuardedStep>, TimedStop> {
-        let (expansion, enabled) = expand_enabled_with_clock_selectors(
+    #[implements("FR-900-AC-5")]
+    fn free_delay_steps(
+        &self,
+        state: &ModelSimState,
+        candidates: Option<&std::cell::Cell<u64>>,
+    ) -> Result<GuardedSteps, TimedStop> {
+        let (expansion, enabled) = super::walk::expand_enabled_counted(
             self.system,
             state,
             None,
             Some(&self.clock_selectors),
+            candidates,
         )?;
+        let undefined = first_undefined(&expansion.findings);
+        let refused = first_refused(&expansion.findings);
         let mut steps = Vec::new();
         for vector in enabled {
             for position in vector.successors.clone() {
@@ -2129,7 +2629,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             })
             .collect::<Result<Vec<_>, ExpansionStop>>()?;
         keyed.sort_by(|left, right| left.0.cmp(&right.0));
-        Ok(keyed.into_iter().map(|(_, step)| step).collect())
+        Ok(GuardedSteps {
+            steps: keyed.into_iter().map(|(_, step)| step).collect(),
+            undefined,
+            refused,
+        })
     }
 
     /// Each binding of `vector`'s operation's `Clock` parameters to places
@@ -2188,6 +2692,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                                 || place.holds(&vector.receiver))
                     }) && (self.live(place, state)
                         || (reset
+                            && place.stored(state).is_some_and(|stored| {
+                                self.owner_type_matches(&place.object, stored)
+                            })
                             && place.slots.is_empty()
                             && self
                                 .model
@@ -2244,26 +2751,15 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// The place at index `place` as an opaque `clock_place` document.
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
     fn place_enc(&self, place: usize) -> Option<super::encode::Enc> {
         let place = self.places.get(place)?;
         let field = self.model?.clock(place.clock)?;
-        let mut slots = place.slots.iter();
-        Some(super::encode::Enc::tagged(
-            "clock_place",
-            vec![
-                ("object", super::encode::reference_enc(&place.object)),
-                ("field", super::encode::declaration_enc(field.field())),
-                (
-                    "path",
-                    super::encode::Enc::Array(
-                        field
-                            .path()
-                            .iter()
-                            .map(|step| place_step_enc(step, &mut slots))
-                            .collect(),
-                    ),
-                ),
-            ],
+        Some(super::encode::clock_place_enc(
+            &place.object,
+            field.field(),
+            field.path(),
+            &place.slots,
         ))
     }
 
@@ -2276,6 +2772,121 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 super::identity_limits().input_bytes,
             ))
             .ok()
+    }
+
+    /// Original clock-place identity bytes under the actual caller's key
+    /// admission. The field and resolved path are the same projection used by
+    /// bound Clock arguments and the legacy identity accessor.
+    ///
+    /// # Errors
+    /// Unknown original places and the caller's cancellation, storage, work,
+    /// integer-representation, byte-limit or allocator refusal remain typed.
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub fn clock_place_identity_bytes_with_budget(
+        &self,
+        place: usize,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, super::ModelKeyError> {
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        let place = self
+            .places
+            .get(place)
+            .ok_or(super::ModelKeyError::Unsupported("original clock place"))?;
+        let field = self
+            .model
+            .and_then(|model| model.clock(place.clock))
+            .ok_or(super::ModelKeyError::Unsupported(
+                "original clock place field",
+            ))?;
+        super::encode::bounded::clock_place_bytes(
+            &place.object,
+            field.field(),
+            field.path(),
+            &place.slots,
+            identity,
+            budget,
+            cancel,
+        )
+    }
+
+    /// Write the source clock identity through the caller's admitted canonical
+    /// writer, borrowing its original object, declaration and resolved path.
+    ///
+    /// # Errors
+    /// The writer's resource/encoding refusal, or an absent source clock place.
+    pub fn encode_clock_place<S: quire_canonical::Sink + ?Sized>(
+        &self,
+        place: usize,
+        writer: &mut quire_canonical::Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        let place = self
+            .places
+            .get(place)
+            .ok_or_else(|| quire_canonical::Error::Serialize("source clock place".into()))?;
+        let field = self
+            .model
+            .and_then(|model| model.clock(place.clock))
+            .ok_or_else(|| quire_canonical::Error::Serialize("source clock declaration".into()))?;
+        writer.begin_object()?;
+        writer.name("type")?;
+        writer.string("clock_place")?;
+        writer.name("object")?;
+        super::encode::encode_reference(&place.object, writer)?;
+        writer.name("field")?;
+        super::encode::encode_declaration(field.field(), writer)?;
+        writer.name("path")?;
+        writer.begin_array()?;
+        let mut slots = place.slots.iter();
+        for step in field.path() {
+            writer.begin_object()?;
+            writer.name("type")?;
+            match step {
+                PlaceStep::Field(name) => {
+                    writer.string("field")?;
+                    writer.name("name")?;
+                    writer.string(name.as_str())?;
+                }
+                PlaceStep::Union(case) => {
+                    writer.string("union")?;
+                    writer.name("case")?;
+                    writer.string(case.as_str())?;
+                }
+                PlaceStep::Slot(_) => {
+                    writer.string("slot")?;
+                    writer.name("index")?;
+                    if let Some(slot) = slots.next() {
+                        // A usize has at most 20 decimal digits on supported
+                        // targets; formatting into stack storage cannot allocate.
+                        let mut digits = [0_u8; 20];
+                        let mut position = digits.len();
+                        let mut value = *slot;
+                        loop {
+                            position -= 1;
+                            digits[position] =
+                                b'0' + u8::try_from(value % 10).expect("a decimal digit fits u8");
+                            value /= 10;
+                            if value == 0 {
+                                break;
+                            }
+                        }
+                        writer.string(
+                            std::str::from_utf8(&digits[position..])
+                                .expect("decimal digits are ASCII"),
+                        )?;
+                    } else {
+                        writer.string("")?;
+                    }
+                }
+            }
+            writer.end_object()?;
+        }
+        writer.end_array()?;
+        writer.end_object()
     }
 
     /// [`Self::placed`] for an instance: a constraint reading a `Clock`
@@ -2311,7 +2922,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             };
             placed.push(PlaceConstraint {
                 place,
-                op: constraint.op(),
+                op: evaluator_clock_op(constraint.op()),
                 bound: constraint.bound().clone(),
             });
         }
@@ -2614,7 +3225,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .ok_or_else(|| stop(BROKEN))?;
                 Ok(PlaceConstraint {
                     place,
-                    op: constraint.op(),
+                    op: evaluator_clock_op(constraint.op()),
                     bound: constraint.bound().clone(),
                 })
             })
@@ -2642,7 +3253,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         site: &dyn Fn() -> TimedSite,
     ) -> Result<Vec<Vec<PlaceConstraint>>, TimedStop> {
         let mut alternatives = vec![base];
-        let mut budget = super::walk::Budget::new(self.system.limits.max_candidates);
+        let mut budget = super::walk::CandidateCount::new(self.system.limits.max_candidates);
         for family in families {
             let held = self.held(state, receiver, family.path());
             let mut per_slot = Vec::with_capacity(held);
@@ -2725,7 +3336,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .ok_or_else(|| stop(BROKEN))?;
                 Ok(PlaceConstraint {
                     place,
-                    op: constraint.op(),
+                    op: evaluator_clock_op(constraint.op()),
                     bound: constraint.bound().clone(),
                 })
             })
@@ -2778,6 +3389,21 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
     }
 
+    fn owner_type_matches(
+        &self,
+        object: &ObjectReference,
+        stored: &fsl_semantics::model::state::StateObject,
+    ) -> bool {
+        self.system
+            .model
+            .type_identity(&stored.type_identity)
+            .is_some_and(|actual| {
+                self.system
+                    .types
+                    .conforms(actual, object.object_type().clone())
+            })
+    }
+
     /// The stored object `object` names at `state`: held under its key in
     /// the population whose objects its universe names.
     fn stored<'t>(
@@ -2791,7 +3417,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let reference = model
                 .object_reference(&stored.type_identity, object.object().as_str())
                 .ok()?;
-            (reference.universe() == object.universe()).then_some(stored)
+            (reference.universe() == object.universe()).then_some(stored.as_ref())
         })
     }
 
@@ -2840,10 +3466,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         match reading {
             PredicateReading::True => Ok(true),
             PredicateReading::False => Ok(false),
-            PredicateReading::Undefined { cause, .. } => Err(TimedStop::undecided(
+            PredicateReading::Undefined { cause, location } => Err(TimedStop::undecided_at(
                 site(),
                 Some(object.clone()),
-                Some(cause.clone()),
+                cause.clone(),
+                location.clone(),
             )),
             PredicateReading::Refused(_) => {
                 Err(TimedStop::undecided(site(), Some(object.clone()), None))
@@ -2891,8 +3518,38 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// As [`Self::guarded_steps`] and [`Self::invariants`].
     pub fn steps(&self, state: &TimedState) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
+        let guarded = self.guarded_steps(&state.discrete)?;
+        self.steps_over(guarded, state)
+    }
+
+    /// [`Self::steps`] reading an undefined guard as a disabled step: for a
+    /// route that refutes the undefined guard where it enters `state`
+    /// (ADR-018 UE-6) and reads the steps after only for divergence. A
+    /// refused guard remains undecided (ADR-018 V-6).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::steps`], except for an undefined finding, which is read as
+    /// disabled. A refused finding remains undecided.
+    pub fn steps_reading_undefined_as_disabled(
+        &self,
+        state: &TimedState,
+    ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
+        let expanded = self.guarded_expansion(&state.discrete)?;
+        if let Some(finding) = expanded.refused {
+            return Err(self.refused_stop(finding));
+        }
+        let guarded = expanded.steps;
+        self.steps_over(guarded, state)
+    }
+
+    fn steps_over(
+        &self,
+        guarded: Vec<GuardedStep>,
+        state: &TimedState,
+    ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
         let mut found = Vec::new();
-        for step in self.guarded_steps(&state.discrete)? {
+        for step in guarded {
             if !step
                 .parts
                 .iter()
@@ -3010,6 +3667,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
     }
 
+    /// The model system the subject is read over.
+    pub(crate) fn model_system(&self) -> &'s ModelSystem<'a> {
+        self.system
+    }
+
     /// A tick source's period, the stamp its terminal stutter step adds
     /// (FR-231 "Digital time"); `None` under a dense source.
     pub fn tick_period(&self) -> Option<&Rational> {
@@ -3061,7 +3723,8 @@ impl TimedPosition {
         &self.stamp
     }
 
-    /// The step that reached the position; `None` at position 0.
+    /// The step that reached the position; `None` at position 0 and at a
+    /// tick source's stutter position.
     pub fn step(&self) -> Option<&GuardedStep> {
         self.step.as_ref()
     }
@@ -3115,6 +3778,13 @@ impl TimedBehaviour {
         self.positions
             .last()
             .expect("a behaviour always holds its initial position")
+    }
+
+    /// Append the position `state` stamped `stamp`, reached by `step`, or by
+    /// no step for a tick source's stutter position. The caller has taken
+    /// the move, so no admissibility is checked here.
+    pub(crate) fn push(&mut self, state: TimedState, stamp: Rational, step: Option<GuardedStep>) {
+        self.positions.push(TimedPosition { state, stamp, step });
     }
 
     /// Delay by `delay`, then take the step `transition`.
@@ -3249,7 +3919,7 @@ impl TimedBehaviour {
     pub fn clause_reading(
         &self,
         system: &TimedSystem<'_, '_>,
-        profile: fsl_semantics::check::TemporalProfile,
+        profile: fsl_semantics::source::TemporalProfile,
     ) -> Result<BehaviourReading, MoveRefusal> {
         let len = u64::try_from(self.positions.len()).unwrap_or(u64::MAX);
         if profile.is_bounded() {
@@ -3258,7 +3928,7 @@ impl TimedBehaviour {
             ));
         }
         let timed = self.timed_trace(system, true)?;
-        if profile == fsl_semantics::check::TemporalProfile::Timed {
+        if profile == fsl_semantics::source::TemporalProfile::Timed {
             return Ok(BehaviourReading::Timed(Box::new(timed)));
         }
         Ok(BehaviourReading::Untimed(
@@ -3309,7 +3979,7 @@ impl<L: crate::model_subject::ModelLetters> crate::temporal::TemporalLetters
 {
     fn atom(
         &mut self,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         position: crate::temporal::TemporalPosition,
         meter: &mut filament_exact::Meter,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
@@ -3347,29 +4017,17 @@ fn is_case(value: &filament_exact::Value, case: &str) -> bool {
 /// One step of a clock place's path in the state key's byte form: a
 /// field by name, a union case by name, a slot by its index, taken from
 /// `slots` in path order.
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
 fn place_step_enc<'s>(
     step: &PlaceStep,
     slots: &mut impl Iterator<Item = &'s usize>,
 ) -> super::encode::Enc {
-    match step {
-        PlaceStep::Field(name) => super::encode::Enc::tagged(
-            "field",
-            vec![("name", super::encode::Enc::text(name.as_str()))],
-        ),
-        PlaceStep::Union(case) => super::encode::Enc::tagged(
-            "union",
-            vec![("case", super::encode::Enc::text(case.as_str()))],
-        ),
-        PlaceStep::Slot(_) => super::encode::Enc::tagged(
-            "slot",
-            vec![(
-                "index",
-                super::encode::Enc::text(
-                    slots.next().map_or_else(String::new, ToString::to_string),
-                ),
-            )],
-        ),
-    }
+    let slot = if matches!(step, PlaceStep::Slot(_)) {
+        slots.next().copied()
+    } else {
+        None
+    };
+    super::encode::clock_place_step_enc(step, slot)
 }
 
 /// Every vector of slot indices below `maxima`, one index per collection,
@@ -3404,20 +4062,98 @@ fn at_slot(binding: &ElementBinding, slot: u64) -> ElementBinding {
 
 /// Every way to distribute `total` over `parts` counts, in lexicographic
 /// order.
+///
+/// An odometer: each distribution is the next one in lexicographic order,
+/// found from the right, so no native stack is used per part.
 fn distributions(total: u64, parts: usize) -> Vec<Vec<u64>> {
-    let Some(rest) = parts.checked_sub(1) else {
+    let Some(last) = parts.checked_sub(1) else {
         return if total == 0 {
             vec![Vec::new()]
         } else {
             Vec::new()
         };
     };
+    // The least distribution: everything in the last count.
+    let mut current = vec![0_u64; parts];
+    current[last] = total;
     let mut all = Vec::new();
-    for first in 0..=total {
-        for mut tail in distributions(total - first, rest) {
-            tail.insert(0, first);
-            all.push(tail);
+    loop {
+        all.push(current.clone());
+        // The rightmost count before the last that can grow is the first
+        // whose later counts hold something; it takes one from them, and the
+        // rest goes to the last count, the least suffix.
+        let mut later = current[last];
+        let mut grows = None;
+        for at in (0..last).rev() {
+            if later > 0 {
+                grows = Some(at);
+                break;
+            }
+            later += current[at];
+        }
+        let Some(at) = grows else {
+            return all;
+        };
+        current[at] += 1;
+        current[at + 1..last].fill(0);
+        current[last] = later - 1;
+    }
+}
+
+#[cfg(test)]
+mod distribution_tests {
+    use super::distributions;
+    use ix_trace_rs::trace;
+
+    /// The recursive body [`distributions`] replaced.
+    fn recursive(total: u64, parts: usize) -> Vec<Vec<u64>> {
+        let Some(rest) = parts.checked_sub(1) else {
+            return if total == 0 {
+                vec![Vec::new()]
+            } else {
+                Vec::new()
+            };
+        };
+        let mut all = Vec::new();
+        for first in 0..=total {
+            for mut tail in recursive(total - first, rest) {
+                tail.insert(0, first);
+                all.push(tail);
+            }
+        }
+        all
+    }
+
+    /// Every distribution, in lexicographic order, equals the recursive
+    /// body's for every total up to 6 over up to 6 parts.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn distributions_match_the_recursive_body() {
+        for total in 0..=6 {
+            for parts in 0..=6 {
+                assert_eq!(
+                    distributions(total, parts),
+                    recursive(total, parts),
+                    "{total} over {parts}"
+                );
+            }
         }
     }
-    all
+
+    /// Nothing over 100,000 parts is one distribution, all zero, on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn distributions_take_100000_parts_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let none = distributions(0, 100_000);
+                assert_eq!(none.len(), 1);
+                assert!(none[0].len() == 100_000 && none[0].iter().all(|count| *count == 0));
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("no stack overflow on a 512 KiB stack");
+    }
 }

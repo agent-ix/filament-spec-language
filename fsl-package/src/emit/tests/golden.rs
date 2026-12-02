@@ -151,8 +151,11 @@ fn ieee_profile() -> fsl_semantics::value::AdmittedIeeeProfile {
 }
 
 fn linked(types: TypeEnvironment, functions: Vec<FunctionDeclaration>) -> CheckedPackage {
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = types;
     declarations.functions = functions;
     declarations.ieee_profile = Some(ieee_profile());
@@ -245,8 +248,11 @@ fn decimal_sum() -> CheckedPackage {
             .expect("a well-formed decimal type"),
         )
     };
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.aliases = vec![
         ("E".to_owned(), decimal(25_000)),
         ("D".to_owned(), decimal(100_000)),
@@ -521,13 +527,16 @@ fn conformance_emitted_application_nodes_match_fspec_positive_fixtures() {
 
 /// `total(s) = sum<F>(x in s: x)` over `Sequence<F>[0, 4]`, `F` a binary64
 /// nearest-even float, checked with the IEEE profile.
-fn float_sum() -> Result<CheckedPackage, Vec<CheckRefusal>> {
+fn float_sum() -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
     let float = ValueType::Float(filament_exact::FloatType::new(
         filament_exact::IeeeWidth::Binary64,
         filament_exact::RoundingMode::NearestEven,
     ));
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.aliases = vec![("F".to_owned(), float)];
     declarations.ieee_profile = Some(ieee_profile());
     declarations.functions = vec![typed(

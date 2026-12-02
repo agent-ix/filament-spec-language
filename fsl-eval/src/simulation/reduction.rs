@@ -215,6 +215,9 @@ pub enum ConstraintValue {
         /// Why it has no value.
         cause: UndefinedCause,
     },
+    /// A family reported a semantic incomplete cause rather than exhausting
+    /// the kernel meter.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
 }
 
 #[cfg(test)]

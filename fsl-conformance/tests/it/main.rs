@@ -6,6 +6,7 @@ mod analyze_row;
 mod call_replay_package_binding;
 mod call_replay_root_consumer;
 mod catalog_coverage;
+mod differential_routes;
 mod effective_declaration_preimages;
 mod execute_row;
 mod front_end_rows;
@@ -18,6 +19,7 @@ mod hyper_product_identity;
 mod hyper_smt_encoding_limits;
 mod matrix_shape;
 mod monitor_row;
+mod parity;
 mod plugin_invariance;
 mod prove_row;
 #[path = "../../../tests/support/published_fspec.rs"]
@@ -27,8 +29,14 @@ mod support;
 mod temporal_clock_identity;
 mod temporal_evaluation;
 mod timed_interval_stage_boundaries;
+#[path = "../../../fsl-analyze/tests/it/timed_world.rs"]
+mod timed_world;
 mod tso_certificate;
 mod type_decision_cases;
 mod unsupported_entry_contract;
 #[path = "../../../fsl-replay/tests/it/vault_world.rs"]
+#[expect(
+    dead_code,
+    reason = "the shared vault fixture exposes helpers used by fsl-replay tests"
+)]
 mod vault_world;

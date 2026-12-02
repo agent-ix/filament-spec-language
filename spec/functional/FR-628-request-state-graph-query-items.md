@@ -49,11 +49,18 @@ item carry its verdict, witness or counterexample and certificate.
 ## Outputs
 
 - `record`: `proved` or `refuted` with FR-169's settlement method; a proof
-  carries the state-graph certificate.
+  carries the state-graph certificate. The claim-level record also carries
+  `instance` when the selected record is refuted or is the first non-proved
+  record and the claim has an `over` parameter. Its `key` is the bound
+  object's canonical universe key. The binding is present even when the
+  selected non-proved result has no evidence, and is omitted for proved
+  records and claims without `over`.
 - `counterexample` for a refuted `always possible` claim: a path to a state
   from which no goal state is reachable; for a refuted `unique path` claim:
-  two distinct paths. A `possible` proof carries its witness path and the
-  sampled witnesses in the record's evidence, each replayed (FR-170).
+  two distinct paths. A `possible` proof carries its witness paths in the
+  record's evidence, an initial state's path being phase 0's witness with its
+  `sampled` source when phase 0 found one (FSpec FR-393 `WitnessSource`); each
+  is replayed (FR-170).
 
 ## Behavior
 
@@ -69,9 +76,12 @@ item carry its verdict, witness or counterexample and certificate.
   has no witness that settles it early, so a stop leaves it `incomplete`.
 - **Evidence encoding.** The item's evidence is FSpec FR-393's
   `GraphEvidence`. Its `instance.key` is the bound object's universe key in
-  FSpec FR-181 typed canonical form, never an object-reference JSON value,
-  so two runs over the same universe write the same key and a replay
-  matches the instance by key equality. The `undefined` arm's `where`
+  FSpec FR-181 typed canonical form: the object reference FR-125 writes for a
+  binding out of a position, its `identity` spelled as the lowercase
+  hexadecimal of the key's UTF-8 bytes, as every reference in the evidence
+  is. So two runs over the same universe write the same
+  key and a replay matches the instance by key equality. The item-level
+  `instance` has the same value. The `undefined` arm's `where`
   carries `position`, `state_key` and `locus`, the source locus of the
   expression that has no value, with `predicate` or `transition` as FSpec
   FR-393 states, so the evidence replays on its own.
@@ -87,7 +97,7 @@ item carry its verdict, witness or counterexample and certificate.
 | FR-628-AC-1 | Over the Counter fixture, `possible (value = 3)` settles `proved` with a witness path of three steps that replays; over the Counter started at `value = 1`, `possible (value = 0)` settles `refuted`, since `inc` only increases the value. | Test (TC-1588) |
 | FR-628-AC-2 | `always possible (value = 0)` settles `refuted` with a path to `value = 1`, from which no step returns to 0. | Test (TC-1588) |
 | FR-628-AC-3 | `temporal.witness_samples` 3 with seed 7 on `possible (value = 3)` over the Counter fixture (one instance, one initial state) gives exactly one sampled witness, whose source names seed 7 and a trace index below 3; the record names `witness_samples` 3 and seed 7; two runs give equal evidence. | Test (TC-1588) |
-| FR-628-AC-4 | The evidence of AC-1's proof has `instance` `{"type": "instance", "parameter": "c", "key": K}`, `K` counter `a`'s universe key in FSpec FR-181 typed canonical form, never an object reference; a `possible` claim whose target calls `r(3 - c.value)`, where `function r using v(x: Integer): Integer pure { 1 div x }` is checked under `CheckMode::Kernel` (the unit checked under `CheckMode::Kernel` through the library compile entry and its package bytes selected through the analyze request's `package` member, FR-850, FR-952) and the Linked target calls it (a bare division by `3 - c.value` in the target is refused `undefined_expression`/`unproved-nonzero` at S3, FR-495-AC-3, FR-952), settles `refuted` with an `undefined` arm whose `where` carries `position`, `state_key`, `predicate` `"P"` and the `locus` of the division in `r`'s body, reached at `value = 3`. | Test (TC-2291) |
+| FR-628-AC-4 | The evidence of AC-1's proof has `instance` `{"type": "instance", "parameter": "c", "key": K}`, `K` counter `a`'s universe key in FSpec FR-181 typed canonical form, an object reference with `identity` `"61"` and never a bare string; the evidence validates against FSpec's `ItemEvidence`; the claim-level item carries the selected instance in the same shape even when its selected non-proved record has no evidence. A `possible` claim whose target calls `r(3 - c.value)`, where `function r using v(x: Integer): Integer pure { 1 div x }` is checked under `CheckMode::Kernel` (the unit checked under `CheckMode::Kernel` through the library compile entry and its package bytes selected through the analyze request's `package` member, FR-850, FR-952) and the Linked target calls it (a bare division by `3 - c.value` in the target is refused `undefined_expression`/`unproved-nonzero` at S3, FR-495-AC-3, FR-952), settles `refuted` with an `undefined` arm whose `where` carries `position`, `state_key`, `predicate` `"P"` and the `locus` of the division in `r`'s body, reached at `value = 3`. | Test (TC-2291) |
 | FR-628-AC-5 | With `temporal.limits.max_states` 2, `possible (value = 3)` with the default `witness_samples` settles `inconclusive` `well-definedness-unchecked`, never `proved` and never `incomplete`; `always possible (value = 0)` under the same limit settles `incomplete` `LimitReached{max_states}`. | Test (TC-2291) |
 
 ## Dependencies

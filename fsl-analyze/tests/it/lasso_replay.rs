@@ -11,19 +11,20 @@
 //! do not have; and the `interval` and `trace: "observed"` refusals of AC-3,
 //! since the payload carries neither member yet.
 
+use crate::lasso_support::bounded_fixture;
 use filament_exact::{Cancel, NodeKey};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
-    replay_model_trace_with_temporal_selections, settle_model_check, CertificateRequest,
-    DisagreementCause, InconclusiveCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
-    ModelTraceValue, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
-    TerminalValue, UndefinedEvaluation, UndefinedLocus,
+    replay_model_trace_with_temporal_selections, settle_model_check, DisagreementCause,
+    InconclusiveCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal,
+    ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, ReplayLimits,
+    ReplayRefusal, ResultLabel, TemporalCounterexample, TerminalValue, UndefinedEvaluation,
+    UndefinedLocus,
 };
 use ix_trace_rs::trace;
 
@@ -31,8 +32,10 @@ use crate::counter::{
     document, document_with_ranged_parameter, package_from_text, subject, unit_text, universe,
     Documents, Letters, CONTRACT, UNLIMITED,
 };
-use crate::liveness::{counter, fixture_in_mode, is_zero, Fixture};
-use crate::model_settle::{envelope_at, request};
+use crate::liveness_support::{counter, fixture_in_mode, is_zero, Fixture};
+use crate::model_settle_support::{envelope_at, request};
+
+mod false_claim;
 
 const FORMULA: &str = "always eventually holds(c.value = 3)";
 
@@ -181,10 +184,12 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
     let mut documents = Documents::new(document.clone());
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&package);
+    let claims = crate::liveness_support::claims_of(&package);
     let fixture = Fixture {
         package,
         temporal_clock_selections,
         clauses,
+        claims,
         documents,
         initial,
         keys: vec!["c"],
@@ -216,6 +221,8 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
         )));
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &fixture.temporal_clock_selections,
             subject: subject(
@@ -450,21 +457,25 @@ fn a_liveness_violation_settles_refuted_through_replay() {
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),
-        &CertificateRequest {
-            temporal_clock_selections: &fixture.temporal_clock_selections,
-            subject: subject(
+        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &subject(
                 &fixture.package,
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
                 UNLIMITED,
             ),
-            item: ModelCheckItem::Clause {
+            &fixture.temporal_clock_selections,
+            &ModelCheckItem::Clause {
                 clause: &fixture.clauses[0],
                 letters: &letters,
             },
-            smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-        },
+            Some(&fsl_replay::node_occurrence(
+                &fixture.package.graph().temporal_clauses()[0],
+            )),
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         |counterexample| {
             replay_model_trace_with_temporal_selections(
@@ -490,21 +501,25 @@ fn a_liveness_violation_settles_refuted_through_replay() {
     let stale = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),
-        &CertificateRequest {
-            temporal_clock_selections: &fixture.temporal_clock_selections,
-            subject: subject(
+        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &subject(
                 &fixture.package,
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
                 UNLIMITED,
             ),
-            item: ModelCheckItem::Clause {
+            &fixture.temporal_clock_selections,
+            &ModelCheckItem::Clause {
                 clause: &fixture.clauses[0],
                 letters: &letters,
             },
-            smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-        },
+            Some(&fsl_replay::node_occurrence(
+                &fixture.package.graph().temporal_clauses()[0],
+            )),
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         |counterexample| {
             let mut open = counterexample.clone();
@@ -535,54 +550,6 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         "{:?}",
         stale.value
     );
-}
-
-/// A `Counter` fixture whose one clause `formula` is under the event-position
-/// false-extension profile, `on origin`.
-pub(crate) fn bounded_fixture(formula: &str) -> Fixture {
-    bounded_fixture_on("on origin", formula)
-}
-
-/// [`bounded_fixture`] activated as `activation`.
-pub(crate) fn bounded_fixture_on(activation: &str, formula: &str) -> Fixture {
-    bounded_fixture_over(document(false), CONTRACT, activation, formula)
-}
-
-/// [`bounded_fixture_on`] over the domain package `doc` and the operation
-/// clauses `contract`.
-pub(crate) fn bounded_fixture_over(
-    doc: Vec<u8>,
-    contract: &str,
-    activation: &str,
-    formula: &str,
-) -> Fixture {
-    let body = contract.to_owned()
-        + &format!(
-            "temporal C using tb over (c: M::Counter) clock \"model-steps\" {activation} {{ {formula} }}\n"
-        );
-    let text = unit_text(&body).replace(
-        "profile t0 = \"filament.temporal.infinite-trace/v1\";\n",
-        "profile tb = \"filament.temporal.event-position.false-extension/v1\";\n",
-    );
-    let package = package_from_text(&doc, &text);
-    let clauses = package
-        .graph()
-        .temporal_clauses()
-        .iter()
-        .map(|node| node.clause().clone())
-        .collect();
-    let mut documents = Documents::new(doc);
-    let initial = vec![documents.start("s0", &[("c", 0)])];
-    let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&package);
-    Fixture {
-        package,
-        temporal_clock_selections,
-        clauses,
-        documents,
-        initial,
-        keys: vec!["c"],
-        unit: text.into_bytes(),
-    }
 }
 
 /// A bad prefix refutes a safety clause whatever its fairness set says of
@@ -892,6 +859,8 @@ fn a_clause_with_a_capture_replays_through_the_production_letters() {
     let letters = system.clause_letters(node).expect("the clause has letters");
     let outcome = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &fixture.temporal_clock_selections,
             subject: subject(

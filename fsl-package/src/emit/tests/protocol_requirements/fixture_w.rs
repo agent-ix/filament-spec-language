@@ -358,6 +358,7 @@ fn tc134_checked_v2_retains_static_refund_provenance() {
 #[trace("FR-048-AC-6", "FR-048-AC-7", "TC-134")]
 #[test]
 fn tc134_attempt_bounds_and_provenance_mutations_are_checked() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     for count in ["1", "18446744073709551615"] {
         let source = tc134_source()
             .replace(
@@ -420,6 +421,7 @@ fn tc134_attempt_bounds_and_provenance_mutations_are_checked() {
          model M = \"acme/orders\";\n{overflow}\n"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "tc134-overflow"),
         "tc134.native",
         overflow_unit.as_bytes(),
@@ -592,7 +594,7 @@ fn library() -> fsl_semantics::library::LibraryName {
     fsl_semantics::library::LibraryName::new("pkg").expect("fixture library name")
 }
 
-fn check_tc134(unit: &str) -> Result<(), Vec<fsl_semantics::check::CheckRefusal>> {
+fn check_tc134(unit: &str) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let domain = document();
     let packages =
         fsl_semantics::model::intake::package_input([domain.as_slice()]).expect("model intake");
@@ -1172,13 +1174,11 @@ pub(in crate::emit::tests) fn tc134_clock() -> filament_contract_model::ClockCon
     }
 }
 
-fn tc134_timed_graph() -> fsl_semantics::check::CheckedGraph {
+fn tc134_timed_graph() -> fsl_semantics::CheckedGraph {
     tc134_timed_graph_with(|source| source)
 }
 
-fn tc134_timed_graph_with(
-    edit: impl FnOnce(String) -> String,
-) -> fsl_semantics::check::CheckedGraph {
+fn tc134_timed_graph_with(edit: impl FnOnce(String) -> String) -> fsl_semantics::CheckedGraph {
     let domain = document();
     let packages =
         fsl_semantics::model::intake::package_input([domain.as_slice()]).expect("model intake");
@@ -1204,7 +1204,7 @@ fn tc134_timed_graph_with(
 /// One clock selection per clock-reading declaration of `graph`, including
 /// temporal clauses, awaits and `compensate` windows.
 pub(in crate::emit::tests) fn tc134_selections(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> Vec<crate::emit::TemporalClockSelection> {
     let source = graph.source().clone();
     let mut selections = Vec::new();
@@ -1665,11 +1665,11 @@ fn tc134_template_without_a_written_node_writes_no_row() {
     let selections = tc134_selections(&graph);
     assert_eq!(selections.len(), 2, "one selection per refund window");
     let none = std::collections::HashMap::new();
-    let rows = crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &[])
+    let rows = crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &[], None)
         .expect("no written node needs no selection");
     assert!(rows.bindings.is_empty() && rows.names.is_empty());
     assert!(matches!(
-        crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &selections),
+        crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &selections, None),
         Err(R::SurplusTemporalClockSelection { span, .. }) if selections.iter().any(|s| s.declaration_span == span)
     ));
 }

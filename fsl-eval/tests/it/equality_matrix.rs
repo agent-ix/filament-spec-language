@@ -46,7 +46,7 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    CheckCause, CheckRefusal, CheckedExpression, Obligation, PackageDeclarations,
+    CheckCause, CheckedExpression, Obligation, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::enumeration::{
@@ -261,7 +261,7 @@ fn real_public_enum_comparator_fault_retains_its_nested_ill_typed_cause() {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.enums = vec![binding];
             declarations.functions = vec![FunctionDeclaration::new(
@@ -2246,7 +2246,7 @@ fn expression_package(types: TypeEnvironment, ieee: bool) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.ieee_profile = ieee.then(|| profile().clone());
@@ -2285,7 +2285,7 @@ fn check_in(
     expression: &Expression,
     expected: Option<&ValueType>,
     mode: CheckMode,
-) -> Result<CheckedExpression, CheckRefusal> {
+) -> Result<CheckedExpression, SemanticCheckRefusal> {
     let parameters = parameters
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
@@ -2300,7 +2300,7 @@ fn check_in(
 }
 
 /// The cause of a checking refusal.
-fn refused(result: Result<CheckedExpression, CheckRefusal>) -> CheckCause {
+fn refused(result: Result<CheckedExpression, SemanticCheckRefusal>) -> CheckCause {
     match result {
         Err(refusal) => *refusal.cause,
         Ok(_) => panic!("a checking refusal"),
@@ -3733,7 +3733,7 @@ fn e20_source_order_row_evaluates_fields_in_declaration_order() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.functions = vec![FunctionDeclaration::new(
@@ -4557,6 +4557,7 @@ mod table_properties {
     /// Provenance: QSL-2057 negative. `Int[0, 300]` to `Int[0, 255]` as a table row fails
     /// P2 with the lost member named, and a random wrong row shrinks to a small `Int` pair.
     #[test]
+    #[trace("FSpec-FR-149-AC-10")]
     fn wrong_row_is_caught() {
         let units = units();
         let wrong = wrong_table(&units);
@@ -4566,10 +4567,29 @@ mod table_properties {
             named.contains("Int(0, 300)") && named.contains("is lost"),
             "{named}"
         );
-        // P1 sees it too, through the real checker.
-        assert!(
-            conversion_loses_nothing(&units, &wrong, &Ty::Int(0, 300), &Ty::Int(0, 255)).is_err()
-        );
+        // P1 sees it too, through the real checker. Generate a wider source range while keeping
+        // the target fixed so shrinking retains a lossy row and reaches the ticket's exact pair.
+        let mut p1_config = config();
+        p1_config.failure_persistence = None;
+        let p1 = (0i64..=300).prop_map(|extra| (Ty::Int(0, 300 + extra), Ty::Int(0, 255)));
+        let outcome =
+            fsl_proptest_policy::run("wrong_row_p1_is_caught", p1_config, &p1, |(s, t)| {
+                conversion_loses_nothing(&units, &wrong, &s, &t).map_err(TestCaseError::fail)
+            });
+        match outcome {
+            Err(proptest::test_runner::TestError::Fail(
+                reason,
+                (Ty::Int(0, 300), Ty::Int(0, 255)),
+            )) => {
+                assert!(
+                    reason
+                        .to_string()
+                        .contains("Int(0, 300) -> Int(0, 255) admitted but the checker refuses"),
+                    "unexpected minimized P1 failure: {reason}"
+                );
+            }
+            other => panic!("the wrong row did not make P1 fail at the ticket pair: {other:?}"),
+        }
 
         let mut config = config();
         config.failure_persistence = None;

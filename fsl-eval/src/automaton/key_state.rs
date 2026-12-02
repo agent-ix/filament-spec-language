@@ -13,10 +13,10 @@
 
 use std::collections::BTreeMap;
 
-use fsl_foundation::bound::TemporalUpper;
-use fsl_semantics::check::{
+use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, UnaryTemporal,
 };
+use filament_semantic_value::bound::TemporalUpper;
 use quire_canonical::{Limits, Node, NodeRef};
 
 use super::key::{ascending, canonical, decimal, decimal_wide, exactly, KeyRefusal, SubjectKind};

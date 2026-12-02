@@ -3,7 +3,7 @@
 //! TC-883 steps 1 to 4; FSpec FR-467).
 use std::collections::BTreeSet;
 
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::Code;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -63,8 +63,10 @@ fn hold(
 
 fn missing(document: &Value) -> MissingMember {
     match hold(vec![extension("ext.a", &[], document)], &["ext.a"]).unwrap_err() {
-        ExtensionRefusal::MissingMember { definition, member } => {
-            assert_eq!(definition, reference("ext.a"));
+        ExtensionRefusal::MissingMember {
+            definition, member, ..
+        } => {
+            assert_eq!(*definition, reference("ext.a"));
             member
         }
         other => panic!("expected missing-member, got {other:?}"),

@@ -16,9 +16,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{
-    Cancel, Charge, ChargePoint, Meter, ObjectReference, ScalarLimits, length_amount,
+    length_amount, Cancel, Charge, ChargePoint, Meter, ObjectReference, ScalarLimits,
 };
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{
     sample_model_walk_observed_keyed, ModelSimState, ModelSystem, ModelWalkSettings,
     PredicateReading, WalkMemo,
@@ -27,18 +28,17 @@ use fsl_eval::simulation::{
     NotSimulated, ObservedSample, ObserverDecision, SampleExpansion, SampleObservation,
     SampleProvenance, StateKey, StopReason,
 };
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::{
     GraphWitness, ModelCheckLimit, ModelCheckLimits, ModelPath, ModelStep, WitnessSource,
 };
 use fsl_semantics::check::{CheckedStateGraphClaim, PredicateRole};
 
 use super::{
-    Budgets, Halt, InstanceView, budget_is_ceiling, cancelled, expansion_stop, fault, sampler,
-    step_ceiling, stopped, trace_index, trace_indices_fit,
+    budget_is_ceiling, cancelled, expansion_stop, fault, sampler, step_ceiling, stopped,
+    trace_index, trace_indices_fit, Budgets, Halt, InstanceView,
 };
-use crate::model_check::ModelCheckRefusal;
 use crate::model_check::check::BOUND_POSITIONS;
+use crate::model_check::ModelCheckRefusal;
 
 /// An instance's identity within the request: item and instance index.
 type InstanceKey = (usize, usize);
@@ -492,8 +492,8 @@ mod tests {
     use filament_semantic_value::declaration::TypeEnvironment;
     use fsl_eval::simulation::model::ClauseOutcome;
     use fsl_eval::simulation::{
-        Expansion, ExpansionStop, SampleRequest, TransitionSystem, sample_request,
-        sample_request_observed,
+        sample_request, sample_request_observed, Expansion, ExpansionStop, SampleRequest,
+        TransitionSystem,
     };
     use fsl_replay::{DEFAULT_WITNESS_SAMPLES, DEFAULT_WITNESS_SEED};
     use ix_trace_rs::trace;
@@ -614,7 +614,7 @@ mod tests {
                 seed: DEFAULT_WITNESS_SEED,
                 trace,
                 max_steps: ceiling,
-                identity: fsl_foundation::IdentityLimits::default(),
+                identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             },
             |observation| {
                 if closure.observe(observation) {
@@ -654,7 +654,7 @@ mod tests {
             seed: DEFAULT_WITNESS_SEED,
             trace: 19,
             max_steps: 32,
-            identity: fsl_foundation::IdentityLimits::default(),
+            identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
         };
         let ordinary = sample_request(
             &graph,
@@ -665,7 +665,7 @@ mod tests {
             DEFAULT_WITNESS_SEED,
             19,
             32,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("ordinary trace");
         let observed = sample_request_observed(&graph, request(), |_| ObserverDecision::Continue)
@@ -697,7 +697,7 @@ mod tests {
                 seed: DEFAULT_WITNESS_SEED,
                 trace: 0,
                 max_steps: 4,
-                identity: fsl_foundation::IdentityLimits::default(),
+                identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             },
             |observation| {
                 observations += 1;

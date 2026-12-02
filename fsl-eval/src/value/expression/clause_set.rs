@@ -65,6 +65,7 @@ pub(crate) trait ClauseHost {
         &self,
         name: &QualifiedName,
         observations: &AdmittedObservations,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<ClauseEvaluation, CallFailure>;
 }
@@ -82,6 +83,7 @@ impl ClauseHost for CheckedPackage {
         &self,
         name: &QualifiedName,
         observations: &AdmittedObservations,
+        _types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<ClauseEvaluation, CallFailure> {
         self.evaluate_clause(name, observations, meter)
@@ -116,38 +118,33 @@ fn verdict(evaluation: &ClauseEvaluation) -> Verdict {
 }
 
 /// Evaluate `group` in order, each clause with a fresh meter; `false` when
-/// the group stopped before its last clause: on an `Incomplete` clause, or,
-/// with `short_circuit`, on the first `Completed(false)` clause or an
-/// incomplete clause. An undecided precondition does not hide later
-/// precondition results, but it prevents the postcondition group from
-/// running. The clauses after an early stop are neither evaluated nor
-/// charged.
+/// the group stopped: on an `Incomplete` clause, or, with `short_circuit`,
+/// on the first clause that is not `Completed(true)` (FR-006's
+/// short-circuit, FSpec FR-151-AC-19). The clauses after the stop are
+/// neither evaluated nor charged.
 fn run_group<H: ClauseHost + ?Sized>(
     package: &H,
     group: &[(&QualifiedName, &AdmittedObservations)],
+    types: &filament_semantic_value::declaration::TypeEnvironment,
     fresh_meter: &mut dyn FnMut() -> Meter,
     short_circuit: bool,
     results: &mut Vec<ClauseSetEntry>,
     seen: &mut Vec<Verdict>,
 ) -> Result<bool, CallFailure> {
-    let mut all_true = true;
     for (name, observations) in group {
         let mut meter = fresh_meter();
-        let evaluation = package.clause(name, observations, &mut meter)?;
+        let evaluation = package.clause(name, observations, types, &mut meter)?;
         let verdict = verdict(&evaluation);
         results.push(ClauseSetEntry {
             name: (*name).clone(),
             evaluation,
         });
         seen.push(verdict);
-        if verdict != Verdict::True {
-            all_true = false;
-        }
-        if verdict == Verdict::Incomplete || (short_circuit && verdict == Verdict::False) {
+        if verdict == Verdict::Incomplete || (short_circuit && verdict != Verdict::True) {
             return Ok(false);
         }
     }
-    Ok(!short_circuit || all_true)
+    Ok(true)
 }
 
 /// FR-107 "Clause sets": the set's outcome from its entries' verdicts.
@@ -167,17 +164,19 @@ pub(super) fn evaluate<H: ClauseHost + ?Sized>(
     package: &H,
     clauses: &[(QualifiedName, &AdmittedObservations)],
     limits: ScalarLimits,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
-    evaluate_with_cancel(package, clauses, limits, None)
+    evaluate_with_cancel(package, clauses, limits, types, None)
 }
 
 pub(crate) fn evaluate_with_cancel<H: ClauseHost + ?Sized>(
     package: &H,
     clauses: &[(QualifiedName, &AdmittedObservations)],
     limits: ScalarLimits,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
     cancel: Option<&filament_exact::Cancel>,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
-    evaluate_with_meter_factory(package, clauses, &mut || {
+    evaluate_with_meter_factory(package, clauses, types, &mut || {
         let meter = Meter::new(limits);
         match cancel {
             Some(cancel) => meter.with_cancel(cancel.clone()),
@@ -191,6 +190,7 @@ pub(crate) fn evaluate_with_cancel<H: ClauseHost + ?Sized>(
 pub(crate) fn evaluate_with_meter_factory<H: ClauseHost + ?Sized>(
     package: &H,
     clauses: &[(QualifiedName, &AdmittedObservations)],
+    types: &filament_semantic_value::declaration::TypeEnvironment,
     fresh_meter: &mut dyn FnMut() -> Meter,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
     // Refuse a bad set whole, before any clause is evaluated.
@@ -221,6 +221,7 @@ pub(crate) fn evaluate_with_meter_factory<H: ClauseHost + ?Sized>(
         run_group(
             package,
             group,
+            types,
             fresh_meter,
             short_circuit,
             &mut results,

@@ -36,7 +36,7 @@ no stage of the S1 to S4 spine calls it.
 ## Inputs
 
 - `roots: &[DefinitionRef]`: the root selections, each a definition
-  identity: its authority and identity (`fsl_foundation::selection`).
+  identity: its authority and identity (`filament_semantic_value::selection`).
 - `catalog: &DefinitionCatalog`: the caller's definitions. Each
   `Definition` holds its identity (authority and identity), its
   `DefinitionRole` (which gives its facet), its dependency edges

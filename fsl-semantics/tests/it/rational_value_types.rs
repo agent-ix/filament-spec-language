@@ -8,15 +8,15 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AggregateTerm, AssemblyRefusal, BindingValue, BodyTerm, CheckedGraph, LeafTerm, MemberTerm,
-    Owner,
+    AggregateTerm, AssemblyRefusal, BindingValue, BodyTerm, LeafTerm, MemberTerm, Owner,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::model_operations::{
-    PACKAGE_IDENTITY, admit_and_assemble_with_body, config_version_document, empty_frame,
-    operation, wire_field, wire_type,
+    admit_and_assemble_with_body, config_version_document, empty_frame, operation, wire_field,
+    wire_type, PACKAGE_IDENTITY,
 };
 use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -25,7 +25,7 @@ use fsl_semantics::model::domain_package::{
 };
 use fsl_semantics::model::intake::{admit, meaning, package_input, read_domain_package};
 use fsl_semantics::model::normalize::{
-    ModelRefusal, ModelRefusalCause, NormalizeOutcome, normalize_with_meter,
+    normalize_with_meter, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
 };
 
 fn identity(path: &str) -> String {
@@ -430,11 +430,13 @@ fn an_unbounded_ratio_refuses_as_a_tuple_position_and_a_variant_payload() {
 }
 
 fn source_refusals(declarations: &str) -> Result<(), Vec<(Code, Option<String>)>> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{declarations}\n"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "rational-types"),
         "rational-types.native",
         source.as_bytes(),
@@ -856,11 +858,9 @@ fn rational_unit_references_resolve_to_the_literal_owner() {
         vec![0],
         "the mismatch is located at the left-hand conversion, not the whole invariant"
     );
-    let source_time = format!(
-        "dimension Time;\nunit m : Time = rational(1, 1);\n\
-        invariant I using v on Config::ConfigVersion at current {{ true }}\n"
-    );
-    let source_time_body = with_ratio_parameter(&source_time);
+    let source_time = "dimension Time;\nunit m : Time = rational(1, 1);\n\
+        invariant I using v on Config::ConfigVersion at current { true }\n";
+    let source_time_body = with_ratio_parameter(source_time);
     let source_time_graph = assemble(&document, &source_time_body)
         .expect("the package with a source Time m admits and checks without conversion");
     let time_m = source_time_graph

@@ -100,7 +100,7 @@ impl HistoryValues {
                 let held = state
                     .populations
                     .get(&object.population)
-                    .and_then(|objects| objects.get(&object.key))
+                    .and_then(|objects| objects.get(object.key.as_str()))
                     .ok_or(BROKEN_INVARIANT)?;
                 let reference = system
                     .object_reference(&held.type_identity, &object.key)
@@ -137,10 +137,10 @@ fn carried(
 ) -> HistoryValues {
     let mut entries = BTreeMap::new();
     for (population, objects) in &state.populations {
-        for (key, object) in objects {
+        for (key, object) in objects.iter() {
             let at = ObjectKey {
                 population: population.clone(),
-                key: key.clone(),
+                key: key.to_string(),
             };
             for row in refinement.history() {
                 if !system.type_conforms(&object.type_identity, &row.object_type) {
@@ -235,7 +235,7 @@ pub(super) fn advance(
         .state()
         .populations
         .get(&receiver.population)
-        .and_then(|objects| objects.get(&receiver.key))
+        .and_then(|objects| objects.get(receiver.key.as_str()))
         .map(|object| object.type_identity.clone())
     else {
         return Err(MappingFailure::Fault(BROKEN_INVARIANT));
@@ -274,9 +274,10 @@ pub(super) fn advance(
             field: row.field.clone(),
             operation: update.operation.clone(),
         };
+        let evaluator_expression = update.expression.evaluator_view();
         let reading = system
             .read_history_update(
-                &update.expression,
+                &evaluator_expression,
                 (&observed_pre, &observed_post),
                 bindings.clone(),
             )

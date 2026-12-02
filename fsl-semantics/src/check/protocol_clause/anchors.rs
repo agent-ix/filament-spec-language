@@ -1,10 +1,12 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-113 anchor resolution: scope keys, the nested-scope lookup of one
 //! scoped anchor, and the wrong-kind and channel-mismatch checks over its
 //! resolved target.
 
 use std::collections::BTreeMap;
 
-use fsl_forms::{AnchorSite, ProtocolDeclarationForm, ProtocolNodeKind};
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use fsl_forms::{AnchorSite, ProtocolDeclarationForm};
 use fsl_foundation::Span;
 
 use super::ProtocolNodeId;

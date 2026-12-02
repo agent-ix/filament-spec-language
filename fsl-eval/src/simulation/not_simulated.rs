@@ -6,7 +6,7 @@ use filament_exact::NodeKey;
 use filament_exact::ValueType;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::declaration::TypeEnvironment;
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::family::{classify_extent_at, ClaimExtent, ClassifyFailure, UnboundedDomains};
 
 use crate::simulation::key::EncodingRefusal;
@@ -22,7 +22,7 @@ pub const BOUND_POSITIONS: u64 = 1 << 20;
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ClockReferenceDomain {
     /// The actual field or parameter type position.
-    pub member: fsl_foundation::bound::DomainKey,
+    pub member: filament_semantic_value::bound::DomainKey,
     /// The checked clock-place template.
     pub clock: NodeKey,
     /// The unbounded collection step in the template's declared place path.
@@ -57,6 +57,18 @@ impl std::fmt::Display for RequiresBound {
     }
 }
 
+/// FR-125-AC-13, AC-23: two member records of one universe key with different
+/// types. It names the key and both types, as the admission refusal did.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConflictingIdentity {
+    /// The universe key of both records.
+    pub key: String,
+    /// The type node of the first record in canonical order.
+    pub first_type: String,
+    /// The type node of the conflicting record.
+    pub second_type: String,
+}
+
 /// Why `explore_request` or `sample_request` returned before exploring or
 /// sampling anything (FR-101).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -74,6 +86,9 @@ pub enum NotSimulated {
     /// fault. Neither `RequiresBound` nor an exploration.
     #[error("the request's extent could not be classified: {0:?}")]
     Extent(ClassifyFailure),
+    /// A claim has an object key with conflicting types in its initial states.
+    #[error("instance key {} has conflicting object identities", .0.key)]
+    ConflictingIdentity(Box<ConflictingIdentity>),
     /// `sampler` names a generator other than
     /// `filament.simulation.sampler/v1`, the only one
     /// `sample_request` runs. Refused before any draw;
@@ -123,6 +138,10 @@ impl NotSimulated {
             Self::ProtocolInitial(refusal) => {
                 Some(CatalogCode::new(refusal.code().as_str(), refusal.cause()))
             }
+            Self::ConflictingIdentity(_) => Some(CatalogCode::new(
+                "invalid_runtime_input",
+                "conflicting-identity",
+            )),
             Self::EmptyInitial
             | Self::KeyEncoding(EncodingRefusal::NoEncoding(_))
             | Self::GeneratorMismatch { .. } => {
@@ -151,6 +170,7 @@ impl NotSimulated {
             | Self::KeyEncoding(EncodingRefusal::Limit(exceeded)) => exceeded.catalog_fields(),
             Self::RequiresBound(_)
             | Self::UnboundCapacity(_)
+            | Self::ConflictingIdentity(_)
             | Self::EmptyInitial
             | Self::ProtocolInitial(_)
             | Self::KeyEncoding(

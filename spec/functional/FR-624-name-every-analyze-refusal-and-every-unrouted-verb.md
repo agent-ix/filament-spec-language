@@ -83,9 +83,8 @@ adapter (`fsl_command::command`) reads request documents by their `format` and
 takes no verb, so the obligations below are the driver's, verified by driver
 tests.
 
-- For every verb the driver accepts, `analyze`, `monitor`, `generate`,
-  `prove`, `replay`, `inspect` and `render` included, when the build does not
-  route that verb to its library operation, the driver SHALL write a
+- For every verb the driver accepts, `generate` and `prove` included, when the
+  build does not route that verb to its library operation, the driver SHALL write a
   `filament-outcome/1` document with `operation` the verb, `last_stage`
   `null`, category `unsupported`, and one diagnostic with code
   `unsupported_operation`, cause `operation-not-routed` and payload
@@ -94,6 +93,11 @@ tests.
   to stderr and exits 21.
 - The refusal happens after argument parsing and before any file is read, so
   an unknown option still refuses with exit 20 under FSpec FR-301-AC-3.
+- The `render` library operation is not a verb: ADR-029 maps the `inspect` and
+  `render` operations to the one CLI verb `inspect`, and CB-5 and FSpec FR-301
+  list no `render` verb, so `fsl render` refuses as an unknown verb, exit 20,
+  before any stage runs (ADR-029 CB-5). `inspect` is routed in the driver's
+  default build (FR-665), so it never gives this result.
 
 ## Acceptance Criteria
 
@@ -102,9 +106,10 @@ tests.
 | FR-624-AC-1 | A malformed `native-analyze/1` document gives a machine-mode document with category `refusal`, empty `items`, one diagnostic `invalid-request`, and exit 20; text mode prints one `fsl analyze: invalid-request:` line and exits 20. | Test (TC-1584) |
 | FR-624-AC-2 | A program the S3 checker refuses gives a document with `last_stage` `S3`, the stage identifier FR-286 writes for the checker, the refusal's code, empty `items`, exit 20. | Test (TC-1584) |
 | FR-624-AC-3 | A request whose snapshot names an undeclared population gives the binding refusal's code, empty `items`, exit 20. | Test (TC-1584) |
-| FR-624-AC-4 | For each of `generate`, `prove`, `replay`, `inspect`, `render` and `monitor` invoked in a build that does not route it, the driver binary writes a document with that `operation`, category `unsupported`, code `unsupported_operation`, cause `operation-not-routed` and payload `verb` naming it, and exits 21; stdout is never empty. | Driver test (TC-1584): the `fsl` binary decides verb routing, so the driver code ticket QSL-1995 adds the test in the driver repository; the command adapter takes no verb. |
-| FR-624-AC-5 | For the same unrouted invocations in text mode, the driver binary prints the named message on stderr and exits 21. | Driver test (TC-1584): text rendering exists only in the driver binary, so QSL-1995 adds the test in the driver repository. |
+| FR-624-AC-4 | For each of `generate` and `prove` invoked in a build that does not route it, the driver binary writes a document with that `operation`, category `unsupported`, code `unsupported_operation`, cause `operation-not-routed` and payload `verb` naming it, and exits 21; stdout is never empty. | Driver test (TC-1584): the `fsl` binary decides verb routing, so the driver code ticket QSL-1995 adds the test in the driver repository; the command adapter takes no verb. |
+| FR-624-AC-5 | For `generate` and `prove` invoked in text mode in a build that does not route them, the driver binary prints the named message on stderr and exits 21. | Driver test (TC-1584): text rendering exists only in the driver binary, so QSL-1995 adds the test in the driver repository. |
 | FR-624-AC-6 | A valid `native-analyze/1` request padded with trailing JSON whitespace to exactly `request_bytes` bytes is admitted and analyzed to its own outcome. The same request with one more whitespace byte gives a document with category `incomplete`, empty `items`, `last_stage` `null` and one diagnostic of code `resource_exhausted`, `cause` `null` and `locus` `null`, whose message names `request_bytes`, its configured value and `--request-bytes`, and exit code 22; it never gives category `refusal` or exit code 20. | Test (TC-1584) |
+| FR-624-AC-7 | `fsl render`, `fsl render --format json` and `fsl help render` each refuse as an unknown verb: one diagnostic line on stderr naming `render`, nothing on stdout, no outcome document, exit 20. | Driver test (TC-1584): verb recognition exists only in the driver binary (driver FR-002-AC-33). |
 
 ## Dependencies
 

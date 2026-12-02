@@ -7,7 +7,8 @@
 
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_package::{emit_package, export_bindings, CheckedPackage, ExportRefusal};
 use fsl_replay::spine::{run_clause, ClauseRunStage};
@@ -17,7 +18,8 @@ use fsl_route::{
     descriptor_from_manifest, Candidate, CandidateOutcome, ManifestMembers, ProviderOrigin,
     Registry,
 };
-use fsl_semantics::check::{CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::support::config_version_spine::{cases::CASES, spine};
@@ -38,6 +40,7 @@ fn graph_of(text: &str) -> CheckedGraph {
     let packages =
         fsl_semantics::model::intake::package_input([spine::DOMAIN_PACKAGE.as_bytes()]).unwrap();
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:abstraction-inert"),
         "program.native",
         text.as_bytes(),

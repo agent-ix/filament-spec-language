@@ -9,10 +9,9 @@ use filament_exact::{Integer, Meter, Outcome, ScalarLimits, Undefined, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CheckCause, CheckRefusal, CheckedGraph, Obligation, PackageDeclarations,
-};
+use fsl_semantics::check::{CheckCause, Obligation, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -34,12 +33,13 @@ fn check(
     headers: &str,
     declarations: &str,
     mode: CheckMode,
-) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{headers}{declarations}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("a", "division-run"),
         "division-run.native",
         text.as_bytes(),
@@ -97,7 +97,7 @@ fn division_by_zero() -> String {
     )
 }
 
-fn only_nonzero(refusals: &[CheckRefusal]) {
+fn only_nonzero(refusals: &[SemanticCheckRefusal]) {
     assert_eq!(refusals.len(), 1, "{refusals:?}");
     assert!(
         matches!(

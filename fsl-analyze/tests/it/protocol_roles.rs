@@ -10,11 +10,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::location::ExpressionOwner;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{
-    ProtocolCheckRequest, SubjectContext, SubjectIdentity, check_protocol,
+    check_protocol, ProtocolCheckRequest, SubjectContext, SubjectIdentity,
 };
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ProtocolSubject, RoleBinding,
@@ -23,37 +26,35 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelFinding, ModelSimState, ModelSystem, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    AnchorName, BlockedThread, ClaimReads, ProtocolLocation, ProtocolRefusal, ProtocolSystem,
-    ProtocolTransition, RestKind, RestPoint, Sc, StepKind, ThreadPath, Tso, Unsupported, WaitCause,
-    visible,
+    visible, AnchorName, BlockedThread, ClaimReads, ProtocolLocation, ProtocolRefusal,
+    ProtocolSystem, ProtocolTransition, RestKind, RestPoint, Sc, StepKind, ThreadPath, Tso,
+    Unsupported, WaitCause,
 };
 use fsl_eval::simulation::{Location, SubjectSystem, TransitionSystem};
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::MemoryModelName;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    CounterexampleKind, Execution, IncompleteCause, InconclusiveCause, InstanceBound,
-    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord,
-    ModelTraceReplayResult,
-    ModelTraceSubject, ProtocolCertificateRequest, ProtocolTraceSubject, ReplayLimits,
-    ReplayRefusal, ResultLabel, StatedInstanceBound, TemporalCounterexample, TerminalValue, Truth,
-    UndecidedCause, UndefinedLocus, node_occurrence, replay_protocol_trace, settle_protocol_check,
+    node_occurrence, replay_protocol_trace, settle_protocol_check, CounterexampleKind, Execution,
+    IncompleteCause, InconclusiveCause, InstanceBound, ModelCheckItem, ModelCheckLimit,
+    ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult,
+    ModelTraceSubject, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel,
+    StatedInstanceBound, TemporalCounterexample, TerminalValue, Truth, UndecidedCause,
+    UndefinedLocus,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::model_request::ModelRequest;
-use fsl_semantics::check::{CheckCause, FormulaNodeId};
+use fsl_semantics::check::CheckCause;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
 
 use crate::fill::{
-    Documents, PACKAGE, Reached, attempt, check_refusals, class_of, contracts, document, instance,
-    json_of, model_subject, package_with, reachable, sc_system, source_memory, universe, v,
+    attempt, check_refusals, class_of, contracts, document, instance, json_of, model_subject,
+    package_with, reachable, sc_system, source_memory, universe, v, Documents, Reached, PACKAGE,
 };
-use crate::model_settle::{envelope_at, protocol_anchor, request};
-use crate::protocol_compensation::{REFUND, pay_run, refund};
+use crate::model_settle_support::{envelope_at, protocol_anchor, request};
+use crate::protocol_compensation::{pay_run, refund, REFUND};
 use crate::protocol_system::touch;
 
 /// `activation on origin`.
@@ -196,6 +197,8 @@ impl World {
         );
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers,
                 temporal_clock_selections: &temporal_clock_selections,
                 subject,
@@ -224,14 +227,16 @@ impl World {
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.subject(),
+            &fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(),
+                &[],
                 item,
-                max_store_buffer: None,
-                max_messages: None,
+                None,
+                None,
                 max_live_instances,
-            },
+                None,
+            )
+            .expect("the protocol item names its package"),
             &Cancel::new(),
             |payload| self.replay(payload.clone(), letters, max_live_instances),
         )
@@ -241,6 +246,8 @@ impl World {
     fn deadlock(&self) -> ModelCheckOutcome<ProtocolTransition> {
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(),
@@ -268,14 +275,16 @@ impl World {
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &[],
+            &fsl_analyze::model_check::protocol_certificate_request(
                 subject,
-                item: ModelCheckItem::DeadlockFreedom,
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+                &[],
+                ModelCheckItem::DeadlockFreedom,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             &Cancel::new(),
             |payload| {
                 let (node, occurrence) = protocol_anchor(&self.checked, "R");
@@ -435,7 +444,7 @@ fn after(
 
 /// The status of each instance of role `r` in the key of `state`, by the
 /// cell's key.
-fn statuses(system: &System<'_>, state: &Reached) -> BTreeMap<String, String> {
+pub(crate) fn statuses(system: &System<'_>, state: &Reached) -> BTreeMap<String, String> {
     let (bytes, _) = SubjectSystem::state_key(system, &state.state).expect("a key");
     let key = json_of(&bytes);
     key["roles"]["entries"]
@@ -688,11 +697,9 @@ fn a_node_owned_by_a_role_with_no_instance_waits_with_no_role_instance() {
 
     // At the initial state `spawn` is enabled: no `NoRoleInstance`.
     let initial = SubjectSystem::blocked(&system, &reached[0].state, &[]).expect("blocked");
-    assert!(
-        initial
-            .iter()
-            .all(|thread| !matches!(thread.cause, WaitCause::NoRoleInstance { .. }))
-    );
+    assert!(initial
+        .iter()
+        .all(|thread| !matches!(thread.cause, WaitCause::NoRoleInstance { .. })));
     assert_eq!(
         class_of(&system, &reached[0].state),
         TerminalClass::NotTerminal
@@ -906,11 +913,9 @@ fn a_scope_role_stays_live_for_the_compensation_attempt_it_owns() {
         .filter(|state| state.steps.is_empty() && state.state.has_live_instance())
     {
         let blocked = SubjectSystem::blocked(&system, &state.state, &[]).expect("blocked");
-        assert!(
-            blocked
-                .iter()
-                .all(|thread| thread.cause != no_role_instance())
-        );
+        assert!(blocked
+            .iter()
+            .all(|thread| thread.cause != no_role_instance()));
     }
 }
 
@@ -940,19 +945,15 @@ fn an_on_each_protocol_starts_with_no_instance() {
         assert!(!state.has_live_instance());
         let (bytes, _) = SubjectSystem::state_key(&system, state).expect("a key");
         let key = json_of(&bytes);
-        assert!(
-            key["control"]["entries"]
-                .as_array()
-                .expect("a map")
-                .is_empty()
-        );
+        assert!(key["control"]["entries"]
+            .as_array()
+            .expect("a map")
+            .is_empty());
     }
     let reached = reachable(&system);
-    assert!(
-        kinds(&reached, 0)
-            .iter()
-            .all(|kind| *kind == StepKind::Activate)
-    );
+    assert!(kinds(&reached, 0)
+        .iter()
+        .all(|kind| *kind == StepKind::Activate));
     let started = reached[0].steps[0].1;
     assert!(reached[started].state.has_live_instance());
     assert_eq!(
@@ -984,11 +985,9 @@ fn an_on_each_state_that_can_only_activate_is_a_deadlock() {
 
     assert_eq!(class(0), TerminalClass::NotTerminal);
     let one = reached[0].steps[0].1;
-    assert!(
-        kinds(&reached, one)
-            .iter()
-            .all(|kind| *kind == StepKind::Activate)
-    );
+    assert!(kinds(&reached, one)
+        .iter()
+        .all(|kind| *kind == StepKind::Activate));
     assert_eq!(class(one), TerminalClass::Deadlocked);
     assert_eq!(
         SubjectSystem::blocked(&system, &reached[one].state, &[]).expect("blocked"),
@@ -1006,16 +1005,12 @@ fn an_on_each_state_that_can_only_activate_is_a_deadlock() {
 
     let two = reached[one].steps[0].1;
     assert!(reached[two].steps.is_empty());
-    assert!(
-        system
-            .instance_limited(&reached[two].state)
-            .expect("limited")
-    );
-    assert!(
-        !system
-            .instance_limited(&reached[one].state)
-            .expect("limited")
-    );
+    assert!(system
+        .instance_limited(&reached[two].state)
+        .expect("limited"));
+    assert!(!system
+        .instance_limited(&reached[one].state)
+        .expect("limited"));
     assert_eq!(class(two), TerminalClass::NotTerminal);
 }
 
@@ -1063,11 +1058,9 @@ fn an_instance_takes_the_smallest_free_ordinal_and_the_bound_is_no_deadlock() {
     let second = activate(first);
     assert_eq!(live(second), [0, 1]);
     assert!(!kinds(&reached, second).contains(&StepKind::Activate));
-    assert!(
-        system
-            .instance_limited(&reached[second].state)
-            .expect("limited")
-    );
+    assert!(system
+        .instance_limited(&reached[second].state)
+        .expect("limited"));
 
     // Instance 0 touches and finishes; the next activation takes ordinal 0.
     let mut at = second;
@@ -1155,11 +1148,9 @@ fn role_and_activation_steps_have_role_and_instance_footprints() {
         .expect("a footprint");
     let live = Location::Protocol(ProtocolLocation::LiveInstances);
     assert!(activating.reads.contains(&live) && activating.writes.contains(&live));
-    assert!(
-        activating
-            .writes
-            .contains(&Location::Protocol(ProtocolLocation::Control(root())))
-    );
+    assert!(activating
+        .writes
+        .contains(&Location::Protocol(ProtocolLocation::Control(root()))));
 }
 
 /// The claim `always holds(condition)` over `k: M::Cell`.
@@ -1224,6 +1215,36 @@ fn protocol_liveness_worker_modes_preserve_the_result() {
             expected = Some(outcome);
         }
     }
+}
+
+/// FR-255-AC-42: retained protocol successors include their memory component
+/// and the owned protocol instance map, beyond the canonical state key.
+#[trace("FR-255-AC-42")]
+#[test]
+fn protocol_successor_retained_bytes_include_component_and_instances() {
+    use fsl_eval::simulation::protocol::{ProtocolState, Tso, TsoComponent};
+
+    let run = format!(
+        "sequence Main {{ {} }}",
+        crate::protocol_system::touch("Work")
+    );
+    let body = unit(ORIGIN, "", "", &run)
+        + "temporal WorkerClaim using t0 over (k: M::Cell) clock \"model-steps\" on origin { always true }\n";
+    let world = World::new(&body, &["c"], &[0]);
+    let subject = world.subject();
+    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the model admits");
+    let system = ProtocolSystem::new(model, &subject, Tso::default()).expect("the protocol builds");
+    let state = system
+        .try_initial()
+        .expect("the protocol's initial state builds")
+        .into_iter()
+        .next()
+        .expect("the protocol has an initial state");
+
+    assert!(state.has_live_instance());
+    let inline = std::mem::size_of::<ProtocolState<Tso>>()
+        .saturating_add(std::mem::size_of::<TsoComponent>());
+    assert!(state.retained_bytes(system.memory()) > inline);
 }
 
 /// `activation on each` over the four trigger values of `M::Level`, with the
@@ -1541,8 +1562,6 @@ fn a_fair_liveness_lasso_may_pass_through_an_instance_limited_state() {
 #[trace("TC-521", "FR-126-AC-26")]
 #[test]
 fn liveness_refuses_before_settling_the_crossing_protocol_root() {
-    use fsl_eval::simulation::protocol::constructed_initial_states;
-
     // Keep this fixture free of equality expressions: the state limit is
     // about lazy initial protocol roots, while equality metadata is unrelated
     // to the path and can make the checked package depend on emitter details.
@@ -1552,16 +1571,17 @@ fn liveness_refuses_before_settling_the_crossing_protocol_root() {
                 finish Done as (d: Boolean) { true };\n\
                 }\n\
                 temporal Live using t0 over (k: M::Cell) clock \"model-steps\" on origin { always eventually holds(k.v < 1) }\n";
-    let world = World::new(&body, &["c"], &[0, 1, 2, 3]);
+    let world = World::new(body, &["c"], &[0, 1, 2, 3]);
     let letters = CellV { holds: |v| v == 0 };
     let item = world.claim(&letters);
     let subject = world.subject();
     let temporal_clock_selections = Vec::new();
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 1;
-    let before = constructed_initial_states();
     let outcome = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             temporal_clock_selections: &temporal_clock_selections,
             subject,
             item,
@@ -1591,7 +1611,7 @@ fn liveness_refuses_before_settling_the_crossing_protocol_root() {
         ),
         "{outcome:?}"
     );
-    assert_eq!(constructed_initial_states() - before, 1);
+    assert_eq!(outcome.stats().constructed_protocol_initial_states, 1);
 }
 
 /// FR-209-AC-7 (TC-654): an infinite repeat of an enabled self-loop remains
@@ -1821,6 +1841,8 @@ fn requests_differing_only_in_max_live_instances_share_one_obligation_identity()
     let letters = CellV { holds: |v| v <= 3 };
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.checked);
     let request = |max_live_instances| ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         workers: 1,
         temporal_clock_selections: &temporal_clock_selections,
         subject: world.subject(),
@@ -1901,8 +1923,8 @@ fn a_send_from_a_role_over_an_empty_universe_waits_with_no_role_instance() {
 #[trace("FSpec-TC-431", "FSpec-FR-368-AC-20")]
 #[test]
 fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
-    use crate::derived_request::{items_of_kind, protocol_request_under, settled};
-    use fsl_analyze::analyze::{Engines, ProtocolItem, analyze_items, derived_protocol_item};
+    use crate::derived_request_support::{items_of_kind, protocol_request_under, settled};
+    use fsl_analyze::analyze::{analyze_items, derived_protocol_item, Engines, ProtocolItem};
     use fsl_route::deadlock::ProtocolTemporalItem;
     use fsl_route::request::{DerivedLimits, ItemKind};
 
@@ -1938,6 +1960,8 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
             crate::fill::tcb_01_event_position_selection(&world.checked);
         let item = ProtocolItem {
             request: ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
                 subject: world.subject(),
@@ -1949,20 +1973,24 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            certificate: ProtocolCertificateRequest {
-                temporal_clock_selections: &temporal_clock_selections,
-                subject: world.subject(),
-                item: ModelCheckItem::DeadlockFreedom,
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+            certificate: fsl_analyze::model_check::protocol_certificate_request(
+                world.subject(),
+                &temporal_clock_selections,
+                ModelCheckItem::DeadlockFreedom,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
+            engines: Default::default(),
             replay: Box::new(|_| panic!("the run reports no counterexample")),
         };
         analyze_items(
             &Engines::fsl().expect("the layer-A manifests register"),
             vec![derived_protocol_item(derived, obligation, item).expect("the run")],
             &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
         )
         .remove(0)
     };
@@ -2330,36 +2358,29 @@ fn a_retire_predicate_reads_a_named_population() {
     );
 }
 
-/// The undecided initializer `6 mod (1 - 1)` relies on S3 accepting a divisor
-/// it cannot prove non-zero, which FR-381 "Captures" refuses (QSL-1903). No
-/// other route reaches this path: a meter stop is an `ExpansionStop`, not an
-/// undecided evaluation. Replace the initializer once QSL-1903 lands.
-///
-/// Under `on each`, an undecided protocol capture records a finding for each
-/// trigger and no `activate` step starts an instance.
-#[trace("TC-654")]
+/// A protocol capture calls a Kernel-checked function whose `mod` divisor is
+/// zero. Under `on each`, FR-882 requires an undefined-evaluation violation
+/// whose counterexample prefix contains the activation step.
+#[trace("TC-654", "FR-209-AC-9", "FR-882")]
 #[test]
-#[ignore = "QSL-1903: the legacy inline mod capture is refused by S3 before the stepper; AC-2 uses the Kernel-function fixture below"]
 fn an_undecided_protocol_capture_is_a_finding_on_each() {
-    let capture = "capture z: Boolean = 6 mod (1 - 1) >= 0;";
+    let kernel_function = "function q using v(x: Integer): Integer pure { 6 mod x }\n";
+    let capture = "capture z: Boolean = q(0) >= 0;";
     let run = "sequence Main { attempt T by w on M::Cell::inc contracts [IncPre, IncPost] \
                as (t: Boolean) { true }; }";
-    let each = World::new(
-        &with_captures(&unit(EACH, "", "", run), capture),
-        &["c"],
-        &[0],
+    let body = with_captures(&unit(EACH, "", "", run), capture).replacen(
+        "protocol R using p",
+        &format!("{kernel_function}protocol R using p"),
+        1,
     );
+    let each = World::with_kernel_functions(&body, &["c"], &[0]);
     let subject = each.subject();
     let system = sc_system(&subject).with_max_live_instances(1);
     let reached = reachable(&system);
-    assert!(
-        activations(&system, &reached).is_empty(),
-        "no instance starts"
-    );
-    let findings = system
-        .successors(&reached[0].state)
-        .expect("expands")
-        .findings;
+    let findings = reached
+        .iter()
+        .flat_map(|state| system.successors(&state.state).expect("expands").findings)
+        .collect::<Vec<_>>();
     assert!(
         findings.iter().any(|finding| matches!(
             finding,
@@ -2367,6 +2388,31 @@ fn an_undecided_protocol_capture_is_a_finding_on_each() {
         )),
         "{findings:?}"
     );
+
+    let outcome = each.deadlock();
+    let record = each.settle_deadlock(&outcome);
+    assert_eq!(record.label, ResultLabel::Refuted);
+    assert_eq!(record.value, TerminalValue::Refuted);
+    assert_eq!(record.execution, Execution::Completed);
+    assert_eq!(record.truth, Truth::Violated);
+    assert_ne!(record.label, ResultLabel::Unsupported);
+    let counterexample = record.counterexample.expect("a replayed counterexample");
+    assert_eq!(
+        counterexample
+            .prefix
+            .iter()
+            .map(|step| step.transition.kind())
+            .collect::<Vec<_>>(),
+        [StepKind::Activate],
+        "{counterexample:?}"
+    );
+    let CounterexampleKind::UndefinedEvaluation(undefined) = counterexample.kind else {
+        panic!("{counterexample:?}");
+    };
+    assert!(matches!(
+        undefined.site.locus,
+        UndefinedLocus::Protocol(ref node) if node.ends_with("::z")
+    ));
 }
 
 /// FR-882-AC-2 (TC-2505): a choice guard that calls a Kernel-checked
@@ -2462,6 +2508,69 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
     ));
 }
 
+/// TC-651 / FR-206-AC-3: protocol-expression findings stay undefined through
+/// both temporal model-only routes: at the origin in the first phase, and
+/// after activation in the dead-state walk behind an always-true monitor.
+#[trace("TC-651", "FR-206-AC-3")]
+#[test]
+fn protocol_expression_undefined_keeps_its_locus_in_liveness_routes() {
+    let kernel_function = "function q using v(x: Integer): Integer pure { 6 mod x }\n";
+    let run = "sequence Main { choice Pick by w visible (q(c) = 0) { \
+               case yes when { q(c) = 0 } sequence Zero { } \
+               case no when { not (q(c) = 0) } sequence Other { } } }";
+    let protocol = |activation: &str| {
+        format!(
+            "{}{}protocol R using p over (k: M::Cell) {activation} {{ \
+             capture c: Integer = 0; role w on M::Cell;\nrun {run}\n\
+             finish Done as (d: Boolean) {{ true }}; }}\n\
+             temporal RouteClaim using t0 over (k: M::Cell) clock \"model-steps\" \
+             on origin {{ always true }}\n",
+            contracts("true"),
+            kernel_function,
+        )
+    };
+    let letters = CellV { holds: |_| true };
+
+    let origin = World::with_kernel_functions(&protocol(ORIGIN), &["c"], &[0]);
+    let origin_item = origin.claim(&letters);
+    let origin_outcome = origin.check(origin_item, None, None);
+    let origin_counterexample = match origin_outcome {
+        ModelCheckOutcome::Violated { counterexample, .. } => counterexample,
+        other => panic!("expected the first phase to refute: {other:?}"),
+    };
+    let CounterexampleKind::UndefinedEvaluation(undefined) = origin_counterexample.kind else {
+        panic!("expected an undefined protocol finding: {origin_counterexample:?}");
+    };
+    assert!(matches!(
+        undefined.site.locus,
+        UndefinedLocus::Protocol(ref node) if node.contains("Pick")
+    ));
+    assert!(origin_counterexample.prefix.is_empty());
+
+    let each = World::with_kernel_functions(&protocol(EACH), &["c"], &[0]);
+    let each_item = each.claim(&letters);
+    let each_outcome = each.check(each_item, None, None);
+    let each_counterexample = match each_outcome {
+        ModelCheckOutcome::Violated { counterexample, .. } => counterexample,
+        other => panic!("expected the model-only dead-state walk to refute: {other:?}"),
+    };
+    let CounterexampleKind::UndefinedEvaluation(undefined) = each_counterexample.kind else {
+        panic!("expected an undefined protocol finding: {each_counterexample:?}");
+    };
+    assert!(matches!(
+        undefined.site.locus,
+        UndefinedLocus::Protocol(ref node) if node.contains("Pick")
+    ));
+    assert_eq!(
+        each_counterexample
+            .prefix
+            .iter()
+            .map(|step| step.transition.kind())
+            .collect::<Vec<_>>(),
+        [StepKind::Activate]
+    );
+}
+
 /// FR-882-AC-3 (TC-2506): an `over` input that is not an object reference
 /// ranges over its type's finite domain, one `origin` instance per value.
 #[trace("TC-2506", "FR-882-AC-3")]
@@ -2529,19 +2638,17 @@ fn a_non_object_over_ranges_over_each_finite_value() {
         .collect::<Vec<_>>();
     booleans.sort_unstable();
     assert_eq!(booleans, [false, true]);
-    assert!(
-        system
-            .try_initial()
-            .expect("initial states settle")
-            .iter()
-            .all(|state| {
-                !system
-                    .successors(state)
-                    .expect("expands")
-                    .successors
-                    .is_empty()
-            })
-    );
+    assert!(system
+        .try_initial()
+        .expect("initial states settle")
+        .iter()
+        .all(|state| {
+            !system
+                .successors(state)
+                .expect("expands")
+                .successors
+                .is_empty()
+        }));
 }
 
 /// FR-882-AC-4 (TC-2506): a checked Boolean attempt binder is present while
@@ -2632,8 +2739,11 @@ fn no_required_construct_settles_unsupported() {
                 let text = crate::litmus::contracts()
                     + &crate::litmus::protocol("SB", run)
                     + crate::litmus::NO_BOTH_ZERO;
-                let case = crate::weak_memory::Case::new(&text);
-                let selection = [crate::weak_memory::select("SB::Both", MemoryModelName::Tso)];
+                let case = crate::weak_memory_support::Case::new(&text);
+                let selection = [crate::weak_memory_support::select(
+                    "SB::Both",
+                    MemoryModelName::Tso,
+                )];
                 let refused = case.system(&selection, Sc).err();
                 assert!(matches!(
                     refused,
@@ -2708,4 +2818,67 @@ fn an_attempt_binder_read_is_checked_against_the_record() {
             assert_eq!(at.as_deref(), Some("t"), "{run}: at the read");
         }
     }
+}
+
+/// FR-255-AC-49 (TC-721): a conformance counterexample found under a caller's
+/// `max_live_instances` replays under it: a deadlock of four live instances
+/// replays at a budget of 4 and not at the published 3.
+#[trace("TC-721", "FR-255-AC-49")]
+#[test]
+fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
+    use fsl_analyze::protocol_analysis::conformance::{
+        replay_counterexample, ConformanceCounterexample, ConformanceReplay,
+    };
+
+    let world = World::new(&stuck(), &["c"], &[0]);
+    let subject = world.subject();
+    let system = sc_system(&subject).with_max_live_instances(4);
+    let mut state = system
+        .initial_iter()
+        .next()
+        .expect("an initial state")
+        .expect("it is built");
+    let mut prefix = Vec::new();
+    for _ in 0..4 {
+        let (expansion, _) = system.successors_bounded(&state).expect("successors");
+        let (transition, next) = expansion
+            .successors
+            .into_iter()
+            .find(|(transition, _)| transition.kind() == StepKind::Activate)
+            .expect("an activation");
+        let (_, post_state) = system.state_key(&next).expect("a key");
+        prefix.push(fsl_replay::ModelStep {
+            transition,
+            post_state,
+            delay: None,
+        });
+        state = next;
+    }
+    let found = TemporalCounterexample::<ProtocolTransition> {
+        initial_state: 0,
+        prefix,
+        over_binding: None,
+        fairness: Vec::new(),
+        kind: CounterexampleKind::Deadlock,
+        lasso: None,
+        blocked: SubjectSystem::blocked(&system, &state, &[]).expect("blocked"),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let payload = ConformanceCounterexample::Protocol(Box::new(found));
+    let replay = |bound| {
+        replay_counterexample(
+            &subject,
+            &payload,
+            bound,
+            ReplayLimits::default(),
+            &Cancel::new(),
+        )
+    };
+    assert_eq!(
+        replay(Some(4)).expect("replays"),
+        ConformanceReplay::Reproduced
+    );
+    assert!(replay(None).is_err(), "the fourth activation is over 3");
 }

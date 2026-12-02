@@ -6,7 +6,10 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_eval::{FamilyOutcome, FamilyResult};
+use filament_checked::model::domain_package::DomainPackageRef;
+use filament_eval::{
+    CallFailure, ExecutionBackendChoice, FamilyOutcome, FamilyResult, SessionLimits,
+};
 use filament_exact::{
     CollectionKind, EffectiveId, FieldValue, IllTypedCause, Meter, ObjectId, ObjectReference,
     Outcome, Value, ValueType,
@@ -15,17 +18,18 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
 use filament_semantic_value::object_closure::ObjectClosure;
+use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, SuppliedBackends};
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_foundation::diagnostic::category_of;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    checked_dispatch_operation, CheckCause, CheckedGraph, DispatchRoot, DispatchTable,
-    OperationClauses, PackageDeclarations,
+    checked_dispatch_operation, CheckCause, DispatchRoot, DispatchTable, OperationClauses,
+    PackageDeclarations,
 };
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, DomainPackageRef};
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
 use fsl_semantics::model::intake::SelectedModel;
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -34,6 +38,7 @@ use fsl_semantics::model::population::{
     admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
     PopulationMember,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const A: &str = "ix://test/orders/A";
@@ -144,10 +149,12 @@ fn declarations_over(
     guard: bool,
     wobble: bool,
 ) -> (PackageDeclarations, EffectiveView, String) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let view = view_over(wobble);
     let selection = view.model_selection();
     let source = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nprofile p = \"filament.protocol.finite-global/v1\";\nmodel M = {:?};\nfunction Guard using v(): Boolean pure {{ {guard} }}\nfunction Body using v(): Boolean pure {{ true }}\n{body}\n", selection.identity);
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "sm1"),
         "sm1.native",
         source.as_bytes(),
@@ -210,7 +217,7 @@ fn declarations_over(
         declarations.source.clone(),
         "fixture".to_owned(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .expect("main's dispatch bridge links the declared query");
     let offset = declarations.functions.len();
@@ -367,11 +374,11 @@ fn five_source_model_forms_have_the_declared_nodes_and_types() {
     assert_eq!(dispatch.function_state(candidate.body).unwrap().name, READY);
 }
 
-#[trace("TC-790", "FR-300-AC-2")]
+#[trace("TC-790", "FR-300-AC-2", "FR-363-AC-9")]
 #[test]
 fn five_negative_source_units_refuse_at_s3_with_owned_raw_catalog_pairs_and_loci() {
     for (body, raw_code, raw_cause, authored) in [
-        ("function F using v(r: M::A): Boolean pure { deref(r).missing }", "ill_typed", "type-mismatch", "missing"),
+        ("function F using v(r: M::A): Boolean pure { deref(r).missing }", "missing_declaration", "missing-name", "missing"),
         // The undeclared target remains covered by
         // `tc790_all_instances_missing_target_type_refuses_during_assembly` at S2;
         // this row is TC-790's distinct admitted non-population S3 control.
@@ -445,17 +452,23 @@ fn available_source_attribute_and_reaches_have_declared_nodes_and_types() {
 }
 
 /// Successful native source assembly followed by an owned S3 refusal.
-#[trace("TC-790", "FR-300-AC-2")]
+#[trace("TC-790", "FR-300-AC-2", "FR-363-AC-9")]
 #[test]
 fn available_source_attribute_and_reaches_negatives_have_owned_raw_pairs_and_loci() {
-    for (body, authored, expected_cause, expected_code) in [
+    for (body, authored, mut expected_cause, expected_code) in [
         (
-            // FR-056-AC-9 preserves an ill_typed check refusal for a field
-            // absent from the effective static type (deref(g).nope).
+            // FR-056-AC-9, FR-363-AC-9: an absent model field after `deref`
+            // is a missing_declaration check refusal keeping its qualified
+            // owner, spelling and token span. The span is the token's place
+            // in the compiled source, set below.
             "function F using v(r: M::A): Boolean pure { deref(r).missing }",
             "missing",
-            CheckCause::IllTyped(IllTypedCause::TypeMismatch),
-            ("ill_typed", "type-mismatch"),
+            CheckCause::UnknownField {
+                owner: "M::A".into(),
+                field: "missing".into(),
+                span: None,
+            },
+            ("missing_declaration", "missing-name"),
         ),
         (
             // FR-104-AC-4: `flag` is a declared Boolean field, so it is
@@ -497,6 +510,13 @@ fn available_source_attribute_and_reaches_negatives_have_owned_raw_pairs_and_loc
         ),
     ] {
         let (declarations, _, source) = declarations(body, true);
+        if let CheckCause::UnknownField { span, .. } = &mut expected_cause {
+            let start = source.find("deref(r).missing").unwrap() + "deref(r).".len();
+            *span = Some(fsl_foundation::Span {
+                start,
+                end: start + "missing".len(),
+            });
+        }
         let regions = declarations.regions();
         let refusals = declarations
             .check(CheckMode::Linked, CheckingLimits::default(),
@@ -526,6 +546,7 @@ fn available_source_attribute_and_reaches_negatives_have_owned_raw_pairs_and_loc
 #[trace("TC-790", "FR-091-AC-8")]
 #[test]
 fn tc790_all_instances_missing_target_type_refuses_during_assembly() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let view = view();
     let selection = view.model_selection();
     let source = format!(
@@ -533,6 +554,7 @@ fn tc790_all_instances_missing_target_type_refuses_during_assembly() {
         selection.identity,
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "sm1"),
         "sm1.native",
         source.as_bytes(),
@@ -600,6 +622,87 @@ pub(crate) fn objects(
     let objects =
         ObjectEnvironment::new(ObjectClosure::new(graph.scope().types(), world, &[]).unwrap());
     (objects, present, absent)
+}
+
+/// TC-1121 FR-403-AC-11: raise an absent-key state-model result through the
+/// explicit no_std entry so the aggregate can inspect its catalog prefix and
+/// identity fields.
+pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
+    let (graph, view) = graph(
+        "function F using v(p: Population<M::A>[3], r: M::A): M::A pure { lookup<M::A>(p,r) absent undefined }",
+        true,
+    );
+    let (objects, _present, absent) = objects(&graph, &view);
+    let document = PopulationDocument {
+        model_identity: view.model_selection().identity.clone(),
+        members: vec![PopulationMember {
+            object: "present".to_owned(),
+            type_identity: key(A),
+            field_values: Vec::new(),
+        }],
+    };
+    let binding = match admit_binding(
+        &view,
+        &document,
+        &key(POPULATION),
+        GeneralizationClosure::Closed,
+        Some(3),
+        &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+    ) {
+        AdmissionOutcome::Admitted(binding) => binding,
+        other => panic!("population admission: {other:?}"),
+    };
+    let objects = objects.with_population(binding.clone()).unwrap();
+    let package = CheckedPackage::link(graph);
+    let request = ExecuteRequest {
+        selection: ExecuteSelection::Function {
+            name: QualifiedName::unqualified("F").expect("function name"),
+            arguments: vec![
+                Value::Population(binding.population_id()),
+                Value::Reference(absent),
+            ],
+            environment: objects,
+        },
+        backend: ExecutionBackendChoice::Interpreter,
+    };
+    let limits = ExecuteLimits {
+        accounting: fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+        prepare: fsl_eval::execution::PrepareLimits::default(),
+        session: SessionLimits::default(),
+    };
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        filament_exact::Cancel::new(),
+    )
+    .expect("supplied run initializes");
+    let evaluation = fsl_eval::execution::execute(
+        &package,
+        &request,
+        &SuppliedBackends::default(),
+        &limits,
+        &mut run,
+        &filament_exact::Cancel::new(),
+    )?;
+    let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) = evaluation.outcome else {
+        panic!(
+            "expected state-model Undefined, got {:?}",
+            evaluation.outcome
+        );
+    };
+    let record = cause.undefined_record();
+    assert_eq!(record.reason.as_str(), "absent-key");
+    assert_eq!(record.fields.get("key").map(String::as_str), Some("absent"));
+    let binding_identity = binding.population_id().node().to_string();
+    assert_eq!(
+        record.fields.get("binding").map(String::as_str),
+        Some(binding_identity.as_str())
+    );
+    assert_eq!(cause.catalog_prefix(), Some("state-model"));
+    assert_eq!(
+        fsl_semantics::family::FamilyKind::StateModel.catalog_code_prefix(),
+        "state-model"
+    );
+    Ok(())
 }
 
 #[trace("TC-792", "FR-301-AC-1")]
@@ -714,12 +817,13 @@ fn source_state_clause_retains_false_selected_precondition_as_model_undefined() 
     }
 }
 
-/// FR-107-AC-19/-20: an undefined precondition remains in the returned
-/// results while later preconditions are evaluated; postconditions are
-/// skipped unless every precondition completes true.
+/// FR-107-AC-19/-20: the first precondition that is not `Completed(true)`,
+/// an undefined one included, ends the preconditions, so a later one has no
+/// entry; postconditions are skipped unless every precondition completes
+/// true.
 #[trace("TC-1039", "FR-107-AC-19", "FR-107-AC-20")]
 #[test]
-fn clause_sets_report_undecided_preconditions_and_skip_postconditions() {
+fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     use fsl_eval::value::ClauseSetOutcome;
     use fsl_semantics::model::observation::{
         document_reference, ClauseSelectionInput, SelectedObject,
@@ -821,23 +925,19 @@ fn clause_sets_report_undecided_preconditions_and_skip_postconditions() {
             &[(g_name.clone(), &g), (f_name.clone(), &f)],
             fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
         )
-        .expect("the two admitted preconditions evaluate");
+        .expect("the two admitted preconditions are accepted");
     assert_eq!(
         together
             .results
             .iter()
             .map(|entry| entry.name.to_string())
             .collect::<Vec<_>>(),
-        ["F", "G"]
+        ["F"]
     );
     assert!(matches!(
         &together.results[0].evaluation.evaluation.outcome,
         FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause))
             if cause.undefined_record().reason.as_str() == "precondition-false"
-    ));
-    assert!(matches!(
-        &together.results[1].evaluation.evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
     ));
     assert_eq!(together.outcome, ClauseSetOutcome::Undecided);
 
@@ -1267,6 +1367,7 @@ fn population_queries_are_typed_to_the_queried_type_and_the_declared_maximum() {
 #[trace("FSpec-TC-198", "FSpec-FR-153-AC-8")]
 #[test]
 fn a_population_binding_over_a_non_object_target_refuses_type_mismatch() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let view = view();
     let selection = view.model_selection();
     let source = format!(
@@ -1274,6 +1375,7 @@ fn a_population_binding_over_a_non_object_target_refuses_type_mismatch() {
         selection.identity,
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "sm1"),
         "sm1.native",
         source.as_bytes(),

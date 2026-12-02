@@ -18,8 +18,8 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::Code;
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
-use fsl_foundation::source::provenance::OccurrenceKey;
 
 use crate::composite::{CompositeIdentity, EqualityOutcome};
 use crate::execute::ReplayRefusal;

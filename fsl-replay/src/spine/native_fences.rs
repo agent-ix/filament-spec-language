@@ -137,6 +137,7 @@ impl FenceCheckCause {
 
 /// Check every native fence with the request's caller law (FR-767-AC-11).
 /// A refused body does not prevent checking other fences.
+#[ix_trace_rs::implements("NFR-141-AC-10")]
 pub fn check_native_fences(
     request: &NativeFenceRequest<'_>,
     limits: CheckLimits,

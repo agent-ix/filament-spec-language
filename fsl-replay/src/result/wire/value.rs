@@ -48,7 +48,7 @@ mod tests {
         let mut declarations = fsl_semantics::check::PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = TypeEnvironment::new(
             [CompositeDeclaration::new(
@@ -193,7 +193,7 @@ mod tests {
         let mut declarations = fsl_semantics::check::PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         let package = CheckedPackage::link(
@@ -1060,7 +1060,8 @@ impl ScalarWire {
             | Value::Bytes(_)
             | Value::JsonObject(_)
             | Value::Uuid(_)
-            | Value::Timestamp(_) => return None,
+            | Value::Timestamp(_)
+            | Value::UnavailableSequenceOccurrence => return None,
         })
     }
 
@@ -1455,6 +1456,7 @@ pub(super) fn validate_element_shape(node: NodeRef<'_>) -> Result<(), CauseCodec
 
 /// Validate the closed kernel Boolean value form used as a comparison
 /// record's deciding element.
+#[ix_trace_rs::string_edge]
 pub(super) fn validate_boolean_element_shape(node: NodeRef<'_>) -> Result<(), CauseCodecError> {
     let fields = Fields::of(node, &["kind", "value"])?;
     if string_of(fields.require("kind")?)? != "boolean"

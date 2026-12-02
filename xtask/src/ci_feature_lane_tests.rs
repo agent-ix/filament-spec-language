@@ -362,7 +362,7 @@ fn aggregate_ci_disables_incremental_metadata_and_debug_symbols() {
     );
     assert_eq!(
         fs::read_to_string(recipe.directory.path().join("calls")).unwrap(),
-        "\trun\t--locked\t--package\txtask\t--\tpin-check\n\trun\t--locked\t--package\txtask\t--\tci\n",
+        "\trun\t--locked\t--package\txtask\t--\tparity\n\trun\t--locked\t--package\txtask\t--\tpin-check\n\trun\t--locked\t--package\txtask\t--\tci\n",
         "the optimization preserves the aggregate Cargo command"
     );
 }
@@ -560,16 +560,19 @@ fn aggregate_reaches_default_then_all_features_without_changing_recipe_order() {
     let other_checks = [
         "conformance",
         "check-no-committed-binaries",
+        "test-deep-measurements",
         "ci-clean-build",
         "seam-probe",
         "string-edge",
         "route-lint",
+        "limit-literals",
         "checked-input",
         "refinement-versioning",
         "cargo-deny-bans",
         "ci-docs",
         "arch-lint-api-surface-fsl",
         "arch-lint-qualified-core",
+        "arch-lint-trusted-base",
         "build-no-std",
         "examples-check",
         "termination-scaling",
@@ -728,13 +731,17 @@ fn real_workspace_decisions_keep_every_package_whose_compile_changes() {
     // differs either: the exclusion invariant above proves it compiles the
     // same units in both lanes, so it is skipped.
     assert_eq!(verdict("fsl-source"), &Verdict::Skip);
-    // A package whose own features agree but which depends on a package whose
-    // resolution differs is kept, naming that dependency.
+    // The all-features lane enables fsl-analyze's own optional features, so
+    // its feature difference is the direct reason it is kept.
     assert_eq!(
         verdict("fsl-analyze"),
-        &Verdict::Run(KeepReason::DependencyResolvesDifferently {
-            dependency: "fsl-bench".to_owned(),
-        })
+        &Verdict::Run(KeepReason::OwnFeatures)
+    );
+    // `--all-features` enables test-heavy's extra unit-test modules and the
+    // allocation-counter-tests feature's optional dependency.
+    assert_eq!(
+        verdict("fsl-semantics"),
+        &Verdict::Run(KeepReason::OwnFeatures)
     );
     // The benchmark's counters feature is enabled only by the all-features lane.
     assert_eq!(verdict("fsl-bench"), &Verdict::Run(KeepReason::OwnFeatures));

@@ -336,7 +336,7 @@ fn the_selection_belongs_to_the_unit() {
         library(&[("v", VALUE)], &format!("{NOOP}\n{BODY}")),
     );
     match *compiled.expect_err("the library lacks the selection") {
-        CompileRefusal::Dependency { refusal, .. } => match *refusal {
+        CompileRefusal::Dependency { refusal, .. } => match *refusal.into_boxed() {
             CompileRefusal::Assembly { refusal, .. } => {
                 assert!(matches!(
                     refusal.errors[0].cause,

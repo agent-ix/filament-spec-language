@@ -4,9 +4,10 @@
 //!
 //! These live in `fsl-cst` because `fsl-cst` depends on `fsl-foundation`; the
 //! reader properties are in `fsl-foundation/tests/source_bytes.rs`.
-use fsl_cst::{Limits, ParsedSource};
-use fsl_foundation::SourceIdentity;
+use fsl_cst::{CompleteCause, CompleteCode, Limits, ParsedSource};
+use fsl_foundation::{Phase, SourceIdentity, Span};
 use fsl_proptest_policy as prop;
+use ix_trace_rs::trace;
 use proptest::prelude::*;
 
 const HOST: &str = "language \"ix:native\" edition \"1-draft\";\r\n// note\n/* block */ profile v = \"filament.value.complete/v1\";\nfunction f using v(x: Integer): Integer pure { x + 1 }\n";
@@ -50,7 +51,9 @@ fn byte_strings() -> BoxedStrategy<Vec<u8>> {
 }
 
 fn parse(bytes: &[u8]) -> Result<ParsedSource, ()> {
+    let context = fsl_cst::ParserContext::new();
     fsl_cst::parse(
+        &context,
         SourceIdentity::new("agent-ix", "source-bytes"),
         "generated.native",
         bytes,
@@ -147,18 +150,60 @@ fn dropped_byte_is_caught() {
     }
 }
 
-/// Provenance: QSL-2059 negative. A characterization, not a requirement test: no requirement
-/// in `spec/` states the lexical rule for line terminators (FR-001 refuses only invalid UTF-8, a
-/// BOM and NUL at read, so a bare CR is read unchanged; `fsl-cst`'s lexer skips `\r\n` but not a
-/// bare `\r`). The test records that the parser refuses it, with a located diagnostic. It carries
-/// no `#[trace]` tag until a requirement covers it.
+/// FR-002-AC-10: LF and CRLF separate declarations; a bare CR is a located lexical refusal.
+#[trace("TC-012", "FR-002-AC-10")]
 #[test]
 fn bare_cr_is_refused_by_the_parser() {
-    let parsed = parse(b"language \"ix:native\" edition \"1-draft\";\rprofile v = \"x\";\n")
-        .expect("the reader keeps a bare CR");
+    let lf = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"x\";\n";
+    let crlf = b"language \"ix:native\" edition \"1-draft\";\r\nprofile v = \"x\";\r\n";
+
+    for (name, bytes) in [("LF", lf.as_slice()), ("CRLF", crlf.as_slice())] {
+        let parsed = parse(bytes).unwrap_or_else(|_| panic!("the {name} source is valid UTF-8"));
+        assert!(parsed.is_admissible(), "{name}: {:?}", parsed.diagnostics());
+        assert_eq!(parsed.source().text().as_bytes(), bytes, "{name} source");
+        assert_eq!(
+            parsed.cst().source().text().as_bytes(),
+            bytes,
+            "{name} CST source"
+        );
+    }
+
+    let bare_cr = b"language \"ix:native\" edition \"1-draft\";\rprofile v = \"x\";\n";
+    let parsed = parse(bare_cr).expect("the reader keeps a bare CR");
     assert!(
         !parsed.is_admissible(),
         "a bare CR parsed as admissible source"
     );
-    assert!(!parsed.diagnostics().is_empty());
+    assert_eq!(
+        parsed.source().text().as_bytes(),
+        bare_cr,
+        "original source bytes"
+    );
+    assert_eq!(
+        parsed.cst().source().text().as_bytes(),
+        bare_cr,
+        "original CST source bytes"
+    );
+
+    let cr_start = bare_cr
+        .iter()
+        .position(|byte| *byte == b'\r')
+        .expect("the bare CR");
+    let cr_span = Span {
+        start: cr_start,
+        end: cr_start + 1,
+    };
+    let diagnostic = parsed
+        .diagnostics()
+        .iter()
+        .find(|diagnostic| diagnostic.byte_span() == Some(cr_span))
+        .expect("a diagnostic at the bare CR");
+    assert_eq!(
+        (diagnostic.phase, diagnostic.code, diagnostic.cause),
+        (
+            Phase::Lex,
+            CompleteCode::InvalidSyntax,
+            CompleteCause::InvalidToken
+        )
+    );
 }

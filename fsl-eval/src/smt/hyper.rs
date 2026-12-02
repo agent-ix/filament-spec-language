@@ -17,12 +17,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Not;
 
-use filament_exact::{Integer, Meter, ValueType};
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::temporal::{
+    CheckedFormula, FormulaNode, FormulaNodeId, UnaryTemporal,
+};
+use filament_exact::{Integer, Meter};
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::{
-    CheckedFormula, CheckedHyperClause, FormulaNode, FormulaNodeId, UnaryTemporal,
-};
 use fsl_semantics::model::clause_observation::Observation;
 
 use crate::hyper::{CheckedStepMatch, MatchReading, ParameterBinding, StepLabel, StepMatch};
@@ -47,7 +48,7 @@ pub struct HyperScriptRequest<'r, 'a> {
     /// package.
     pub subjects: &'r [ModelSubject<'a>],
     /// One `(parameter, key)` pair per object parameter, in parameter order,
-    /// each key in the parameter's universe.
+    /// each key an instance of its parameter.
     pub instance: &'r [(String, String)],
     /// The budget `μ_U` is evaluated against.
     pub meter: &'r mut Meter,
@@ -93,10 +94,21 @@ pub fn encode_hyper_script(
     } = request;
     let limits = &encoding;
     let name = clause.name();
+    let first_package = subjects
+        .first()
+        .ok_or_else(|| fault("one subject for each alias"))?
+        .simulation
+        .input
+        .source_package()
+        .ok_or_else(|| fault("hyper-encoding-reads-source-forms"))?;
+    let source_graph = first_package.graph();
+    let aliases = clause.identity().aliases();
+    let parameter_aliases = fsl_semantics::source::hyper_parameter_aliases(source_graph, name)
+        .ok_or_else(|| fault("source parameter aliases resolve by clause name"))?;
 
     // A subject FR-120 does not admit is `subject-binding` at its alias.
     let mut systems = Vec::new();
-    for (index, alias) in clause.aliases().iter().enumerate() {
+    for (index, alias) in aliases.iter().enumerate() {
         let subject = subjects
             .get(index)
             .ok_or_else(|| fault("one subject for each alias"))?;
@@ -106,7 +118,7 @@ pub fn encode_hyper_script(
             })?;
         systems.push(system);
     }
-    if !clause.body().is_safety() {
+    if !fsl_semantics::source::hyper_is_safety(source_graph, name).unwrap_or(false) {
         return Err(Refusal::HyperBody {
             clause: name.to_owned(),
         }
@@ -127,9 +139,10 @@ pub fn encode_hyper_script(
     let mut dense = Vec::new();
     for quantifier in quantifiers {
         let slot = clause
+            .identity()
             .aliases()
             .iter()
-            .position(|alias| *alias == quantifier.alias)
+            .position(|alias| *alias == quantifier.model_alias())
             .ok_or_else(|| fault("a quantifier names an alias of the clause"))?;
         let at = match used.iter().position(|seen| *seen == slot) {
             Some(at) => at,
@@ -148,7 +161,7 @@ pub fn encode_hyper_script(
         symbolics.push(system.symbolic()?);
     }
 
-    let property = shape(clause.body());
+    let property = shape(clause.formula());
 
     // `too-large` for `constants`, over every copy.
     let depth = kind.depth();
@@ -199,7 +212,7 @@ pub fn encode_hyper_script(
             symbolic,
             layout,
             apps,
-            &StateCopy::hyper(0, &quantifier.variable),
+            &StateCopy::hyper(0, quantifier.variable()),
             false,
             limits.max_candidates,
         );
@@ -235,23 +248,32 @@ pub fn encode_hyper_script(
     }
     let universal = clause.mu_universal();
     let mut bindings = Vec::new();
-    for (parameter, (_, key)) in clause.parameters().iter().zip(instance) {
+    if parameter_aliases.len() != clause.parameters().len() {
+        return Err(fault("source and evaluator parameter orders agree"));
+    }
+    for ((parameter, alias), (_, key)) in clause
+        .parameters()
+        .iter()
+        .zip(&parameter_aliases)
+        .zip(instance)
+    {
         let slot = clause
+            .identity()
             .aliases()
             .iter()
-            .position(|alias| *alias == parameter.alias)
+            .position(|candidate| candidate == alias)
             .ok_or_else(|| fault("a parameter names an alias of the clause"))?;
         let listed = systems
             .get(slot)
             .ok_or_else(|| fault("a system for each alias"))?
-            .instances(&ValueType::Reference(parameter.population.object()))
+            .hyper_bindable(parameter.object())
             .map_err(|_| fault("an instance the identity checks list"))?;
         let bound = listed
             .into_iter()
             .find(|candidate| candidate.key == *key)
             .ok_or_else(|| fault("an instance the identity checks list"))?;
         bindings.push(ParameterBinding {
-            parameter: parameter.name.clone(),
+            parameter: parameter.name().to_owned(),
             instance: bound,
         });
     }
@@ -267,13 +289,6 @@ pub fn encode_hyper_script(
             ));
         }
     }
-    let first_package = subjects
-        .first()
-        .ok_or_else(|| fault("one subject for each alias"))?
-        .simulation
-        .input
-        .source_package()
-        .ok_or_else(|| fault("hyper-encoding-reads-source-forms"))?;
     let matcher = CheckedStepMatch::new(first_package, clause);
     let mut kept: Vec<Joint> = Vec::new();
     let mut digits = vec![0usize; variables];
@@ -288,13 +303,11 @@ pub fn encode_hyper_script(
                 .collect()
         };
         let refused = |conjunct: usize, digits: &[usize]| -> SmtEncodingRefusal {
-            let Some(predicate) = universal.get(conjunct) else {
+            if universal.get(conjunct).is_none() {
                 return fault("a refused conjunct is a conjunct of mu_universal");
-            };
-            let site = match &predicate.condition().0.location().origin {
-                Origin::TypeDeclaration { name } => name.clone(),
-                _ => format!("hyper match {conjunct}"),
-            };
+            }
+            let site = fsl_semantics::source::hyper_match_site(source_graph, name, conjunct)
+                .unwrap_or_else(|| format!("hyper match {conjunct}"));
             Refusal::MatchConjunct {
                 clause: name.to_owned(),
                 conjunct,
@@ -371,7 +384,7 @@ pub fn encode_hyper_script(
         Some((operand, atoms)) => Property::Predicate(operand, atoms),
         None => Property::Monitor(
             match MonitorTable::over(
-                clause.body(),
+                clause.formula(),
                 clause.profile(),
                 limits.max_monitor_atoms,
                 limits.max_monitor_states,
@@ -404,7 +417,7 @@ pub fn encode_hyper_script(
         limits,
         variables: quantifiers
             .iter()
-            .map(|quantifier| quantifier.variable.as_str())
+            .map(|quantifier| quantifier.variable())
             .collect(),
         dense,
         symbolics: &symbolics,
@@ -448,7 +461,7 @@ fn shape(body: &CheckedFormula) -> Option<(FormulaNodeId, Vec<FormulaNodeId>)> {
     while let Some(id) = pending.pop() {
         match nodes.get(id.index())? {
             FormulaNode::Constant(_) => {}
-            FormulaNode::Holds { .. } => {
+            FormulaNode::Holds => {
                 atoms.insert(id.index());
             }
             FormulaNode::Not(only) => pending.push(*only),
@@ -528,11 +541,11 @@ impl Product<'_, '_> {
 
     /// Every `holds` node of the body.
     fn holds(&self) -> Vec<FormulaNodeId> {
-        let body = self.clause.body();
+        let body = self.clause.formula();
         body.nodes()
             .iter()
             .enumerate()
-            .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
+            .filter(|(_, node)| matches!(node, FormulaNode::Holds))
             .filter_map(|(index, _)| body.node_id(index))
             .collect()
     }
@@ -543,12 +556,13 @@ impl Product<'_, '_> {
     /// in the copy of the component `component_reads` records for it.
     fn atom(&self, atom: FormulaNodeId, position: u64) -> Result<(Term, Term), SmtEncodingRefusal> {
         let clause = self.clause;
-        let (condition, slots) = clause
-            .condition(atom)
-            .ok_or_else(|| fault("a holds atom has a condition"))?;
-        let reads = clause
-            .component_reads(atom)
-            .ok_or_else(|| fault("a holds atom has component reads"))?;
+        let graph = self.symbolic(0)?.package.graph();
+        let (condition, slots) =
+            fsl_semantics::source::hyper_condition(graph, clause.name(), atom.index())
+                .ok_or_else(|| fault("a holds atom has a condition"))?;
+        let reads =
+            fsl_semantics::source::hyper_component_reads(graph, clause.name(), atom.index())
+                .ok_or_else(|| fault("a holds atom has component reads"))?;
         if slots != clause.atom_slots().len() {
             return Err(fault("a condition binds one value for each atom slot"));
         }
@@ -556,9 +570,9 @@ impl Product<'_, '_> {
         for slot in clause.atom_slots() {
             let at = *self
                 .dense
-                .get(slot.trace)
+                .get(slot.trace())
                 .ok_or_else(|| fault("an atom slot names a trace variable"))?;
-            bound.push(Some(Sym::Object(self.object(at, slot.parameter)?)));
+            bound.push(Some(Sym::Object(self.object(at, slot.parameter())?)));
         }
         let site = match &condition.location().origin {
             Origin::TypeDeclaration { name } => name.clone(),
@@ -601,7 +615,7 @@ impl Product<'_, '_> {
             .get(parameter)
             .ok_or_else(|| fault("an atom slot names a parameter"))?;
         let key = self
-            .instance_key(&declared.name)
+            .instance_key(declared.name())
             .ok_or_else(|| fault("the instance binds every parameter"))?;
         self.symbolics
             .get(at)
@@ -913,24 +927,24 @@ impl Product<'_, '_> {
         operand: FormulaNodeId,
         atoms: &BTreeMap<usize, Term>,
     ) -> Result<Term, SmtEncodingRefusal> {
-        let nodes = self.clause.body().nodes();
+        let nodes = self.clause.formula().nodes();
         let mut values: Vec<Option<Term>> = vec![None; nodes.len()];
         // The arena puts an operator before its operands, so one pass from
         // the end reaches every operand before its operator.
         for index in (operand.index()..nodes.len()).rev() {
-            let value = |at: &FormulaNodeId| values.get(at.index()).cloned().flatten();
+            let value = |at: FormulaNodeId| values.get(at.index()).cloned().flatten();
             let term = match &nodes[index] {
                 FormulaNode::Constant(constant) => Some(Term::literal(*constant)),
-                FormulaNode::Holds { .. } => atoms.get(&index).cloned(),
-                FormulaNode::Not(only) => value(only).map(Not::not),
-                FormulaNode::And(left, right) => value(left)
-                    .zip(value(right))
+                FormulaNode::Holds => atoms.get(&index).cloned(),
+                FormulaNode::Not(only) => value(*only).map(Not::not),
+                FormulaNode::And(left, right) => value(*left)
+                    .zip(value(*right))
                     .map(|(l, r)| Term::all([l, r])),
-                FormulaNode::Or(left, right) => value(left)
-                    .zip(value(right))
+                FormulaNode::Or(left, right) => value(*left)
+                    .zip(value(*right))
                     .map(|(l, r)| Term::any([l, r])),
                 FormulaNode::Implies(left, right) => {
-                    value(left).zip(value(right)).map(|(l, r)| l.implies(r))
+                    value(*left).zip(value(*right)).map(|(l, r)| l.implies(r))
                 }
                 _ => None,
             };

@@ -20,9 +20,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{EffectiveId, ValueType};
 use fsl_foundation::source::provenance::RawSourceRef;
+use ix_trace_rs::implements;
 
 use super::lowering::AdmittedModel;
-use crate::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::DomainPackageRef;
 
 /// What one package-owned type name `M::T` names.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -228,6 +229,35 @@ impl ModelSpellings {
             .collect()
     }
 
+    /// Whether `unit` selects more than one distinct package unit with the
+    /// bare member name `name`. Bare quantity names cannot choose between
+    /// those linked unit identities (FSpec FR-142-AC-13).
+    #[implements("FR-091-AC-44")]
+    pub(crate) fn has_ambiguous_unit_member(
+        &self,
+        unit: Option<&RawSourceRef>,
+        name: &str,
+    ) -> bool {
+        let Some(packages) = unit
+            .or(self.primary.as_ref())
+            .and_then(|unit| self.units.get(unit))
+        else {
+            return false;
+        };
+        let mut candidates = Vec::new();
+        for package in packages
+            .values()
+            .filter_map(|index| self.packages.get(*index))
+        {
+            if let Some(candidate) = package.units.get(name) {
+                if !candidates.contains(candidate) {
+                    candidates.push(candidate.clone());
+                }
+            }
+        }
+        candidates.len() > 1
+    }
+
     /// The package `unit` (the primary unit when `None`) binds its model
     /// alias `alias` to; `None` when the unit binds no admitted model alias
     /// `alias`.
@@ -247,6 +277,32 @@ impl ModelSpellings {
         alias: &str,
     ) -> Option<&DomainPackageRef> {
         self.package(unit, alias).map(|package| &package.selection)
+    }
+
+    /// Whether `unit` (the primary unit when `None`) reads its model alias
+    /// of `model` as `model`: two units may bind one alias to two packages
+    /// (FR-480 "Selections and imports"), so an admitted model on another
+    /// package than the unit's own binding is not the unit's. A source
+    /// model, and an alias the unit does not bind, are read as before.
+    #[implements("FR-480-AC-20")]
+    pub(crate) fn reads(&self, unit: Option<&RawSourceRef>, model: &AdmittedModel) -> bool {
+        match model.alias() {
+            None | Some(super::source_model::ALIAS) => true,
+            Some(alias) => self
+                .selection(unit, alias)
+                .is_none_or(|selection| selection.identity == model.selection().identity),
+        }
+    }
+
+    /// The package identity `unit` (the primary unit when `None`) binds its
+    /// model alias `alias` to.
+    pub(crate) fn package_identity(
+        &self,
+        unit: Option<&RawSourceRef>,
+        alias: &str,
+    ) -> Option<&str> {
+        self.selection(unit, alias)
+            .map(|selection| selection.identity.as_str())
     }
 
     /// The model of `models` that `unit` (the primary unit when `None`)
@@ -368,6 +424,23 @@ impl ModelSpellings {
         }
     }
 
+    /// The type's declared model spelling, independent of a source import
+    /// alias. Source-model types keep their one-segment name.
+    #[implements("FR-363-AC-9")]
+    pub(crate) fn object_type_name(
+        &self,
+        unit: Option<&RawSourceRef>,
+        object: &EffectiveId,
+    ) -> Option<String> {
+        self.declared_aliases(unit).iter().find_map(|alias| {
+            let package = self.package(unit, alias)?;
+            package.names.iter().find_map(|(member, name)| {
+                (name.object.as_ref() == Some(object))
+                    .then(|| super::source_model::qualified(alias, member))
+            })
+        })
+    }
+
     /// Whether `name`, written in `unit`, names a package-owned type through
     /// the unit's model alias.
     pub(crate) fn declares(&self, unit: Option<&RawSourceRef>, name: &str) -> bool {
@@ -375,9 +448,86 @@ impl ModelSpellings {
     }
 }
 
-#[cfg(test)]
+/// A table of per-model declarations keyed by the model alias and the
+/// identity of the package the alias selects. Two units may bind one alias
+/// to two packages (FR-480 "Selections and imports"), so the alias alone
+/// does not name a model; the source models of one package's several units
+/// share an alias and a package and join under that one key (FR-569).
+#[derive(Clone, Debug)]
+pub(crate) struct PackageTable<V>(BTreeMap<String, BTreeMap<String, V>>);
+
+impl<V> Default for PackageTable<V> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+impl<V> PackageTable<V> {
+    /// The package a table keys `alias` on `package` by: the source models of a
+    /// package's several units each carry their own identity, but are one model
+    /// (FR-569), so the source alias has the one package `""`.
+    fn slot<'a>(alias: &str, package: &'a str) -> &'a str {
+        if alias == super::source_model::ALIAS {
+            ""
+        } else {
+            package
+        }
+    }
+
+    /// The entry of `alias` on `package`, created empty when absent.
+    pub(crate) fn entry(&mut self, alias: &str, package: &str) -> &mut V
+    where
+        V: Default,
+    {
+        self.0
+            .entry(alias.to_owned())
+            .or_default()
+            .entry(Self::slot(alias, package).to_owned())
+            .or_default()
+    }
+
+    /// Record `value` as the entry of `alias` on `package`.
+    pub(crate) fn insert(&mut self, alias: &str, package: &str, value: V) {
+        self.0
+            .entry(alias.to_owned())
+            .or_default()
+            .insert(Self::slot(alias, package).to_owned(), value);
+    }
+
+    /// The entry of `alias` on `package`.
+    pub(crate) fn get(&self, alias: &str, package: &str) -> Option<&V> {
+        self.0.get(alias)?.get(Self::slot(alias, package))
+    }
+
+    /// The entry of `alias` on the package the writing unit binds it to
+    /// when `package` is known, else on the only package that binds it:
+    /// `None` when several do, since the alias alone then names no model.
+    pub(crate) fn read(&self, alias: &str, package: Option<&str>) -> Option<&V> {
+        match package {
+            Some(package) => self.get(alias, package),
+            None => {
+                let mut packages = self.0.get(alias)?.values();
+                let only = packages.next()?;
+                packages.next().is_none().then_some(only)
+            }
+        }
+    }
+
+    /// Whether some package binds `alias`.
+    pub(crate) fn contains_alias(&self, alias: &str) -> bool {
+        self.0.contains_key(alias)
+    }
+
+    /// Every alias, with its entries by package identity.
+    pub(crate) fn aliases(&self) -> impl Iterator<Item = (&String, &BTreeMap<String, V>)> {
+        self.0.iter()
+    }
+}
+
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
 
     fn source(identity: &str) -> RawSourceRef {
         RawSourceRef::new("repo".to_owned(), identity.to_owned()).expect("a source reference")
@@ -394,6 +544,43 @@ mod tests {
             types: vec![value_type],
             ..ModelName::default()
         }
+    }
+
+    /// FR-363-AC-9: a one-segment source-model type remains bare.
+    #[test]
+    #[trace("FR-363-AC-9")]
+    fn a_source_model_object_type_name_keeps_its_single_segment_spelling() {
+        let object = EffectiveId::new(
+            None,
+            filament_exact::OriginalDeclarationKey::new("source", "Account"),
+        );
+        let mut spellings = ModelSpellings::new(source("a"));
+        let package = spellings.add_package(selection("source"));
+        spellings.bind_model(
+            &source("a"),
+            super::super::source_model::ALIAS,
+            Some(package),
+        );
+        spellings.set_names(
+            package,
+            package_names(
+                super::super::source_model::ALIAS,
+                [(
+                    "Account",
+                    ModelName {
+                        object: Some(object.clone()),
+                        ..ModelName::default()
+                    },
+                )],
+            ),
+        );
+
+        assert_eq!(
+            spellings
+                .object_type_name(Some(&source("a")), &object)
+                .as_deref(),
+            Some("Account")
+        );
     }
 
     /// Unit `a` selects package 0 as `M` and `N`, unit `b` binds `N` to
@@ -475,10 +662,8 @@ mod tests {
             Spelled::Other
         );
         assert_eq!(spellings.spelled(Some(&source("a")), "T"), Spelled::Other);
-        assert!(
-            spellings
-                .types(Some(&source("c")), "M::T", &table)
-                .is_empty()
-        );
+        assert!(spellings
+            .types(Some(&source("c")), "M::T", &table)
+            .is_empty());
     }
 }

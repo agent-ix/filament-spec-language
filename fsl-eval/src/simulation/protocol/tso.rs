@@ -26,9 +26,11 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::protocol::AccessClass;
 use filament_exact::Value;
-use fsl_foundation::MemoryModelName;
-use fsl_semantics::check::{AccessClass, AccessOrdering};
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::AccessOrdering;
+use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 
 use super::access::location_enc;
@@ -41,8 +43,8 @@ use super::memory::{
 };
 use super::ra::{acquires, releases, CarriedView};
 use super::race::{
-    clear_read, clear_write, join_maps, set_read, set_write, AccessRecord, DataRace, RaceMap,
-    RaceSummary,
+    clear_read, clear_write, join_maps, race_map_retained_bytes, set_read, set_write, AccessRecord,
+    DataRace, RaceMap, RaceSummary,
 };
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::model::encode::{map_enc, untyped_value_enc, Canonicalizer, Enc};
@@ -152,13 +154,13 @@ impl Tso {
         post: ModelSimState,
     ) -> Written<TsoComponent> {
         let Some(buffer) = component.buffers.get(thread) else {
-            return Written::Applied(post, component.clone());
+            return Written::Applied(Box::new(post), component.clone());
         };
         if locked(access.class, access.ordering) {
             if !buffer.is_empty() {
                 return Written::Disabled;
             }
-            return Written::Applied(post, component.clone());
+            return Written::Applied(Box::new(post), component.clone());
         }
         match (access.class, access.shared) {
             (AccessClass::Store, Some(shared)) => {
@@ -179,9 +181,9 @@ impl Tso {
                         race: RaceMap::new(),
                     });
                 }
-                Written::Applied(model, next)
+                Written::Applied(Box::new(model), next)
             }
-            _ => Written::Applied(unbuffered(pre, post, buffer), component.clone()),
+            _ => Written::Applied(Box::new(unbuffered(pre, post, buffer)), component.clone()),
         }
     }
 }
@@ -362,6 +364,56 @@ impl TsoComponent {
             .or_else(|| self.race.memory.get(location).cloned())
             .unwrap_or_default()
     }
+}
+
+fn retained_thread_path_bytes(thread: &ThreadPath) -> usize {
+    thread.steps.iter().fold(
+        std::mem::size_of::<ThreadPath>().saturating_add(
+            thread
+                .steps
+                .capacity()
+                .saturating_mul(std::mem::size_of::<super::identity::PathStep>()),
+        ),
+        |bytes, step| {
+            let capacity = match step {
+                super::identity::PathStep::Branch { node, branch, .. } => {
+                    node.capacity().saturating_add(branch.capacity())
+                }
+                super::identity::PathStep::Compensation { template, .. } => template.capacity(),
+            };
+            bytes.saturating_add(capacity)
+        },
+    )
+}
+
+fn tree_map_storage<K, V>(len: usize) -> usize {
+    len.saturating_mul(
+        std::mem::size_of::<(K, V)>().saturating_add(3 * std::mem::size_of::<usize>()),
+    )
+}
+
+fn retained_race_component_bytes(race: &TsoRace) -> usize {
+    let mut bytes = tree_map_storage::<Location, RaceSummary>(race.summaries.len())
+        .saturating_add(tree_map_storage::<Location, Enc>(race.locations.len()))
+        .saturating_add(tree_map_storage::<ThreadPath, Carriers>(race.threads.len()))
+        .saturating_add(tree_map_storage::<Location, RaceMap>(race.memory.len()));
+    for summary in race.summaries.values() {
+        bytes = bytes.saturating_add(summary.retained_bytes());
+    }
+    for (thread, carriers) in &race.threads {
+        bytes = bytes
+            .saturating_add(retained_thread_path_bytes(thread))
+            .saturating_add(race_map_retained_bytes(&carriers.cur))
+            .saturating_add(race_map_retained_bytes(&carriers.acq))
+            .saturating_add(tree_map_storage::<Location, RaceMap>(carriers.rel.len()));
+        for map in carriers.rel.values() {
+            bytes = bytes.saturating_add(race_map_retained_bytes(map));
+        }
+    }
+    for map in race.memory.values() {
+        bytes = bytes.saturating_add(race_map_retained_bytes(map));
+    }
+    bytes
 }
 
 /// A thread's three summaries (ADR-025 DR-3), which play the part of RA-1's
@@ -571,6 +623,39 @@ fn unbuffered(pre: &ModelSimState, mut post: ModelSimState, buffer: &[Buffered])
 
 impl MemoryModel for Tso {
     type Component = TsoComponent;
+
+    #[implements("FR-255-AC-42")]
+    fn retained_component_bytes(&self, component: &TsoComponent) -> usize {
+        let encoded = quire_canonical::to_vec(&component.enc(), Limits::new(u64::MAX))
+            .map_or(0, |bytes| bytes.len());
+        component.buffers.iter().fold(
+            std::mem::size_of::<TsoComponent>()
+                .saturating_add(encoded)
+                .saturating_add(retained_race_component_bytes(&component.race))
+                .saturating_add(
+                    component
+                        .buffers
+                        .len()
+                        .saturating_mul(std::mem::size_of::<(ThreadPath, Vec<Buffered>)>()),
+                ),
+            |bytes, (thread, buffer)| {
+                bytes
+                    .saturating_add(retained_thread_path_bytes(thread))
+                    .saturating_add(
+                        buffer
+                            .capacity()
+                            .saturating_mul(std::mem::size_of::<Buffered>()),
+                    )
+                    .saturating_add(buffer.iter().fold(0usize, |bytes, entry| {
+                        bytes
+                            .saturating_add(std::mem::size_of::<Cell>())
+                            .saturating_add(entry.cell.key.capacity())
+                            .saturating_add(entry.cell.name.capacity())
+                            .saturating_add(entry.value.as_ref().map_or(0, Value::retained_bytes))
+                    }))
+            },
+        )
+    }
 
     /// The component's typed canonical form, written straight to bytes.
     fn key_bytes(
@@ -955,5 +1040,34 @@ impl MemoryModel for Tso {
                 true
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod retained_component_tests {
+    use super::{MemoryModel, ThreadPath, Tso, TsoComponent};
+    use ix_trace_rs::trace;
+    use quire_canonical::Limits;
+
+    #[test]
+    #[trace("FR-255-AC-42")]
+    fn retained_bytes_include_spare_store_buffer_capacity() {
+        let model = Tso::new(4);
+        let mut compact = TsoComponent::default();
+        compact.buffers.insert(ThreadPath::root(0), Vec::new());
+        let mut reserved = TsoComponent::default();
+        reserved
+            .buffers
+            .insert(ThreadPath::root(0), Vec::with_capacity(128));
+
+        let compact_encoding = quire_canonical::to_vec(&compact.enc(), Limits::new(u64::MAX))
+            .expect("empty buffers have canonical encodings");
+        let reserved_encoding = quire_canonical::to_vec(&reserved.enc(), Limits::new(u64::MAX))
+            .expect("empty buffers have canonical encodings");
+
+        assert_eq!(compact_encoding, reserved_encoding);
+        assert!(
+            model.retained_component_bytes(&reserved) > model.retained_component_bytes(&compact)
+        );
     }
 }

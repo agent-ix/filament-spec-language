@@ -33,12 +33,12 @@
 //! Work: one unit for each atom read at a position, one for each (node,
 //! position) value and one for each window position a scan reads.
 
-use filament_exact::{Charge, ChargePoint, Incomplete, Integer, Meter, NonZeroInteger, Rational};
-use fsl_foundation::bound::TimedInterval;
-use fsl_semantics::check::{
+use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause, FormulaNode,
     TemporalProfile, UnaryTemporal,
 };
+use filament_exact::{Charge, ChargePoint, Incomplete, Integer, Meter, NonZeroInteger, Rational};
+use filament_semantic_value::bound::TimedInterval;
 
 use super::letters::{AtomReading, LetterStop, TemporalLetters, UndefinedCause};
 use super::outcome::{
@@ -49,26 +49,26 @@ use super::position::{PositionRefusal, TemporalPosition};
 
 /// The named point every unit of work charges, as the step evaluator does:
 /// `temporal.visit`.
-const VISIT: ChargePoint = ChargePoint::TemporalVisit;
+pub(super) const VISIT: ChargePoint = ChargePoint::TemporalVisit;
 
 /// A finite timed trace (FR-231 "Inputs"): the time stamp of each position,
 /// in the clause binding's unit, non-negative and non-decreasing. It is a
 /// prefix of a time-divergent behaviour whose continuation is unknown.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TimedTrace {
-    stamps: Vec<Rational>,
+    pub(super) stamps: Vec<Rational>,
     /// The latest time through which a finite recording is complete.
-    through: Option<Rational>,
+    pub(super) through: Option<Rational>,
     /// The loop a timed lasso repeats forever; none for a finite prefix.
-    looping: Option<TimedLoop>,
+    pub(super) looping: Option<TimedLoop>,
 }
 
 /// The loop of a timed lasso (ADR-026 CT-2): the position its end re-enters
 /// and its total delay.
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct TimedLoop {
-    start: usize,
-    delay: Rational,
+pub(super) struct TimedLoop {
+    pub(super) start: usize,
+    pub(super) delay: Rational,
 }
 
 impl TimedTrace {
@@ -164,7 +164,11 @@ enum Tri {
 
 impl Tri {
     fn of(value: bool) -> Self {
-        if value { Self::True } else { Self::False }
+        if value {
+            Self::True
+        } else {
+            Self::False
+        }
     }
 
     fn negate(self) -> Self {
@@ -176,13 +180,18 @@ impl Tri {
     }
 
     fn flip(self, dual: bool) -> Self {
-        if dual { self.negate() } else { self }
+        if dual {
+            self.negate()
+        } else {
+            self
+        }
     }
 }
 
 /// Why evaluation stopped before a value.
 enum Stop {
     Incomplete(Incomplete),
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     Refused(TemporalRefusal),
 }
 
@@ -196,6 +205,7 @@ impl From<LetterStop> for Stop {
     fn from(stop: LetterStop) -> Self {
         match stop {
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
+            LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::Window(refusal) => Self::Refused(TemporalRefusal::Window(refusal)),
             LetterStop::Fault(internal) => Self::Refused(TemporalRefusal::Fault(internal)),
             // A timed clause is read by letters that keep a refused
@@ -441,8 +451,8 @@ impl Evaluator<'_> {
         self.charge()?;
         Ok(match node {
             FormulaNode::Constant(value) => Tri::of(*value),
-            FormulaNode::Holds { .. } => return Err(broken("atom-read-from-letters")),
-            FormulaNode::Aggregate { .. } => {
+            FormulaNode::Holds => return Err(broken("atom-read-from-letters")),
+            FormulaNode::Aggregate => {
                 return Err(broken("aggregate-atom-under-timed-profile"));
             }
             FormulaNode::Not(operand) => self.value(operand.index(), i)?.negate(),
@@ -510,7 +520,7 @@ fn read_atoms<L: TemporalLetters>(
         .nodes()
         .iter()
         .enumerate()
-        .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
+        .filter(|(_, node)| matches!(node, FormulaNode::Holds))
         .map(|(index, _)| index)
         .collect();
     let mut insufficient = None;
@@ -586,12 +596,13 @@ pub fn evaluate_timed_at<L: TemporalLetters>(
     evaluate_timed_formula_at(clause.formula(), trace, position, letters, meter)
 }
 
-/// Evaluate a checked timed probabilistic event formula at one position.
+/// [`evaluate_timed_at`] over a formula checked under the timed profile
+/// that no clause carries, such as a probabilistic claim's event.
 ///
-/// Unlike [`evaluate_timed_at`], this entry point accepts the formula owned by
-/// a checked probability claim, whose claim profile and atom binding are
-/// supplied by the caller. The same timed formula evaluator and closed-trace
-/// semantics are used.
+/// # Errors
+///
+/// A position the trace does not represent, and a formula the timed profile
+/// does not admit.
 pub fn evaluate_timed_formula_at<L: TemporalLetters>(
     formula: &CheckedFormula,
     trace: &TimedTrace,
@@ -606,6 +617,9 @@ pub fn evaluate_timed_formula_at<L: TemporalLetters>(
             Ok(stamps) => (stamps, Some(looping), looping.start),
             Err(Stop::Incomplete(incomplete)) => {
                 return Ok(TemporalOutcome::Incomplete(incomplete));
+            }
+            Err(Stop::FamilyIncomplete(cause)) => {
+                return Ok(TemporalOutcome::FamilyIncomplete(cause));
             }
             Err(Stop::Refused(refusal)) => return Err(refusal),
         },
@@ -654,6 +668,7 @@ pub fn evaluate_timed_formula_at<L: TemporalLetters>(
             (Tri::Unknown, None, None) => TemporalOutcome::Pending,
         }),
         Err(Stop::Incomplete(incomplete)) => Ok(TemporalOutcome::Incomplete(incomplete)),
+        Err(Stop::FamilyIncomplete(cause)) => Ok(TemporalOutcome::FamilyIncomplete(cause)),
         Err(Stop::Refused(refusal)) => Err(refusal),
     }
 }
@@ -679,7 +694,7 @@ fn evaluate<L: TemporalLetters>(
     let (undefined, insufficient) =
         read_atoms(formula, evaluator, letters, represented, loop_start)?;
     for (index, node) in formula.nodes().iter().enumerate().rev() {
-        if matches!(node, FormulaNode::Holds { .. }) {
+        if matches!(node, FormulaNode::Holds) {
             continue;
         }
         for position in 0..evaluator.stamps.len() {

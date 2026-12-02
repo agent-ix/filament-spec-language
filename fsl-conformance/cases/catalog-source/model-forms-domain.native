@@ -1,0 +1,11 @@
+language "ix:native" edition "1-draft";
+domain "catalog/model-forms";
+type Level = Int[0, 10];
+object Sys { level: Level; }
+interface Flow { rate: Integer; }
+part pump: Sys [1, 1] in Sys;
+port outlet: Flow [1, 1] out on pump;
+port inlet: Flow [1, 1] in on pump;
+connection Pipe pump.outlet -> pump.inlet;
+allocate PumpAlloc from pump to pump;
+namespace Terms { members Level, Sys; term level = "model level"; }

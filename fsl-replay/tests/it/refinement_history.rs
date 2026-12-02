@@ -12,8 +12,8 @@ use fsl_replay::{
     HiddenSlot, HistoryValues, MappingFailure, MappingRowRef, ObjectKey, RefinementPosition,
     StepVerdict, Undetermined,
 };
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::model::state::ModelState;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::refinement_aux::{

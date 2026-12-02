@@ -168,6 +168,7 @@ fn complete_source(declarations: &str) -> String {
 
 fn parse(text: &str) -> ParsedSource {
     fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity {
             authority: "test".into(),
             identity: "test:tc-186".into(),

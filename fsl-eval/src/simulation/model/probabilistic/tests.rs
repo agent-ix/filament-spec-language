@@ -51,21 +51,20 @@ fn probability_work_scope_accumulates_real_expansions_on_source_and_package_rout
         let ample = filament_exact::WorkScope::new(system.meter_limits());
         system.probability_work = Some(ample.clone());
         let start = initial(&system);
-        let first = system
-            .actions(&start)
-            .unwrap_or_else(|stop| {
-                panic!(
-                    "{route}: initial ample expansion stopped: {stop:?}; work={}/{}",
-                    ample.consumed_work(),
-                    system.meter_limits().work_units
-                )
-            })
-            .unwrap_or_else(|undecided| {
-                panic!(
-                    "{route}: initial ample expansion undecided: {undecided:?}; work={}",
-                    ample.consumed_work()
-                )
-            });
+        let first = match system.actions(&start) {
+            Ok(decided) => decided,
+            Err(stop) => panic!(
+                "{route}: initial ample expansion stopped: {stop:?}; work={}/{}",
+                ample.consumed_work(),
+                system.meter_limits().work_units
+            ),
+        }
+        .unwrap_or_else(|undecided| {
+            panic!(
+                "{route}: initial ample expansion undecided: {undecided:?}; work={}",
+                ample.consumed_work()
+            )
+        });
         assert_eq!(first.len(), 2);
         let work = ample.consumed_work();
         assert!(work > 1);
@@ -73,7 +72,15 @@ fn probability_work_scope_accumulates_real_expansions_on_source_and_package_rout
         limits.work_units = work * 2 - 1;
         let scope = filament_exact::WorkScope::new(limits);
         system.probability_work = Some(scope.clone());
-        let paid = system.actions(&start).unwrap_or_else(|stop| panic!("{route}: first bounded expansion stopped: {stop:?}; work={}/{}, ample_expansion={work}", scope.consumed_work(), limits.work_units)).unwrap_or_else(|undecided| panic!("{route}: first bounded expansion undecided: {undecided:?}; work={}", scope.consumed_work()));
+        let paid = match system.actions(&start) {
+            Ok(decided) => decided,
+            Err(stop) => panic!(
+                "{route}: first bounded expansion stopped: {stop:?}; work={}/{}, ample_expansion={work}",
+                scope.consumed_work(),
+                limits.work_units
+            ),
+        }
+        .unwrap_or_else(|undecided| panic!("{route}: first bounded expansion undecided: {undecided:?}; work={}", scope.consumed_work()));
         assert_eq!(paid.len(), 2);
         let stopped = system.actions(&start).expect_err(&format!(
             "{route}: second expansion must stop; work={}/{}, ample_expansion={work}",
@@ -108,6 +115,331 @@ fn probability_work_scope_accumulates_real_expansions_on_source_and_package_rout
     });
 }
 
+#[trace("FR-226-AC-13")]
+#[test]
+fn diagnostic_grants_own_real_native_evaluation_on_both_routes() {
+    use crate::simulation::model::ExpansionLimits;
+    use crate::simulation::ExpansionLimit;
+    use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, LimitKind};
+    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop};
+
+    let world = World::new(&probability_link_fixture());
+    let exercise = |route: &str, system: super::ModelSystem<'_>| {
+        let start = initial(&system);
+        let identities = |actions: Vec<super::Action>| {
+            actions
+                .into_iter()
+                .flat_map(|action| action.draws.into_iter().map(|draw| draw.transition))
+                .collect::<Vec<_>>()
+        };
+        let admitted = system.actions(&start).unwrap().unwrap();
+        assert_eq!(
+            admitted.len(),
+            2,
+            "{route}: native admitted operation control"
+        );
+        let expected = identities(admitted);
+        let request = Cancel::new();
+        let _counting = request.count_charges();
+        let mut limits = system.meter_limits();
+        limits.work_units = 0;
+        let denied = DiagnosticBudget::new(0, limits, &request);
+        let expansion = ExpansionLimits {
+            max_candidates: 1_000_000,
+        };
+        let system = system.for_diagnostics(&denied, expansion);
+        let stop = system
+            .actions(&start)
+            .expect_err("the first owed work charge is denied");
+        assert_eq!(
+            stop.limit,
+            Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
+        );
+        assert_eq!(denied.usage().work_units, 0);
+        let Some(DiagnosticStop::Budget(BudgetStop::Accounting(native))) =
+            system.take_diagnostic_stop()
+        else {
+            panic!("the diagnostic preserves the original native work denial");
+        };
+        assert_eq!(native.limit_kind, LimitKind::WorkUnits);
+        assert_eq!(native.limit, 0);
+        assert_eq!(native.consumed, 0);
+        assert!(native.next_charge > Integer::from(0_u64));
+
+        limits.work_units = 1_000_000;
+        let granted = DiagnosticBudget::new(0, limits, &request);
+        let system = system.for_diagnostics(&granted, expansion);
+        assert_eq!(
+            identities(system.actions(&start).unwrap().unwrap()),
+            expected,
+            "{route}"
+        );
+        let first = granted.usage().work_units;
+        assert!(
+            first > 0,
+            "{route}: native work was charged to the diagnostic owner"
+        );
+        assert_eq!(
+            identities(system.actions(&start).unwrap().unwrap()),
+            expected,
+            "{route}"
+        );
+        assert!(
+            granted.usage().work_units > first,
+            "{route}: invocation does not reset work"
+        );
+        let before_shared = granted.usage().work_units;
+        system.share_evaluation_meter(limits);
+        let mut visitor = super::super::walk::CandidateCount::visiting(Some(&request), &system);
+        visitor
+            .charge()
+            .expect("a diagnostic visitor retains the request's work owner");
+        assert_eq!(granted.usage().work_units, before_shared + 1);
+        assert_eq!(
+            identities(
+                system
+                    .actions_with_cancel(&start, &request)
+                    .unwrap()
+                    .unwrap()
+            ),
+            expected,
+            "{route}: an ordinary caller token cannot replace diagnostic ownership"
+        );
+        assert_eq!(request.charges(), 0);
+        assert_eq!(request.tripped(), None);
+        granted.cancel(CancelCause::Deadline);
+        let _stop = system
+            .actions(&start)
+            .expect_err("native candidate work polls diagnostic cancel");
+        assert_eq!(granted.cancellation_cause(), Some(CancelCause::Deadline));
+        assert_eq!(
+            system.take_diagnostic_stop(),
+            Some(BudgetStop::Cancelled(CancelCause::Deadline).into())
+        );
+        assert_eq!(request.cause(), None);
+        assert_eq!(request.tripped(), None);
+        assert_eq!(request.charges(), 0);
+        request.cancel(CancelCause::Requested);
+        let mut meter = system.evaluation_meter().with_cancel(request.clone());
+        assert!(meter
+            .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::one()))
+            .is_err());
+        assert_eq!(
+            request.tripped(),
+            None,
+            "an expression meter retains diagnostic cancellation"
+        );
+        let mut visitor = super::super::walk::CandidateCount::visiting(Some(&request), &system);
+        visitor
+            .charge()
+            .expect_err("a native visitor uses diagnostic cancellation authority");
+        assert_eq!(
+            system.take_diagnostic_stop(),
+            Some(BudgetStop::Cancelled(CancelCause::Deadline).into()),
+            "the diagnostic owner's first cancellation remains authoritative"
+        );
+        assert_eq!(
+            request.tripped(),
+            None,
+            "the visitor never polls the verdict token"
+        );
+        assert_eq!(request.charges(), 0);
+    };
+    exercise("source", world.system());
+    through_probability_wire(&world, |input| {
+        exercise("package", world.admit_input(input, 1_000_000).unwrap());
+    });
+}
+
+#[trace("FR-226-AC-13", "FR-101-AC-1")]
+#[test]
+fn diagnostic_conversion_discards_optional_verdict_key_storage_on_both_routes() {
+    use crate::simulation::model::ExpansionLimits;
+    use filament_exact::Cancel;
+    use fsl_foundation::budget::DiagnosticBudget;
+
+    let world = World::new(&probability_link_fixture());
+    let exercise = |route: &str, system: super::ModelSystem<'_>| {
+        let state = initial(&system);
+        let generated = system.successors(&state).expect("native expansion");
+        let (transition, _) = generated.successors.first().expect("a real transition");
+        let key = system
+            .shared_transition_key(transition)
+            .expect("native key");
+        let repeated = system.shared_transition_key(transition).expect("memo hit");
+        assert!(std::sync::Arc::ptr_eq(&key, &repeated), "{route}");
+        assert!(system.optional_source_key(&state).is_some(), "{route}");
+        {
+            let keys = system.transition_keys.lock().expect("cache lock");
+            assert!(!keys.entries.is_empty(), "{route}: warmed native cache");
+            assert!(keys.retained.is_some(), "{route}: original local meter");
+        }
+        let mut limits = system.meter_limits();
+        limits.result_units = 0;
+        let grant = DiagnosticBudget::new(0, limits, &Cancel::new());
+        let system = system.for_diagnostics(&grant, ExpansionLimits { max_candidates: 0 });
+        {
+            let keys = system.transition_keys.lock().expect("cache lock");
+            assert!(
+                keys.entries.is_empty(),
+                "{route}: old entries were released"
+            );
+            assert!(keys.retained.is_none(), "{route}: old meter was released");
+        }
+        assert!(
+            system.optional_source_key(&state).is_none(),
+            "{route}: an old state memo cannot bypass diagnostic ownership"
+        );
+        let before = grant.usage();
+        let first = system
+            .shared_transition_key(transition)
+            .expect("uncached key");
+        let again = system
+            .shared_transition_key(transition)
+            .expect("recomputed key");
+        assert_eq!(first, key, "{route}: exact native identity is unchanged");
+        assert_eq!(again, key, "{route}: repeat recomputes the same identity");
+        assert!(!std::sync::Arc::ptr_eq(&first, &again), "{route}");
+        assert!(!std::sync::Arc::ptr_eq(&first, &key), "{route}");
+        let keys = system.transition_keys.lock().expect("cache lock");
+        assert!(
+            keys.entries.is_empty(),
+            "{route}: no unfunded memo retention"
+        );
+        assert!(keys.retained.is_none(), "{route}: no replica local meter");
+        assert_eq!(
+            grant.usage(),
+            before,
+            "{route}: optional caching owes no charge"
+        );
+        assert_eq!(system.take_diagnostic_stop(), None, "{route}");
+    };
+    exercise("source", world.system());
+    through_probability_wire(&world, |input| {
+        exercise("package", world.admit_input(input, 1_000_000).unwrap());
+    });
+}
+
+#[trace("FR-226-AC-13")]
+#[test]
+fn diagnostic_candidate_boundary_counts_actual_native_values_without_resetting_shared_work() {
+    use crate::simulation::model::ExpansionLimits;
+    use crate::simulation::ExpansionLimit;
+    use filament_exact::{Cancel, ValueType};
+    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::setting::Setting;
+
+    let world = World::new(&probability_link_fixture());
+    let exercise = |route: &str, system: super::ModelSystem<'_>, candidates| {
+        let start = initial(&system);
+        let grant = DiagnosticBudget::new(0, system.meter_limits(), &Cancel::new());
+        let system = system.for_diagnostics(
+            &grant,
+            ExpansionLimits {
+                max_candidates: candidates,
+            },
+        );
+        let mut expansion = system.budget();
+        let result = system.values_of(&ValueType::Boolean, &start, &mut expansion);
+        // The native Boolean domain is exactly false/true: two charged values,
+        // independent of the budget's completion flag or implementation counts.
+        if candidates < 2 {
+            assert_eq!(
+                result.unwrap_err().limit,
+                Some(ExpansionLimit::MaxCandidates),
+                "{route}"
+            );
+            assert_eq!(
+                grant.usage().work_units,
+                candidates,
+                "{route}: a denied candidate charges no work"
+            );
+            assert_eq!(
+                system.take_diagnostic_stop(),
+                Some(
+                    BudgetStop::Limit(LimitExceeded::new(
+                        Setting::ExpansionMaxCandidates,
+                        candidates,
+                        u128::from(candidates) + 1,
+                    ))
+                    .into()
+                )
+            );
+        } else {
+            assert!(super::same_values(
+                &result.unwrap().unwrap(),
+                &[Value::Boolean(false), Value::Boolean(true)]
+            ));
+            assert_eq!(expansion.used(), 2);
+            assert_eq!(grant.usage().work_units, 2);
+            assert_eq!(system.take_diagnostic_stop(), None);
+            assert_eq!(
+                system
+                    .values_of(&ValueType::Boolean, &start, &mut expansion)
+                    .unwrap_err()
+                    .limit,
+                Some(ExpansionLimit::MaxCandidates),
+                "{route}: another dependency does not get a fresh expansion counter"
+            );
+            assert_eq!(
+                system.take_diagnostic_stop(),
+                Some(
+                    BudgetStop::Limit(LimitExceeded::new(
+                        Setting::ExpansionMaxCandidates,
+                        candidates,
+                        u128::from(candidates) + 1,
+                    ))
+                    .into()
+                )
+            );
+            let admitted_before = grant.usage().work_units;
+            let mut next_expansion = system.budget();
+            let values = system
+                .values_of(&ValueType::Boolean, &start, &mut next_expansion)
+                .unwrap()
+                .unwrap();
+            assert!(super::same_values(
+                &values,
+                &[Value::Boolean(false), Value::Boolean(true)]
+            ));
+            assert_eq!(
+                grant.usage().work_units,
+                admitted_before + 2,
+                "{route}: a new expansion shares cumulative work"
+            );
+            let mut bulk = system.budget();
+            bulk.charge().unwrap();
+            assert_eq!(
+                bulk.charge_many(5).unwrap_err().limit,
+                Some(ExpansionLimit::MaxCandidates)
+            );
+            assert_eq!(
+                system.take_diagnostic_stop(),
+                Some(
+                    BudgetStop::Limit(LimitExceeded::new(
+                        Setting::ExpansionMaxCandidates,
+                        candidates,
+                        6,
+                    ))
+                    .into()
+                ),
+                "{route}: the native bulk charge is not guessed as bound plus one"
+            );
+        }
+    };
+    for candidates in [0, 1, 2, 3] {
+        exercise("source", world.system(), candidates);
+        through_probability_wire(&world, |input| {
+            exercise(
+                "package",
+                world.admit_input(input, 1_000_000).unwrap(),
+                candidates,
+            );
+        });
+    }
+}
+
 #[trace("FR-120-AC-35")]
 #[test]
 fn probability_clause_factory_shares_work_but_keeps_other_counters_fresh() {
@@ -136,7 +468,7 @@ fn probability_clause_factory_shares_work_but_keeps_other_counters_fresh() {
         let mut first_meter = probe.meter();
         let one = system
             .evaluator()
-            .evaluate_clause(&set[0].0, set[0].1, &mut first_meter)
+            .evaluate_clause(&set[0].0, set[0].1, system.types, &mut first_meter)
             .unwrap();
         assert!(matches!(
             one.evaluation.outcome,
@@ -149,7 +481,7 @@ fn probability_clause_factory_shares_work_but_keeps_other_counters_fresh() {
         let scope = WorkScope::new(limits);
         let evaluated = system
             .evaluator()
-            .evaluate_clause_set(&set, &mut || scope.meter())
+            .evaluate_clause_set(&set, system.types, &mut || scope.meter())
             .unwrap();
         assert_eq!(evaluated.outcome, ClauseSetOutcome::Incomplete);
         assert_eq!(evaluated.results.len(), 2);
@@ -176,7 +508,7 @@ fn probability_clause_factory_shares_work_but_keeps_other_counters_fresh() {
         let fresh = WorkScope::new(limits);
         let complete = system
             .evaluator()
-            .evaluate_clause_set(&set, &mut || fresh.meter())
+            .evaluate_clause_set(&set, system.types, &mut || fresh.meter())
             .unwrap();
         assert_eq!(complete.outcome, ClauseSetOutcome::True);
         assert_eq!(fresh.consumed_work(), work * 2);
@@ -185,7 +517,7 @@ fn probability_clause_factory_shares_work_but_keeps_other_counters_fresh() {
         let mut calls = 0;
         let cancelled = system
             .evaluator()
-            .evaluate_clause_set(&set, &mut || {
+            .evaluate_clause_set(&set, system.types, &mut || {
                 calls += 1;
                 if calls == 2 {
                     cancel.cancel(filament_exact::CancelCause::Requested);
@@ -234,7 +566,7 @@ fn probability_candidate_local_denial_precedes_shared_work_and_commits_only_admi
     assert_eq!(another.used(), 0);
 }
 
-#[trace("FR-120-AC-36", "FR-120-AC-29")]
+#[trace("FR-120-AC-36")]
 #[test]
 fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pairs() {
     use filament_exact::WorkScope;
@@ -298,21 +630,20 @@ fn probability_candidate_then_claim_predicate_and_reward_use_the_same_allowance(
         let start = initial(&system);
         let scope = WorkScope::new(system.meter_limits());
         system.probability_work = Some(scope.clone());
-        system
-            .actions(&start)
-            .unwrap_or_else(|stop| {
-                panic!(
-                    "{route}: initial ample expansion stopped: {stop:?}; work={}/{}",
-                    scope.consumed_work(),
-                    system.meter_limits().work_units
-                )
-            })
-            .unwrap_or_else(|undecided| {
-                panic!(
-                    "{route}: initial ample expansion undecided: {undecided:?}; work={}",
-                    scope.consumed_work()
-                )
-            });
+        let _ = match system.actions(&start) {
+            Ok(decided) => decided,
+            Err(stop) => panic!(
+                "{route}: initial ample expansion stopped: {stop:?}; work={}/{}",
+                scope.consumed_work(),
+                system.meter_limits().work_units
+            ),
+        }
+        .unwrap_or_else(|undecided| {
+            panic!(
+                "{route}: initial ample expansion undecided: {undecided:?}; work={}",
+                scope.consumed_work()
+            )
+        });
         let expansion = scope.consumed_work();
         let walk = super::super::walk::walk_of(&system, &start, None).unwrap();
         let binding = walk.rows[0].reference.clone();
@@ -328,20 +659,19 @@ fn probability_candidate_then_claim_predicate_and_reward_use_the_same_allowance(
         limits.work_units = expansion;
         let stopped = WorkScope::new(limits);
         system.probability_work = Some(stopped.clone());
-        system
-            .actions(&start)
-            .unwrap_or_else(|stop| {
-                panic!(
-                    "{route}: repeated bounded expansion stopped: {stop:?}; work={}/{expansion}",
-                    stopped.consumed_work()
-                )
-            })
-            .unwrap_or_else(|undecided| {
-                panic!(
-                    "{route}: repeated bounded expansion undecided: {undecided:?}; work={}",
-                    stopped.consumed_work()
-                )
-            });
+        let _ = match system.actions(&start) {
+            Ok(decided) => decided,
+            Err(stop) => panic!(
+                "{route}: repeated bounded expansion stopped: {stop:?}; work={}/{expansion}",
+                stopped.consumed_work()
+            ),
+        }
+        .unwrap_or_else(|undecided| {
+            panic!(
+                "{route}: repeated bounded expansion undecided: {undecided:?}; work={}",
+                stopped.consumed_work()
+            )
+        });
         assert_eq!(stopped.consumed_work(), expansion);
         assert_eq!(
             system
@@ -379,15 +709,14 @@ fn probability_candidate_then_current_clause_and_reward_share_scope_on_both_rout
         let start = initial(&system);
         let ample = WorkScope::new(system.meter_limits());
         system.probability_work = Some(ample.clone());
-        let actions = system
-            .actions(&start)
-            .unwrap_or_else(|stop| {
-                panic!(
-                    "{route}: paid candidate expansion stopped: {stop:?}; work={}",
-                    ample.consumed_work()
-                )
-            })
-            .expect("the actual clauses decide");
+        let actions = match system.actions(&start) {
+            Ok(decided) => decided,
+            Err(stop) => panic!(
+                "{route}: paid candidate expansion stopped: {stop:?}; work={}",
+                ample.consumed_work()
+            ),
+        }
+        .expect("the actual clauses decide");
         assert_eq!(actions.len(), 2);
         let expansion = ample.consumed_work();
         let (name, observation) = {
@@ -403,7 +732,7 @@ fn probability_candidate_then_current_clause_and_reward_share_scope_on_both_rout
         let set = [(name, &observation)];
         let control = system
             .evaluator()
-            .evaluate_clause_set(&set, &mut || system.fresh_meter())
+            .evaluate_clause_set(&set, system.types, &mut || system.fresh_meter())
             .expect("the real clause port evaluates");
         assert_eq!(control.outcome, ClauseSetOutcome::True);
         assert!(
@@ -422,7 +751,7 @@ fn probability_candidate_then_current_clause_and_reward_share_scope_on_both_rout
         assert_eq!(scope.consumed_work(), expansion);
         let unpaid = system
             .evaluator()
-            .evaluate_clause_set(&set, &mut || system.fresh_meter())
+            .evaluate_clause_set(&set, system.types, &mut || system.fresh_meter())
             .expect("the unpaid clause retains its typed evaluation");
         assert_eq!(unpaid.outcome, ClauseSetOutcome::Incomplete);
         let [entry] = unpaid.results.as_slice() else {
@@ -491,7 +820,7 @@ fn probability_clause_factory_preserves_precondition_short_circuit_and_whole_set
         let mut calls = 0;
         let evaluated = system
             .evaluator()
-            .evaluate_clause_set(&set, &mut || {
+            .evaluate_clause_set(&set, system.types, &mut || {
                 calls += 1;
                 scope.meter()
             })
@@ -508,7 +837,7 @@ fn probability_clause_factory_preserves_precondition_short_circuit_and_whole_set
         let duplicates = vec![set[0].clone(), set[0].clone()];
         assert!(system
             .evaluator()
-            .evaluate_clause_set(&duplicates, &mut || {
+            .evaluate_clause_set(&duplicates, system.types, &mut || {
                 calls += 1;
                 scope.meter()
             })
@@ -1032,7 +1361,7 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
         let result = system.weighted_steps_with_budget(
             &start,
             world.workload("Unit"),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut admitted,
             &Cancel::new(),
         );
@@ -1053,7 +1382,7 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
             let result = system.weighted_steps_with_budget(
                 &start,
                 world.workload("Unit"),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut budget,
                 &Cancel::new(),
             );
@@ -1074,7 +1403,7 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
         let result = system.weighted_steps_with_budget(
             &start,
             world.workload("Unit"),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut budget,
             &cancel,
         );
@@ -1089,6 +1418,79 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
         );
         assert_eq!(budget.charges, admitted.charges);
     }
+}
+
+/// A many-successor `NotMarkov` keeps the first two canonical evidence keys
+/// without paying for insertion sorting every successor.
+#[trace("FR-187-AC-3", "FR-1049-AC-12", "FSpec-FR-406-AC-2")]
+#[test]
+fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
+    use super::super::ModelKeyBudget;
+    use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied};
+
+    struct Budget {
+        used: u64,
+        limit: u64,
+    }
+    impl Reservation for Budget {
+        fn reserve(&mut self, _: usize) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
+    impl IntegerDecimalBudget for Budget {
+        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+            let used = self.used.checked_add(units).ok_or(ReservationDenied)?;
+            if used > self.limit {
+                return Err(ReservationDenied);
+            }
+            self.used = used;
+            Ok(())
+        }
+    }
+    impl ModelKeyBudget for Budget {
+        fn integer(&mut self, _: &Integer) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
+
+    let mut model = world::gate("", "true", "");
+    model.integers = vec![("Index", 0, 2047)];
+    model.fields[0].1 = "ix://test/gate/Index".to_owned();
+    model.initial = serde_json::json!({"up": {"integer": "0"}});
+    let world = World::new(&model);
+    let system = world.system();
+    let start = initial(&system);
+    let actions = system.actions(&start).expect("expands").expect("decided");
+    let canonical_examples: Vec<_> = actions[0].draws[0]
+        .successors
+        .iter()
+        .take(2)
+        .map(|(_, post)| system.canonical_state_key(post).expect("canonical key"))
+        .collect();
+    let mut budget = Budget {
+        used: 0,
+        limit: 128_000_000,
+    };
+    let result = match system.weighted_steps_with_budget(
+        &start,
+        world.workload("Unit"),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &mut budget,
+        &Cancel::new(),
+    ) {
+        Ok(result) => result,
+        Err(error) => panic!(
+            "the bounded refusal fits its identity budget: {error:?}; used {} of {}",
+            budget.used, budget.limit
+        ),
+    };
+    let refusal = not_markov_of(result, "the large draw is not Markov");
+
+    assert_eq!(refusal.post_states, 2048);
+    assert_eq!(refusal.post_state_examples.len(), 2);
+    assert_eq!(refusal.post_state_examples, canonical_examples);
+    assert!(refusal.post_state_examples[0] < refusal.post_state_examples[1]);
+    assert!(budget.used <= budget.limit);
 }
 
 /// The full drawn identity preserves parameter order even when a random
@@ -1262,7 +1664,12 @@ fn the_support_graph_is_the_state_graph() {
     let mut seen = BTreeSet::new();
     let mut queue = VecDeque::from([initial(&system)]);
     while let Some(state) = queue.pop_front() {
-        let (key, _) = system.state_key(&state).expect("a key");
+        let (key, _) = system
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("a key");
         if !seen.insert(key) {
             continue;
         }
@@ -1274,7 +1681,13 @@ fn the_support_graph_is_the_state_graph() {
             .map(|(transition, post)| {
                 (
                     system.transition_key(transition).expect("bytes"),
-                    system.state_key(post).expect("key").0,
+                    system
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .expect("key")
+                        .0,
                 )
             })
             .collect();
@@ -1288,7 +1701,13 @@ fn the_support_graph_is_the_state_graph() {
                 };
                 (
                     system.transition_key(transition).expect("bytes"),
-                    system.state_key(&step.post).expect("key").0,
+                    system
+                        .state_key(
+                            &step.post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .expect("key")
+                        .0,
                 )
             })
             .collect();
@@ -1299,6 +1718,327 @@ fn the_support_graph_is_the_state_graph() {
     // Idle at 0, 1 and 2 attempts (`reset` keeps them), Busy at 0 and 1,
     // and Done at 1 and 2.
     assert_eq!(seen.len(), 7);
+}
+
+#[trace("FR-101-AC-2")]
+#[test]
+fn model_state_key_memo_tracks_clones_and_cell_mutation() {
+    let world = World::new(&world::link());
+    let system = world.system();
+    let state = initial(&system);
+    let cloned = state.clone();
+    assert!(state.shares_key_memo(&cloned));
+    let cold_debug = format!("{state:?}");
+    let original = system
+        .state_key(
+            &state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("key")
+        .0;
+    #[cfg(feature = "test-support")]
+    let original_encodes = system.canonical_encode_count();
+    assert_eq!(format!("{state:?}"), cold_debug);
+    assert_eq!(
+        system
+            .state_key(
+                &cloned,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .expect("cloned key")
+            .0,
+        original
+    );
+    #[cfg(feature = "test-support")]
+    assert_eq!(
+        system.canonical_encode_count(),
+        original_encodes,
+        "a clone reuses the raw state encoding"
+    );
+
+    let (population, objects) = state
+        .state()
+        .populations
+        .iter()
+        .next()
+        .expect("one population");
+    let (key, object) = objects.iter().next().expect("one object");
+    let (field, _) = object.fields.iter().next().expect("one field");
+    let cell = super::super::Cell {
+        population: population.clone(),
+        key: key.to_string(),
+        field: field.clone(),
+        name: "memo-test".to_owned(),
+    };
+    let mut changed = cloned;
+    changed.set_cell(&cell, None);
+    assert!(!state.shares_key_memo(&changed));
+    let changed_key = system
+        .state_key(
+            &changed,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("changed key")
+        .0;
+    assert_ne!(changed_key, original);
+    let mut freshly_changed = initial(&system);
+    freshly_changed.set_cell(&cell, None);
+    let freshly_computed_key = system
+        .state_key(
+            &freshly_changed,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("freshly computed key for the changed state")
+        .0;
+    assert_eq!(changed_key, freshly_computed_key);
+    assert_eq!(
+        system
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .expect("original key")
+            .0,
+        original
+    );
+}
+
+#[trace("FR-101-AC-1", "FR-101-AC-2")]
+#[test]
+fn walk_and_transition_memos_reuse_shared_canonical_results() {
+    let world = World::new(&world::link());
+    let system = world.system();
+    let state = initial(&system);
+    let memo = super::super::WalkMemo::new();
+    let first = memo.successors(&system, &state).expect("expands");
+    let repeated = memo.successors(&system, &state.clone()).expect("memo hit");
+    assert!(
+        std::sync::Arc::ptr_eq(&first, &repeated),
+        "cache hits share the expansion rather than clone its states"
+    );
+    let (transition, successor) = first.successors.first().expect("the model has a successor");
+    let key = system
+        .shared_transition_key(transition)
+        .expect("transition key");
+    let repeated_key = system
+        .shared_transition_key(transition)
+        .expect("transition key hit");
+    assert!(std::sync::Arc::ptr_eq(&key, &repeated_key));
+    assert_eq!(
+        &*key,
+        quire_canonical::to_vec(
+            transition,
+            quire_canonical::Limits::new(super::super::identity_limits().input_bytes)
+        )
+        .expect("reference encoding")
+    );
+    let anchor = successor
+        .required_anchor()
+        .expect("an actual handler anchor")
+        .clone();
+    assert_ne!(state.anchor(), Some(&anchor));
+    let other = super::super::ModelSimState::anchored(state.state().clone(), anchor);
+    let other_expansion = memo
+        .successors(&system, &other)
+        .expect("another anchor expands");
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &other_expansion),
+        "equal state bytes with another observation anchor are separate cache entries"
+    );
+}
+
+#[trace("FR-101-AC-3", "FR-101-AC-4")]
+#[test]
+fn a_zero_work_model_walk_has_the_same_no_successor_trace_with_a_memo() {
+    use crate::simulation::model::{sample_model_walk, WalkMemo};
+    use crate::simulation::{StopReason, BOUND_POSITIONS};
+    let model = world::Model {
+        package: "test/memo-noop",
+        object: "Cell",
+        population: "cells",
+        key: "c0",
+        integers: vec![("Bit", 0, 1)],
+        fields: vec![("value", "ix://test/memo-noop/Bit".to_owned())],
+        operations: Vec::new(),
+        body: String::new(),
+        initial: serde_json::json!({"value": {"integer": "0"}}),
+    };
+    let world = World::new(&model);
+    let mut system = world.system();
+    system.meter.work_units = 0;
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .expect("the pinned sampler");
+    let memo = WalkMemo::new();
+    let draw = |memo| {
+        sample_model_walk(
+            &system,
+            0,
+            BOUND_POSITIONS,
+            &sampler,
+            17,
+            23,
+            8,
+            memo,
+            |_| false,
+        )
+        .expect("the no-operation subject admits a walk")
+    };
+    let ordinary = draw(None);
+    assert!(ordinary.steps.is_empty());
+    assert_eq!(
+        ordinary.provenance.as_ref().expect("provenance").stopped,
+        StopReason::NoSuccessors
+    );
+    assert_eq!(
+        draw(Some(&memo)),
+        ordinary,
+        "memoization preserves the work boundary and full trace identity"
+    );
+    assert_eq!(
+        draw(Some(&memo)),
+        ordinary,
+        "repeated memo reads preserve the same trace"
+    );
+}
+
+#[trace("FR-101-AC-1")]
+#[test]
+fn a_full_transition_memo_recomputes_the_same_identity_without_refusing() {
+    let world = World::new(&world::link());
+    let ample = world.system();
+    let generated = ample.successors(&initial(&ample)).expect("expands");
+    let (transition, _) = generated.successors.first().expect("a real transition");
+    let mut system = world.system();
+    system.meter.result_units = 0;
+    let first = system
+        .shared_transition_key(transition)
+        .expect("uncached identity");
+    let repeated = system
+        .shared_transition_key(transition)
+        .expect("another uncached identity");
+    assert_eq!(first, repeated);
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &repeated),
+        "a full memo declines retention"
+    );
+    assert_eq!(
+        &*first,
+        quire_canonical::to_vec(
+            transition,
+            quire_canonical::Limits::new(super::super::identity_limits().input_bytes)
+        )
+        .expect("reference identity")
+    );
+    assert!(system
+        .transition_keys
+        .lock()
+        .expect("cache lock")
+        .entries
+        .is_empty());
+}
+
+#[cfg(feature = "test-support")]
+#[trace("FR-101-AC-2")]
+#[test]
+fn each_generated_successor_is_encoded_once_across_key_consumers() {
+    let world = World::new(&world::link());
+    let system = world.system();
+    let start = initial(&system);
+    system.canonical_state_key(&start).expect("initial key");
+    let before = system.canonical_encode_count();
+    let generated = system.successors(&start).expect("expands").successors;
+    assert!(!generated.is_empty());
+    for (_, state) in &generated {
+        let (bytes, key) = system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("state key");
+        assert_eq!(
+            key,
+            system.canonical_state_key(state).expect("canonical key")
+        );
+        assert_eq!(
+            bytes,
+            system
+                .state_key(
+                    &state.clone(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                )
+                .expect("clone key")
+                .0
+        );
+        assert_eq!(
+            bytes,
+            quire_canonical::to_vec(
+                &system.key(state),
+                quire_canonical::Limits::new(super::super::identity_limits().input_bytes)
+            )
+            .expect("reference key")
+        );
+        let small = filament_semantic_value::identity_limits::IdentityLimits {
+            input_bytes: u64::try_from(bytes.len() - 1).expect("small key length"),
+        };
+        let warm_refusal = system
+            .state_key(state, small)
+            .expect_err("custom bound is still enforced after memo warming");
+        let cold = super::super::ModelSimState::restored(state.state().clone());
+        assert_eq!(
+            warm_refusal,
+            system
+                .state_key(&cold, small)
+                .expect_err("the cold key has the same refusal")
+        );
+    }
+    let custom_limit_attempts = u64::try_from(generated.len()).unwrap() * 2;
+    let encodes = system.canonical_encode_count() - before - custom_limit_attempts;
+    println!(
+        "generated_successors={} raw_state_encodes={encodes}",
+        generated.len()
+    );
+    assert!(
+        encodes > 0 && encodes <= u64::try_from(generated.len()).unwrap(),
+        "every successor's default identity is encoded at most once, independent of consumers and clones"
+    );
+    let system = world.system();
+    let start = initial(&system);
+    system.canonical_state_key(&start).expect("initial key");
+    let before = system.canonical_encode_count();
+    let crate::simulation::order::Expanded::Successors { successors, .. } =
+        crate::simulation::order::expand(
+            &system,
+            &start,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("canonical expansion")
+    else {
+        panic!("the expansion is not stopped");
+    };
+    assert!(!successors.is_empty());
+    let after_ordering = system.canonical_encode_count();
+    for successor in &successors {
+        assert_eq!(
+            successor.key,
+            system
+                .canonical_state_key(&successor.state)
+                .expect("the generic explorer populated the model key memo")
+        );
+    }
+    let encodes = system.canonical_encode_count() - before;
+    assert_eq!(
+        system.canonical_encode_count(),
+        after_ordering,
+        "canonical ordering seeds the key memo used by later consumers"
+    );
+    println!(
+        "ordered_generated_successors={} raw_state_encodes={encodes}",
+        successors.len()
+    );
+    assert!(encodes > 0 && encodes <= u64::try_from(successors.len()).unwrap());
 }
 
 /// FR-185-AC-7 (TC-620 step 7): `Service`, with `d` typed `Millis = Int[1,
@@ -1323,8 +2063,9 @@ fn service_checks_and_refuses_emission_naming_its_boolean_random_parameter() {
         assert_eq!(read.workloads[0].name, "Steady");
         assert_eq!(read.workloads[0].weights.len(), 3);
     });
+    let evaluator_model = world.package.graph().evaluator_probabilistic_model();
     through_the_wire(&world, |input| {
-        for expected in model.random_parameters() {
+        for expected in evaluator_model.random_parameters() {
             let found = input
                 .probabilistic
                 .random_parameter(expected.operation().key(), expected.parameter())
@@ -1380,6 +2121,65 @@ fn an_identity_with_no_post_state_for_any_draw_is_not_markov() {
         .expect("expands")
         .expect("decided")
         .is_empty());
+}
+
+/// A zero-successor refusal adds no two-key example reservation.
+#[trace("FR-187-AC-3", "FSpec-FR-406-AC-2")]
+#[test]
+fn zero_successor_not_markov_does_not_reserve_example_storage() {
+    use super::super::ModelKeyBudget;
+    use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied};
+
+    struct TightBudget {
+        storage_used: usize,
+        storage_limit: usize,
+    }
+    impl Reservation for TightBudget {
+        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+            let used = self
+                .storage_used
+                .checked_add(bytes)
+                .ok_or(ReservationDenied)?;
+            if used > self.storage_limit {
+                return Err(ReservationDenied);
+            }
+            self.storage_used = used;
+            Ok(())
+        }
+    }
+    impl IntegerDecimalBudget for TightBudget {
+        fn work(&mut self, _: u64) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
+    impl ModelKeyBudget for TightBudget {
+        fn integer(&mut self, _: &Integer) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
+
+    let world = World::new(&world::gate("", "self.up = x and self.up = (not x)", ""));
+    let system = world.system();
+    let start = initial(&system);
+    let mut budget = TightBudget {
+        storage_used: 0,
+        storage_limit: 29_749,
+    };
+    let result = system.weighted_steps_with_budget(
+        &start,
+        world.workload("Unit"),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &mut budget,
+        &Cancel::new(),
+    );
+    let not_markov = not_markov_of(
+        result.expect("the zero-successor refusal fits without example storage"),
+        "zero successors",
+    );
+
+    assert_eq!(not_markov.post_states, 0);
+    assert!(not_markov.post_state_examples.is_empty());
+    assert_eq!(budget.storage_used, budget.storage_limit);
 }
 
 /// FR-187 Behavior: the stutter step of a terminal state carries every
@@ -1698,7 +2498,6 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
                   weight Server::attempt = 1; weight Server::reset = 1; }\n"
         .to_owned();
     let world = World::new(&model);
-    let source = world.package.graph().probabilistic_model();
     let read = fsl_package::read_evaluation_package(
         &world.package,
         fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
@@ -1730,8 +2529,9 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
     )
     .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
     let rebuilt = input.input().probabilistic;
+    let evaluator_model = world.package.graph().evaluator_probabilistic_model();
     assert_eq!(rebuilt.random_parameters().len(), 1);
-    for expected in source.random_parameters() {
+    for expected in evaluator_model.random_parameters() {
         let found = rebuilt
             .random_parameter(expected.operation().key(), expected.parameter())
             .expect("the random parameter is rebuilt");
@@ -1745,16 +2545,44 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
         assert_eq!(found.support(), expected.support());
     }
     let steady = rebuilt.workload("Steady").expect("the workload is rebuilt");
-    let expected = source.workload("Steady").expect("the source workload");
-    assert_eq!(steady.weights().len(), expected.weights().len());
-    for (expected, expected_weight) in expected.weights() {
-        let (_, found_weight) = steady
-            .weights()
-            .iter()
-            .find(|(found, _)| found.key() == expected.key())
-            .expect("the operation is weighted");
-        assert_eq!(found_weight, expected_weight);
-    }
+    let expected = evaluator_model
+        .workload("Steady")
+        .expect("the evaluator workload");
+    let mut package_operations: Vec<_> = steady
+        .operations()
+        .iter()
+        .map(|(operation, weight)| {
+            (
+                operation.key().clone(),
+                operation.declaring(),
+                operation.name().to_owned(),
+                weight.clone(),
+            )
+        })
+        .collect();
+    let mut source_operations: Vec<_> = expected
+        .operations()
+        .iter()
+        .map(|(operation, weight)| {
+            (
+                operation.key().clone(),
+                operation.declaring(),
+                operation.name().to_owned(),
+                weight.clone(),
+            )
+        })
+        .collect();
+    package_operations.sort_by(|left, right| left.0.cmp(&right.0));
+    source_operations.sort_by(|left, right| left.0.cmp(&right.0));
+    assert_eq!(package_operations, source_operations);
+    assert!(steady
+        .operations()
+        .iter()
+        .all(|(operation, _weight)| operation.model() == "test/service"));
+    assert!(expected
+        .operations()
+        .iter()
+        .all(|(operation, _weight)| operation.model() == "M"));
 }
 
 /// `use_bare` over `world`'s package emitted and read back from the wire
@@ -1946,20 +2774,34 @@ fn both_routes_order_negative_rewards_by_operation_before_name() {
     assert_eq!(wire.1.get("operation"), Some(&model.ident("Account/cash")));
 }
 
-/// A reward whose `expression` names no function does not project: the
-/// package route refuses the node with the typed selection failure, which
-/// `PackageModelInput::of` gives as `PendingPackageForm::Reward`.
+/// A reward whose function key points at a type node does not project: the
+/// package route returns the typed selection failure for the absent function.
 #[test]
 fn a_reward_whose_function_is_missing_does_not_project() {
-    let world = World::with_s3_reward_signs_unchecked(&world::refund());
+    let world = World::with_s3_reward_signs_unchecked(&world::scored());
     with_bare(&world, |bare| {
-        let input = crate::simulation::model::PackageModelInput::of(
-            bare,
-            world.packages(),
-            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        )
-        .unwrap_or_else(|pending| panic!("the package route builds its input: {pending}"));
-        let mut reward = input.input().probabilistic.read_rewards()[0].clone();
+        let package_rewards = bare
+            .probabilistic()
+            .expect("the package reward nodes are readable");
+        let package_reward = package_rewards
+            .rewards
+            .first()
+            .expect("the package retains the reward");
+        let source_reward = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .rewards()
+            .first()
+            .expect("the source graph retains the reward");
+        let mut reward = fsl_semantics::source::ReadReward {
+            declared: 0,
+            name: package_reward.name.clone(),
+            operation: source_reward.operation().clone(),
+            parameters: source_reward.parameters().to_vec(),
+            value_type: package_reward.value_type.clone(),
+            function: package_reward.function.clone(),
+        };
         reward.function = reward.value_type.clone();
         assert!(matches!(
             crate::value::ProjectedReward::of(bare, &reward),
@@ -2037,7 +2879,12 @@ fn a_weight_zero_workload_keeps_every_step_inside_the_state_graph() {
     let mut seen = BTreeSet::new();
     let mut queue = VecDeque::from([initial(&system)]);
     while let Some(state) = queue.pop_front() {
-        let (key, _) = system.state_key(&state).expect("a key");
+        let (key, _) = system
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("a key");
         if !seen.insert(key) {
             continue;
         }
@@ -2049,7 +2896,13 @@ fn a_weight_zero_workload_keeps_every_step_inside_the_state_graph() {
             .map(|(transition, post)| {
                 (
                     system.transition_key(transition).expect("bytes"),
-                    system.state_key(post).expect("key").0,
+                    system
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .expect("key")
+                        .0,
                 )
             })
             .collect();
@@ -2059,7 +2912,13 @@ fn a_weight_zero_workload_keeps_every_step_inside_the_state_graph() {
             if let TransitionId::Operation(transition) = &step.transition {
                 let edge = (
                     system.transition_key(transition).expect("bytes"),
-                    system.state_key(&step.post).expect("key").0,
+                    system
+                        .state_key(
+                            &step.post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .expect("key")
+                        .0,
                 );
                 assert!(successors.contains(&edge), "{state:?}");
             }
@@ -2119,7 +2978,13 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     let world = World::new(&model);
     let system = world.system();
     let actual = initial(&system);
-    let bytes = system.state_key(&actual).unwrap().0;
+    let bytes = system
+        .state_key(
+            &actual,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
     let mut budget = Budget {
         meter: filament_exact::Meter::new(system.meter_limits()),
         used: 0,
@@ -2127,12 +2992,21 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     let restored = system
         .restore_state_key_with_budget(
             &bytes,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut budget,
             &Cancel::new(),
         )
         .unwrap();
-    assert_eq!(system.state_key(&restored).unwrap().0, bytes);
+    assert_eq!(
+        system
+            .state_key(
+                &restored,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .unwrap()
+            .0,
+        bytes
+    );
     assert!(matches!(
         restored.provenance(),
         ModelStateProvenance::RestoredFromKey { effect: None }
@@ -2143,9 +3017,11 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
         refused.is_err(),
         "key restoration cannot supply an initial anchor: {refused:?}"
     );
-    let sampler_id =
-        fsl_foundation::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
-            .unwrap();
+    let sampler_id = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .unwrap();
     let sampler = crate::simulation::sampled::ProbabilisticSampler::new(
         &system,
         world.workload("Even"),
@@ -2174,8 +3050,20 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
             {
                 assert_eq!(transition, restored_transition);
                 assert_eq!(
-                    system.state_key(post).unwrap().0,
-                    system.state_key(restored_post).unwrap().0
+                    system
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default()
+                        )
+                        .unwrap()
+                        .0,
+                    system
+                        .state_key(
+                            restored_post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default()
+                        )
+                        .unwrap()
+                        .0
                 );
                 assert!(restored_post.anchor().is_none());
                 assert!(
@@ -2192,13 +3080,19 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
         .map(|(_, post)| post)
         .find(|post| matches!(field(post, "delivered"), Value::Boolean(false)))
         .expect("a genuine failed send reaches attempts1");
-    let next_bytes = system.state_key(noninitial).unwrap().0;
+    let next_bytes = system
+        .state_key(
+            noninitial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
     assert_ne!(next_bytes, bytes);
     assert!(noninitial.anchor().is_some() && noninitial.reached_by().is_some());
     let restored_next = system
         .restore_state_key_with_budget(
             &next_bytes,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut budget,
             &Cancel::new(),
         )
@@ -2215,12 +3109,30 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
                 actual
                     .successors
                     .iter()
-                    .map(|(step, post)| (step.clone(), system.state_key(post).unwrap().0))
+                    .map(|(step, post)| (
+                        step.clone(),
+                        system
+                            .state_key(
+                                post,
+                                filament_semantic_value::identity_limits::IdentityLimits::default()
+                            )
+                            .unwrap()
+                            .0
+                    ))
                     .collect::<Vec<_>>(),
                 restored
                     .successors
                     .iter()
-                    .map(|(step, post)| (step.clone(), system.state_key(post).unwrap().0))
+                    .map(|(step, post)| (
+                        step.clone(),
+                        system
+                            .state_key(
+                                post,
+                                filament_semantic_value::identity_limits::IdentityLimits::default()
+                            )
+                            .unwrap()
+                            .0
+                    ))
                     .collect::<Vec<_>>()
             );
         }
@@ -2235,7 +3147,7 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     let invalid = fsl_foundation::canonical_json::encode(&invalid).unwrap();
     let refused = system.restore_state_key_with_budget(
         &invalid,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         &mut budget,
         &Cancel::new(),
     );
@@ -2249,7 +3161,7 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     };
     let stopped = system.restore_state_key_with_budget(
         &next_bytes,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         &mut exhausted,
         &Cancel::new(),
     );
@@ -2266,7 +3178,7 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     cancel.cancel(filament_exact::CancelCause::Deadline);
     let stopped = system.restore_state_key_with_budget(
         &bytes,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         &mut budget,
         &cancel,
     );
@@ -2340,7 +3252,13 @@ fn restored_large_declared_field_index_retains_the_nonzero_caller_work_stop() {
     }
     let world = World::new(&model);
     let system = world.system();
-    let bytes = system.state_key(&initial(&system)).unwrap().0;
+    let bytes = system
+        .state_key(
+            &initial(&system),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
     let field_count = system.fields.values().map(Vec::len).sum::<usize>();
     assert_eq!(field_count, 66);
     let mut limits = system.meter_limits();
@@ -2352,7 +3270,7 @@ fn restored_large_declared_field_index_retains_the_nonzero_caller_work_stop() {
     };
     let stopped = system.restore_state_key_with_budget(
         &bytes,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         &mut budget,
         &Cancel::new(),
     );

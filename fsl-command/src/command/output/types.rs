@@ -13,7 +13,9 @@ pub(super) enum Stage {
     Request,
     #[cfg(feature = "quire-extraction")]
     QuireContext,
+    #[cfg(feature = "quire-extraction")]
     ExtractionSelection,
+    #[cfg(feature = "quire-extraction")]
     Quire,
     Output,
     Intake,
@@ -32,7 +34,9 @@ impl Serialize for Stage {
             Self::Request => "request",
             #[cfg(feature = "quire-extraction")]
             Self::QuireContext => "quire-context",
+            #[cfg(feature = "quire-extraction")]
             Self::ExtractionSelection => "extraction-selection",
+            #[cfg(feature = "quire-extraction")]
             Self::Quire => "quire",
             Self::Output => "output",
             Self::Intake => "intake",
@@ -61,7 +65,9 @@ pub(super) struct Diagnostic<'a> {
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum Details<'a> {
-    None,
+    Empty {},
+    /// FR-267: `null`, for the one row the `/2` reader allows it.
+    Null,
     /// FR-960: the claim of a `call.requirements` entry naming no item of
     /// the call.
     Claim {
@@ -108,6 +114,13 @@ pub(super) enum Details<'a> {
         source: &'a SourceIdentity,
         path: &'a str,
         span: Option<LocatedSpan>,
+    },
+    /// An extension-definition refusal with its caller-input position.
+    SpineInputLocus {
+        source: &'a SourceIdentity,
+        path: &'a str,
+        span: Option<LocatedSpan>,
+        locus: &'a fsl_replay::OutcomeLocus,
     },
     ImportedSpine {
         path: &'a str,
@@ -225,8 +238,25 @@ pub(super) enum SpineOutcome {
     Undefined {
         reason: &'static str,
     },
+    /// A stop at a limit `setting` raises, with its configured bound.
     Incomplete {
         limit: &'static str,
+        value: String,
+        setting: &'static str,
+    },
+    /// A semantic family cause, distinct from meter exhaustion and
+    /// relationship incompleteness.
+    #[serde(rename = "incomplete")]
+    FamilyIncomplete {
+        /// The shared family catalog code.
+        code: String,
+        /// The shared family catalog cause.
+        cause: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fields: Option<std::collections::BTreeMap<String, String>>,
+        /// The source occurrence index, when supplied by the cause.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        occurrence_index: Option<usize>,
     },
     #[serde(rename = "incomplete")]
     IncompleteReasons {

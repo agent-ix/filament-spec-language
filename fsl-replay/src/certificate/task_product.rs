@@ -12,8 +12,8 @@ pub use key::{
     TaskProductKeyRefusal, TaskSchedulerControl,
 };
 pub(crate) use wire::{
-    action_name, array, child, count, integer, member, object, rational, rational_wire, refuse,
-    source_transition, source_transition_wire, ACTIONS,
+    action_name, child, member, refuse, source_transition, source_transition_wire, WireResources,
+    ACTIONS,
 };
 pub use wire::{
     same_source_transition, TaskProductReferenceError, TaskProductShapeReason,
@@ -90,6 +90,50 @@ impl TaskQueueBound {
     /// Builds the FR-418 queue rows for one S3-checked task set, in its task
     /// source order. Every row is derived from the checked declaration; the
     /// certificate reader independently recomputes it before acceptance.
+    pub fn from_evaluator_task_set(
+        task_set: &filament_checked::model::task::CheckedTaskSet,
+    ) -> Option<Vec<Self>> {
+        task_set
+            .tasks()
+            .iter()
+            .map(|task| {
+                let (arrival, interarrival) = match task.arrival() {
+                    filament_checked::model::task::Arrival::Periodic { period } => {
+                        (TaskArrivalKind::Periodic, period.clone())
+                    }
+                    filament_checked::model::task::Arrival::Sporadic { min_interarrival } => {
+                        (TaskArrivalKind::Sporadic, min_interarrival.clone())
+                    }
+                };
+                let work_upper = match (task.wcet(), task.criticality()) {
+                    (
+                        filament_checked::model::task::Wcet::Single(wcet),
+                        filament_checked::model::task::Criticality::Lo,
+                    ) => wcet.clone(),
+                    (
+                        filament_checked::model::task::Wcet::Dual { hi, .. },
+                        filament_checked::model::task::Criticality::Hi,
+                    ) => hi.clone(),
+                    _ => return None,
+                };
+                let max_jobs = Self::candidate_max_jobs(&interarrival, task.deadline())?;
+                Some(Self {
+                    task_set: task_set.name().to_owned(),
+                    task: task.name().to_owned(),
+                    arrival,
+                    interarrival,
+                    relative_deadline: task.deadline().clone(),
+                    max_jitter: task.jitter().clone(),
+                    work_lower: task.bcet().clone(),
+                    work_upper,
+                    max_jobs,
+                })
+            })
+            .collect()
+    }
+
+    /// Builds rows from the source checker record for source-facing checks
+    /// that need authored task-set selection.
     pub fn from_checked_task_set(task_set: &fsl_semantics::check::TaskSet) -> Option<Vec<Self>> {
         task_set
             .tasks
@@ -279,6 +323,7 @@ impl TaskProductCertificate {
     /// Whether the task rows exactly reproduce the selected S3-checked task
     /// set. This is only the checked-input part of FR-418; a reader must also
     /// recompute task-product successors, clocks and closure evidence.
+    #[ix_trace_rs::string_edge]
     pub fn matches_checked_task_set(&self, task_set: &fsl_semantics::check::TaskSet) -> bool {
         self.abstraction == Self::ABSTRACTION
             && TaskQueueBound::from_checked_task_set(task_set)
@@ -348,7 +393,7 @@ impl TaskProductCertificate {
         if !plan.releases.is_empty() {
             return None;
         }
-        let queue_bounds = TaskQueueBound::from_checked_task_set(plan.task_set)?;
+        let queue_bounds = TaskQueueBound::from_evaluator_task_set(plan.task_set)?;
         Self::closed_no_release_product(queue_bounds)
     }
 }

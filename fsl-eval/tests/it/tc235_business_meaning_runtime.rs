@@ -8,6 +8,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{admit_text, TextPayload, TextProfile, TextType};
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, EffectiveId, FieldValue, Integer, Meter,
@@ -24,12 +25,12 @@ use fsl_eval::value::{
     QualifiedName, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
 use fsl_forms::{BinaryOperator, ClauseKind, Expression, FunctionDeclaration, TypeForm};
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::IntakeLimits;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationChargePoint};
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRef};
+use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::{admit_unit, package_input, read_domain_package};
 use fsl_semantics::model::normalize::{normalize_with_meter, EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -107,26 +108,29 @@ pub(crate) fn lifecycle_document_with(
             "Consistent",
             "not (self.placed and self.cancelled)",
         ));
+    // The model's contract clauses have their own names, apart from the unit's
+    // `PlaceRequires` and `PlaceEnsures` the tests evaluate by name.
+    for (name, text) in [
+        ("ModelRequires", requires),
+        ("ModelEnsures", "self.placed and not self.cancelled"),
+    ] {
+        lifecycle["clauses"]
+            .as_array_mut()
+            .expect("K2 OrderLifecycle clauses")
+            .push(crate::tc235_k2::clause("OrderLifecycle", name, text));
+    }
     let place = lifecycle["operations"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
         .find(|operation| operation["identity"] == crate::tc235_k2::id("OrderLifecycle/place"))
         .expect("K2 OrderLifecycle/place operation");
-    place["pre"] = serde_json::json!([{
-        "language": "quire",
-        "text": requires,
-        "origin": crate::tc235_k2::origin("OrderLifecycle/place"),
-    }]);
-    place["post"] = serde_json::json!([{
-        "language": "quire",
-        "text": "self.placed and not self.cancelled",
-        "origin": crate::tc235_k2::origin("OrderLifecycle/place"),
-    }]);
+    place["pre"] = serde_json::json!(["ModelRequires"]);
+    place["post"] = serde_json::json!(["ModelEnsures"]);
     // FR-106 check 11 refuses a change outside `modifies` as
     // `frame_violation`/`unauthorized-change` (FR-106-AC-5) before any clause
     // is evaluated. `cancelled` is added to the frame so the run reaches its
-    // postcondition (FSpec TC-235 M15 differs; details in the private record).
+    // postcondition.
     place["frame"]["modifies"] = serde_json::json!([
         crate::tc235_k2::id("OrderLifecycle/placed"),
         crate::tc235_k2::id("OrderLifecycle/cancelled"),
@@ -161,10 +165,12 @@ type LifecycleFixture = (
     fsl_semantics::model::intake::PackageInput,
 );
 
+/// A K2 lifecycle document with two contract clauses on `place`; each clause
+/// is a declaration and takes one `normalize.record` charge (FR-056).
 fn lifecycle_package(
     document: &serde_json::Value,
     body: &str,
-) -> Result<LifecycleFixture, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     model_package(document, body, 25)
 }
 
@@ -174,7 +180,7 @@ pub(crate) fn model_package(
     document: &serde_json::Value,
     body: &str,
     charges: usize,
-) -> Result<LifecycleFixture, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     model_package_with(document, body, Some(charges))
 }
 
@@ -182,7 +188,7 @@ pub(crate) fn model_package(
 pub(crate) fn model_package_unpinned(
     document: &serde_json::Value,
     body: &str,
-) -> Result<LifecycleFixture, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     model_package_with(document, body, None)
 }
 
@@ -190,7 +196,7 @@ fn model_package_with(
     document: &serde_json::Value,
     body: &str,
     charges: Option<usize>,
-) -> Result<LifecycleFixture, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let (domain, packages) = read_k2(document);
     let (outcome, meter) = normalize_with_meter(&domain, ModelNormalizationLimits::default());
     let NormalizeOutcome::Completed(view) = outcome else {
@@ -212,6 +218,7 @@ fn model_package_with(
         body,
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("test", "tc235-m15"),
         "tc235-m15.native",
         unit.as_bytes(),
@@ -231,7 +238,11 @@ fn model_package_with(
     )
     .expect("M15 model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("M15 kept operation clauses parse");
     let declarations = PackageDeclarations::assemble(
@@ -528,9 +539,11 @@ fn package_with_types(
         .map(|(index, _)| {
             (
                 index,
-                ProfileSelection {
-                    alias: "text".to_owned(),
-                    identity: DefinitionRole::TextProfile.identity().to_owned(),
+                AuthoredProfileSelection {
+                    selection: filament_semantic_value::selection::ProfileSelection {
+                        alias: "text".to_owned(),
+                        identity: DefinitionRole::TextProfile.identity().to_owned(),
+                    },
                     span: fsl_foundation::Span { start: 0, end: 0 },
                     identity_span: fsl_foundation::Span { start: 0, end: 0 },
                 },
@@ -542,7 +555,7 @@ fn package_with_types(
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations.functions = functions;
@@ -830,7 +843,7 @@ fn unresolved_object_reference_refuses_at_input_admission() {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations
@@ -1170,33 +1183,39 @@ fn lifecycle_with_contract(
     ensures: &[(&str, &str)],
 ) -> serde_json::Value {
     let mut document = lifecycle_document("not self.placed");
-    let place = document["types"]
+    let lifecycle = document["types"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
         .find(|ty| ty["identity"] == crate::tc235_k2::id("OrderLifecycle"))
-        .expect("K2 OrderLifecycle declaration")["operations"]
+        .expect("K2 OrderLifecycle declaration");
+    // These contracts replace the two `lifecycle_document` declares.
+    let replaced = ["ModelRequires", "ModelEnsures"];
+    let declared = lifecycle["clauses"]
+        .as_array_mut()
+        .expect("K2 OrderLifecycle clauses");
+    declared.retain(|clause| !replaced.iter().any(|name| clause["clauseId"] == *name));
+    let mut contract = |kind: &str, entries: &[(&str, &str)]| {
+        let mut ids = Vec::new();
+        for (position, (language, text)) in entries.iter().enumerate() {
+            let name = format!("{kind}{position}");
+            let mut clause = crate::tc235_k2::clause("OrderLifecycle", &name, text);
+            clause["language"] = serde_json::json!(language);
+            declared.push(clause);
+            ids.push(name);
+        }
+        serde_json::json!(ids)
+    };
+    let pre = contract("Requires", requires);
+    let post = contract("Ensures", ensures);
+    let place = lifecycle["operations"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
         .find(|operation| operation["identity"] == crate::tc235_k2::id("OrderLifecycle/place"))
         .expect("K2 OrderLifecycle/place operation");
-    let clauses = |entries: &[(&str, &str)]| {
-        serde_json::Value::Array(
-            entries
-                .iter()
-                .map(|(language, text)| {
-                    serde_json::json!({
-                        "language": language,
-                        "text": text,
-                        "origin": crate::tc235_k2::origin("OrderLifecycle/place"),
-                    })
-                })
-                .collect(),
-        )
-    };
-    place["pre"] = clauses(requires);
-    place["post"] = clauses(ensures);
+    place["pre"] = pre;
+    place["post"] = post;
     document
 }
 
@@ -1212,7 +1231,9 @@ fn operation_clause_refusals_are_located_by_kind_and_position() {
         &[("quire", "not self.placed"), ("quire", "pre(self.placed)")],
         &[("quire", "self.placed")],
     );
-    let refusals = lifecycle_package(&document, LIFECYCLE_UNIT_CLAUSES)
+    // Three contract clauses are declared here, one more than the two of
+    // `lifecycle_document`.
+    let refusals = model_package(&document, LIFECYCLE_UNIT_CLAUSES, 26)
         .map(|_| ())
         .expect_err("the second requires reads pre");
     assert_eq!(refusals.len(), 1, "{refusals:?}");
@@ -1266,7 +1287,7 @@ fn lifecycle_receiver_and_parameter_boolean_components() {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations
@@ -1370,22 +1391,18 @@ fn process_document() -> serde_json::Value {
             "attempts",
             "ix://filament/native/Integer",
         ));
-        process["clauses"] = serde_json::json!([clause(
-            "Fulfilment",
-            "NonNegativeAttempts",
-            "self.attempts >= 0"
-        )]);
+        process["clauses"] = serde_json::json!([
+            clause("Fulfilment", "NonNegativeAttempts", "self.attempts >= 0"),
+            clause("Fulfilment", "RestartAllowed", "self.attempts < 3"),
+            clause(
+                "Fulfilment",
+                "RestartProgress",
+                "self.attempts = pre(self.attempts) + 1"
+            ),
+        ]);
         let mut restart = operation("Fulfilment", "restart");
-        restart["pre"] = serde_json::json!([{
-            "language": "quire",
-            "text": "self.attempts < 3",
-            "origin": origin("Fulfilment/restart"),
-        }]);
-        restart["post"] = serde_json::json!([{
-            "language": "quire",
-            "text": "self.attempts = pre(self.attempts) + 1",
-            "origin": origin("Fulfilment/restart"),
-        }]);
+        restart["pre"] = serde_json::json!(["RestartAllowed"]);
+        restart["post"] = serde_json::json!(["RestartProgress"]);
         restart["frame"]["modifies"] = serde_json::json!([id("Fulfilment/attempts")]);
         process["operations"].as_array_mut().unwrap().push(restart);
         document["populations"] = serde_json::json!([{
@@ -1550,7 +1567,7 @@ fn tc235_m16_process_invariant_and_operation_clauses_evaluate_per_run() {
         "invariant NonNegativeAttempts using v on M::Fulfilment at current { self.attempts >= 0 }\n\
          pre RestartRequires using v on M::Fulfilment::restart { self.attempts < 3 }\n\
          post RestartEnsures using v on M::Fulfilment::restart { self.attempts = pre(self.attempts) + 1 }",
-        26,
+        27,
     )
     .expect("M16 checks");
 
@@ -1650,7 +1667,7 @@ fn tc235_m16_run3_a_clause_set_reports_one_result_for_a_false_precondition() {
         "invariant NonNegativeAttempts using v on M::Fulfilment at current { self.attempts >= 0 }\n\
          pre RestartRequires using v on M::Fulfilment::restart { self.attempts < 3 }\n\
          post RestartEnsures using v on M::Fulfilment::restart { self.attempts = pre(self.attempts) + 1 }",
-        26,
+        27,
     )
     .expect("M16 checks");
     let set = |from: i64, to: i64| {
@@ -1798,7 +1815,7 @@ fn orders_fixture() -> OrdersFixture {
         "invariant Consistent using v on M::OrderLifecycle at current { not (self.placed and self.cancelled) }\n\
          pre PlaceRequires using v on M::OrderLifecycle::place { not self.placed }\n\
          post FlagsPlaced using v on M::OrderLifecycle::place { flags.placed }",
-        28,
+        27,
     )
     .expect("M22 checks");
     let (pre_ref, pre_bytes) = lifecycle_observation("p1", "pre", &[(false, false)]);
@@ -2044,7 +2061,7 @@ fn items_fixture() -> OrdersFixture {
     let (package, _, packages) = model_package(
         &document,
         "pre ItemsPlaced using v on M::OrderLifecycle::place { forall(x in self.items: x.placed) }",
-        29,
+        28,
     )
     .expect("the items package checks");
     let with_items = |label: &str, observation: &str, contexts: &[(bool, bool)]| {

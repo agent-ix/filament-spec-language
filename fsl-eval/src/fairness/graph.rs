@@ -11,7 +11,7 @@ pub struct Vertex(usize);
 
 impl Vertex {
     /// The vertex at `index`.
-    pub(crate) const fn new(index: usize) -> Self {
+    pub const fn new(index: usize) -> Self {
         Self(index)
     }
 
@@ -68,6 +68,28 @@ pub struct Graph {
     edges: Vec<Vec<Edge>>,
     enabled: Vec<BTreeSet<Identity>>,
     acceptance: Vec<BTreeSet<Vertex>>,
+}
+
+/// Read-only fairness graph operations shared by owned and borrowed graphs.
+pub trait GraphView {
+    /// The edges out of a vertex, in canonical order.
+    type Edges<'a>: Iterator<Item = Edge>
+    where
+        Self: 'a;
+
+    /// The number of vertices.
+    fn vertex_count(&self) -> usize;
+    /// The edges out of `vertex`, in canonical order.
+    fn edges_from(&self, vertex: Vertex) -> Self::Edges<'_>;
+    /// The identities enabled at `vertex`.
+    fn enabled(&self, vertex: Vertex) -> Option<&BTreeSet<Identity>>;
+    /// The acceptance sets, in declaration order.
+    fn acceptance_sets(&self) -> &[BTreeSet<Vertex>];
+
+    /// Whether the graph contains `vertex`.
+    fn contains_vertex(&self, vertex: Vertex) -> bool {
+        vertex.index() < self.vertex_count()
+    }
 }
 
 impl Graph {
@@ -160,5 +182,25 @@ impl Graph {
         } else {
             Err(FairnessError::UnknownVertex { vertex })
         }
+    }
+}
+
+impl GraphView for Graph {
+    type Edges<'a> = std::iter::Copied<std::slice::Iter<'a, Edge>>;
+
+    fn vertex_count(&self) -> usize {
+        self.vertex_count()
+    }
+
+    fn edges_from(&self, vertex: Vertex) -> Self::Edges<'_> {
+        Graph::edges_from(self, vertex).iter().copied()
+    }
+
+    fn enabled(&self, vertex: Vertex) -> Option<&BTreeSet<Identity>> {
+        Graph::enabled(self, vertex)
+    }
+
+    fn acceptance_sets(&self) -> &[BTreeSet<Vertex>] {
+        Graph::acceptance_sets(self)
     }
 }

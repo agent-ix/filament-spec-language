@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 //! Units other than `Counter` for the model-check tests: ADR-018 §6's
 //! ConfigVersion example and shipped units over `examples/config-version`'s
 //! domain package, and FR-126-AC-4's `Health` unit over a domain package
@@ -19,20 +23,21 @@ use fsl_eval::simulation::model::{
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, PackageDeclarations};
+use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
 use crate::counter::UNLIMITED;
+pub(crate) use crate::letters::{unguarded, unread, Reads};
 
 /// `examples/config-version`'s domain package and unit text, the datum the
 /// example's own fixtures and `fsl-package`'s corpus read.
 #[path = "../../../examples/config-version/spine_unit.rs"]
-mod config_version;
+pub(crate) mod config_version;
 
-pub(crate) use config_version::{unit_text as shipped_unit_text, PACKAGE_IDENTITY as CONFIG};
+pub(crate) use config_version::PACKAGE_IDENTITY as CONFIG;
 
 /// A domain package and where its objects live.
 pub(crate) struct Domain {
@@ -96,7 +101,7 @@ impl Domain {
         format!("ix://{}/{suffix}", self.package)
     }
 
-    fn key(&self, suffix: &str) -> DeclarationKey {
+    pub(crate) fn key(&self, suffix: &str) -> DeclarationKey {
         DeclarationKey {
             package: self.package.to_owned(),
             node: self.ident(suffix),
@@ -136,8 +141,10 @@ pub(crate) fn checked_with_mode(
     text: &str,
     mode: CheckMode,
 ) -> (CheckedPackage, Vec<CheckedTemporalClause>) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([domain.document.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "units"),
         "units.native",
         text.as_bytes(),
@@ -153,7 +160,7 @@ pub(crate) fn checked_with_mode(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .expect("the operation clauses parse");
     let declarations = PackageDeclarations::assemble(
@@ -313,14 +320,15 @@ pub(crate) type Read<'w> = Box<dyn Fn(&ModelSimState, &str) -> bool + 'w>;
 /// Letters over a world: atom `i` of the clause (in clause-node order) is
 /// read by `reads[i]` from the state and the bound object's key.
 pub(crate) struct Atoms<'w> {
-    pub(crate) atoms: Vec<FormulaNodeId>,
+    pub(crate) atoms: Vec<filament_checked::model::temporal::FormulaNodeId>,
     pub(crate) reads: Vec<Read<'w>>,
 }
 
 impl<'w> Atoms<'w> {
     /// Letters for `world`'s first clause: instances are the universe's.
     pub(crate) fn new(world: &World, reads: Vec<Read<'w>>) -> Self {
-        let automaton = translate(&world.clauses[0], 1 << 20).expect("the clause translates");
+        let automaton =
+            translate(&world.clauses[0].evaluator_view(), 1 << 20).expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one read per atom");
         Self {
             atoms: automaton.atoms().to_vec(),
@@ -329,49 +337,19 @@ impl<'w> Atoms<'w> {
     }
 }
 
-/// What a letters seam reports for an atom's footprint.
-pub(crate) type Reads = Result<
-    std::collections::BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
-    fsl_semantics::check::footprint::FootprintRefusal,
->;
-
-/// The footprint a letters seam reports when its run selects no
-/// partial-order reduction, which is the only run that reads it.
-pub(crate) fn unread() -> Reads {
-    Ok(std::collections::BTreeSet::new())
-}
-
-/// The two guard methods of a letters seam for a run whose clauses are all
-/// unguarded: the engine reads `activation` and `activation_reads` only for
-/// a clause with a `when` condition, so reaching either is a defect.
-macro_rules! unguarded {
-    () => {
-        fn activation(
-            &self,
-            _instance: &fsl_eval::model_subject::ModelInstance,
-            _state: &fsl_eval::simulation::model::ModelSimState,
-            _meter: &mut filament_exact::Meter,
-        ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
-            unreachable!("an unguarded clause has no activation condition")
-        }
-
-        fn activation_reads(&self) -> $crate::units::Reads {
-            unreachable!("an unguarded clause has no activation condition")
-        }
-    };
-}
-pub(crate) use unguarded;
-
 impl ModelLetters for Atoms<'_> {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
     fn atom(
         &self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         _meter: &mut Meter,

@@ -14,7 +14,6 @@
 //! half `refuted` only through FR-145's replay.
 
 use filament_exact::{Cancel, NodeKey};
-use fsl_eval::smt::RefinementCertificateRequest;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     certify_step_records, settle_step_records, CertificateCheckLimits, RefinementSmtCertificate,
@@ -42,7 +41,7 @@ pub type InitialReplayFn<'a> =
 /// A refinement's per-step simulation records, settled from the SMT backend.
 pub struct StepSimulationItem<'a> {
     /// The refinement and its two subjects, for FR-315's queries.
-    pub request: &'a RefinementCertificateRequest<'a>,
+    pub request: &'a fsl_replay::RefinementSmtRequest<'a>,
     /// The backend that decided the records.
     pub backend: BackendId,
     /// The `Initial` record's result, then each step row's in declaration order.

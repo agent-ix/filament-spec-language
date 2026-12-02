@@ -97,54 +97,85 @@
 //! `fsl_replay::replay_hyper_trace_tuple`.
 
 mod closed;
+mod closed_read;
+mod instance_tuples;
 mod lift;
 mod reductions;
 
 use std::cell::{Cell, Ref};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::num::NonZeroUsize;
 use std::rc::Rc;
 
-use filament_exact::{Cancel, Meter, ScalarLimits, ValueType};
+use filament_checked::key::DeclarationKey;
+use filament_checked::model::hyper::CopyGroup;
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
+use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessGranularity;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{AutomatonError, PropertyAutomaton};
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
 };
 use fsl_eval::hyper::{
-    cartesian, copy_symmetry, BodySense, ComponentStep, CopySwapInputs, Halt, HyperFinding,
-    HyperInputs, HyperLetters, HyperProduct, HyperState, HyperTransition, ParameterBinding,
+    copy_symmetry, BodySense, ComponentStep, CopySwapInputs, Halt, HyperFinding, HyperInputs,
+    HyperLetters, HyperProduct, HyperReconstruction, HyperState, HyperTransition, ParameterBinding,
     Partner, PartnerStep, ProjectedInputs, ProjectedProduct, Property, StepMatch, WitnessInputs,
     WitnessProduct,
 };
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
-    check_model_bounds, ModelFinding, ModelKey, ModelSimState, ModelSystem,
+    check_model_bounds, guard_stop, EmptyClaim, GuardSite, GuardStop, ModelFinding, ModelKey,
+    ModelSimState, ModelSystem, NoClaimInstances,
 };
 use fsl_eval::simulation::{
-    Expansion, ExpansionLimit, ExpansionStop, Limit, Limits, Outcome, SymmetryGroup,
+    Expansion, ExpansionLimit, ExpansionStop, Limit, Limits, Outcome, SymmetryClass, SymmetryGroup,
     TransitionSystem,
 };
 use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
     TemporalPosition, TupleLetters,
 };
-use fsl_foundation::IdentityLimits;
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::Setting;
 use fsl_replay::{
-    AppliedReduction, BoundCovers, HyperCounterexample, HyperCounterexampleKind, HyperLocus,
-    HyperOutcome, HyperReductionCause, HyperStep, HyperTrace, HyperUndefined, IncompleteCause,
-    ModelCheckLimit, ModelCheckLimits, ModelStep, ReachedLimit, ReductionCause, RunStats,
-    UndecidedCause,
+    AppliedReduction, BoundCovers, Combined, HyperCounterexample, HyperCounterexampleKind,
+    HyperLocus, HyperOutcome, HyperReductionCause, HyperStep, HyperTrace, HyperUndefined,
+    IncompleteCause, InstanceFold, InstanceVerdict, ModelCheckLimit, ModelCheckLimits, ModelStep,
+    ReachedLimit, ReductionCause, RunStats, Step, UndecidedCause,
 };
-use fsl_semantics::check::{CheckedHyperClause, CopyGroup, FormulaNodeId, HyperForm};
+use fsl_semantics::check::{CheckedHyperClause, FormulaNodeId, HyperForm};
+use ix_trace_rs::implements;
 
-use super::check::{atom_refusal, fault, not_simulated, widen, ModelCheckRefusal, BOUND_POSITIONS};
+use super::check::{
+    atom_refusal, empty_cause, fault, not_simulated, widen, ModelCheckRefusal, BOUND_POSITIONS,
+    EN1_STATE_OVERHEAD_BYTES,
+};
 use super::fair_walk::{tree_path, FairModel};
 use super::graph::{
-    retain, retain_reduced, GraphExploration, ProductStateId, RetainedEdge, RetainedGraph,
+    retain_reduced_admitting, retain_with_fingerprint, GraphExploration, ProductStateId,
+    RetainConfig, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
 };
 use super::reduce;
+use crate::analyze::EngineBounds;
+
+fn source_copy_group(copy: &CopyGroup) -> fsl_semantics::check::CopyGroup {
+    fsl_semantics::check::CopyGroup {
+        classes: copy.classes().to_vec(),
+        generators: copy
+            .generators()
+            .iter()
+            .map(|generator| fsl_semantics::check::CopyGenerator {
+                first: generator.first(),
+                second: generator.second(),
+                atoms: generator.atoms().to_vec(),
+            })
+            .collect(),
+    }
+}
+use filament_semantic_value::catalog::CatalogCode;
 use fsl_route::reductions::Reductions;
 use lift::{through, Lifted};
 
@@ -153,6 +184,9 @@ mod projected;
 mod single;
 
 pub use alias::{alias_provisions, alias_system};
+#[cfg(feature = "test-support")]
+pub use closed_read::{read_closed_undefined, ClosedRead};
+pub(crate) use instance_tuples::{claim_instance_tuples, parameter_instances, ParameterRequest};
 
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
 
@@ -163,7 +197,38 @@ pub(super) fn atom_halt(stop: fsl_eval::model_subject::AtomStop) -> ModelCheckRe
     atom_refusal(stop).unwrap_or_else(|_| fault("an-exhausted-atom-meter-is-a-meter-halt"))
 }
 
-type HyperGraph = RetainedGraph<HyperState, HyperTransition, HyperFinding>;
+/// The cause a refused `analysis.retained_bytes` charge gives the exploration
+/// engine; the run's [`Ending`] names the limit.
+const RETAINED_STOP: CatalogCode = CatalogCode::new("resource_exhausted", "limit-reached");
+
+type HyperGraph = RetainedGraph<HyperState, HyperTransition, HyperFinding, HyperReconstruction>;
+
+macro_rules! retained_hyper_product {
+    ($product:ty) => {
+        impl RetainedTransitionSystem for $product {
+            type Reconstruction = HyperReconstruction;
+
+            fn reconstruction(
+                &self,
+                state: &Self::State,
+            ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+                self.reconstruction_data(state)
+            }
+
+            fn restore(
+                &self,
+                reconstruction: &Self::Reconstruction,
+            ) -> Result<Self::State, StateRebuildError> {
+                self.restore_reconstruction(reconstruction)
+                    .map_err(|error| StateRebuildError::Restore(error.to_string()))
+            }
+        }
+    };
+}
+
+retained_hyper_product!(HyperProduct<'_, '_>);
+retained_hyper_product!(WitnessProduct<'_, '_>);
+retained_hyper_product!(ProjectedProduct<'_, '_>);
 
 /// One EN-1 run over an HP-2, HP-3 or HP-6 item (FR-176, FR-177, FR-178
 /// Inputs).
@@ -172,6 +237,9 @@ pub struct HyperCheckRequest<'a> {
     /// `forall`s then `exists`s over a safety body (HP-3), or every quantifier
     /// `forall` aligned on a projection over a safety body (HP-6).
     pub clause: &'a CheckedHyperClause,
+    /// The provider projection that owns the evaluator-readable formula and
+    /// operation keys for this source clause.
+    pub evaluator_clause: &'a filament_checked::model::hyper::CheckedHyperClause,
     /// One model subject per distinct alias, in the order of
     /// [`CheckedHyperClause::aliases`]. Two variables of one alias range over
     /// the same subject.
@@ -182,6 +250,10 @@ pub struct HyperCheckRequest<'a> {
     pub matcher: &'a dyn StepMatch,
     /// The run's caller-raisable budgets (FR-184).
     pub limits: ModelCheckLimits,
+    /// Opt-in inexact identity for product and witness searches (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// The search horizon: no counterexample longer than this is looked for
     /// (ADR-023 HV-3): a lasso of more joint steps for an HP-2 or HP-3 item,
     /// more moves for an HP-6 item.
@@ -192,6 +264,9 @@ pub struct HyperCheckRequest<'a> {
     /// The reductions the request selects. Copy-swap is not among them: the
     /// compiler applies it when the clause has the symmetry (FR-174).
     pub reductions: Reductions,
+    /// The item's `analysis.retained_bytes` allowance (FR-255 "Retained
+    /// bytes"); `None` runs on the published default.
+    pub retained: Option<&'a Budget>,
 }
 
 /// Why [`check_hyper`] explored nothing, or built no counterexample
@@ -231,11 +306,6 @@ pub enum HyperRefusal {
         "an undefined evaluation on the universal side of an HP-3 clause names no existential path"
     )]
     NoPartnerPath,
-    /// An atom of an event-position clause's body has no value on a tuple of
-    /// closed executions (ADR-023 HV-8): the counterexample shape that names it
-    /// is not built.
-    #[error("an undefined evaluation on a tuple of closed finite executions is not decided")]
-    ClosedUndefined,
     /// The selected state constraint has no value at a component state; FR-174
     /// states no verdict for it.
     #[error("the state constraint has no value at a component state: {cause:?}")]
@@ -259,10 +329,12 @@ pub enum HyperRefusal {
 /// [`ModelCheckRefusal`] as [`check_model`](super::check_model) returns it
 /// for a subject that does not admit or has an unbounded root, and
 /// [`HyperRefusal`] for a clause this engine does not decide.
+#[implements("FR-126-AC-33", "FR-126-AC-35")]
 pub fn check_hyper(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
     if !matches!(
         clause.form(),
@@ -330,24 +402,36 @@ pub fn check_hyper(
         Err(outcome) => return Ok(outcome),
     };
     let symmetric = !request.reductions.symmetry.is_empty();
-    let instances = instances(clause, &systems, &slot_of)?;
+    let (instances, empty) = match instances(clause, &systems, &slot_of)? {
+        Ok(tuples) => (tuples, None),
+        Err(empty) => (Vec::new(), Some(empty)),
+    };
+    let admitted = admitted_keys(&instances);
     let instances = if symmetric && clause.parameters().len() == 1 {
-        orbit_representatives(instances, &keys)
+        orbit_representatives(instances, &keys, &admitted)
     } else {
         instances
     };
-    let copy = fsl_eval::hyper::fairness_preserving_copy_group(clause);
+    let evaluator_clause = clause.evaluator_view();
+    let copy = fsl_eval::hyper::fairness_preserving_copy_group(&evaluator_clause);
     let run = Run {
         request: &request,
         systems,
         group: copy_symmetry(&copy),
         keys,
+        admitted,
         symmetric,
         copy,
         slots,
+        empty,
         witness: matches!(clause.form(), Some(HyperForm::ForallExistsSafety)),
         projected,
         cancel,
+        retained: request
+            .retained
+            .cloned()
+            .unwrap_or_else(|| EngineBounds::default().item_budget(request.meter, cancel)),
+        retain_stop: std::cell::RefCell::new(None),
     };
     run.decide(&instances)
 }
@@ -417,19 +501,51 @@ fn admit_reductions(
     Ok(Ok(group))
 }
 
+/// Each population and key some instance of `instances` binds.
+fn admitted_keys(instances: &[Vec<ParameterBinding>]) -> BTreeSet<(DeclarationKey, String)> {
+    instances
+        .iter()
+        .flatten()
+        .map(|binding| {
+            (
+                binding.instance.population.clone(),
+                binding.instance.key.clone(),
+            )
+        })
+        .collect()
+}
+
+/// The keys of `class` that some instance binds: an excluded key is in no
+/// orbit (FR-151 "Instances").
+fn admitted_class(
+    class: &SymmetryClass,
+    admitted: &BTreeSet<(DeclarationKey, String)>,
+) -> Vec<String> {
+    class
+        .keys
+        .iter()
+        .filter(|key| admitted.contains(&(class.population.clone(), (*key).clone())))
+        .cloned()
+        .collect()
+}
+
 /// The instances of a clause with one object parameter, one for each orbit
 /// of `keys` (FR-151 "Instances"): the instance bound to the orbit's least
-/// key stands for every key of it.
+/// admitted key stands for every admitted key of it.
+#[implements("FR-151-AC-5")]
 fn orbit_representatives(
     instances: Vec<Vec<ParameterBinding>>,
     keys: &SymmetryGroup,
+    admitted: &BTreeSet<(DeclarationKey, String)>,
 ) -> Vec<Vec<ParameterBinding>> {
     instances
         .into_iter()
         .filter(|instance| {
             instance.iter().all(|binding| {
                 keys.class_of(&binding.instance.population, &binding.instance.key)
-                    .is_none_or(|class| class.keys.first() == Some(&binding.instance.key))
+                    .is_none_or(|class| {
+                        admitted_class(class, admitted).first() == Some(&binding.instance.key)
+                    })
             })
         })
         .collect()
@@ -437,30 +553,33 @@ fn orbit_representatives(
 
 /// The instances of the clause's object parameters: one binding of each
 /// parameter to a key of its population's universe, over the product of the
-/// universes in parameter order (ADR-023 HS-3).
+/// universes in parameter order (ADR-023 HS-3), through the one rule of
+/// FR-125 "Instancing". A subject with no initial state and a clause with no
+/// instance are the typed [`EmptyClaim`], in that order: `decide` settles it
+/// after the cancellation poll, as before.
 fn instances(
     clause: &CheckedHyperClause,
     systems: &[ModelSystem<'_>],
     slot_of: &impl Fn(&str) -> Result<usize, ModelCheckRefusal>,
-) -> Result<Vec<Vec<ParameterBinding>>, ModelCheckRefusal> {
-    let mut lists = Vec::with_capacity(clause.parameters().len());
+) -> Result<Result<Vec<Vec<ParameterBinding>>, EmptyClaim>, ModelCheckRefusal> {
+    let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
         let system = systems
             .get(slot_of(parameter.alias.as_str())?)
             .ok_or_else(|| fault("a-parameter-names-an-alias-of-the-clause"))?;
-        let keys = system
-            .instances(&ValueType::Reference(parameter.population.object()))
-            .map_err(not_simulated)?;
-        lists.push(
-            keys.into_iter()
-                .map(|instance| ParameterBinding {
-                    parameter: parameter.name.clone(),
-                    instance,
-                })
-                .collect::<Vec<_>>(),
-        );
+        requests.push(ParameterRequest {
+            name: parameter.name.as_str(),
+            object: &parameter.object,
+            system,
+        });
     }
-    Ok(cartesian(&lists))
+    let subjects: Vec<&ModelSystem<'_>> = systems.iter().collect();
+    match claim_instance_tuples(&subjects, &requests) {
+        Ok(tuples) => Ok(Ok(tuples)),
+        Err(NoClaimInstances::NotSimulated(refusal)) => Err(not_simulated(refusal)),
+        Err(NoClaimInstances::NoInitialState) => Ok(Err(EmptyClaim::NoInitialState)),
+        Err(NoClaimInstances::NoInstance) => Ok(Err(EmptyClaim::NoInstance)),
+    }
 }
 
 /// The counts of the products explored so far.
@@ -470,6 +589,7 @@ struct Totals {
     edges: u64,
     automaton_states: u64,
     depth: u64,
+    fingerprint_key_inputs: u64,
     /// The product states the state constraint cut a successor at.
     boundary: u64,
 }
@@ -486,8 +606,17 @@ impl Totals {
         }
     }
 
+    #[implements("FR-126-AC-26")]
+    #[allow(
+        clippy::needless_update,
+        reason = "fsl-replay may be built with its test-support counts while this crate is not"
+    )]
     fn stats(&self) -> RunStats {
         RunStats {
+            #[cfg(feature = "test-support")]
+            generated_model_initial_states: 0,
+            #[cfg(feature = "test-support")]
+            constructed_protocol_initial_states: 0,
             product_states: self.states,
             product_edges: self.edges,
             stutter_edges: 0,
@@ -496,12 +625,22 @@ impl Totals {
             bound_limited: 0,
             message_bound_limited: 0,
             instance_limited: 0,
+            ..RunStats::default()
         }
     }
 
-    fn add(&mut self, graph: &HyperGraph, edges: usize, automaton: u64) {
+    fn add(
+        &mut self,
+        graph: &HyperGraph,
+        edges: usize,
+        automaton: u64,
+        fingerprint_key_inputs: u64,
+    ) {
         self.states = self.states.saturating_add(widen(graph.states().len()));
         self.edges = self.edges.saturating_add(widen(edges));
+        self.fingerprint_key_inputs = self
+            .fingerprint_key_inputs
+            .saturating_add(fingerprint_key_inputs);
         // Every instance translates the same body into the same automaton.
         self.automaton_states = self.automaton_states.max(automaton);
         let depth = graph.states().iter().map(|s| s.depth).max().unwrap_or(0);
@@ -566,6 +705,29 @@ impl TransitionSystem for Watched<'_, '_> {
     }
 }
 
+impl RetainedTransitionSystem for Watched<'_, '_> {
+    type Reconstruction = Vec<u8>;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        quire_canonical::to_vec(
+            &self.system.key(state),
+            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+        )
+    }
+
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        self.system
+            .restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
+            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+    }
+}
+
 /// How a product's exploration ended.
 enum Ending {
     /// The frontier emptied.
@@ -585,6 +747,20 @@ enum Built<'r, 's> {
 }
 
 impl Built<'_, '_> {
+    fn state_at(
+        &self,
+        graph: &HyperGraph,
+        id: ProductStateId,
+    ) -> Result<HyperState, ModelCheckRefusal> {
+        let rebuilt = match self {
+            Self::Universal(product) => graph.state_at(product, id),
+            Self::Witness(product) => graph.state_at(product, id),
+            Self::Projected(product) => graph.state_at(product, id),
+        };
+        rebuilt.map_err(|error| {
+            error.model_refusal(filament_semantic_value::identity_limits::IdentityLimits::default())
+        })
+    }
     fn key(&self, state: &HyperState) -> fsl_eval::hyper::HyperKey {
         match self {
             Self::Universal(product) => product.key(state),
@@ -649,6 +825,12 @@ struct Explored<'r, 's> {
     bounded: bool,
 }
 
+impl Explored<'_, '_> {
+    fn state_at(&self, id: ProductStateId) -> Result<HyperState, ModelCheckRefusal> {
+        self.product.state_at(&self.graph, id)
+    }
+}
+
 /// What the first phase found at a state.
 enum Found {
     /// The state's own letter has an undefined atom; for an HP-3 clause, at
@@ -680,11 +862,99 @@ enum Found {
         guard_of: Option<ModelTransition>,
         cause: fsl_eval::temporal::UndefinedCause,
     },
+    /// HP-3: a contract conjunction of an existential member's component is
+    /// undefined at the member's state (ADR-018 UE-6).
+    MemberContract {
+        component: usize,
+        contract: fsl_eval::simulation::model::UndefinedContract,
+        partner: Rc<Partner>,
+    },
     /// HP-6: `μ_U` has no value on the visible move that reached the state.
     MatchAt {
         conjunct: usize,
         cause: fsl_eval::temporal::UndefinedCause,
     },
+}
+
+/// What one instance of a clause gave: its explored product, when it was
+/// built, and the outcome it ends with when it does not hold.
+type InstanceRun<'r, 'a> = (Option<Explored<'r, 'a>>, Option<HyperOutcome>);
+
+/// The FR-621 reading of what one instance, or one tuple of it, ended with:
+/// a refutation stands, a cancellation ends the run, and every other outcome
+/// short of holding leaves later instances to be decided (FR-177
+/// "Instances"). `None` is an instance that held.
+fn instance_verdict(outcome: Option<HyperOutcome>) -> InstanceVerdict<Option<HyperOutcome>> {
+    match &outcome {
+        None => InstanceVerdict::Proved(outcome),
+        Some(HyperOutcome::Violated { .. }) => InstanceVerdict::Refuted(outcome),
+        Some(HyperOutcome::Stopped {
+            cause: IncompleteCause::Cancelled { .. },
+            ..
+        }) => InstanceVerdict::RunStop {
+            outcome,
+            cancel: true,
+        },
+        Some(_) => InstanceVerdict::NotProved(outcome),
+    }
+}
+
+/// An [`InstanceFold`] over `instances`, which a decided clause has at least
+/// one of.
+fn instance_fold(
+    instances: &[Vec<ParameterBinding>],
+) -> Result<InstanceFold<Option<HyperOutcome>>, ModelCheckRefusal> {
+    NonZeroUsize::new(instances.len())
+        .map(InstanceFold::new)
+        .ok_or_else(|| fault("a-decided-clause-has-an-instance"))
+}
+
+/// The item's outcome over its instances, or `None` when every instance held.
+/// A refutation keeps its own counts; an earlier outcome is restated with
+/// everything the run explored.
+fn combined(
+    fold: InstanceFold<Option<HyperOutcome>>,
+    totals: &Totals,
+) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
+    Ok(
+        match fold
+            .finish()
+            .map_err(|_| fault("every-instance-was-decided"))?
+        {
+            Combined::Refuted { outcome, .. } => outcome,
+            Combined::Stopped { outcome, .. } | Combined::NotProved { outcome, .. } => {
+                outcome.map(|outcome| restated(outcome, totals))
+            }
+            Combined::Proved { .. } => None,
+        },
+    )
+}
+
+/// `outcome` of an earlier instance, with the counts of everything the run
+/// explored.
+fn restated(outcome: HyperOutcome, totals: &Totals) -> HyperOutcome {
+    let stats = totals.stats();
+    match outcome {
+        HyperOutcome::Undecided { cause, .. } => HyperOutcome::Undecided { cause, stats },
+        HyperOutcome::Stopped {
+            cause,
+            limit,
+            count,
+            ..
+        } => HyperOutcome::Stopped {
+            cause,
+            limit,
+            count,
+            stats,
+        },
+        HyperOutcome::BoundReached { depth, covers, .. } => HyperOutcome::BoundReached {
+            depth,
+            covers,
+            stats,
+        },
+        HyperOutcome::Reduction { cause, .. } => HyperOutcome::Reduction { cause, stats },
+        other => other,
+    }
 }
 
 /// A first-phase finding before its counterexample is built.
@@ -711,6 +981,16 @@ enum FirstHit {
     Unstated,
 }
 
+/// Finalize the refused first-phase candidate without making an undefined
+/// counterexample.
+#[implements("FR-177-AC-7")]
+fn finalize_refused_candidate(depth: usize, candidate: Candidate) -> Option<(usize, FirstHit)> {
+    match candidate {
+        Candidate::Refused(cause) => Some((depth, FirstHit::Undecided(cause))),
+        Candidate::Found(..) | Candidate::Rejected(_) => None,
+    }
+}
+
 /// Keep, of the refused findings of one state, the one at the earliest joint
 /// position; the first in the list on a tie.
 fn sooner(refused: &mut Option<(usize, UndecidedCause)>, depth: usize, cause: UndecidedCause) {
@@ -719,18 +999,51 @@ fn sooner(refused: &mut Option<(usize, UndecidedCause)>, depth: usize, cause: Un
     }
 }
 
-/// The explored instances and the first-phase finding that ranks first.
-struct Ranked<'r, 'a> {
-    explored: Vec<Explored<'r, 'a>>,
-    best: Option<(usize, FirstHit)>,
-    /// Whether the search horizon cut an instance explored before any finding.
-    bounded: bool,
+/// Aggregate an HP-3 member's contract findings for the first phase. An
+/// undefined conjunction is a counterexample candidate; a refused-only
+/// conjunction makes the member's successors unknown and settles undecided.
+#[implements("FR-177-AC-7")]
+fn member_contract_candidates(
+    id: ProductStateId,
+    depth: usize,
+    findings: &[HyperFinding],
+) -> Vec<(usize, u8, Candidate)> {
+    let mut candidates = Vec::new();
+    let mut refused = None;
+    for finding in findings {
+        match finding {
+            HyperFinding::MemberUndefined {
+                component,
+                contract,
+                partner,
+            } => candidates.push((
+                depth,
+                0,
+                Candidate::Found(
+                    id,
+                    Found::MemberContract {
+                        component: *component,
+                        contract: contract.clone(),
+                        partner: partner.clone(),
+                    },
+                ),
+            )),
+            HyperFinding::MemberContract => {
+                sooner(&mut refused, depth, UndecidedCause::UndecidedSuccessor)
+            }
+            _ => {}
+        }
+    }
+    if let Some((depth, cause)) = refused {
+        candidates.push((depth, 1, Candidate::Refused(cause)));
+    }
+    candidates
 }
 
 /// The second phase's result for one instance.
 enum Second {
-    /// The shortest passing lasso, with its length in joint steps.
-    Lasso(Box<HyperCounterexample>, usize),
+    /// The shortest passing lasso.
+    Lasso(Box<HyperCounterexample>),
     NoneFair,
     Stopped(HyperOutcome),
 }
@@ -769,6 +1082,8 @@ struct Run<'r, 'a> {
     /// The key symmetry the request selects, as admitted over the subject
     /// (FR-174 "Key symmetry"); trivial when none is selected.
     keys: SymmetryGroup,
+    /// Each population and key some instance binds.
+    admitted: BTreeSet<(DeclarationKey, String)>,
     /// Whether the request selects a key symmetry.
     symmetric: bool,
     /// The classes of the clause's copy group the run reduces by (FR-174):
@@ -776,12 +1091,19 @@ struct Run<'r, 'a> {
     copy: CopyGroup,
     /// The index in `systems` of each trace variable's subject.
     slots: Vec<usize>,
+    /// Why the clause has no instance (FR-125-AC-13), settled by `decide`
+    /// before any state is explored.
+    empty: Option<EmptyClaim>,
     /// Whether the clause is HP-3: its leading `universals` variables are
     /// universal and the rest existential.
     witness: bool,
     /// Whether the clause is HP-6.
     projected: bool,
     cancel: &'r Cancel,
+    /// The item's `analysis.retained_bytes` allowance, one for every instance.
+    retained: Budget,
+    /// Why a charge to `retained` stopped the run, for [`Self::explore`].
+    retain_stop: std::cell::RefCell<Option<Ending>>,
 }
 
 impl<'a> Run<'_, 'a> {
@@ -806,10 +1128,12 @@ impl<'a> Run<'_, 'a> {
                     .graph
                     .states()
                     .iter()
-                    .map(|member| {
-                        let key = fsl_replay::product_state_key(&run.product.key(&member.state))
+                    .enumerate()
+                    .map(|(index, member)| {
+                        let state = run.state_at(ProductStateId(index))?;
+                        let key = fsl_replay::product_state_key(&run.product.key(&state))
                             .map_err(|_| fault("hyper-product-certificate-key"))?;
-                        Ok((key, member.state.clone(), member.findings.clone()))
+                        Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
                 let edges = run
@@ -817,13 +1141,16 @@ impl<'a> Run<'_, 'a> {
                     .edges()
                     .iter()
                     .map(|edge| {
-                        (
+                        Ok::<_, ModelCheckRefusal>((
                             edge.source.index(),
                             edge.target.index(),
-                            edge.transition.clone(),
-                        )
+                            run.graph
+                                .transition(edge)
+                                .cloned()
+                                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?,
+                        ))
                     })
-                    .collect::<Vec<_>>();
+                    .collect::<Result<Vec<_>, _>>()?;
                 fsl_replay::product_certificate(fsl_replay::ProductEvidence {
                     clause: self.request.clause,
                     systems: &systems,
@@ -831,7 +1158,7 @@ impl<'a> Run<'_, 'a> {
                     members: &members,
                     edges: &edges,
                     automaton: &run.product.automaton(),
-                    reduction: run.reduced.then(|| self.copy.clone()),
+                    reduction: run.reduced.then(|| source_copy_group(&self.copy)),
                     cancel: self.cancel,
                 })
                 .map_err(|_| fault("hyper-product-certificate"))
@@ -853,14 +1180,9 @@ impl<'a> Run<'_, 'a> {
                 ));
             }
         }
-        if self
-            .request
-            .subjects
-            .iter()
-            .any(|subject| subject.simulation.initial.is_empty())
-        {
+        if let Some(empty) = self.empty {
             return Ok(HyperOutcome::Undecided {
-                cause: UndecidedCause::NoInitialState,
+                cause: empty_cause(empty),
                 stats: totals.stats(),
             });
         }
@@ -873,7 +1195,7 @@ impl<'a> Run<'_, 'a> {
         if uses_closed_executions(self.request.clause) {
             return self.decide_closed(instances, totals);
         }
-        if let Some(outcome) = self.precheck(&totals)? {
+        if let Some(outcome) = self.precheck(&mut totals)? {
             return Ok(outcome);
         }
         if self.witness {
@@ -882,44 +1204,81 @@ impl<'a> Run<'_, 'a> {
         if self.projected {
             return self.decide_projected(instances, totals);
         }
-        let horizon = self.request.max_depth;
-        let ranked = match self.rank_instances(instances, horizon, &mut totals)? {
-            Ok(ranked) => ranked,
-            Err(outcome) => return Ok(outcome),
-        };
-        if let Some((_, hit)) = ranked.best {
-            return Self::finding(hit, &totals);
-        }
-        let (explored, bounded) = (ranked.explored, ranked.bounded);
-        let mut shortest: Option<(Box<HyperCounterexample>, usize)> = None;
-        for run in &explored {
-            match self.second_phase(run, &totals)? {
-                Second::Lasso(counterexample, length) => {
-                    if shortest.as_ref().is_none_or(|(_, known)| length < *known) {
-                        shortest = Some((counterexample, length));
-                    }
-                }
-                Second::NoneFair => {}
-                Second::Stopped(outcome) => return Ok(outcome),
+        self.each_instance(
+            instances,
+            totals,
+            |instance, totals| self.universal_instance(instance, totals),
+            |explored, totals| self.clean(explored, totals),
+        )
+    }
+
+    /// FR-176 and FR-177 "Instances": decide each instance in order from its
+    /// own findings alone. The first refuted instance ends the item. An
+    /// instance that is undecided, stopped or cut by a bound does not end
+    /// the search, and when none is refuted the item takes the first such
+    /// outcome. `holds` builds the outcome of a run whose instances all
+    /// held.
+    #[implements("FR-176-AC-8", "FR-177-AC-11", "FR-177-AC-12")]
+    fn each_instance<'x>(
+        &'x self,
+        instances: &'x [Vec<ParameterBinding>],
+        mut totals: Totals,
+        mut decide: impl FnMut(
+            &'x [ParameterBinding],
+            &mut Totals,
+        ) -> Result<InstanceRun<'x, 'a>, ModelCheckRefusal>,
+        holds: impl FnOnce(&[Explored<'x, 'a>], &Totals) -> Result<HyperOutcome, ModelCheckRefusal>,
+    ) -> Result<HyperOutcome, ModelCheckRefusal> {
+        let mut explored = Vec::with_capacity(instances.len());
+        let mut fold = instance_fold(instances)?;
+        for instance in instances {
+            let (run, outcome) = decide(instance, &mut totals)?;
+            explored.extend(run);
+            if fold.push(instance_verdict(outcome)) == Step::Stop {
+                break;
             }
         }
-        if let Some((counterexample, _)) = shortest {
-            return Ok(HyperOutcome::Violated {
+        match combined(fold, &totals)? {
+            Some(outcome) => Ok(outcome),
+            None => holds(&explored, &totals),
+        }
+    }
+
+    /// One instance of an HP-2 item: its first phase's finding, else its
+    /// second phase's lasso, else the state constraint or search horizon
+    /// that cut it.
+    fn universal_instance<'x>(
+        &'x self,
+        instance: &'x [ParameterBinding],
+        totals: &mut Totals,
+    ) -> Result<InstanceRun<'x, 'a>, ModelCheckRefusal> {
+        let horizon = self.request.max_depth;
+        let cut = totals.boundary;
+        let run = match self.explore(instance, horizon, totals)? {
+            Ok(run) => run,
+            Err(outcome) => return Ok((None, Some(outcome))),
+        };
+        if let Some((_, hit)) = self.first_phase(&run, totals)? {
+            let outcome = Self::finding(hit, totals)?;
+            return Ok((Some(run), Some(outcome)));
+        }
+        let outcome = match self.second_phase(&run, totals)? {
+            Second::Lasso(counterexample) => Some(HyperOutcome::Violated {
                 counterexample,
                 stats: totals.stats(),
-            });
-        }
-        if totals.boundary > 0 {
-            return Ok(Self::constraint_reached(&totals));
-        }
-        match (bounded, horizon) {
-            (true, Some(depth)) => Ok(HyperOutcome::BoundReached {
-                depth: widen(depth),
-                covers: BoundCovers::JointSteps,
-                stats: totals.stats(),
             }),
-            _ => self.clean(&explored, &totals),
-        }
+            Second::Stopped(outcome) => Some(outcome),
+            Second::NoneFair if totals.boundary > cut => Some(Self::constraint_reached(totals)),
+            Second::NoneFair => match horizon {
+                Some(depth) if run.bounded => Some(HyperOutcome::BoundReached {
+                    depth: widen(depth),
+                    covers: BoundCovers::JointSteps,
+                    stats: totals.stats(),
+                }),
+                _ => None,
+            },
+        };
+        Ok((Some(run), outcome))
     }
 
     /// FR-174 "Outcomes": a run that found no violation but cut a successor at
@@ -931,50 +1290,6 @@ impl<'a> Run<'_, 'a> {
             },
             stats: totals.stats(),
         }
-    }
-
-    /// Explore each instance and rank their first-phase findings as FR-126
-    /// "Bindings and ranking" does: a later instance wins only with a
-    /// strictly shallower finding, so it is explored only through the depth
-    /// that finding would need (every state shallower than the best is
-    /// expanded) and not at all past a finding at depth 0. `horizon` is the
-    /// search horizon of an instance explored before any finding. `Err` is an
-    /// outcome that ended the run, a stopped exploration or evaluator.
-    fn rank_instances<'x>(
-        &'x self,
-        instances: &'x [Vec<ParameterBinding>],
-        horizon: Option<usize>,
-        totals: &mut Totals,
-    ) -> Result<Result<Ranked<'x, 'a>, HyperOutcome>, ModelCheckRefusal> {
-        let mut explored = Vec::with_capacity(instances.len());
-        let mut best: Option<(usize, FirstHit)> = None;
-        let mut bounded = false;
-        for instance in instances {
-            let cap = match best {
-                Some((0, _)) => break,
-                Some((depth, _)) => Some(depth),
-                None => horizon,
-            };
-            let run = match self.explore(instance, cap, totals)? {
-                Ok(run) => run,
-                Err(outcome) => return Ok(Err(outcome)),
-            };
-            bounded |= best.is_none() && run.bounded;
-            if let Some((depth, hit)) = self.first_phase(&run, totals)? {
-                if let FirstHit::Stopped(outcome) = hit {
-                    return Ok(Err(outcome));
-                }
-                if best.as_ref().is_none_or(|(known, _)| depth < *known) {
-                    best = Some((depth, hit));
-                }
-            }
-            explored.push(run);
-        }
-        Ok(Ok(Ranked {
-            explored,
-            best,
-            bounded,
-        }))
     }
 
     /// The outcome of a first-phase finding.
@@ -993,89 +1308,78 @@ impl<'a> Run<'_, 'a> {
         })
     }
 
-    /// Decide an HP-3 item (FR-177): for each instance, the first phase's
-    /// undefined evaluations and refused `match`es, and the second phase's
-    /// empty witness sets with a fair universal cycle, ranked together by the
-    /// joint position they are at (ADR-023 HV-8). As FR-126 ranks bindings, a
-    /// later instance wins only with a strictly earlier finding: a finding
-    /// nothing can precede ends the run, and one at joint position 0 bounds
-    /// the later instances to their first phase at that position.
+    /// Decide an HP-3 item (FR-177), one instance at a time.
     fn decide_witness(
         &self,
         instances: &[Vec<ParameterBinding>],
-        mut totals: Totals,
+        totals: Totals,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
-        let mut explored = Vec::with_capacity(instances.len());
-        // The least (position, rank) so far: an undefined evaluation ranks
-        // before a refused `match` at one position, and a refused `match`
-        // before an empty witness set, which it may have dropped a member of.
-        let mut best: Option<(usize, u8, Verdict)> = None;
+        self.each_instance(
+            instances,
+            totals,
+            |instance, totals| self.witness_instance(instance, totals),
+            |explored, totals| self.clean(explored, totals),
+        )
+    }
+
+    /// One instance of an HP-3 item: the first phase's undefined evaluations
+    /// and refused `match`es, and the second phase's empty witness sets with
+    /// a fair universal cycle, ranked together by the joint position they
+    /// are at (ADR-023 HV-8). An undefined evaluation ranks before a refused
+    /// `match` at one position, and a refused `match` before an empty
+    /// witness set, which it may have dropped a member of.
+    fn witness_instance<'x>(
+        &'x self,
+        instance: &'x [ParameterBinding],
+        totals: &mut Totals,
+    ) -> Result<InstanceRun<'x, 'a>, ModelCheckRefusal> {
         let horizon = self.request.max_depth;
-        let mut bounded = false;
-        for instance in instances {
-            // Only a finding at position 0 can bound a later instance: an
-            // empty witness set at a later position needs the fair cycle
-            // beyond it. A later instance is explored to its first phase
-            // alone; no later finding of rank 2 can precede one of rank 2.
-            let ranking = match best {
-                Some((0, 0, _)) => break,
-                // Horizon 1 expands the initial states, where a position-0
-                // finding of a later instance is made.
-                Some((0, _, _)) => Some(1),
-                _ => None,
-            };
-            let cap = match (ranking, horizon) {
-                (Some(ranking), Some(horizon)) => Some(ranking.min(horizon)),
-                (ranking, horizon) => ranking.or(horizon),
-            };
-            let run = match self.explore(instance, cap, &mut totals)? {
-                Ok(run) => run,
-                Err(outcome) => return Ok(outcome),
-            };
-            match self.first_phase(&run, &totals)? {
-                Some((depth, FirstHit::Violated(counterexample))) => {
-                    Self::offer(&mut best, depth, 0, Verdict::Violated(counterexample));
-                }
-                Some((_, FirstHit::Stopped(outcome))) => return Ok(outcome),
-                Some((depth, FirstHit::Undecided(cause))) => {
-                    Self::offer(&mut best, depth, 1, Verdict::Undecided(cause));
-                }
-                Some((depth, FirstHit::Unstated)) => {
-                    Self::offer(&mut best, depth, 0, Verdict::Unstated);
-                }
-                None => {}
+        let run = match self.explore(instance, horizon, totals)? {
+            Ok(run) => run,
+            Err(outcome) => return Ok((None, Some(outcome))),
+        };
+        // The least (position, rank) so far.
+        let mut best: Option<(usize, u8, Verdict)> = None;
+        match self.first_phase(&run, totals)? {
+            Some((depth, FirstHit::Violated(counterexample))) => {
+                Self::offer(&mut best, depth, 0, Verdict::Violated(counterexample));
             }
-            if ranking.is_none() {
-                bounded |= best.is_none() && run.bounded;
-                match self.exhaustion(&run, &totals)? {
-                    Exhausted::Lasso(counterexample, position) => {
-                        Self::offer(&mut best, position, 2, Verdict::Violated(counterexample));
-                    }
-                    Exhausted::NoneFair => {}
-                    Exhausted::Stopped(outcome) => return Ok(outcome),
-                }
+            Some((_, FirstHit::Stopped(outcome))) => return Ok((Some(run), Some(outcome))),
+            Some((depth, FirstHit::Undecided(cause))) => {
+                Self::offer(&mut best, depth, 1, Verdict::Undecided(cause));
             }
-            explored.push(run);
+            Some((depth, FirstHit::Unstated)) => {
+                Self::offer(&mut best, depth, 0, Verdict::Unstated);
+            }
+            None => {}
         }
-        match best {
-            Some((_, _, Verdict::Violated(counterexample))) => Ok(HyperOutcome::Violated {
+        match self.exhaustion(&run, totals)? {
+            Exhausted::Lasso(counterexample, position) => {
+                Self::offer(&mut best, position, 2, Verdict::Violated(counterexample));
+            }
+            Exhausted::NoneFair => {}
+            Exhausted::Stopped(outcome) => return Ok((Some(run), Some(outcome))),
+        }
+        let outcome = match best {
+            Some((_, _, Verdict::Violated(counterexample))) => Some(HyperOutcome::Violated {
                 counterexample,
                 stats: totals.stats(),
             }),
-            Some((_, _, Verdict::Undecided(cause))) => Ok(HyperOutcome::Undecided {
+            Some((_, _, Verdict::Undecided(cause))) => Some(HyperOutcome::Undecided {
                 cause,
                 stats: totals.stats(),
             }),
-            Some((_, _, Verdict::Unstated)) => Err(HyperRefusal::NoPartnerPath.into()),
-            None => match (bounded, horizon) {
-                (true, Some(depth)) => Ok(HyperOutcome::BoundReached {
+            Some((_, _, Verdict::Unstated)) => return Err(HyperRefusal::NoPartnerPath.into()),
+            None => match horizon {
+                Some(depth) if run.bounded => Some(HyperOutcome::BoundReached {
                     depth: widen(depth),
                     covers: BoundCovers::ProductDepth,
                     stats: totals.stats(),
                 }),
-                _ => self.clean(&explored, &totals),
+                _ => None,
             },
-        }
+        };
+        Ok((Some(run), outcome))
     }
 
     /// Keep `verdict` when it is at a strictly earlier (position, rank) than
@@ -1141,15 +1445,13 @@ impl<'a> Run<'_, 'a> {
         totals: &Totals,
     ) -> Result<Exhausted, ModelCheckRefusal> {
         let graph = &run.graph;
-        let is_empty = |id: ProductStateId| {
-            graph.state(id).is_some_and(
-                |state| matches!(&state.state.property, Property::Witnesses(set) if set.is_empty()),
-            )
-        };
-        let empty: BTreeSet<ProductStateId> = (0..graph.states().len())
-            .map(ProductStateId)
-            .filter(|id| is_empty(*id))
-            .collect();
+        let mut empty = BTreeSet::new();
+        for index in 0..graph.states().len() {
+            let id = ProductStateId(index);
+            if matches!(&run.state_at(id)?.property, Property::Witnesses(set) if set.is_empty()) {
+                empty.insert(id);
+            }
+        }
         if empty.is_empty() {
             return Ok(Exhausted::NoneFair);
         }
@@ -1245,7 +1547,7 @@ impl<'a> Run<'_, 'a> {
         positions.extend(path.iter().map(|edge| edge.target));
         let position = positions
             .iter()
-            .position(|id| is_empty(*id))
+            .position(|id| empty.contains(id))
             .ok_or_else(|| fault("a-lasso-through-an-empty-set-has-one"))?;
         let mut entry_at = stem.len();
         let mut length = path.len();
@@ -1255,14 +1557,10 @@ impl<'a> Run<'_, 'a> {
             let (Some(last), Some(left)) = (path.get(length - 1), path.get(entry_at - 1)) else {
                 return Err(fault("a-lasso-step-is-a-path-edge"));
             };
-            let (from_last, from_left) = (graph.state(last.source), graph.state(left.source));
+            let from_last = run.state_at(last.source)?;
+            let from_left = run.state_at(left.source)?;
             let same = last.transition == left.transition
-                && match (from_last, from_left) {
-                    (Some(a), Some(b)) => {
-                        self.state_keys(&a.state)? == self.state_keys(&b.state)?
-                    }
-                    _ => return Err(fault("a-lasso-step-leaves-a-retained-state")),
-                };
+                && self.state_keys(&from_last)? == self.state_keys(&from_left)?;
             if !same {
                 break;
             }
@@ -1320,7 +1618,15 @@ impl<'a> Run<'_, 'a> {
         }
         if explored.iter().any(|run| run.reduced) {
             reductions.push(AppliedReduction::CopySwap {
-                classes: self.copy.classes.clone(),
+                classes: self.copy.classes().to_vec(),
+            });
+        }
+        if let Some(options) = self.request.fingerprint {
+            return Ok(HyperOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs: totals.fingerprint_key_inputs,
+                stats: totals.stats(),
             });
         }
         Ok(
@@ -1355,17 +1661,32 @@ impl<'a> Run<'_, 'a> {
     /// HC-8: explore each distinct subject's reachable graph once under the
     /// request's limits. A subject that alone reaches a limit stops the item
     /// before any product is built.
-    fn precheck(&self, totals: &Totals) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
+    fn precheck(&self, totals: &mut Totals) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
         let limits = self.request.limits.limits;
         for system in &self.systems {
             let watched = Watched {
                 system,
                 stop: Cell::new(None),
             };
-            let exploration = retain(&watched, limits, IdentityLimits::default(), None, || {
-                self.cancel.poll() && self.cancel.cause().is_some()
-            })
+            // Each subject state is charged to the item's retained-bytes
+            // allowance before the graph stores it (FR-255-AC-43).
+            let exploration = retain_reduced_admitting(
+                &watched,
+                &SymmetryGroup::default(),
+                None,
+                RetainConfig {
+                    limits,
+                    identity: IdentityLimits::default(),
+                    max_depth: None,
+                    fingerprint: self.request.fingerprint,
+                },
+                || self.cancel.poll() && self.cancel.cause().is_some(),
+                |_: &_, key_len: usize| self.admit(key_len),
+            )
             .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
+            totals.fingerprint_key_inputs = totals
+                .fingerprint_key_inputs
+                .saturating_add(exploration.fingerprint_key_inputs);
             match exploration.outcome {
                 Outcome::Exhaustive(_) => {}
                 Outcome::Bounded { limit, .. } => {
@@ -1380,9 +1701,10 @@ impl<'a> Run<'_, 'a> {
                 }
                 Outcome::Cancelled { .. } => return self.cancelled(totals).map(Some),
                 Outcome::Stopped { .. } => {
-                    let ending = match watched.stop.take() {
-                        Some(stop) => self.expansion_ending(None, stop)?,
-                        None => {
+                    let ending = match (self.retain_stop.borrow_mut().take(), watched.stop.take()) {
+                        (Some(ending), _) => ending,
+                        (None, Some(stop)) => self.expansion_ending(None, stop)?,
+                        (None, None) => {
                             return Err(fault("a-stopped-expansion-recorded-its-stop"));
                         }
                     };
@@ -1458,6 +1780,11 @@ impl<'a> Run<'_, 'a> {
             Halt::Cancelled(source) => {
                 Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
             }
+            Halt::ConstraintFamilyIncomplete(cause) => Ending::Stopped(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+                None,
+            ),
             Halt::Automaton(limit) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
@@ -1484,15 +1811,16 @@ impl<'a> Run<'_, 'a> {
         totals: &Totals,
     ) -> Result<Result<Built<'x, 'a>, HyperOutcome>, ModelCheckRefusal> {
         let clause = self.request.clause;
+        let evaluator_clause = self.request.evaluator_clause;
         let limits = &self.request.limits;
         let systems = self.slots.iter().map(|slot| &self.systems[*slot]).collect();
         let built = if self.projected {
             ProjectedProduct::new(ProjectedInputs {
                 systems,
                 instance,
-                body: clause.body(),
-                profile: clause.profile(),
-                align_skip: clause.align_skip(),
+                body: evaluator_clause.formula(),
+                profile: evaluator_clause.profile(),
+                align_skip: evaluator_clause.align_skip(),
                 letters: self.request.letters,
                 matcher: (!clause.mu_universal().is_empty()).then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
@@ -1505,8 +1833,8 @@ impl<'a> Run<'_, 'a> {
                 systems,
                 universal: clause.universals(),
                 instance,
-                body: clause.body(),
-                profile: clause.profile(),
+                body: evaluator_clause.formula(),
+                profile: evaluator_clause.profile(),
                 letters: self.request.letters,
                 universal_match: (!clause.mu_universal().is_empty())
                     .then_some(self.request.matcher),
@@ -1522,8 +1850,8 @@ impl<'a> Run<'_, 'a> {
             HyperProduct::new(HyperInputs {
                 systems,
                 instance,
-                body: clause.body(),
-                profile: clause.profile(),
+                body: evaluator_clause.formula(),
+                profile: evaluator_clause.profile(),
                 sense: BodySense::Negated,
                 letters: self.request.letters,
                 matcher: (!clause.mu_universal().is_empty()).then_some(self.request.matcher),
@@ -1576,22 +1904,31 @@ impl<'a> Run<'_, 'a> {
         cap: Option<usize>,
         totals: &Totals,
         take_halt: impl FnOnce() -> Option<Halt>,
-    ) -> Result<GraphExploration<HyperState, HyperTransition, HyperFinding>, ModelCheckRefusal>
+    ) -> Result<
+        GraphExploration<HyperState, HyperTransition, HyperFinding, HyperReconstruction>,
+        ModelCheckRefusal,
+    >
     where
-        P: TransitionSystem<
+        P: RetainedTransitionSystem<
             State = HyperState,
             TransitionId = HyperTransition,
             Finding = HyperFinding,
+            Reconstruction = HyperReconstruction,
         >,
     {
-        let retained = retain_reduced(
+        let identity = IdentityLimits::default();
+        let retained = retain_reduced_admitting(
             product,
             group,
             None,
-            totals.remaining(self.request.limits.limits),
-            IdentityLimits::default(),
-            cap,
+            RetainConfig {
+                limits: totals.remaining(self.request.limits.limits),
+                identity,
+                max_depth: cap,
+                fingerprint: self.request.fingerprint,
+            },
             || self.cancel.poll() && self.cancel.cause().is_some(),
+            |_: &HyperState, key_len: usize| self.admit(key_len),
         );
         match retained {
             Ok(graph) => Ok(graph),
@@ -1602,11 +1939,51 @@ impl<'a> Run<'_, 'a> {
         }
     }
 
+    /// Charge a product state to the item's `analysis.retained_bytes` before
+    /// the graph stores it: the fixed entry overhead and its key, as the graph
+    /// and the index each hold it (FR-255 "Retained bytes").
+    #[implements("FR-255-AC-43")]
+    fn admit(&self, key_len: usize) -> Result<(), CatalogCode> {
+        let bytes = widen(key_len)
+            .saturating_mul(2)
+            .saturating_add(EN1_STATE_OVERHEAD_BYTES);
+        let ending = match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
+            Ok(()) => return Ok(()),
+            Err(BudgetStop::Limit(limit)) => Ending::Stopped(
+                IncompleteCause::ResourceExhausted,
+                Some(ReachedLimit {
+                    limit: ModelCheckLimit::AnalysisRetainedBytes,
+                    value: limit.configured_bound(),
+                }),
+                None,
+            ),
+            Err(BudgetStop::Cancelled(source)) => {
+                Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
+            }
+            Err(BudgetStop::Accounting(_)) => {
+                Ending::Stopped(IncompleteCause::ResourceExhausted, None, None)
+            }
+        };
+        let mut slot = self.retain_stop.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(ending);
+        }
+        Err(RETAINED_STOP)
+    }
+
     /// The stabiliser of the keys `instance` binds in the selected key
     /// symmetry (FR-151 "Instances"): the group its product runs under.
     fn stabiliser_of(&self, instance: &[ParameterBinding]) -> SymmetryGroup {
+        // A bound key names one object in every population that holds it, so
+        // it is fixed in each class that lists it.
         instance.iter().fold(self.keys.clone(), |group, binding| {
-            group.stabiliser(&binding.instance.population, &binding.instance.key)
+            self.keys
+                .classes
+                .iter()
+                .filter(|class| class.keys.contains(&binding.instance.key))
+                .fold(group, |group, class| {
+                    group.stabiliser(&class.population, &binding.instance.key)
+                })
         })
     }
 
@@ -1620,7 +1997,7 @@ impl<'a> Run<'_, 'a> {
                 .class_of(&binding.instance.population, &binding.instance.key)
                 .map_or_else(
                     || vec![binding.instance.key.clone()],
-                    |class| class.keys.clone(),
+                    |class| admitted_class(class, &self.admitted),
                 ),
             bound => bound
                 .iter()
@@ -1680,6 +2057,7 @@ impl<'a> Run<'_, 'a> {
             &exploration.graph,
             transitions,
             widen(product.automaton().reached_states()),
+            exploration.fingerprint_key_inputs,
         );
         totals.boundary = totals.boundary.saturating_add(product.boundary_states());
         let ending = match &exploration.outcome {
@@ -1702,9 +2080,12 @@ impl<'a> Run<'_, 'a> {
                 Some(source) => Ending::Stopped(IncompleteCause::Cancelled { source }, None, None),
                 None => return Err(fault("a-cancelled-run-has-a-cause")),
             },
-            Outcome::Stopped { .. } => match product.take_halt() {
-                Some(halt) => self.halt_ending(halt)?,
-                None => return Err(fault("a-stopped-expansion-recorded-its-halt")),
+            Outcome::Stopped { .. } => match self.retain_stop.borrow_mut().take() {
+                Some(ending) => ending,
+                None => match product.take_halt() {
+                    Some(halt) => self.halt_ending(halt)?,
+                    None => return Err(fault("a-stopped-expansion-recorded-its-halt")),
+                },
             },
             // The horizon is the ranking cap's or the request's: the instance
             // is explored as far as it can still win or be asked for.
@@ -1744,6 +2125,7 @@ impl<'a> Run<'_, 'a> {
     /// whose letter is undefined, or whose expansion found an undefined
     /// `μ_U` or contract, ends the run; failing that, a refused one leaves it
     /// undecided. The finding comes with the depth it was at.
+    #[implements("FR-177-AC-7")]
     fn first_phase(
         &self,
         run: &Explored<'_, '_>,
@@ -1763,7 +2145,8 @@ impl<'a> Run<'_, 'a> {
         };
         for (index, state) in run.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
-            match &state.state.property {
+            let rebuilt = run.state_at(id)?;
+            match &rebuilt.property {
                 Property::Undefined {
                     atom,
                     cause,
@@ -1774,7 +2157,7 @@ impl<'a> Run<'_, 'a> {
                     Candidate::Found(
                         id,
                         Found::Atom {
-                            atom: *atom,
+                            atom: FormulaNodeId::from_arena_index(atom.index()),
                             cause: cause.clone(),
                             partner: partner.clone(),
                         },
@@ -1798,8 +2181,8 @@ impl<'a> Run<'_, 'a> {
             for finding in &state.findings {
                 match finding {
                     HyperFinding::Contract { component, finding } => {
-                        if let Some(undefined) = finding.undefined_contract() {
-                            offer(
+                        match guard_stop(std::slice::from_ref(finding)) {
+                            Some(GuardStop::Undefined(GuardSite::Contract(undefined))) => offer(
                                 state.depth,
                                 0,
                                 Candidate::Found(
@@ -1811,13 +2194,16 @@ impl<'a> Run<'_, 'a> {
                                         cause: undefined.cause,
                                     },
                                 ),
-                            );
-                        } else if finding.is_refused_contract() {
-                            sooner(
+                            ),
+                            Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
+                                return Err(fault("a-model-expansion-has-no-protocol-finding"));
+                            }
+                            Some(GuardStop::Refused) => sooner(
                                 &mut refused,
                                 state.depth,
                                 UndecidedCause::UndecidedSuccessor,
-                            );
+                            ),
+                            None => {}
                         }
                     }
                     HyperFinding::MatchUndefined {
@@ -1865,12 +2251,18 @@ impl<'a> Run<'_, 'a> {
                             UndecidedCause::MatchUndetermined,
                         );
                     }
-                    HyperFinding::MemberContract => {
-                        sooner(
-                            &mut refused,
+                    HyperFinding::MemberUndefined { .. } | HyperFinding::MemberContract => {
+                        for (depth, rank, candidate) in member_contract_candidates(
+                            id,
                             state.depth,
-                            UndecidedCause::UndecidedSuccessor,
-                        );
+                            std::slice::from_ref(finding),
+                        ) {
+                            if rank == 0 {
+                                offer(depth, rank, candidate);
+                            } else if let Candidate::Refused(cause) = candidate {
+                                sooner(&mut refused, depth, cause);
+                            }
+                        }
                     }
                     HyperFinding::Enabled { .. } => {}
                 }
@@ -1881,8 +2273,8 @@ impl<'a> Run<'_, 'a> {
         }
         Ok(match best {
             None => None,
-            Some((depth, _, Candidate::Refused(cause))) => {
-                Some((depth, FirstHit::Undecided(cause)))
+            Some((depth, _, candidate @ Candidate::Refused(_))) => {
+                finalize_refused_candidate(depth, candidate)
             }
             Some((depth, _, Candidate::Rejected(id))) => {
                 let hit = match self.confirmed_rejection(run, id, totals)? {
@@ -1915,7 +2307,10 @@ impl<'a> Run<'_, 'a> {
             .zip(&state.components)
             .map(|(slot, component)| {
                 self.systems[*slot]
-                    .state_key(component)
+                    .state_key(
+                        component,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map(|(bytes, _)| fsl_eval::simulation::StateKey::from_canonical_bytes(bytes))
                     .map_err(ModelCheckRefusal::Encoding)
             })
@@ -1974,7 +2369,10 @@ impl<'a> Run<'_, 'a> {
             let (initial, steps, marks) = if component < universals {
                 let system = &self.systems[self.slots[component]];
                 let start = system
-                    .state_key(&root_state.components[component])
+                    .state_key(
+                        &root_state.components[component],
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map_err(ModelCheckRefusal::Encoding)?
                     .0;
                 let initial = system
@@ -1982,7 +2380,10 @@ impl<'a> Run<'_, 'a> {
                     .iter()
                     .position(|state| {
                         system
-                            .state_key(state)
+                            .state_key(
+                                state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
                             .is_ok_and(|(bytes, _)| bytes == start)
                     })
                     .and_then(|index| u32::try_from(index).ok())
@@ -2098,9 +2499,10 @@ impl<'a> Run<'_, 'a> {
                 cause,
                 partner: read,
             } => {
+                let evaluator_atom = EvaluatorFormulaNodeId::from_arena_index(atom.index());
                 let atom = match &run.product {
-                    Built::Universal(product) => product.concrete_atom(atom, positions),
-                    Built::Witness(_) | Built::Projected(_) => Some(atom),
+                    Built::Universal(product) => product.concrete_atom(evaluator_atom, positions),
+                    Built::Witness(_) | Built::Projected(_) => Some(evaluator_atom),
                 }
                 .ok_or_else(|| fault("a-copy-permutation-is-an-element-of-the-copy-group"))?;
                 let mut keys = self.state_keys(state)?;
@@ -2112,7 +2514,7 @@ impl<'a> Run<'_, 'a> {
                     stem,
                     keys,
                     variables,
-                    HyperLocus::Atom(atom),
+                    HyperLocus::Atom(FormulaNodeId::from_arena_index(atom.index())),
                     None,
                     cause,
                     None,
@@ -2188,6 +2590,34 @@ impl<'a> Run<'_, 'a> {
                 cause,
                 None,
             ),
+            Found::MemberContract {
+                component,
+                contract,
+                partner: member,
+            } => {
+                let slot = component
+                    .checked_sub(universals)
+                    .ok_or_else(|| fault("a-member-contract-is-of-an-existential-component"))?;
+                let state_key = member
+                    .state_keys()
+                    .get(slot)
+                    .cloned()
+                    .ok_or_else(|| fault("a-member-names-its-component-state"))?;
+                let named = variables
+                    .get(component)
+                    .cloned()
+                    .ok_or_else(|| fault("a-contract-finding-names-a-variable"))?;
+                partner = Some(member);
+                (
+                    stem,
+                    vec![state_key],
+                    vec![named],
+                    HyperLocus::Contract(contract.clause),
+                    contract.guard_of,
+                    contract.cause,
+                    None,
+                )
+            }
             Found::Contract {
                 component,
                 clause,
@@ -2267,8 +2697,11 @@ impl<'a> Run<'_, 'a> {
         run: &Explored<'_, '_>,
     ) -> Result<(Graph, Vec<Constraint>), ModelCheckRefusal> {
         let graph = &run.graph;
-        let joints: BTreeSet<&HyperTransition> =
-            graph.edges().iter().map(|edge| &edge.transition).collect();
+        let joints: BTreeSet<&HyperTransition> = graph
+            .edges()
+            .iter()
+            .filter_map(|edge| graph.transition(edge))
+            .collect();
         let joint_ids: BTreeMap<&HyperTransition, Identity> = joints
             .iter()
             .enumerate()
@@ -2326,9 +2759,11 @@ impl<'a> Run<'_, 'a> {
         for index in 0..graph.states().len() {
             let source = ProductStateId(index);
             for edge in graph.outgoing(source) {
-                let label = if !edge.transition.0.is_empty()
-                    && edge
-                        .transition
+                let transition = graph
+                    .transition(edge)
+                    .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
+                let label = if !transition.0.is_empty()
+                    && transition
                         .0
                         .iter()
                         .all(|step| matches!(step, ComponentStep::Stutter))
@@ -2337,7 +2772,7 @@ impl<'a> Run<'_, 'a> {
                 } else {
                     EdgeLabel::Transition(
                         joint_ids
-                            .get(&edge.transition)
+                            .get(&transition)
                             .copied()
                             .ok_or_else(|| fault("every-joint-step-is-numbered"))?,
                     )
@@ -2394,37 +2829,51 @@ impl<'a> Run<'_, 'a> {
     /// none (a co-safety body, `eventually p`) accepts every run that has no
     /// bad prefix: the states the automaton still has a run in, so the
     /// `Dead` states the product keeps for UE-1 accept nothing.
+    #[implements("FR-126-AC-27")]
     fn accepting(&self, run: &Explored<'_, '_>, base: &Graph) -> Result<Graph, ModelCheckRefusal> {
         let mut graph = base.clone();
-        let automaton = run.product.automaton();
+        let acceptance_set_count = run.product.automaton().acceptance_set_count();
         let vertices: Vec<Vertex> = graph.vertices().collect();
-        if automaton.acceptance_set_count() == 0 {
-            let live = run
-                .graph
-                .states()
-                .iter()
-                .enumerate()
-                .filter(|(_, state)| matches!(state.state.property, Property::After(_)))
-                .map(|(index, _)| vertices.get(index).copied())
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| fault("a-member-is-a-vertex"))?;
+        if acceptance_set_count == 0 {
+            let mut live = Vec::new();
+            for (index, _) in run.graph.states().iter().enumerate() {
+                if matches!(
+                    run.state_at(ProductStateId(index))?.property,
+                    Property::After(_)
+                ) {
+                    live.push(
+                        vertices
+                            .get(index)
+                            .copied()
+                            .ok_or_else(|| fault("a-member-is-a-vertex"))?,
+                    );
+                }
+            }
             graph
                 .add_acceptance_set(live)
                 .map_err(|_| fault("an-acceptance-member-is-a-vertex"))?;
         }
-        for set in 0..automaton.acceptance_set_count() {
-            let members: Vec<Vertex> = run
-                .graph
-                .states()
-                .iter()
-                .enumerate()
-                .filter(|(_, state)| {
-                    matches!(&state.state.property,
-                        Property::After(at) if automaton.is_accepting_in(set, *at))
-                })
-                .map(|(index, _)| vertices.get(index).copied())
-                .collect::<Option<_>>()
-                .ok_or_else(|| fault("a-member-is-a-vertex"))?;
+        for set in 0..acceptance_set_count {
+            let mut members = Vec::new();
+            for (index, _) in run.graph.states().iter().enumerate() {
+                let state = run.state_at(ProductStateId(index))?;
+                let is_accepting = match &state.property {
+                    Property::After(at) => run.product.automaton().is_accepting_in(set, *at),
+                    Property::Dead
+                    | Property::Undefined { .. }
+                    | Property::Witnesses(_)
+                    | Property::Rejected
+                    | Property::MatchUndefined { .. } => false,
+                };
+                if is_accepting {
+                    members.push(
+                        vertices
+                            .get(index)
+                            .copied()
+                            .ok_or_else(|| fault("a-member-is-a-vertex"))?,
+                    );
+                }
+            }
             graph
                 .add_acceptance_set(members)
                 .map_err(|_| fault("an-acceptance-member-is-a-vertex"))?;
@@ -2475,10 +2924,7 @@ impl<'a> Run<'_, 'a> {
         let (root, stem) = tree_path(&run.graph, ProductStateId(entry.index()));
         // Under the copy group the loop may close on a permuted state, and is
         // then traversed until the concrete tuple closes (FR-174).
-        let components = run
-            .graph
-            .state(root)
-            .map_or(0, |state| state.state.components.len());
+        let components = run.state_at(root)?.components.len();
         let repeats = self.repeats(&loop_path, components)?;
         let loop_len = loop_path.len().saturating_mul(repeats);
         let mut path = stem.clone();
@@ -2506,10 +2952,7 @@ impl<'a> Run<'_, 'a> {
             traces,
             trace_position: at,
         };
-        Ok(Second::Lasso(
-            Box::new(counterexample),
-            stem.len().saturating_add(loop_len),
-        ))
+        Ok(Second::Lasso(Box::new(counterexample)))
     }
 
     /// The joint position at which the body's `false` is fixed on the lasso
@@ -2535,7 +2978,8 @@ impl<'a> Run<'_, 'a> {
             sequence: sequence.to_vec(),
         };
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
-        let outcome = evaluate_tuple(self.request.clause, &components, &mut letters, &mut meter)
+        let evaluator_clause = self.request.clause.evaluator_view();
+        let outcome = evaluate_tuple(&evaluator_clause, &components, &mut letters, &mut meter)
             .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
         Ok(match outcome {
             TemporalOutcome::Violated { at } => Ok(at.index()),
@@ -2557,6 +3001,9 @@ impl<'a> Run<'_, 'a> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 /// A trace's step of `component` in the joint step `transition`, with the
 /// state key of its post-state; `None` when the component does not move in it.
@@ -2600,7 +3047,7 @@ struct Positions<'r> {
 impl TupleLetters for Positions<'_> {
     fn atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
         meter: &mut Meter,
@@ -2620,7 +3067,12 @@ impl TupleLetters for Positions<'_> {
             states.push(state);
         }
         self.letters
-            .atom(atom, self.instance, &states, meter)
+            .atom(
+                EvaluatorFormulaNodeId::from_arena_index(atom.index()),
+                self.instance,
+                &states,
+                meter,
+            )
             .map_err(LetterStop::from)
     }
 }

@@ -41,10 +41,13 @@
 
 use std::collections::VecDeque;
 
+use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_exact::{Charge, ChargePoint, Meter};
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_semantics::check::{Activation, CheckedTemporalClause, TemporalProfile};
-use serde::{Deserialize, Serialize};
+use fsl_foundation::walk::{
+    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
+};
+use ix_trace_rs::implements;
 
 use super::engine::{PositionReader, PositionStop, Stop, Tri};
 use super::letters::TemporalLetters;
@@ -58,7 +61,9 @@ use super::window::{WindowLimitReached, WindowRefusal};
 const VISIT: ChargePoint = ChargePoint::TemporalVisit;
 
 /// A node's value at a position as far as the positions read decide it.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+///
+/// A residual is as deep as the formula's nesting, so its `Drop`, `Clone`,
+/// `PartialEq` and `Debug` walk it from a heap stack (ADR-030 D-1.2).
 enum Res {
     Tri(Tri),
     Not(Box<Res>),
@@ -73,11 +78,145 @@ enum Res {
     },
 }
 
-fn not(res: Res) -> Res {
-    match res {
+/// The operator of a residual that has operands.
+#[derive(Clone, Copy)]
+enum Junction {
+    Not,
+    And,
+    Or,
+}
+
+/// A placeholder left where a residual was moved out: `Res` has a `Drop`,
+/// so its parts move out by replacement, not by destructuring.
+const MOVED: Res = Res::Tri(Tri::False);
+
+fn take(res: &mut Res) -> Res {
+    std::mem::replace(res, MOVED)
+}
+
+impl Drop for Res {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, |res, out| match res {
+            Res::Not(inner) => out.push(take(inner)),
+            Res::And(parts) | Res::Or(parts) => out.append(parts),
+            Res::Tri(_) | Res::Scan { .. } => {}
+        });
+    }
+}
+
+/// [`Clone`] of a residual, one heap-stack frame per open node.
+struct CloneRes<'r>(std::marker::PhantomData<&'r Res>);
+
+impl<'r> Fold for CloneRes<'r> {
+    type Node = &'r Res;
+    type Frame = Junction;
+    type Out = Res;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        res: &'r Res,
+        kids: &mut Kids<'_, '_, &'r Res>,
+    ) -> Result<Entered<Junction, Res>, Self::Err> {
+        Ok(match res {
+            Res::Tri(value) => Entered::Done(Res::Tri(*value)),
+            Res::Scan { node, lower, upper } => Entered::Done(Res::Scan {
+                node: *node,
+                lower: *lower,
+                upper: *upper,
+            }),
+            Res::Not(inner) => {
+                kids.push(inner);
+                Entered::Open(Junction::Not)
+            }
+            Res::And(parts) => {
+                kids.extend(parts);
+                Entered::Open(Junction::And)
+            }
+            Res::Or(parts) => {
+                kids.extend(parts);
+                Entered::Open(Junction::Or)
+            }
+        })
+    }
+
+    fn exit(&mut self, junction: Junction, kids: &mut [Res]) -> Result<Res, Self::Err> {
+        Ok(match junction {
+            Junction::Not => Res::Not(Box::new(kids.first_mut().map_or(MOVED, take))),
+            Junction::And => Res::And(kids.iter_mut().map(take).collect()),
+            Junction::Or => Res::Or(kids.iter_mut().map(take).collect()),
+        })
+    }
+}
+
+impl Clone for Res {
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold(&mut CloneRes(std::marker::PhantomData), self);
+        copy
+    }
+}
+
+impl PartialEq for Res {
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending = vec![(self, other)];
+        while let Some(pair) = pending.pop() {
+            match pair {
+                (Res::Tri(left), Res::Tri(right)) if left == right => {}
+                (Res::Not(left), Res::Not(right)) => pending.push((left, right)),
+                (Res::And(left), Res::And(right)) | (Res::Or(left), Res::Or(right))
+                    if left.len() == right.len() =>
+                {
+                    pending.extend(left.iter().zip(right));
+                }
+                (
+                    Res::Scan {
+                        node: left_node,
+                        lower: left_lower,
+                        upper: left_upper,
+                    },
+                    Res::Scan {
+                        node: right_node,
+                        lower: right_lower,
+                        upper: right_upper,
+                    },
+                ) if (left_node, left_lower, left_upper)
+                    == (right_node, right_lower, right_upper) => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+impl Eq for Res {}
+
+impl std::fmt::Debug for Res {
+    /// The derived form, `Not(And([Tri(True), Scan { .. }]))`, written from
+    /// a heap stack.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        debug_tree(f, self, |res| match res {
+            Res::Tri(value) => DebugNode::tuple("Tri", [DebugField::Value(value)]),
+            Res::Not(inner) => DebugNode::tuple("Not", [DebugField::Node(&**inner)]),
+            Res::And(parts) => DebugNode::tuple("And", [DebugField::Nodes(parts.iter().collect())]),
+            Res::Or(parts) => DebugNode::tuple("Or", [DebugField::Nodes(parts.iter().collect())]),
+            Res::Scan { node, lower, upper } => DebugNode::record(
+                "Scan",
+                [
+                    ("node", DebugField::Value(node)),
+                    ("lower", DebugField::Value(lower)),
+                    ("upper", DebugField::Value(upper)),
+                ],
+            ),
+        })
+    }
+}
+
+fn not(mut res: Res) -> Res {
+    match &mut res {
         Res::Tri(value) => Res::Tri(value.negate()),
-        Res::Not(inner) => *inner,
-        other => Res::Not(Box::new(other)),
+        Res::Not(inner) => take(inner),
+        _ => Res::Not(Box::new(res)),
     }
 }
 
@@ -92,11 +231,11 @@ fn join(conj: bool, parts: impl IntoIterator<Item = Res>) -> Res {
     };
     let mut items: Vec<Res> = Vec::new();
     let mut unknown = false;
-    for part in parts {
-        let nested = match part {
-            Res::And(inner) if conj => inner,
-            Res::Or(inner) if !conj => inner,
-            other => vec![other],
+    for mut part in parts {
+        let nested = match &mut part {
+            Res::And(inner) if conj => std::mem::take(inner),
+            Res::Or(inner) if !conj => std::mem::take(inner),
+            _ => vec![part],
         };
         for item in nested {
             match item {
@@ -126,7 +265,7 @@ fn join(conj: bool, parts: impl IntoIterator<Item = Res>) -> Res {
 }
 
 /// What a past scan carries from one position to the next.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug)]
 enum Carry {
     None,
     /// A closed window: the operand cells of its last `upper + 1` positions,
@@ -146,14 +285,14 @@ enum Carry {
 
 /// One class of open activations: their least position and their common
 /// residual.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug)]
 struct Open {
     first: u64,
     res: Res,
 }
 
 /// How the trace past its positions reads.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Reading {
     /// A bounded profile's false extension (FSpec FR-090).
     Closed,
@@ -171,6 +310,7 @@ pub enum StreamStop {
 /// The outcome a read that stopped fixes for every longer prefix.
 #[derive(Clone, Debug)]
 enum Ended {
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     WindowLimit(WindowLimitReached),
     Window(WindowRefusal),
     Fault(filament_semantic_value::catalog::InternalFault),
@@ -367,8 +507,14 @@ impl ClauseStream {
                 Ok(())
             }
             Err(Stop::Incomplete(incomplete)) => Err(StreamStop::Incomplete(incomplete)),
+            Err(Stop::FamilyIncomplete(cause)) => {
+                self.ended = Some(Ended::FamilyIncomplete(cause));
+                self.len = self.len.saturating_add(1);
+                Ok(())
+            }
             Err(stop) => {
                 self.ended = Some(match stop {
+                    Stop::FamilyIncomplete(cause) => Ended::FamilyIncomplete(cause),
                     Stop::WindowLimit(limit) => Ended::WindowLimit(limit),
                     Stop::Window(refusal) => Ended::Window(refusal),
                     Stop::Fault(internal) => Ended::Fault(internal),
@@ -580,35 +726,9 @@ impl ClauseStream {
     }
 
     /// Progress `res` past the newest position: each future scan at the
-    /// frontier is expanded there.
+    /// frontier is expanded there. The residual is walked from a heap stack.
     fn progress(&self, res: Res) -> Result<Res, Stop> {
-        Ok(match res {
-            Res::Tri(value) => Res::Tri(value),
-            Res::Not(inner) => not(self.progress(*inner)?),
-            Res::And(parts) => join(
-                true,
-                parts
-                    .into_iter()
-                    .map(|part| self.progress(part))
-                    .collect::<Result<Vec<_>, _>>()?,
-            ),
-            Res::Or(parts) => join(
-                false,
-                parts
-                    .into_iter()
-                    .map(|part| self.progress(part))
-                    .collect::<Result<Vec<_>, _>>()?,
-            ),
-            Res::Scan { node, lower, upper } => match slot(&self.plan.nodes, node)? {
-                Node::Scan(scan) => self.expand(node, scan, lower, upper)?,
-                Node::Constant(_)
-                | Node::Atom
-                | Node::Not(_)
-                | Node::And(..)
-                | Node::Or(..)
-                | Node::Implies(..) => return Err(fault("residual-scan-is-a-scan").into()),
-            },
-        })
+        fold(&mut Progress { stream: self }, res)
     }
 
     /// The past scan `node` at `position`: progress what it carries, take in
@@ -779,6 +899,9 @@ impl ClauseStream {
         }
         match &self.ended {
             None => {}
+            Some(Ended::FamilyIncomplete(cause)) => {
+                return Ok(Ok(TemporalOutcome::FamilyIncomplete(cause.clone())))
+            }
             Some(Ended::WindowLimit(limit)) => {
                 return Ok(Ok(TemporalOutcome::WindowLimitReached(*limit)))
             }
@@ -852,71 +975,30 @@ impl ClauseStream {
     }
 }
 
-/// The part of a stream that changes from one position to the next, in its
-/// state form. A stop's undefined reading and refused condition are not
-/// written: the caller holds the position that stopped and reads it again
-/// ([`ClauseStream::reread_stop`]).
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Carried {
-    cells: Vec<Res>,
-    carries: Vec<Carry>,
-    len: u64,
-    opens: Vec<Open>,
-    violated: Option<u64>,
-    unknown: bool,
-    admitted: bool,
-    stopped: Option<u64>,
-    /// The first data shortfall: position, atom node, count, `min_count`.
-    insufficient: Option<(u64, usize, u64, u64)>,
-    /// The window limit a read reached: limit, value, position.
-    window_limit: Option<(u64, u64, u64)>,
-    failed: bool,
-}
+mod state;
 
 impl ClauseStream {
-    /// The stream's state form, read back by [`Self::from_state`]; `None`
-    /// for a stream a window refusal ended, which the state form does not
-    /// carry.
-    pub fn to_state(&self) -> Option<serde_json::Value> {
-        let window_limit = match &self.ended {
-            Some(Ended::WindowLimit(limit)) => {
-                Some((limit.limit, limit.value, limit.position.index()))
-            }
-            Some(Ended::Window(_)) => return None,
-            Some(Ended::Fault(_)) | None => None,
-        };
-        serde_json::to_value(Carried {
-            cells: self.cells.clone(),
-            carries: self.carries.clone(),
-            len: self.len,
-            opens: self.opens.clone(),
-            violated: self.violated,
-            unknown: self.unknown,
-            admitted: self.admitted,
-            stopped: self.stopped,
-            insufficient: self.insufficient.as_ref().map(|short| {
-                (
-                    short.at.index(),
-                    short.atom.index(),
-                    short.data.count,
-                    short.data.min_count,
-                )
-            }),
-            window_limit,
-            failed: matches!(self.ended, Some(Ended::Fault(_))),
-        })
-        .ok()
+    /// The stream's state form, canonical JSON bytes read back by
+    /// [`Self::from_state`]; `None` for a stream a window refusal ended,
+    /// which the state form does not carry. A
+    /// stop's undefined reading and refused condition are not written: the
+    /// caller holds the position that stopped and reads it again
+    /// ([`ClauseStream::reread_stop`]).
+    pub fn to_state(&self) -> Option<Vec<u8>> {
+        if matches!(self.ended, Some(Ended::Window(_))) {
+            return None;
+        }
+        Some(state::encode(self))
     }
 
     /// The stream of `clause` [`Self::to_state`] wrote as `state`; `None` for
     /// a state that is not a state form of this clause's stream.
     pub fn from_state(
         clause: &CheckedTemporalClause,
-        state: &serde_json::Value,
+        state: &[u8],
         meter: &mut Meter,
     ) -> Option<Self> {
-        let carried: Carried = serde_json::from_value(state.clone()).ok()?;
+        let carried = state::decode(state)?;
         let mut stream = Self::open(clause, meter).ok()?.ok()?;
         if carried.cells.len() != stream.cells.len()
             || carried.carries.len() != stream.carries.len()
@@ -1045,40 +1127,122 @@ impl ClauseStream {
     }
 }
 
+/// [`ClauseStream::progress`]: operands are progressed in order and joined
+/// after the last one, as `not` and `join` did on the way back up.
+struct Progress<'s> {
+    stream: &'s ClauseStream,
+}
+
+impl Fold for Progress<'_> {
+    type Node = Res;
+    type Frame = Junction;
+    type Out = Res;
+    type Err = Stop;
+
+    fn enter(
+        &mut self,
+        mut res: Res,
+        kids: &mut Kids<'_, '_, Res>,
+    ) -> Result<Entered<Junction, Res>, Stop> {
+        Ok(match &mut res {
+            Res::Tri(value) => Entered::Done(Res::Tri(*value)),
+            Res::Not(inner) => {
+                kids.push(take(inner));
+                Entered::Open(Junction::Not)
+            }
+            Res::And(parts) => {
+                kids.extend(std::mem::take(parts));
+                Entered::Open(Junction::And)
+            }
+            Res::Or(parts) => {
+                kids.extend(std::mem::take(parts));
+                Entered::Open(Junction::Or)
+            }
+            Res::Scan { node, lower, upper } => {
+                let (node, lower, upper) = (*node, *lower, *upper);
+                Entered::Done(match slot(&self.stream.plan.nodes, node)? {
+                    Node::Scan(scan) => self.stream.expand(node, scan, lower, upper)?,
+                    Node::Constant(_)
+                    | Node::Atom
+                    | Node::Not(_)
+                    | Node::And(..)
+                    | Node::Or(..)
+                    | Node::Implies(..) => return Err(fault("residual-scan-is-a-scan").into()),
+                })
+            }
+        })
+    }
+
+    fn exit(&mut self, junction: Junction, kids: &mut [Res]) -> Result<Res, Stop> {
+        Ok(match junction {
+            Junction::Not => not(kids.first_mut().map_or(MOVED, take)),
+            Junction::And => join(true, kids.iter_mut().map(take)),
+            Junction::Or => join(false, kids.iter_mut().map(take)),
+        })
+    }
+}
+
+/// [`evaluate`]: operands are read in order and folded after the last one.
+struct Stationary<'v> {
+    plan: &'v Plan,
+    values: &'v [Tri],
+}
+
+impl<'v> Fold for Stationary<'v> {
+    type Node = &'v Res;
+    type Frame = Junction;
+    type Out = Tri;
+    type Err = Stop;
+
+    fn enter(
+        &mut self,
+        res: &'v Res,
+        kids: &mut Kids<'_, '_, &'v Res>,
+    ) -> Result<Entered<Junction, Tri>, Stop> {
+        Ok(match res {
+            Res::Tri(value) => Entered::Done(*value),
+            Res::Not(inner) => {
+                kids.push(inner);
+                Entered::Open(Junction::Not)
+            }
+            Res::And(parts) => {
+                kids.extend(parts);
+                Entered::Open(Junction::And)
+            }
+            Res::Or(parts) => {
+                kids.extend(parts);
+                Entered::Open(Junction::Or)
+            }
+            // Over a tail whose every position reads alike, a scan whose window
+            // is not empty reads its witness: `until` and `release` too, their
+            // window's first position needing no guard.
+            Res::Scan { node, .. } => Entered::Done(match slot(&self.plan.nodes, *node)? {
+                Node::Scan(scan) => *self
+                    .values
+                    .get(scan.witness)
+                    .ok_or_else(|| fault("plan-index-in-arena"))?,
+                Node::Constant(_)
+                | Node::Atom
+                | Node::Not(_)
+                | Node::And(..)
+                | Node::Or(..)
+                | Node::Implies(..) => return Err(fault("residual-scan-is-a-scan").into()),
+            }),
+        })
+    }
+
+    fn exit(&mut self, junction: Junction, kids: &mut [Tri]) -> Result<Tri, Stop> {
+        Ok(match junction {
+            Junction::Not => kids.first().map_or(Tri::False, |value| value.negate()),
+            Junction::And => kids.iter().fold(Tri::True, |value, part| value.and(*part)),
+            Junction::Or => kids.iter().fold(Tri::False, |value, part| value.or(*part)),
+        })
+    }
+}
+
 /// The value of `res` where every node reads its stationary `values`.
 fn evaluate(res: &Res, plan: &Plan, values: &[Tri]) -> Result<Tri, Stop> {
-    Ok(match res {
-        Res::Tri(value) => *value,
-        Res::Not(inner) => evaluate(inner, plan, values)?.negate(),
-        Res::And(parts) => {
-            let mut value = Tri::True;
-            for part in parts {
-                value = value.and(evaluate(part, plan, values)?);
-            }
-            value
-        }
-        Res::Or(parts) => {
-            let mut value = Tri::False;
-            for part in parts {
-                value = value.or(evaluate(part, plan, values)?);
-            }
-            value
-        }
-        // Over a tail whose every position reads alike, a scan whose window
-        // is not empty reads its witness: `until` and `release` too, their
-        // window's first position needing no guard.
-        Res::Scan { node, .. } => match slot(&plan.nodes, *node)? {
-            Node::Scan(scan) => *values
-                .get(scan.witness)
-                .ok_or_else(|| fault("plan-index-in-arena"))?,
-            Node::Constant(_)
-            | Node::Atom
-            | Node::Not(_)
-            | Node::And(..)
-            | Node::Or(..)
-            | Node::Implies(..) => return Err(fault("residual-scan-is-a-scan").into()),
-        },
-    })
+    fold(&mut Stationary { plan, values }, res)
 }
 
 fn slot_res(cells: &[Res], index: usize) -> Result<Res, Stop> {
@@ -1093,8 +1257,645 @@ fn refusal(stop: Stop) -> TemporalRefusal {
         Stop::ConditionRefused(at) => TemporalRefusal::ConditionRefused { at },
         Stop::Window(refusal) => TemporalRefusal::Window(refusal),
         Stop::Fault(internal) => TemporalRefusal::Fault(internal),
-        Stop::Incomplete(_) | Stop::WindowLimit(_) => {
+        Stop::Incomplete(_) | Stop::FamilyIncomplete(_) | Stop::WindowLimit(_) => {
             TemporalRefusal::Fault(fault("stream-stop-is-a-refusal"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    /// A stream over the empty plan, holding `cells`; the state form reads
+    /// no plan.
+    fn holding(cells: Vec<Res>) -> ClauseStream {
+        ClauseStream {
+            plan: Plan {
+                nodes: Vec::new(),
+                root: 0,
+                atoms: Vec::new(),
+                left_floor: Vec::new(),
+            },
+            reading: Reading::Closed,
+            refutes: true,
+            activation: Activation::Origin,
+            read: None,
+            fairness: None,
+            tail: 0,
+            cells,
+            carries: Vec::new(),
+            len: 3,
+            opens: Vec::new(),
+            violated: None,
+            unknown: false,
+            admitted: true,
+            stopped: None,
+            undefined: None,
+            refused: None,
+            insufficient: None,
+            ended: None,
+        }
+    }
+
+    /// `Not` nested `depth` deep over an unknown.
+    fn nots(depth: usize) -> Res {
+        let mut res = Res::Tri(Tri::Unknown);
+        for _ in 0..depth {
+            res = Res::Not(Box::new(res));
+        }
+        res
+    }
+
+    /// A residual 100,000 `Not` deep checkpoints on a 512 KiB stack.
+    #[test]
+    fn a_deep_residual_checkpoints_on_a_small_stack() {
+        let worker = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let stream = holding(vec![nots(100_000)]);
+                let state = stream.to_state();
+                drop(stream);
+                state.is_some()
+            })
+            .expect("spawn a 512 KiB thread");
+        assert!(worker.join().expect("to_state does not overflow"));
+    }
+
+    /// A residual of every shape, `depth` levels deep.
+    fn mixed(depth: usize) -> Res {
+        let mut res = Res::Tri(Tri::True);
+        for level in 0..depth {
+            res = match level % 4 {
+                0 => Res::Not(Box::new(res)),
+                1 => Res::And(vec![
+                    Res::Tri(Tri::Unknown),
+                    res,
+                    Res::Scan {
+                        node: level,
+                        lower: 1,
+                        upper: None,
+                    },
+                ]),
+                2 => Res::Or(vec![
+                    res,
+                    Res::Scan {
+                        node: level,
+                        lower: 0,
+                        upper: Some(3),
+                    },
+                    Res::Tri(Tri::False),
+                ]),
+                _ => Res::Or(vec![res]),
+            };
+        }
+        res
+    }
+
+    /// A stream holding a residual of every shape in every carrier.
+    fn full(depth: usize) -> ClauseStream {
+        let mut stream = holding(vec![mixed(depth), Res::Tri(Tri::False)]);
+        stream.carries = vec![
+            Carry::None,
+            Carry::Window {
+                witness: VecDeque::from([mixed(3), Res::Tri(Tri::Unknown)]),
+                guard: VecDeque::new(),
+            },
+            Carry::Running {
+                witness: VecDeque::from([mixed(5)]),
+                guard: VecDeque::from([mixed(2)]),
+                value: Some(mixed(6)),
+            },
+            Carry::Running {
+                witness: VecDeque::new(),
+                guard: VecDeque::new(),
+                value: None,
+            },
+        ];
+        stream.opens = vec![Open {
+            first: 2,
+            res: mixed(7),
+        }];
+        stream.violated = Some(1);
+        stream.stopped = Some(2);
+        stream.ended = Some(Ended::WindowLimit(WindowLimitReached {
+            limit: 5,
+            value: 9,
+            setting: super::super::window::MAX_WINDOW_VALUES_SETTING,
+            position: TemporalPosition::new(4),
+        }));
+        stream
+    }
+
+    /// The 40-deep state form is the bytes the derived serde encoding wrote.
+    #[test]
+    fn the_state_form_of_a_40_deep_residual_is_the_bytes_it_always_was() {
+        let state = full(40).to_state().expect("a state");
+        assert_eq!(
+            String::from_utf8(state).expect("UTF-8"),
+            include_str!("stream/state_golden.json")
+        );
+    }
+
+    /// A state form of every shape reads back to the stream that wrote it.
+    #[trace("FR-820-AC-3", "TC-2320")]
+    #[test]
+    fn the_state_form_reads_back_to_the_stream_that_wrote_it() {
+        let stream = full(40);
+        let state = stream.to_state().expect("a state");
+        let carried = state::decode(&state).expect("a state form");
+        assert_eq!(carried.cells, stream.cells);
+        assert_eq!(carried.opens.len(), 1);
+        assert_eq!(carried.opens[0].res, stream.opens[0].res);
+        assert_eq!(carried.carries.len(), 4);
+        assert_eq!(carried.window_limit, Some((5, 9, 4)));
+        assert_eq!((carried.violated, carried.stopped), (Some(1), Some(2)));
+        assert!(carried.admitted && !carried.failed && !carried.unknown);
+    }
+
+    /// A residual 100,000 deep reads back on a 512 KiB stack.
+    #[test]
+    fn a_deep_residual_reads_back_on_a_small_stack() {
+        let worker = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let stream = holding(vec![nots(100_000)]);
+                let state = stream.to_state().expect("a state");
+                drop(stream);
+                let carried = state::decode(&state).expect("a state form");
+                let mut depth = 0_usize;
+                let mut cell = carried.cells.last().expect("one cell");
+                while let Res::Not(inner) = cell {
+                    depth += 1;
+                    cell = inner;
+                }
+                depth
+            })
+            .expect("spawn a 512 KiB thread");
+        assert_eq!(worker.join().expect("no overflow"), 100_000);
+    }
+
+    /// A state form that is not exactly this stream's is refused.
+    #[test]
+    fn a_malformed_state_form_is_refused() {
+        let state = String::from_utf8(full(3).to_state().expect("a state")).expect("UTF-8");
+        for bad in [
+            state.replacen("\"len\":3", "\"len\":-1", 1),
+            state.replacen("\"len\":3,", "\"len\":3,\"extra\":0,", 1),
+            state.replacen("\"Not\"", "\"Nope\"", 1),
+            state.replacen("\"Unknown\"", "\"Maybe\"", 1),
+            state.replace("\"failed\":false,", ""),
+            "[]".to_owned(),
+            "{".to_owned(),
+        ] {
+            assert!(state::decode(bad.as_bytes()).is_none(), "{bad}");
+        }
+    }
+
+    /// Counts above 2^53 are written exactly, as the derived encoding wrote
+    /// them, and read back.
+    #[trace("FR-820-AC-3", "TC-2320")]
+    #[test]
+    fn counts_above_two_to_the_53_are_written_exactly() {
+        let big = u64::MAX - 1;
+        let mut stream = holding(vec![Res::Scan {
+            node: 2,
+            lower: u64::MAX,
+            upper: Some(big),
+        }]);
+        stream.len = u64::MAX;
+        stream.violated = Some(big);
+        stream.opens = vec![Open {
+            first: 1 << 60,
+            res: Res::Tri(Tri::False),
+        }];
+        let state = stream.to_state().expect("a state");
+        assert_eq!(
+            String::from_utf8(state.clone()).expect("UTF-8"),
+            concat!(
+                r#"{"admitted":true,"carries":[],"cells":[{"Scan":{"lower":18446744073709551615,"#,
+                r#""node":2,"upper":18446744073709551614}}],"failed":false,"insufficient":null,"#,
+                r#""len":18446744073709551615,"opens":[{"first":1152921504606846976,"#,
+                r#""res":{"Tri":"False"}}],"stopped":null,"unknown":false,"#,
+                r#""violated":18446744073709551614,"window_limit":null}"#
+            )
+        );
+        let carried = state::decode(&state).expect("a state form");
+        assert_eq!(carried.cells, stream.cells);
+        assert_eq!(carried.len, u64::MAX);
+        assert_eq!(carried.violated, Some(big));
+        assert_eq!(carried.opens[0].first, 1 << 60);
+    }
+}
+
+#[cfg(test)]
+mod walk_tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use filament_checked::construct;
+    use filament_checked::model::temporal::{
+        Activation, CaptureSite, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
+    };
+    use filament_exact::{Meter, NodeKey, PathSegment, ValueType};
+    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+    use ix_trace_rs::trace;
+
+    use super::{evaluate, fault, join, not, slot, take, ClauseStream, Node, Plan, Res, Stop, Tri};
+
+    const DEPTH: usize = 100_000;
+
+    fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(run)
+            .expect("spawns")
+            .join()
+            .expect("no overflow on a 512 KiB stack")
+    }
+
+    /// The stream of `eventually holds(..)` before any position: its scan is
+    /// node 0 and its atom node 1.
+    fn eventually_stream() -> ClauseStream {
+        let id = FormulaNodeId::from_arena_index;
+        let formula = construct::checked_formula(
+            vec![
+                FormulaNode::Unary {
+                    operator: UnaryTemporal::Eventually,
+                    interval: None,
+                    operand: id(1),
+                },
+                FormulaNode::Holds,
+            ],
+            id(0),
+        );
+        let key = NodeKey::new("fixture", vec![PathSegment::Text("c".into())], 0).expect("a key");
+        let clause = construct::checked_temporal_clause(
+            "deep".into(),
+            TemporalProfile::EventPositionFalseExtension,
+            ("t".into(), ValueType::Boolean),
+            "c".into(),
+            key,
+            None,
+            formula,
+            Activation::Origin,
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            construct::temporal_claim(BTreeMap::new(), false, Vec::new(), BTreeSet::new(), false),
+            CaptureSite::Never,
+        );
+        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        ClauseStream::open(&clause, &mut meter)
+            .expect("a position profile")
+            .expect("an unlimited meter")
+    }
+
+    fn scan() -> Res {
+        Res::Scan {
+            node: 0,
+            lower: 0,
+            upper: None,
+        }
+    }
+
+    /// A conjunction holding a disjunction holding a conjunction, `depth`
+    /// levels, each with the scan beside the next level.
+    fn alternating(depth: usize) -> Res {
+        alternating_levels(scan(), 0..depth)
+    }
+
+    /// The levels `levels` over `base`, each with the scan beside the level
+    /// below: an even level is a disjunction, an odd one a conjunction.
+    fn alternating_levels(base: Res, levels: std::ops::Range<usize>) -> Res {
+        let mut res = base;
+        for level in levels {
+            res = if level % 2 == 0 {
+                Res::Or(vec![scan(), res])
+            } else {
+                Res::And(vec![scan(), res])
+            };
+        }
+        res
+    }
+
+    /// TC-902: a residual 100,000 levels deep progresses (every scan
+    /// expanded, every level joined again) and evaluates on a 512 KiB stack.
+    #[trace("FR-820-AC-1", "TC-902")]
+    #[test]
+    fn a_deep_residual_progresses_and_evaluates_on_a_small_stack() {
+        on_small_stack(|| {
+            let stream = eventually_stream();
+            let deep = alternating_levels(Res::Tri(Tri::Unknown), 0..DEPTH);
+            // The atom's cell is false, so each scan progresses to itself;
+            // joining the innermost disjunction again puts its unknown first.
+            let progressed = stream
+                .progress(deep.clone())
+                .unwrap_or_else(|_| panic!("the plan reads"));
+            assert!(
+                progressed
+                    == alternating_levels(Res::Or(vec![Res::Tri(Tri::Unknown), scan()]), 1..DEPTH)
+            );
+            // A scan reads its witness's stationary value.
+            let witness_true = [Tri::Unknown, Tri::True];
+            let witness_false = [Tri::Unknown, Tri::False];
+            assert_eq!(
+                evaluate(&deep, &stream.plan, &witness_true)
+                    .unwrap_or_else(|_| panic!("the plan reads")),
+                Tri::True
+            );
+            assert_eq!(
+                evaluate(&deep, &stream.plan, &witness_false)
+                    .unwrap_or_else(|_| panic!("the plan reads")),
+                Tri::False
+            );
+        });
+    }
+
+    /// TC-902: clone, comparison and `Debug` of a 100,000-deep residual run on
+    /// a 512 KiB stack; a difference at the bottom is found, and the `Debug`
+    /// text is the derived form.
+    #[trace("FR-820-AC-1", "TC-902")]
+    #[test]
+    fn a_deep_residual_clones_compares_and_formats_on_a_small_stack() {
+        assert_eq!(
+            format!(
+                "{:?}",
+                Res::Not(Box::new(Res::And(vec![Res::Tri(Tri::True), scan()])))
+            ),
+            "Not(And([Tri(True), Scan { node: 0, lower: 0, upper: None }]))"
+        );
+        assert_eq!(format!("{:?}", Res::Or(Vec::new())), "Or([])");
+        on_small_stack(|| {
+            let deep = alternating(DEPTH);
+            let copy = deep.clone();
+            assert!(copy == deep);
+            let mut other = Res::Tri(Tri::Unknown);
+            for level in 0..DEPTH {
+                other = if level % 2 == 0 {
+                    Res::Or(vec![scan(), other])
+                } else {
+                    Res::And(vec![scan(), other])
+                };
+            }
+            assert!(other != deep);
+            let text = format!("{deep:?}");
+            assert!(text.starts_with("And([Scan { node: 0, lower: 0, upper: None }, Or(["));
+            assert!(text.ends_with("])"));
+        });
+    }
+
+    /// FR-356-AC-8 (TC-902): a 1,000,000-deep residual drops on a 512 KiB
+    /// stack.
+    #[trace("FR-356-AC-8", "TC-902")]
+    #[test]
+    fn a_deep_residual_drops_on_a_small_stack() {
+        on_small_stack(|| {
+            let mut res = scan();
+            for level in 0..1_000_000 {
+                res = if level % 3 == 0 {
+                    Res::Not(Box::new(res))
+                } else {
+                    Res::And(vec![Res::Tri(Tri::Unknown), res])
+                };
+            }
+            drop(res);
+        });
+    }
+
+    /// The recursive [`ClauseStream::progress`] body replaced, kept as its
+    /// oracle; `expand`, `not` and `join` are the stream's own, which hold
+    /// no walk.
+    fn progress_recursive(stream: &ClauseStream, mut res: Res) -> Result<Res, Stop> {
+        Ok(match &mut res {
+            Res::Tri(value) => Res::Tri(*value),
+            Res::Not(inner) => not(progress_recursive(stream, take(inner))?),
+            Res::And(parts) => join(
+                true,
+                std::mem::take(parts)
+                    .into_iter()
+                    .map(|part| progress_recursive(stream, part))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            Res::Or(parts) => join(
+                false,
+                std::mem::take(parts)
+                    .into_iter()
+                    .map(|part| progress_recursive(stream, part))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            Res::Scan { node, lower, upper } => match slot(&stream.plan.nodes, *node)? {
+                Node::Scan(scan) => stream.expand(*node, scan, *lower, *upper)?,
+                Node::Constant(_)
+                | Node::Atom
+                | Node::Not(_)
+                | Node::And(..)
+                | Node::Or(..)
+                | Node::Implies(..) => return Err(fault("residual-scan-is-a-scan").into()),
+            },
+        })
+    }
+
+    /// The recursive [`evaluate`] body replaced, kept as its oracle.
+    fn evaluate_recursive(res: &Res, plan: &Plan, values: &[Tri]) -> Result<Tri, Stop> {
+        Ok(match res {
+            Res::Tri(value) => *value,
+            Res::Not(inner) => evaluate_recursive(inner, plan, values)?.negate(),
+            Res::And(parts) => {
+                let mut value = Tri::True;
+                for part in parts {
+                    value = value.and(evaluate_recursive(part, plan, values)?);
+                }
+                value
+            }
+            Res::Or(parts) => {
+                let mut value = Tri::False;
+                for part in parts {
+                    value = value.or(evaluate_recursive(part, plan, values)?);
+                }
+                value
+            }
+            Res::Scan { node, .. } => match slot(&plan.nodes, *node)? {
+                Node::Scan(scan) => *values
+                    .get(scan.witness)
+                    .ok_or_else(|| fault("plan-index-in-arena"))?,
+                Node::Constant(_)
+                | Node::Atom
+                | Node::Not(_)
+                | Node::And(..)
+                | Node::Or(..)
+                | Node::Implies(..) => return Err(fault("residual-scan-is-a-scan").into()),
+            },
+        })
+    }
+
+    /// A stop as text: the fault it names, or its kind.
+    fn stop_text(stop: Stop) -> String {
+        match stop {
+            Stop::Fault(fault) => format!("{fault:?}"),
+            Stop::Incomplete(_) => "incomplete".to_owned(),
+            Stop::FamilyIncomplete(_) => "family-semantic-incomplete".to_owned(),
+            Stop::ConditionRefused(_) => "condition-refused".to_owned(),
+            Stop::WindowLimit(_) => "window-limit".to_owned(),
+            Stop::Window(_) => "window".to_owned(),
+        }
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("bound fits")).expect("fits")
+        }
+    }
+
+    fn tri(rng: &mut Rng) -> Tri {
+        [Tri::True, Tri::False, Tri::Unknown][rng.below(3)]
+    }
+
+    /// A random residual of at most `depth` levels over the eventually
+    /// stream's plan: its scan (node 0), and now and then its atom (node 1)
+    /// or a node the plan does not hold, which the walks refuse.
+    fn random_res(rng: &mut Rng, depth: usize) -> Res {
+        let choice = if depth == 0 {
+            rng.below(2)
+        } else {
+            rng.below(6)
+        };
+        let parts = |rng: &mut Rng| {
+            (0..rng.below(4))
+                .map(|_| random_res(rng, depth - 1))
+                .collect::<Vec<_>>()
+        };
+        match choice {
+            0 => Res::Tri(tri(rng)),
+            1 => Res::Scan {
+                node: match rng.below(30) {
+                    0 => 1,
+                    1 => 7,
+                    _ => 0,
+                },
+                lower: u64::try_from(rng.below(3)).expect("small"),
+                upper: [None, Some(0), Some(1), Some(2)][rng.below(4)],
+            },
+            2 => Res::Not(Box::new(random_res(rng, depth - 1))),
+            3 | 4 => Res::And(parts(rng)),
+            _ => Res::Or(parts(rng)),
+        }
+    }
+
+    /// Progressing and evaluating a residual on the heap stack equal the
+    /// recursive bodies on random residuals: the same residual or value,
+    /// and the same fault for a scan the plan does not hold or a witness
+    /// with no stationary value.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn progress_and_evaluate_match_the_recursive_bodies() {
+        let stream = eventually_stream();
+        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        let (mut progressed, mut evaluated, mut refused) = (0, 0, 0);
+        for _ in 0..4000 {
+            let depth = 1 + rng.below(5);
+            let res = random_res(&mut rng, depth);
+            match (
+                stream.progress(res.clone()),
+                progress_recursive(&stream, res.clone()),
+            ) {
+                (Ok(walked), Ok(expected)) => {
+                    assert!(walked == expected, "{walked:?} against {expected:?}");
+                    progressed += 1;
+                }
+                (Err(walked), Err(expected)) => {
+                    assert_eq!(stop_text(walked), stop_text(expected));
+                    refused += 1;
+                }
+                (walked, expected) => panic!(
+                    "walk ok {} against recursion ok {}",
+                    walked.is_ok(),
+                    expected.is_ok()
+                ),
+            }
+            // One value per plan node, or too few for the scan's witness.
+            let values: Vec<Tri> = (0..1 + rng.below(2) + usize::from(rng.below(8) != 0))
+                .map(|_| tri(&mut rng))
+                .collect();
+            match (
+                evaluate(&res, &stream.plan, &values),
+                evaluate_recursive(&res, &stream.plan, &values),
+            ) {
+                (Ok(walked), Ok(expected)) => {
+                    assert_eq!(walked, expected);
+                    evaluated += 1;
+                }
+                (Err(walked), Err(expected)) => {
+                    assert_eq!(stop_text(walked), stop_text(expected));
+                    refused += 1;
+                }
+                (walked, expected) => panic!(
+                    "walk ok {} against recursion ok {}",
+                    walked.is_ok(),
+                    expected.is_ok()
+                ),
+            }
+        }
+        assert!(progressed > 1000, "the generator progresses: {progressed}");
+        assert!(evaluated > 1000, "the generator evaluates: {evaluated}");
+        assert!(refused > 500, "the generator exercises refusals: {refused}");
+    }
+
+    /// The derived `Debug` of a residual, kept as the hand form's oracle.
+    #[allow(
+        dead_code,
+        reason = "the fields are read only through the derived Debug"
+    )]
+    #[derive(Debug)]
+    enum Derived {
+        Tri(Tri),
+        Not(Box<Derived>),
+        And(Vec<Derived>),
+        Or(Vec<Derived>),
+        Scan {
+            node: usize,
+            lower: u64,
+            upper: Option<u64>,
+        },
+    }
+
+    fn derived(res: &Res) -> Derived {
+        match res {
+            Res::Tri(value) => Derived::Tri(*value),
+            Res::Not(inner) => Derived::Not(Box::new(derived(inner))),
+            Res::And(parts) => Derived::And(parts.iter().map(derived).collect()),
+            Res::Or(parts) => Derived::Or(parts.iter().map(derived).collect()),
+            Res::Scan { node, lower, upper } => Derived::Scan {
+                node: *node,
+                lower: *lower,
+                upper: *upper,
+            },
+        }
+    }
+
+    /// The hand `Debug` writes the derived text in the plain, alternate and
+    /// hexadecimal forms on random residuals.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn debug_writes_the_derived_form_in_every_form() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for _ in 0..500 {
+            let depth = 1 + rng.below(4);
+            let mut res = random_res(&mut rng, depth);
+            if let Res::Scan { lower, .. } = &mut res {
+                *lower += 250;
+            }
+            let mirror = derived(&res);
+            assert_eq!(format!("{res:?}"), format!("{mirror:?}"));
+            assert_eq!(format!("{res:#?}"), format!("{mirror:#?}"));
+            assert_eq!(format!("{res:x?}"), format!("{mirror:x?}"));
         }
     }
 }

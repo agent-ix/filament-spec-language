@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-004: checked body-to-document byte correspondence; no Markdown or wire decoding.
-use crate::source::provenance::SourceRegion;
+use crate::source::provenance::{SourceRegion, SourceRegionRef};
 use crate::source::{LocatedSpan, Source, SourceIdentity, Span};
 use alloc::{boxed::Box, string::String, vec, vec::Vec};
+use ix_trace_rs::implements;
 
 /// The one language tag a mapped (I3 extracted) body may declare, decoded
 /// once from the caller's fence tag (ADR-012 section 9 source-lexing edge).
@@ -60,7 +61,7 @@ pub struct SourceMap {
     region_groups: Vec<RegionGroup>,
     layout: Layout,
     #[cfg(test)]
-    region_lookup_steps: std::cell::Cell<usize>,
+    region_lookup_steps: core::cell::Cell<usize>,
     #[cfg(test)]
     region_index_build_steps: usize,
 }
@@ -220,7 +221,7 @@ impl SourceMap {
             region_groups,
             layout,
             #[cfg(test)]
-            region_lookup_steps: std::cell::Cell::new(0),
+            region_lookup_steps: core::cell::Cell::new(0),
             #[cfg(test)]
             region_index_build_steps,
         })
@@ -283,7 +284,15 @@ impl SourceMap {
     /// region. This has the same result as filtering [`Self::map_regions`]
     /// to exactly one region, without materializing every region for a
     /// discontiguous span.
+    #[implements("NFR-141-AC-19")]
     pub fn map_region(&self, source: &Source, span: Span) -> Option<SourceRegion> {
+        self.map_region_ref(source, span)
+            .map(SourceRegionRef::to_owned_region)
+    }
+
+    /// The same contiguous mapping, borrowing its original document labels.
+    #[implements("FR-107-AC-23", "NFR-141-AC-19")]
+    pub fn map_region_ref(&self, source: &Source, span: Span) -> Option<SourceRegionRef<'_>> {
         if !self.matches_body(source) || self.body.slice(span).is_none() {
             return None;
         }
@@ -301,7 +310,7 @@ impl SourceMap {
                 },
                 |group| group.original.start + span.start - group.body.start,
             );
-            return self.original.region(Span {
+            return self.original.region_ref(Span {
                 start: byte,
                 end: byte,
             });
@@ -319,7 +328,7 @@ impl SourceMap {
             return None;
         }
         let group = self.region_groups[first];
-        self.original.region(Span {
+        self.original.region_ref(Span {
             start: group.original.start + span.start - group.body.start,
             end: group.original.start + span.end - group.body.start,
         })
@@ -399,6 +408,45 @@ impl SourceMap {
     #[cfg(not(test))]
     #[inline(always)]
     fn record_region_lookup_step(&self) {}
+}
+
+fn allowed_gap(
+    source: &Source,
+    gap: Span,
+    region_end: usize,
+    trailing: bool,
+    layout: Layout,
+) -> bool {
+    let bytes = source.text().as_bytes();
+    let mut at = gap.start;
+    while at < gap.end {
+        match bytes[at] {
+            b' ' | b'\t' if layout.strip_indentation && at < source.indentation_end(at) => {
+                // Skip the entire allowed indentation prefix, keeping validation linear.
+                at = gap.end.min(source.indentation_end(at));
+            }
+            b'\r'
+                if layout.normalize_crlf
+                    && at + 1 < region_end
+                    && bytes.get(at + 1) == Some(&b'\n') =>
+            {
+                at += 1
+            }
+            b'\n' if trailing && layout.drop_final_newline && at + 1 == region_end => at += 1,
+            // Dropping the final CRLF pair does not require normalization of interior newlines.
+            b'\r'
+                if trailing
+                    && layout.drop_final_newline
+                    && at + 2 == region_end
+                    && gap.end == region_end
+                    && bytes.get(at + 1) == Some(&b'\n') =>
+            {
+                at += 2
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -538,43 +586,4 @@ mod tests {
             }
         }
     }
-}
-
-fn allowed_gap(
-    source: &Source,
-    gap: Span,
-    region_end: usize,
-    trailing: bool,
-    layout: Layout,
-) -> bool {
-    let bytes = source.text().as_bytes();
-    let mut at = gap.start;
-    while at < gap.end {
-        match bytes[at] {
-            b' ' | b'\t' if layout.strip_indentation && at < source.indentation_end(at) => {
-                // Skip the entire allowed indentation prefix, keeping validation linear.
-                at = gap.end.min(source.indentation_end(at));
-            }
-            b'\r'
-                if layout.normalize_crlf
-                    && at + 1 < region_end
-                    && bytes.get(at + 1) == Some(&b'\n') =>
-            {
-                at += 1
-            }
-            b'\n' if trailing && layout.drop_final_newline && at + 1 == region_end => at += 1,
-            // Dropping the final CRLF pair does not require normalization of interior newlines.
-            b'\r'
-                if trailing
-                    && layout.drop_final_newline
-                    && at + 2 == region_end
-                    && gap.end == region_end
-                    && bytes.get(at + 1) == Some(&b'\n') =>
-            {
-                at += 2
-            }
-            _ => return false,
-        }
-    }
-    true
 }

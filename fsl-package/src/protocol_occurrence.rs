@@ -11,11 +11,14 @@
 //! ordinal, delivery or clock observation: those are the consumer's.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
+use std::marker::PhantomData;
 
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedPackageV2, CheckedTerm, LiteralKind, ProtocolForm,
 };
 use filament_exact::{Integer, NodeKey};
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::check::wire_id::WireIdError;
 use fsl_semantics::check::{
     BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag,
@@ -331,7 +334,6 @@ pub struct ProtocolOccurrence {
 // The neutral term tree both node representations adapt into.
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug)]
 enum Term {
     Ref(NodeKey),
     Integer(Integer),
@@ -339,6 +341,18 @@ enum Term {
     List(Vec<Term>),
     Group(Vec<(String, Term)>),
     Other,
+}
+
+impl Drop for Term {
+    /// Moves every nested term onto one heap stack and drops each with its
+    /// children already taken, so dropping a deep term never recurses.
+    fn drop(&mut self) {
+        fsl_foundation::walk::drop_children(self, |term, out| match term {
+            Term::List(items) => out.append(items),
+            Term::Group(fields) => out.extend(fields.drain(..).map(|(_, term)| term)),
+            Term::Ref(_) | Term::Integer(_) | Term::Text(_) | Term::Other => {}
+        });
+    }
 }
 
 struct Raw {
@@ -500,7 +514,8 @@ fn group(group: &GroupTerm) -> Term {
     )
 }
 
-fn binding_value(value: &BindingValue) -> Term {
+/// The term of a binding's value when it has no nested members.
+fn flat_binding_value(value: &BindingValue) -> Term {
     match value {
         BindingValue::Leaf(value) => leaf(value),
         BindingValue::Group(value) => group(value),
@@ -514,18 +529,56 @@ fn binding_value(value: &BindingValue) -> Term {
                 })
                 .collect(),
         ),
-        BindingValue::Aggregate(value) => {
-            aggregate(value.members.iter().map(member_term).collect())
-        }
-        BindingValue::ExecutionPoint(_) => Term::Other,
+        BindingValue::Aggregate(_) | BindingValue::ExecutionPoint(_) => Term::Other,
+    }
+}
+
+/// Adapts a [`MemberTerm`] bottom-up. Only a binding whose value is an
+/// aggregate has nested members.
+struct AdaptMembers<'t>(PhantomData<&'t MemberTerm>);
+
+impl<'t> Fold for AdaptMembers<'t> {
+    type Node = &'t MemberTerm;
+    /// The name of the binding whose aggregate value is being adapted.
+    type Frame = &'t str;
+    type Out = (Option<String>, Term);
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        member: &'t MemberTerm,
+        kids: &mut Kids<'_, '_, &'t MemberTerm>,
+    ) -> Result<Entered<&'t str, (Option<String>, Term)>, Infallible> {
+        Ok(match member {
+            MemberTerm::Leaf(value) => Entered::Done((None, leaf(value))),
+            MemberTerm::Group(value) => Entered::Done((None, group(value))),
+            MemberTerm::Binding(binding) => match &binding.value {
+                BindingValue::Aggregate(value) => {
+                    kids.extend(value.members.iter());
+                    Entered::Open(binding.name.as_str())
+                }
+                other => Entered::Done((Some(binding.name.clone()), flat_binding_value(other))),
+            },
+        })
+    }
+
+    fn exit(
+        &mut self,
+        name: &'t str,
+        members: &mut [(Option<String>, Term)],
+    ) -> Result<(Option<String>, Term), Infallible> {
+        let members = members
+            .iter_mut()
+            .map(|member| core::mem::replace(member, (None, Term::Other)))
+            .collect();
+        Ok((Some(name.to_owned()), aggregate(members)))
     }
 }
 
 fn member_term(member: &MemberTerm) -> (Option<String>, Term) {
-    match member {
-        MemberTerm::Leaf(value) => (None, leaf(value)),
-        MemberTerm::Group(value) => (None, group(value)),
-        MemberTerm::Binding(binding) => (Some(binding.name.clone()), binding_value(&binding.value)),
+    match fold(&mut AdaptMembers(PhantomData), member) {
+        Ok(adapted) => adapted,
+        Err(never) => match never {},
     }
 }
 
@@ -611,28 +664,80 @@ fn read_literal(kind: LiteralKind, value: &filament_contract_model::CheckedJson)
     }
 }
 
+/// Reads a checked term into a [`Term`] bottom-up. A binding yields its name
+/// and its value's term; an aggregate and every other shape yield no name.
+struct ReadTerms<'k, 't> {
+    keys: &'k mut dyn FnMut(&filament_contract_model::CheckedNodeId) -> Option<NodeKey>,
+    terms: PhantomData<&'t CheckedTerm>,
+}
+
+/// What an open node of [`ReadTerms`] is.
+enum OpenTerm<'t> {
+    Aggregate,
+    Binding(&'t str),
+}
+
+impl<'t> Fold for ReadTerms<'_, 't> {
+    type Node = &'t CheckedTerm;
+    type Frame = OpenTerm<'t>;
+    type Out = (Option<String>, Term);
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        term: &'t CheckedTerm,
+        kids: &mut Kids<'_, '_, &'t CheckedTerm>,
+    ) -> Result<Entered<OpenTerm<'t>, (Option<String>, Term)>, Infallible> {
+        Ok(match term {
+            CheckedTerm::Reference { target } => {
+                Entered::Done((None, (self.keys)(target).map_or(Term::Other, Term::Ref)))
+            }
+            CheckedTerm::Literal {
+                value_kind, value, ..
+            } => Entered::Done((None, read_literal(*value_kind, value))),
+            CheckedTerm::Aggregate { members, .. } => {
+                kids.extend(members);
+                Entered::Open(OpenTerm::Aggregate)
+            }
+            CheckedTerm::Binding { name, value, .. } => {
+                kids.push(value);
+                Entered::Open(OpenTerm::Binding(name.as_ref()))
+            }
+            _ => Entered::Done((None, Term::Other)),
+        })
+    }
+
+    fn exit(
+        &mut self,
+        open: OpenTerm<'t>,
+        kids: &mut [(Option<String>, Term)],
+    ) -> Result<(Option<String>, Term), Infallible> {
+        let mut taken = kids
+            .iter_mut()
+            .map(|kid| core::mem::replace(kid, (None, Term::Other)));
+        Ok(match open {
+            OpenTerm::Aggregate => (None, aggregate(taken.collect())),
+            OpenTerm::Binding(name) => (
+                Some(name.to_owned()),
+                taken.next().map_or(Term::Other, |(_, term)| term),
+            ),
+        })
+    }
+}
+
 fn read_term(
     term: &CheckedTerm,
     keys: &mut dyn FnMut(&filament_contract_model::CheckedNodeId) -> Option<NodeKey>,
 ) -> (Option<String>, Term) {
-    match term {
-        CheckedTerm::Reference { target } => (None, keys(target).map_or(Term::Other, Term::Ref)),
-        CheckedTerm::Literal {
-            value_kind, value, ..
-        } => (None, read_literal(*value_kind, value)),
-        CheckedTerm::Aggregate { members, .. } => (
-            None,
-            aggregate(
-                members
-                    .iter()
-                    .map(|member| read_term(member, keys))
-                    .collect(),
-            ),
-        ),
-        CheckedTerm::Binding { name, value, .. } => {
-            (Some(name.to_string()), read_term(value, keys).1)
-        }
-        _ => (None, Term::Other),
+    match fold(
+        &mut ReadTerms {
+            keys,
+            terms: PhantomData,
+        },
+        term,
+    ) {
+        Ok(read) => read,
+        Err(never) => match never {},
     }
 }
 
@@ -1088,14 +1193,14 @@ mod tests {
         let digits = checked(serde_json::json!("3"));
         assert!(matches!(
             read_literal(LiteralKind::Integer, &three),
-            Term::Integer(value) if value == Integer::from(3_i64)
+            Term::Integer(ref value) if *value == Integer::from(3_i64)
         ));
         assert!(matches!(
             read_literal(LiteralKind::Integer, &digits),
-            Term::Integer(value) if value == Integer::from(3_i64)
+            Term::Integer(ref value) if *value == Integer::from(3_i64)
         ));
         assert!(
-            matches!(read_literal(LiteralKind::String, &digits), Term::Text(text) if text == "3")
+            matches!(read_literal(LiteralKind::String, &digits), Term::Text(ref text) if text == "3")
         );
         assert!(matches!(
             read_literal(LiteralKind::String, &three),
@@ -1245,5 +1350,224 @@ mod tests {
             derive(&nodes).err(),
             Some(OccurrenceRefusal::UnknownNode { node: key("P") })
         );
+    }
+}
+
+#[cfg(test)]
+mod stack_safety {
+    use filament_exact::PathSegment;
+    use fsl_semantics::check::{AggregateTerm, Binding, NodeRef};
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::term_scan::deep::{
+        aggregate_chain, binding_chain, dismantle, id, on_small_stack, DEPTH,
+    };
+
+    fn key(name: &str) -> NodeKey {
+        NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a structural key")
+    }
+
+    /// A term as text, from the recursion this module's walks replaced.
+    fn shape(term: &Term) -> String {
+        match term {
+            Term::Ref(key) => format!("ref:{key:?}"),
+            Term::Integer(integer) => format!("int:{integer}"),
+            Term::Text(text) => format!("text:{text}"),
+            Term::List(items) => format!(
+                "[{}]",
+                items.iter().map(shape).collect::<Vec<_>>().join(",")
+            ),
+            Term::Group(fields) => format!(
+                "{{{}}}",
+                fields
+                    .iter()
+                    .map(|(name, term)| format!("{name}={}", shape(term)))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            Term::Other => "other".to_owned(),
+        }
+    }
+
+    /// How many single-member groups and lists `term` nests, found with a loop.
+    fn spine(term: &Term) -> usize {
+        let mut depth = 0;
+        let mut current = term;
+        loop {
+            current = match current {
+                Term::Group(fields) if fields.len() == 1 => &fields[0].1,
+                Term::List(items) if items.len() == 1 => &items[0],
+                _ => return depth,
+            };
+            depth += 1;
+        }
+    }
+
+    /// The recursive form of [`read_term`] this module replaced.
+    fn recursive_read(
+        term: &CheckedTerm,
+        keys: &mut dyn FnMut(&filament_contract_model::CheckedNodeId) -> Option<NodeKey>,
+    ) -> (Option<String>, Term) {
+        match term {
+            CheckedTerm::Reference { target } => {
+                (None, keys(target).map_or(Term::Other, Term::Ref))
+            }
+            CheckedTerm::Literal {
+                value_kind, value, ..
+            } => (None, read_literal(*value_kind, value)),
+            CheckedTerm::Aggregate { members, .. } => (
+                None,
+                aggregate(
+                    members
+                        .iter()
+                        .map(|member| recursive_read(member, keys))
+                        .collect(),
+                ),
+            ),
+            CheckedTerm::Binding { name, value, .. } => {
+                (Some(name.to_string()), recursive_read(value, keys).1)
+            }
+            _ => (None, Term::Other),
+        }
+    }
+
+    fn ordinary() -> CheckedTerm {
+        CheckedTerm::aggregate(vec![
+            CheckedTerm::binding("a", CheckedTerm::literal_text(id(1), "x")),
+            CheckedTerm::binding(
+                "b",
+                CheckedTerm::aggregate(vec![
+                    CheckedTerm::reference(id(2)),
+                    CheckedTerm::binding("c", CheckedTerm::literal_integer(id(3), 7)),
+                    CheckedTerm::literal_text(id(4), "y"),
+                ]),
+            ),
+            CheckedTerm::binding(
+                "d",
+                CheckedTerm::aggregate(vec![
+                    CheckedTerm::binding("e", CheckedTerm::reference(id(5))),
+                    CheckedTerm::binding("f", CheckedTerm::reference(id(6))),
+                ]),
+            ),
+        ])
+    }
+
+    /// The walk reads an ordinary term as the recursive form did, and asks
+    /// for each reference's key in the same order.
+    #[test]
+    fn read_term_matches_the_recursive_form() {
+        let term = ordinary();
+        let (mut asked, mut reference_asked) = (Vec::new(), Vec::new());
+        let read = read_term(&term, &mut |target| {
+            asked.push(target.clone());
+            Some(key("k"))
+        });
+        let expected = recursive_read(&term, &mut |target| {
+            reference_asked.push(target.clone());
+            Some(key("k"))
+        });
+        assert_eq!(read.0, expected.0);
+        assert_eq!(shape(&read.1), shape(&expected.1));
+        assert_eq!(asked, reference_asked);
+        assert_eq!(asked.len(), 3);
+    }
+
+    /// A 100,000-deep checked term reads, and the term it reads drops, on a
+    /// 512 KiB stack.
+    #[test]
+    fn read_term_reads_a_deep_term_on_a_small_stack() {
+        on_small_stack(|| {
+            let leaf = CheckedTerm::literal_text(id(1), "x");
+            let term = aggregate_chain(DEPTH, binding_chain(1, "b", leaf));
+            let (name, read) = read_term(&term, &mut |_| None);
+            assert_eq!(name, None);
+            assert_eq!(spine(&read), DEPTH);
+            drop(read);
+            dismantle(term);
+        });
+    }
+
+    /// A binding chain reads to its innermost value under the outer name.
+    #[test]
+    fn read_term_reads_a_deep_binding_chain() {
+        on_small_stack(|| {
+            let term = binding_chain(DEPTH, "b", CheckedTerm::literal_text(id(1), "x"));
+            let (name, read) = read_term(&term, &mut |_| None);
+            assert_eq!(name.as_deref(), Some("b"));
+            assert_eq!(shape(&read), "text:x");
+            dismantle(term);
+        });
+    }
+
+    fn member_chain(depth: usize) -> MemberTerm {
+        let leaf = MemberTerm::Leaf(LeafTerm::Reference {
+            target: NodeRef::Admitted(key("leaf")),
+        });
+        (0..depth).fold(leaf, |inner, _| {
+            MemberTerm::Binding(Binding {
+                name: "b".to_owned(),
+                value: BindingValue::Aggregate(AggregateTerm {
+                    members: vec![inner],
+                    temporal_profile: None,
+                }),
+                binder: None,
+            })
+        })
+    }
+
+    /// The in-process adapter reads an aggregate-valued binding chain as the
+    /// recursive form did.
+    #[test]
+    fn member_term_matches_the_recursive_form() {
+        fn recursive(member: &MemberTerm) -> (Option<String>, Term) {
+            match member {
+                MemberTerm::Leaf(value) => (None, leaf(value)),
+                MemberTerm::Group(value) => (None, group(value)),
+                MemberTerm::Binding(binding) => (
+                    Some(binding.name.clone()),
+                    match &binding.value {
+                        BindingValue::Aggregate(value) => {
+                            aggregate(value.members.iter().map(recursive).collect())
+                        }
+                        other => flat_binding_value(other),
+                    },
+                ),
+            }
+        }
+        let member = member_chain(3);
+        let (name, term) = member_term(&member);
+        let (expected_name, expected) = recursive(&member);
+        assert_eq!(name, expected_name);
+        assert_eq!(shape(&term), shape(&expected));
+    }
+
+    /// A 100,000-deep source member term adapts on a 512 KiB stack.
+    #[test]
+    fn member_term_adapts_a_deep_member_on_a_small_stack() {
+        on_small_stack(|| {
+            let member = member_chain(DEPTH);
+            let (name, term) = member_term(&member);
+            assert_eq!(name.as_deref(), Some("b"));
+            assert_eq!(spine(&term), DEPTH);
+            drop(term);
+        });
+    }
+
+    /// FR-356-AC-8: a 1,000,000-deep term drops on a 512 KiB stack.
+    #[trace("FR-356-AC-8")]
+    #[test]
+    fn term_drops_a_deep_chain_on_a_small_stack() {
+        on_small_stack(|| {
+            let term = (0..1_000_000).fold(Term::Other, |inner, level| {
+                if level % 2 == 0 {
+                    Term::List(vec![inner])
+                } else {
+                    Term::Group(vec![("n".to_owned(), inner)])
+                }
+            });
+            assert_eq!(spine(&term), 1_000_000);
+            drop(term);
+        });
     }
 }

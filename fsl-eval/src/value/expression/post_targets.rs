@@ -105,6 +105,15 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
                     None => None,
                 }
             }
+            NodeKind::IeeeNumericEquality(left, right) => {
+                match oriented(conjunct.at(*left), conjunct.at(*right)) {
+                    Some((field, e)) => Some(PostTarget::Equation {
+                        field,
+                        value: completed(e)?,
+                    }),
+                    None => None,
+                }
+            }
             NodeKind::Order(operator, _, left, right) => {
                 let (left, right) = (conjunct.at(*left), conjunct.at(*right));
                 if let (Some(field), true) = (self_field(left), pre_only(right)) {
@@ -154,13 +163,15 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
 /// defined on every candidate: a comparison whose operands are each a
 /// literal, an operation argument, or `self.g` or `pre(self.g)` of a
 /// required Boolean, enumeration or integer field, or `not` of one.
-fn always_defined<'a, N: NodeSource<'a>>(conjunct: N) -> bool {
-    match conjunct.kind() {
-        NodeKind::Not(operand) => always_defined(conjunct.at(*operand)),
-        NodeKind::Equality(_, _, left, right) | NodeKind::Order(_, _, left, right) => {
-            plain_operand(conjunct.at(*left)) && plain_operand(conjunct.at(*right))
+fn always_defined<'a, N: NodeSource<'a>>(mut conjunct: N) -> bool {
+    loop {
+        match conjunct.kind() {
+            NodeKind::Not(operand) => conjunct = conjunct.at(*operand),
+            NodeKind::Equality(_, _, left, right) | NodeKind::Order(_, _, left, right) => {
+                return plain_operand(conjunct.at(*left)) && plain_operand(conjunct.at(*right));
+            }
+            _ => return false,
         }
-        _ => false,
     }
 }
 

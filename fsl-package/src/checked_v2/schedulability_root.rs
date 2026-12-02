@@ -21,7 +21,8 @@ use filament_contract_model::{
 
 use filament_exact::{Origin, Role};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 
 use super::ClauseRootUnresolved;
 
@@ -40,7 +41,14 @@ impl<'a> SchedulabilityRoot<'a> {
     }
 
     /// The structural obligation identity of this claim occurrence (O-09).
-    pub fn obligation_identity(&self) -> crate::ObligationIdentity {
+    ///
+    /// # Errors
+    ///
+    /// Returns the typed error when its occurrence ordinal exceeds `u32::MAX`.
+    #[implements("FR-201-AC-87")]
+    pub fn obligation_identity(
+        &self,
+    ) -> Result<crate::ObligationIdentity, crate::ObligationIdentityError> {
         crate::ObligationIdentity::from_claim_occurrence(&self.occurrence)
     }
 

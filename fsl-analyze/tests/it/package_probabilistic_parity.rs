@@ -27,12 +27,12 @@ const EVENTUALLY: &str =
     "probabilistic Eventually using inf on M over (m: M::Msg) under Even on origin \
      { probability >= rational(9, 10) [ eventually holds(m.delivered) ] }";
 
-/// A finite-window probability form is not admitted by the package
-/// eventuality projection, and cannot yield a certificate or verdict.
-#[trace("FR-940-AC-6", "FR-741-AC-2")]
+/// A finite-window probability formula retains its exact source outcome
+/// after the source files have been removed.
+#[trace("FR-940-AC-58")]
 #[test]
-fn an_unimplemented_probability_package_form_keeps_its_typed_refusal() {
-    let ws = Workspace::new("probabilistic-package-bounded-refusal");
+fn a_bounded_probability_package_form_settles_without_sources() {
+    let ws = Workspace::new("probabilistic-package-bounded");
     let unit = LINK_UNIT.replace(
         "profile inf = \"filament.temporal.infinite-trace/v1\";",
         "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
@@ -41,7 +41,7 @@ fn an_unimplemented_probability_package_form_keeps_its_typed_refusal() {
     let path = request_over(
         &ws,
         &format!(
-            "{unit}\nprobabilistic Bounded using ev on M over (m: M::Msg) under Even on origin \
+            "{unit}\nprobabilistic Bounded using ev on M over (m: M::Msg) under every scheduler on origin \
             {{ probability >= rational(9, 10) [ eventually[0,2] holds(m.delivered) ] }}\n"
         ),
         LINK_MODEL,
@@ -68,18 +68,9 @@ fn an_unimplemented_probability_package_form_keeps_its_typed_refusal() {
         ),
     );
     let document = package.document();
-    assert_eq!(package.exit, 21, "{document}");
-    assert_eq!(document["diagnostics"][0]["code"], "unsupported_construct");
-    assert_eq!(document["diagnostics"][0]["cause"], "not-yet-implemented");
-    assert!(
-        document["diagnostics"][0]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("missing-claim-profile")),
-        "{document}"
-    );
-    assert_eq!(document["items"], json!([]));
-    assert!(document.get("certificate").is_none());
-    assert!(document.get("counterexample").is_none());
+    assert_eq!(package.exit, 0, "{document}");
+    assert_eq!(package.item(0), source.item(0));
+    assert_eq!(document["diagnostics"], source.document()["diagnostics"]);
 }
 
 fn assert_missing_profile_without_sources(ws: &Workspace, members: &serde_json::Value) {
@@ -135,13 +126,11 @@ fn a_statistical_package_item_refuses_the_missing_claim_profile() {
     assert_missing_profile_without_sources(&ws, &request["request"]);
 }
 
-/// Every other profile-dependent projection category is refused even when
-/// the source engine proves it: a bounded comparison event, a quantile,
-/// a mean fraction and a long-run fraction. The bounded formula is the
-/// separate finite-window control above.
-#[trace("FR-940-AC-6", "FR-741-AC-2")]
+/// AC-39's admitted exact forms preserve the complete source item after
+/// removing source files, including the independently accepted certificate.
+#[trace("FR-940-AC-39", "FR-741-AC-2")]
 #[test]
-fn other_probability_forms_refuse_the_missing_claim_profile() {
+fn exact_probability_forms_preserve_the_source_item_without_sources() {
     for (name, profile, body) in [
         (
             "Compare",
@@ -163,6 +152,17 @@ fn other_probability_forms_refuse_the_missing_claim_profile() {
             "inf",
             "long_run_fraction holds(m.delivered) >= rational(391, 400)",
         ),
+        (
+            "LongRunEv",
+            "ev",
+            "long_run_fraction holds(m.delivered) >= rational(391, 400)",
+        ),
+        ("Always", "inf", "probability >= rational(9,10) [ always holds(m.attempts <= 2) ]"),
+        ("Until", "inf", "probability >= rational(9,10) [ holds(not m.delivered) until holds(m.delivered) ]"),
+        ("Reward", "inf", "expected accumulate cost until holds(m.delivered or m.attempts = 2) <= rational(6,5)"),
+        ("Accumulate", "ev", "quantile 0.4 of (accumulate cost from holds(true) until holds(m.delivered) within 4) <= 3"),
+        ("WeightedMean", "ev", "mean of (fraction holds(not m.delivered) over [0,2] weighted by cost) >= rational(9,10)"),
+        ("WeightedLongRun", "inf", "long_run_fraction holds(m.delivered) weighted by cost >= rational(391,400)"),
     ] {
         let ws = Workspace::new(&format!("probabilistic-package-excluded-{name}"));
         let unit = LINK_UNIT.replace(
@@ -172,8 +172,11 @@ fn other_probability_forms_refuse_the_missing_claim_profile() {
         );
         let path = request_over(
             &ws,
-            &format!("{unit}\nprobabilistic {name} using {profile} on M over (m: M::Msg) under Even on origin {{ {body} }}\n"),
-            LINK_MODEL, &[LINK_START.to_vec()],
+            &format!(
+                "{unit}\nprobabilistic {name} using {profile} on M over (m: M::Msg) under Even on origin {{ {body} }}\n"
+            ),
+            LINK_MODEL,
+            &[LINK_START.to_vec()],
             json!({"items": [{"claim": name, "kind": "probabilistic-satisfaction",
                 "probabilistic": {"evidence": "exact"}}]}),
         );
@@ -190,7 +193,271 @@ fn other_probability_forms_refuse_the_missing_claim_profile() {
         let request: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).expect("source request"))
                 .expect("request JSON");
-        assert_missing_profile_without_sources(&ws, &request["request"]);
+        let (members, _) = package_selection(&ws, &request["request"]);
+        std::fs::remove_file(ws.path("program.fsl")).expect("delete source program");
+        std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+            .expect("delete retained sources");
+        let package = analyze(&ws.write(
+            "exact-package.json",
+            json!({"format": "native-analyze/1", "request": members}).to_string().as_bytes(),
+        ));
+        assert_eq!(package.exit, source.exit, "{name}: {}", package.document());
+        assert_eq!(package.item(0), source.item(0), "{name}");
+        assert_eq!(package.document()["diagnostics"], source.document()["diagnostics"], "{name}");
+    }
+}
+
+fn paired_model_case(model: &crate::prob_world::Model, name: &str, exit: i32) -> serde_json::Value {
+    let (unit, document) = model.unit_and_document();
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "start"},
+        "observation": "current", "model": {"identity": model.package},
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": [{"population": model.ident(model.population), "complete": true,
+            "objects": [{"key": model.key, "type": model.ident(model.object), "fields": model.initial}]}],
+    }).to_string().into_bytes();
+    paired_input_case(&unit, &document, snapshot, name, exit)
+}
+
+fn paired_input_case(
+    unit: &str,
+    document: &[u8],
+    snapshot: Vec<u8>,
+    name: &str,
+    exit: i32,
+) -> serde_json::Value {
+    let ws = Workspace::new(&format!("probabilistic-package-named-{name}"));
+    let path = request_over(
+        &ws,
+        unit,
+        document,
+        &[snapshot],
+        json!({"items": [{"claim": name, "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]}),
+    );
+    let source = analyze(&path);
+    assert_eq!(source.exit, exit, "{name}: {}", source.document());
+    let request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let (members, _) = package_selection(&ws, &request["request"]);
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    let package = analyze(
+        &ws.write(
+            "package.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    );
+    assert_eq!(package.exit, exit, "{name}: {}", package.document());
+    assert_eq!(package.item(0), source.item(0), "{name}");
+    assert_eq!(
+        package.document()["diagnostics"],
+        source.document()["diagnostics"],
+        "{name}"
+    );
+    source.item(0).clone()
+}
+
+/// The timed measure route uses the same admitted claim list on both inputs.
+#[trace("FR-940-AC-39", "TC-2169")]
+#[test]
+fn timed_steps_and_elapsed_measure_events_preserve_the_source_certificate() {
+    for form in [
+        "probability >= 0.5 [ steps from holds(true) until holds(c.late) within 5 ms <= 2 ]",
+        "probability >= 0.5 [ elapsed from holds(true) until holds(c.late) within 5 ms <= 3 ms ]",
+    ] {
+        let body = format!(
+            "dimension Time; unit ms : Time = rational(1,1);\n\
+             time M dense unit ms;\n\
+             pre Send using v on M::Call::send {{ not self.late and self.x >= 1 ms }}\n\
+             post Sent using v on M::Call::send {{ self.late = not lost and self.x = 0 ms }}\n\
+             random M::Call::send(lost) ~ {{ true:1, false:9 }};\n\
+             time invariant Deadline when {{ not self.late }} {{ self.x <= 2 ms }}\n\
+             probabilistic Q using ev on M over (c:M::Call) under every scheduler on origin {{ {form} }}"
+        );
+        let unit = crate::timed_world::unit_text(
+            "test/timed",
+            "profile ev = \"filament.temporal.timed/v1\";\n",
+            &body,
+        );
+        let mut document: serde_json::Value = serde_json::from_slice(
+            &crate::timed_world::document(&["x"], &[("send", &["late", "x"])]),
+        )
+        .expect("the timed model is JSON");
+        let call = document["types"]
+            .as_array_mut()
+            .expect("types")
+            .iter_mut()
+            .find(|ty| ty["kind"]["name"] == "object_type")
+            .expect("Call");
+        call["operations"][0]["params"] = json!([{
+            "identity": format!("{}/lost", crate::timed_world::ident("Call/send")),
+            "name":"lost", "typeRef":"ix://filament/native/Boolean",
+            "presence":"required", "nullable":false, "defaultKind":"none",
+            "multiplicity":{"lower":1,"upper":1,"ordered":false,"unique":true},
+            "origin":{"source":{"sourceIdentity":crate::timed_world::ident("spec"),
+                "path":"spec.fspec","startLine":1,"startColumn":1}}
+        }]);
+        let snapshot = json!({
+            "format":"filament.state.snapshot/v1",
+            "identity":{"authority":"test","identity":"start"},
+            "observation":"current", "model":{"identity":crate::timed_world::PACKAGE},
+            "anchor":{"kind":"initialization","name":"start"},
+            "populations":[{"population":crate::timed_world::ident("calls"),"complete":true,
+                "objects":[{"key":"c","type":crate::timed_world::ident("Call"),
+                    "fields":{"phase":{"integer":"0"},"inflight":{"boolean":false},
+                        "late":{"boolean":false},"retried":{"boolean":false}}}]}]
+        })
+        .to_string()
+        .into_bytes();
+        let item = paired_input_case(
+            &unit,
+            &serde_json::to_vec(&document).unwrap(),
+            snapshot,
+            "Q",
+            0,
+        );
+        assert_eq!(item["certificate"]["accepted"], true, "{item}");
+    }
+}
+
+fn retry_model(body: &str) -> crate::prob_world::Model {
+    crate::prob_world::Model {
+        package: "test/retry",
+        object: "Msg",
+        population: "msgs",
+        key: "m",
+        integers: vec![],
+        fields: vec![("delivered", crate::prob_world::BOOLEAN.to_owned())],
+        operations: vec![crate::prob_world::Operation {
+            name: "try",
+            parameters: vec![("lost", crate::prob_world::BOOLEAN.to_owned())],
+            modifies: vec!["delivered"],
+            deletes: false,
+        }],
+        body: format!(
+            "pre Ready using v on M::Msg::try {{ not self.delivered }}\n\
+            post Tried using v on M::Msg::try {{ self.delivered = not lost }}\n\
+            random Msg::try(lost) ~ {{ true: 1, false: 1 }};\n\
+            workload Even on M {{ weight Msg::try = 1; }}\n\
+            terminal Done using v on M when {{ self.delivered }};\n\
+            probabilistic Q using ev on M over (m: M::Msg) under Even on origin {{ {body} }}"
+        ),
+        initial: json!({"delivered": {"boolean": false}}),
+    }
+}
+
+/// Retry reaches delivery within two steps with mass 1/2 + 1/4 = 3/4.
+/// Across positions 0,1,2 the expected delivered fraction is (0+1/2+3/4)/3 = 5/12.
+#[trace("FR-940-AC-39", "FR-1043-AC-1", "FR-1043-AC-5", "TC-3152")]
+#[test]
+fn retry_quantile_event_and_mean_preserve_hand_values_on_both_routes() {
+    for (body, numerator, denominator) in [
+        (
+            "quantile 0.5 of (steps from holds(true) until holds(m.delivered) within 4) <= 2",
+            "3",
+            "4",
+        ),
+        (
+            "probability >= 0.7 [ steps from holds(true) until holds(m.delivered) within 4 <= 2 ]",
+            "3",
+            "4",
+        ),
+        (
+            "mean of (fraction holds(m.delivered) over [0,2]) >= rational(2,5)",
+            "5",
+            "12",
+        ),
+    ] {
+        let item = paired_model_case(&retry_model(body), "Q", 0);
+        assert_eq!(
+            item["record"]["basis"]["value"],
+            json!({"numerator": numerator, "denominator": denominator}),
+            "{item}"
+        );
+        assert_eq!(item["certificate"]["accepted"], true, "{item}");
+    }
+    paired_model_case(
+        &retry_model("mean of (fraction holds(m.delivered) over [0,2]) >= rational(1,2)"),
+        "Q",
+        10,
+    );
+}
+
+/// FR-1043's exact service convolution is 24233/25000 at 5 ms.
+#[trace("FR-940-AC-39", "FR-1043-AC-4", "TC-2066")]
+#[test]
+fn service_reward_quantile_preserves_quantity_and_refutation_from_package_nodes() {
+    for (threshold, exit) in [("5 ms", 0), ("0.005 s", 0), ("2 ms", 10)] {
+        let claim = format!("probabilistic Q using ev on M over (s: M::Server) under Steady on origin {{ quantile 0.95 of (accumulate duration from holds(s.phase = 1) until holds(s.phase = 2) within 10) <= {threshold} }}");
+        let mut model = crate::prob_world::quantity_service("1 ms:90,3 ms:7,12 ms:3", &claim);
+        model.body = model.body.replace(
+            "random Server::attempt(ok) ~ { true: 1 };",
+            "random Server::attempt(ok) ~ { true: 98, false: 2 };",
+        );
+        let item = paired_model_case(&model, "Q", exit);
+        if exit == 0 {
+            assert_eq!(
+                item["record"]["basis"]["value"],
+                json!({"numerator": "24233", "denominator": "25000"}),
+                "{item}"
+            );
+        }
+    }
+}
+
+#[trace("FR-940-AC-39", "FR-1043-AC-11", "TC-3152")]
+#[test]
+fn the_package_replays_the_zero_weight_fraction_value_cause() {
+    let mut model = crate::prob_world::coin("probabilistic Q using ev on M over (c:M::Coin) under Even on origin { mean of (fraction holds(c.v = 0) over [0,0] weighted by R) >= rational(1,2) }");
+    model.body.push_str("\nreward R on Coin::drop = 0;\n");
+    let item = paired_model_case(&model, "Q", 10);
+    assert_eq!(
+        item["counterexample"]["evidence"]["undefined"]["cause"], "division-by-zero",
+        "{item}"
+    );
+    assert_eq!(
+        item["counterexample"]["evidence"]["undefined"]["where"]["position"], 1,
+        "{item}"
+    );
+}
+
+/// The worst scheduler chooses send_b: cost 1 plus failure 1/5 times one
+/// further send, exactly 6/5, with the terminal reached almost surely.
+#[trace("FR-940-AC-39", "FR-195-AC-2", "FR-198-AC-2", "TC-633")]
+#[test]
+fn the_expected_reward_package_retains_the_hand_derived_scheduler_maximum() {
+    let model = crate::prob_world::link("probabilistic Q using inf on M over (m:M::Msg) under every scheduler on origin { expected accumulate cost until holds(m.delivered or m.attempts = 2) <= rational(6,5) }");
+    let item = paired_model_case(&model, "Q", 0);
+    assert_eq!(
+        item["record"]["basis"]["value"],
+        json!({"numerator": "6", "denominator": "5"}),
+        "{item}"
+    );
+}
+
+/// With only fast repair selected, pi(up)=1800/1801. Weighting repair by 3
+/// and tick by 1 gives 1800/1803=600/601; zero weights restore 1800/1801.
+#[trace("FR-940-AC-39", "FR-199-AC-3", "FR-199-AC-4", "TC-634", "TC-2177")]
+#[test]
+fn weighted_and_zero_weight_long_run_packages_retain_hand_stationary_values() {
+    for (tick, repair, threshold, numerator, denominator) in [
+        ("1", "3", "rational(600,601)", "600", "601"),
+        ("0", "0", "0.999", "1800", "1801"),
+    ] {
+        let declarations = format!("reward duration on Server::tick = {tick};\nreward duration on Server::repair_fast = {repair};\nreward duration on Server::repair_slow = {repair};\nprobabilistic Q using inf on M over (s:M::Server) under Steady on origin {{ long_run_fraction holds(s.up) weighted by duration >= {threshold} }}");
+        let mut model = crate::prob_world::avail2(&declarations);
+        let slow = "weight Server::repair_slow = 1;";
+        assert!(model.body.contains(slow));
+        model.body = model.body.replace(slow, "weight Server::repair_slow = 0;");
+        let item = paired_model_case(&model, "Q", 0);
+        assert_eq!(
+            item["record"]["basis"]["value"],
+            json!({"numerator": numerator, "denominator": denominator}),
+            "{item}"
+        );
     }
 }
 
@@ -246,7 +513,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
         .expect("the handoff supply joins");
     let selected = fsl_package::AnalysisView::claim_name(&bare, "Eventually")
         .expect("the package names its probabilistic claim");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)
             .expect("the claim has a structural key"),
         filament_exact::Origin::new(
@@ -257,6 +524,12 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     let package_form = bare
         .probability_claim_form(&occurrence)
         .expect("the exact eventuality form reads from the package");
+    let package_predicate = match &package_form.form {
+        fsl_semantics::check::PackageProbabilityClaimBody::Eventually { predicate, .. } => {
+            predicate
+        }
+        _ => panic!("the fixture is a package eventuality"),
+    };
 
     std::fs::remove_file(ws.path("program.fsl")).expect("delete the source program");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
@@ -310,6 +583,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     let expected = checked
         .evaluate_state_predicate(
             predicate,
+            checked.graph().scope().types(),
             &objects,
             Some(over.clone()),
             Vec::new(),
@@ -319,6 +593,8 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     let actual = bare
         .evaluate_probability_predicate(
             &package_form.occurrence,
+            package_predicate,
+            bare.world().expect("the package world").types(),
             &objects,
             Some(over),
             &mut package_meter,
@@ -381,7 +657,10 @@ fn caller_exact_prob_max_states_bounds_the_item_and_refuses_a_duplicate() {
         &[(Setting::ExactProbMaxStates, 1)],
     );
     assert_eq!(refused.exit, 20, "{}", refused.document());
-    assert!(refused.document().to_string().contains("exact_prob.max_states"));
+    assert!(refused
+        .document()
+        .to_string()
+        .contains("exact_prob.max_states"));
 }
 
 /// FR-255-AC-25 on the package route: the caller's `exact_prob.max_states`
@@ -452,9 +731,21 @@ fn a_statistical_item_and_the_caller_may_not_both_state_a_limit() {
     use fsl_foundation::Setting;
 
     for (member, value, setting) in [
-        ("limits", json!({"max_samples": 100}), Setting::StatisticalMaxSamples),
-        ("limits", json!({"max_draws": 100}), Setting::StatisticalMaxDraws),
-        ("limits", json!({"max_cycle_steps": 100}), Setting::StatisticalMaxCycleSteps),
+        (
+            "limits",
+            json!({"max_samples": 100}),
+            Setting::StatisticalMaxSamples,
+        ),
+        (
+            "limits",
+            json!({"max_draws": 100}),
+            Setting::StatisticalMaxDraws,
+        ),
+        (
+            "limits",
+            json!({"max_cycle_steps": 100}),
+            Setting::StatisticalMaxCycleSteps,
+        ),
         (
             "timed_sampling",
             json!({"q": 8, "max_sample_steps": 100}),

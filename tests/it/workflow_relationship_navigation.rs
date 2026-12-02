@@ -2,11 +2,11 @@
 //! QSL-2740 PR 2a: source navigation follows the model relationships listed
 //! by a native-run snapshot, with concrete workflow object keys.
 
-use crate::command_harness::{Output, run_file};
+use crate::command_harness::{run_file, Output};
 use crate::workflow_population_aggregates::{rename, source};
 use fsl_command::command::{self, RunError, RunLimits};
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::path::Path;
 
 pub(super) const PACKAGE: &str = "test/workflow-relationships";
@@ -165,15 +165,16 @@ pub(super) fn canonical_argument_reference(type_identity: &str, key: &str) -> Va
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let object_type = json!({
+    let universe = json!({
         "package": PACKAGE,
         "path": ["model", "object_type", type_identity],
         "ordinal": 0
     });
     json!({
         "type": "reference",
-        "universe": object_type.clone(),
-        "object_type": object_type,
+        "universe": universe,
+        "object_type": {"owner_effective_type": null,
+            "original": {"package": PACKAGE, "node": type_identity}},
         "identity": identity
     })
 }
@@ -354,6 +355,7 @@ pub(super) fn canonical_reference(type_identity: &str, object_identity: &str) ->
 
 #[test]
 #[trace("FR-363-AC-1", "FR-364-AC-7")]
+#[trace("FSpec-FR-181-AC-21")]
 fn source_relationship_members_return_concrete_workflow_references() {
     assert_value(
         "shipments",

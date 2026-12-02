@@ -13,6 +13,10 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-401
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/ADR-037
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-027
+    type: depends_on
 ---
 # FR-272: Fail on a second definition or copy of a canonical type
 
@@ -43,7 +47,10 @@ waits on IR.
 
 - One finding per violation, naming the canonical type, its definition's
   file and line, the second item's file and line, and the rule
-  (`identifier`, `re-export`, `copy` or FR-271's `tag`).
+  (`identifier`, `re-export`, `copy`, `wire-label`, `wire-transition`,
+  `wire-state`, `wire-mirror` or FR-271's `tag`). A wire finding names the
+  literal, object or struct it flags, its file and line, and the file that
+  owns the wire type.
 - Exit status 0 when there is no finding, non-zero otherwise.
 
 ## Behavior
@@ -91,6 +98,41 @@ waits on IR.
   FR-059's `graph::classify`, so the same subcommand run in a backend's
   workspace takes FSL's tagged crates as ecosystem dependencies and applies
   the `copy` rule to the backend's own code.
+- If a string literal in a workspace member's shipped code equals a label of
+  `WireFormat` (ADR-037, FR-027's shared native format catalog), whether it
+  is an expression, a `match` or `if let` pattern, or a literal in the
+  tokens of any macro invocation (`json!`, `matches!`, `vec!`, `assert_eq!`,
+  `format!` and others), and the file is not the one that defines
+  `WireFormat`, then the gate SHALL report a `wire-label` finding. A literal
+  that only contains a label, a label with another version, a `macro_rules!`
+  body, and an item marked `#[cfg(test)]` (any item kind, including an
+  associated function or constant, under a `cfg` expression that names `test`
+  without `not` or `any`) or `#[test]` are not findings.
+- If a `json!` object, at any depth, including a `json!` inside another
+  macro's tokens, holds `"type": "transition"` in a file
+  other than the one that defines `TransitionIdentity`, then the gate SHALL
+  report a `wire-transition` finding; if a `json!` object's only member is
+  `"key"` in a file other than the one that defines `StateLocus`, it SHALL
+  report a `wire-state` finding.
+- If a struct in a workspace member's shipped code derives `Deserialize`,
+  carries `#[serde(deny_unknown_fields)]` and no `#[serde(flatten)]` (each
+  taken from a plain attribute or from `cfg_attr` as when its condition
+  holds), is not tagged canonical, has at least two members, and its serde
+  member names (after `rename`, `rename_all`
+  and `skip`) equal those of a canonical type that derives `Deserialize` or
+  carries a `MEMBERS` const and has at least two members, then the gate SHALL
+  report a `wire-mirror` finding, whatever the identifier and the order of
+  the members. A one-member set, such as State's `{key}`, is not compared;
+  tagging a struct canonical gives it an owner of its own.
+- The gate SHALL derive each wire owner from the type: the labels from
+  `WireFormat::ALL`, and the file of `WireFormat`, `TransitionIdentity` and
+  `StateLocus` from the module path of the type itself.
+- If an owner's path does not resolve to exactly one scanned file of a crate
+  the run scans, then the gate SHALL fail with an error, and no rule is
+  skipped.
+- If the run does not scan an owner's crate at all (a backend workspace that
+  does not depend on it), then the rule that owner holds has nothing to hold
+  there, and the gate reports no error for it.
 - The gate SHALL report every finding it meets before it exits.
 
 ## Acceptance Criteria
@@ -102,6 +144,10 @@ waits on IR.
 | FR-272-AC-3 | Backend run: a fixture backend workspace that depends on K as an ecosystem package and defines its own `pub enum Value` with K's variant names gives a `copy` finding in the backend's run, and its `pub use fsl_replay::Value as Kernel` through FSL's facade gives none. Over the FSL workspace, `filament-contract-model`'s `ValueType` gives no `copy` finding, because its members differ from the tagged kernel `ValueType`. | Test (TC-747) |
 | FR-272-AC-4 | Two planted namesakes give two findings in one run, each naming both locations and its rule, and the gate exits non-zero; a fixture with no namesake, re-export or copy exits 0. | Test (TC-747) |
 | FR-272-AC-5 | Over a fixture `cargo metadata` in which `filament-eval` and `filament-checked` resolve from a git source outside the ecosystem repositories FR-059's `graph::classify` names: `filament-eval` tagging `pub struct Evaluation` puts `Evaluation` in the canonical set, a `struct Evaluation` in a workspace member gives an `identifier` finding naming both locations, a `struct Evaluation` with the same field names in another ecosystem package gives a `copy` finding, and a second `Evaluation` inside `filament-eval` itself gives none; a struct in `filament-checked` matching a canonical type tagged in the workspace by name and member names gives a `copy` finding; with neither crate resolved, the run scans neither and reports no finding for them. | Test (TC-747) |
+| FR-272-AC-6 | Over a fixture whose owner file holds the label `native-run/1`: the literal `"native-run/1"` as an expression, as a `match` pattern, as an `if let` pattern, as a value in a `json!` object and inside `matches!`, `vec!` and `assert_eq!` each give a `wire-label` finding naming the owner file and the literal's line; the owner file, `"see native-run/1 here"`, `"native-run/9"`, `WireFormat::RunRequest.as_str()`, a `macro_rules!` body, a `#[cfg(test)]` module, constant or associated function, `#[cfg(all(test, ..))]` and a `#[test]` function give none. Over the FSL workspace the rule gives no finding. | Test (TC-747) |
+| FR-272-AC-7 | A `json!` object, also one inside `vec!`, holding `"type": "transition"`, including one nested in an array or object, gives a `wire-transition` finding; a `json!` object whose only member is `"key"`, including a nested one, gives a `wire-state` finding; `"kind": "transition"`, `"type": "transitions"`, `{"key": k, "type": "x"}` and the owners' own files give none. | Test (TC-747) |
+| FR-272-AC-8 | A strict `Deserialize` struct, also one that derives it through `cfg_attr`, whose serde member names equal a canonical type's of two or more members, whatever its identifier, member order or `rename`, gives a `wire-mirror` finding naming the canonical type, for a canonical type that derives `Deserialize` and for one that carries a `MEMBERS` const; a one-member struct (even with State's member `key`), a lenient struct, a struct with a further member and a struct with `flatten` give none. | Test (TC-747) |
+| FR-272-AC-9 | The owners are read from the types: the labels equal `WireFormat::ALL`'s, and the three owner files are those of `WireFormat`, `TransitionIdentity` and `StateLocus`. An owner whose module resolves to no file of a scanned crate, or to two files (`m.rs` and `m/mod.rs`), fails the gate with an error and no rule is skipped; an owner whose crate the run does not scan gives no error and no finding for its rule. The FSL workspace scans all three owner crates. | Test (TC-747) |
 
 ## Dependencies
 
@@ -114,7 +160,11 @@ waits on IR.
   classification, `graph::classify`),
   [FR-400](FR-400-separate-checked-terms-from-the-checker.md) and
   [FR-401](FR-401-host-the-evaluation-interface-in-the-filament-eval-leaf.md)
-  (the `filament-checked` and `filament-eval` shared leaves).
+  (the `filament-checked` and `filament-eval` shared leaves),
+  [ADR-037](../decisions/ADR-037-one-declared-type-per-wire-format.md) (one
+  declared type per wire format, the owner table the wire rules enforce) and
+  [FR-027](FR-027-export-compiled-native-package.md) (the shared native format
+  catalog).
 
 ## References
 

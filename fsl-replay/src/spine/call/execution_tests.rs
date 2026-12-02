@@ -48,7 +48,7 @@ fn checked_source(path: &str, text: &str) -> front_end::CheckedUnit {
     )
     .expect("parses")
     .into_value();
-    let models = front_end::select(&parsed, &BTreeMap::new(), Default::default(), &cancel)
+    let models = front_end::select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), Default::default(), &cancel)
         .expect("selects")
         .into_value();
     front_end::check(
@@ -160,7 +160,7 @@ impl ExecutionBackend for Stub {
         let unsupported = entries
             .iter()
             .filter_map(|entry| {
-                let function = &entry.name;
+                let function = entry.name()?;
                 self.unsupported
                     .iter()
                     .find(|(listed, _)| listed == function)
@@ -200,7 +200,7 @@ impl PreparedEntries for StubPrepared<'_> {
         if let Some((_, unsupported)) = self
             .unsupported
             .iter()
-            .find(|(listed, _)| &listed.name == entry)
+            .find(|(listed, _)| listed.name() == Some(entry))
         {
             return Err(CallFailure::Unsupported(unsupported.clone()));
         }
@@ -219,12 +219,32 @@ impl PreparedEntries for StubPrepared<'_> {
         if let Some((_, unsupported)) = self
             .unsupported
             .iter()
-            .find(|(listed, _)| &listed.name == clause)
+            .find(|(listed, _)| listed.name() == Some(clause))
         {
             return Err(CallFailure::Unsupported(unsupported.clone()));
         }
         self.interpreted.set(self.interpreted.get() + 1);
         self.inner.evaluate(clause, input, accounting, cancel)
+    }
+
+    fn evaluate_expression(
+        &self,
+        expression: &fsl_semantics::check::CheckedExpression,
+        arguments: &[Value],
+        environment: &ObjectEnvironment,
+        limits: &CallLimits,
+        cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        if let Some((_, unsupported)) = self
+            .unsupported
+            .iter()
+            .find(|(listed, _)| listed.kind() == fsl_eval::execution::EntryKind::Expression)
+        {
+            return Err(CallFailure::Unsupported(unsupported.clone()));
+        }
+        self.interpreted.set(self.interpreted.get() + 1);
+        self.inner
+            .evaluate_expression(expression, arguments, environment, limits, cancel)
     }
 }
 
@@ -318,7 +338,12 @@ fn document_outcome(outcome: &CallOutcome) -> serde_json::Value {
             "value": {"kind": "integer", "decimal": value.to_string()},
         }),
         CallOutcome::Incomplete(incomplete) => {
-            serde_json::json!({"kind": "incomplete", "limit": incomplete.limits_field()})
+            serde_json::json!({
+                "kind": "incomplete",
+                "limit": incomplete.limits_field(),
+                "value": incomplete.record.limit.to_string(),
+                "setting": incomplete.setting_name(),
+            })
         }
         other => panic!("the AC-1, AC-4 and AC-6 requests complete or stop: {other:?}"),
     }
@@ -365,7 +390,12 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
         serde_json::json!({"kind": "completed", "value": {"kind": "boolean", "value": false}}),
         serde_json::json!({"kind": "completed", "value": {"kind": "boolean", "value": true}}),
         serde_json::json!({"kind": "completed", "value": {"kind": "integer", "decimal": "4"}}),
-        serde_json::json!({"kind": "incomplete", "limit": "work_units"}),
+        serde_json::json!({
+            "kind": "incomplete",
+            "limit": "work_units",
+            "value": "0",
+            "setting": "accounting.work_units",
+        }),
     ];
     for ((function, named, values, work_units, kind), expected) in cases.into_iter().zip(expected) {
         let call = Call::new(
@@ -385,7 +415,7 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
             "fixture".to_owned(),
             "spine-run.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -655,7 +685,7 @@ fn an_untranslatable_entry_is_listed_and_the_others_run() {
         let mut run = SuppliedRun::new(supplied, cancel.clone())
             .expect("existing supplied limits initialize");
         prepared.call(
-            &entry.name,
+            entry.name().expect("selected call entries are named"),
             arguments,
             &ObjectEnvironment::default(),
             &CallLimits {
@@ -708,7 +738,7 @@ fn a_cancelled_handle_stops_prepare_and_call() {
         )
         .expect("prepares");
     let called = prepared.call(
-        &entries[0].name,
+        entries[0].name().expect("selected call entries are named"),
         &[],
         &ObjectEnvironment::default(),
         &CallLimits {
@@ -847,7 +877,7 @@ impl Translator {
     /// The first construct, in node order, this backend does not translate.
     fn refusal(
         &self,
-        graph: &fsl_semantics::check::CheckedGraph,
+        graph: &fsl_semantics::CheckedGraph,
         node: fsl_semantics::check::CheckedNode<'_>,
     ) -> Option<UntranslatableConstruct> {
         use filament_checked::node::NodeKind;
@@ -890,7 +920,9 @@ impl ExecutionBackend for Translator {
         let mut meter = PrepareMeter::new(limits, cancel);
         let mut unsupported = Vec::new();
         for entry in entries {
-            let function = &entry.name;
+            let Some(function) = entry.name() else {
+                continue;
+            };
             let fault =
                 |invariant| PrepareFailure::Fault(InternalFault::new("translator", invariant));
             let identity = graph
@@ -1190,7 +1222,7 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
             "fixture".to_owned(),
             "translated.native",
             TRANSLATED.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -1243,6 +1275,7 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
 #[test]
 fn the_native_result_renders_the_unsupported_and_prepare_limit_refusals() {
     let report = |refusal: RunRefusal| crate::spine::ClauseRunReport {
+        binding: None,
         usage: Default::default(),
         basis: crate::proof_result::SettlementBasis::Unavailable,
         witness: None,
@@ -1343,7 +1376,7 @@ fn the_interpreter_runs_seven_by_default() {
         "fixture".to_owned(),
         "spine-run.native",
         FIXTURE.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
@@ -1397,7 +1430,7 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
         "fixture".to_owned(),
         "spine-run.native",
         b"",
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
@@ -1512,7 +1545,7 @@ fn only_the_chosen_supplied_backend_prepares() {
         "fixture".to_owned(),
         "spine-run.native",
         FIXTURE.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,

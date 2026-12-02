@@ -15,10 +15,11 @@
 use std::collections::BTreeSet;
 
 use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2};
+use filament_semantic_value::protocol::LossSelector;
 use fsl_package::protocol_view::{
     channel_endpoints, channel_ordering, choice_visibility, control_operation, delivery, fifo_key,
     queue_capacity, queue_channel, queue_overflow, ChannelOrdering, ControlOperation, Delivery,
-    LossSelector, Overflow, QueueCapacity, ViewRefusal,
+    Overflow, QueueCapacity, ViewRefusal,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 

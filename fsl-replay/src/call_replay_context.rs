@@ -4,7 +4,8 @@
 //! from that same compile, a [`CallReplayContext`] bound to the run.
 //!
 //! The context wraps a [`PluginReplayContext`] built from the run's own
-//! units and limits, and names an item by the run's package id and a member's request index. A consumer reaches the entry
+//! units and limits, and names an item by the run's token and a member's
+//! request index. A consumer reaches the entry
 //! and the context through the `fsl_replay` root and never names
 //! [`crate::spine`] (FR-060 T12-A).
 
@@ -13,7 +14,9 @@ use fsl_foundation::bound::ProofBound;
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use sha2::{Digest, Sha256};
+use ix_trace_rs::implements;
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::call_requirements::{associate, package_name_of, CallRequirement, CallRequirements};
 use crate::limits::CallerLimits;
@@ -22,33 +25,105 @@ use crate::request::ReplayRequestWire;
 use crate::spine::{run_reading, Call, CallOutcome, DependencyInput, RunRefusal};
 use crate::witness::CanonicalAssignment;
 
-/// The content identity of a compiled package's canonical checked-package bytes.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct PackageId([u8; 32]);
+/// A checked package's identity and document-type contract version,
+/// independent of its contents. `version` is the wire's fixed
+/// `contract_version` tag, not a source-package revision.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct PackageId {
+    identity: Box<str>,
+    version: Box<str>,
+}
 
 impl PackageId {
-    pub(crate) fn of(bytes: &[u8]) -> Self {
-        Self(Sha256::digest(bytes).into())
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
+    pub(crate) fn from_checked_package(package: &fsl_package::CheckedPackage) -> Self {
+        Self::from_identity(package.graph().package_name())
+    }
+
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
+    pub(crate) fn from_identity(identity: &str) -> Self {
+        Self {
+            identity: identity.into(),
+            version: fsl_package::CHECKED_PACKAGE_V2.into(),
+        }
+    }
+
+    #[implements("FR-404-AC-2", "FR-404-AC-5")]
+    pub(crate) fn from_package_members(identity: String, version: String) -> Self {
+        Self {
+            identity: identity.into_boxed_str(),
+            version: version.into_boxed_str(),
+        }
+    }
+
+    /// The checked package's library identity.
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
+    pub fn identity(&self) -> &str {
+        &self.identity
+    }
+
+    /// The checked-package document-type tag (`contract_version`), not a
+    /// source-package revision.
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
+    pub fn version(&self) -> &str {
+        &self.version
     }
 }
 
 impl std::fmt::Display for PackageId {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for byte in self.0 {
-            write!(formatter, "{byte:02x}")?;
-        }
-        Ok(())
+        write!(formatter, "{}@{}", self.identity, self.version)
     }
 }
 
+/// Opaque process-unique identity for one replay-context run.
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ReplayRunToken(NonZeroU64);
+
+impl std::fmt::Debug for ReplayRunToken {
+    #[implements("FR-404-AC-9")]
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ReplayRunToken(..)")
+    }
+}
+
+/// Monotonic token issuer. It never wraps or reissues a token: the token
+/// domain is the counter's own, and is exhausted at its last value.
+struct RunTokenAllocator {
+    issued: AtomicU64,
+}
+
+impl RunTokenAllocator {
+    /// An issuer whose next token follows `issued`.
+    const fn after(issued: u64) -> Self {
+        Self {
+            issued: AtomicU64::new(issued),
+        }
+    }
+
+    #[implements("FR-404-AC-10", "FR-404-AC-11")]
+    fn next(&self) -> Option<ReplayRunToken> {
+        self.issued
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |issued| {
+                issued.checked_add(1)
+            })
+            .ok()
+            .and_then(|issued| issued.checked_add(1))
+            .and_then(NonZeroU64::new)
+            .map(ReplayRunToken)
+    }
+}
+
+static PROCESS_RUN_TOKEN_ALLOCATOR: RunTokenAllocator = RunTokenAllocator::after(0);
+
 /// The plugin replay context of one run (FR-404): it builds a replay request
-/// only for an item keyed by its own package id and call member. It has no public constructor, no
+/// only for an item keyed by its own run token and call member. It has no public constructor, no
 /// public field and no way to reach the wrapped [`PluginReplayContext`], so a
 /// consumer obtains one only from [`run_with_replay_context`] (FR-404-AC-9).
 /// None of these compiles:
 ///
 /// ```compile_fail
-/// let _ = fsl_replay::CallReplayContext { context: todo!(), members: todo!() };
+/// let _ = fsl_replay::CallReplayContext { context: todo!(), members: todo!(), package_id: todo!(), run_token: todo!() };
 /// ```
 ///
 /// ```compile_fail
@@ -61,6 +136,22 @@ impl std::fmt::Display for PackageId {
 ///
 /// ```compile_fail
 /// let _ = serde_json::from_str::<fsl_replay::CallReplayContext>("{}");
+/// ```
+///
+/// ```compile_fail
+/// let _ = fsl_replay::ReplayRunToken(std::num::NonZeroU64::new(1).unwrap());
+/// ```
+///
+/// ```compile_fail
+/// let _ = fsl_replay::ReplayRunToken::new();
+/// ```
+///
+/// ```compile_fail
+/// let _ = fsl_replay::ReplayRunToken::default();
+/// ```
+///
+/// ```compile_fail
+/// let _: fsl_replay::ReplayRunToken = serde_json::from_str("{}").unwrap();
 /// ```
 ///
 /// ```compile_fail
@@ -77,38 +168,53 @@ impl std::fmt::Display for PackageId {
 #[derive(Clone, Debug)]
 pub struct CallReplayContext {
     package_id: PackageId,
+    run_token: ReplayRunToken,
     context: PluginReplayContext,
     members: Vec<CallRequirement>,
 }
 
 impl CallReplayContext {
-    /// The content identity of the package that produced this context.
+    /// The checked package's identity and document-type contract version.
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
     pub fn package_id(&self) -> PackageId {
-        self.package_id
+        self.package_id.clone()
     }
 
-    /// The `ReplayRequestWire` for the item keyed by this run's `package_id` and
+    /// The opaque token that binds replay pairing keys to this run.
+    #[implements("FR-404-AC-5", "FR-404-AC-10")]
+    pub fn run_token(&self) -> ReplayRunToken {
+        self.run_token
+    }
+
+    /// The `ReplayRequestWire` for the item keyed by this run's token and
     /// `request_index`: FR-290's [`PluginReplayContext::request`] at the member's
     /// occurrence key.
     ///
     /// # Errors
     ///
     /// The first [`PluginReplayRefusal`], in this order: `ForeignRun` when
-    /// `package_id` differs; `NotACallItem` when `request_index` is no member's;
+    /// `run_token` differs; `NotACallItem` when `request_index` is no member's;
     /// then FR-290's `NotReplayable`, `UnresolvedDependency`,
     /// `DuplicateBoundKey` and `Fault`.
+    #[implements(
+        "FR-404-AC-2",
+        "FR-404-AC-4",
+        "FR-404-AC-5",
+        "FR-404-AC-7",
+        "FR-404-AC-10"
+    )]
     pub fn request(
         &self,
-        package_id: PackageId,
+        run_token: ReplayRunToken,
         request_index: RequestIndex,
         proof_bounds: &[ProofBound],
         plugin: &BackendId,
         assignments: Vec<CanonicalAssignment>,
     ) -> Result<ReplayRequestWire, PluginReplayRefusal> {
-        if package_id != self.package_id {
+        if run_token != self.run_token {
             return Err(PluginReplayRefusal::ForeignRun {
-                received: package_id,
-                run: self.package_id,
+                received: run_token,
+                run: self.run_token,
             });
         }
         let member = self
@@ -139,9 +245,10 @@ impl RunWithReplayContext {
         &self.package_name
     }
 
-    /// The content identity of the package compiled for this run.
+    /// The checked package's identity and document-type contract version.
+    #[implements("FR-404-AC-1", "FR-404-AC-5")]
     pub fn package_id(&self) -> PackageId {
-        self.package_id
+        self.package_id.clone()
     }
 
     /// The call's outcome, as `run` returns it for the same inputs.
@@ -173,6 +280,15 @@ impl RunWithReplayContext {
 ///
 /// The refusals are `run_with_requirements`' for `limits.spine`, and a
 /// refusal returns no context and no members.
+#[implements(
+    "FR-404-AC-1",
+    "FR-404-AC-3",
+    "FR-404-AC-5",
+    "FR-404-AC-6",
+    "FR-404-AC-8",
+    "FR-404-AC-10",
+    "FR-404-AC-11"
+)]
 #[allow(
     clippy::too_many_arguments,
     reason = "run's signature (FR-100): the request's fields, the object context and the cancel handle"
@@ -185,12 +301,54 @@ pub fn run_with_replay_context(
     packages: &fsl_semantics::model::intake::PackageInput,
     dependencies: &DependencyInput,
     limits: CallerLimits,
+    source_invocation: crate::InvocationDocumentRef,
+    invocation: crate::InvocationDocumentRef,
     call: &Call,
     objects: &ObjectEnvironment,
     cancel: &Cancel,
 ) -> Result<RunWithReplayContext, Box<RunRefusal>> {
-    let library_name = package_name_of(&package_name)?;
-    let (outcome, (members, context)) = run_reading(
+    package_name_of(&package_name)?;
+    run_with_replay_context_using_allocator(
+        &PROCESS_RUN_TOKEN_ALLOCATOR,
+        source,
+        package_name,
+        path,
+        bytes,
+        packages,
+        dependencies,
+        limits,
+        source_invocation,
+        invocation,
+        call,
+        objects,
+        cancel,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the public replay-context entry passes its complete run input and allocator"
+)]
+#[implements("FR-404-AC-1", "FR-404-AC-11")]
+fn run_with_replay_context_using_allocator(
+    allocator: &RunTokenAllocator,
+    source: SourceIdentity,
+    package_name: String,
+    path: &str,
+    bytes: &[u8],
+    packages: &fsl_semantics::model::intake::PackageInput,
+    dependencies: &DependencyInput,
+    limits: CallerLimits,
+    source_invocation: crate::InvocationDocumentRef,
+    invocation: crate::InvocationDocumentRef,
+    call: &Call,
+    objects: &ObjectEnvironment,
+    cancel: &Cancel,
+) -> Result<RunWithReplayContext, Box<RunRefusal>> {
+    let run_token = allocator
+        .next()
+        .ok_or_else(|| Box::new(RunRefusal::RunTokenExhausted))?;
+    let (outcome, (members, context, package_id)) = run_reading(
         source,
         package_name,
         path,
@@ -208,18 +366,27 @@ pub fn run_with_replay_context(
             let graph = checked.package().graph();
             let members = associate(graph.requirements(), graph, &call.function)
                 .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
-            let context = PluginReplayContext::new(checked, emitted, models, limits);
-            Ok((members, context))
+            let package_id = PackageId::from_checked_package(checked.package());
+            let context = PluginReplayContext::new(
+                checked,
+                emitted,
+                models,
+                limits,
+                source_invocation,
+                invocation,
+            );
+            Ok((members, context, package_id))
         },
     )?;
-    let package_id = PackageId::of(context.package_bytes());
+    let package_name = package_name_of(package_id.identity())?;
     Ok(RunWithReplayContext {
-        package_name: library_name.clone(),
-        package_id,
+        package_name,
+        package_id: package_id.clone(),
         outcome,
         requirements: CallRequirements::new(call, members.clone()),
         context: CallReplayContext {
             package_id,
+            run_token,
             context,
             members,
         },
@@ -229,8 +396,10 @@ pub fn run_with_replay_context(
 #[cfg(test)]
 mod tests {
     use filament_exact::{Integer, NodeKey, Origin, Role, Value};
-    use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound};
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::bound::DomainKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::bound::DomainKind;
+    use fsl_foundation::bound::FiniteBound;
     use std::collections::BTreeMap;
 
     use super::*;
@@ -272,9 +441,11 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             source.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             limits,
+            crate::test_invocation_ref(),
+            crate::test_invocation_ref(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
@@ -334,15 +505,26 @@ mod tests {
             &call.function,
         )
         .expect("requirements associate with the call");
-        let context = PluginReplayContext::new(checked, emitted, models, limits);
-        let package_id = PackageId::of(context.package_bytes());
+        let context = PluginReplayContext::new(
+            checked,
+            emitted,
+            models,
+            limits,
+            crate::test_invocation_ref(),
+            crate::test_invocation_ref(),
+        );
+        let package_id = PackageId::from_checked_package(checked.package());
+        let run_token = PROCESS_RUN_TOKEN_ALLOCATOR
+            .next()
+            .expect("test process token space remains available");
         RunWithReplayContext {
-            package_name: library_name.clone(),
-            package_id,
+            package_name: library_name,
+            package_id: package_id.clone(),
             outcome,
             requirements: CallRequirements::new(call, members.clone()),
             context: CallReplayContext {
                 package_id,
+                run_token,
                 context,
                 members,
             },
@@ -373,7 +555,7 @@ mod tests {
         )
         .expect("parses")
         .into_value();
-        let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)
+        let models = spine::select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
             .expect("selects")
             .into_value();
         let checked = spine::check(
@@ -459,6 +641,54 @@ mod tests {
         }]
     }
 
+    /// The issuer refuses exhaustion without wrapping or reissuing, and the
+    /// entry checks it before parsing the supplied source.
+    #[trace("TC-1173", "FR-404-AC-11")]
+    #[test]
+    fn an_exhausted_token_issuer_refuses_before_compile() {
+        let allocator = RunTokenAllocator::after(u64::MAX - 1);
+        let issued = allocator.next().expect("the issuer has one token left");
+        assert!(allocator.next().is_none(), "the issuer is exhausted");
+
+        let call = Call {
+            clocks: Default::default(),
+            wire_arguments: Vec::new(),
+            canonical_values: false,
+            snapshot: None,
+            function: "missing".to_owned(),
+            arguments: Vec::new(),
+            accounting: default_accounting(1_000_000),
+            supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+            backend: filament_eval::ExecutionBackendChoice::Interpreter,
+            live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
+        };
+        let refusal = run_with_replay_context_using_allocator(
+            &allocator,
+            SourceIdentity::new("a", "u"),
+            "fixture".to_owned(),
+            "unit.native",
+            b"this is not valid source",
+            &fsl_semantics::model::intake::PackageInput::new(),
+            &DependencyInput::default(),
+            CallerLimits::default(),
+            crate::test_invocation_ref(),
+            crate::test_invocation_ref(),
+            &call,
+            &ObjectEnvironment::default(),
+            &Cancel::new(),
+        )
+        .expect_err("exhaustion refuses before parsing or selecting the missing function");
+        assert!(matches!(*refusal, RunRefusal::RunTokenExhausted));
+        assert_eq!(refusal.stage(), Some("call"));
+        assert_eq!(refusal.code().as_str(), "run-token-exhausted");
+        assert_eq!(
+            refusal.category(),
+            filament_semantic_value::catalog::Category::Refusal
+        );
+        assert!(refusal.details().is_none(), "the refusal has no payload");
+        assert_eq!(issued, ReplayRunToken(NonZeroU64::MAX));
+    }
+
     /// A member's request carries the run's source and limits (FR-404-AC-6), and replays and settles.
     #[trace("TC-1173", "FR-404-AC-6", "FR-255-AC-24")]
     #[test]
@@ -478,7 +708,7 @@ mod tests {
         let bounds = [bound_at(parameter.clone())];
         let wire = context
             .request(
-                context.package_id(),
+                context.run_token(),
                 member.request_index(),
                 &bounds,
                 &plugin(),
@@ -555,7 +785,7 @@ mod tests {
         let wire = result
             .context()
             .request(
-                result.package_id(),
+                result.context().run_token(),
                 member.request_index(),
                 &bounds,
                 &plugin(),
@@ -590,7 +820,7 @@ mod tests {
         let ours = result
             .context()
             .request(
-                result.package_id(),
+                result.context().run_token(),
                 member.request_index(),
                 &bounds,
                 &plugin(),
@@ -617,6 +847,8 @@ mod tests {
             &composed.emitted_unit,
             &composed.models,
             CallerLimits::default(),
+            crate::test_invocation_ref(),
+            crate::test_invocation_ref(),
         );
         let theirs = oracle
             .request(member.occurrence(), &bounds, &plugin(), input(parameter, x))

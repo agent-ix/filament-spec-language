@@ -15,7 +15,7 @@ admission, evaluation dispatch by profile and trace shape, categories, exit
 codes.
 
 Scope: FR-330-AC-1 to FR-330-AC-4, FR-330-AC-12 to FR-330-AC-17 and
-FR-330-AC-19.
+FR-330-AC-19. TC-1160 verifies FR-330-AC-21.
 
 ## Test Procedure
 
@@ -52,9 +52,9 @@ holds(c.value = 2)`, infinite-trace), and snapshots with `c.value` 0, 1, 2.
    if admission accepts it without validating that key, check that the
    output uses the actual replayed terminal key.
 8. Run a model trace whose atom evaluates undefined at a reconstructed state.
-   Check the cause, position and exit with no carried counterexample. If the
-   route carries one, check its finite model prefix and failing state key;
-   repeat through source and checked-package execution. Retain steps 1 and
+   Check the cause, position, exit and the carried counterexample's finite
+   model prefix and failing state key; repeat through source and
+   checked-package execution. Retain steps 1 and
    6 and FR-330-AC-18 as snapshot and record-sample controls.
 
 Tag the tests `#[trace("TC-840", "FR-330-AC-n")]`.
@@ -87,7 +87,7 @@ Tag the tests `#[trace("TC-840", "FR-330-AC-n")]`.
   including when a supplied unchecked stutter key differs. No reconstructed
   state receives an invented document identity.
 - Step 8: cause, position and exit 10 survive without an observed witness.
-  Any carried undefined witness uses `trace: "model"`, the actual prefix
+  The carried undefined witness uses `trace: "model"`, the actual prefix
   reaching the failing state, an empty loop and `where.state_key` of that
   state with its recorded locus and cause. Snapshot and record-sample
   controls keep their existing observed-arm forms and outcomes.

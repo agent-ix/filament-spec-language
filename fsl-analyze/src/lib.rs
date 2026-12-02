@@ -65,6 +65,7 @@ pub mod analyze;
 pub mod claim_family;
 pub mod contract_check;
 pub mod exact_probabilistic;
+mod extent_failure;
 pub mod model_check;
 pub mod monitor;
 pub mod monitor_entries;
@@ -87,9 +88,37 @@ pub mod zone_check;
 pub(crate) mod test_ids;
 
 #[cfg(test)]
+#[path = "../tests/it/letters.rs"]
+pub(crate) mod letters;
+
+#[cfg(test)]
+#[expect(
+    dead_code,
+    reason = "shared fixture helpers are used by integration targets"
+)]
 #[path = "../tests/it/counter.rs"]
 pub(crate) mod counter;
 
 #[cfg(test)]
 #[path = "../tests/it/units.rs"]
 pub(crate) mod units;
+
+#[cfg(test)]
+#[path = "../tests/it/timed_world.rs"]
+pub(crate) mod timed_world;
+
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "private solver tests reuse the concrete timed hand models"
+)]
+#[path = "../tests/it/timed_oracle/models.rs"]
+pub(crate) mod timed_hand_models;
+
+#[cfg(test)]
+#[path = "../tests/it/zone_orbit_support.rs"]
+pub(crate) mod zone_search;
+
+#[cfg(test)]
+#[path = "../tests/it/zone_orbits.rs"]
+mod zone_orbits;

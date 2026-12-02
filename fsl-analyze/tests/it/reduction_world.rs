@@ -12,11 +12,14 @@
 //! `crate::model_world` notes.
 
 use filament_semantic_value::checking::CheckMode;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Identifier, Meter, NodeKey, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::automaton::translate;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
@@ -25,17 +28,16 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    replay_model_trace_with_temporal_selections, settle_model_check, CertificateRequest,
-    EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
-    ModelTraceSubject, QualifiedName, ReplayLimits, ReplayRequestWire, ReplaySource,
-    StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope, WitnessPacket,
+    replay_model_trace_with_temporal_selections, settle_model_check, EnvelopeSource,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement, ModelTraceSubject,
+    QualifiedName, ReplayLimits, ReplayRequestWire, ReplaySource, StateEnvironment,
+    TemporalCounterexample, Witness, WitnessEnvelope, WitnessPacket,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, PackageDeclarations};
+use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -237,6 +239,7 @@ impl World {
         keys: &[&str],
         mode: CheckMode,
     ) -> Self {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let document = document(shape);
         let packages = package_input([document.as_slice()]).unwrap();
         let has_undefined_mod = clauses
@@ -280,6 +283,7 @@ impl World {
              function Noop using v(): Boolean pure {{ true }}\n{body}{function}{declared}"
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("agent-ix", "reduction"),
             "reduction.native",
             text.as_bytes(),
@@ -295,7 +299,7 @@ impl World {
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
         })
         .expect("the operation clauses parse");
         let graph = PackageDeclarations::assemble(
@@ -436,7 +440,7 @@ impl World {
     /// The letters of clause `index`, its atoms read by `atoms`, and the
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
-        let nodes = translate(&self.clauses[index], 1 << 20)
+        let nodes = translate(&self.clauses[index].evaluator_view(), 1 << 20)
             .expect("the clause translates")
             .atoms()
             .to_vec();
@@ -481,6 +485,8 @@ impl World {
         };
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: {
@@ -519,6 +525,8 @@ impl World {
             letters: &letters,
         };
         let request = ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: self.subject(),
@@ -529,12 +537,17 @@ impl World {
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         };
-        let certificate = CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: self.subject(),
-            item: certificate_item,
-            smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-        };
+        let claim =
+            fsl_analyze::model_check::ModelCheckRequest::clause_claim(&self.subject(), clause)
+                .expect("the package lists the clause");
+        let certificate = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &self.subject(),
+            &[],
+            &certificate_item,
+            Some(&claim),
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause");
         let unit = self.replay_unit();
         let trace_subject = self.trace_subject();
         let identity = clause_identity(&self.package, clause_index);
@@ -542,6 +555,7 @@ impl World {
             request,
             stutter_closure: false,
             certificate,
+            engines: Default::default(),
             replay: Box::new(|counterexample| {
                 replay_unit_result(
                     &unit,
@@ -559,8 +573,12 @@ impl World {
         engines
             .with(fsl_analyze::analyze::Engine::model_check().expect("EN-1 is registered"))
             .expect("the engine id is unique");
-        let mut records =
-            fsl_analyze::analyze::analyze_items(&engines, vec![analyze_item], &Cancel::new());
+        let mut records = fsl_analyze::analyze::analyze_items(
+            &engines,
+            vec![analyze_item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
         assert_eq!(records.len(), 1);
         records.remove(0)
     }
@@ -580,7 +598,14 @@ impl World {
                 .into_iter()
                 .find(|(transition, state)| {
                     *transition == step.transition
-                        && system.state_key(state).expect("encodes").0.as_slice()
+                        && system
+                            .state_key(
+                                state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
+                            .expect("encodes")
+                            .0
+                            .as_slice()
                             == step.post_state.as_bytes()
                 })
                 .map(|(_, state)| state)
@@ -684,6 +709,18 @@ pub(crate) fn replay_unit_result(
             ),
         ),
         source: witness_source(),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: crate::fixture_ids::obligation_identity(),
         backend: "fsl-en-1".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
@@ -695,7 +732,8 @@ pub(crate) fn replay_unit_result(
         byte_provision,
         documents,
     };
-    let (node, occurrence) = clause.unwrap_or_else(|| crate::model_settle::model_anchor(PACKAGE));
+    let (node, occurrence) =
+        clause.unwrap_or_else(|| crate::model_settle_support::model_anchor(PACKAGE));
     let envelope = WitnessEnvelope::reconstruct(
         WitnessPacket {
             obligation_identity: Some(crate::fixture_ids::obligation_identity()),
@@ -764,6 +802,52 @@ impl World {
         )
     }
 
+    /// FR-127: settle a clause outcome and expose how many times its replay
+    /// callback ran for tests that assert replay is part of settlement.
+    pub(crate) fn settle_clause_with_replay_count(
+        &self,
+        clause: usize,
+        atoms: Vec<Atom>,
+        outcome: &ModelCheckOutcome,
+    ) -> (fsl_replay::ModelCheckRecord, usize) {
+        let letters = Letters::new(self, clause, atoms);
+        let unit = self.replay_unit();
+        let replay_count = Cell::new(0usize);
+        let record = settle_model_check(
+            outcome,
+            &ModelCheckLimits::default(),
+            &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                &self.subject(),
+                &[],
+                &ModelCheckItem::Clause {
+                    clause: &self.clauses[clause],
+                    letters: &letters,
+                },
+                Some(
+                    &fsl_analyze::model_check::ModelCheckRequest::clause_claim(
+                        &self.subject(),
+                        &self.clauses[clause],
+                    )
+                    .expect("the package lists the clause"),
+                ),
+                fsl_replay::SmtEncodingLimits::default(),
+            )
+            .expect("the certificate request names the subject's package and clause"),
+            &Cancel::new(),
+            |counterexample| {
+                replay_count.set(replay_count.get().saturating_add(1));
+                replay_unit_result(
+                    &unit,
+                    &self.trace_subject(),
+                    counterexample.clone(),
+                    Some(clause_identity(&self.package, clause)),
+                    &letters,
+                )
+            },
+        );
+        (record, replay_count.get())
+    }
+
     /// FR-127: `outcome` of clause `clause` (its atoms read by `atoms`)
     /// settled through `settle_model_check`, a refutation by replaying its
     /// counterexample through FR-128.
@@ -773,31 +857,8 @@ impl World {
         atoms: Vec<Atom>,
         outcome: &ModelCheckOutcome,
     ) -> fsl_replay::ModelCheckRecord {
-        let letters = Letters::new(self, clause, atoms);
-        let unit = self.replay_unit();
-        settle_model_check(
-            outcome,
-            &ModelCheckLimits::default(),
-            &CertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.subject(),
-                item: ModelCheckItem::Clause {
-                    clause: &self.clauses[clause],
-                    letters: &letters,
-                },
-                smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-            },
-            &Cancel::new(),
-            |counterexample| {
-                replay_unit_result(
-                    &unit,
-                    &self.trace_subject(),
-                    counterexample.clone(),
-                    Some(clause_identity(&self.package, clause)),
-                    &letters,
-                )
-            },
-        )
+        self.settle_clause_with_replay_count(clause, atoms, outcome)
+            .0
     }
 
     /// FR-128: replay `payload` as clause `clause`'s counterexample, its
@@ -884,7 +945,7 @@ impl Letters {
     /// and their footprints derived from the checked conditions.
     fn new(world: &World, index: usize, atoms: Vec<Atom>) -> Self {
         let clause = &world.clauses[index];
-        let holds = translate(clause, 1 << 20)
+        let holds = translate(&clause.evaluator_view(), 1 << 20)
             .expect("the clause translates")
             .atoms()
             .to_vec();
@@ -894,7 +955,9 @@ impl Letters {
         let reads = holds
             .iter()
             .map(|atom| {
-                let (condition, _) = node.condition(*atom).expect("a `holds` atom");
+                let source_atom =
+                    fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index());
+                let (condition, _) = node.condition(source_atom).expect("a `holds` atom");
                 system.atom_reads(clause.over(), condition)
             })
             .collect();

@@ -25,7 +25,7 @@ use crate::analyze_cli_support::{
 };
 use crate::counter::UNLIMITED;
 use crate::hyper_world::{self, request_files_over_starts, Vault, STARTS};
-use crate::relation_claims::{initial_world, step_with_result_document, DETERMINISTIC};
+use crate::relation_claims_support::{initial_world, step_with_result_document, DETERMINISTIC};
 
 fn analyze_package(ws: &Workspace, name: &str, members: &Value) -> crate::analyze_cli_support::Run {
     analyze(
@@ -426,6 +426,8 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
     let subjects = vec![subject];
     let outcome = check_model_relation_input(
         ModelRelationInput {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             evaluator: &bare,
             subjects: subjects
@@ -1202,7 +1204,7 @@ fn hp1_package_ambiguous_model_read_fails_only_its_item() {
 #[trace("FR-940-AC-23")]
 #[test]
 fn relation_emission_retains_exact_execution_clause_joins() {
-    use fsl_forms::StateClauseKind;
+    use filament_semantic_value::temporal::StateClauseKind;
     use fsl_semantics::check::{
         AggregateTerm, BindingValue, BodyTerm, GroupMember, LeafTerm, MemberTerm,
     };

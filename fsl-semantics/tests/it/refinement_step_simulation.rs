@@ -7,14 +7,15 @@
 use std::collections::BTreeMap;
 
 use filament_exact::Identifier;
+use filament_semantic_value::bound::DomainKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::step_simulation::{StepObligation, StepRowRef, StepSimulationRecord};
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBoundKind};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::FiniteBoundKind;
 use fsl_foundation::Code;
-use fsl_semantics::check::{
-    Capability, CheckedGraph, CheckedRefinement, StepClass, StepSimulationEntry,
-};
+use fsl_semantics::check::{Capability, CheckedRefinement, StepClass, StepSimulationEntry};
 use fsl_semantics::family::ClaimExtent;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::Value;
 

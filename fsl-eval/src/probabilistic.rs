@@ -73,13 +73,6 @@ pub enum MonitorState {
         /// Where the event stands.
         phase: DeadlinePhase,
     },
-    /// A timed formula with distinct root and nested operator occurrences.
-    TimedFormula {
-        /// The checked root operator occurrence.
-        root: TimedOperatorState,
-        /// The nested checked operator occurrence, when present.
-        nested: Option<TimedOperatorState>,
-    },
 }
 
 /// The shape of a timed deadline event (FR-204 "Admission").
@@ -134,7 +127,6 @@ impl MonitorState {
             ),
             Self::Fraction { remaining } => remaining == 0,
             Self::Deadline { phase, .. } => !matches!(phase, DeadlinePhase::Pending),
-            Self::TimedFormula { root, .. } => !matches!(root.phase, DeadlinePhase::Pending),
         }
     }
 }
@@ -786,8 +778,8 @@ mod tests {
                 })
             );
         }
-        assert!(
-            plan.step(
+        assert!(plan
+            .step(
                 control,
                 amount.as_ref(),
                 &[true, false],
@@ -795,8 +787,7 @@ mod tests {
                 &[],
                 &mut meter
             )
-            .is_err()
-        );
+            .is_err());
     }
 
     #[trace("TC-631", "FR-196-AC-7", "FR-196-AC-11")]

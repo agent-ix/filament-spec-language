@@ -29,9 +29,11 @@ use std::collections::BTreeSet;
 
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::PropertyForm;
-use fsl_foundation::{BackendId, MemoryModelName, RequestIndex};
-use fsl_semantics::check::{Capability, CheckedGraph};
+use filament_semantic_value::memory::MemoryModelName;
+use fsl_foundation::{BackendId, RequestIndex};
+use fsl_semantics::check::Capability;
 use fsl_semantics::family::Requirements;
+use fsl_semantics::CheckedGraph;
 
 use crate::deadlock::{
     by_subject, ItemObligation, ModelRefinementItem, ModelStateGraphItem, ModelTemporalItem,

@@ -5,10 +5,11 @@ use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 
-use super::node_source::{Callee, NodeSource};
+use super::node_source::{Callee, NodeChildren, NodeSource};
 use crate::simulation::model::BodyReads;
+use ix_trace_rs::implements;
 
 /// One node handle in the package-owned admitted projection.
 #[derive(Clone, Copy)]
@@ -29,6 +30,7 @@ impl<'arena> ReaderNode<'arena> {
 impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
     type Child = usize;
     type Literal = CheckedLiteral;
+    type Children = NodeChildren<'arena, Self>;
 
     fn kind(self) -> &'arena NodeKind<Self::Child, Self::Literal> {
         self.projection
@@ -57,26 +59,43 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
         self.projection.location(self.index)
     }
 
+    #[implements("FR-531-AC-71")]
+    fn runtime_position(self) -> Option<usize> {
+        self.projection.runtime_position(self.index)
+    }
+
     fn occurrence(self) -> Option<OccurrenceKey> {
         self.projection.occurrence(self.index).cloned()
     }
 
-    fn children(self) -> Vec<Self> {
-        self.projection
+    #[implements("FR-107-AC-23")]
+    fn occurrence_ref(self) -> Option<&'arena OccurrenceKey> {
+        self.projection.occurrence(self.index)
+    }
+
+    #[implements("NFR-141-AC-6")]
+    fn children(self) -> Self::Children {
+        NodeChildren::new(self)
+    }
+
+    #[implements("FR-107-AC-23")]
+    fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
+        for index in self
+            .projection
             .children(self.index)
             .expect("projection node index is valid")
-            .iter()
-            .copied()
-            .map(|index| Self {
+        {
+            child(Self {
                 projection: self.projection,
-                index,
-            })
-            .collect()
+                index: *index,
+            })?;
+        }
+        Ok(())
     }
 
     fn callee(
         self,
-        _graph: Option<&'arena fsl_semantics::check::CheckedGraph>,
+        _graph: Option<&'arena fsl_semantics::CheckedGraph>,
         function: usize,
     ) -> Option<Callee<'arena, Self>> {
         let function = self.projection.function(function)?;
@@ -91,9 +110,11 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
     }
 }
 
-impl<'arena> fsl_semantics::check::footprint::AtomNode<'arena> for ReaderNode<'arena> {
-    fn form(self) -> fsl_semantics::check::footprint::AtomForm<'arena, Self> {
-        fsl_semantics::check::footprint::atom_form(
+impl<'arena> fsl_semantics::source::footprint::AtomNode<'arena> for ReaderNode<'arena> {
+    type Children = NodeChildren<'arena, Self>;
+
+    fn form(self) -> fsl_semantics::source::footprint::AtomForm<'arena, Self> {
+        fsl_semantics::source::footprint::atom_form(
             NodeSource::kind(self),
             NodeSource::value_type(self),
             |child| NodeSource::at(self, child),
@@ -101,14 +122,16 @@ impl<'arena> fsl_semantics::check::footprint::AtomNode<'arena> for ReaderNode<'a
         )
     }
 
-    fn children(self) -> Vec<Self> {
+    #[implements("NFR-141-AC-6")]
+    fn children(self) -> Self::Children {
         NodeSource::children(self)
     }
 }
 
-impl<'arena> fsl_semantics::check::footprint::ReadNode<'arena> for ReaderNode<'arena> {
+impl<'arena> fsl_semantics::source::footprint::ReadNode<'arena> for ReaderNode<'arena> {
     type Child = usize;
     type Literal = CheckedLiteral;
+    type Children = NodeChildren<'arena, Self>;
 
     fn kind(self) -> &'arena NodeKind<Self::Child, Self::Literal> {
         NodeSource::kind(self)
@@ -126,13 +149,14 @@ impl<'arena> fsl_semantics::check::footprint::ReadNode<'arena> for ReaderNode<'a
         NodeSource::location(self)
     }
 
-    fn children(self) -> Vec<Self> {
+    #[implements("NFR-141-AC-6")]
+    fn children(self) -> Self::Children {
         NodeSource::children(self)
     }
 
     fn callee(
         self,
-        _graph: Option<&'arena fsl_semantics::check::CheckedGraph>,
+        _graph: Option<&'arena fsl_semantics::CheckedGraph>,
         function: usize,
     ) -> Option<Self> {
         NodeSource::callee(self, None, function).map(|callee| callee.body)
@@ -151,11 +175,11 @@ fn clause_body<'p>(
     projected: &'p ProjectedClause,
     operation: Option<&fsl_semantics::model::operation::OperationDeclaration>,
 ) -> Result<
-    fsl_semantics::check::footprint::ClauseBody<'p, ReaderNode<'p>>,
-    fsl_semantics::check::footprint::FootprintRefusal,
+    fsl_semantics::source::footprint::ClauseBody<'p, ReaderNode<'p>>,
+    fsl_semantics::source::footprint::FootprintRefusal,
 > {
-    use fsl_semantics::check::footprint::FootprintRefusal;
     use fsl_semantics::model::clause_observation::Observation;
+    use fsl_semantics::source::footprint::FootprintRefusal;
     let declaration = &projected.declaration;
     let mut types = vec![ValueType::Reference(declaration.context.clone())];
     let mut binds_result = false;
@@ -194,7 +218,7 @@ fn clause_body<'p>(
         .collect();
     let observation = declaration.observation;
     let root = ReaderNode::root(projected.clause.projection());
-    Ok(fsl_semantics::check::footprint::ClauseBody {
+    Ok(fsl_semantics::source::footprint::ClauseBody {
         name: &declaration.name,
         identity: declaration.identity.clone(),
         context: declaration.context.clone(),
@@ -203,7 +227,7 @@ fn clause_body<'p>(
             .as_ref()
             .map(|owner| (owner.declaring.clone(), owner.operation.clone())),
         binds_result,
-        pre_reads: fsl_semantics::check::footprint::pre_observed_locations(
+        pre_reads: fsl_semantics::source::footprint::pre_observed_locations(
             root,
             observation,
             parameters.len(),
@@ -220,7 +244,7 @@ fn clause_body<'p>(
 ///
 /// # Errors
 ///
-/// [`fsl_semantics::check::footprint::FootprintRefusal`] as the derivation
+/// [`fsl_semantics::source::footprint::FootprintRefusal`] as the derivation
 /// refuses.
 pub(crate) fn package_operation_footprint(
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -230,17 +254,17 @@ pub(crate) fn package_operation_footprint(
         (filament_exact::EffectiveId, Vec<u8>),
         Vec<filament_checked::key::DeclarationKey>,
     >,
-    operation: fsl_semantics::check::footprint::PackageOperation<'_>,
+    operation: fsl_semantics::source::footprint::PackageOperation<'_>,
     select: &dyn Fn(filament_exact::NodeKey) -> bool,
 ) -> Result<
-    fsl_semantics::check::footprint::SymbolicFootprint,
-    fsl_semantics::check::footprint::FootprintRefusal,
+    fsl_semantics::source::footprint::SymbolicFootprint,
+    fsl_semantics::source::footprint::FootprintRefusal,
 > {
     let bodies: Vec<_> = clauses
         .iter()
         .map(|clause| clause_body(clause, Some(operation.operation)))
         .collect::<Result<_, _>>()?;
-    fsl_semantics::check::footprint::derive_selected_footprint_over(
+    fsl_semantics::source::footprint::derive_selected_footprint_over(
         types,
         model,
         &bodies,
@@ -260,12 +284,13 @@ pub(crate) fn package_constraint_reads(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     clause: &ProjectedClause,
-) -> Result<BodyReads, fsl_semantics::check::footprint::FootprintRefusal> {
+) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintRefusal> {
     let body = clause_body(clause, None)?;
-    let reads = fsl_semantics::check::footprint::derive_constraint_reads_over(types, model, &body)?;
+    let reads =
+        fsl_semantics::source::footprint::derive_constraint_reads_over(types, model, &body)?;
     Ok(BodyReads {
         reads,
-        literals: fsl_semantics::check::footprint::reference_literals_of(body.root),
+        literals: fsl_semantics::source::footprint::reference_literals_of(body.root),
     })
 }
 
@@ -281,13 +306,13 @@ pub(crate) fn package_term_reads(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     receivers: &[usize],
-) -> Result<BodyReads, fsl_semantics::check::footprint::FootprintRefusal> {
+) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintRefusal> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::check::footprint::derive_atom_reads_over(
+        reads: fsl_semantics::source::footprint::derive_atom_reads_over(
             types, model, receivers, root,
         )?,
-        literals: fsl_semantics::check::footprint::reference_literals_of(root),
+        literals: fsl_semantics::source::footprint::reference_literals_of(root),
     })
 }
 
@@ -298,22 +323,23 @@ pub(crate) fn package_term_reads(
 /// # Errors
 ///
 /// As [`package_operation_footprint`].
+#[implements("FR-337-AC-14")]
 pub(crate) fn package_guard_reads(
     projection: &fsl_package::ReaderProtocolProjection,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     receivers: &[usize],
-) -> Result<BodyReads, fsl_semantics::check::footprint::FootprintRefusal> {
+) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintRefusal> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::check::footprint::derive_guard_reads_over(
+        reads: fsl_semantics::source::footprint::derive_guard_reads_over(
             types,
             model,
             &[],
             receivers,
             root,
         )?,
-        literals: fsl_semantics::check::footprint::reference_literals_of(root),
+        literals: fsl_semantics::source::footprint::reference_literals_of(root),
     })
 }
 
@@ -326,12 +352,31 @@ pub(crate) fn package_node_reads(
     name: &str,
     parameters: &[(String, ValueType)],
     receivers: &[usize],
-) -> Result<BodyReads, fsl_semantics::check::footprint::FootprintRefusal> {
+) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintRefusal> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::check::footprint::derive_node_reads_over(
+        reads: fsl_semantics::source::footprint::derive_node_reads_over(
             types, model, name, parameters, receivers, root,
         )?,
-        literals: fsl_semantics::check::footprint::reference_literals_of(root),
+        literals: fsl_semantics::source::footprint::reference_literals_of(root),
+    })
+}
+
+/// FR-216-AC-6: model reads of an admitted protocol predicate, with every
+/// object binder ranging over its complete declaring universe.
+#[implements("FR-216-AC-6")]
+pub(crate) fn package_slot_reads(
+    projection: &fsl_package::ReaderProtocolProjection,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    model: &fsl_semantics::model::state::StateModel,
+    name: &str,
+    parameters: &[(String, ValueType)],
+) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintRefusal> {
+    let root = ReaderNode::root(projection);
+    Ok(BodyReads {
+        reads: fsl_semantics::source::footprint::derive_slot_reads_over(
+            types, model, name, parameters, root,
+        )?,
+        literals: fsl_semantics::source::footprint::reference_literals_of(root),
     })
 }

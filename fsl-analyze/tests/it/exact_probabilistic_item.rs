@@ -4,22 +4,27 @@
 //! adapter, which builds the product, solves it exactly, has the core's
 //! checker accept the certificate and only then settles `proved`.
 //!
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_exact::{Cancel, CancelCause, Integer, LimitKind, Rational};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, Engines,
+};
+use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
+#[cfg(feature = "test-support")]
+use fsl_analyze::analyze::{
+    exact_work_checkpoints, reset_exact_work_checkpoints, ExactWorkCheckpoint, ExactWorkPhase,
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{Limits, TransitionSystem};
 use fsl_foundation::RequestIndex;
 use fsl_replay::InconclusiveCause;
 use fsl_replay::ProbabilityCertificateDocument;
-use fsl_replay::{
-    claim_binding, Certification, ExactOrBounds, ExactProbabilityCertificateCheck,
-    ExactProbabilityGraphError, Extremum, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
-    ProbabilityBoundSide, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
-    ProbabilityCertificateRule, ProbabilityProductKey, ProofBasis, TerminalRecord, TerminalValue,
-};
 use fsl_replay::{CertificateLocus, CertificateRule};
+use fsl_replay::{
+    Certification, ExactOrBounds, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
+    Extremum, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ProbabilityBoundSide,
+    ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
+    ProbabilityProductKey, ProofBasis, TerminalRecord, TerminalValue,
+};
 use ix_trace_rs::trace;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -31,8 +36,10 @@ mod cyclic_state_refutation;
 mod fraction_window;
 mod measure_profile;
 mod outcomes;
+mod subject_api;
 mod subsystem_refutation;
 mod temporal_profile;
+mod timed_undefined;
 
 /// `Link` delivers within two attempts: the least delivery probability over
 /// every scheduler is 24/25 (send_b twice), the greatest 99/100.
@@ -41,6 +48,71 @@ const CLAIMS: &str =
      { probability >= 0.95 [ eventually holds(m.delivered) ] }\n\
      probabilistic Unlikely using inf on M over (m: M::Msg) under every scheduler on origin \
      { probability >= 0.97 [ eventually holds(m.delivered) ] }\n";
+
+const WORK_PROOF: &str = "probabilistic WorkProof using ev on M over (c: M::Coin) \
+    under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 0) ] }";
+const WORK_REFUTATION: &str = "probabilistic WorkRefutation using ev on M over (c: M::Coin) \
+    under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 1) ] }";
+
+/// The base objective of a counterexample-role certificate `doc` rewritten
+/// for the claim `claim` of the same model: its targets, event and
+/// failures as `doc` states them, the claim's identity and the objective
+/// FR-198 fixes for it (a workload has one; every scheduler takes the
+/// minimum for `>=` and the maximum for `<=`). Reward bases are not read.
+fn reidentified_base(
+    doc: &serde_json::Value,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+) -> ProbabilityCertificateDocument {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use fsl_semantics::check::{Bound, ProbForm, ProbScheduler};
+    let base = &doc["objective"]["base"];
+    assert!(
+        base.get("reward").is_none(),
+        "a reward base is not rewritten"
+    );
+    let keys = |member: &str| {
+        base.get(member)
+            .and_then(serde_json::Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .map(|row| {
+                        fsl_replay::ProbabilityProductKey::from_canonical_bytes(
+                            URL_SAFE_NO_PAD.decode(row.as_str().unwrap()).unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let bound = match &claim.form {
+        ProbForm::Reach { bound, .. }
+        | ProbForm::Probability { bound, .. }
+        | ProbForm::ExpectedReward { bound, .. } => bound,
+        _ => panic!("no subsystem base for this form"),
+    };
+    let optimization = match (&claim.scheduler, bound) {
+        (ProbScheduler::Workload(_), _) => fsl_replay::ProbabilityObjective::Workload,
+        (ProbScheduler::Every, Bound::AtLeast(_)) => fsl_replay::ProbabilityObjective::Minimum,
+        (ProbScheduler::Every, Bound::AtMost(_)) => fsl_replay::ProbabilityObjective::Maximum,
+    };
+    ProbabilityCertificateDocument {
+        cyclic_dtmc: base["profile"] == "filament.probability-objective/cyclic-dtmc-eventual/v1",
+        identity: claim_identity(claim).unwrap(),
+        targets: keys("targets"),
+        event: match base.get("event").and_then(serde_json::Value::as_str) {
+            Some("until") => Some(fsl_replay::ProbabilityStateEvent::Until),
+            Some("always") => Some(fsl_replay::ProbabilityStateEvent::Always),
+            _ => None,
+        },
+        failures: keys("failures"),
+        reward: None,
+        optimization,
+        timed: None,
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    }
+}
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
     Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
@@ -53,9 +125,547 @@ fn settle(
 ) -> fsl_analyze::analyze::AnalyzeRecord {
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let item = exact_probabilistic_item(RequestIndex::new(0), world.request(claim, limits));
-    let mut records = analyze_items(&engines, vec![item], &Cancel::new());
+    let mut records = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
     assert_eq!(records.len(), 1);
     records.remove(0)
+}
+
+fn settle_with_work(
+    world: &World,
+    claim: &str,
+    work_units: u64,
+) -> fsl_analyze::analyze::AnalyzeRecord {
+    let mut request = world.request(claim, ModelCheckLimits::default());
+    request.subject.simulation.meter.work_units = work_units;
+    analyze_items(
+        &Engines::fsl().expect("the linked engines are admitted"),
+        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0)
+}
+
+#[cfg(feature = "test-support")]
+fn settle_with_work_and_checkpoints(
+    world: &World,
+    claim: &str,
+    work_units: u64,
+) -> (
+    fsl_analyze::analyze::AnalyzeRecord,
+    Vec<ExactWorkCheckpoint>,
+) {
+    reset_exact_work_checkpoints();
+    let record = settle_with_work(world, claim, work_units);
+    (record, exact_work_checkpoints())
+}
+
+#[cfg(feature = "test-support")]
+fn phase_span(checkpoints: &[ExactWorkCheckpoint], phase: ExactWorkPhase) -> (u64, u64) {
+    let start = checkpoints
+        .iter()
+        .find(|checkpoint| checkpoint.phase == phase && !checkpoint.completed)
+        .unwrap_or_else(|| panic!("missing start checkpoint for {phase:?}"))
+        .consumed;
+    let end = checkpoints
+        .iter()
+        .find(|checkpoint| checkpoint.phase == phase && checkpoint.completed)
+        .unwrap_or_else(|| panic!("missing completion checkpoint for {phase:?}"))
+        .consumed;
+    (start, end)
+}
+
+#[cfg(feature = "test-support")]
+fn assert_phase_work(
+    checkpoints: &[ExactWorkCheckpoint],
+    phase: ExactWorkPhase,
+    expected_start: u64,
+    expected_end: u64,
+) {
+    assert_eq!(
+        phase_span(checkpoints, phase),
+        (expected_start, expected_end)
+    );
+}
+
+#[cfg(feature = "test-support")]
+fn assert_phase_starts_without_completing(
+    checkpoints: &[ExactWorkCheckpoint],
+    phase: ExactWorkPhase,
+    expected_start: u64,
+) {
+    assert!(checkpoints.iter().any(|checkpoint| {
+        checkpoint.phase == phase && !checkpoint.completed && checkpoint.consumed == expected_start
+    }));
+    assert!(!checkpoints
+        .iter()
+        .any(|checkpoint| checkpoint.phase == phase && checkpoint.completed));
+}
+
+#[cfg(feature = "test-support")]
+fn assert_work_limit(record: &fsl_analyze::analyze::AnalyzeRecord, bound: u64) {
+    assert!(matches!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::WorkUnits
+            },
+            value,
+            ..
+        })) if *value == bound
+    ));
+}
+
+// Hand-counted fixed work totals from the deterministic Coin charge paths:
+// AC-29 P=14,364/Cprod=5,131. Certificate production charges one work unit
+// per byte of each model key it encodes, plus one (fsl-replay key.rs
+// `budget.work(model_bytes.len() + 1)`), and the Coin model's key text carries
+// the read form of its field read. FSpec FR-322-AC-546 spells that read form
+// `bare`, which is 4 bytes where the earlier spelling `false` was 5, so the
+// key count is 5,130 - 1 = 5,129. FR-203 "Certificate-production charges"
+// adds one unit for each state and each document row the bounded document
+// takes up: `always[0,0]` decides the initial state, so the product has one
+// state and the certificate one row, 5,129 + 1 + 1 = 5,131; AC-30 Ccheck=4;
+// AC-31 Wprod=7; AC-32 Wreplay=8;
+// Checkpoints verify these AC-29..32 totals. AC-33 instead uses the
+// instrumented full-run boundaries its criterion specifies, then independently
+// checks the stop phase and native outcome under smaller cumulative grants.
+#[cfg(feature = "test-support")]
+const COIN_PRODUCT_WORK: u64 = 14_364;
+#[cfg(feature = "test-support")]
+const COIN_CERTIFICATE_PRODUCTION_WORK: u64 = 5_131;
+#[cfg(feature = "test-support")]
+const COIN_CERTIFICATE_CHECK_WORK: u64 = 4;
+#[cfg(feature = "test-support")]
+const COIN_WITNESS_PRODUCTION_WORK: u64 = 7;
+#[cfg(feature = "test-support")]
+const COIN_WITNESS_REPLAY_WORK: u64 = 8;
+#[cfg(feature = "test-support")]
+const LINK_PACKAGE_OWNER_REPLAY_WORK: u64 = 51;
+
+/// Product construction, certificate production and independent checking
+/// share the item's `accounting.work_units` allowance.
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-29")]
+#[test]
+fn product_and_certificate_production_share_the_item_remainder() {
+    let world = World::new(&prob_world::coin(WORK_PROOF));
+    let combined = COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK;
+    let isolated_bound = COIN_PRODUCT_WORK.max(COIN_CERTIFICATE_PRODUCTION_WORK);
+    let (_, sufficient_checkpoints) =
+        settle_with_work_and_checkpoints(&world, "WorkProof", combined);
+    assert_phase_work(
+        &sufficient_checkpoints,
+        ExactWorkPhase::Product,
+        0,
+        COIN_PRODUCT_WORK,
+    );
+    assert_phase_work(
+        &sufficient_checkpoints,
+        ExactWorkPhase::CertificateProduction,
+        COIN_PRODUCT_WORK,
+        combined,
+    );
+
+    let (short, short_checkpoints) =
+        settle_with_work_and_checkpoints(&world, "WorkProof", isolated_bound);
+    assert!(matches!(
+        short.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(
+            IncompleteCause::LimitReached { .. }
+        ))
+    ));
+    assert_work_limit(&short, isolated_bound);
+    assert!(short.exact_probabilistic.is_none());
+    assert!(short.probabilistic_counterexample.is_none());
+    assert_phase_starts_without_completing(
+        &short_checkpoints,
+        ExactWorkPhase::CertificateProduction,
+        COIN_PRODUCT_WORK,
+    );
+    assert!(!short_checkpoints
+        .iter()
+        .any(|checkpoint| checkpoint.phase == ExactWorkPhase::CertificateCheck));
+
+    let (production_complete, production_checkpoints) =
+        settle_with_work_and_checkpoints(&world, "WorkProof", combined);
+    assert!(matches!(
+        production_complete
+            .terminal()
+            .map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(
+            IncompleteCause::LimitReached { .. }
+        ))
+    ));
+    assert_work_limit(&production_complete, combined);
+    assert_phase_work(
+        &production_checkpoints,
+        ExactWorkPhase::CertificateProduction,
+        COIN_PRODUCT_WORK,
+        combined,
+    );
+    assert_phase_starts_without_completing(
+        &production_checkpoints,
+        ExactWorkPhase::CertificateCheck,
+        combined,
+    );
+}
+
+/// Certificate checking is the first unpaid phase after product and production.
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-30")]
+#[test]
+fn certificate_checking_spends_only_the_item_work_remainder() {
+    let world = World::new(&prob_world::coin(WORK_PROOF));
+    let total = COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK + COIN_CERTIFICATE_CHECK_WORK;
+    let (complete_record, complete_checkpoints) =
+        settle_with_work_and_checkpoints(&world, "WorkProof", total);
+    assert_phase_work(
+        &complete_checkpoints,
+        ExactWorkPhase::Product,
+        0,
+        COIN_PRODUCT_WORK,
+    );
+    assert_phase_work(
+        &complete_checkpoints,
+        ExactWorkPhase::CertificateProduction,
+        COIN_PRODUCT_WORK,
+        COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK,
+    );
+    assert_phase_work(
+        &complete_checkpoints,
+        ExactWorkPhase::CertificateCheck,
+        COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK,
+        total,
+    );
+    assert!(matches!(
+        complete_record.terminal().unwrap().value(),
+        TerminalValue::Proved { .. }
+    ));
+    let (short, checkpoints) = settle_with_work_and_checkpoints(&world, "WorkProof", total - 1);
+    assert!(matches!(
+        short.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(
+            IncompleteCause::LimitReached { .. }
+        ))
+    ));
+    assert_work_limit(&short, total - 1);
+    assert!(short.exact_probabilistic.is_none());
+    assert!(checkpoints.iter().any(|checkpoint| {
+        checkpoint.phase == ExactWorkPhase::CertificateProduction && checkpoint.completed
+    }));
+    assert_phase_starts_without_completing(
+        &checkpoints,
+        ExactWorkPhase::CertificateCheck,
+        COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK,
+    );
+
+    let sufficient = settle_with_work(&world, "WorkProof", total);
+    assert!(matches!(
+        sufficient.terminal().unwrap().value(),
+        TerminalValue::Proved { .. }
+    ));
+}
+
+/// Witness construction and independent replay use the same item work prefix.
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-31")]
+#[test]
+fn witness_production_spends_the_remainder_after_product_work() {
+    let world = World::new(&prob_world::coin(WORK_REFUTATION));
+    let product = COIN_PRODUCT_WORK;
+    let production = COIN_WITNESS_PRODUCTION_WORK;
+    let bound = product.max(production);
+
+    let (short, short_checkpoints) =
+        settle_with_work_and_checkpoints(&world, "WorkRefutation", bound);
+    assert!(matches!(
+        short.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(
+            IncompleteCause::LimitReached { .. }
+        ))
+    ));
+    assert_work_limit(&short, bound);
+    assert!(short.probabilistic_counterexample.is_none());
+    assert!(short.exact_probabilistic.is_none());
+    assert_phase_starts_without_completing(
+        &short_checkpoints,
+        ExactWorkPhase::WitnessProduction,
+        product,
+    );
+    assert!(!short_checkpoints
+        .iter()
+        .any(|checkpoint| checkpoint.phase == ExactWorkPhase::WitnessReplay));
+
+    let (production_complete, production_checkpoints) =
+        settle_with_work_and_checkpoints(&world, "WorkRefutation", product + production);
+    assert!(matches!(
+        production_complete
+            .terminal()
+            .map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(
+            IncompleteCause::LimitReached { .. }
+        ))
+    ));
+    assert_work_limit(&production_complete, product + production);
+    assert_phase_work(
+        &production_checkpoints,
+        ExactWorkPhase::WitnessProduction,
+        product,
+        product + production,
+    );
+    assert_phase_starts_without_completing(
+        &production_checkpoints,
+        ExactWorkPhase::WitnessReplay,
+        product + production,
+    );
+}
+
+/// Independent replay cannot accept a witness after the item allowance is spent.
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-32")]
+#[test]
+fn witness_replay_spends_the_remainder_after_production() {
+    let world = World::new(&prob_world::coin(WORK_REFUTATION));
+    let production_end = COIN_PRODUCT_WORK + COIN_WITNESS_PRODUCTION_WORK;
+    let replay_total = production_end + COIN_WITNESS_REPLAY_WORK;
+    let (_, sufficient_checkpoints) =
+        settle_with_work_and_checkpoints(&world, "WorkRefutation", replay_total);
+    assert_phase_work(
+        &sufficient_checkpoints,
+        ExactWorkPhase::Product,
+        0,
+        COIN_PRODUCT_WORK,
+    );
+    assert_phase_work(
+        &sufficient_checkpoints,
+        ExactWorkPhase::WitnessProduction,
+        COIN_PRODUCT_WORK,
+        production_end,
+    );
+    assert_phase_work(
+        &sufficient_checkpoints,
+        ExactWorkPhase::WitnessReplay,
+        production_end,
+        replay_total,
+    );
+    let (short, checkpoints) =
+        settle_with_work_and_checkpoints(&world, "WorkRefutation", replay_total - 1);
+    assert!(matches!(
+        short.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(
+            IncompleteCause::LimitReached { .. }
+        ))
+    ));
+    assert_work_limit(&short, replay_total - 1);
+    assert!(short.probabilistic_counterexample.is_none());
+    assert!(checkpoints.iter().any(|checkpoint| {
+        checkpoint.phase == ExactWorkPhase::WitnessProduction && checkpoint.completed
+    }));
+    assert_phase_starts_without_completing(
+        &checkpoints,
+        ExactWorkPhase::WitnessReplay,
+        production_end,
+    );
+
+    let complete_record = settle_with_work(&world, "WorkRefutation", replay_total);
+    assert_eq!(
+        complete_record.terminal().unwrap().value(),
+        &TerminalValue::Refuted
+    );
+    assert!(complete_record.probabilistic_counterexample.is_some());
+
+    // The analyzer's source and package-owner branches call distinct replay
+    // entry points. Exercise package-owner replay separately with a checked
+    // Link witness; the exact Coin fixture above remains the phase oracle.
+    let package_claim = "probabilistic PackageRefuted using inf on M over (m: M::Msg) \
+        under Even on origin { probability >= 0.99 [ eventually holds(m.delivered) ] }";
+    let package_world = World::new(&prob_world::link(package_claim));
+    let package_record = settle(
+        &package_world,
+        "PackageRefuted",
+        ModelCheckLimits::default(),
+    );
+    assert_eq!(
+        package_record.terminal().unwrap().value(),
+        &TerminalValue::Refuted
+    );
+    let package_counterexample = package_record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("source route produces the Link counterexample");
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_package::{BarePackage, BareSupply};
+
+    let simulation = package_world.subject().simulation;
+    let emission =
+        fsl_package::emit_checked(&package_world.package, fsl_package::EmitLimits::fixture())
+            .expect("the checked Link package emits");
+    let package_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        simulation.packages,
+        package_limits,
+    )
+    .expect("the emitted package admits");
+    let mut join_budget = package_limits.native_join_limits().budget();
+    let identities = emission
+        .identity_rows(&admitted, &mut join_budget)
+        .expect("the emitted identities join");
+    let equality = emission
+        .equality_witness(&admitted, &mut join_budget)
+        .expect("the emitted equality witness joins");
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut join_budget,
+        )
+        .expect("the package's owner supply joins");
+    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.normalization)
+        .expect("the package owner admits");
+    let package_subject = fsl_replay::ProbabilityCheckSubject::from_package(
+        &owner,
+        package_world.subject_input(),
+        &Cancel::new(),
+    )
+    .expect("the owner-backed Link system admits");
+    let item = &package_counterexample.evidence().item;
+    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    let replay_at = |work_units| {
+        let mut accounting = prob_world::UNLIMITED;
+        accounting.work_units = work_units;
+        let work = filament_exact::WorkScope::new(accounting);
+        let result = package_subject.replay_witness_with_work_scope(
+            item,
+            package_counterexample.evidence(),
+            &limits,
+            &Cancel::new(),
+            Some(&work),
+        );
+        (result, work.consumed_work())
+    };
+    let (package_replay, package_work) = replay_at(LINK_PACKAGE_OWNER_REPLAY_WORK);
+    assert!(matches!(
+        package_replay,
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+    assert_eq!(package_work, LINK_PACKAGE_OWNER_REPLAY_WORK);
+    let (package_short, _) = replay_at(LINK_PACKAGE_OWNER_REPLAY_WORK - 1);
+    let Err(fsl_replay::ProbabilityWitnessError::Build(issue)) = package_short else {
+        panic!("the package-owner replay stops without returning a token");
+    };
+    let fsl_replay::ExactProbBuildIssue::Predicate(
+        fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete),
+    ) = *issue
+    else {
+        panic!("the package-owner replay preserves the work-limit fault");
+    };
+    assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
+    assert_eq!(incomplete.limit, LINK_PACKAGE_OWNER_REPLAY_WORK - 1);
+    assert_eq!(incomplete.consumed, LINK_PACKAGE_OWNER_REPLAY_WORK - 1);
+}
+
+/// Undefined-path re-exploration continues after product construction has
+/// spent part of the item allowance.
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-33", "FR-196-AC-5")]
+#[test]
+fn undefined_reexploration_spends_the_remaining_item_work() {
+    let claim = "probabilistic Dropped using ev on M over (c: M::Coin) under Even on origin \
+        { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
+    let world = World::new(&prob_world::coin(claim));
+    let (generous, checkpoints) = settle_with_work_and_checkpoints(&world, "Dropped", 1 << 24);
+    assert_eq!(
+        generous.terminal().unwrap().value(),
+        &TerminalValue::Refuted
+    );
+    let spans = [
+        ExactWorkPhase::ProofOnlyBuild,
+        ExactWorkPhase::UndefinedReexploration,
+        ExactWorkPhase::UndefinedMaterialization,
+        ExactWorkPhase::UndefinedReplay,
+    ]
+    .map(|phase| {
+        let (start, end) = phase_span(&checkpoints, phase);
+        (phase, start, end)
+    });
+    let mut previous = 0;
+    for (phase, start, end) in spans {
+        assert_eq!(start, previous, "{phase:?} preserves its consumed prefix");
+        assert!(end > start, "{phase:?} spends actual shared work");
+        previous = end;
+    }
+    assert!(
+        spans[2].2 - spans[2].1 > 2,
+        "materialization pays its original predicate/actions, beyond one entry and one step charge"
+    );
+
+    // Recorded boundaries choose the input grants. The independent oracle is
+    // the exact unpaid phase/cause and absence of a verdict, not an equality
+    // to a fixed byte-dependent work price.
+    for (index, (phase, start, end)) in spans.iter().copied().enumerate() {
+        let bound = end.checked_sub(1).expect("positive phase work");
+        let (short, short_checkpoints) = settle_with_work_and_checkpoints(&world, "Dropped", bound);
+        assert_work_limit(&short, bound);
+        assert!(short.probabilistic_counterexample.is_none(), "{phase:?}");
+        assert!(short.exact_probabilistic.is_none(), "{phase:?}");
+        for (previous, start, end) in spans[..index].iter().copied() {
+            assert_phase_work(&short_checkpoints, previous, start, end);
+        }
+        assert_phase_starts_without_completing(&short_checkpoints, phase, start);
+        for (later, _, _) in &spans[index + 1..] {
+            assert!(!short_checkpoints.iter().any(|entry| entry.phase == *later));
+        }
+    }
+
+    let proof_only = spans[0].2;
+    let reexplore_bound = spans[1].2;
+    let (reexplored, reexplored_checkpoints) =
+        settle_with_work_and_checkpoints(&world, "Dropped", reexplore_bound);
+    assert!(matches!(
+        reexplored.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(
+            IncompleteCause::LimitReached { .. }
+        ))
+    ));
+    assert_work_limit(&reexplored, reexplore_bound);
+    assert_phase_work(
+        &reexplored_checkpoints,
+        ExactWorkPhase::UndefinedReexploration,
+        proof_only,
+        reexplore_bound,
+    );
+    assert_phase_starts_without_completing(
+        &reexplored_checkpoints,
+        ExactWorkPhase::UndefinedMaterialization,
+        reexplore_bound,
+    );
+
+    let full = spans[3].2;
+    let complete_record = settle_with_work(&world, "Dropped", full);
+    assert_eq!(
+        complete_record.terminal().unwrap().value(),
+        &TerminalValue::Refuted
+    );
+    let undefined = complete_record
+        .probabilistic_counterexample
+        .as_ref()
+        .and_then(|counterexample| counterexample.undefined())
+        .expect("the complete item carries replayed undefined evidence");
+    assert_eq!(undefined.evaluation.site.position, 1);
+    assert!(matches!(
+        &undefined.evaluation.cause,
+        fsl_eval::temporal::UndefinedCause::Family(record)
+            if record.reason == filament_semantic_value::catalog::UndefinedReason::AbsentKey
+    ));
 }
 
 /// Equality at the exact reachability threshold proves with the checked
@@ -128,8 +738,7 @@ fn a_reachability_bound_that_holds_settles_proved_with_the_checked_certificate()
     };
     assert_eq!(entry.extremum, Some(Extremum::Min));
     let binding = entry.binding.as_ref().expect("the claim's one instance");
-    assert_eq!(binding.key, "m");
-    assert!(binding.population.ends_with("/msgs"), "{binding:?}");
+    assert_eq!(binding.object().as_str(), "m");
     assert!(
         matches!(&entry.value, ExactOrBounds::Exact { value } if value.value() == &ratio(24, 25))
     );
@@ -148,6 +757,53 @@ fn a_reachability_bound_that_holds_settles_proved_with_the_checked_certificate()
         .values
         .iter()
         .any(|entry| entry.value == ratio(24, 25)));
+}
+
+/// A product `max_states` cut short whose explored prefix settles nothing
+/// stops at that budget on the measure and long-run routes too: only a lower
+/// proof settles a partial product (FSpec FR-411 "Evidence on a partial
+/// product"), and these forms have none here.
+#[trace("TC-638", "FR-203-AC-2")]
+#[test]
+fn a_partial_product_that_settles_nothing_stops_at_the_state_budget() {
+    let link = World::new(&prob_world::link(
+        "probabilistic Compared using ev on M over (m: M::Msg) under Even on origin \
+         { probability >= 0.5 [ steps from holds(true) until holds(m.delivered) within 2 <= 2 ] }\n\
+         probabilistic Mean using ev on M over (m: M::Msg) under Even on origin \
+         { mean of (fraction holds(m.delivered) over [0, 2]) >= 0.1 }\n",
+    ));
+    let service = World::new(&prob_world::service(
+        "probabilistic Weighted using inf on M over (s: M::Server) under Steady on origin \
+         { long_run_fraction holds(s.phase = 0) >= rational(1,2) }\n\
+         probabilistic Every using inf on M over (s: M::Server) under every scheduler on origin \
+         { long_run_fraction holds(s.phase = 0) >= rational(1,2) }",
+    ));
+    let mut wrong = Vec::new();
+    for (world, claim) in [
+        (&link, "Compared"),
+        (&link, "Mean"),
+        (&service, "Weighted"),
+        (&service, "Every"),
+    ] {
+        let record = settle(
+            world,
+            claim,
+            ModelCheckLimits {
+                limits: Limits::default().with_max_states(1),
+                ..ModelCheckLimits::default()
+            },
+        );
+        let stopped = TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ExactProbMaxStates,
+            value: 1,
+            required: None,
+        });
+        if record.terminal().map(|terminal| terminal.value()) != Some(&stopped) {
+            wrong.push(format!("{claim}: {:?}", record.settlement));
+        }
+        assert!(record.exact_probabilistic.is_none(), "{claim}");
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[trace("TC-763", "FR-281-AC-6")]
@@ -172,7 +828,7 @@ fn a_state_budget_of_one_settles_incomplete() {
     assert!(record.exact_probabilistic.is_none());
 }
 
-#[trace("TC-763", "FR-201", "FR-203", "FR-282")]
+#[trace("TC-763", "FR-201", "FR-203-AC-2", "FR-282")]
 #[test]
 fn cancellation_at_the_checker_acceptance_boundary_settles_incomplete_without_evidence() {
     let world = World::new(&prob_world::link(CLAIMS));
@@ -182,7 +838,13 @@ fn cancellation_at_the_checker_acceptance_boundary_settles_incomplete_without_ev
             RequestIndex::new(0),
             world.request("Likely", ModelCheckLimits::default()),
         );
-        analyze_items(&engines, vec![item], cancel).remove(0)
+        analyze_items(
+            &engines,
+            vec![item],
+            cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0)
     };
     let live = Cancel::new();
     let _counting = live.count_charges();
@@ -222,7 +884,7 @@ fn cancellation_at_the_checker_acceptance_boundary_settles_incomplete_without_ev
     }
 }
 
-#[trace("TC-763", "FR-201", "FR-203", "FR-282")]
+#[trace("TC-763", "FR-201", "FR-203-AC-2", "FR-282")]
 #[test]
 fn cancelling_after_the_solver_finishes_is_observed_by_the_independent_checker() {
     use std::cell::Cell;
@@ -240,7 +902,13 @@ fn cancelling_after_the_solver_finishes_is_observed_by_the_independent_checker()
                 cancel.cancel(source);
             },
         );
-        let record = analyze_items(&engines, vec![item], &cancel).remove(0);
+        let record = analyze_items(
+            &engines,
+            vec![item],
+            &cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
         assert!(
             reached_checker.get(),
             "the solver must finish before cancellation"
@@ -285,7 +953,13 @@ fn a_rejected_certificate_never_settles_proved() {
                 .value = ratio(1, 1);
         },
     );
-    let record = analyze_items(&engines, vec![item], &Cancel::new()).remove(0);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
     assert!(record.exact_probabilistic.is_none());
     let terminal = record.terminal().expect("a terminal record");
     assert!(record.probabilistic_counterexample.is_none());
@@ -319,10 +993,9 @@ fn a_rejected_certificate_never_settles_proved() {
     let locus = CertificateLocus::ProbabilityProductState(expected.clone());
     let wire = serde_json::to_value(&locus).unwrap();
     // Encode the complete canonical octets independently of the locus serializer.
-    let expected_wire = serde_json::to_value(fsl_replay::CertificateLocus::ModelKey(
-        fsl_eval::simulation::StateKey::from_canonical_bytes(expected.as_bytes().to_vec()),
-    ))
-    .unwrap();
+    use base64::Engine as _;
+    let expected_wire =
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(expected.as_bytes());
     assert_eq!(wire, serde_json::json!({"product_key": expected_wire}));
     let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal)).unwrap();
     assert_eq!(outcome["result"], "inconclusive");
@@ -354,7 +1027,13 @@ fn a_malformed_probability_certificate_settles_a_typed_rejection() {
             certificate.values.remove(omitted);
         },
     );
-    let record = analyze_items(&engines, vec![item], &Cancel::new()).remove(0);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
     assert_eq!(
         record.terminal().expect("a terminal record").value(),
         &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
@@ -388,19 +1067,19 @@ fn unsorted_reachable_typed_values_reject_at_the_values_member() {
         .certificate
         .clone();
     assert!(certificate.values.len() > 1);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Likely")).unwrap();
+    let subject = world.checker();
+    let item = claim_identity(world.claim("Likely")).unwrap();
     let check = |certificate: &fsl_replay::ExactProbabilityCertificate| {
-        fsl_replay::check_claim_exact_reachability(
-            &system,
-            world.package.graph().probabilistic_model().claims(),
-            &item,
-            certificate,
-            128,
-            1024,
-            &Cancel::new(),
-        )
-        .unwrap()
+        subject
+            .check_exact_reachability(
+                world.package.graph().probabilistic_model().claims(),
+                &item,
+                certificate,
+                128,
+                1024,
+                &Cancel::new(),
+            )
+            .unwrap()
     };
     assert!(matches!(
         check(&certificate),
@@ -427,11 +1106,10 @@ fn missing_document_values_reject_but_identity_and_objective_mismatches_refuse()
         .exact_certificate_document()
         .unwrap();
     let original: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Likely")).unwrap();
+    let subject = world.checker();
+    let item = claim_identity(world.claim("Likely")).unwrap();
     let check = |bytes: &[u8]| {
-        fsl_replay::check_probability_certificate_document(
-            &system,
+        subject.check_document(
             world.package.graph().probabilistic_model().claims(),
             &item,
             bytes,
@@ -523,7 +1201,13 @@ fn analyzer_document_budgets_preserve_stage_specific_stops_without_certification
         let item = exact_probabilistic_item_tampered(RequestIndex::new(0), request, move |_| {
             observed.store(true, Ordering::Relaxed);
         });
-        let record = analyze_items(&engines, vec![item], &Cancel::new()).remove(0);
+        let record = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
         assert_eq!(
             reached_candidate.load(Ordering::Relaxed),
             !storage,
@@ -568,7 +1252,10 @@ fn the_bound_reference_is_part_of_the_product_key() {
         .expect("one instance")
         .expect("the claim has an over");
     let model = system
-        .state_key(&system.initial()[0])
+        .state_key(
+            &system.initial()[0],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("the owner encodes its initial state")
         .0;
     let bound =
@@ -671,7 +1358,10 @@ fn an_undefined_evaluation_settles_refuted_whatever_the_threshold() {
         let undefined = counterexample.undefined().expect("undefined evidence");
         assert_eq!(undefined.evaluation.site.position, 1);
         assert_eq!(undefined.path.paths[0].steps.len(), 1);
-        assert_eq!(counterexample.mass(), &ratio(1, 2));
+        assert_eq!(
+            counterexample.mass().expect("replayed path-set mass"),
+            &ratio(1, 2)
+        );
         assert_eq!(
             counterexample.wire.as_ref().unwrap()["evidence"]["undefined"]["cause"],
             "absent-key"
@@ -679,7 +1369,10 @@ fn an_undefined_evaluation_settles_refuted_whatever_the_threshold() {
     }
 }
 
-fn undefined_evidence(world: &World, claim: &str) -> fsl_replay::ProbabilityUndefinedWitness {
+pub(crate) fn undefined_evidence(
+    world: &World,
+    claim: &str,
+) -> fsl_replay::ProbabilityUndefinedWitness {
     let record = settle(world, claim, ModelCheckLimits::default());
     assert_eq!(
         record.terminal().expect("terminal").value(),
@@ -701,6 +1394,36 @@ fn undefined_evidence(world: &World, claim: &str) -> fsl_replay::ProbabilityUnde
     witness.clone()
 }
 
+/// An on-each undefined read has no path-set mass to report.
+#[trace("FR-875-AC-9")]
+#[test]
+fn probabilistic_on_each_undefined_reproduction_has_no_path_set_mass() {
+    use fsl_replay::ProbabilityWitnessReplay;
+
+    let claim = "function q using v(x: Integer): Integer pure { 1 div x }\n\
+        probabilistic Open using inf on M under Even \
+        on each (k: M::Msg) when (q(k.attempts) > 0) \
+        { probability >= rational(9, 10) [ eventually holds(k.delivered) ] }";
+    let world = World::new_with_mode(
+        &prob_world::link(claim),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let witness = undefined_evidence(&world, "Open");
+    let subject = world.checker();
+    let limits = world.request("Open", ModelCheckLimits::default()).limits;
+    let replayed = subject
+        .replay_undefined(&witness.path.item, &witness, &limits, &Cancel::new())
+        .expect("the checked subject reproduces the on-each undefined read");
+    let ProbabilityWitnessReplay::Reproduced(token) = replayed else {
+        panic!("the on-each undefined read reproduces: {replayed:?}");
+    };
+    assert!(token.undefined().is_some());
+    assert!(
+        token.mass().is_none(),
+        "undefined evidence has no path-set mass"
+    );
+}
+
 #[trace(
     "TC-3153",
     "FR-202-AC-5",
@@ -711,26 +1434,17 @@ fn undefined_evidence(world: &World, claim: &str) -> fsl_replay::ProbabilityUnde
 )]
 #[test]
 fn undefined_replay_checks_first_read_location_control_and_package_ownership() {
-    use fsl_replay::{
-        replay_probabilistic_undefined, ProbabilityWitnessError, ProbabilityWitnessReplay,
-    };
+    use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
     let claims = "probabilistic Open using ev on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }\n\
         probabilistic Decided using ev on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ always[0,3] holds(c.v = 1) ] }";
     let world = World::new(&prob_world::coin(claims));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let witness = undefined_evidence(&world, "Open");
     let limits = world.request("Open", ModelCheckLimits::default()).limits;
     let replay = |witness: &fsl_replay::ProbabilityUndefinedWitness| {
-        replay_probabilistic_undefined(
-            &world.package,
-            &system,
-            &witness.path.item,
-            witness,
-            &limits,
-            &Cancel::new(),
-        )
+        subject.replay_undefined(&witness.path.item, witness, &limits, &Cancel::new())
     };
     assert!(matches!(
         replay(&witness),
@@ -763,28 +1477,39 @@ fn undefined_replay_checks_first_read_location_control_and_package_ownership() {
         replay(&forged),
         Ok(ProbabilityWitnessReplay::Parity)
     ));
-    let other = World::new(&prob_world::coin(claims));
+    // Package ownership is the subject's own pairing (FR-1051): a subject
+    // holds the one package its system was built from, so a foreign package
+    // can no longer be paired with this system.
+    let wrong_item = claim_identity(world.claim("Decided")).unwrap();
     assert!(matches!(
-        replay_probabilistic_undefined(
-            &other.package,
-            &system,
-            &witness.path.item,
-            &witness,
-            &limits,
-            &Cancel::new()
-        ),
+        subject.replay_undefined(&wrong_item, &witness, &limits, &Cancel::new()),
         Err(ProbabilityWitnessError::Refused)
     ));
-    let wrong_item = fsl_replay::probabilistic_claim_identity(world.claim("Decided")).unwrap();
+}
+
+/// FR-202-AC-47: a claim with no `on each` has no failing instance, so an
+/// undefined witness that names one is refused.
+#[trace("TC-637", "FR-202-AC-47")]
+#[test]
+fn undefined_replay_refuses_a_witness_that_names_an_instance() {
+    use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
+    let claims = "probabilistic Open using ev on M over (c: M::Coin) under Even on origin \
+        { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
+    let world = World::new(&prob_world::coin(claims));
+    let subject = world.checker();
+    let witness = undefined_evidence(&world, "Open");
+    let limits = world.request("Open", ModelCheckLimits::default()).limits;
+    let replay = |witness: &fsl_replay::ProbabilityUndefinedWitness| {
+        subject.replay_undefined(&witness.path.item, witness, &limits, &Cancel::new())
+    };
     assert!(matches!(
-        replay_probabilistic_undefined(
-            &world.package,
-            &system,
-            &wrong_item,
-            &witness,
-            &limits,
-            &Cancel::new()
-        ),
+        replay(&witness),
+        Ok(ProbabilityWitnessReplay::Reproduced(_))
+    ));
+    let mut named = witness.clone();
+    named.path.instance = Some(named.path.binding.clone().expect("the claim binds `c`"));
+    assert!(matches!(
+        replay(&named),
         Err(ProbabilityWitnessError::Refused)
     ));
 }
@@ -799,9 +1524,7 @@ fn undefined_replay_checks_first_read_location_control_and_package_ownership() {
 #[test]
 fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices() {
     use fsl_eval::simulation::model::TransitionId;
-    use fsl_replay::{
-        replay_probabilistic_undefined, ProbabilityWitnessError, ProbabilityWitnessReplay,
-    };
+    use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
     let claims = "probabilistic Work using inf on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ eventually holds(c.v = 1) ] }\n\
         probabilistic Every using inf on M over (c: M::Coin) under every scheduler on origin \
@@ -822,6 +1545,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
     );
     let world = World::new(&model);
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let mut workload = undefined_evidence(&world, "Work");
     let every = undefined_evidence(&world, "Every");
     let bounded = undefined_evidence(&world, "Bounded");
@@ -846,24 +1570,18 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
         draw: Some(returning.random),
         post: returning.post,
         post_key: workload.path.initial_key.clone(),
+        resolved: None,
         elapsed: ratio(0, 1),
     };
     workload.path.paths[0].steps.insert(0, first);
     workload.evaluation.site.position = 2;
     let replay = |witness: &fsl_replay::ProbabilityUndefinedWitness| {
-        replay_probabilistic_undefined(
-            &world.package,
-            &system,
-            &witness.path.item,
-            witness,
-            &limits,
-            &Cancel::new(),
-        )
+        subject.replay_undefined(&witness.path.item, witness, &limits, &Cancel::new())
     };
     let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replay(&workload) else {
         panic!("workload permits the returning key");
     };
-    assert_eq!(token.mass(), &ratio(1, 4));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 4));
     let mut repeated = workload;
     repeated.path.item = every.path.item.clone();
     repeated.path.scheduler = every.path.scheduler.clone();
@@ -890,7 +1608,13 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
                     fsl_replay::ProbabilisticSchedulerChoice::Deterministic(choice.clone());
             },
         );
-        let record = analyze_items(&Engines::fsl().unwrap(), vec![item], &Cancel::new()).remove(0);
+        let record = analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
         assert_eq!(
             record.terminal().unwrap().value(),
             &TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
@@ -910,7 +1634,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
             Err(ProbabilityWitnessError::Refused)
         ));
     }
-    let own_item = fsl_replay::probabilistic_claim_identity(world.claim("Work")).unwrap();
+    let own_item = claim_identity(world.claim("Work")).unwrap();
     assert!(TerminalRecord::refuted_by_probability_witness(
         RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-5"),
@@ -918,7 +1642,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
         &token
     )
     .is_some());
-    let other_item = fsl_replay::probabilistic_claim_identity(world.claim("Every")).unwrap();
+    let other_item = claim_identity(world.claim("Every")).unwrap();
     assert!(TerminalRecord::refuted_by_probability_witness(
         RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-5"),
@@ -931,13 +1655,11 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
 #[trace("TC-3153", "FR-202-AC-26", "FSpec-FR-411-AC-12", "FSpec-FR-413-AC-7")]
 #[test]
 fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
-    use fsl_replay::{
-        replay_probabilistic_undefined, ProbabilityWitnessError, ProbabilityWitnessReplay,
-    };
+    use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
     let claim = "probabilistic Dropped using ev on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
     let world = World::new(&prob_world::coin(claim));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let witness = undefined_evidence(&world, "Dropped");
     let limits = world.request("Dropped", ModelCheckLimits::default()).limits;
     let mut key_meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
@@ -971,6 +1693,7 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(RequestIndex::new(0), request)],
             &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
         )
         .remove(0);
         assert!(
@@ -984,25 +1707,23 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
         assert!(record.exact_probabilistic.is_none(), "{budget}");
     }
     for budget in ["work", "expansion"] {
-        let mut simulation = world.subject().simulation;
+        let mut input = world.subject_input();
         match budget {
-            "work" => simulation.meter.work_units = 0,
-            "expansion" => simulation.expansion.max_candidates = 0,
+            "work" => input.meter.work_units = 0,
+            "expansion" => input.expansion.max_candidates = 0,
             _ => unreachable!(),
         }
-        let meter = simulation.meter;
-        let expansion = simulation.expansion;
-        let replay_system = ModelSystem::new(simulation)
-            .expect("limited replay subject admits without rebuilding evidence");
-        let error = replay_probabilistic_undefined(
+        let meter = input.meter;
+        let expansion = input.expansion;
+        let replay_subject = fsl_replay::ProbabilityCheckSubject::from_checked(
             &world.package,
-            &replay_system,
-            &witness.path.item,
-            &witness,
-            &limits,
+            input,
             &Cancel::new(),
         )
-        .expect_err("native replay must exhaust its own budget");
+        .expect("limited replay subject admits without rebuilding evidence");
+        let error = replay_subject
+            .replay_undefined(&witness.path.item, &witness, &limits, &Cancel::new())
+            .expect_err("native replay must exhaust its own budget");
         let ProbabilityWitnessError::Build(issue) = error else {
             panic!("expected typed replay exhaustion, got {error:?}");
         };
@@ -1036,14 +1757,7 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
         );
     }
     let run = |limits: &fsl_analyze::exact_probabilistic::ExactProbLimits, cancel: &Cancel| {
-        replay_probabilistic_undefined(
-            &world.package,
-            &system,
-            &witness.path.item,
-            &witness,
-            limits,
-            cancel,
-        )
+        subject.replay_undefined(&witness.path.item, &witness, limits, cancel)
     };
     let mut stopped = limits;
     stopped.model.limits.max_states = 0;
@@ -1115,10 +1829,10 @@ fn rekey_undefined(
     use fsl_semantics::check::{Event, ProbForm};
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claim = world.claim(name);
-    witness.path.item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    witness.path.item = claim_identity(claim).unwrap();
     let binding = claim_binding(&system, claim).unwrap();
     let reference = binding.as_ref().map(|b| &b.reference);
-    let context = fsl_replay::probabilistic_formula_monitor_context(claim, reference).unwrap();
+    let context = monitor_context(claim, reference).unwrap();
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
@@ -1126,10 +1840,16 @@ fn rekey_undefined(
     else {
         panic!("bounded formula");
     };
-    let mut monitor =
-        QualifiedBoundedMonitor::for_observations(formula.formula(), &context, 100).unwrap();
+    let mut monitor = QualifiedBoundedMonitor::for_observations(
+        &formula.formula().evaluator_view(),
+        &context,
+        100,
+    )
+    .unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
-    witness.evaluation.site.locus = fsl_replay::UndefinedLocus::Atom(monitor.atom());
+    witness.evaluation.site.locus = fsl_replay::UndefinedLocus::Atom(
+        fsl_semantics::check::FormulaNodeId::from_arena_index(monitor.atom().index()),
+    );
     let mut control = None;
     for position in 0..=witness.path.paths[0].steps.len() {
         let state = if position == 0 {
@@ -1161,7 +1881,13 @@ fn rekey_undefined(
             None => monitor.unread_key(),
         }
         .unwrap();
-        let raw = system.state_key(state).unwrap().0;
+        let raw = system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .unwrap()
+            .0;
         let key = ProbabilityProductKey::for_formula_state(
             reference,
             &raw,
@@ -1182,14 +1908,14 @@ fn rekey_undefined(
 #[trace("TC-3153", "FR-202-AC-24")]
 #[test]
 fn undefined_replay_stops_at_decisions_with_matching_claim_keys() {
-    use fsl_replay::{replay_probabilistic_undefined, ProbabilityWitnessReplay};
+    use fsl_replay::ProbabilityWitnessReplay;
     let claims = "probabilistic Open using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,3] holds(c.armed or not c.armed) ] }\n\
         probabilistic Initial using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,3] holds(c.armed) ] }\n\
         probabilistic Later using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,3] holds(not c.armed) ] }";
     let world = World::new(&prob_world::armed_coin(claims));
     let witness = undefined_evidence(&world, "Open");
     assert_eq!(witness.evaluation.site.position, 2);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let mut decisions = Vec::new();
     for name in ["Initial", "Later"] {
         let mut forged = witness.clone();
@@ -1198,14 +1924,7 @@ fn undefined_replay_stops_at_decisions_with_matching_claim_keys() {
         decisions.push((
             name,
             matches!(
-                replay_probabilistic_undefined(
-                    &world.package,
-                    &system,
-                    &forged.path.item,
-                    &forged,
-                    &limits,
-                    &Cancel::new()
-                ),
+                subject.replay_undefined(&forged.path.item, &forged, &limits, &Cancel::new()),
                 Ok(ProbabilityWitnessReplay::Parity)
             ),
         ));
@@ -1242,21 +1961,22 @@ fn defined_always_items_keep_their_prior_unsupported_disposition() {
         .expect("accepted evidence");
     assert_eq!(certificate.value, ratio(1, 1));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("True")).unwrap();
-    let checked = fsl_replay::check_probability_certificate_document(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &identity,
-        terminal
-            .exact_certificate_document()
-            .expect("the exact document"),
-        fsl_replay::ProbabilityDocumentLimits::for_exact(
-            &world.request("True", ModelCheckLimits::default()).limits,
-            prob_world::UNLIMITED,
-        ),
-        &Cancel::new(),
-    )
-    .expect("the independent checker reads bounded always evidence");
+    let subject = world.checker();
+    let identity = claim_identity(world.claim("True")).unwrap();
+    let checked = subject
+        .check_document(
+            world.package.graph().probabilistic_model().claims(),
+            &identity,
+            terminal
+                .exact_certificate_document()
+                .expect("the exact document"),
+            fsl_replay::ProbabilityDocumentLimits::for_exact(
+                &world.request("True", ModelCheckLimits::default()).limits,
+                prob_world::UNLIMITED,
+            ),
+            &Cancel::new(),
+        )
+        .expect("the independent checker reads bounded always evidence");
     let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
         panic!("the genuine exact certificate accepts: {checked:?}");
     };
@@ -1275,19 +1995,18 @@ fn defined_always_items_keep_their_prior_unsupported_disposition() {
         .as_ref()
         .expect("reproduced evidence")
         .evidence();
-    let replayed = fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
-        &witness.item,
-        witness,
-        &world.request("False", ModelCheckLimits::default()).limits,
-        &Cancel::new(),
-    )
-    .expect("the false horizon-zero claim replays");
+    let replayed = subject
+        .replay_witness(
+            &witness.item,
+            witness,
+            &world.request("False", ModelCheckLimits::default()).limits,
+            &Cancel::new(),
+        )
+        .expect("the false horizon-zero claim replays");
     let fsl_replay::ProbabilityWitnessReplay::Reproduced(token) = replayed else {
         panic!("the counterexample reproduces the refutation");
     };
-    assert_eq!(token.mass(), &ratio(1, 1));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 1));
     assert_same_horizon_zero_witness(&system, token.evidence(), witness);
 }
 
@@ -1301,8 +2020,18 @@ fn assert_same_horizon_zero_witness(
     assert_eq!(reproduced.item, expected.item);
     assert_eq!(reproduced.binding, expected.binding);
     assert_eq!(
-        system.state_key(&reproduced.initial).unwrap(),
-        system.state_key(&expected.initial).unwrap()
+        system
+            .state_key(
+                &reproduced.initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .unwrap(),
+        system
+            .state_key(
+                &expected.initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .unwrap()
     );
     assert_eq!(reproduced.initial_key, expected.initial_key);
     assert_eq!(reproduced.scheduler, expected.scheduler);
@@ -1328,7 +2057,7 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
     let claim = world.claim("External");
     let binding = claim_binding(system, claim).unwrap();
     let reference = binding.as_ref().map(|binding| &binding.reference);
-    let context = fsl_replay::probabilistic_formula_monitor_context(claim, reference).unwrap();
+    let context = monitor_context(claim, reference).unwrap();
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
@@ -1336,11 +2065,21 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
     else {
         panic!("bounded formula");
     };
-    let mut monitor =
-        QualifiedBoundedMonitor::for_observations(formula.formula(), &context, 100).unwrap();
+    let mut monitor = QualifiedBoundedMonitor::for_observations(
+        &formula.formula().evaluator_view(),
+        &context,
+        100,
+    )
+    .unwrap();
     let control = monitor.start(true).unwrap();
     let monitor_key = monitor.key(control).unwrap();
-    let raw = system.state_key(&system.initial()[0]).unwrap().0;
+    let raw = system
+        .state_key(
+            &system.initial()[0],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
     ProbabilityProductKey::for_formula_state(
         reference,
         &raw,
@@ -1356,8 +2095,9 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
 fn external_always_probability_certificate_remains_unsupported() {
     let world = external_always_world(">= 0.5");
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let key = external_always_initial_key(&world, &system);
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("External")).unwrap();
+    let identity = claim_identity(world.claim("External")).unwrap();
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: identity.clone(),
@@ -1384,8 +2124,7 @@ fn external_always_probability_certificate_remains_unsupported() {
     };
     let bytes = fsl_replay::write_probability_certificate(&document, limits, &Cancel::new())
         .expect("well-formed externally offered certificate");
-    let checked = fsl_replay::check_probability_certificate_document(
-        &system,
+    let checked = subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         &bytes,
@@ -1405,8 +2144,7 @@ fn external_always_probability_certificate_remains_unsupported() {
     let tampered =
         fsl_replay::write_probability_certificate(&tampered, limits, &Cancel::new()).unwrap();
     assert!(matches!(
-        fsl_replay::check_probability_certificate_document(
-            &system,
+        subject.check_document(
             world.package.graph().probabilistic_model().claims(),
             &identity,
             &tampered,
@@ -1422,8 +2160,9 @@ fn external_always_probability_certificate_remains_unsupported() {
 fn external_always_path_set_remains_unsupported() {
     let world = external_always_world("<= 0.5");
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let key = external_always_initial_key(&world, &system);
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("External")).unwrap();
+    let identity = claim_identity(world.claim("External")).unwrap();
     let binding = claim_binding(&system, world.claim("External")).unwrap();
     let witness = fsl_replay::ProbabilisticCounterexample {
         item: identity.clone(),
@@ -1438,19 +2177,13 @@ fn external_always_path_set_remains_unsupported() {
     let limits = world
         .request("External", ModelCheckLimits::default())
         .limits;
-    let replay = fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
-        &identity,
-        &witness,
-        &limits,
-        &Cancel::new(),
-    )
-    .expect("the bounded always path set replays");
+    let replay = subject
+        .replay_witness(&identity, &witness, &limits, &Cancel::new())
+        .expect("the bounded always path set replays");
     let fsl_replay::ProbabilityWitnessReplay::Reproduced(token) = replay else {
         panic!("the initial accepting cylinder refutes the upper bound");
     };
-    assert_eq!(token.mass(), &ratio(1, 1));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 1));
     assert_same_horizon_zero_witness(&system, token.evidence(), &witness);
 }
 
@@ -1469,7 +2202,13 @@ fn a_bounded_claim_past_the_rational_budget_proves_with_value_bounds() {
     request.limits.max_rational_bits = 1024;
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let item = exact_probabilistic_item(RequestIndex::new(0), request);
-    let record = analyze_items(&engines, vec![item], &Cancel::new()).remove(0);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
     let terminal = record.terminal().expect("a terminal record");
     let TerminalValue::Proved {
         basis:
@@ -1489,8 +2228,7 @@ fn a_bounded_claim_past_the_rational_budget_proves_with_value_bounds() {
         method,
         &fsl_replay::BoundsMethod::BackwardInduction { precision_bits: 64 }
     );
-    let fsl_replay::ExactBound::Finite(upper) = upper
-    else {
+    let fsl_replay::ExactBound::Finite(upper) = upper else {
         panic!("complete product interval has a finite upper endpoint");
     };
     let exact = ratio(9_999_999, 10_000_000)
@@ -1541,7 +2279,13 @@ fn a_value_bounds_document_is_accepted_only_for_the_side_it_certifies() {
     let request_limits = request.limits;
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let item = exact_probabilistic_item(RequestIndex::new(0), request);
-    let record = analyze_items(&engines, vec![item], &Cancel::new()).remove(0);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
     let terminal = record.terminal().expect("a terminal record");
     let lower = terminal
         .exact_certificate_document()
@@ -1551,14 +2295,13 @@ fn a_value_bounds_document_is_accepted_only_for_the_side_it_certifies() {
         .exact_counterpart_document()
         .expect("upper")
         .to_vec();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("NoFault")).unwrap();
+    let subject = world.checker();
+    let identity = claim_identity(world.claim("NoFault")).unwrap();
     // Replay under the request's own limits, with no scalar bound widened by hand.
     let limits =
         fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits, prob_world::UNLIMITED);
     let check = |bytes: &[u8], role| {
-        fsl_replay::check_probability_certificate_document_as(
-            &system,
+        subject.check_document_as(
             world.package.graph().probabilistic_model().claims(),
             &identity,
             bytes,
@@ -1608,7 +2351,13 @@ fn settle_interval_claim<'a>(
     request.limits.max_rational_bits = 1024;
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let item = exact_probabilistic_item_tampered(RequestIndex::new(0), request, tamper);
-    analyze_items(&engines, vec![item], &Cancel::new()).remove(0)
+    analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0)
 }
 
 /// The first value strictly between the terminals, which no equation pins to
@@ -1705,7 +2454,13 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
     let request_limits = request.limits;
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let item = exact_probabilistic_item(RequestIndex::new(0), request);
-    let record = analyze_items(&engines, vec![item], &Cancel::new()).remove(0);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
     let terminal = record.terminal().expect("a terminal record");
     let mut lower: serde_json::Value =
         serde_json::from_slice(terminal.exact_certificate_document().expect("lower")).unwrap();
@@ -1722,8 +2477,8 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
     // The two decided keys rank 0; every undecided key ranks its remaining horizon.
     assert_eq!(ranks[..2], [0, 0]);
     assert_eq!(ranks[2..], (1..=1000).collect::<Vec<u64>>());
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("NoFault")).unwrap();
+    let subject = world.checker();
+    let identity = claim_identity(world.claim("NoFault")).unwrap();
     let limits =
         fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits, prob_world::UNLIMITED);
     let first = lower["ranking"]
@@ -1731,15 +2486,15 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
         .and_then(|rows| rows.iter_mut().find(|row| row["rank"].as_u64() > Some(0)))
         .expect("an undecided key");
     first["rank"] = serde_json::json!(first["rank"].as_u64().unwrap() + 1);
-    let checked = fsl_replay::check_probability_certificate_document(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &identity,
-        &serde_json::to_vec(&lower).unwrap(),
-        limits,
-        &Cancel::new(),
-    )
-    .expect("a well-formed document");
+    let checked = subject
+        .check_document(
+            world.package.graph().probabilistic_model().claims(),
+            &identity,
+            &serde_json::to_vec(&lower).unwrap(),
+            limits,
+            &Cancel::new(),
+        )
+        .expect("a well-formed document");
     let ExactProbabilityCertificateCheck::Rejected(rejection) = checked else {
         panic!("a changed rank is rejected");
     };
@@ -1823,7 +2578,13 @@ fn a_refutation_settles_refuted_or_incomplete_at_every_storage_budget_and_cancel
             request.limits.document.storage_bytes = bytes;
         }
         let item = exact_probabilistic_item(RequestIndex::new(0), request);
-        analyze_items(&engines, vec![item], cancel).remove(0)
+        analyze_items(
+            &engines,
+            vec![item],
+            cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0)
     };
     let settled_or_stopped = |record: &fsl_analyze::analyze::AnalyzeRecord, what: &str| {
         assert!(

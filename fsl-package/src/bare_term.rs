@@ -23,11 +23,13 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
+use ix_trace_rs::implements;
 
+use crate::analysis_view::AnalysisView;
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::checked_v2::wire_graph;
-use crate::checked_views::{Activation, FormulaOperation, temporal_subject};
+use crate::checked_views::{temporal_subject, Activation, FormulaOperation};
 use crate::native_row::{self, NativeRowError};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
@@ -53,6 +55,30 @@ pub struct BareClauseTerm {
     projection: ReaderProtocolProjection,
     binders: Vec<(usize, ClauseBinder)>,
     names: Vec<String>,
+}
+
+/// A rooted projection keeps selection, source attribution and allocation
+/// refusals distinct from evaluator faults.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum BareUseProjectionRefusal {
+    /// The existing semantic projection refused the selected term.
+    #[error("package term selection refused: {0:?}")]
+    Selection(BareSelectionFailure),
+    /// The original consuming-use source or native owner refused the join.
+    #[error(transparent)]
+    Use(#[from] crate::occurrence_source::UseSourceRefusal),
+}
+
+impl From<BareSelectionFailure> for BareUseProjectionRefusal {
+    fn from(refusal: BareSelectionFailure) -> Self {
+        Self::Selection(refusal)
+    }
+}
+
+impl From<NativeRowError> for BareUseProjectionRefusal {
+    fn from(refusal: NativeRowError) -> Self {
+        Self::Use(refusal.into())
+    }
 }
 
 impl BareClauseTerm {
@@ -140,7 +166,7 @@ impl BareClauseConstraints<'_> {
 
 /// A batch clause-form read keeps admitted-view, existing form and native
 /// refusals distinct; no denial is converted into a semantic pending fact.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum BareClauseFormRefusal {
     /// An existing package clause-form refusal.
     #[error("package clause form refused: {0:?}")]
@@ -154,6 +180,9 @@ pub enum BareClauseFormRefusal {
     /// A paid body reservation failed.
     #[error("package clause body allocation failed: {0}")]
     Allocation(#[from] std::collections::TryReserveError),
+    /// An exact formula use has no source association, or its owner refused.
+    #[error(transparent)]
+    Use(#[from] crate::occurrence_source::UseSourceRefusal),
 }
 
 impl From<BareClauseRefusal> for BareClauseFormRefusal {
@@ -553,12 +582,140 @@ impl<'p> BarePackage<'p> {
             .ok_or_else(|| SlotSelectionFailure::MalformedNode(clause.clone()).into())
     }
 
+    /// Project this actual claim's condition at its raw formula use position.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    pub fn project_holds_for_use(
+        &self,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        position: usize,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<BareClauseTerm, BareUseProjectionRefusal> {
+        self.project_clause_term_for_use(claim, ClauseTerm::Holds(position), budget)?
+            .ok_or_else(|| {
+                BareUseProjectionRefusal::Selection(
+                    SlotSelectionFailure::MalformedNode(claim.node().clone()).into(),
+                )
+            })
+    }
+
+    /// Project the guard of one actual claim, preserving absent guards.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    pub fn project_guard_for_use(
+        &self,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<Option<BareClauseTerm>, BareUseProjectionRefusal> {
+        self.project_clause_term_for_use(claim, ClauseTerm::Guard, budget)
+    }
+
+    /// Project the source-order capture of one actual claim.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    pub fn project_capture_for_use(
+        &self,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        index: usize,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<BareClauseTerm, BareUseProjectionRefusal> {
+        self.project_clause_term_for_use(claim, ClauseTerm::Capture(index), budget)?
+            .ok_or_else(|| {
+                BareUseProjectionRefusal::Selection(
+                    SlotSelectionFailure::MalformedNode(claim.node().clone()).into(),
+                )
+            })
+    }
+
+    #[implements("FR-531-AC-65", "FR-531-AC-69")]
+    fn temporal_use_root(
+        &self,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        slot: filament_contract_model::CheckedUseLocationSlot,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<
+        filament_contract_model::CheckedUseLocationRoot,
+        crate::occurrence_source::UseSourceRefusal,
+    > {
+        use crate::occurrence_source::OccurrenceSourceRefusal;
+        if claim.origin().role().as_str() != "claim" {
+            return Err(OccurrenceSourceRefusal::UnknownOccurrence.into());
+        }
+        let locus = native_row::start(budget, "temporal_use_root")?;
+        let declaration = self
+            .temporal_clause_node(claim.node())
+            .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?;
+        let mut authentic = false;
+        for row in self.package().temporal_clause_names().into_iter().flatten() {
+            native_row::work(budget, locus, 1)?;
+            if row.declaration == *declaration && row.occurrence == claim.origin().ordinal() {
+                authentic = true;
+                break;
+            }
+        }
+        if !authentic {
+            return Err(OccurrenceSourceRefusal::UnknownOccurrence.into());
+        }
+        native_row::node(budget, locus, declaration)?;
+        Ok(filament_contract_model::CheckedUseLocationRoot {
+            declaration: declaration.clone(),
+            occurrence: claim.origin().ordinal(),
+            slot,
+        })
+    }
+
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn project_clause_term_for_use(
+        &self,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        term: ClauseTerm,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<Option<BareClauseTerm>, BareUseProjectionRefusal> {
+        use filament_contract_model::CheckedUseLocationSlot as Slot;
+        let slot = match term {
+            ClauseTerm::Holds(position) => Slot::Holds {
+                formula_ordinal: u64::try_from(position).map_err(|_| {
+                    crate::occurrence_source::UseSourceRefusal::Source(
+                        crate::occurrence_source::OccurrenceSourceRefusal::UnknownOccurrence,
+                    )
+                })?,
+            },
+            ClauseTerm::Guard => Slot::ActivationGuard,
+            ClauseTerm::Capture(index) => Slot::Capture {
+                index: u64::try_from(index).map_err(|_| {
+                    crate::occurrence_source::UseSourceRefusal::Source(
+                        crate::occurrence_source::OccurrenceSourceRefusal::UnknownOccurrence,
+                    )
+                })?,
+            },
+        };
+        let root = self.temporal_use_root(claim, slot, budget)?;
+        let Some(mut projected) =
+            self.project_clause_term_inner(claim.node(), term, false, false)?
+        else {
+            return Ok(None);
+        };
+        projected
+            .projection
+            .pair_use(self.package(), &root, budget)?;
+        Ok(Some(projected))
+    }
+
     #[ix_trace_rs::string_edge]
     fn project_clause_term(
         &self,
         clause: &NodeKey,
         term: ClauseTerm,
         print: bool,
+    ) -> Result<Option<BareClauseTerm>, BareSelectionFailure> {
+        self.project_clause_term_inner(clause, term, print, true)
+    }
+
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-531-AC-65")]
+    fn project_clause_term_inner(
+        &self,
+        clause: &NodeKey,
+        term: ClauseTerm,
+        print: bool,
+        locate: bool,
     ) -> Result<Option<BareClauseTerm>, BareSelectionFailure> {
         let package = self.package();
         let (_supply, identities) = self.witness()?;
@@ -588,8 +745,11 @@ impl<'p> BarePackage<'p> {
             Activation::Origin => (None, None),
             Activation::Each { trigger, guard } => (Some(trigger), guard.as_ref()),
         };
-        let clause_index =
-            declaration_index(package, clause_id, "temporal_clause").ok_or_else(malformed)?;
+        let clause_index = if locate {
+            Some(declaration_index(package, clause_id, "temporal_clause").ok_or_else(malformed)?)
+        } else {
+            None
+        };
         let guard_term = matches!(term, ClauseTerm::Guard);
         let capture_index = match term {
             ClauseTerm::Capture(index) => Some(index),
@@ -623,17 +783,23 @@ impl<'p> BarePackage<'p> {
                     .predicate_leaves()
                     .get(earlier)
                     .ok_or_else(|| fault("bare-holds-use-has-a-predicate-leaf"))?;
-                (leaf, format!("temporal {clause_index} holds {node}"))
+                (
+                    leaf,
+                    clause_index.map(|index| format!("temporal {index} holds {node}")),
+                )
             }
             ClauseTerm::Guard => match guard {
-                Some(guard) => (guard, format!("temporal {clause_index} guard")),
+                Some(guard) => (
+                    guard,
+                    clause_index.map(|index| format!("temporal {index} guard")),
+                ),
                 None => return Ok(None),
             },
             ClauseTerm::Capture(index) => {
                 let initializer = subject.captures().get(index).ok_or_else(malformed)?;
                 (
                     initializer,
-                    format!("temporal {clause_index} capture {index}"),
+                    clause_index.map(|clause| format!("temporal {clause} capture {index}")),
                 )
             }
         };
@@ -707,14 +873,20 @@ impl<'p> BarePackage<'p> {
         } else {
             1 + usize::from(trigger.is_some()) + subject.capture_names().len()
         };
-        let projection = walker
-            .project_term_at(
+        let projection = match site {
+            Some(site) => walker.project_term_at(
                 &root_key,
                 &keys,
                 clause_binders.saturating_sub(keys.len()),
                 filament_semantic_value::location::ExpressionOwner::TypeDeclaration { name: site },
-            )
-            .map_err(walk_failure)?;
+            ),
+            None => walker.project_term_at_unlocated(
+                &root_key,
+                &keys,
+                clause_binders.saturating_sub(keys.len()),
+            ),
+        }
+        .map_err(walk_failure)?;
         if !print {
             let world = self.world()?;
             if projection.has_unrepresented_types(world.types()) {
@@ -756,6 +928,7 @@ pub struct BareFrameOperation {
 impl<'p> BarePackage<'p> {
     /// The declaring type and operation selected by a protocol attempt's
     /// admitted `operation_anchor` node (FR-531/FR-940).
+    #[ix_trace_rs::string_edge]
     pub fn protocol_operation(
         &self,
         anchor_id: &CheckedNodeId,
@@ -915,6 +1088,7 @@ impl BarePackage<'_> {
     ///
     /// [`BareSelectionFailure`]: a witness refusal, or `MalformedNode` for a
     /// clause node whose body, `self` parameter or anchor does not read.
+    #[ix_trace_rs::string_edge]
     pub fn state_clause_declarations(
         &self,
     ) -> Result<Vec<BareStateClauseDeclaration>, BareSelectionFailure> {
@@ -1001,11 +1175,8 @@ impl BarePackage<'_> {
                 StateClauseKind::Precondition => Observation::Pre,
                 StateClauseKind::Postcondition => Observation::Post,
             };
-            let [
-                CheckedTerm::Aggregate { members, .. },
-                CheckedTerm::Reference { target: anchor },
-                _,
-            ] = arguments.as_slice()
+            let [CheckedTerm::Aggregate { members, .. }, CheckedTerm::Reference { target: anchor }, _] =
+                arguments.as_slice()
             else {
                 return Err(malformed());
             };
@@ -1075,6 +1246,8 @@ fn anchor_member<'t>(term: &'t CheckedTerm, name: &str) -> Option<&'t CheckedTer
 pub struct BareStateClause {
     observation: fsl_semantics::model::clause_observation::Observation,
     parameters: Vec<(String, usize)>,
+    owner_index: usize,
+    binders: Vec<NodeKey>,
     projection: ReaderProtocolProjection,
 }
 
@@ -1096,6 +1269,16 @@ impl BareStateClause {
     pub fn projection(&self) -> &ReaderProtocolProjection {
         &self.projection
     }
+
+    /// The state clause's binders in declaration order, with `self` first.
+    pub fn binders(&self) -> &[NodeKey] {
+        &self.binders
+    }
+
+    /// The source-order index used by the reader's state-clause projection.
+    pub fn owner_index(&self) -> usize {
+        self.owner_index
+    }
 }
 
 impl<'p> BarePackage<'p> {
@@ -1113,6 +1296,7 @@ impl<'p> BarePackage<'p> {
     /// [`BareSelectionFailure`]: a witness refusal, `MissingNode` for a key
     /// the package holds no node for, `MalformedNode` for a node that is no
     /// state clause, or the first unsupported projection.
+    #[implements("FR-940-AC-39", "FR-391-AC-7")]
     #[ix_trace_rs::string_edge]
     pub fn project_state_clause(
         &self,
@@ -1154,11 +1338,8 @@ impl<'p> BarePackage<'p> {
             StateClauseKind::Precondition => Observation::Pre,
             StateClauseKind::Postcondition => Observation::Post,
         };
-        let [
-            CheckedTerm::Aggregate { members, .. },
-            _anchor,
-            CheckedTerm::Reference { target: body },
-        ] = arguments.as_slice()
+        let [CheckedTerm::Aggregate { members, .. }, _anchor, CheckedTerm::Reference { target: body }] =
+            arguments.as_slice()
         else {
             return Err(malformed());
         };
@@ -1194,7 +1375,8 @@ impl<'p> BarePackage<'p> {
             self.exact_type_projections(),
             self.dependency_views(),
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(SlotSelectionFailure::Fault)?
+        .with_populations(self);
         let root_key = graph
             .key(body)
             .map_err(|_| fault("bare-package-has-structural-keys"))?;
@@ -1227,6 +1409,8 @@ impl<'p> BarePackage<'p> {
         Ok(BareStateClause {
             observation,
             parameters,
+            owner_index: index,
+            binders: keys,
             projection,
         })
     }
@@ -1270,7 +1454,7 @@ pub(crate) fn declaration_index(
 }
 
 /// Why the package form of a temporal clause was not projected (FR-940).
-#[derive(Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BareClauseRefusal {
     /// The clause is not selected: a witness refusal, a key no temporal
     /// clause has, a node that is no readable clause.
@@ -1307,6 +1491,7 @@ impl<'p> BarePackage<'p> {
             .map(|node| &node.node_id)
     }
 
+    #[ix_trace_rs::string_edge]
     fn temporal_clause_semantic_node(
         &self,
         clause: &NodeKey,
@@ -1343,7 +1528,7 @@ impl<'p> BarePackage<'p> {
     /// read yet: a non-operation fairness target, an interval or an aggregate atom.
     pub fn temporal_clause_form(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
         self.read_temporal_clause_form(claim, false)
     }
@@ -1356,10 +1541,21 @@ impl<'p> BarePackage<'p> {
     /// # Errors
     /// Rejects foreign/copied naming rows, preserves unsupported clause facts,
     /// and retains the original first unpaid native charge without a new meter.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     pub fn temporal_clause_forms_with_budget(
         &self,
         rows: &[&filament_contract_model::TemporalClauseName],
         budget: &mut NativeJoinBudget,
+    ) -> Result<Vec<fsl_semantics::check::PackageClauseForm>, BareClauseFormRefusal> {
+        self.temporal_clause_forms_for_use(rows, budget, true)
+    }
+
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    fn temporal_clause_forms_for_use(
+        &self,
+        rows: &[&filament_contract_model::TemporalClauseName],
+        budget: &mut NativeJoinBudget,
+        intervals: bool,
     ) -> Result<Vec<fsl_semantics::check::PackageClauseForm>, BareClauseFormRefusal> {
         let locus = native_row::start(budget, "temporal_clause_forms")?;
         native_row::work(budget, locus, 1)?;
@@ -1384,6 +1580,14 @@ impl<'p> BarePackage<'p> {
             let node = bodies
                 .node(&row.declaration)
                 .ok_or(crate::checked_views::ViewRefusal::UnresolvedClause)?;
+            native_row::node(work.budget, work.locus, &row.declaration)?;
+            let root = filament_contract_model::CheckedUseLocationRoot {
+                declaration: row.declaration.clone(),
+                occurrence: row.occurrence,
+                slot: filament_contract_model::CheckedUseLocationSlot::Formula,
+            };
+            let formula_rows =
+                crate::occurrence_source::admitted_use_rows(self.package(), &root, work.budget)?;
             forms.push(self.finish_temporal_clause_form(
                 row,
                 node,
@@ -1397,49 +1601,72 @@ impl<'p> BarePackage<'p> {
                 },
                 FormResolution {
                     lookup: &|id: &CheckedNodeId| bodies.node(id),
-                    intervals: true,
+                    intervals,
                     malformed: &|| BareClauseRefusal::from(fault("clause-form-shape-is-admitted")),
                     atom_span:
-                        &mut |_position: usize,
+                        &mut |position: usize,
                               atom: &crate::checked_views::FormulaNodeUse<'_>,
                               work: &mut MeteredForm<'_>| {
-                            let mut found = None;
-                            let mut multiple = false;
-                            for entry in self.package().source_map() {
-                                work.visit()?;
-                                if entry.node_id != *atom.node
-                                || entry.role
-                                    != filament_contract_model::CheckedOccurrenceRole::Expression
-                            {
-                                continue;
-                            }
-                                for region in &entry.regions {
-                                    work.visit()?;
-                                    if region.source == row.declaration_region.source
-                                        && region.start >= row.declaration_region.start
-                                        && region.end <= row.declaration_region.end
-                                    {
-                                        if found.is_some() {
-                                            multiple = true;
-                                        } else {
-                                            found = Some(region_span(region));
-                                        }
-                                    }
-                                }
-                            }
-                            match (found, multiple) {
-                                (Some(span), false) => Ok(span),
-                                (Some(_), true) => Ok(region_span(&row.declaration_region)),
-                                (None, _) => {
-                                    Err(crate::checked_views::ViewRefusal::LeafHasNoSource.into())
-                                }
-                            }
+                            work.visit()?;
+                            let visit = u64::try_from(position).map_err(|_| crate::occurrence_source::UseSourceRefusal::SizeOverflow)?;
+                            let selected = formula_rows.rows().get(position)
+                                .filter(|selected| selected.visit == visit && selected.application == *atom.node)
+                                .ok_or(crate::occurrence_source::UseSourceRefusal::Source(
+                                    crate::occurrence_source::OccurrenceSourceRefusal::Use(filament_contract_model::CheckedUseLocationReadError::MissingRow)))?;
+                            Ok(fsl_foundation::Span {
+                                start: usize::try_from(selected.region.start).map_err(|_| crate::occurrence_source::UseSourceRefusal::SizeOverflow)?,
+                                end: usize::try_from(selected.region.end).map_err(|_| crate::occurrence_source::UseSourceRefusal::SizeOverflow)?,
+                            })
                         },
                     work: &mut work,
                 },
             )?);
         }
         Ok(forms)
+    }
+
+    /// Read a clause form using the original caller allowance and exact claim.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    pub fn temporal_clause_form_for_use(
+        &self,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
+        self.temporal_form_for_use(claim, budget, false)
+    }
+
+    /// Read intervals and exact atom spans of one actual claim.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    pub fn temporal_clause_run_form_for_use(
+        &self,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
+        self.temporal_form_for_use(claim, budget, true)
+    }
+
+    #[implements("FR-531-AC-65", "FR-531-AC-69")]
+    fn temporal_form_for_use(
+        &self,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        budget: &mut NativeJoinBudget,
+        intervals: bool,
+    ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
+        let root = self.temporal_use_root(
+            claim,
+            filament_contract_model::CheckedUseLocationSlot::Formula,
+            budget,
+        )?;
+        let row = self
+            .package()
+            .temporal_clause_names()
+            .into_iter()
+            .flatten()
+            .find(|row| row.declaration == root.declaration && row.occurrence == root.occurrence)
+            .ok_or(crate::checked_views::ViewRefusal::UnresolvedClause)?;
+        self.temporal_clause_forms_for_use(&[row], budget, intervals)?
+            .pop()
+            .ok_or_else(|| crate::checked_views::ViewRefusal::UnresolvedClause.into())
     }
 
     /// [`Self::temporal_clause_form`] with each operator's step interval read
@@ -1451,77 +1678,105 @@ impl<'p> BarePackage<'p> {
     /// As [`Self::temporal_clause_form`], less the step interval.
     pub fn temporal_clause_run_form(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
         self.read_temporal_clause_form(claim, true)
     }
 
-    /// Candidate atom occurrences inside the explicitly selected claim's
-    /// declaration and native source. Structural sharing does not identify
-    /// a particular use; callers may compare supplied text, never pair ranks.
+    /// Select the same admitted whole-Formula use for a legacy caller whose
+    /// public contract has no native-join ledger. This is an unmetered metadata
+    /// read, not a new finite allowance or a second association validator.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-70")]
     pub fn temporal_atom_sources(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
         position: usize,
     ) -> Result<
         Vec<crate::occurrence_source::OccurrenceSource>,
         crate::occurrence_source::OccurrenceSourceRefusal,
     > {
-        use crate::occurrence_source::{OccurrenceSourceRefusal, occurrence_source};
-        use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
+        use crate::occurrence_source::{OccurrenceSource, OccurrenceSourceRefusal};
+        use filament_contract_model::{CheckedOccurrenceRole, CheckedUseLocationSlot};
+        if claim.origin().role().as_str() != "claim" {
+            return Err(OccurrenceSourceRefusal::UnknownOccurrence);
+        }
         let package = self.package();
         let node = self
             .temporal_clause_semantic_node(claim.node())
             .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?;
         let view = temporal_subject(package, &node.node_id)
             .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?;
-        let row = view
-            .name_row_of(&crate::checked_views::ClauseOccurrence {
-                node: node.node_id.clone(),
-                role: CheckedOccurrenceRole::Claim,
-                ordinal: claim.origin().ordinal(),
+        view.name_row_of(&crate::checked_views::ClauseOccurrence {
+            node: node.node_id.clone(),
+            role: CheckedOccurrenceRole::Claim,
+            ordinal: claim.origin().ordinal(),
+        })
+        .ok_or(OccurrenceSourceRefusal::UnknownOccurrence)?;
+        let visit =
+            u64::try_from(position).map_err(|_| OccurrenceSourceRefusal::UnknownOccurrence)?;
+        let rows = package
+            .checked_term_data()
+            .and_then(|data| data.use_locations.as_ref())
+            .ok_or(OccurrenceSourceRefusal::Use(
+                filament_contract_model::CheckedUseLocationReadError::Unavailable,
+            ))?;
+        let row = rows
+            .iter()
+            .find(|row| {
+                row.root.declaration == node.node_id
+                    && row.root.occurrence == claim.origin().ordinal()
+                    && row.root.slot == CheckedUseLocationSlot::Formula
+                    && row.visit == visit
             })
-            .ok_or(OccurrenceSourceRefusal::UnknownOccurrence)?;
-        let atom = view
-            .formula_graph()
-            .get(position)
-            .filter(|entry| entry.kind() == Some(FormulaOperation::Holds))
-            .ok_or(OccurrenceSourceRefusal::UnknownOccurrence)?;
-        let declaration = crate::checked_v2::source_region(&row.declaration_region)
+            .ok_or(OccurrenceSourceRefusal::Use(
+                filament_contract_model::CheckedUseLocationReadError::MissingRow,
+            ))?;
+        let application = self
+            .node_key(&row.application)
+            .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
+        let region = crate::checked_v2::source_region(&row.region)
             .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?;
-        let mut candidates = Vec::new();
-        for entry in package.source_map().iter().filter(|entry| {
-            entry.node_id == *atom.node && entry.role == CheckedOccurrenceRole::Expression
-        }) {
-            for region in &entry.regions {
-                let region = crate::checked_v2::source_region(region)
-                    .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?;
-                if region.source() == declaration.source()
-                    && region.start() >= declaration.start()
-                    && region.end() <= declaration.end()
-                {
-                    candidates.push(occurrence_source(
-                        package,
-                        atom.node,
-                        &CheckedOccurrence {
-                            role: entry.role.clone(),
-                            ordinal: entry.ordinal,
-                        },
-                        Some(&region),
-                    )?);
-                }
-            }
-        }
-        if candidates.is_empty() {
-            return Err(OccurrenceSourceRefusal::MissingRegion);
-        }
-        Ok(candidates)
+        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+            application,
+            filament_exact::Origin::new(
+                filament_exact::Role::new(crate::checked_v2::role_spelling(&row.occurrence.role)),
+                row.occurrence.ordinal,
+            ),
+        );
+        Ok(vec![OccurrenceSource { occurrence, region }])
+    }
+
+    /// Visit the whole atom's original Formula row at its raw formula position.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
+    pub fn visit_temporal_atom_sources_with_budget(
+        &self,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
+        position: usize,
+        budget: &mut NativeJoinBudget,
+        mut visit: impl FnMut(crate::occurrence_source::OccurrenceSource) -> bool,
+    ) -> Result<usize, crate::occurrence_source::UseSourceRefusal> {
+        use crate::occurrence_source::OccurrenceSourceRefusal;
+        let root = self.temporal_use_root(
+            claim,
+            filament_contract_model::CheckedUseLocationSlot::Formula,
+            budget,
+        )?;
+        let source = self.use_source(
+            crate::UseSourceCoordinate {
+                root: &root,
+                visit: u64::try_from(position)
+                    .map_err(|_| OccurrenceSourceRefusal::UnknownOccurrence)?,
+            },
+            budget,
+        )?;
+        visit(source);
+        Ok(1)
     }
 
     #[ix_trace_rs::string_edge]
     fn read_temporal_clause_form(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &filament_semantic_value::provenance::OccurrenceKey,
         intervals: bool,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
         let package = self.package();
@@ -1766,10 +2021,11 @@ impl<'p> BarePackage<'p> {
 }
 
 /// The step interval a package operator carries; a timed interval has none.
-fn checked_interval(
+#[implements("FR-940-AC-39", "FR-940-AC-58")]
+pub(crate) fn checked_interval(
     interval: &crate::CheckedOperationInterval,
 ) -> Option<fsl_semantics::check::CheckedInterval> {
-    use fsl_foundation::bound::{TemporalInterval, TemporalUpper};
+    use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
 
     match interval {
         crate::CheckedOperationInterval::Integer { lower, upper } => {
@@ -1794,13 +2050,15 @@ fn checked_interval(
             let lower = rational(lower)?;
             let lower_closed = *lower_end == crate::CheckedIntervalEnd::Closed;
             let interval = match upper {
-                Some(upper) => fsl_foundation::bound::TimedInterval::new(
+                Some(upper) => filament_semantic_value::bound::TimedInterval::new(
                     lower,
                     lower_closed,
                     rational(upper)?,
                     *upper_end == crate::CheckedIntervalEnd::Closed,
                 ),
-                None => fsl_foundation::bound::TimedInterval::unbounded(lower, lower_closed),
+                None => {
+                    filament_semantic_value::bound::TimedInterval::unbounded(lower, lower_closed)
+                }
             }
             .ok()?;
             Some(fsl_semantics::check::CheckedInterval::Timed(interval))
@@ -1842,8 +2100,12 @@ impl BarePackage<'_> {
     /// atom reads these names when no identity row selects the declaration
     /// (FR-931 "The lowering input"). Charges nothing.
     pub fn declared_composites(&self) -> Vec<DeclaredComposite> {
-        use crate::wire_form::{WireForm, WireTag, has_form};
+        use crate::wire_form::{has_form, WireForm, WireTag};
         use filament_contract_model::CheckedBindingNameKind;
+
+        let Ok(graph) = wire_graph(self.package()) else {
+            return Vec::new();
+        };
 
         let names = |node: &CheckedSemanticNodeV2| -> Vec<String> {
             let CheckedTerm::Aggregate { members, .. } = &node.body else {
@@ -1875,7 +2137,7 @@ impl BarePackage<'_> {
                     return None;
                 };
                 Some(DeclaredComposite {
-                    key: self.node_key(&node.node_id)?,
+                    key: graph.key(&node.node_id).ok()?,
                     shape,
                 })
             })

@@ -20,16 +20,14 @@ Scope: FR-343-AC-5, FR-344-AC-4.
 
 ## Test Procedure
 
-1. A pair whose `superseding` unit supplements the original ConfigVersion
-   unit with `model Unemittable = "test/mixed-workload";` before its
-   declarations and `workload Both on Unemittable { weight A::step = 1;
-   weight B::step = 1; }` afterward. Supply the genuine
-   `fsl-conformance/cases/mixed-workload-package.json` beside the original
-   ConfigVersion package. The supplement checks at S3; S4 refuses the
-   workload over unrelated object types as
-   `unsupported_construct`/`not-yet-implemented`, naming `Both`
-   (FR-185-AC-12). Keep the original healthy-parent clause and case
-   unchanged. The `prior` unit has no supplement. Run the gate.
+1. A pair whose `superseding` unit adds a protocol over `test/counter` with a
+   repeat whose body contains only a check and makes no progress, as in
+   `fsl-conformance/cases/repeat-no-progress.native`. Supply
+   `fsl-conformance/cases/counter-package.json` beside the original
+   ConfigVersion package. The unsupported protocol form refuses compilation
+   with `unsupported_construct`/`not-yet-implemented`. Keep the original
+   healthy-parent clause and case unchanged. The `prior` unit has no
+   supplement. Run the gate.
 2. A pair whose `superseding` clause adds conjuncts to the prior's, so its
    evaluation charges more work. Run the healthy-parent case once with
    default limits and read each run's evaluation charge from its usage.
@@ -37,9 +35,9 @@ Scope: FR-343-AC-5, FR-344-AC-4.
    run the gate.
 3. The same pair with the case's work budget set to one unit less than the
    prior run's charge. Run the gate.
-4. Move step 1's model selection and workload supplement to the `prior`
-   unit; the `superseding` unit is the original ConfigVersion unit. Supply
-   the same genuine package documents and unchanged healthy-parent case.
+4. Move step 1's protocol supplement to the `prior` unit; the `superseding`
+   unit is the original ConfigVersion unit. Supply the same genuine package
+   documents and unchanged healthy-parent case.
    Run the gate.
 
 Each expected result is a literal in the test. Tag the tests

@@ -1,0 +1,269 @@
+{
+  "doc": "Hand-written timed words for the FR-196 window monitor (QSL-3324 B4), read by the unit tests of the producer's window monitor (fsl-analyze exact_probabilistic/residual.rs) and, separately, of the checker's (fsl-replay probability_certificate/document/timed/residual.rs). Formulas use the notation of window_residual_bytes.json. `words`: a word lists its positions in order, each with its time stamp (an exact rational in base units, as \"n\" or \"n/d\") and the truth of each atom there; `end` is \"diverges\" (time then passes the horizon with no further position, the stutters after it changing nothing) or \"time-lock\" (the run ends at the last position with time frozen, FSpec FR-416 \"Time-locks\" and \"How claims read a time-lock\": an eventually or until no position meets counts 0, an always or release every position satisfies counts 1). `value` is the FSpec FR-416 \"Pointwise meaning\" value of the formula at position 0, derived by hand in `derivation` from that text alone, never from engine output. An optional `residual_after` gives the exact key bytes after the position of that index has been read. `tails`: an FR-196 \"Idle tail of a timed window monitor\" search from a quiescent state q whose position is already read: `model` lists q's model clocks (cap, and place as iN or oN.K), `letter` the atoms at q (`clocked` names the atoms that carry a clock atom: they have no tail truth, and their value at every tail position is the one given), `residual` q's key residual, `optimization` minimum or maximum, `limit` the exact_prob.max_states budget of this search; `expect` is the tail value with the layer that decides it and the stop, and the tail count (item 6), or \"limit\". Author: QSL-3324 B4 coder; to be checked by a person other than the author before B5 and B6 merge (QSL-3324 design note revision 2, section 5).",
+  "words": [
+    {
+      "name": "empty window: eventually",
+      "formula": {"op": "eventually", "interval": [1, 2], "body": {"atom": 0}},
+      "positions": [{"time": "0", "atoms": [true]}, {"time": "3", "atoms": [false]}, {"time": "4", "atoms": [false]}],
+      "end": "diverges",
+      "value": 0,
+      "derivation": "FR-204's Step with atom 0 = not late. No position j has a time stamp in [1, 2], so no j meets the eventually: 0."
+    },
+    {
+      "name": "empty window: always is vacuous",
+      "formula": {"op": "always", "interval": [1, 2], "body": {"atom": 0}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "3", "atoms": [true]}, {"time": "4", "atoms": [true]}],
+      "end": "diverges",
+      "value": 1,
+      "derivation": "Step with atom 0 = late. No position has a time stamp in [1, 2], so every such position has atom 0, vacuously: 1."
+    },
+    {
+      "name": "Step nested: no position at the target time",
+      "formula": {"op": "always", "interval": [0, 0], "body": {"op": "eventually", "interval": [2, 2], "body": {"atom": 0}}},
+      "positions": [{"time": "0", "atoms": [true]}, {"time": "3", "atoms": [false]}, {"time": "4", "atoms": [false]}],
+      "end": "diverges",
+      "value": 0,
+      "derivation": "Step with atom 0 = not late. The positions at 0 are position 0 alone; from it eventually[2, 2] needs a position at exactly 2, and there is none: the always fails at position 0: 0."
+    },
+    {
+      "name": "[0, 0] with same-instant positions, the last false",
+      "formula": {"op": "always", "interval": [0, 0], "body": {"op": "eventually", "interval": [0, 0], "body": {"atom": 0}}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "0", "atoms": [true]}, {"time": "0", "atoms": [false]}, {"time": "1", "atoms": [false]}],
+      "end": "diverges",
+      "value": 0,
+      "derivation": "Positions 0, 1 and 2 are at 0. At position 2 the only j >= 2 at 0 is position 2 itself, where atom 0 is false, so eventually[0, 0] fails there and the always fails: 0."
+    },
+    {
+      "name": "[0, 0] with same-instant positions, the last true",
+      "formula": {"op": "always", "interval": [0, 0], "body": {"op": "eventually", "interval": [0, 0], "body": {"atom": 0}}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "0", "atoms": [true]}, {"time": "1", "atoms": [false]}],
+      "end": "diverges",
+      "value": 1,
+      "derivation": "Positions 0 and 1 are at 0. From position 0, position 1 at offset 0 has atom 0; from position 1, itself. The always holds: 1."
+    },
+    {
+      "name": "[c, c] eventually meets one of two same-time positions",
+      "formula": {"op": "eventually", "interval": [1, 1], "body": {"atom": 0}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "1", "atoms": [true]}, {"time": "1", "atoms": [false]}, {"time": "2", "atoms": [false]}],
+      "end": "diverges",
+      "value": 1,
+      "derivation": "Position 1 is at offset 1 from position 0 and has atom 0: 1. A later false position at the same time does not retract it."
+    },
+    {
+      "name": "[c, c] always reads every same-time position",
+      "formula": {"op": "always", "interval": [1, 1], "body": {"atom": 0}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "1", "atoms": [true]}, {"time": "1", "atoms": [false]}, {"time": "2", "atoms": [false]}],
+      "end": "diverges",
+      "value": 0,
+      "derivation": "Positions 1 and 2 are at offset 1; position 2 lacks atom 0: 0."
+    },
+    {
+      "name": "until: a false left operand before the window",
+      "formula": {"op": "until", "interval": [1, 2], "left": {"atom": 0}, "right": {"atom": 1}},
+      "positions": [{"time": "0", "atoms": [true, false]}, {"time": "1/2", "atoms": [false, false]}, {"time": "3/2", "atoms": [true, true]}, {"time": "3", "atoms": [false, false]}],
+      "end": "diverges",
+      "value": 0,
+      "derivation": "The only j with atom 1 and offset in [1, 2] is position 2 (3/2). Position 1 (1/2), with k < j, lacks atom 0. No other j: 0."
+    },
+    {
+      "name": "until: the left operand holds before the window",
+      "formula": {"op": "until", "interval": [1, 2], "left": {"atom": 0}, "right": {"atom": 1}},
+      "positions": [{"time": "0", "atoms": [true, false]}, {"time": "3/2", "atoms": [true, true]}, {"time": "3", "atoms": [false, false]}],
+      "end": "diverges",
+      "value": 1,
+      "derivation": "j = position 1 (3/2) has atom 1 at offset 3/2 in [1, 2], and position 0, the only k < j, has atom 0: 1."
+    },
+    {
+      "name": "release: the dual of the false until",
+      "formula": {"not": {"op": "until", "interval": [1, 2], "left": {"atom": 0}, "right": {"atom": 1}}},
+      "positions": [{"time": "0", "atoms": [true, false]}, {"time": "1/2", "atoms": [false, false]}, {"time": "3/2", "atoms": [true, true]}, {"time": "3", "atoms": [false, false]}],
+      "end": "diverges",
+      "value": 1,
+      "derivation": "The negation of the word above's until, whose value is 0: 1. Its negation normal form is a release (occurrence 0)."
+    },
+    {
+      "name": "release: the dual of the true until",
+      "formula": {"not": {"op": "until", "interval": [1, 2], "left": {"atom": 0}, "right": {"atom": 1}}},
+      "positions": [{"time": "0", "atoms": [true, false]}, {"time": "3/2", "atoms": [true, true]}, {"time": "3", "atoms": [false, false]}],
+      "end": "diverges",
+      "value": 0,
+      "derivation": "The negation of an until of value 1: 0."
+    },
+    {
+      "name": "expiry: a position at the closed upper end is in the window",
+      "formula": {"op": "eventually", "interval": [0, 2], "body": {"atom": 0}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "2", "atoms": [true]}, {"time": "3", "atoms": [false]}],
+      "end": "diverges",
+      "value": 1,
+      "derivation": "Position 1 at offset 2, in [0, 2] (closed end), has atom 0: 1."
+    },
+    {
+      "name": "expiry: a position past the upper end is not",
+      "formula": {"op": "eventually", "interval": [0, 2], "body": {"atom": 0}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "5/2", "atoms": [true]}, {"time": "3", "atoms": [false]}],
+      "end": "diverges",
+      "value": 0,
+      "derivation": "The only position with atom 0 is at offset 5/2, past 2: 0."
+    },
+    {
+      "name": "two pending obligations of one occurrence, one unmet",
+      "formula": {"op": "always", "interval": [0, 1], "body": {"op": "eventually", "interval": [1, 1], "body": {"atom": 0}}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "1/2", "atoms": [false]}, {"time": "1", "atoms": [true]}, {"time": "3/2", "atoms": [true]}, {"time": "5/2", "atoms": [false]}],
+      "end": "diverges",
+      "value": 0,
+      "derivation": "The positions at offset [0, 1] from 0 are at 0, 1/2 and 1. From 0 a position at 1 has atom 0; from 1/2 the one at 3/2 has it; from 1 there is no position at 2: the always fails: 0. Between 1/2 and 1 two eventually obligations of occurrence 1 are pending at once."
+    },
+    {
+      "name": "two pending obligations of one occurrence, both met",
+      "formula": {"op": "always", "interval": [0, 1], "body": {"op": "eventually", "interval": [1, 1], "body": {"atom": 0}}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "1/2", "atoms": [false]}, {"time": "1", "atoms": [true]}, {"time": "3/2", "atoms": [true]}, {"time": "2", "atoms": [true]}, {"time": "5/2", "atoms": [false]}],
+      "end": "diverges",
+      "value": 1,
+      "derivation": "As above, and from 1 the position at 2 has atom 0: every i in [0, 1] is met: 1."
+    },
+    {
+      "name": "two positions at one time stamp start one obligation",
+      "formula": {"op": "always", "interval": [0, 1], "body": {"op": "eventually", "interval": [1, 1], "body": {"atom": 0}}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "0", "atoms": [false]}, {"time": "1", "atoms": [true]}, {"time": "2", "atoms": [true]}],
+      "end": "diverges",
+      "value": 1,
+      "residual_after": {"1": "[\"and\",[\"always\",\"0\",\"0\",\"0\"],[\"eventually\",\"1\",\"0\",\"0\"]]"},
+      "derivation": "Both positions at 0 need a position with atom 0 at 1, which position 2 is; position 2 at 1 needs one at 2, which position 3 is: 1. The second read at 0 starts an eventually obligation equal to the first (same kind, occurrence and clock), so the residual holds it once (FR-196 \"Delay\", last sentence)."
+    },
+    {
+      "name": "FR-196-AC-19's word, all target times met",
+      "formula": {"op": "always", "interval": [0, 4], "body": {"op": "eventually", "interval": [2, 2], "body": {"atom": 0}}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "1", "atoms": [true]}, {"time": "2", "atoms": [true]}, {"time": "3", "atoms": [true]}, {"time": "4", "atoms": [true]}, {"time": "5", "atoms": [true]}, {"time": "6", "atoms": [true]}],
+      "end": "diverges",
+      "value": 1,
+      "residual_after": {"1": "[\"and\",[\"always\",\"0\",\"1\",\"0\"],[\"eventually\",\"1\",\"0\",\"0\"],[\"eventually\",\"1\",\"1\",\"0\"]]"},
+      "derivation": "Retx with the first attempt at 1 delivered (atom 0 = delivered), then stutters at 2 to 6. The positions at offset [0, 4] are at 0 to 4, and each has a position with atom 0 exactly 2 later (2 to 6): 1. After position 1 the residual is FR-196-AC-19's."
+    },
+    {
+      "name": "FR-196-AC-19's word without the stutter at 6",
+      "formula": {"op": "always", "interval": [0, 4], "body": {"op": "eventually", "interval": [2, 2], "body": {"atom": 0}}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "1", "atoms": [true]}, {"time": "2", "atoms": [true]}, {"time": "3", "atoms": [true]}, {"time": "4", "atoms": [true]}, {"time": "5", "atoms": [true]}, {"time": "7", "atoms": [true]}],
+      "end": "diverges",
+      "value": 0,
+      "derivation": "The stutter at 4 is at offset 4 and no position is at 6: 0."
+    },
+    {
+      "name": "time-lock: a pending always holds",
+      "formula": {"op": "always", "interval": [1, 2], "body": {"atom": 0}},
+      "positions": [{"time": "0", "atoms": [false]}, {"time": "1/2", "atoms": [false]}],
+      "end": "time-lock",
+      "value": 1,
+      "derivation": "The run ends at 1/2 with time frozen; no position is at offset [1, 2], so the always holds (FR-416 \"How claims read a time-lock\"): 1."
+    },
+    {
+      "name": "time-lock: a pending eventually fails",
+      "formula": {"op": "eventually", "interval": [0, 2], "body": {"atom": 0}},
+      "positions": [{"time": "0", "atoms": [false]}],
+      "end": "time-lock",
+      "value": 0,
+      "derivation": "No position has atom 0, and the run has no later position: 0."
+    },
+    {
+      "name": "time-lock: a later inner always is vacuous",
+      "formula": {"op": "eventually", "interval": [0, 4], "body": {"op": "always", "interval": [1, 1], "body": {"atom": 0}}},
+      "positions": [{"time": "0", "atoms": [true]}, {"time": "1", "atoms": [true]}, {"time": "1", "atoms": [false]}],
+      "end": "time-lock",
+      "value": 1,
+      "derivation": "bounded_monitor_profile's positive-offset model. At position 1 (offset 1, in [0, 4]) no position is at 2, so always[1, 1] holds vacuously there: 1."
+    },
+    {
+      "name": "time-lock: the same-time targets of position 0",
+      "formula": {"op": "always", "interval": [0, 0], "body": {"op": "always", "interval": [1, 1], "body": {"atom": 0}}},
+      "positions": [{"time": "0", "atoms": [true]}, {"time": "1", "atoms": [true]}, {"time": "1", "atoms": [false]}],
+      "end": "time-lock",
+      "value": 0,
+      "derivation": "Position 0 alone is at offset 0; its targets at 1 include position 2, without atom 0: 0."
+    }
+  ],
+  "tails": [
+    {
+      "name": "FR-196-AC-19 minimum",
+      "formula": {"op": "always", "interval": [0, 4], "body": {"op": "eventually", "interval": [2, 2], "body": {"atom": 0}}},
+      "model": [{"cap": 3, "place": "i0"}],
+      "letter": [true],
+      "clocked": [],
+      "residual": "[\"and\",[\"always\",\"0\",\"1\",\"0\"],[\"eventually\",\"1\",\"0\",\"0\"],[\"eventually\",\"1\",\"1\",\"0\"]]",
+      "optimization": "minimum",
+      "limit": 100000,
+      "expect": {"value": 0, "layer": 0, "stop": "a"},
+      "derivation": "Retx's x is reset at the delivery at 1 (cap 3: constants 1 and 2). Delays alone take the eventually obligation started at 0 (elapsed 1) past 2 with no stutter, so the reject residual is in L_0 (FR-196-AC-19). No count is stated: item 6's count of this search is not derived by hand (AC-19 takes its N from an instrumented run)."
+    },
+    {
+      "name": "FR-196-AC-19 maximum",
+      "formula": {"op": "always", "interval": [0, 4], "body": {"op": "eventually", "interval": [2, 2], "body": {"atom": 0}}},
+      "model": [{"cap": 3, "place": "i0"}],
+      "letter": [true],
+      "clocked": [],
+      "residual": "[\"and\",[\"always\",\"0\",\"1\",\"0\"],[\"eventually\",\"1\",\"0\",\"0\"],[\"eventually\",\"1\",\"1\",\"0\"]]",
+      "optimization": "maximum",
+      "limit": 100000,
+      "expect": {"value": 1, "layer": 5, "stop": "a"},
+      "derivation": "The obligations need positions at 2 (from 0) and 3 (from the delivery at 1); every stutter at t <= 4 starts one needing a position at t + 2. Stutters at 2, 3, 4, 5 and 6 meet all, and no set of fewer does: a stutter at 2 needs one at 4, which needs one at 6, and one at 3 needs one at 5. So accept is first reached with 5 stutters (FR-196-AC-19). No count is stated: item 6's count of this search is not derived by hand (AC-19 takes its N from an instrumented run)."
+    },
+    {
+      "name": "in F, the target in L_1",
+      "formula": {"op": "eventually", "interval": [1, 2], "body": {"atom": 0}},
+      "model": [],
+      "letter": [true],
+      "clocked": [],
+      "residual": "[\"eventually\",\"0\",\"0\",\"0\"]",
+      "optimization": "maximum",
+      "limit": 100000,
+      "expect": {"value": 1, "layer": 1, "stop": "a", "count": 8},
+      "derivation": "Folding leaves the obligation (atom 0 is tail-true, which folds no eventually). L_0, by delays alone from idle-ready at elapsed i0: idle-ready i0, idle-delayed o0.1, i1, o1.1, i2 and the idle-delayed reject past 2: 6 keys. L_1: a stutter at idle-delayed o0.1 is outside [1, 2] and leaves the obligation (idle-ready o0.1, new); at i1, o1.1 or i2 it meets atom 0 (idle-ready accept, new); their delays reach only L_0 keys: 2 keys. Accept is in L_1: value 1, count 6 + 2 = 8."
+    },
+    {
+      "name": "in F, folded at entry",
+      "formula": {"op": "eventually", "interval": [1, 2], "body": {"atom": 0}},
+      "model": [],
+      "letter": [false],
+      "clocked": [],
+      "residual": "[\"eventually\",\"0\",\"0\",\"0\"]",
+      "optimization": "minimum",
+      "limit": 100000,
+      "expect": {"value": 0, "layer": 0, "stop": "a", "count": 1},
+      "derivation": "Atom 0 is tail-false, so the pending eventually folds to reject: the start is the target. L_0 is the start alone: value 0, count 1."
+    },
+    {
+      "name": "outside F (a clock atom), every layer explored",
+      "formula": {"op": "eventually", "interval": [0, 2], "body": {"atom": 0}},
+      "model": [],
+      "letter": [false],
+      "clocked": [0],
+      "residual": "[\"eventually\",\"0\",\"0\",\"0\"]",
+      "optimization": "maximum",
+      "limit": 100000,
+      "expect": {"value": 0, "layer": 1, "stop": "b", "count": 10},
+      "derivation": "Atom 0 carries a clock atom, so it has no tail truth and nothing folds; it is false at every tail position. L_0: idle-ready i0, idle-delayed o0.1, i1, o1.1, i2 and the idle-delayed reject: 6 keys. L_1: each stutter at a pending idle-delayed state reads atom 0 false and leaves the obligation: idle-ready o0.1, i1, o1.1, i2, 4 new keys, whose delays reach only L_0 keys. L_2 is empty, as L_1 holds no idle-delayed state: stop (b), the maximum's other value 0, count 6 + 4 = 10."
+    },
+    {
+      "name": "outside F, the limit equal to the count",
+      "formula": {"op": "eventually", "interval": [0, 2], "body": {"atom": 0}},
+      "model": [],
+      "letter": [false],
+      "clocked": [0],
+      "residual": "[\"eventually\",\"0\",\"0\",\"0\"]",
+      "optimization": "maximum",
+      "limit": 10,
+      "expect": {"value": 0, "layer": 1, "stop": "b", "count": 10},
+      "derivation": "The same search counts 10 keys, which does not exceed a limit of 10 (item 6 stops only when the count exceeds it), so (b) decides as above: value 0, count 10. With the limit 9 beside it, this pins the boundary as AC-19 does with N-1 and N."
+    },
+    {
+      "name": "outside F, stopped by the limit",
+      "formula": {"op": "eventually", "interval": [0, 2], "body": {"atom": 0}},
+      "model": [],
+      "letter": [false],
+      "clocked": [0],
+      "residual": "[\"eventually\",\"0\",\"0\",\"0\"]",
+      "optimization": "maximum",
+      "limit": 9,
+      "expect": "limit",
+      "derivation": "The search above needs 10 keys before (b) decides it; with 9 its count exceeds the limit first: stop (d), exact_prob.max_states."
+    }
+  ]
+}

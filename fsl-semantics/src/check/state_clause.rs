@@ -18,36 +18,40 @@
 //! [`StateClauseForm`]: fsl_forms::StateClauseForm
 //! [`PackageDeclarations::check`]: super::PackageDeclarations::check
 
+use crate::check::Edge;
 use filament_checked::node::{AuthoredBound, NodeKind};
-use fsl_foundation::source::node_table::{DebugTable, DebugWith, NodeKeyDebug, standalone};
+use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{EffectiveId, Identifier, NodeKey, Origin, ValueType};
-use fsl_forms::{ClauseKind, DeclarationSpans, Expression, StateClauseKind};
-use fsl_foundation::bound::DomainKey;
+use filament_semantic_value::bound::DomainKey;
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_forms::{ClauseKind, DeclarationSpans, Expression};
 use fsl_foundation::diagnostic::{StageFailure, Staged};
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 
-use super::check::{Signatures, StateContext, Typer, bind_parameters};
-use super::claims::{RequirementRecord, wire};
+use super::check::{bind_parameters, Signatures, StateContext, Typer};
+use super::claims::{wire, RequirementRecord};
 use super::facts::{CheckedFacts, Definedness};
 use super::ir::{CheckedBody, CheckedNode, DispatchTable};
 use super::lowering::{AdmittedModel, LoweredClause};
 use super::observation::Observations;
-use super::references::{ModelReferences, body_objects};
-use super::refusal::{CheckCause, CheckRefusal, KeyFault};
+use super::references::{body_objects, ModelReferences};
+use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::{Capability, Scope};
 use crate::family::{
-    CheckContext, CheckOutcome, ClaimExtent, ClassifyFailure, FamilyContract, Requirements,
-    classify_domains, classify_extent,
+    classify_domains, classify_extent, CheckContext, CheckOutcome, ClaimExtent, ClassifyFailure,
+    FamilyContract, Requirements,
 };
 use crate::model::clause_observation::Observation;
+use crate::model::domain_package::DomainPackageRecord;
 use crate::model::operation::OperationDeclaration;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::bound::DomainKind;
+use ix_trace_rs::implements;
 
 /// The observation a clause of `kind` reads (FR-104, FR-107): `current`
 /// for an invariant or constraint, `pre` for a precondition, `post` for a
@@ -75,7 +79,7 @@ pub struct ClauseOperation {
 
 /// FR-115 (ADR-017 PF-3): a `Frame` selection's operation, resolved once
 /// against a checked package by
-/// [`CheckedGraph::resolve_operation`](super::CheckedGraph::resolve_operation):
+/// [`FslCheckedGraph::resolve_operation`](super::FslCheckedGraph::resolve_operation):
 /// the object type's declaration key, which carries its domain package, and
 /// the operation's identifier, looked up under that key. Its fields are
 /// private, so no other path builds one:
@@ -85,6 +89,11 @@ pub struct ClauseOperation {
 ///     object: todo!(),
 ///     operation: todo!(),
 /// };
+/// ```
+/// Its public name remains usable outside the checker:
+/// ```no_run
+/// use fsl_semantics::check::OperationSelection;
+/// fn holds(selection: OperationSelection) -> OperationSelection { selection }
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OperationSelection {
@@ -212,7 +221,7 @@ pub struct StateClauseDeclaration {
     /// member as well as the resolved operation declaration.
     pub authored_operation: Option<String>,
     /// The profile selection the clause's `using` alias resolved to.
-    pub selection: ProfileSelection,
+    pub selection: AuthoredProfileSelection,
     /// The context object type `M::T`, by its effective identity.
     pub context: EffectiveId,
     /// The operation a `pre` or `post` clause names; `None` for an
@@ -265,8 +274,10 @@ impl StateClauseDeclaration {
 }
 
 /// Whether `selection`'s requires closure includes the complete-value layer.
-pub(crate) fn is_complete_value(selection: &ProfileSelection) -> bool {
-    let Some(layer) = crate::value::layer::HeaderLayer::from_identity(&selection.identity) else {
+pub(crate) fn is_complete_value(selection: &AuthoredProfileSelection) -> bool {
+    let Some(layer) =
+        crate::value::layer::HeaderLayer::from_identity(&selection.selection.identity)
+    else {
         return false;
     };
     crate::value::layer::HeaderLayer::closure(&[layer])
@@ -354,13 +365,13 @@ enum FunctionGraph<'a> {
         functions: &'a [&'a CheckedBody],
     },
     Imported {
-        graph: &'a super::CheckedGraph,
+        graph: &'a super::FslCheckedGraph,
         package: &'a str,
     },
 }
 
 impl<'a> FunctionGraph<'a> {
-    fn imported(self, callee: &NodeKey) -> Option<&'a super::CheckedGraph> {
+    fn imported(self, callee: &NodeKey) -> Option<&'a super::FslCheckedGraph> {
         match self {
             Self::Local { scope, .. } => scope.imported_graph(callee),
             Self::Imported { graph, .. } => graph.scope.imported_graph(callee),
@@ -375,7 +386,7 @@ enum FunctionTarget<'a> {
         index: usize,
     },
     Imported {
-        graph: &'a super::CheckedGraph,
+        graph: &'a super::FslCheckedGraph,
         package: &'a str,
         index: usize,
     },
@@ -505,7 +516,7 @@ pub(crate) fn check_type_invariant<'a>(
     declarations: &ClauseDeclarations<'a>,
     functions: &[&CheckedBody],
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-) -> Result<(super::type_invariant::CheckedTypeInvariant, u64), CheckRefusal> {
+) -> Result<(super::type_invariant::CheckedTypeInvariant, u64), SemanticCheckRefusal> {
     let typed = check_clause(
         &invariant.view(),
         declarations,
@@ -518,7 +529,7 @@ pub(crate) fn check_type_invariant<'a>(
     if matches!(invariant.self_type, ValueType::Composite(_))
         && reads_object_through_calls(typed.body.root(), declarations.scope, functions)
     {
-        return Err(invariant.refusal(CheckRefusal {
+        return Err(invariant.refusal(SemanticCheckRefusal {
             location: declarations.location.clone(),
             cause: Box::new(CheckCause::ObjectReadInValueInvariant),
         }));
@@ -611,6 +622,12 @@ impl PopulationDomain {
     /// from the subject's universe (FR-125 Instancing).
     pub fn object(&self) -> EffectiveId {
         self.object.clone()
+    }
+
+    /// The authored maximum that makes this population domain bounded.
+    #[implements("FR-940-AC-54")]
+    pub fn maximum(&self) -> Option<u64> {
+        self.maximum
     }
 }
 
@@ -805,12 +822,13 @@ fn walked_bound(
 }
 
 /// `refusal`'s cause attributed to the `StateModel` family.
-fn state_model_refusal(refusal: CheckRefusal) -> CheckRefusal {
-    CheckRefusal {
+fn state_model_refusal(refusal: SemanticCheckRefusal) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
         location: refusal.location,
-        cause: Box::new(CheckCause::StateModel(Box::new(
+        cause: Box::new(CheckCause::StateModel(Edge::new(
             super::state_model::StateModelRefusal {
                 cause: *refusal.cause,
+                absent_dereferenced_model_field: false,
                 receiver: None,
             },
         ))),
@@ -824,13 +842,13 @@ fn ambiguous_population(
     object: EffectiveId,
     populations: &[DeclarationKey],
     location: &Location,
-) -> CheckRefusal {
+) -> SemanticCheckRefusal {
     let name = scope
         .types()
         .object_type(object)
         .map_or_else(String::new, |declaration| declaration.name().to_owned());
     let populations: Vec<&str> = populations.iter().map(|key| key.node.as_str()).collect();
-    CheckRefusal {
+    SemanticCheckRefusal {
         location: location.clone(),
         cause: Box::new(CheckCause::AmbiguousName {
             name: format!("{name} ({})", populations.join(", ")),
@@ -842,14 +860,14 @@ fn ambiguous_population(
 impl FamilyContract for ProtocolClauseFamily {
     type Form = StateClauseDeclaration;
     type Checked = TypedStateClause;
-    type Cause = CheckRefusal;
+    type Cause = SemanticCheckRefusal;
     type Declarations<'a> = ClauseDeclarations<'a>;
     type Claim = ClauseClaim;
 
     fn check<'a>(
         form: &StateClauseDeclaration,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> CheckOutcome<TypedStateClause, CheckRefusal> {
+    ) -> CheckOutcome<TypedStateClause, SemanticCheckRefusal> {
         let declarations = cx.declarations();
         // FR-391: a unit-level state clause's body is a population position.
         let named = super::check::NamedScope::of(
@@ -880,13 +898,13 @@ impl FamilyContract for ProtocolClauseFamily {
 fn parent_slot_refusal(
     failure: super::lowering::ParentSlotFailure,
     location: &Location,
-) -> CheckRefusal {
+) -> SemanticCheckRefusal {
     use super::lowering::ParentSlotFailure;
     let cause = match failure {
         ParentSlotFailure::Incomplete(incomplete) => CheckCause::ModelIncomplete(incomplete),
         ParentSlotFailure::Pending(failure) => super::pending_refusal(failure),
     };
-    CheckRefusal {
+    SemanticCheckRefusal {
         location: location.clone(),
         cause: Box::new(cause),
     }
@@ -900,7 +918,7 @@ pub(crate) fn check_operation_clause<'a>(
     clause: &super::operation_clause::OperationClauseDeclaration,
     declarations: &ClauseDeclarations<'a>,
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-) -> Result<TypedStateClause, CheckRefusal> {
+) -> Result<TypedStateClause, SemanticCheckRefusal> {
     check_clause(
         &clause.view(),
         declarations,
@@ -915,7 +933,7 @@ pub(crate) fn check_clause(
     form: &ClauseView<'_>,
     input: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, Scope>,
-) -> Result<TypedStateClause, CheckRefusal> {
+) -> Result<TypedStateClause, SemanticCheckRefusal> {
     check_clause_in(form, input, cx, None)
 }
 
@@ -927,7 +945,7 @@ pub(crate) fn check_clause_named(
     input: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, Scope>,
     named: super::check::NamedScope,
-) -> Result<TypedStateClause, CheckRefusal> {
+) -> Result<TypedStateClause, SemanticCheckRefusal> {
     check_clause_in(form, input, cx, Some(named))
 }
 
@@ -939,7 +957,7 @@ fn check_clause_in(
     input: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, Scope>,
     named: Option<super::check::NamedScope>,
-) -> Result<TypedStateClause, CheckRefusal> {
+) -> Result<TypedStateClause, SemanticCheckRefusal> {
     check_clause_typed(form, input, cx, named).map_err(|refusal| {
         // FR-056-AC-43: a clause naming a parameter of its operation that has
         // no checked type reaches an untyped member, not a missing name.
@@ -971,7 +989,7 @@ fn check_clause_in(
                 )))
             });
         match untyped {
-            Some(cause) => CheckRefusal {
+            Some(cause) => SemanticCheckRefusal {
                 location: refusal.location,
                 cause: Box::new(cause),
             },
@@ -985,7 +1003,7 @@ fn check_clause_typed(
     input: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, Scope>,
     named: Option<super::check::NamedScope>,
-) -> Result<TypedStateClause, CheckRefusal> {
+) -> Result<TypedStateClause, SemanticCheckRefusal> {
     let location = input.location;
     let mut nodes = input.nodes_used;
     let (parameters, has_result) = form.parameters();
@@ -1032,9 +1050,41 @@ fn check_clause_typed(
         self_slot: 0,
         result_slot: has_result.then_some(1),
     });
-    let body = typer.infer(form.body, Some(&ValueType::Boolean), location)?;
+    // FSpec FR-154-AC-31: the fields a postcondition's operation modifies,
+    // with the unit bounds of each, for its assignments `self.f = c`.
+    let mut assigned = Vec::new();
+    if let (StateClauseKind::Postcondition, Some(operation)) = (form.kind, form.operation) {
+        for key in operation.declaration.effect().written_fields() {
+            let bounds = input.scope.field_bounds(&key.node);
+            if bounds.is_empty() {
+                continue;
+            }
+            for model in input.models {
+                let (Some(name), Some(DomainPackageRecord::FieldMember(field))) = (
+                    model.original_member_name(key),
+                    model.declaration_record(key),
+                ) else {
+                    continue;
+                };
+                if let Some(owner) = model.object_type_id(&field.owner) {
+                    assigned.push((
+                        filament_semantic_value::declaration::FieldRef {
+                            owner,
+                            name: name.to_owned(),
+                        },
+                        bounds.to_vec(),
+                    ));
+                }
+            }
+        }
+    }
+    let body = if assigned.is_empty() {
+        typer.infer(form.body, Some(&ValueType::Boolean), location)?
+    } else {
+        typer.infer_assigning(form.body, Some(&ValueType::Boolean), location, &assigned)?
+    };
     if body.root().value_type() != &ValueType::Boolean {
-        return Err(CheckRefusal {
+        return Err(SemanticCheckRefusal {
             location: location.clone(),
             cause: Box::new(CheckCause::NonBooleanRoot),
         });
@@ -1101,9 +1151,7 @@ fn check_clause_typed(
         }
     }
     let mut body = body;
-    for (id, bound) in linked {
-        body.link_population(id, bound);
-    }
+    body.link_populations(linked);
     let mut claims = vec![ClauseClaim {
         subject: ClaimSubject::Clause,
         populations: clause_populations.into_iter().collect(),
@@ -1417,7 +1465,7 @@ pub(crate) fn operation_reference(operation: &ClauseOperation) -> (EffectiveId, 
 
 /// `domain`'s ADR-012 §15.7 key, `object` being its member type's
 /// `model`/`object_type` node: the one place a population's key is built,
-/// for a requirement record and for `CheckedGraph::population_domain`
+/// for a requirement record and for `FslCheckedGraph::population_domain`
 /// alike.
 pub(crate) fn population_key(
     domain: &PopulationDomain,
@@ -1440,13 +1488,16 @@ pub(crate) fn population_key(
 /// rather than hand-built, so a state clause's or an attempt's
 /// resource-exhausted refusal carries the same kind and region a
 /// function's would.
-pub(crate) fn classify_refusal(failure: ClassifyFailure, location: &Location) -> CheckRefusal {
+pub(crate) fn classify_refusal(
+    failure: ClassifyFailure,
+    location: &Location,
+) -> SemanticCheckRefusal {
     match failure {
-        ClassifyFailure::Limit(exceeded) => CheckRefusal {
+        ClassifyFailure::Limit(exceeded) => SemanticCheckRefusal {
             location: location.clone(),
             cause: Box::new(super::limit_cause(&exceeded)),
         },
-        ClassifyFailure::Fault(fault) => CheckRefusal {
+        ClassifyFailure::Fault(fault) => SemanticCheckRefusal {
             location: location.clone(),
             cause: Box::new(CheckCause::InternalFault(Box::new(
                 KeyFault::UnclassifiedExtent(fault),
@@ -1470,7 +1521,7 @@ pub(crate) fn frame_record(
     types: &TypeEnvironment,
     position_limit: u64,
     location: &Location,
-) -> Result<RequirementRecord, CheckRefusal> {
+) -> Result<RequirementRecord, SemanticCheckRefusal> {
     let receiver = ValueType::Reference(operation.declaring.clone());
     let mut roots: Vec<(NodeKey, &ValueType)> = vec![(frame.clone(), &receiver)];
     roots.extend(
@@ -1529,7 +1580,7 @@ pub(crate) fn clause_records(
     types: &TypeEnvironment,
     position_limit: u64,
     location: &Location,
-) -> Result<Vec<KeyedClaim>, CheckRefusal> {
+) -> Result<Vec<KeyedClaim>, SemanticCheckRefusal> {
     let object_of = |object: EffectiveId| {
         clause
             .population_types
@@ -1537,7 +1588,7 @@ pub(crate) fn clause_records(
             .position(|named| *named == object)
             .and_then(|at| lowered.population_objects.get(at).cloned())
     };
-    let unkeyable = || CheckRefusal {
+    let unkeyable = || SemanticCheckRefusal {
         location: location.clone(),
         cause: Box::new(CheckCause::InternalFault(Box::new(
             KeyFault::UnkeyableRequirements,
@@ -1577,11 +1628,12 @@ pub(crate) fn clause_records(
                 .map_err(classify)?;
                 // FSL FR-962: an `invariant` clause's record is the one
                 // `operation-contract` form EN-1 may decide.
-                let record = if form.kind == fsl_forms::StateClauseKind::Invariant {
-                    record.of_invariant_clause()
-                } else {
-                    record
-                };
+                let record =
+                    if form.kind == filament_semantic_value::temporal::StateClauseKind::Invariant {
+                        record.of_invariant_clause()
+                    } else {
+                        record
+                    };
                 keyed.push(KeyedClaim {
                     node: clause_key.clone(),
                     origin: claim.clone(),
@@ -1613,7 +1665,7 @@ pub(crate) fn clause_records(
     Ok(keyed)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::Role;
     use ix_trace_rs::trace;

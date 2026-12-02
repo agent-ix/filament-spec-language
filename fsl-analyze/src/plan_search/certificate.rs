@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-650's `potential` and `closure` certificates: the writer the
 //! search calls after a complete exploration, and the core checker
-//! ([`check`]), which re-derives every entry's successors through
+//! (`check`), which re-derives every entry's successors through
 //! [`ModelSystem`] and re-evaluates goal, policy and objective itself.
 
 use filament_exact::{Cancel, Rational};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
+use ix_trace_rs::implements;
 
 use super::{
     limit_reached, zero, MonitorStep, NodeKey, ObjectiveKind, PlanLengths, PlanLimit, PlanRules,
@@ -82,6 +83,7 @@ pub enum CertificateOutcome {
 pub struct Entry {
     key: NodeKey,
     state: ModelSimState,
+    scenarios: Vec<super::PlanScenario>,
     monitors: Vec<Vec<u8>>,
     /// The entry that admitted this node and the step, for re-reading the
     /// node's representative prefix.
@@ -217,9 +219,10 @@ pub(crate) fn write<R: PlanRules>(
                         .map_err(super::stop_cause)?,
                 ),
                 state: node.state.clone(),
+                scenarios: node.scenarios.clone(),
                 monitors: search
                     .rules
-                    .copy_policy_states(&node.monitors)
+                    .copy_policy_states(&node.key.monitors)
                     .map_err(super::stop_cause)?,
                 parent: node
                     .parent
@@ -312,6 +315,7 @@ impl CheckMeter<'_> {
 /// # Errors
 /// [`PlanStopCause`] when `max_check_work`, the evaluation meter or a
 /// cancellation stops the check before a verdict.
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 pub(crate) fn check<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
@@ -363,8 +367,23 @@ pub(crate) fn check<R: PlanRules>(
     let Some(first) = entries.first() else {
         return reject(CertificateRule::Initial, 0);
     };
-    let start_key = system.state_key(&start).map(|(key, _)| key).ok();
-    if start_key.as_ref() != Some(&first.key.state)
+    let start_key_matches = if rules.probabilistic() {
+        let scenario = super::distribution::initial(start.clone(), monitors.clone());
+        super::distribution::key(
+            system,
+            std::slice::from_ref(&scenario),
+            limits.get(PlanLimit::MaxStateKeyBytes),
+        )
+        .is_ok_and(|key| key == first.key.state)
+    } else {
+        system
+            .state_key(
+                &start,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .is_ok_and(|(key, _)| key == first.key.state)
+    };
+    if !start_key_matches
         || rules
             .compare_policy_states(&monitors, &first.monitors)
             .map_err(super::stop_cause)?
@@ -379,15 +398,67 @@ pub(crate) fn check<R: PlanRules>(
         // The entry's stored state is the state its key names, and (past
         // entry 0) its parent record names an earlier entry that records
         // the step into it.
-        match system.state_key(&entry.state) {
-            Ok((key, _)) if key == entry.key.state => {}
-            _ => return reject(CertificateRule::Closure, index),
+        if rules.probabilistic() {
+            let matches = super::distribution::key(
+                system,
+                &entry.scenarios,
+                limits.get(PlanLimit::MaxStateKeyBytes),
+            )
+            .is_ok_and(|key| key == entry.key.state)
+                && entry
+                    .scenarios
+                    .first()
+                    .and_then(|scenario| scenario.outcomes.first())
+                    .is_some_and(|outcome| {
+                        system
+                            .state_key(
+                                &outcome.state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
+                            .is_ok_and(|(key, _)| {
+                                system
+                                    .state_key(
+                                        &entry.state,
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                    )
+                                    .is_ok_and(|(representative, _)| key == representative)
+                            })
+                    });
+            if !matches {
+                return reject(CertificateRule::Closure, index);
+            }
+        } else {
+            match system.state_key(
+                &entry.state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ) {
+                Ok((key, _)) if key == entry.key.state => {}
+                _ => return reject(CertificateRule::Closure, index),
+            }
         }
         if index > 0 && !parent_records(entries, index) {
             return reject(CertificateRule::Closure, index);
         }
         let (states, steps) = prefix(entries, index);
         if entry.key.depth >= lengths.max() {
+            continue;
+        }
+        if rules.probabilistic() {
+            if !check_probabilistic_successors(ProbabilisticSuccessorContext {
+                system,
+                rules,
+                entry,
+                index,
+                entries,
+                states: &states,
+                steps: &steps,
+                certificate,
+                meter: &mut meter,
+                limits,
+                cancel,
+            })? {
+                return reject(CertificateRule::Closure, index);
+            }
             continue;
         }
         let native = rules.native_operations();
@@ -425,6 +496,20 @@ pub(crate) fn check<R: PlanRules>(
                                     return Control::Stop;
                                 }
                             };
+                            let prefix = super::PlanView {
+                                states: &states,
+                                steps: &steps,
+                                scenarios: &[],
+                                probability: None,
+                            };
+                            let step = match rules.prepare_step(&prefix, &step, state) {
+                                Ok(Some(step)) => step,
+                                Ok(None) => return Control::Continue,
+                                Err(stop) => {
+                                    denied = Some(super::stop_cause(stop));
+                                    return Control::Stop;
+                                }
+                            };
                             let key = match rules.step_key(&step) {
                                 Ok(key) => key,
                                 Err(stop) => {
@@ -440,9 +525,16 @@ pub(crate) fn check<R: PlanRules>(
                             Control::Stop
                         }
                     },
-                    Event::Undetermined { outcome, .. } => match outcome {
+                    Event::Undetermined {
+                        outcome, clause, ..
+                    } => match outcome {
                         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
-                            Control::Continue
+                            // No disabled invocation (ADR-018 UE-6).
+                            denied = Some(PlanStopCause::ContractUndefined {
+                                clause: clause.to_owned(),
+                                state: entry.key.state.clone(),
+                            });
+                            Control::Stop
                         }
                         ClauseOutcome::Incomplete(incomplete) => {
                             denied = Some(PlanStopCause::LimitReached {
@@ -450,6 +542,10 @@ pub(crate) fn check<R: PlanRules>(
                                 value: incomplete.limit,
                                 setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
                             });
+                            Control::Stop
+                        }
+                        ClauseOutcome::FamilyIncomplete(cause) => {
+                            denied = Some(PlanStopCause::FamilySemanticIncomplete(cause.clone()));
                             Control::Stop
                         }
                         ClauseOutcome::KernelRefused(_)
@@ -484,6 +580,18 @@ pub(crate) fn check<R: PlanRules>(
                 Ok(expansion) => expansion,
                 Err(_) => return reject(CertificateRule::Closure, index),
             };
+            // A contract conjunction with no value is no disabled step
+            // (ADR-018 UE-6): a derivation resting on it is not a proof.
+            if let Some(contract) = expansion
+                .findings
+                .iter()
+                .find_map(fsl_eval::simulation::model::ModelFinding::undefined_contract)
+            {
+                return Err(PlanStopCause::ContractUndefined {
+                    clause: contract.clause,
+                    state: entry.key.state.clone(),
+                });
+            }
             derived = expansion
                 .successors
                 .into_iter()
@@ -538,6 +646,8 @@ pub(crate) fn check<R: PlanRules>(
                 let view = PlanView {
                     states: &extended_states,
                     steps: &extended_steps,
+                    scenarios: &[],
+                    probability: None,
                 };
                 let Some(cost) = rules
                     .step_cost_typed(&view, extended_steps.len() - 1)
@@ -566,7 +676,10 @@ pub(crate) fn check<R: PlanRules>(
             let Some(successor) = entries.get(*target) else {
                 return reject(CertificateRule::Closure, index);
             };
-            let Ok((state_key, _)) = system.state_key(&state) else {
+            let Ok((state_key, _)) = system.state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ) else {
                 return reject(CertificateRule::Closure, index);
             };
             // With no cost dominance the node keeps its accumulated value,
@@ -609,9 +722,15 @@ pub(crate) fn check<R: PlanRules>(
     for (index, entry) in entries.iter().enumerate() {
         let (states, steps) = prefix(entries, index);
         let mut goal = lengths.contains(entry.key.depth)
-            && goal_holds(rules, &states, &steps, &entry.monitors)?;
+            && goal_holds(rules, &states, &steps, &entry.monitors, &entry.scenarios)?;
         let value = if goal {
-            objective_value(rules, certificate.objective, &states, &steps)?
+            objective_value(
+                rules,
+                certificate.objective,
+                &states,
+                &steps,
+                &entry.scenarios,
+            )?
         } else {
             None
         };
@@ -649,6 +768,8 @@ pub(crate) fn check<R: PlanRules>(
             .objective_offset(&PlanView {
                 states: std::slice::from_ref(&start),
                 steps: &[],
+                scenarios: &[],
+                probability: None,
             })
             .map_err(super::stop_cause)?;
         let initial = match first.value.as_ref().zip(offset) {
@@ -662,6 +783,246 @@ pub(crate) fn check<R: PlanRules>(
         }
     }
     Ok(CertificateOutcome::Accepted)
+}
+
+/// The arguments needed to independently check one probabilistic entry.
+struct ProbabilisticSuccessorContext<'a, 's, 'c, R> {
+    system: &'a ModelSystem<'s>,
+    rules: &'a mut R,
+    entry: &'a Entry,
+    index: usize,
+    entries: &'a [Entry],
+    states: &'a [ModelSimState],
+    steps: &'a [super::PlanStep],
+    certificate: &'a Certificate,
+    meter: &'a mut CheckMeter<'c>,
+    limits: PlanSearchLimits,
+    cancel: &'a Cancel,
+}
+
+/// Re-derive one probabilistic entry's fixed actions and complete weighted
+/// successor scenarios independently of search (FSpec FR-809).
+#[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+fn check_probabilistic_successors<R: PlanRules>(
+    context: ProbabilisticSuccessorContext<'_, '_, '_, R>,
+) -> Result<bool, PlanStopCause> {
+    let ProbabilisticSuccessorContext {
+        system,
+        rules,
+        entry,
+        index,
+        entries,
+        states,
+        steps,
+        certificate,
+        meter,
+        limits,
+        cancel,
+    } = context;
+    let actions = match super::distribution::common_actions(system, &entry.scenarios, cancel) {
+        Ok(actions) => actions,
+        Err(super::distribution::AdvanceError::Expansion(stop)) => {
+            return Err(match super::expansion_stop(stop, system) {
+                super::Stop::Cause(cause) => cause,
+                super::Stop::Error(_) | super::Stop::Negative(_) => PlanStopCause::LimitReached {
+                    limit: "model-expansion",
+                    value: 0,
+                    setting: "model-expansion".to_owned(),
+                },
+            });
+        }
+        Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
+            return Err(PlanStopCause::FamilySemanticIncomplete(cause));
+        }
+        Err(super::distribution::AdvanceError::Undecided { state, clause }) => {
+            if let Some(clause) = clause {
+                return Err(PlanStopCause::ContractUndefined { clause, state });
+            }
+            return Ok(false);
+        }
+        Err(super::distribution::AdvanceError::StateKey) => return Ok(false),
+    };
+    let prefix_total = if certificate.objective == ObjectiveKind::StepSum {
+        let Some(total) = step_total(rules, states, steps)? else {
+            return Ok(false);
+        };
+        Some(total)
+    } else {
+        None
+    };
+    let mut records = 0_usize;
+    for action in actions {
+        meter.charge()?;
+        let Some(draw) = action.draws.first() else {
+            continue;
+        };
+        let candidate = match super::PlanStep::from_action(&action, draw, system) {
+            Ok(step) => step,
+            Err(stop) => return Err(super::stop_cause(stop)),
+        };
+        let mut scenarios = match super::distribution::advance_scenarios(
+            system,
+            &entry.scenarios,
+            &action.identity,
+            cancel,
+        ) {
+            Ok(Some(scenarios)) => scenarios,
+            Ok(None) => return Ok(false),
+            Err(super::distribution::AdvanceError::Expansion(stop)) => {
+                return Err(match super::expansion_stop(stop, system) {
+                    super::Stop::Cause(cause) => cause,
+                    super::Stop::Error(_) | super::Stop::Negative(_) => {
+                        PlanStopCause::LimitReached {
+                            limit: "model-expansion",
+                            value: 0,
+                            setting: "model-expansion".to_owned(),
+                        }
+                    }
+                });
+            }
+            Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
+                return Err(PlanStopCause::FamilySemanticIncomplete(cause));
+            }
+            Err(super::distribution::AdvanceError::Undecided { state, clause }) => {
+                if let Some(clause) = clause {
+                    return Err(PlanStopCause::ContractUndefined { clause, state });
+                }
+                return Ok(false);
+            }
+            Err(super::distribution::AdvanceError::StateKey) => return Ok(false),
+        };
+        let mut admissible = true;
+        for scenario in &mut scenarios {
+            for outcome in &mut scenario.outcomes {
+                match invariants_hold(system, &outcome.state)? {
+                    Some(true) => {}
+                    Some(false) => {
+                        admissible = false;
+                        break;
+                    }
+                    None => return Ok(false),
+                }
+                let mut next = rules.policy_states().map_err(super::stop_cause)?;
+                for (policy, monitor) in outcome.monitors.iter().enumerate() {
+                    match rules
+                        .policy_advance(policy, monitor, &outcome.state)
+                        .map_err(super::stop_cause)?
+                    {
+                        MonitorStep::Continue(state) => next.push(state),
+                        MonitorStep::Reject => {
+                            admissible = false;
+                            break;
+                        }
+                    }
+                }
+                if !admissible {
+                    break;
+                }
+                outcome.monitors = next;
+            }
+            if !admissible {
+                break;
+            }
+        }
+        if !admissible {
+            continue;
+        }
+        let representative = scenarios
+            .first()
+            .and_then(|scenario| scenario.outcomes.first())
+            .map(|outcome| outcome.state.clone())
+            .ok_or_else(|| PlanStopCause::LimitReached {
+                limit: "max_state_key_bytes",
+                value: limits.get(PlanLimit::MaxStateKeyBytes),
+                setting: "plan_search.max_state_key_bytes".to_owned(),
+            })?;
+        let prefix = PlanView {
+            states,
+            steps,
+            scenarios: &entry.scenarios,
+            probability: None,
+        };
+        let Some(step) = rules
+            .prepare_step(&prefix, &candidate, &representative)
+            .map_err(super::stop_cause)?
+        else {
+            continue;
+        };
+        let mut extended_states = states.to_vec();
+        extended_states.push(representative);
+        let mut extended_steps = steps.to_vec();
+        extended_steps.push(step.clone());
+        let (cost, accumulated) = if let Some(total) = &prefix_total {
+            let view = PlanView {
+                states: &extended_states,
+                steps: &extended_steps,
+                scenarios: &scenarios,
+                probability: None,
+            };
+            let Some(cost) = rules
+                .step_cost_typed(&view, extended_steps.len() - 1)
+                .map_err(super::stop_cause)?
+            else {
+                continue;
+            };
+            let Some(next) = rules
+                .extend_step_sum(&view, total, &cost)
+                .map_err(super::stop_cause)?
+            else {
+                continue;
+            };
+            (cost.value, Some(next.value))
+        } else {
+            (zero(), None)
+        };
+        records += 1;
+        let Some((_, target)) = entry
+            .successors
+            .iter()
+            .find(|(recorded, _)| *recorded == step)
+        else {
+            return Ok(false);
+        };
+        let Some(successor) = entries.get(*target) else {
+            return Ok(false);
+        };
+        let state_key =
+            super::distribution::key(system, &scenarios, limits.get(PlanLimit::MaxStateKeyBytes));
+        let Ok(state_key) = state_key else {
+            return Ok(false);
+        };
+        let next_monitors = scenarios
+            .first()
+            .and_then(|scenario| scenario.outcomes.first())
+            .map(|outcome| outcome.monitors.as_slice())
+            .unwrap_or_default();
+        let names_node = successor.key.state == state_key
+            && rules
+                .compare_policy_states(&successor.key.monitors, next_monitors)
+                .map_err(super::stop_cause)?
+                == std::cmp::Ordering::Equal
+            && successor.key.depth == entry.key.depth + 1
+            && successor.key.accumulated == entry.key.accumulated.as_ref().and(accumulated)
+            && (certificate.merges
+                || successor.parent.as_ref().map(|(parent, _)| *parent) == Some(index));
+        if !names_node {
+            return Ok(false);
+        }
+        if certificate.kind == CertificateKind::Potential {
+            let holds = match (&entry.value, &successor.value) {
+                (_, None) => true,
+                (None, Some(_)) => false,
+                (Some(pi), Some(rest)) => rules
+                    .add_objective_values(&cost, rest)
+                    .map_err(super::stop_cause)?
+                    .is_some_and(|through| *pi <= through),
+            };
+            if !holds {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(records == entry.successors.len())
 }
 
 /// Whether every state clause and invariant holds at `state`; `None` when
@@ -678,7 +1039,10 @@ fn invariants_hold(
         Ok(super::Admission::Violated) => Ok(Some(false)),
         Ok(super::Admission::Undetermined(invariant)) => {
             let key = system
-                .state_key(state)
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map(|(key, _)| key)
                 .unwrap_or_default();
             Err(PlanStopCause::InvariantUndetermined {
@@ -700,17 +1064,31 @@ fn objective_value<R: PlanRules>(
     kind: ObjectiveKind,
     states: &[ModelSimState],
     steps: &[super::PlanStep],
+    scenarios: &[super::PlanScenario],
 ) -> Result<Option<Rational>, PlanStopCause> {
     match kind {
         ObjectiveKind::General => rules
-            .objective(&PlanView { states, steps })
+            .objective(&PlanView {
+                states,
+                steps,
+                scenarios,
+                probability: None,
+            })
             .map_err(super::stop_cause),
         ObjectiveKind::StepSum => {
             let Some(sum) = step_total(rules, states, steps)? else {
                 return Ok(None);
             };
             rules
-                .step_sum_objective(&PlanView { states, steps }, &sum.value)
+                .step_sum_objective(
+                    &PlanView {
+                        states,
+                        steps,
+                        scenarios,
+                        probability: None,
+                    },
+                    &sum.value,
+                )
                 .map_err(super::stop_cause)
         }
     }
@@ -727,6 +1105,8 @@ fn step_total<R: PlanRules>(
         let view = PlanView {
             states: &states[..=index + 1],
             steps: &steps[..=index],
+            scenarios: &[],
+            probability: None,
         };
         let Some(cost) = rules
             .step_cost_typed(&view, index)
@@ -765,20 +1145,41 @@ fn goal_holds<R: PlanRules>(
     states: &[ModelSimState],
     steps: &[super::PlanStep],
     monitors: &[Vec<u8>],
+    scenarios: &[super::PlanScenario],
 ) -> Result<bool, PlanStopCause> {
-    let view = PlanView { states, steps };
+    let view = PlanView {
+        states,
+        steps,
+        scenarios,
+        probability: None,
+    };
     if !rules.goal(&view).map_err(super::stop_cause)? {
         return Ok(false);
     }
     let Some(last) = states.last() else {
         return Ok(false);
     };
-    for (policy, monitor) in monitors.iter().enumerate() {
-        if !rules
-            .policy_accepts(policy, monitor, last)
-            .map_err(super::stop_cause)?
-        {
-            return Ok(false);
+    if !scenarios.is_empty() {
+        for scenario in scenarios {
+            for outcome in &scenario.outcomes {
+                for (policy, monitor) in outcome.monitors.iter().enumerate() {
+                    if !rules
+                        .policy_accepts(policy, monitor, &outcome.state)
+                        .map_err(super::stop_cause)?
+                    {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+    } else {
+        for (policy, monitor) in monitors.iter().enumerate() {
+            if !rules
+                .policy_accepts(policy, monitor, last)
+                .map_err(super::stop_cause)?
+            {
+                return Ok(false);
+            }
         }
     }
     Ok(true)
@@ -800,4 +1201,255 @@ fn prefix(entries: &[Entry], mut index: usize) -> (Vec<ModelSimState>, Vec<super
     states.reverse();
     steps.reverse();
     (states, steps)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use filament_exact::{Cancel, Rational, ScalarLimits};
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use fsl_eval::simulation::model::{
+        ExpansionLimits, ModelSimulationRequest, PopulationUniverse,
+    };
+    use fsl_eval::simulation::TransitionSystem;
+    use fsl_foundation::SourceIdentity;
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::model::intake::{admit_unit, package_input};
+    use fsl_semantics::model::observation::{document_reference, DocumentRef, ObservationLimits};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    use super::*;
+    use crate::plan_search::{
+        Direction, MonitorStep, ObjectiveKind, PlanLengths, PlanRules, PlanSearchLimits, PlanStep,
+        PlanStopCause, PlanView, RuleStop,
+    };
+
+    struct Rules;
+
+    impl PlanRules for Rules {
+        type StepKey = ();
+
+        fn direction(&self) -> Direction {
+            Direction::Minimize
+        }
+
+        fn objective_kind(&self) -> ObjectiveKind {
+            ObjectiveKind::General
+        }
+
+        fn merges_prefixes(&self) -> bool {
+            false
+        }
+
+        fn step_key(&mut self, _: &PlanStep) -> Result<Self::StepKey, RuleStop> {
+            Ok(())
+        }
+
+        fn policy_count(&self) -> usize {
+            0
+        }
+
+        fn policy_start(&mut self, _: usize, _: &ModelSimState) -> Result<MonitorStep, RuleStop> {
+            unreachable!("the test has no policies")
+        }
+
+        fn policy_advance(
+            &mut self,
+            _: usize,
+            _: &[u8],
+            _: &ModelSimState,
+        ) -> Result<MonitorStep, RuleStop> {
+            unreachable!("the test has no policies")
+        }
+
+        fn policy_accepts(
+            &mut self,
+            _: usize,
+            _: &[u8],
+            _: &ModelSimState,
+        ) -> Result<bool, RuleStop> {
+            unreachable!("the test has no policies")
+        }
+
+        fn goal(&mut self, _: &PlanView<'_>) -> Result<bool, RuleStop> {
+            Ok(false)
+        }
+
+        fn step_cost(&mut self, _: &PlanView<'_>, _: usize) -> Result<Option<Rational>, RuleStop> {
+            Ok(Some(crate::plan_search::zero()))
+        }
+
+        fn objective(&mut self, _: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
+            Ok(None)
+        }
+    }
+
+    fn with_system(test: impl FnOnce(&ModelSystem<'_>, ModelSimState)) {
+        let domain = filament_specification::published_file(
+            "proposals/planning-v1/fixtures/counter/model.semantic-ir.json",
+        )
+        .expect("FSpec publishes the planning counter model");
+        let packages = package_input([domain]).expect("the model package admits");
+        let unit = b"language \"ix:native\" edition \"1-draft\";\n\
+            profile v = \"filament.value.complete/v1\";\n\
+            model M = \"example/plan-counter\";\n\
+            function q using v(x: Integer): Integer pure { 6 mod x }\n\
+            pre CanDivide using v on M::Counter::inc { q(self.value - 1) > 0 }\n";
+        let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
+            SourceIdentity::new("agent-ix", "qsl3561"),
+            "qsl3561.native",
+            unit,
+            fsl_cst::Limits::default(),
+        )
+        .expect("the unit parses");
+        assert!(
+            parsed.is_admissible(),
+            "S1 diagnostics: {:?}",
+            parsed.diagnostics()
+        );
+        let built = fsl_forms::build_unit(&parsed).expect("the unit forms build");
+        let models = admit_unit(
+            &built.selections().models,
+            &packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("the model selection admits")
+        .with_parsed_operation_clauses(|text| {
+            fsl_forms::parse_clause_text(
+                &fsl_cst::ParserContext::new(),
+                text,
+                fsl_cst::Limits::default(),
+            )
+        })
+        .expect("the operation clause parses");
+        let declarations = fsl_semantics::check::PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "qsl3561".to_owned(),
+            built,
+            models,
+            Vec::new(),
+        )
+        .expect("the unit assembles");
+        let graph = declarations
+            .check(
+                CheckMode::Kernel,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
+            .expect("the unit checks");
+        let package = fsl_package::CheckedPackage::link(graph);
+        let snapshot = json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": "test", "identity": "s0"},
+            "observation": "current",
+            "model": {"identity": "example/plan-counter"},
+            "anchor": {"kind": "initialization", "name": "start"},
+            "populations": [{
+                "population": "ix://example/plan-counter/counters",
+                "complete": true,
+                "objects": [{
+                    "key": "c",
+                    "type": "ix://example/plan-counter/Counter",
+                    "fields": {"value": {"integer": "1"}}
+                }]
+            }]
+        })
+        .to_string()
+        .into_bytes();
+        let reference = document_reference(&snapshot).expect("snapshot reference");
+        let snapshots = BTreeMap::from([(reference, snapshot)]);
+        let initial = vec![DocumentRef {
+            authority: "test".to_owned(),
+            identity: "s0".to_owned(),
+        }];
+        let system = ModelSystem::new(ModelSimulationRequest {
+            input: fsl_eval::simulation::model::ModelCheckInput::source(&package),
+            packages: &packages,
+            normalization: ModelNormalizationLimits::default(),
+            snapshots: &snapshots,
+            initial,
+            universes: vec![PopulationUniverse {
+                population: filament_checked::key::DeclarationKey {
+                    package: "example/plan-counter".to_owned(),
+                    node: "ix://example/plan-counter/counters".to_owned(),
+                },
+                keys: vec!["c".to_owned()],
+            }],
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: ScalarLimits {
+                integer_bits: 1 << 20,
+                decimal_digits: 1 << 20,
+                scale_expansion: 1 << 20,
+                text_input_bytes: 1 << 20,
+                text_scalars: 1 << 20,
+                normalized_scalars: 1 << 20,
+                unit_edges: 1 << 20,
+                value_occurrences: 1 << 20,
+                work_units: 1 << 30,
+                result_units: 1 << 30,
+            },
+            emit: fsl_package::EmitLimits::fixture(),
+        })
+        .expect("the model system admits");
+        let initial = system
+            .initial()
+            .into_iter()
+            .next()
+            .expect("one initial state");
+        test(&system, initial);
+    }
+
+    #[test]
+    #[trace("TC-2862", "FR-1012-AC-9")]
+    fn qsl3561_checker_reports_reachable_undefined_contract() {
+        with_system(|system, state| {
+            let key = system
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .expect("the initial state keys")
+                .0;
+            let certificate = Certificate {
+                kind: CertificateKind::Closure,
+                objective: ObjectiveKind::General,
+                merges: false,
+                entries: vec![Entry {
+                    key: super::super::NodeKey {
+                        state: key,
+                        monitors: Vec::new(),
+                        depth: 0,
+                        accumulated: None,
+                        prefix: None,
+                    },
+                    state,
+                    scenarios: Vec::new(),
+                    monitors: Vec::new(),
+                    parent: None,
+                    value: None,
+                    successors: Vec::<(PlanStep, usize)>::new(),
+                }],
+            };
+            let stop = check(
+                system,
+                &mut Rules,
+                &certificate,
+                PlanLengths::new(0, 1).expect("valid lengths"),
+                PlanSearchLimits::default(),
+                &Cancel::new(),
+                None,
+            )
+            .expect_err("the checker refuses its undefined reachable expansion");
+            assert!(matches!(
+                stop,
+                PlanStopCause::ContractUndefined { clause, .. } if clause == "CanDivide"
+            ));
+        });
+    }
 }

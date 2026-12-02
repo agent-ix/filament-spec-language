@@ -3,10 +3,13 @@
 
 use filament_exact::{Integer, IntegerInterval, ValueType};
 use fsl_foundation::Code;
+use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use super::overrides::{admit, effective_limits, refuse_request_clocks, RequestLimits, RunRoute};
 
 const DEFAULT_MAX_CANDIDATES: u64 = 10_000_000;
 const DEFAULT_MAX_WORK: u64 = 100_000_000;
@@ -266,6 +269,7 @@ pub(super) enum Direction {
 }
 
 impl Direction {
+    #[ix_trace_rs::string_edge]
     pub(super) fn parse(name: &str) -> Option<Self> {
         match name {
             "minimize" => Some(Self::Minimize),
@@ -700,12 +704,25 @@ impl Requested {
     }
 }
 
+/// The accounting a value synthesis states for itself.
+fn value_limits(selection: &Selection) -> RequestLimits {
+    RequestLimits {
+        accounting: super::call_accounting(&selection.accounting),
+        observation: None,
+    }
+}
+
 /// Run the native-run/1 synthesis selection when present.
+#[implements("FR-255-AC-32", "FR-255-AC-33")]
+#[implements("FR-755-AC-2", "FR-755-AC-4")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
     run_limits: super::RunLimits,
-    _overrides: &super::RequestOverrides<'_>,
+    overrides: &super::RequestOverrides<'_>,
+    engines: &fsl_analyze::analyze::Engines,
+    cancel: &filament_exact::Cancel,
+    #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {
     let started = Instant::now();
     let mut document: Value = serde_json::from_slice(bytes).map_err(super::RunCause::Json)?;
@@ -722,11 +739,25 @@ pub(super) fn run_bytes(
     };
     let requested = Requested::read(member, started)?;
     let request_bytes = serde_json::to_vec(&document).map_err(super::RunCause::Output)?;
-    let request: super::wire::Request = super::request(&request_bytes)?;
-    if request.package.is_some() {
-        return run_package_synthesis(directory, &request, &requested, run_limits.dependent_bytes)
-            .map(Some);
+    // The synthesis member is removed above, so this reads the rest of the
+    // request, refusing clocks given by both before any file is read.
+    let request: super::wire::Request = super::request_with_overrides(&request_bytes, overrides)?;
+    // A caller's clocks override is refused by the route's own check below;
+    // here only the request's own member is left to refuse.
+    if overrides.clocks.is_none() {
+        refuse_request_clocks(RunRoute::Synthesis, &request.clocks)?;
     }
+    if request.package.is_some() {
+        return run_package_synthesis(
+            directory,
+            &request,
+            &requested,
+            run_limits.dependent_bytes,
+            overrides,
+        )
+        .map(Some);
+    }
+    let spine = effective_limits(RunRoute::Synthesis, RequestLimits::default(), overrides)?.spine;
     exclusive_member(&request)?;
     if request.integer_division.is_some()
         || request.libraries.iter().any(|library| {
@@ -792,16 +823,20 @@ pub(super) fn run_bytes(
         })
         .collect();
     let package_name = super::package_name(source.source().identity());
-    let compiled = crate::emit_checked_v2::compile_inputs(crate::emit_checked_v2::Inputs {
-        source_path: directory.join(&program.source.file),
-        source_identity: Some(source.source().identity().clone()),
-        source: source.source().text().as_bytes().to_vec(),
-        models,
-        libraries,
-        package_name: package_name.clone(),
-        points: Default::default(),
-        temporal_selections: Vec::new(),
-    })
+    let compiled = crate::emit_checked_v2::compile_inputs(
+        intake.parser_context(),
+        crate::emit_checked_v2::Inputs {
+            source_path: directory.join(&program.source.file),
+            source_identity: Some(source.source().identity().clone()),
+            source: source.source().text().as_bytes().to_vec(),
+            models,
+            libraries,
+            package_name: package_name.clone(),
+            points: Default::default(),
+            temporal_selections: Vec::new(),
+            limits: spine,
+        },
+    )
     .map_err(|error| match error {
         crate::emit_checked_v2::Error::Producer(producer) => match *producer {
             fsl_replay::ReplayRefusal::Recompile { refusal, .. } => {
@@ -811,19 +846,43 @@ pub(super) fn run_bytes(
         },
         other => refused("/request/synthesis", other.to_string()),
     })?;
-    let model_documents =
-        super::package_input_from_selected_models(&request.models, &model_sources)?;
-    let read_limits =
-        fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
-    let admitted = fsl_package::admit_checked_package(
+    // The checked graph already says whether the named synthesis is a value
+    // synthesis, so a caller override a value synthesis cannot apply is
+    // refused here, before package admission and identity rows. A declaration
+    // the graph does not name exactly once is decided after admission.
+    if names_one_value_synthesis(
+        compiled.checked.package().graph().syntheses(),
+        requested.declaration.as_deref(),
+    ) {
+        admit(RunRoute::ValueSynthesis, overrides)?;
+    }
+    let model_documents = super::package_input_from_selected_models(
+        intake.parser_context(),
+        &request.models,
+        &model_sources,
+    )?;
+    let read_limits = spine.imports;
+    let evidence =
+        fsl_package::checked_package_evidence(&model_documents, &std::collections::BTreeMap::new())
+            .map_err(|failure| {
+                refused(
+                    "/request/synthesis",
+                    format!("checked package evidence failed: {}", failure.label()),
+                )
+            })?;
+    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let mut budget = read_limits.native_join_budget();
+    let admitted = fsl_package::admit_checked_package_with_catalog(
         compiled.emitted.package().bytes(),
-        &model_documents,
+        &evidence,
+        &definition_catalog,
         read_limits,
+        &mut budget,
     )
     .map_err(|failure| {
         refused(
             "/request/synthesis",
-            format!("checked package admission failed: {failure:?}"),
+            format!("checked package admission failed: {}", failure.label()),
         )
     })?;
     let claim = select_claim(&admitted, requested.declaration.as_deref())?;
@@ -838,19 +897,46 @@ pub(super) fn run_bytes(
                 && u64::try_from(synthesis.span().end).ok() == Some(claim.declaration_region.end)
         })
         .ok_or_else(|| missing_name("the declaration is not a checked synthesis"))?;
-    if matches!(checked.grammar(), ValueType::Reference(_)) {
+    if checked.plan().is_some() {
+        let wire = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
+            compiled.emitted.package().bytes(),
+        )
+        .map_err(|_| {
+            refused(
+                "/request/synthesis",
+                "the emitted hybrid package has no wire graph",
+            )
+        })?;
+        let selected_name = claim.name.as_ref();
+        let synthesis_node = graph
+            .synthesis_claims()
+            .iter()
+            .find(|synthesis_claim| synthesis_claim.name() == selected_name)
+            .map(|synthesis_claim| synthesis_claim.node())
+            .ok_or_else(|| {
+                refused(
+                    "/request/synthesis/declaration",
+                    "the synthesis node is missing",
+                )
+            })?;
         let (exit_code, document) = super::plan_synthesis::run(
             super::plan_synthesis::PlanRun {
                 package_name: &package_name,
                 declaration: claim.name.as_ref(),
                 package: compiled.checked.package(),
                 checked,
+                engines,
+                cancel,
+                wire: &wire,
+                synthesis_node,
                 member: &requested.member,
                 packages: &model_documents,
                 intake: &mut intake,
             },
-            super::call_accounting(&super::wire::Accounting::default()),
+            overrides,
             requested.started,
+            #[cfg(feature = "test-support")]
+            plan_fault,
         )?;
         return Ok(Some(super::RunResult {
             exit_code,
@@ -863,6 +949,13 @@ pub(super) fn run_bytes(
         }));
     }
     let selection = requested.value()?;
+    let accounting = effective_limits(
+        RunRoute::ValueSynthesis,
+        value_limits(&selection),
+        overrides,
+    )?
+    .accounting
+    .0;
     let ValueType::Int(domain) = checked.domain() else {
         return Err(refused(
             "/request/synthesis/declaration",
@@ -885,7 +978,6 @@ pub(super) fn run_bytes(
             is_candidate: checked.objective_is_candidate(),
         }),
     };
-    let mut budget = read_limits.native_join_limits().budget();
     let emission = compiled.emitted.emission();
     let identities = emission
         .identity_rows(&admitted, &mut budget)
@@ -912,12 +1004,12 @@ pub(super) fn run_bytes(
     let mut searcher = SourceEvaluator {
         package: compiled.checked.package(),
         checked,
-        meter: filament_exact::Meter::new(super::call_accounting(&selection.accounting)),
+        meter: filament_exact::Meter::new(accounting),
     };
     let mut checker = PackageEvaluator {
         world: &check_world,
         projected: &check_projected,
-        meter: filament_exact::Meter::new(super::call_accounting(&selection.accounting)),
+        meter: filament_exact::Meter::new(accounting),
     };
     let (outcome, exit_code) = run_value_synthesis(
         ValueRun {
@@ -952,7 +1044,7 @@ struct SourceEvaluator<'a> {
 impl SourceEvaluator<'_> {
     fn evaluate(
         &mut self,
-        body: &fsl_semantics::check::CheckedBody,
+        body: &fsl_semantics::CheckedBody,
         candidate: &Integer,
     ) -> Result<filament_exact::Value, Halt> {
         completed(
@@ -984,12 +1076,15 @@ impl CandidateEvaluator for SourceEvaluator<'_> {
     }
 }
 
+#[implements("FR-255-AC-32", "FR-255-AC-33", "FR-255-AC-51")]
 fn run_package_synthesis(
     directory: &Path,
     request: &super::wire::Request,
     requested: &Requested,
     dependent_bytes: usize,
+    overrides: &super::RequestOverrides<'_>,
 ) -> super::Result<super::RunResult> {
+    admit(RunRoute::PackageSynthesis, overrides)?;
     exclusive_member(request)?;
     if !request.extensions.is_empty() {
         return Err(refused(
@@ -1002,8 +1097,14 @@ fn run_package_synthesis(
         .as_ref()
         .ok_or_else(|| refused("/request/package", "expected a package selection"))?;
     super::package_run::validate_request(request)?;
-    let admitted =
-        super::package_run::admit(directory, request, package_selection, dependent_bytes, None)?;
+    let admitted = super::package_run::admit(
+        directory,
+        request,
+        package_selection,
+        dependent_bytes,
+        None,
+        &overrides.spine_limits(),
+    )?;
     let mut budget = admitted.budget;
     let identities = admitted.identities.unwrap_or_else(|| {
         fsl_package::ReadIdentityRows::of_rows(
@@ -1017,25 +1118,29 @@ fn run_package_synthesis(
     let bare = fsl_package::BarePackage::new(&admitted.package)
         .with_dependency_artifacts(&admitted.dependencies, &mut budget)
         .and_then(|package| {
-            package.with_supply(
-                fsl_package::BareSupply {
-                    identities: &identities,
-                    equality: admitted.equality.as_ref(),
-                },
-                &mut budget,
-            )
+            package
+                .with_supply(
+                    fsl_package::BareSupply {
+                        identities: &identities,
+                        equality: admitted.equality.as_ref(),
+                    },
+                    &mut budget,
+                )
+                .map_err(fsl_package::DependencyJoinRefusal::from)
         })
-        .map_err(|failure| {
-            refused(
-                "/request/synthesis",
-                format!("package admission: {failure:?}"),
-            )
-        })?;
+        .map_err(super::analyze::dependency_join_cause)?;
     let claim = select_claim(&admitted.package, requested.declaration.as_deref())?;
     if fsl_package::is_plan_synthesis(&admitted.package, &claim.declaration) {
         return Err(plan_not_routed());
     }
     let selection = requested.value()?;
+    let accounting = effective_limits(
+        RunRoute::PackageSynthesis,
+        value_limits(&selection),
+        overrides,
+    )?
+    .accounting
+    .0;
     let (world, projected) = read_value_synthesis(&bare, &claim.declaration)?;
     let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration)?;
     let package_name = admitted.package.name().to_owned();
@@ -1052,12 +1157,12 @@ fn run_package_synthesis(
     let mut searcher = PackageEvaluator {
         world: &world,
         projected: &projected,
-        meter: filament_exact::Meter::new(super::call_accounting(&selection.accounting)),
+        meter: filament_exact::Meter::new(accounting),
     };
     let mut checker = PackageEvaluator {
         world: &check_world,
         projected: &check_projected,
-        meter: filament_exact::Meter::new(super::call_accounting(&selection.accounting)),
+        meter: filament_exact::Meter::new(accounting),
     };
     let (outcome, exit_code) = run_value_synthesis(
         ValueRun {
@@ -1232,6 +1337,7 @@ fn read_limit(
     }
 }
 
+#[ix_trace_rs::string_edge]
 fn select_claim<'p>(
     package: &'p filament_contract_model::CheckedPackageV2,
     requested: Option<&str>,
@@ -1408,6 +1514,22 @@ fn exclusive_member(request: &super::wire::Request) -> super::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Whether the one synthesis `declaration` names, or the only synthesis when
+/// no declaration is named, is a value synthesis.
+#[implements("FR-255-AC-53")]
+fn names_one_value_synthesis(
+    syntheses: &[fsl_semantics::check::CheckedSynthesis],
+    declaration: Option<&str>,
+) -> bool {
+    let mut named = syntheses
+        .iter()
+        .filter(|synthesis| declaration.is_none_or(|name| synthesis.name() == name));
+    match (named.next(), named.next()) {
+        (Some(synthesis), None) => !matches!(synthesis.grammar(), ValueType::Reference(_)),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

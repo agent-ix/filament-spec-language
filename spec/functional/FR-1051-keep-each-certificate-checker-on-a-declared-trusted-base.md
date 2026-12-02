@@ -1,0 +1,718 @@
+---
+id: FR-1051
+title: "Keep each certificate checker on a declared trusted base"
+type: FR
+relationships:
+  - target: ix://agent-ix/filament-spec-language/FR-205
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-282
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-921
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-170
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-098
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-284
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/ADR-028
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/ADR-026
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/ADR-038
+    type: depends_on
+---
+# FR-1051: Keep each certificate checker on a declared trusted base
+
+## Description
+
+A certificate checker (FR-282) accepts a `proved` only when its own code
+establishes the claim from the certificate. A function that the checker and
+the producer of the certificate both call is trusted without being checked:
+a defect in it writes a wrong certificate that the checker then accepts. This
+requirement names the code a checker may rely on (its trusted base), forbids
+every other sharing between producer and checker, and requires two kinds of
+evidence that a checker rejects what it should: single mutations of accepted
+certificates, and false claims whose truth a definitional reference computes.
+It also requires agreement evidence for the probabilistic and timed verdicts:
+on a named set of small cases, a value derived by hand, the verdict of
+analysis and the answer of an external tool agree. The external tools are
+test oracles only; no verdict reads their output.
+
+This requirement narrows ADR-028 CE-7 and ADR-026 CF-6. CE-7, as ADR-038 amended it, says the
+EN-5 checker shares the concrete run alone; it derives its own bounded monitor
+and keys. The EN-1 translations other checkers still share are the recorded
+exception S-1, to be removed. CF-6 makes only the zone checker's
+DBM operations separate code; here every function outside the trusted base
+is separate. It generalises FR-921 item 7 (no monitor shared by the
+timed-product producer and checker) to every checker of FR-282's table and
+to the replay checkers below, including FR-170's trap replay. FR-098's
+recompilation is a trusted-base service.
+
+### Derived members and the one-type rule
+
+The project rule "one type per interface, and each derived field from one
+function both sides call" applies here to data types, and to functions used
+on one side only. A certificate document's data types are one type shared by
+its writer and its checker. A function that derives a member value (a key, a
+rank, an objective, a fairness record, a value, an identity) SHALL NOT be
+called by both a producer and a checker: the checker SHALL re-derive every
+derived member it compares, with its own code. Sharing the function would
+make the comparison agree with itself.
+
+### Where the item lists live
+
+This requirement states the rules, the classes of code, the trusted base by
+crate and module, the exception rows (one per sharing) and the routes. The
+item-level lists (each check entry, codec function, trusted-base service
+item and exception item) are the arch-lint check's Rust data, and each entry
+there names the row, route or codec class of this requirement it belongs to.
+This requirement does not repeat them.
+
+## Behavior
+
+### Classes of code
+
+Every non-test Rust source file of the workspace SHALL be in exactly one
+class below. Test code is code under `#[cfg(test)]`, `#[cfg(kani)]` or
+`#[cfg(any(test, kani))]`, the files reached only through it, `tests/`,
+`benches/` and `examples/` directories, and the crates of the Tools row.
+Code under `#[cfg(feature = "test-support")]` is not test code. Paths are
+relative to `fsl-replay/src` unless they name a crate.
+
+| Class | Members |
+| --- | --- |
+| Checker code | `probability_certificate.rs`, `probability_certificate/**`, `probability_certificate_wire.rs`; `certificate.rs`, `certificate/**`; `hybrid_replay.rs`, `hybrid_replay/**`; `model_check/replay.rs`, `model_check/replay/**`, `model_check/race_replay.rs`, `timed/explore.rs`; `model_check/graph_replay.rs`, `model_check/graph_evidence_read.rs`, `model_check/graph_hyper.rs`; `model_check/hyper_replay.rs`, `model_check/finite_hyper_replay.rs`; `refinement.rs`, `refinement/**`, `model_check/refinement_replay.rs`; `contract_check.rs`, `contract_check/**`; the method `RefinementQueryRequest::check_smt_proof` in `refinement_query.rs`; the function `replay_task_product_trace` and the type `TaskProductTraceReplayRefusal` in `outcome/counterexample.rs`; the functions `clock_constraints`, `clock_constraints_with_budget`, `follow_carries`, `follow_carries_with_budget` and `model_constants` in `timed.rs`; the crate `tools/fsl-probability-check` |
+| Settling code | `model_check/settle.rs`, `model_check/graph_settle.rs`, `model_check/hyper_settle.rs`, `model_check/existential_settle.rs`, `model_check/refinement_settle.rs`, `model_check/step_settle.rs`, `model_check/step_safety.rs`, `hybrid.rs`, `proof_result.rs`, `proof_result/**` |
+| Trusted-base crates | the workspace crates `fsl-foundation`, `fsl-cst`, `fsl-source`, `fsl-forms`, `fsl-semantics`, `fsl-package`, `fsl-route`, `fsl-walk-grow` and `fsl-eval` (what checker code may name of `fsl-eval` is set by the Trusted base table) |
+| Out of scope | `statistical/**`, `protocol_analysis/**` |
+| Producer code | the crates `fsl-analyze`, `fsl-hybrid-reference`, `fsl-command`, `fsl-inspect`, `fsl-conformance`, `fsl-jit`, `tools/fsl-hybrid-test-provider` and the root crate `filament-spec-language`; and, in `fsl-replay/src`, the files `admitted.rs`, `application.rs`, `axes.rs`, `backends.rs`, `bounds.rs`, `build_inventory.rs`, `call_replay_context.rs`, `call_requirements.rs`, `call_site.rs`, `canonical_atom.rs`, `clause_evaluation.rs`, `compile.rs`, `composite.rs`, `exact_probabilistic.rs`, `execute/argument.rs`, `execute/composite_domain.rs`, `execute/composite_parity.rs`, `execute/composite_site.rs`, `execute/frame.rs`, `execute/object_environment.rs`, `execute/operator_parity.rs`, `execute/parity_identity.rs`, `execute.rs`, `execute/scalar_site.rs`, `execute/state_clause.rs`, `execute/value_parity.rs`, `hybrid/locus.rs`, `hybrid/process_request.rs`, `hybrid/provider.rs`, `identity.rs`, `id_text.rs`, `instance_records.rs`, `lib.rs`, `limits.rs`, `model_check/counterexample.rs`, `model_check/digital_state_graph.rs`, `model_check/existential_outcome.rs`, `model_check/hyper_counterexample.rs`, `model_check/hyper_outcome.rs`, `model_check/hyper_smt_outcome.rs`, `model_check/hyper_smt_query.rs`, `model_check/identity.rs`, `model_check/item.rs`, `model_check/limits.rs`, `model_check/outcome.rs`, `model_check.rs`, `model_check/smt_query.rs`, `model_check/state_graph.rs`, `model_check/subject_identity.rs`, `monitor_plan.rs`, `not_digitisable.rs`, `object_environment.rs`, `outcome/counterexample.rs`, `outcome/hint.rs`, `outcome.rs`, `planner/admitted_declaration.rs`, `planner/compose.rs`, `planner/composition_graph.rs`, `planner/declaration.rs`, `planner/entry.rs`, `planner/from_admitted.rs`, `planner/from_package.rs`, `planner/item.rs`, `planner/json.rs`, `planner/key_build.rs`, `planner/key.rs`, `planner/mismatch.rs`, `planner/request.rs`, `planner.rs`, `planner/settle.rs`, `planner/step_for_step.rs`, `planner/transfer.rs`, `product_action.rs`, `protocol_analysis.rs`, `reference_budget.rs`, `reference_codec/json.rs`, `reference_codec/output.rs`, `reference_codec.rs`, `reference_codec/values.rs`, `refinement_query/handoff.rs`, `refinement_query.rs`, `replay_model_input.rs`, `request/package.rs`, `request.rs`, `result.rs`, `result/wire/replay/arms.rs`, `result/wire/replay.rs`, `result/wire.rs`, `result/wire/value.rs`, `scalar.rs`, `shared_wire.rs`, `shared_wire/bound.rs`, `shared_wire/dbm.rs`, `shared_wire/graph_evidence.rs`, `shared_wire/rational.rs`, `shared_wire/state.rs`, `shared_wire/transition.rs`, `solver_status.rs`, `source_inventory.rs`, `statistical.rs`, `spine/bind.rs`, `spine/call.rs`, `spine/clause/clause_state/progress.rs`, `spine/clause/clause_state.rs`, `spine/clause/clause_state/snapshot.rs`, `spine/clause/correction.rs`, `spine/clause/late_data.rs`, `spine/clause/ledger_wire.rs`, `spine/clause/model_trace.rs`, `spine/clause/package_authentication.rs`, `spine/clause/progress.rs`, `spine/clause.rs`, `spine/clause/temporal/package_selection.rs`, `spine/clause/temporal/package_window.rs`, `spine/clause/temporal.rs`, `spine/clause/temporal/source_render.rs`, `spine/clause/trace_refusal.rs`, `spine/clause/trace_subject.rs`, `spine/clocks.rs`, `spine_eval_api.rs`, `spine/identity_form.rs`, `spine/lifecycle.rs`, `spine/native_fences.rs`, `spine/native_result/protocol.rs`, `spine/native_result.rs`, `spine/native_result/label.rs`, `spine/native_result/wire.rs`, `spine/native_result/wire/extraction.rs`, `spine/native_result/wire/locus.rs`, `spine/native_result/temporal/model_read.rs`, `spine/native_result/temporal.rs`, `spine/package_call.rs`, `spine/protocol_premises.rs`, `spine/protocol_proof.rs`, `spine/protocol_structure.rs`, `spine/query_proof.rs`, `spine/quire_fences.rs`, `spine/refinement.rs`, `spine/relationships.rs`, `spine/request.rs`, `spine.rs`, `spine/run_value/canonical.rs`, `spine/run_value/references.rs`, `spine/run_value.rs`, `spine/subject.rs`, `supplied_limits.rs`, `target.rs`, `task_transition.rs`, `timed.rs`, `value_check.rs`, `witness/derivation.rs`, `witness_entry_name.rs`, `witness/frame.rs`, `witness.rs`, `witness/state_clause.rs`, `witness/value.rs`, `witness/value_text.rs`, `written_operation.rs` |
+| Tools | `xtask`, `tools/arch-lint`, `fsl-string-edge`, `fsl-proptest-policy`, `fsl-bench`, `tests/fixtures/**`, `fuzz`, the mutation harness crate `fsl-certificate-mutation`, the definitional reference crate `fsl-definitional-reference` and the allocation-profile test crate `tools/qsl3300-drop-profile` |
+
+Classes are by file, except the items of checker code listed under Checker code inside the producer files `refinement_query.rs`, `outcome/counterexample.rs` and `timed.rs`. The Trusted base table says what checker code may name; it does not class files, so a file of `fsl-replay` whose type items are trusted base (rows B-11, B-12) is still producer or out-of-scope code for its functions.
+
+- The arch-lint check SHALL fail, naming the crate or file, when a workspace
+  member crate, or a non-test file of a crate whose class is given by file,
+  is in no class or in two.
+- Settling code settles an engine record on a check entry's verdict; it is
+  neither checker nor producer code.
+- A checker subject is a type of checker code that holds a `ModelSystem` the
+  checker built itself from the checked package or, on the package route,
+  from the `PackageModelInput` that the shared package admission
+  (`PackageModelInput::of` and its forms in `fsl_eval`) builds from the
+  `BarePackage` alone (never a `ModelSystem` the producer supplies). The
+  `PackageModelInput` is the package route's form of the checked package: it
+  holds the `BarePackage` and the tables read from its nodes, and no value
+  the producer derived. A subject constructor is
+  a public function of checker code that returns a checker subject. It takes
+  as evidence only what the first bullet of "No producer objects" allows
+  (never a producer-built value), and it belongs to at least one route. The
+  methods of a checker subject are check entries, and producer code may name
+  a subject constructor and its methods as it names a check entry.
+- Three paths settle a proof with no FR-282 checker. `protocol_analysis/settle.rs`
+  settles a protocol-analysis `Proved` as `proved`, `Uncertified`, and the
+  execute bounded shadow (`execute/composite_parity.rs`) settles
+  `VerifiedShadowResult::Proved`, each with no checker. The operation-contract
+  arm also settles `proved`, `Uncertified`, from its case enumeration with
+  no certificate. The require-certified policy (QSL-3503) is what keeps these
+  from a caller who asks for certified results; this requirement adds no
+  checker for them.
+
+### Names and detection
+
+The arch-lint check is a rule over module paths, built on the existing
+`syn`-based api-surface machinery (FR-060). It SHALL find what code names
+from these paths only:
+
+- `use` trees, including globs, `self`, nested groups and `as` aliases, and
+  `extern crate` aliases;
+- qualified paths in expressions, types, trait bounds, struct literals and
+  patterns, including associated-function paths `T::f`;
+- path token runs written inside macro arguments, as the api-surface rule
+  matches them;
+- a bare path bound by a `use` leaf or glob import, and a path through a `type` alias, each naming the item it stands for;
+- the function paths a `serde` attribute writes as strings (`default`,
+  `with`, `serialize_with`, `deserialize_with`, `skip_serializing_if`);
+
+each resolved through the `pub use` re-exports of the workspace crates to
+the item it names. The check SHALL scan every non-test file with every
+feature's code included; `#[cfg(feature = "test-support")]` code is
+scanned, not skipped.
+
+The check does not see calls made on values, and this requirement does not
+claim it does: method calls `x.m(..)`, operators, `Deref`, the `From`
+conversion of `?`, formatting traits, calls through trait objects and
+generic bounds, macro bodies and expansions, and code a build script
+generates. Sharing that happens only through such calls is covered by the
+mutation harness, the false-claim corpus and review, not by the check. The
+same misreading written twice in separate code (design mechanism B) is
+caught only by the false-claim corpus.
+
+The ratchet is per item: an exception entry covers every site that names its
+item, so a new caller of an item an entry already records passes the check;
+new call sites of a recorded item, and an entry recorded under the wrong one
+of overlapping rows, are for review.
+
+### Trusted base
+
+Checker code SHALL name, outside checker code, only items of this table or
+of an exception row. A row whose extent is "whole crate" allows every item
+of the crate; "module" allows every public item of the module and its
+submodules except the parts the listed exception rows name; "type items"
+allows the module's structs, enums, type aliases and traits and only the
+functions the check's data records under that row, each a service or codec
+function that derives no member value. Text in parentheses describes a row
+and does not narrow it. Where a module row and a row for one of its submodules or files both
+apply, the most specific one governs that submodule's items (B-5 does not
+admit what S-8 or S-9 names in `fsl_eval::simulation::model` or
+`::protocol`). That a function recorded under B-9, B-11 or B-12
+derives no member value is checked by the review of the change that records
+it, not by the arch-lint check; B-10 admits data items only, which the check
+tests (AC-8).
+
+| ID | Part | Crates and modules | Extent |
+| --- | --- | --- | --- |
+| B-1 | Front end and checked package | `fsl_foundation`, `fsl_cst`, `fsl_source`, `fsl_forms`, `fsl_semantics`, `fsl_package`, `filament_checked`, `filament_contract_model`, `filament_semantic_value` | whole crate |
+| B-2 | Data and support crates | `filament_eval`, `filament_walk`, `filament_observation`, `fsl_route`, `fsl_walk_grow`, `thiserror`, `ix_trace_rs`, `std` | whole crate |
+| B-3 | Canonical codec | `quire_canonical`, `serde`, `serde_json`, `serde_path_to_error`, `base64`, `sha2` | whole crate |
+| B-4 | Exact arithmetic | `filament_exact`, `num_bigint`, `num_integer`, `num_traits` | whole crate |
+| B-5 | Model stepping and model keys | `fsl_eval::simulation` (transition systems, state keys, expansion and limits) | module, except S-5 and S-10 |
+| B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and S-8 |
+| B-7 | Protocol stepping | `fsl_eval::simulation::protocol` (protocol stepping, memory models, capacities and bounds) | module, except S-9 |
+| B-8 | Predicate reading | `fsl_eval::model_subject` | module |
+| B-9 | Position automaton and monitor key data | the position automaton of `fsl_eval::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors); shared monitor key and context data types, with only byte-buffer wrapping, reading and canonical encoding of already supplied context fields | the items the check's data records under B-9; no monitor, formula translation, context derivation or state-key derivation function |
+| B-10 | Declared route table and locked-run mapping | `fsl-eval`: the declaration of the route admission table (its rows and the names of the conditions each row tests, FSpec FR-421 "Closed and strict conditions") and of the mapping from a claim monitor kind and reading to the value of a locked run (FSpec FR-416 "How claims read a time-lock"), as data only. No function that tests a condition or reads a subject | data items only (constants, statics, type items) |
+| B-11 | Replay services | `request`, `bounds`, `limits`, `identity`, `execute`, `spine`, `application`, `model_check::identity`, `model_check::limits`, `outcome`, `spine_eval_api` | type items |
+| B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::graph_evidence`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
+
+Named exception (B-10): the producer and the checker read one declared route
+table and one locked-run value mapping. It is permanent and is not one of
+the recorded temporary exceptions. A wrong row or entry is a defect both
+sides carry; each side checks every row and entry against hand-written
+expectations (FR-921-AC-5). The locked-run mapping is on main since the
+admission table of QSL-3494 (FSL PR #4079): `LOCKED_RUN_TERMINAL` in
+`fsl_eval::simulation::model` (B-6), whose value type
+`fsl_eval::probabilistic::MonitorVerdict`, an enum, is the item the check's
+data records under B-10.
+
+The parts above are shared with producer code by design. A defect in them is
+not caught by mutation; the false-claim corpus is the evidence against them.
+`fsl_eval` has no other part in the base: `automaton` outside B-9,
+`probabilistic`, `fairness`, `hyper`, `smt`, `temporal`, `value`,
+`execution`, `bare` and `policy_budget` are outside it.
+
+### No other shared semantics
+
+- Outside the trusted base, no function or method SHALL be named both by
+  checker code and by producer code.
+- A function defined in checker code is judged only by the producer-call rule; the shared-semantics rule covers functions defined outside checker code.
+- Producer code SHALL name checker code only through a check entry, a codec
+  function or a type item of checker code.
+- A codec function SHALL belong to one codec class: C-1 a reader or writer
+  between a typed value and its canonical bytes; C-2 a builder that
+  assembles a document from members its caller already computed; C-3 an
+  accessor that returns a member, or a reference to one, without computing
+  it; C-4 a constructor of limits, meters or refusal codes. A function that
+  derives a member value is in no codec class. A codec function may be
+  named by both checker code and producer code: the one-type rule keeps it
+  shared, and neither rule above counts it. That a codec function derives no member value is checked by the review of the change that records it.
+- A check entry is a public function of checker code that returns a
+  checker's verdict on a certificate, witness or counterexample, and SHALL
+  belong to at least one route.
+
+### No producer objects
+
+- A check entry SHALL take as evidence only the certificate (bytes or typed
+  document), the checked package or byte provision, the claim and subject
+  binding, the checker's limits and `&Cancel`.
+- A check entry SHALL NOT take, as a parameter, as `self`, or through a field
+  of any type it takes, a value of a producer-built type: a `ModelSystem`,
+  `TimedSystem`, `ProtocolSystem`, `TaskProductSystem`,
+  `AbstractProtocolSystem`, `RefinementSystems` or `FiniteTracePopulation`;
+  any implementation of `ModelLetters`, `TemporalLetters`, `HyperLetters`,
+  `TupleLetters`, `StepMatch` or `ModelEvaluator`; a closure, function
+  pointer or `dyn Fn*`; a value that carries behaviour of an S-1 to S-9 row,
+  namely a `BoundedTranslation`, `SafetyTranslation`, `PropertyAutomaton`,
+  `Monitor`, `QualifiedBoundedMonitor`, `MeasurePlan`, `HyperProduct`,
+  `ProjectedProduct`, `WitnessProduct`, `CheckedStepMatch` or
+  `CheckedHyperLetters`; or the quantifier list `FiniteQuantifier` of a finite
+  hyper claim, a reading of the claim the checker must derive itself. The
+  checker SHALL build its own from the checked package.
+- A checker subject is not a producer object when (i) its subject
+  constructors are its only constructors; (ii) its holding fields are
+  private or `pub(in crate::probability_certificate)` (the module that
+  defines it); (iii) no method or associated function, inherent or in a
+  trait impl, returns a type that carries a producer-built type, and no
+  associated type of its trait impls carries one; and (iv) no impl of it
+  has a signature that takes a producer-built type (a `From<ModelSystem>` or
+  `AsRef<ModelSystem>` impl, for example). A subject that breaks one of these
+  is judged as a check entry that takes the producer-built type.
+- Two implementations of those traits are not producer objects: the checked
+  package (`CheckedPackage`, or `BarePackage` on the package route) and a type
+  of checker code.
+- A plain data type an S row concerns is not a producer object: it carries no
+  behaviour the producer supplies and no value the checker must derive. These
+  are allowed: `AutomatonStateKey` (a certificate member the checker
+  recomputes and compares), `SmtEncodingLimits` (a checker limit),
+  `RefinementCertificateRequest` (the package, refinement key and the two
+  subjects: subject binding; the code that builds it is S-7),
+  `ParameterBinding` (the clause instance: claim binding), `FiniteFalseTuple`
+  (the counterexample itself), `ProtocolClass` and `ProtocolFairness` (members
+  of the protocol assumption witness the replay checks) and `UndefinedCause`
+  (a member of the contract counterexample the replay checks).
+
+### Route parity and admission
+
+- Each rule a checker applies to a claim, subject or witness SHALL be one
+  checker-side function, and every route that serves the rule SHALL call that
+  function: the source route and the package (byte) route of a check entry
+  do not each carry a copy of a rule. A rule that one route applies and its
+  sibling route omits is a defect of the sibling, not a difference between
+  routes (the QSL-3414, QSL-2834 and QSL-3429 stage-limit class).
+- A route admits a claim or subject form only when the theorem the route's
+  checker rests on covers it. The checker SHALL derive that admission from
+  the theorem's conditions, on the checker side, from the checked package
+  and claim alone. The admission data of B-10 records the result for the
+  trusted base; it is not a second place the rule is written.
+- A refusal that only the producer applies before it writes a certificate
+  (for example `digital_closed_refusal` in `fsl-analyze` state-graph
+  analysis, a second copy of the checker's closed-subject rule) is not an
+  admission rule. It SHALL be one checker-side or trusted-base (B-12)
+  function that the producer calls and the checker applies, so the producer's refusal and the checker's
+  rejection cannot differ. The function names a refused form; it derives no
+  certificate member, so the one-type rule above does not forbid the producer
+  calling it. `NotDigitisable::of_state_graph` (FSpec FR-272's refusal
+  payload, in the B-12 module `not_digitisable`) is such a function, recorded
+  under B-12.
+- One admission decision differs between the spec and main: FR-243-AC-6
+  declines `always possible` and `unique path` under `digital-clocks`, and
+  the producer decides them. Arch ruled (2026-11-26) that the spec stands and
+  the producer declines. The change belongs to the timed consolidation
+  (cons-timed, with the admission table of QSL-3494), not to QSL-3499; this
+  requirement records the ruling and its owner and carries no part of it.
+
+### Removal order and call-site counts
+
+- QSL-3501 is the umbrella for the exception rows. Each row group (S, P and
+  O) SHALL have its own removal ticket and a named owner, filed under
+  QSL-3501; a row group with no owned ticket is a defect of this requirement.
+- The must-fix commits of QSL-3499 (QSL-3503, QSL-3506, QSL-3550, QSL-3551)
+  remove no row through QSL-3501. QSL-3551 and QSL-3625 take the `dyn RefinementRead`
+  and `dyn RefinementWorld` request fields out of `check_simulation_certificate`
+  and add the claim's refinement name. QSL-3501 (the checker-subject part,
+  PR 4497) removes the model evaluator from four entries:
+  `check_simulation_certificate`, `check_product_closure`,
+  `check_refinement_smt_proof` and `check_state_graph`. Each now reads its
+  subjects' model input from the checked package. `check_simulation_certificate`
+  takes no refinement object and no producer-built subject: it opens the
+  refinement and both subjects from the checked package (source and package
+  route), serves the abstract model of the declaring package only (a
+  dependency abstract package, ADR-020 RM-1, is not served, so such a
+  refinement does not open and no certificate of it is accepted), and
+  refuses a certificate that does not name the refinement of the claim it
+  settles (FR-149-AC-12). The zone checkers now read their model input and
+  temporal clause letters from the checked package as well. Their obligation
+  identity is read by checker code from the shared `ItemObligation` or the
+  schedulability claim occurrence, with no producer-supplied callback; O-8
+  and O-9 are removed. The model and protocol closure,
+  SCC-components and SMT proof checkers read their model input, clause,
+  letters and invariant name from the checked package: their request names
+  the package and the item by its claim occurrence, and a clause the package
+  does not list is refused. `RefinementCheckRequest`, the
+  producer's request, keeps both `dyn` types; it is not a checker request. The first QSL-3501 group is P-1, P-2's
+  untimed key builders, P-3, P-4, P-5, O-1 and O-7; it is a later commit of
+  the block or a stacked follow-on and does not hold the must-fix commits.
+  P-2's timed items (digital and region key encoders and digital clock
+  decoding) are removed by QSL-3656, after QSL-3489 and QSL-3324. The EN-5 part of S-1 is removed by
+  QSL-3896, following QSL-3654's specification. Every other S, P and O row is removed later,
+  each group by its own dated ticket.
+- S-1: the EN-5 checker derives its bounded monitor, admission, ranks,
+  item context and complete state keys in checker code (QSL-3896). The
+  shared certificate key and context remain one data type each under B-9;
+  the checker calls no semantic method on those context values. The context
+  byte codec accepts the caller's fields unchanged (C-1); it derives no
+  occurrence, binding, profile or activation from a checked claim. No S-1
+  item may be named from `probability_certificate/**`; the check fails,
+  naming the item and site, for any such reference. Other checkers retain
+  only the S-1 entries and counts recorded for them.
+- The check's data SHALL record, for each exception entry, the number of
+  call sites it covers, and the check SHALL fail, naming the entry, when a
+  count rises. A count that no longer equals the measured sites fails the check, so a count that falls is lowered in the same change; an entry
+  whose count reaches zero is stale (AC-7). The recorded sharing therefore
+  only shrinks. A call site is a distinct file and line that names the item
+  from the code the entry concerns (checker code for shared semantics,
+  producer and settling code for a producer call, the check entry's
+  parameters for a producer object).
+
+### Recorded exceptions
+
+The sharing below exists on main and violates the rules above. Each row is
+allowed only until its ticket removes it; the check's data records its items,
+each entry naming the row. The change that removes a sharing SHALL delete
+the row's entries, and the row when none is left, in the same change. No
+other exception is allowed.
+
+The check's data records items and, for each entry, a call-site count (see
+"Removal order and call-site counts"), not calling files. A new caller of an
+item a row already records raises the count and fails the check (AC-23).
+
+| ID | Rule broken | Code it concerns | Sharing | Removed by |
+| --- | --- | --- | --- | --- |
+| S-1 | Shared semantics | `fsl_eval::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety and bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure and hyper-replay checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. EN-5 uses its own monitor and key derivation. AC-15 keeps CE-7 from permitting the shared translations again | QSL-3501 |
+| S-3 | Shared semantics | `fsl_eval::probabilistic`, `fsl_eval::probabilistic::key` | The measure and monitor step: measure plans, payoffs, accumulators, monitor and deadline state, measure and reward keys | QSL-3501 |
+| S-4 | Shared semantics | `fsl_eval::fairness` | The fairness graph analysis, used by the zone, SCC, refinement and counterexample-replay checkers and by `fsl-analyze` | QSL-3501 |
+| S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-3501 |
+| S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-3501 |
+| S-7 | Shared semantics | `fsl_eval::smt`; `refinement_query.rs` (the refinement certificate request and step rows) | The SMT query encoders, used by the query producers and re-run by the SMT proof checker; and the refinement certificate request and step-row count, built by the same code for the encoder and `check_smt_proof` | QSL-3501 |
+| S-8 | Shared semantics | `fsl_eval::simulation::model`'s task lowering and task product (`task_automaton.rs`, `task_key.rs`, `task_product.rs`) | Task lowering and the task product, built by the same code for `fsl-analyze` task search and the task-product checker and replay | QSL-3501 |
+| S-9 | Shared semantics | `fsl_eval::simulation::protocol`'s fairness and loop proof (`fairness.rs`, the loop-proof types of `protocol.rs`, `activates_on_each`) | Protocol fairness constraints and loop proof, used by counterexample replay, the closure checker, refinement and `fsl-analyze` | QSL-3501 |
+| S-10 | Shared semantics | `fsl_eval::simulation`'s zero progress (`progress.rs`) | The zero-progress fair-loop analysis of the closure checker and `fsl-analyze` model checking | QSL-3501 |
+| S-11 | Shared semantics | `model_check/digital_state_graph.rs` | Digital state-graph exploration, called by `fsl-analyze` state-graph analysis and by graph replay | QSL-3501 |
+| S-12 | Shared semantics | `product_action.rs` | The canonical schedule and free-delay action keys, derived by the same functions for `fsl-analyze` exact analysis and the EN-5 checker | QSL-3501 |
+| S-13 | Shared semantics | `model_check/counterexample.rs` | Counterexample positions and loop (the trace position, the closure loop, step-site pointers) and the choice of the first undefined finding, derived by the same functions for the producer's writers and for counterexample replay | QSL-3501 |
+| S-14 | Shared semantics | `model_check/identity.rs` | Clause, state-graph and hyper identity derivation (`ClauseIdentity::of_admitted`, `StateGraphIdentity::resolve`, `HyperIdentity::resolve`), named by counterexample and graph replay and by `fsl-analyze` and settling code | QSL-3501 |
+| P-6 | Producer call into checker | `refinement/**`, `refinement.rs` | The refinement step judge, subject admission and system opening, the abstract protocol system (stepping, keys, fairness), the protocol step view and the refinement liveness check and abstract classes, called by `fsl-analyze` refinement, contract and protocol analysis. | QSL-3501 |
+| P-7 | Producer call into checker | `model_check/replay.rs` | The protocol and model trace evaluators and the behaviour valuations of counterexample replay, called by `fsl-analyze` finite protocol replay to decide and by the spine's clause evaluation (`spine/clause/**`) | QSL-3501 |
+| P-8 | Producer call into checker | `certificate/closed_form/task_set.rs` | Closed-form subject admission and priority order, used by `fsl-analyze` schedulability analysis | QSL-3501 |
+| P-9 | Producer call into checker | `certificate/task_product.rs`, `certificate/task_product/**` | Task-product key order, transition identity, queue bounds and closure method, derived by checker functions for `fsl-analyze` task search | QSL-3501 |
+| P-10 | Producer call into checker | `certificate/product.rs` | The product-closure writer (fairness components, canonical closure), its key and the package-hyper subject binding, called by `fsl-analyze` hyper search | QSL-3501 |
+| P-11 | Producer call into checker | `hybrid_replay/**` | The hybrid checker's model reader, interval machine, box operations, flowpipe rule probe, class admission and trace admission, used by `fsl-hybrid-reference` to build and probe boxes; trace admission is also called by the replay arm (`execute.rs`), the result wire code (`result/wire.rs`) and the plugin-result reader (settling code) | QSL-3501 |
+| P-12 | Producer call into checker | `contract_check.rs` | The operation-contract arm in `fsl-analyze` selects the claim, builds the target, enumerates declared and initial cases, evaluates each case and writes and reads its counterexample with the code its replay uses. On the package route and for refinement simulation items the producer writes the claim and the target itself, as data, and derives each step row's operation and each occurrence's extent with its own code; the package route reads the refinement rows with `PackageRefinement::read` (P-6) | QSL-3501 |
+| P-13 | Producer call into checker | `certificate/zone.rs` | Zone construction and DBM closure (`Zone::zero`, `Zone::from_matrix`), used by the zone producers to write certificates | QSL-3501 |
+| P-14 | Producer call into checker | `certificate/zone_certificate/task_check.rs` | The checker's task-product exploration and recomputed `task_product` member (`explore_task_product`, `recomputed_member`), re-exported at the `fsl-replay` crate root, whose only other callers are tests | QSL-3501 |
+| O-2 | Producer object | `model_check/replay.rs` | Counterexample replay reads atoms through the producer's letters, and the reference-literal and timed replays step the producer's system | QSL-3501 |
+| O-3 | Producer object | `outcome/counterexample.rs` | Task-product trace replay checks keys of the producer's own product object | QSL-3501 |
+| O-4 | Producer object | `model_check/refinement_replay.rs` | Refinement replay steps the systems the producer opened | QSL-3501 |
+| O-5 | Producer object | `model_check/hyper_replay.rs`, `model_check/finite_hyper_replay.rs`, `certificate/product.rs` | Hyper trace and match-witness replay take the producer's systems, letters and step matcher; model-relation replay takes its systems and evaluator; finite hyper replay decides with the producer's population, body closure and quantifier list; the package-hyper and model-relation closure requests carry the producer's evaluator | QSL-3501 |
+| O-6 | Producer object | `contract_check.rs` | The operation-contract replay reads the `ModelSystem` the producer opened through `self` | QSL-3501 |
+
+### Routes
+
+A route is a checker profile or form together with the abstraction it checks
+under. Each check entry in the check's data names the routes it serves.
+"Reference" says whether the definitional reference's fragment covers the
+route; a route it does not yet cover is tracked by QSL-3500.
+
+| ID | Route | Reference |
+| --- | --- | --- |
+| R-1 to R-16 | EN-5 profiles `reachability/v1`, `state-predicate/v1`, `expected-reward/v1`, `dtmc-expected-reward/v1`, `cyclic-dtmc-eventual/v1`, `cyclic-mdp-eventual/v1`, `cyclic-dtmc-state-predicate/v1`, `cyclic-mdp-state-predicate/v1`, `cyclic-mdp-expected-reward/v1`, `bounded-fair-eventual/v1`, `cyclic-mdp-fair-eventual/v1`, `finite-horizon-measure/v1`, `value-bounds/v1`, `on-each-reachability/v1`, `dtmc-long-run/v1`, `dtmc-weighted-long-run/v1`, in that order | covered, except R-10, R-11 (fairness) and R-14 (on-each instances): not yet |
+| R-17, R-18 | EN-5 `timed-product/v1`, digital route; region route | covered |
+| R-19 to R-21 | Probability witness; undefined witness; on-each witness | covered, except R-21: not yet |
+| R-22 to R-31 | Zone: clause safety and TT-2; deadlock freedom; time-lock freedom; refinement; `possible`; `always possible`; `unique path`; liveness; free delay; task product | covered, except R-25 (refinement): not yet |
+| R-32 | Explicit state graph | covered |
+| R-33 to R-37 | EN-1 closure; SCC components; components over the stutter closure; protocol closure; protocol components | covered, except R-36, R-37 (protocols): not yet |
+| R-38 to R-41 | Product closure; model-relation closure; package hyper closure; hyper match witness | covered, except R-39 (model relations): not yet |
+| R-42, R-43 | SMT proof; refinement SMT proof | covered, except R-43 (refinement): not yet |
+| R-44 | Simulation relation | not yet (refinement) |
+| R-45 | Closed form | covered |
+| R-46 to R-48 | Hybrid certificate; hybrid exact replay; hybrid static replay | covered |
+| R-49 to R-53 | Model trace replay, source route; byte route; protocol trace; timed counterexample; task-product trace | covered, except R-51 (protocols): not yet |
+| R-54 | State-graph evidence and trap replay | covered |
+| R-55 to R-57 | Hyper trace tuple; model relation; finite hyper refutation | covered, except R-56 (model relations): not yet |
+| R-58 to R-61 | Refinement trace; timed refinement trace; free-delay refinement trace; protocol assumption witness | not yet (refinement, protocols) |
+| R-62 | Operation-contract counterexample | not yet (contract claims) |
+| R-63 | EN-5 `on-each-timed-window/v1` (kind `timed-windows`): per-instance time-window documents of an `on each` time-window claim under a workload, digital route | covered |
+
+### Rejection evidence by mutation
+
+- Each route SHALL register at least one accepted certificate fixture with a
+  mutation harness. The harness is a Rust test-support crate that is only a
+  dev-dependency, has no `fsl-replay` dependency, and takes each
+  registration's check as a closure from the fixture to a verdict.
+- A route whose certificate has a canonical byte form, except R-27 and R-28,
+  SHALL register its
+  canonical document; the harness mutates the canonical tree, and the
+  closure either calls the route's byte or source check entry (for EN-5, the
+  source or package entry) or decodes the bytes with the route's codec reader
+  and calls its typed entry (the task-product routes, through their codec
+  reader and check entry). R-27 and R-28 use typed adapters over
+  `ZoneCertificate` calling `check_zone_certificate`, since the zone wire
+  reader does not read the `state_graph` member.
+- A route whose certificate has only a typed form (state graph, EN-1
+  closure, SCC components, closed form, simulation, SMT proof) SHALL register
+  a typed adapter that applies each mutation kind to the typed value's
+  members and returns the mutated value, and a closure that calls the
+  route's typed check entry. The harness SHALL treat both kinds alike.
+- A replay route SHALL register an accepted witness or counterexample; the
+  harness mutates it the same way, and a mutation the replay still
+  reproduces fails unless it is on the allowed-to-survive list.
+- For every registered fixture, every single mutation the harness makes
+  SHALL be refused or rejected by the route's check entry, except a mutation
+  on the route's allowed-to-survive list.
+- The mutations SHALL include, wherever the certificate has such a member: a
+  value changed, a row removed, a row duplicated, a key changed, a rank
+  changed by one, a scheduler choice changed, a bound side flipped and the
+  identity changed.
+- Each allowed-to-survive entry SHALL name the member, the mutation and the
+  reason the mutated certificate still establishes the claim (for example a
+  value raised on an `upper` row that still satisfies its inequality and the
+  threshold).
+- Until a route has a harness registration, its hand-written rejection tests
+  (tests that assert a check entry of the route rejects or refuses a changed
+  certificate) SHALL NOT be removed.
+
+### Rejection evidence by false claims
+
+- Each route SHALL have at least one corpus entry. For a proof route, the
+  entry is a false claim together with a self-consistent certificate for it
+  (committed, or built by the test so that it meets the checker's structural
+  rules), and the semantic rejection rule it expects (a `CertificateRule` or
+  route rule naming an obligation, not a decoding, identity or shape
+  refusal); the route's check entry SHALL reject it with that rule, and
+  analysis through that route SHALL NOT settle the claim `proved`. For a
+  witness or counterexample route, the entry is a true claim together with a
+  forged witness or counterexample for it, which the replay SHALL NOT
+  reproduce.
+- For a route the Routes table marks covered, the truth of each entry's
+  claim SHALL be computed by the definitional reference. For a route marked
+  not yet, the entry SHALL carry its truth value derived by hand, with the
+  derivation written in the test, until QSL-3500 extends the reference to it.
+  A replay-route entry's true claim may instead be established by a
+  hand-derived argument written in the test (for example a reachable-graph
+  and cycle enumeration by hand on the tiny model); the reference need not
+  decide an unbounded universal claim true.
+- The definitional reference is test code in its own crate, a dev-dependency
+  only, that depends directly on `fsl-package`, `fsl-semantics`,
+  `fsl-foundation` and the data crates `filament-exact`, `filament-checked`,
+  `filament-contract-model` and `filament-semantic-value`, and on no other
+  crate of this workspace (never `fsl-eval`, `fsl-analyze`, `fsl-replay` or
+  `fsl-hybrid-reference`).
+- The reference SHALL read the model from the `CheckedPackage`'s
+  `CheckedGraph` (operation bodies and effects, the timed model's guards,
+  resets and invariants, probabilistic supports, task sets, hybrid modes)
+  with its own interpreter. When package checking needs an evaluator port,
+  such as `RewardEvaluator`, the reference SHALL pass its own
+  implementation, never one from `fsl-eval`.
+- The reference SHALL accept only this fragment, and SHALL refuse, naming the
+  construct, a corpus model or claim outside it:
+  - state: finitely many fields of Boolean, enumeration or integer type with
+    declared bounds, at most 2^16 valuations, in one model or a fixed set of
+    instances;
+  - operations: conjunctive guards of comparisons between a field and a
+    literal or another field; effects that assign a literal, a field, or a
+    field plus or minus a literal; `next`-state frames;
+  - probabilistic choice: a finite support of literal rational weights;
+    rewards and weights as literal rationals per operation or state;
+  - clocks: rational valuations, guards and invariants that are conjunctions
+    of `x ⋈ c` and `x - y ⋈ c` with integer `c`, and resets to zero; dense or
+    digital time as the route declares;
+  - task sets: periodic or sporadic tasks with integer periods, deadlines and
+    worst-case execution times under the declared scheduling policy;
+  - hybrid modes: constant rational rates, linear guards and invariants,
+    resets to literals;
+  - claims: Boolean combinations of field comparisons; `next`, `until`,
+    `always`, `eventually` and their bounded windows; two-copy hyper formulas
+    of these; probability, expected-reward, long-run and quantile bounds over
+    every or some scheduler; `always possible`, `unique path`, deadlock
+    freedom and time-lock freedom; task deadlines over a hyperperiod.
+- The reference SHALL decide truth definitionally:
+  - a claim bounded by a horizon, by enumerating every path to the horizon;
+  - an unbounded probability, reward or long-run value over a finite chain,
+    by its own exact rational solution of the defining equations;
+  - a claim over every scheduler that is false, by one scheduler (with its
+    delays where timed) that the corpus entry gives and the reference
+    evaluates;
+  - an unbounded reachability or expected total reward claim over some
+    scheduler, by enumerating every memoryless deterministic scheduler;
+  - a horizon-bounded reachability or reward claim over some scheduler, by
+    enumerating every deterministic scheduler that depends on the state and
+    the number of steps taken; any other claim over some scheduler it
+    SHALL refuse;
+  - a timed claim that needs every continuation from a state, by exploring
+    its own Alur-Dill region quotient from that concrete state.
+
+The corpus seeds are the false claims that reached `proved`. Each needs this
+part of the fragment:
+
+| Seed | Route | Model fragment | Claim and falsity witness |
+| --- | --- | --- | --- |
+| QSL-923 | R-38 product closure, two copies | finite fields, untimed, no probability | `forall a forall b { (not holds(l@a=1)) and eventually holds(l@a=1) }`; witness the lasso `step(0)` forever from `(0,0)` |
+| QSL-3324 | R-18 timed product, region | one clock, dense time, closed guards: FR-204's `Step`, whose `step` runs at exactly 3 ms | `always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)` from the initial state, `late` false; witness the only behaviour, with positions at 0 ms and 3 ms and stutters after 3 ms, none at 2 ms, value 0 |
+| QSL-3414 | R-13 value bounds | finite fields, untimed, acyclic probabilistic choice, two initial states | a `>= c` quantile with initial value 0 and a reachable tight activation; exact value by path enumeration from the second initial state |
+| QSL-3444 | R-18 timed product, region | two clocks `x`, `y`, dense time, strict guards | `eventually[0 ms, 4 ms] holds(c.late)` with probability `<= 0.999` over every scheduler; witness delays `1/2` ms then `6/5` ms, value 1 |
+| QSL-3445 | R-18 timed product, region (the digital route declines this form) | two clocks, dense time, closed guards, a 1:1 draw | elapsed quantile `0.4 ... <= 1 ms` over every scheduler; witness `first` at `1/2` ms, value 0; forged region certificate (every row at the margin `1/10`), rejected `InequalityFails` at a product state of the document; the digital route declines this form with the ADR-038 reason `later-position` |
+| QSL-3478 | R-27 `always possible`, R-28 `unique path` | two clocks, dense time | `always possible Done { c.phase >= 2 }` and `unique path Done from (c.phase = 1) to (c.phase >= 2)`; witness `first` at `1/2` ms, then the region quotient shows no run reaches phase 2 |
+
+### Agreement evidence from external tools
+
+The tools are Storm in exact mode for the probabilistic cases (PRISM, if
+Storm's exact mode does not cover a case) and TChecker for the timed cases.
+Each case has three legs: a hand answer written as a literal with its
+derivation in the test, the verdicts of analysis, and the tool's answer on a
+model exported from the definitional reference. An expected value SHALL NOT be
+copied from the output of analysis or of a tool. A hand value is committed
+with its derivation before the first run of a tool on its case; a later
+change to it carries the corrected derivation in the same commit.
+
+#### Named cases
+
+| Tool | Route | Case |
+| --- | --- | --- |
+| Storm | R-1 | step-bounded reachability under a workload |
+| Storm | R-5 | unbounded reachability on a cyclic chain |
+| Storm | R-6 | minimum and maximum reachability on a cyclic decision process |
+| Storm | R-4 | expected reward to a target on a chain |
+| Storm | R-9 | expected reward to a target on a decision process, with a finite value and with an infinite value |
+| Storm | R-15 | long-run fraction over a chain with two bottom components |
+| TChecker | R-22 | clause safety: a strict bound that is unreachable and its non-strict sibling that is reachable; an invariant that blocks a guard and its looser sibling |
+| TChecker | R-26 | `possible`: reachable through a clock reset, and unreachable in the sibling without it |
+
+Where a hand answer is 0, 1, infinite or "unreachable", the case SHALL have a
+sibling that differs in one guard, weight or bound and has a different hand
+answer, so that an empty or mislabelled export cannot agree by accident.
+
+#### Export
+
+- The exporters are code of the definitional reference crate (so the
+  dependency rule of that crate bounds them): they read the model with the
+  reference's interpreter and write PRISM-language text for Storm and a
+  TChecker system file for `tck-reach`.
+- A probabilistic export holds the states reachable from one initial state. A
+  state with no action is a terminal state and takes a self-loop of
+  probability 1 and zero reward, which is FSpec FR-406's terminal stutter step
+  ("Behaviours and their measure"); FSpec FR-407 "Time windows" counts that
+  stutter position as a position, so one step of the exported model is one
+  position for a step-bounded, a reachability, a reward and a long-run form
+  alike. Where one draw has several post-states, FSpec FR-406 adds an
+  intermediate state that is not a trace position; the export refuses it for
+  every form.
+- A timed export holds one process, one location for each data valuation
+  reachable by the data steps, one edge for each data step with the
+  operation's clock constraints and zero resets, and the invariants of its
+  location. A time-lock adds no location to a reachability answer (FSpec
+  FR-416 "Time-locks": its closing stutter repeats a position).
+- The export SHALL refuse, naming the construct, each construct of the
+  excluded table, and a target label that no state or location carries.
+
+#### Excluded from the external cross-checks
+
+| Construct or route | Reason |
+| --- | --- |
+| fairness sets (R-10, R-11 and fair profiles) | the exported language states no fairness set |
+| observation-admissible schedulers | the tool's schedulers see the whole state |
+| `on each` claims (R-14, R-21) | needs the per-instance product |
+| quantiles, measures and value bounds (R-12, R-13) | needs the monitor and accumulator product |
+| weighted long-run fraction (R-16) | the tool's weighted ratio is not shown to be this measure |
+| windows other than `eventually[0, h] holds(P)` (nested, Boolean or lower-bounded) and `until` or `always` events and reachability | not exported; the first kind needs the monitor product |
+| several post-states for one draw | the intermediate state is not a position |
+| operation parameters that are not random | not read by the reference's weighted exploration |
+| probabilistic timed claims (R-17, R-18) | digitizing here would share the theorem under test |
+| deadlock freedom, time-lock freedom, refinement, `always possible`, `unique path`, liveness, free delay, task products (R-23 to R-25, R-27 to R-31) | not a reachability question of `tck-reach` |
+| urgent operations, quantified clock families, clock collections, non-integer clock constants | not exported |
+| diagonal clock constraints | not source syntax (ADR-026 "Alternatives Considered"); no named case has one |
+| disjunctive timed guards, disjunctive time invariants, nonzero or selected clock resets, hybrid models beside the timed model, models of one state | not one TChecker edge or one exported state graph; refused by name |
+
+#### Running
+
+- The pins are one file: for Storm the image digest and the version; for
+  TChecker the source commit and the SHA-256 of the `tck-reach` binary built
+  from it.
+- A tool runs only as a child process on a copy of the exported text. Storm
+  runs from the pinned image with no pull and no network, as an unprivileged
+  user, with the model mounted read-only under a memory cap. No tool is linked
+  or vendored, and the tests download nothing.
+- The cross-checks are a separate test target that `make external-oracle`
+  runs. `cargo test --workspace` does not run them and does not report them as
+  passed. Within the target there is no skip: a missing tool, image or named
+  case, a version or digest other than the pinned one, a non-zero exit, a
+  timeout, output that is not the expected exact form, or a state or
+  transition count other than the export's fails the run, naming the tool or
+  the route. This differs on purpose from FSpec FR-818, whose export oracles
+  skip an absent tool.
+- The counts are compared for Storm only: `tck-reach` counts zone-graph nodes,
+  not the locations of the export, so the label refusal and the sibling cases
+  guard its vacuous answers.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+| --- | --- | --- |
+| FR-1051-AC-1 | Over fixture crates, the arch-lint check fails when checker code names an item outside the trusted base and in no exception row, naming the file, line and the named item (for example a checker module that names `fsl_analyze::...` or `fsl_eval::probabilistic::MeasurePlan`), and passes when every named item is in the trusted base. | Test |
+| FR-1051-AC-2 | Over fixture crates, the check fails when a function defined outside checker code and outside the trusted base is named both by checker code and by producer code, naming the item and one site on each side, including when the producer names it by an associated-function path `T::f`; with the function named on one side only, or when it is a codec function, it reports nothing for it. | Test |
+| FR-1051-AC-3 | Over fixture crates, the check fails when producer code names a function or method of checker code that is neither a check entry nor a codec function, naming the item and the site; naming `check_probability_certificate_document`, `write_probability_certificate` or a checker type item passes. | Test |
+| FR-1051-AC-4 | Over fixture crates, the check fails when a check entry takes a producer-built value of "No producer objects" as a parameter, as `self` or through a field of any type it takes, including a closure parameter, naming the entry, the parameter or field and the type; and fails, over fixtures, for each of the four guards of a checker subject (a public constructor, a holding field that is `pub`, a method or trait-impl method returning a producer-built type, a trait impl whose signature or associated type carries one). | Test |
+| FR-1051-AC-5 | Over fixture crates, the check reports a sharing whose only path is in code under `#[cfg(feature = "test-support")]`, one written inside a macro argument, one reached through a glob import and one through an `as` alias or a `pub use` re-export. | Test |
+| FR-1051-AC-6 | Over fixture crates, the check fails, naming the crate or file, when a workspace member crate or a non-test file of `fsl-replay` is in no class of "Classes of code" or in two. | Test |
+| FR-1051-AC-7 | On the repository, every finding of the check matches an entry of the check's data that names an exception row and the rule it breaks; a finding that matches no entry fails, naming the item and site. An exception entry that matches no finding fails as stale, naming the entry and its row. | Test |
+| FR-1051-AC-8 | The check fails, naming the entry, when an entry of its data names an item that does not exist (an entry recorded as planned, such as B-10 before QSL-3494, is exempt until its item exists), names a row, route or codec class that is not in this requirement's tables, names an item defined outside the modules its row concerns (for an O row, a check entry defined outside them), or breaks a rule other than its row's; naming the row, when an exception row of this requirement has no entry and is not recorded as planned; and, naming the item, when an item recorded under B-10 is a function or method. | Test |
+| FR-1051-AC-9 | A spec-consistency test reads this requirement's "Classes of code", Trusted base, exception, Routes and "No producer objects" text and fails, naming the difference, when the check's class paths, base rows with their extents, exception row IDs with their modules and rules, route IDs or producer-built type list differ from them. | Test |
+| FR-1051-AC-10 | The check fails, naming the entry, when a check entry of its data names no route, or a route of the Routes table has no check entry; and, naming the function, when producer code or settling code names a public checker-code function that is in none of its check-entry, subject-constructor or codec data. A producer-call exception entry for the function covers its producer and settling callers. | Test |
+| FR-1051-AC-11 | For every registered fixture of every route, every single mutation that is not on the route's allowed-to-survive list is refused or rejected by the route's check entry (or not reproduced by a replay route); a mutation the entry accepts fails the harness, naming the route, the fixture, the member path and the mutation. Verified by the harness's own tests, including one where a deliberately weakened check closure accepts a changed value, run once over a canonical document and once through a typed adapter. | Test |
+| FR-1051-AC-12 | An allowed-to-survive entry without a reason, or one whose mutation the harness no longer makes or the check entry now rejects, fails the harness as stale, naming the entry. | Test |
+| FR-1051-AC-13 | The harness fails, naming each route, when a route of the Routes table has no registered accepted fixture, or when a registered fixture is not accepted by its check entry. The harness crate's manifest has no `fsl-replay` dependency and it is a dev-dependency only. The first registered routes are R-12 (finite-horizon measure), R-13 (value bounds), R-11 (cyclic-MDP fair), R-27 and R-28 (zone `always possible` and `unique path`, through typed adapters over `ZoneCertificate` calling `check_zone_certificate`, since the zone wire reader does not read `state_graph`) and R-50 (counterexample replay, byte route); R-32 (explicit state graph) registers through a typed adapter. | Test |
+| FR-1051-AC-14 | A repository test holds, for each route without a harness registration, the names of its hand-written rejection tests as of this requirement. It fails, naming the route and the test, when a named test is no longer defined; it fails as stale, naming the route, when a route that has a harness registration still has a list. | Test |
+| FR-1051-AC-15 | The spec-consistency test fails, naming ADR-028 CE-7, when the text of CE-7 does not say that the checker shares the concrete run alone, or says that the product construction is shared with EN-1. | Test |
+| FR-1051-AC-16 | A test fails, naming each route, when a route of the Routes table has no corpus entry. For each proof-route entry, the route's check entry rejects the self-consistent certificate with the semantic rule the entry states, and the test fails on a rejection by any other rule or by a decoding, identity or shape refusal; analysis does not settle the claim `proved`. For each replay-route entry, the forged witness or counterexample is not reproduced. A covered route's entry has its truth from the reference or, for a replay route, a hand-derived argument; a not-yet route's entry carries a hand-derived value with its derivation. | Test |
+| FR-1051-AC-17 | The corpus holds the six seeds of the seed table, each on its route with the model and witness given there; for each, the reference computes false, analysis does not settle `proved`, and the check entry for the claim's form rejects the self-consistent forged certificate with the semantic rule its corpus entry states. For QSL-3445 the definitional reference refuses the model (`timed guard with data or quantified clock access`, checked by a test that fails if the reference gains the construct), so the value 0 is the corpus entry's hand derivation and analysis replays the witness `first` at `1/2` ms with both measures `3/2` ms; its route is the region route (R-18): the forged region certificate is rejected `InequalityFails`, and the digital route declines the claim's form with a typed decline carrying the ADR-038 reason (`RegionCause::LaterPosition`, `later-position`), read from the claim's own route conditions. A `proved` result for any seed, a proving certificate for any seed, or an accepted forged certificate fails this criterion; on the digital route of QSL-3445 any certificate fails it, while on the region route the refutation certificate of FR-877-AC-14 is allowed. | Test |
+| FR-1051-AC-18 | The reference crate's manifest has no direct dependency on a workspace crate other than `fsl-package`, `fsl-semantics` and `fsl-foundation`, and is a dev-dependency only; the arch-lint check fails on a reference fixture that names `fsl_eval::simulation::model::ModelSystem` or an `fsl-eval` path to a `RewardEvaluator` implementation. | Test |
+| FR-1051-AC-19 | The reference refuses, naming the construct, a corpus model with an unbounded integer field, a guard that is a disjunction, a non-literal probability weight, a clock compared with a non-integer constant, or a hybrid mode with a non-constant rate, and a quantile claim over some scheduler; it returns no truth value for it. On a two-step MDP where the optimal choice at the first state depends on the steps left, its value for a horizon-bounded some-scheduler reachability claim equals the hand-derived optimum. | Test |
+| FR-1051-AC-20 | For each rule that has a source route and a package route, one checker-side function implements the rule and both routes call it. Over fixture crates, the arch-lint check fails, naming the rule and both sites, when the two routes of a check entry each define or inline the rule, and a request that violates the rule is rejected by the source route and by the package route with the same rule. | Test |
+| FR-1051-AC-21 | A route admits a form only when the checker derives the admission from the theorem's conditions: for each admission rule, a request outside the theorem is rejected by the check entry with the rule's name, and a request inside it is accepted, on both routes, with expected values written by hand. | Test |
+| FR-1051-AC-22 | `digital_closed_refusal` and the checker's closed-subject rule are one checker-side function that the producer calls and the checker applies: over fixture crates, the check fails, naming the function and both sites, when the producer defines its own refusal of a form that a checker rule also refuses. The FR-243-AC-6 declining of `always possible` and `unique path` under `digital-clocks` is carried by the timed consolidation (cons-timed), not by this criterion. | Test |
+| FR-1051-AC-23 | The arch-lint check's data records a call-site count for each exception entry; the check fails, naming the entry and both counts, when the number of call sites on the repository differs from the recorded count (a rise, or a fall the count does not follow), and fails as stale when an entry's count is zero. | Test |
+| FR-1051-AC-24 | On the source route (`from_checked`) and the package route (`from_package`), each check entry reached through `ProbabilityCheckSubject` gives the result its own rule states for the fixture's claim; an entry given a claim identity whose ordinal, node or owning model differs from the checked claim's, or a claim list other than the one the subject's system was built from, refuses it as an identity mismatch (`ClaimNotBound` on the reachability entry) and never checks the certificate over the subject. | Test |
+| FR-1051-AC-25 | For each member of an EN-5 certificate the checker derives with its own code (the objective's strictness, threshold, level and optimization, the ranks, the values, the binding reference and monitor context of every key, and the fairness records), a certificate the analyzer wrote, changed in that one member consistently in every row and key, is refused or rejected by the in-process check entry with the rule FR-201 or `ProbabilityDocumentError` names for it. | Test |
+| FR-1051-AC-26 | The producer's own subject readings (the expected-reward subject admission and the acyclicity reading) admit the fixture subjects with the profile written from their declarations, stop at the hand-counted state, edge and scalar ceilings with the typed limit, and refuse an identity ceiling and a cancellation with their typed causes. | Test |
+| FR-1051-AC-27 | For each Storm row of "Named cases", the test holds the hand value `v` with its derivation, and analysis settles the claim at `v` `proved` and the claim 1/1000000 past `v` (`>= v + 1/1000000` for a lower bound, `<= v - 1/1000000` for an upper bound) `refuted`; a decision-process row does this for the minimum and the maximum; the infinite-value case settles an upper bound `refuted` and its finite sibling `proved`. A test fails, naming the route, when a Storm row has no case. | Test |
+| FR-1051-AC-28 | For each Storm row of "Named cases", Storm in exact mode on the exported model returns the hand value, and the state and transition counts it reports equal the export's. | Test (external: `make external-oracle`; the run record with tool versions and digests on the ticket) |
+| FR-1051-AC-29 | The export of each named case equals a reviewed golden text; the export refuses, naming the construct, each of these: a fairness set, an `on each` claim, a window other than `eventually[0, h] holds(P)`, several post-states for one draw, an operation parameter that is not random, a model of one state, an urgent operation, a disjunctive timed guard, a nonzero or selected clock reset, and a target label on no state or location (the export also refuses a disjunctive time invariant and a hybrid model beside the timed model, but no test reaches them: an invariant has several alternatives only from `Option<Clock>` presences, and no hybrid fixture exists; the other rows of the excluded table are not exported and have no refusal test; a row the source language cannot express, such as an observation-admissible scheduler or a diagonal clock constraint, is outside this criterion); each case with a hand answer of 0, 1, infinite or "unreachable" has its sibling with a different hand answer. | Test |
+| FR-1051-AC-30 | The runner fails, naming the tool, for a program that does not exist, a `tck-reach` whose SHA-256 differs from the pin, a non-zero exit and a run past its time limit; it runs Storm by the pinned image digest with no pull, no network and a read-only mount. | Test |
+| FR-1051-AC-31 | The runner fails, naming the tool, for a version other than the pinned one, for output that is not the expected exact form (for Storm, a result with no exact rational) and for counts other than the export's. | Test |
+| FR-1051-AC-32 | No workspace crate depends on or vendors Storm, PRISM or TChecker; the cross-check target alone executes them, each as a separate program. | Inspection |
+| FR-1051-AC-33 | For each TChecker row of "Named cases", the test holds the hand answer with its derivation, and analysis settles the claim of the case as that answer requires. A test fails, naming the route, when a TChecker row has no case. | Test |
+| FR-1051-AC-34 | For each TChecker row of "Named cases", `tck-reach` on the exported system answers reachability of the target label as the hand answer. | Test (external: `make external-oracle`; the run record with tool versions and digests on the ticket) |
+| FR-1051-AC-35 | `make external-oracle` runs the cross-check target and `cargo test --workspace` does not run it; the target fails, naming the route, when a row of "Named cases" has no case. | Test (external: `make external-oracle`; the run record with tool versions and digests on the ticket) |
+
+## Status
+
+AC-1 to AC-10, AC-15 and AC-23 are met by `tools/arch-lint` (`trusted-base`). AC-11
+to AC-14 and AC-16 to AC-19 were PLANNED when this requirement was written;
+the definitional reference (AC-18, AC-19), the certificate mutation harness
+(AC-11 to AC-14) and the first corpus (AC-16, AC-17) merged with PR #4054
+(QSL-3500, QSL-3505). That change covers the routes marked covered in the
+Routes table; the routes marked "not yet" still carry hand-derived truth in
+the corpus, and the five timed, region and hyper reference procedures with
+their seeds and AC-16 route coverage are QSL-3550, a later commit of the
+block. AC-20 to AC-22 are PLANNED: route parity and admission (this block).
+AC-23, the call-site count of the exception rows, is implemented. AC-24 to
+AC-26, the runtime checks of the checker subject and of the producer's own
+derivations (QSL-3501), are implemented.
+
+The exception rows record the sharing on origin/main as of this requirement.
+The first QSL-3501 group is built: P-1, P-2's untimed key builders, P-3, P-4,
+P-5, O-1 and O-7 (66 entries) are removed, and the rows P-1, P-3, P-4, P-5,
+O-1 and O-7 with them; EN-5 is checked through `ProbabilityCheckSubject`.
+S-5's post-spec growth (five entries) is removed (QSL-3659), and so is P-6's
+and P-12's (five entries, QSL-3751). QSL-3656 removes P-2's remaining timed
+key encoding and decoding entries and S-15's entries. EN-5's S-1
+monitor group is removed (QSL-3896); S-1 retains 16 entries for the other
+checkers, with their reduced counts. The
+restructuring that removes S-1 and S-3 to S-14, P-6 to P-14 and O-2 to O-6
+(QSL-3501, in row groups; see "Removal order and call-site counts")
+is not yet built; S-2 is removed: the timed-product checker reads nested windows with its own
+FR-196 window monitor (QSL-3324); the
+locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation checker's `dyn` refinement request fields are already
+removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds six seeds with a forged certificate (QSL-923, QSL-3324, QSL-3414, QSL-3444, QSL-3445, QSL-3478), each rejected by the semantic rule its entry states and never settled `proved`.
+QSL-3445's forged certificate is a region certificate (R-18): every row at the margin `1/10`, rejected `InequalityFails`; its digital route declines the elapsed form with the ADR-038 reason `later-position`, read from the claim's own route conditions. Its reference entry is the hand derivation (value 0) with the witness `first` at 1/2 ms replayed by analysis, because the definitional reference refuses the model's data guards (`timed guard with data or quantified clock access`); The AC-17 clause for QSL-3445 states this: the refusal is checked by a test, and the value 0 is the hand derivation with the replayed witness. QSL-3468 is not a seed, because "The corpus seeds are the false claims that reached `proved`", and QSL-3468 was a true claim certified refuted. All 62 routes have a corpus entry and the AC-16 gate test runs (QSL-3550); AC-16 is met. R-26 and R-28 carry the producer's own certificate, decided violated, rather than a forgery: for `always possible` and `unique path` the check entry decides the claim from the certificate of the real closed graph, and there is nothing to forge. R-29 (zone liveness) is covered by the strong-fairness certificate of FR-430-AC-4's `Blink` offered for its weakly fair twin (same product, same claim identity), rejected `WitnessFails` at component 0. R-37 (protocol components) is covered over the lossy channel of the R-36 fixture: the default unit's component certificate for `eventually holds(k.v = 1)` offered for the `scheduling adversarial` unit (same product, same claim), rejected `WitnessFails` at the first state of the loop component. The routes marked "not yet" in the Reference column keep hand-derived truth in their entries.
+
+The agreement evidence (QSL-3502) is implemented: AC-27, AC-29, AC-30,
+AC-32 and AC-33 need no external tool; AC-28, AC-31, AC-34 and AC-35 run in a
+separate Cargo test target marked `test = false`, invoked by the explicit
+`make external-oracle` target. The candidate Titan host-job run used source
+commit `41ae8c7b4d837f211490da76a75d4a25b2c0db0d` from archive SHA-256
+`c7abdad645484418962e2aafebb0234f14c34858639e8047671bbe6a0549e49a`; it ran
+Storm 2.0.0 from OCI digest
+`sha256:99d5a50daba4b814f34667d7383a720c723cde71fe7d572022443ab7ffd67eaf` and
+TChecker source commit `fa36f8aa26bc642510d92b56def4b6220845a588` with
+`tck-reach` SHA-256
+`8c61124e1210582774c2c10c30e201e28c98896b6fb277251882833dfbb6cd4a`. The run
+record is on QSL-3502/SWM-666. The CI workflow remains unconfigured; the
+accepted verification route is the host job.
+
+## Dependencies
+
+The frontmatter relationships are the links: FR-282 (the checkers, their
+entries and inputs), FR-921 (item 7, generalised here), FR-170 (trap replay,
+in checker code), FR-098 (recompilation, a trusted-base service), FR-284
+(the qualified-core crates the base is drawn from), and ADR-028 CE-7 and
+ADR-026 CF-6 (narrowed here).

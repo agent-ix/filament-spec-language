@@ -14,6 +14,7 @@
 //! - `object_type_supertypes`' injective re-key.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{
     FieldValue, Integer, IntegerInterval, Meter, ObjectId, ObjectReference, OriginalDeclarationKey,
     Presence, ScalarLimits, UniverseId, Value, ValueType,
@@ -34,9 +35,9 @@ use fsl_semantics::check::object_type_supertypes;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, ObjectTypeRecord,
-    PopulationRecord,
+    DomainPackage, DomainPackageRecord, Extent, ObjectTypeRecord, PopulationRecord,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{
     normalize, EffectiveView, ModelRefusalCause, NormalizeOutcome,

@@ -19,12 +19,13 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, ClaimNameRow, TemporalClauseName};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::domain_package::DomainPackageRef;
 
 use crate::checked_views::{self, TemporalSubjectView, ViewRefusal};
 use crate::{AdmittedPackageRead, BarePackage};
+use ix_trace_rs::implements;
 
 /// The packages a view's package depends on, each once, nearest first, in
 /// lock-selection order. The root package is not listed.
@@ -64,6 +65,14 @@ pub trait AnalysisView: sealed::Sealed {
     /// The admitted package every other accessor reads.
     fn package(&self) -> &CheckedPackageV2;
 
+    /// The package's admitted abstraction rows, keyed by their typed model identities.
+    #[implements("FR-940-AC-53")]
+    fn abstraction_bindings(
+        &self,
+    ) -> Result<crate::PackageAbstractionBindings, crate::AbstractionBindingRefusal> {
+        crate::PackageAbstractionBindings::read(self.package())
+    }
+
     /// Borrow the original admitted model-refinement rows of this selected node.
     ///
     /// # Errors
@@ -73,6 +82,17 @@ pub trait AnalysisView: sealed::Sealed {
         node: &CheckedNodeId,
     ) -> Result<crate::RefinementView<'p>, crate::RefinementViewRefusal> {
         crate::refinement_view::refinement_view(self.package(), node)
+    }
+
+    /// Read the admitted refinement facts required by operation-contract
+    /// simulation. Fairness rows are intentionally outside this obligation's
+    /// input; other unsupported refinement forms remain refused.
+    #[implements("FR-940-AC-54")]
+    fn operation_contract_refinement_view<'p>(
+        &'p self,
+        node: &CheckedNodeId,
+    ) -> Result<crate::RefinementView<'p>, crate::RefinementViewRefusal> {
+        crate::refinement_view::operation_contract_refinement_view(self.package(), node)
     }
 
     /// The package's identity: its admitted `name()`, which the strict
@@ -131,6 +151,39 @@ pub trait AnalysisView: sealed::Sealed {
         crate::occurrence_source::body_source(self.package(), coordinate, selected, work_limit)
     }
 
+    /// Bounded independent path reconstruction is unavailable in the nominated
+    /// provider cohort. Refuse before provider entry so no uncertain paid prefix
+    /// can escape or be reused; exact admitted-row source lookup remains usable.
+    #[implements("FR-531-AC-69")]
+    fn use_location_cursor<'p>(
+        &'p self,
+        _root: &filament_contract_model::CheckedUseLocationRoot,
+        _budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<
+        filament_contract_model::CheckedUseLocations<'p>,
+        crate::occurrence_source::UseSourceRefusal,
+    > {
+        Err(
+            crate::occurrence_source::UseSourceRefusal::SetupAccountingUnavailable {
+                followup: "QSL-3930",
+            },
+        )
+    }
+
+    /// Resolve one exact consuming root/visit under the invocation's original
+    /// native allowance. The admitted row selects its source region explicitly.
+    #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
+    fn use_source(
+        &self,
+        coordinate: crate::occurrence_source::UseSourceCoordinate<'_>,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<
+        crate::occurrence_source::OccurrenceSource,
+        crate::occurrence_source::UseSourceRefusal,
+    > {
+        crate::occurrence_source::use_source(self.package(), coordinate, budget)
+    }
+
     /// The model identities the package selects, ascending (FR-533).
     fn model_selections(&self) -> Vec<DomainPackageRef> {
         self.package()
@@ -160,7 +213,7 @@ pub trait AnalysisView: sealed::Sealed {
     ///
     /// # Errors
     ///
-    /// [`protocol_view::ViewRefusal`] when the clause or one of its controls
+    /// `protocol_view::ViewRefusal` when the clause or one of its controls
     /// lacks a readable package form.
     fn protocol_execution(
         &self,
@@ -173,6 +226,7 @@ pub trait AnalysisView: sealed::Sealed {
     /// The package-native execution structure of the one protocol
     /// declaration whose qualified name is `name`, or `None` when the
     /// package has no unique declaration by that name.
+    #[ix_trace_rs::string_edge]
     fn protocol_execution_named(
         &self,
         name: &str,
@@ -281,6 +335,7 @@ pub trait AnalysisView: sealed::Sealed {
     /// declaration, nor a `pre` or `post` state clause (which no request
     /// names, FR-625). A package whose writer names every claim (FSpec FR-322
     /// "Claim names") has none (FR-850 claim lookup).
+    #[ix_trace_rs::string_edge]
     fn unnamed_claims(&self) -> Vec<&CheckedNodeId> {
         use filament_contract_model::{CheckedNodePathSegment, CheckedOccurrenceRole};
         let named: Vec<&CheckedNodeId> = self

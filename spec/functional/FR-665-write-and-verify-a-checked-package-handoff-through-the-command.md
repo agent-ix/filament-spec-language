@@ -41,8 +41,10 @@ corpus (FR-518). A user of the driver reaches it through two commands:
   using the evidence the files beside it supply, and checks the admitted
   package against `selection.json` with `Selection::check` (FR-517). The
   driver's `inspect` verb calls it for `inspect --handoff <directory>`
-  (FSpec FR-301), which settles one input form of `inspect` and leaves its
-  other views to their own requirements.
+  (FSpec FR-301). That is the command's one form of `inspect`: it serves
+  none of the typed views
+  ([FR-297](FR-297-inspect-packages-outcomes-and-traces-as-typed-views.md),
+  "No CLI form for the views").
 
 The driver calls the command owner directly and never the FSL root package
 (FR-287). The writer, `Selection` and the `emit_checked_v2` entry the
@@ -103,9 +105,19 @@ the sidecar, otherwise refusal carrying the reader's typed refusal or the
 - The command SHALL write the directory only after the package is built and
   read back; a compile refusal writes no directory.
 - `verify` SHALL read only the directory's files.
-- `verify` SHALL refuse a file with any changed byte that changes what the reader admits or what the
-  sidecar records, with the typed refusal the reader or `Selection::check`
-  gives.
+- `verify` SHALL read `checked-package.json` with the strict reader bound to a
+  definition catalog that holds no extension definition (FR-110-AC-16). These
+  allowances are finite: 1 MiB of input; the reader's bounded ceilings on
+  nodes (10,000), edges (100,000), occurrences (100,000), diagnostics (10,000)
+  and work (1,000,000); and a shared budget of 1,000,000 work and 2^24
+  native-join storage units. The budget's read-storage allowance is not
+  limited.
+- If the reader refuses `checked-package.json`, or the admitted package departs
+  from `selection.json`, then `verify` SHALL refuse with the typed refusal the
+  reader or `Selection::check` gives.
+- If the reader admits `checked-package.json` and `Selection::check` accepts
+  it, then `verify` SHALL succeed (FSpec FR-301), whether or not the file is
+  the bytes the listed sources compile to.
 
 ### The locus of an `inspect --handoff` refusal
 
@@ -133,10 +145,11 @@ caller wrote it, and its `member` and `pointer` SHALL be:
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-665-AC-1 | `fsl_command::command::compile` over a `native-compile/1` request for `tests/fixtures/spine-compile.native` carrying `handoff` `{"directory": "handoff", "package_name": "spine", "native_join": {"work_units": 1000000, "storage": 1000000}}` exits 0 and writes `handoff/` holding `checked-package.json` equal to the compile's package bytes, `selection.json` whose `format` is `filament.checked-handoff.selection/1`, `identities.json`, `equality.json` and `inventory.json`, and no `mutations/`. | Test (TC-1748) |
-| FR-665-AC-2 | `verify` over AC-1's directory returns category success with operation `inspect`; over a copy whose `selection.json` names one node count more it refuses with the `SelectionRefusal` axis of that count; over a copy whose `checked-package.json` has one changed byte it refuses with the strict reader's typed refusal. | Test (TC-1748) |
+| FR-665-AC-2 | `verify` over AC-1's directory returns category success with operation `inspect`; over a copy whose `selection.json` names one node count more it refuses with the `SelectionRefusal` axis of that count. Over copies whose `checked-package.json` has its first byte changed to `!`, is empty, or is the single byte `0xFF`, it refuses with the strict reader's typed refusal, written by `inspect` as `handoff-reader` at `member` `checked-package.json`, `pointer` `null`; for the first-byte and `0xFF` copies that refusal is `malformed_wire` with no pointer (filament-contract-ir FR-038-AC-509). Over a copy whose first `source_map` region ends one later, which the reader admits and the sidecar accepts, it returns success (FSpec FR-301). | Test (TC-1748) |
 | FR-665-AC-3 | AC-1's request without `native_join`, with `corpus` `"all"`, and with an unknown member `digest` each refuse `invalid-request` at stage `request` naming the member and write no directory; AC-1's request run a second time refuses naming the existing `handoff` path and leaves its files unchanged. | Test (TC-1748) |
 | FR-665-AC-4 | A handoff request over `tests/fixtures/parent.native` with `execution_points` `{"CanAttempt": {"kind": "pre", "operation": "attempt"}}` writes a directory whose `selection.json` records that object, and the same request with `execution_points` absent records `{}`; with `{"CanAttempt": {"kind": "loop", "name": "x"}}` it refuses `invalid-request` at stage `request` at `/handoff/execution_points/CanAttempt`, exit 20; with `{"Missing": {"kind": "pre", "operation": "attempt"}}` it refuses `missing_declaration`/`missing-name` at stage `check` at the unit's source-start region (FR-104-AC-15); neither writes a directory. | Test (TC-2627) |
 | FR-665-AC-5 | `inspect --handoff handoff` over AC-1's directory with `selection.json` removed writes operation `inspect`, category refusal, exit 20, one diagnostic with code `handoff-read` and `locus` exactly `{"kind": "input", "member": "selection.json", "operand": "handoff", "pointer": null}`, never an `artifact` locus; written `inspect --handoff ./handoff/`, the same refusal's `operand` is `./handoff/`. `inspect --handoff absent`, naming no directory, gives code `handoff-read` with `locus` `{"kind": "input", "member": null, "operand": "absent", "pointer": null}`. AC-2's copy with one node count more gives code `handoff-read-back-differs` with `member` `selection.json`, `pointer` `null`; AC-1's copy whose `checked-package.json` has `contract_version` changed to `filament.checked-package/v1` gives code `handoff-reader` with `member` `checked-package.json` and `pointer` `/contract_version`, the pointer the strict reader names for that refusal (`unknown_contract_version`). | Test (TC-1748) |
+| FR-665-AC-6 | Over the handoff of a unit that divides with `div` under the floor law selection, `verify` refuses each changed copy of `checked-package.json` as FR-110-AC-16's catalog-bound read does: the lock row alone changed to `filament.value.integer-division.ceiling/v1`, or to an authority the catalog does not hold, refuses `unknown_profile`/`unsupported-selection` at `/lock/definition_selections/{i}`; the row and its operation law changed to ceiling refuse `invalid_package`/`operation-law-mismatch` at that law's `definition`. | Test (TC-1748) |
 
 ## Dependencies
 

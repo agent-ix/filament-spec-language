@@ -10,7 +10,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
     admit_checked_package_with_dependencies, emit_checked, read_evaluation_emission,
     read_import_view, AdmittedPackages, BarePackage, BareSupply, CheckedPackage,
-    DependencyArtifact, Emission, EmitLimits, Import, NativeJoinFailure, ReadEqualityRows,
+    DependencyArtifact, DependencyJoinRefusal, Emission, EmitLimits, Import, ReadEqualityRows,
     ReadIdentityRows, SourceWitnessSupplier, V2ReadLimits,
 };
 use fsl_semantics::check::PackageDeclarations;
@@ -111,7 +111,9 @@ fn compile(
     documents: &PackageInput,
     dependencies: &[&Dependency],
 ) -> CheckedPackage {
+    let parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
         "composition.native",
         source.as_bytes(),
@@ -349,10 +351,14 @@ compose Sys rule {rule} {{
             .iter()
             .map(|owner| (owner.identity.clone(), Arc::clone(&owner.package)))
             .collect::<BTreeMap<_, _>>();
+        let owned_documents = documents
+            .iter()
+            .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+            .collect::<BTreeMap<_, _>>();
         let admitted = Arc::new(
             admit_checked_package_with_dependencies(
                 &bytes,
-                &documents,
+                &owned_documents,
                 &direct,
                 V2ReadLimits::fixture(),
             )
@@ -381,7 +387,7 @@ compose Sys rule {rule} {{
     pub fn bare(
         &self,
         budget: &mut NativeJoinBudget,
-    ) -> Result<BarePackage<'_>, NativeJoinFailure> {
+    ) -> Result<BarePackage<'_>, DependencyJoinRefusal> {
         BarePackage::new(&self.admitted)
             .with_canonical_bytes(&self.bytes)
             .with_dependency_artifacts(&self.dependencies, budget)?
@@ -392,6 +398,7 @@ compose Sys rule {rule} {{
                 },
                 budget,
             )
+            .map_err(DependencyJoinRefusal::from)
     }
 }
 
@@ -474,9 +481,17 @@ mod smoke_tests {
                     .unwrap(),
                 owner.package.as_ref()
             ));
-            let independent =
-                admit_checked_package(&owner.bytes, &fixture.documents, V2ReadLimits::fixture())
-                    .expect("each owner's own original bytes strictly admit without source");
+            let documents = fixture
+                .documents
+                .iter()
+                .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+                .collect::<BTreeMap<_, _>>();
+            let independent = admit_checked_package(
+                &owner.bytes,
+                &documents,
+                V2ReadLimits::fixture(),
+            )
+            .expect("each owner's own original bytes strictly admit without source");
             assert_eq!(independent.name(), owner.identity);
             assert_eq!(independent.direct_dependencies().len(), 0);
             assert_eq!(
@@ -498,9 +513,13 @@ mod smoke_tests {
             shared[0], shared[1],
             "same display names retain different authenticated owners"
         );
+        let documents = fixture
+            .documents
+            .iter()
+            .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+            .collect::<BTreeMap<_, _>>();
         assert!(
-            admit_checked_package(&fixture.bytes, &fixture.documents, V2ReadLimits::fixture())
-                .is_err(),
+            admit_checked_package(&fixture.bytes, &documents, V2ReadLimits::fixture()).is_err(),
             "root bytes need the actual selected libraries; source is not a fallback"
         );
 

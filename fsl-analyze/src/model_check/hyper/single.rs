@@ -44,6 +44,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{
     analyze, check_loop, Analysis, EdgeLabel, FairnessError, Graph, Identity, LassoFairness,
@@ -57,17 +58,17 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem, WalkMemo};
 use fsl_eval::simulation::{Limit, Outcome, SampleProvenance, StopReason, TransitionSystem};
 use fsl_eval::temporal::{evaluate_tuple, ComponentTrace, TemporalOutcome};
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ExistentialInstanceOutcome, ExistentialOutcome, IncompleteCause, LassoWitness, ModelCheckLimit,
     ModelCheckLimits, ModelLasso, ModelPath, ModelStep, OpenCause, ReachedLimit, RunEnd, RunStats,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite, WitnessSource, DEFAULT_WITNESS_SEED,
 };
 use fsl_semantics::check::{CheckedHyperClause, HyperForm, TemporalProfile};
+use ix_trace_rs::implements;
 
 use super::{
-    fault, instances, retain, tree_path, widen, FairModel, HyperGraph, HyperRefusal, Positions,
-    ProductStateId, RetainedEdge, Totals, BOUND_POSITIONS,
+    fault, instances, retain_with_fingerprint, tree_path, widen, FairModel, HyperGraph,
+    HyperRefusal, Positions, ProductStateId, RetainedEdge, Totals, BOUND_POSITIONS,
 };
 use crate::model_check::check::not_simulated;
 use crate::model_check::fair_walk::fairness_constraints;
@@ -81,6 +82,8 @@ use crate::model_check::ModelCheckRefusal;
 pub struct SingleExistentialRequest<'a> {
     /// The checked clause: one `exists` over the subject's behaviours.
     pub clause: &'a CheckedHyperClause,
+    /// The provider clause retained for evaluator product lifetimes.
+    pub evaluator_clause: &'a filament_checked::model::hyper::CheckedHyperClause,
     /// The model subject the one trace variable ranges over.
     pub subject: ModelSubject<'a>,
     /// The seam to the body's `holds` atoms.
@@ -88,6 +91,10 @@ pub struct SingleExistentialRequest<'a> {
     /// The run's caller-raisable budgets, `witness_samples` among them
     /// (FR-166, FR-184).
     pub limits: ModelCheckLimits,
+    /// Opt-in inexact identity for each possible-family product (FR-126-AC-33).
+    pub fingerprint: Option<super::super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// The search horizon, a method parameter and never a limit; it bounds
     /// each phase 0 walk too.
     pub max_depth: Option<usize>,
@@ -115,10 +122,12 @@ pub struct SingleExistentialRun {
 /// [`ModelCheckRefusal`] as [`check_model`](crate::model_check::check_model)
 /// returns it for a subject that does not admit or has an unbounded root, and
 /// [`HyperRefusal`] for a clause that is not HP-5.
+#[implements("FR-126-AC-33", "FR-126-AC-35")]
 pub fn check_single_existential(
     request: SingleExistentialRequest<'_>,
     cancel: &Cancel,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
+    super::super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
     if !matches!(clause.form(), Some(HyperForm::SingleExistential)) {
         return Err(HyperRefusal::NotSingleExistential {
@@ -141,7 +150,10 @@ pub fn check_single_existential(
     let system = ModelSystem::for_alias(request.subject.simulation.clone(), alias.as_str())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
-    let bindings = instances(clause, std::slice::from_ref(&system), &|_| Ok(0))?;
+    // An empty claim lists no instance; the run then carries none and its
+    // consumer settles the typed outcome from the subject (FR-125-AC-13).
+    let bindings =
+        instances(clause, std::slice::from_ref(&system), &|_| Ok(0))?.unwrap_or_default();
     if no_initial {
         return Ok(SingleExistentialRun {
             instances: bindings
@@ -212,8 +224,17 @@ struct Walked {
 struct Product<'x, 'a> {
     product: HyperProduct<'x, 'a>,
     graph: HyperGraph,
+    fingerprint_key_inputs: u64,
     /// Whether the search horizon cut the exploration short.
     horizon_cut: bool,
+}
+
+impl Product<'_, '_> {
+    fn state_at(&self, id: ProductStateId) -> Result<HyperState, ModelCheckRefusal> {
+        self.graph.state_at(&self.product, id).map_err(|error| {
+            error.model_refusal(filament_semantic_value::identity_limits::IdentityLimits::default())
+        })
+    }
 }
 
 /// The exploration of one instance: its product, or why it has none.
@@ -258,6 +279,7 @@ struct Run<'r, 'a> {
 }
 
 impl<'a> Run<'_, 'a> {
+    #[implements("FR-181-AC-1")]
     fn decide(
         &self,
         bindings: &[Vec<ParameterBinding>],
@@ -299,7 +321,7 @@ impl<'a> Run<'_, 'a> {
                         .iter()
                         .map(|state| {
                             self.system
-                                .state_key(state)
+                                .state_key(state, filament_semantic_value::identity_limits::IdentityLimits::default())
                                 .map(|(bytes, _)| {
                                     fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
                                 })
@@ -310,7 +332,7 @@ impl<'a> Run<'_, 'a> {
                         run: self,
                         product,
                         end,
-                        open: Self::open_states(product),
+                        open: Self::open_states(product)?,
                         initials,
                     }
                     .decide(&sampled.witnesses)?
@@ -324,11 +346,21 @@ impl<'a> Run<'_, 'a> {
                     .graph
                     .states()
                     .iter()
-                    .map(|member| {
-                        let key =
-                            fsl_replay::product_state_key(&product.product.key(&member.state))
-                                .map_err(|_| fault("HP-5-certificate-key"))?;
-                        Ok((key, member.state.clone(), member.findings.clone()))
+                    .enumerate()
+                    .map(|(index, member)| {
+                        let state = product.state_at(ProductStateId(index))?;
+                        let model_state = state
+                            .components
+                            .first()
+                            .ok_or_else(|| fault("a-product-state-has-its-component"))?;
+                        let (key, _) = self
+                            .system
+                            .state_key(model_state, IdentityLimits::default())
+                            .map_err(ModelCheckRefusal::Encoding)?;
+                        let key = fsl_replay::ProductStateKey(
+                            fsl_eval::simulation::StateKey::from_canonical_bytes(key),
+                        );
+                        Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
                 let edges = product
@@ -336,13 +368,17 @@ impl<'a> Run<'_, 'a> {
                     .edges()
                     .iter()
                     .map(|edge| {
-                        (
+                        Ok::<_, ModelCheckRefusal>((
                             edge.source.index(),
                             edge.target.index(),
-                            edge.transition.clone(),
-                        )
+                            product
+                                .graph
+                                .transition(edge)
+                                .cloned()
+                                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?,
+                        ))
                     })
-                    .collect::<Vec<_>>();
+                    .collect::<Result<Vec<_>, _>>()?;
                 Some(
                     fsl_replay::product_certificate(fsl_replay::ProductEvidence {
                         clause: self.request.clause,
@@ -447,7 +483,7 @@ impl<'a> Run<'_, 'a> {
     /// Walk `trace` from `initial` to its first revisit of a state.
     fn walk(
         &self,
-        sampler: &fsl_foundation::selection::DefinitionRef,
+        sampler: &filament_semantic_value::selection::DefinitionRef,
         initial: usize,
         trace: u64,
     ) -> Result<Result<Walked, Halt>, ModelCheckRefusal> {
@@ -471,7 +507,10 @@ impl<'a> Run<'_, 'a> {
                     stop = Some(Ok(halt));
                     return true;
                 }
-                let key = match self.system.state_key(state) {
+                let key = match self.system.state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ) {
                     Ok((key, _)) => key,
                     Err(refusal) => {
                         stop = Some(Err(ModelCheckRefusal::Encoding(refusal)));
@@ -529,6 +568,7 @@ impl<'a> Run<'_, 'a> {
     /// Whether `candidate` is a witness for `initial` (FR-181 Phase 0): its
     /// loop is fair under the clause's fairness set and the evaluator reads
     /// the body true on it. `Err` is a stop of the evaluation.
+    #[implements("FR-181-AC-15")]
     fn witness(
         &self,
         instance: &[ParameterBinding],
@@ -555,8 +595,8 @@ impl<'a> Run<'_, 'a> {
             }
             let mut here: Vec<ModelTransition> = expansion
                 .successors
-                .into_iter()
-                .map(|(transition, _)| transition)
+                .iter()
+                .map(|(transition, _)| transition.clone())
                 .collect();
             here.sort();
             here.dedup();
@@ -580,8 +620,13 @@ impl<'a> Run<'_, 'a> {
             prefix: widen(entry),
             loop_len: widen(length - entry),
         };
-        let outcome = evaluate_tuple(self.request.clause, &[component], &mut letters, &mut meter)
-            .map_err(|_| fault("the-evaluator-reads-the-candidate"))?;
+        let outcome = evaluate_tuple(
+            self.request.evaluator_clause,
+            &[component],
+            &mut letters,
+            &mut meter,
+        )
+        .map_err(|_| fault("the-evaluator-reads-the-candidate"))?;
         match outcome {
             TemporalOutcome::Holds => {}
             TemporalOutcome::Violated { .. } | TemporalOutcome::Undefined(_) => {
@@ -687,13 +732,12 @@ impl<'a> Run<'_, 'a> {
         shared: &mut Totals,
         mine: &mut Totals,
     ) -> Result<Explored<'x, 'a>, ModelCheckRefusal> {
-        let clause = self.request.clause;
         let limits = &self.request.limits;
         let built = HyperProduct::new(HyperInputs {
             systems: vec![&self.system],
             instance,
-            body: clause.body(),
-            profile: clause.profile(),
+            body: self.request.evaluator_clause.formula(),
+            profile: self.request.evaluator_clause.profile(),
             sense: BodySense::Itself,
             letters: self.request.letters,
             matcher: None,
@@ -717,11 +761,12 @@ impl<'a> Run<'_, 'a> {
             return Ok(Explored::Halted(self.halt_end(&product)?));
         }
         let spent = limits.limits;
-        let exploration = retain(
+        let exploration = retain_with_fingerprint(
             &product,
             shared.remaining(spent),
             IdentityLimits::default(),
             self.request.max_depth,
+            self.request.fingerprint,
             || self.cancel.poll() && self.cancel.cause().is_some(),
         )
         .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
@@ -733,8 +778,18 @@ impl<'a> Run<'_, 'a> {
             | Outcome::Stopped { stats, .. } => stats.transitions,
         };
         let automaton = widen(product.automaton().reached_states());
-        shared.add(&exploration.graph, transitions, automaton);
-        mine.add(&exploration.graph, transitions, automaton);
+        shared.add(
+            &exploration.graph,
+            transitions,
+            automaton,
+            exploration.fingerprint_key_inputs,
+        );
+        mine.add(
+            &exploration.graph,
+            transitions,
+            automaton,
+            exploration.fingerprint_key_inputs,
+        );
         let (end, horizon_cut) = match &exploration.outcome {
             Outcome::Exhaustive(_) => (RunEnd::Completed, false),
             Outcome::BoundReached { .. } => (RunEnd::Completed, true),
@@ -761,6 +816,7 @@ impl<'a> Run<'_, 'a> {
             Box::new(Product {
                 product,
                 graph: exploration.graph,
+                fingerprint_key_inputs: exploration.fingerprint_key_inputs,
                 horizon_cut,
             }),
             end,
@@ -793,6 +849,10 @@ impl<'a> Run<'_, 'a> {
                 cause: IncompleteCause::Cancelled { source },
                 limit: None,
             },
+            ProductHalt::ConstraintFamilyIncomplete(cause) => Halt {
+                cause: IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                limit: None,
+            },
             ProductHalt::Automaton(limit) => stopped(ModelCheckLimit::MaxAutomatonStates, limit),
             ProductHalt::AutomatonKey(error) => return Err(HyperRefusal::Automaton(error).into()),
             ProductHalt::Atom(stop) => return Err(super::atom_halt(stop)),
@@ -807,11 +867,13 @@ impl<'a> Run<'_, 'a> {
     }
 
     /// The product states the run did not fully expand (ADR-022 GM-6).
-    fn open_states(product: &Product<'_, '_>) -> BTreeMap<ProductStateId, OpenCause> {
+    fn open_states(
+        product: &Product<'_, '_>,
+    ) -> Result<BTreeMap<ProductStateId, OpenCause>, ModelCheckRefusal> {
         let mut open = BTreeMap::new();
         for (index, state) in product.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
-            if matches!(state.state.property, Property::Undefined { .. }) {
+            if matches!(product.state_at(id)?.property, Property::Undefined { .. }) {
                 // The first position it reads is undefined: nothing follows.
                 continue;
             }
@@ -822,14 +884,15 @@ impl<'a> Run<'_, 'a> {
                     OpenCause::NotExpanded
                 };
                 open.insert(id, cause);
-            } else if state.findings.iter().any(|finding| {
-                matches!(finding, HyperFinding::Contract { finding, .. }
-                    if finding.undefined_contract().is_some() || finding.is_refused_contract())
-            }) {
+            } else if state
+                .findings
+                .iter()
+                .any(HyperFinding::leaves_successors_unknown)
+            {
                 open.insert(id, OpenCause::UndecidedSuccessor);
             }
         }
-        open
+        Ok(open)
     }
 
     /// The outcome of a run that has no graph to decide from: a witness for
@@ -848,6 +911,7 @@ impl<'a> Run<'_, 'a> {
 
 impl<'a> Decision<'_, '_, 'a> {
     /// Decide the instance (FR-181 Outcomes).
+    #[implements("FR-181-AC-13")]
     fn decide(
         &self,
         sampled: &[Option<LassoWitness>],
@@ -884,8 +948,13 @@ impl<'a> Decision<'_, '_, 'a> {
             match self.lasso(&fair, &analyses, &part, initial)? {
                 Ok(Some(witness)) => *slot = Some(witness),
                 Ok(None) => {
-                    let closed = !part.roots.is_empty()
-                        && part.members.iter().all(|id| !self.open.contains_key(id));
+                    let mut closed = !part.roots.is_empty();
+                    for id in &part.members {
+                        if !self.closed_for_trap(*id)? {
+                            closed = false;
+                            break;
+                        }
+                    }
                     if closed && trap.is_none() {
                         let rank = part.roots.first().map_or(0, |root| root.index());
                         trap = Some((initial, rank));
@@ -899,19 +968,40 @@ impl<'a> Decision<'_, '_, 'a> {
                 }
             }
         }
-        let undefined = graph
-            .states()
-            .iter()
-            .position(|state| matches!(state.state.property, Property::Undefined { .. }));
+        // The first product state in discovery order with an undefined
+        // letter or an undefined contract conjunction; at one state the
+        // letter, read first, comes before the contract (ADR-018 UE-4, UE-6).
+        let mut undefined = None;
+        for (index, state) in graph.states().iter().enumerate() {
+            if matches!(
+                self.product.state_at(ProductStateId(index))?.property,
+                Property::Undefined { .. }
+            ) || Self::undefined_contract_of(&state.findings).is_some()
+            {
+                undefined = Some(index);
+                break;
+            }
+        }
         match (undefined, trap) {
             (Some(at), Some((_, rank))) if at <= rank => self.undefined(ProductStateId(at)),
             (Some(at), None) => self.undefined(ProductStateId(at)),
-            (_, Some((initial, _))) => Ok(ExistentialOutcome::Trapped {
-                stem: ModelPath {
-                    initial: u32::try_from(initial).map_err(|_| fault("initial-index-fits-u32"))?,
-                    steps: Vec::new(),
-                },
-            }),
+            (_, Some((initial, _))) => {
+                if let Some(options) = self.run.request.fingerprint {
+                    Ok(ExistentialOutcome::FingerprintComplete {
+                        fingerprint_bits: options.bits.get(),
+                        fingerprint_seed: options.seed.bytes(),
+                        fingerprint_key_inputs: self.product.fingerprint_key_inputs,
+                    })
+                } else {
+                    Ok(ExistentialOutcome::Trapped {
+                        stem: ModelPath {
+                            initial: u32::try_from(initial)
+                                .map_err(|_| fault("initial-index-fits-u32"))?,
+                            steps: Vec::new(),
+                        },
+                    })
+                }
+            }
             (None, None) => Ok(match wanted.into_iter().collect::<Option<Vec<_>>>() {
                 Some(lassos) if self.open.is_empty() && *self.end == RunEnd::Completed => {
                     ExistentialOutcome::Witnessed { lassos }
@@ -947,15 +1037,17 @@ impl<'a> Decision<'_, '_, 'a> {
         &self,
         id: ProductStateId,
     ) -> Result<fsl_eval::simulation::StateKey, ModelCheckRefusal> {
-        let state = self
-            .product
-            .graph
-            .state(id)
-            .and_then(|state| state.state.components.first())
+        let rebuilt = self.product.state_at(id)?;
+        let state = rebuilt
+            .components
+            .first()
             .ok_or_else(|| fault("a-product-state-has-its-component"))?;
         self.run
             .system
-            .state_key(state)
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map(|(bytes, _)| fsl_eval::simulation::StateKey::from_canonical_bytes(bytes))
             .map_err(ModelCheckRefusal::Encoding)
     }
@@ -1022,7 +1114,10 @@ impl<'a> Decision<'_, '_, 'a> {
         let graph = &self.product.graph;
         let mut seen: BTreeSet<&ModelTransition> = BTreeSet::new();
         for edge in graph.edges() {
-            if let [ComponentStep::Model(transition)] = edge.transition.0.as_slice() {
+            if let Some([ComponentStep::Model(transition)]) = graph
+                .transition(edge)
+                .map(|transition| transition.0.as_slice())
+            {
                 seen.insert(transition);
             }
         }
@@ -1067,7 +1162,10 @@ impl<'a> Decision<'_, '_, 'a> {
         for index in 0..graph.states().len() {
             let source = ProductStateId(index);
             for edge in graph.outgoing(source) {
-                let label = match edge.transition.0.as_slice() {
+                let transition = graph
+                    .transition(edge)
+                    .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
+                let label = match transition.0.as_slice() {
                     [ComponentStep::Model(transition)] => {
                         EdgeLabel::Transition(identity(transition)?)
                     }
@@ -1081,18 +1179,24 @@ impl<'a> Decision<'_, '_, 'a> {
         let automaton = self.product.product.automaton();
         let count = automaton.acceptance_set_count();
         let accepting = |set: Option<usize>| -> Result<Vec<Vertex>, ModelCheckRefusal> {
-            graph
-                .states()
-                .iter()
-                .enumerate()
-                .filter(|(_, state)| match (&state.state.property, set) {
+            let mut members = Vec::new();
+            for (index, _) in graph.states().iter().enumerate() {
+                let state = self.product.state_at(ProductStateId(index))?;
+                let accepts = match (&state.property, set) {
                     (Property::After(at), Some(set)) => automaton.is_accepting_in(set, *at),
                     (Property::After(_), None) => true,
                     _ => false,
-                })
-                .map(|(index, _)| vertices.get(index).copied())
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| fault("a-member-is-a-vertex"))
+                };
+                if accepts {
+                    members.push(
+                        vertices
+                            .get(index)
+                            .copied()
+                            .ok_or_else(|| fault("a-member-is-a-vertex"))?,
+                    );
+                }
+            }
+            Ok(members)
         };
         let sets: Vec<Vec<Vertex>> = if count == 0 {
             vec![accepting(None)?]
@@ -1204,9 +1308,14 @@ impl<'a> Decision<'_, '_, 'a> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let stem = self.stem(part, ProductStateId(entry.index()))?;
-        let terminal = loop_path
-            .iter()
-            .any(|edge| matches!(edge.transition.0.as_slice(), [ComponentStep::Stutter]));
+        let terminal = loop_path.iter().any(|edge| {
+            self.product
+                .graph
+                .transition(edge)
+                .is_some_and(|transition| {
+                    matches!(transition.0.as_slice(), [ComponentStep::Stutter])
+                })
+        });
         let mut steps = self.model_steps(&stem)?;
         let loop_entry = steps.len();
         if !terminal {
@@ -1233,7 +1342,12 @@ impl<'a> Decision<'_, '_, 'a> {
     ) -> Result<Vec<ModelStep>, ModelCheckRefusal> {
         let mut steps = Vec::with_capacity(edges.len());
         for edge in edges {
-            match edge.transition.0.as_slice() {
+            let transition = self
+                .product
+                .graph
+                .transition(edge)
+                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
+            match transition.0.as_slice() {
                 [ComponentStep::Model(transition)] => steps.push(ModelStep {
                     transition: transition.clone(),
                     post_state: self.model_state_key(edge.target)?,
@@ -1246,15 +1360,51 @@ impl<'a> Decision<'_, '_, 'a> {
         Ok(steps)
     }
 
+    /// Whether the state at `id` leaves its part closed for `Trapped`. A
+    /// state the body automaton has no run from accepts nothing, and neither
+    /// does any state after it, so one the run did not expand hides no
+    /// witness, provided its contract conjunctions all have a value: one
+    /// without is never read as a disabled step (ADR-018 UE-6). It stays
+    /// open for `Witnessed`, which also needs every letter beyond it.
+    #[implements("FR-181-AC-13")]
+    fn closed_for_trap(&self, id: ProductStateId) -> Result<bool, ModelCheckRefusal> {
+        Ok(match self.open.get(&id) {
+            None => true,
+            Some(OpenCause::UndecidedSuccessor) => false,
+            Some(_) => {
+                let state = self.product.state_at(id)?;
+                state.property == Property::Dead && !state.has_unknown_successors()
+            }
+        })
+    }
+
     /// The `Undefined` outcome for the product state `at`, whose letter has no
     /// value (ADR-023 HV-8): the canonical breadth-first path to it, `where`
     /// naming its position, and the evaluator's cause.
     fn undefined(&self, at: ProductStateId) -> Result<ExistentialOutcome, ModelCheckRefusal> {
         let graph = &self.product.graph;
-        let Some(Property::Undefined { atom, cause, .. }) =
-            graph.state(at).map(|state| &state.state.property)
-        else {
-            return Err(fault("an-undefined-state-is-undefined"));
+        let Some(node) = graph.state(at) else {
+            return Err(fault("an-undefined-state-is-retained"));
+        };
+        let state = self.product.state_at(at)?;
+        let (locus, transition, cause) = match &state.property {
+            Property::Undefined { atom, cause, .. } => (
+                UndefinedLocus::Atom(fsl_semantics::source::FormulaNodeId::from_arena_index(
+                    atom.index(),
+                )),
+                None,
+                cause.clone(),
+            ),
+            _ => {
+                let Some(contract) = Self::undefined_contract_of(&node.findings) else {
+                    return Err(fault("an-undefined-state-is-undefined"));
+                };
+                (
+                    UndefinedLocus::Contract(contract.clause),
+                    contract.guard_of,
+                    contract.cause,
+                )
+            }
         };
         let (root, path) = tree_path(graph, at);
         let steps = self.model_steps(&path)?;
@@ -1272,12 +1422,24 @@ impl<'a> Decision<'_, '_, 'a> {
                 site: UndefinedSite {
                     position: widen(steps.len()),
                     state_key: self.model_state_key(at)?,
-                    locus: UndefinedLocus::Atom(*atom),
-                    transition: None,
+                    locus,
+                    transition,
                     time: None,
                 },
-                cause: cause.clone(),
+                cause,
             },
+        })
+    }
+
+    /// The first contract conjunction with no value among a state's findings,
+    /// in the order its expansion recorded them (ADR-018 UE-6).
+    #[implements("FR-181-AC-15")]
+    fn undefined_contract_of(
+        findings: &[HyperFinding],
+    ) -> Option<fsl_eval::simulation::model::UndefinedContract> {
+        findings.iter().find_map(|finding| match finding {
+            HyperFinding::Contract { finding, .. } => finding.undefined_contract(),
+            _ => None,
         })
     }
 }
@@ -1323,8 +1485,8 @@ fn decide_closed(
     use fsl_eval::hyper::{
         closed_executions, horizon, judge_closed_tuple, ClosedInputs, ClosedStop, ClosedVerdict,
     };
-    let clause = request.clause;
-    let depth = horizon(clause.body()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
+    let evaluator_clause = request.evaluator_clause;
+    let depth = horizon(evaluator_clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
     let limits = request.limits;
     let mut stats = RunStats::default();
     let executions = match closed_executions(
@@ -1335,20 +1497,87 @@ fn decide_closed(
         cancel,
     ) {
         Ok(executions) => executions,
-        Err(stop) => {
-            let end = match stop {
-                ClosedStop::Encoding(refusal) => return Err(ModelCheckRefusal::Encoding(refusal)),
-                ClosedStop::Cancelled => cancelled(cancel)
-                    .map(|halt| halt.end())
-                    .ok_or_else(|| fault("a-cancelled-run-has-a-cause"))?,
-                ClosedStop::Executions { limit } => RunEnd::Stopped {
-                    cause: IncompleteCause::ResourceExhausted,
-                    limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxStates,
-                        value: widen(limit),
-                    }),
+        Err(ClosedStop::Undefined { prefix, contract }) => {
+            // The state's contract conjunction has no value: the instance is
+            // refuted there, never read as a disabled step (ADR-018 UE-6).
+            let steps: Vec<ModelStep> = prefix
+                .steps
+                .iter()
+                .map(|step| ModelStep {
+                    transition: step.transition.clone(),
+                    post_state: step.post_state.clone(),
+                    delay: None,
+                })
+                .collect();
+            let (_, state_key) = prefix
+                .states
+                .last()
+                .ok_or_else(|| fault("a-closed-prefix-has-a-state"))
+                .and_then(|state| {
+                    system
+                        .state_key(state, IdentityLimits::default())
+                        .map_err(ModelCheckRefusal::Encoding)
+                })?;
+            stats.depth = depth;
+            let outcome = ExistentialOutcome::Undefined {
+                stem: ModelPath {
+                    initial: u32::try_from(prefix.initial)
+                        .map_err(|_| fault("an-initial-fits-u32"))?,
+                    steps: steps.clone(),
                 },
-                ClosedStop::Expansion(stop) => expansion_stop(&stop, budgets)?.end(),
+                undefined: UndefinedEvaluation {
+                    site: UndefinedSite {
+                        position: widen(steps.len()),
+                        state_key,
+                        locus: UndefinedLocus::Contract(contract.clause),
+                        transition: contract.guard_of,
+                        time: None,
+                    },
+                    cause: contract.cause,
+                },
+            };
+            return Ok(SingleExistentialRun {
+                instances: bindings
+                    .iter()
+                    .map(|binding| ExistentialInstanceOutcome {
+                        certificate: None,
+                        instance: named(binding),
+                        outcome: outcome.clone(),
+                        sampled: Vec::new(),
+                        walks_stopped: 0,
+                        stats,
+                    })
+                    .collect(),
+                seed,
+            });
+        }
+        Err(stop) => {
+            let (end, open) = match stop {
+                ClosedStop::Undefined { .. } => return Err(fault("an-undefined-stop-is-handled")),
+                ClosedStop::Refused => (
+                    RunEnd::Completed,
+                    BTreeSet::from([OpenCause::UndecidedSuccessor]),
+                ),
+                ClosedStop::Encoding(refusal) => return Err(ModelCheckRefusal::Encoding(refusal)),
+                ClosedStop::Cancelled => (
+                    cancelled(cancel)
+                        .map(|halt| halt.end())
+                        .ok_or_else(|| fault("a-cancelled-run-has-a-cause"))?,
+                    BTreeSet::new(),
+                ),
+                ClosedStop::Executions { limit } => (
+                    RunEnd::Stopped {
+                        cause: IncompleteCause::ResourceExhausted,
+                        limit: Some(ReachedLimit {
+                            limit: ModelCheckLimit::MaxStates,
+                            value: widen(limit),
+                        }),
+                    },
+                    BTreeSet::new(),
+                ),
+                ClosedStop::Expansion(stop) => {
+                    (expansion_stop(&stop, budgets)?.end(), BTreeSet::new())
+                }
             };
             return Ok(SingleExistentialRun {
                 instances: bindings
@@ -1358,7 +1587,7 @@ fn decide_closed(
                         instance: named(binding),
                         outcome: ExistentialOutcome::NoDecision {
                             end: end.clone(),
-                            open: BTreeSet::new(),
+                            open: open.clone(),
                         },
                         sampled: Vec::new(),
                         walks_stopped: 0,
@@ -1376,7 +1605,7 @@ fn decide_closed(
     let mut outcomes = Vec::with_capacity(bindings.len());
     for binding in bindings {
         let inputs = ClosedInputs {
-            clause,
+            clause: evaluator_clause,
             instance: binding,
             letters: request.letters,
             matcher: &matcher,
@@ -1385,6 +1614,7 @@ fn decide_closed(
         };
         let mut paths = Vec::with_capacity(initials);
         let mut trapped = None;
+        let mut undefined = None;
         let mut stopped: Option<RunEnd> = None;
         'initials: for initial in 0..initials {
             let mut witness = None;
@@ -1397,15 +1627,60 @@ fn decide_closed(
                         witness = Some(execution);
                         break;
                     }
-                    ClosedVerdict::Undefined => {
-                        return Err(HyperRefusal::ClosedUndefined.into());
+                    // An atom of the body has no value on the execution
+                    // (ADR-023 HV-8): the instance is refuted at that position.
+                    ClosedVerdict::Undefined(found) => {
+                        let fsl_eval::hyper::ClosedLocus::Atom(atom) = found.locus else {
+                            return Err(fault("a-single-closed-body-reads-no-match"));
+                        };
+                        let position = usize::try_from(found.position)
+                            .map_err(|_| fault("a-position-fits-usize"))?;
+                        let state_key = fsl_eval::hyper::closed_state_key(
+                            system,
+                            evaluator_clause,
+                            execution,
+                            found.position,
+                        )
+                        .map_err(ModelCheckRefusal::Encoding)?
+                        .ok_or_else(|| fault("an-undefined-position-is-a-state"))?;
+                        undefined = Some((
+                            ModelPath {
+                                initial: u32::try_from(initial)
+                                    .map_err(|_| fault("an-initial-fits-u32"))?,
+                                steps: execution
+                                    .steps
+                                    .iter()
+                                    .take(position)
+                                    .map(|step| ModelStep {
+                                        transition: step.transition.clone(),
+                                        post_state: step.post_state.clone(),
+                                        delay: None,
+                                    })
+                                    .collect(),
+                            },
+                            UndefinedEvaluation {
+                                site: UndefinedSite {
+                                    position: found.position,
+                                    state_key,
+                                    locus: UndefinedLocus::Atom(
+                                        fsl_semantics::check::FormulaNodeId::from_arena_index(
+                                            atom.index(),
+                                        ),
+                                    ),
+                                    transition: None,
+                                    time: None,
+                                },
+                                cause: found.cause,
+                            },
+                        ));
+                        break 'initials;
                     }
                     ClosedVerdict::Fault(internal) => {
                         return Err(ModelCheckRefusal::Fault(internal));
                     }
                     // A reading that stopped settles no witness: the search is
                     // incomplete, never a trap.
-                    ClosedVerdict::Incomplete(counter) => {
+                    ClosedVerdict::Incomplete { limit: counter, .. } => {
                         stopped = Some(match cancelled(cancel) {
                             Some(halt) => halt.end(),
                             None => RunEnd::Stopped {
@@ -1418,7 +1693,14 @@ fn decide_closed(
                         });
                         break 'initials;
                     }
-                    ClosedVerdict::MatchUndetermined => {
+                    ClosedVerdict::FamilyIncomplete(cause) => {
+                        stopped = Some(RunEnd::Stopped {
+                            cause: IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                            limit: None,
+                        });
+                        break 'initials;
+                    }
+                    ClosedVerdict::MatchUndetermined { .. } => {
                         stopped = Some(RunEnd::Stopped {
                             cause: IncompleteCause::ResourceExhausted,
                             limit: None,
@@ -1447,18 +1729,19 @@ fn decide_closed(
                     .collect(),
             });
         }
-        let outcome = match (stopped, trapped) {
-            (Some(end), _) => ExistentialOutcome::NoDecision {
+        let outcome = match (stopped, undefined, trapped) {
+            (Some(end), _, _) => ExistentialOutcome::NoDecision {
                 end,
                 open: BTreeSet::new(),
             },
-            (None, Some(initial)) => ExistentialOutcome::Trapped {
+            (None, Some((stem, undefined)), _) => ExistentialOutcome::Undefined { stem, undefined },
+            (None, None, Some(initial)) => ExistentialOutcome::Trapped {
                 stem: ModelPath {
                     initial: u32::try_from(initial).map_err(|_| fault("an-initial-fits-u32"))?,
                     steps: Vec::new(),
                 },
             },
-            (None, None) => ExistentialOutcome::ClosedWitnessed { paths },
+            (None, None, None) => ExistentialOutcome::ClosedWitnessed { paths },
         };
         outcomes.push(ExistentialInstanceOutcome {
             certificate: None,

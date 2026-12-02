@@ -15,11 +15,12 @@
 //! record's source order is its order in the package.
 
 use filament_exact::{
-    EffectiveId, Integer, Meter, NodeKey, Quantity, Rational, ScalarLimits, TextPayload, Value,
-    ValueType, admit_text,
+    admit_text, EffectiveId, Integer, Meter, NodeKey, Quantity, Rational, ScalarLimits,
+    TextPayload, Value, ValueType,
 };
 
 use filament_checked::node::CheckedLiteral;
+use ix_trace_rs::implements;
 
 use super::{
     CheckedProbabilisticModel, Delay, DelayDistribution, ProbabilisticOperation, RandomParameter,
@@ -81,12 +82,14 @@ pub struct PackageWeight {
     pub weight: Rational,
 }
 
-/// A `workload` node of a package.
+/// A `workload` node of a package. `model` may name an object type or, for
+/// operations with unrelated roots, the selected package's `model_root`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackageWorkload {
     /// The workload's name.
     pub name: String,
-    /// The `model` object type node the workload is on.
+    /// The `model` object type node or selected package `model_root` the
+    /// workload is on.
     pub model: NodeKey,
     /// The weights in ascending order of declaring node and operation.
     pub weights: Vec<PackageWeight>,
@@ -317,6 +320,17 @@ impl StateModel {
             .ok_or_else(|| PackageProbabilisticRefusal::UnknownModel(node.clone()))
     }
 
+    /// The admitted selected-package view whose `model_root` is `node`.
+    fn model_root_view(&self, node: &NodeKey) -> Option<&crate::model::observation::ModelView> {
+        self.views.iter().find(|view| {
+            crate::check::model_root_key(&view.view.domain_package().model_selection)
+                .ok()
+                .as_ref()
+                == Some(node)
+        })
+    }
+
+    #[implements("FR-940-AC-39")]
     fn operation<'o>(
         &self,
         operations: &'o OperationTable,
@@ -331,10 +345,32 @@ impl StateModel {
     > {
         let (view, key, effective) = self.model_type(node)?;
         let unknown = || PackageProbabilisticRefusal::UnknownOperation(name.to_owned());
+        // `model_type` found this exact object type in an admitted package
+        // view. Package analysis can lack the external model's object type
+        // in its value environment, so resolve that view's own declarations
+        // directly through the shared operation table. When the value
+        // environment does contain the type, keep the normal inherited and
+        // ambiguity-aware resolver.
+        let lookup = if self.types.object_type(effective.clone()).is_some() {
+            operations.resolve(&self.types, effective.clone(), name)
+        } else {
+            let mut matching = operations
+                .declared_by(effective.clone())
+                .iter()
+                .filter(|operation| operation.name() == name);
+            match (matching.next(), matching.next()) {
+                (None, _) => OperationLookup::Missing,
+                (Some(operation), None) => OperationLookup::Declared {
+                    declaring: effective.clone(),
+                    operation,
+                },
+                (Some(_), Some(_)) => OperationLookup::Ambiguous(vec![effective.clone()]),
+            }
+        };
         let OperationLookup::Declared {
             declaring,
             operation,
-        } = operations.resolve(&self.types, effective.clone(), name)
+        } = lookup
         else {
             return Err(unknown());
         };
@@ -416,6 +452,7 @@ impl StateModel {
         })
     }
 
+    #[implements("FR-740-AC-9")]
     fn workload(
         &self,
         operations: &OperationTable,
@@ -428,14 +465,20 @@ impl StateModel {
                 self.operation(operations, &weight.declaring, &weight.operation)?;
             weights.push((operation, weight.weight.clone()));
         }
-        let (view, key, _) = self.model_type(&read.model)?;
-        let (model, model_key) = (
-            view.view.domain_package().model_selection.identity.clone(),
-            Some(key.clone()),
-        );
+        let (model, model_key) = if let Some(view) = self.model_root_view(&read.model) {
+            let identity = view.view.domain_package().model_selection.identity.clone();
+            (identity, None)
+        } else {
+            let (view, key, _) = self.model_type(&read.model)?;
+            (
+                view.view.domain_package().model_selection.identity.clone(),
+                Some(key.clone()),
+            )
+        };
         Ok(Workload {
             declared,
             name: read.name.clone(),
+            package: model.clone(),
             model,
             model_key,
             weights,

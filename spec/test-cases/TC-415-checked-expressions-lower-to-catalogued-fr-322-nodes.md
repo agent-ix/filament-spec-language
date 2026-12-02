@@ -26,7 +26,8 @@ optional field's leaf path without `inner`.
 
 Scope: FR-093-AC-1 to FR-093-AC-6, FR-093-AC-8,
 FR-093-AC-11, FR-093-AC-14, FR-093-AC-15, FR-093-AC-30, FR-093-AC-31,
-FR-093-AC-32, FR-093-AC-51, FR-093-AC-62, FR-093-CON-1.
+FR-093-AC-32, FR-093-AC-51, FR-093-AC-62, FR-093-AC-69,
+FR-093-CON-1.
 
 ## Test Procedure
 
@@ -107,7 +108,7 @@ selection whose alias is `v`, and is checked under owner (`a`, `u`).
 Tag the tests `#[trace("FR-093-AC-n", "TC-415")]` with the AC each backs.
 
 `PackageDeclarations::check` reports a family's `StageFailure::Limit` as a
-`CheckRefusal` whose cause is `CheckCause::ResourceExhausted` carrying the
+`SemanticCheckRefusal` whose cause is `CheckCause::ResourceExhausted` carrying the
 stage, kind, bound and actual counter (ADR-013 §7 slice S-5b, FR-096); that
 cause's code is always `stage_limit_exceeded` and its cause the limit kind's
 (`check/refusal.rs`, `CheckCause::code` and `CheckCause::cause`).
@@ -115,6 +116,9 @@ The node-limit step's test (`check/lowering/tests/leaves.rs`) asserts
 `stage_limit_exceeded`/`node-count-exceeded` directly.
 15. Check `w` of FR-093-AC-62 and `a * b`, and read the accessor's key and
     `Location` for each operation.
+16. Under `CheckMode::Linked`, check each equality in FR-093-AC-69. Inspect
+    the refusal locus and cause and confirm that no equality or
+    `numeric.narrow` node is emitted.
 
 ## Expected Results
 
@@ -167,3 +171,7 @@ The node-limit step's test (`check/lowering/tests/leaves.rs`) asserts
 - Step 15: the multiplication's key equals its graph node's id, the two
   `a + b` operations share one key with two `Location`s, and `a * b`'s key
   differs from the others.
+- Step 16: each out-of-range literal refuses `undefined_expression`/
+    `unproved-range` at the literal with proved `[0,0]` and the peer's
+    interval as required; neither a `numeric.narrow` nor equality node is
+    emitted, including when the literal is the left operand.

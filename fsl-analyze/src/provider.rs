@@ -2,13 +2,14 @@
 //! FR-280's in-process provider boundary over the same admitted analyze request.
 
 use crate::analyze::{
-    AnalyzeLimits, AnalyzeRefusal, Engines, ItemCounterexample, NegotiatedItem, SourceProvision,
-    SubjectBinding, analyze_bound,
+    analyze_bound, AnalyzeLimits, AnalyzeRefusal, Engines, ItemCounterexample, NegotiatedItem,
+    SourceProvision, SubjectBinding,
 };
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_package::CheckedPackage;
+use fsl_replay::CertificationPolicy;
 use fsl_replay::ToolFailure;
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
 pub use fsl_replay::{
@@ -18,25 +19,28 @@ pub use fsl_replay::{
 use std::collections::BTreeMap;
 
 use filament_exact::NodeKey;
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{EmitLimits, EmittedPackage};
-use fsl_replay::planner::{InterfaceMismatch, interface_mismatch};
+use fsl_replay::planner::{interface_mismatch, InterfaceMismatch};
 use fsl_replay::value_check::{Selection, ValueTarget};
 use fsl_replay::{Certification, InconclusiveCause, Value};
 use fsl_route::request::{ExtentClassification, ItemKind, RequirementItem};
 use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderOrigin, Registry};
-use fsl_semantics::check::Capability;
 use fsl_semantics::check::wire_id::WireGraph;
+use fsl_semantics::check::Capability;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::PackageInput;
+use ix_trace_rs::implements;
 
 use crate::analyze::{AnalyzeItem, Engine, EngineReport, Refusal};
 use crate::claim_family::claim_family;
 use crate::value_check::{
-    ValueCounterexample, ValueRefusal, ValueReport, confirm_reported, manifest,
+    confirm_reported, manifest, ValueCounterexample, ValueRefusal, ValueReport,
 };
 
 /// Records and reproduced counterexamples for one provider request.
@@ -62,6 +66,10 @@ impl ProviderResults {
 
 /// Run the caller's negotiated items over its checked package, source bytes
 /// and subject binding. This boundary chooses no engine and reads no file.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the public boundary takes the checked subject, its items, the engines and the caller's limits, cancellation and certification policy"
+)]
 pub fn run(
     package: &CheckedPackage,
     binding: &SubjectBinding<'_>,
@@ -70,10 +78,11 @@ pub fn run(
     engines: &Engines,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
+    certification: CertificationPolicy,
 ) -> ProviderResults {
     let run = crate::analyze::RunInput::source(package);
     match analyze_bound(
-        &run,
+        run,
         binding,
         provision,
         items,
@@ -82,6 +91,7 @@ pub fn run(
             engines,
             limits,
             cancel,
+            certification,
         },
     ) {
         Ok(staged) => {
@@ -203,6 +213,7 @@ impl ProviderLimits {
 
     /// The limit FR-287 names `name`, for the caller to set; `None` for a
     /// name FR-287 does not give.
+    #[ix_trace_rs::string_edge]
     pub fn named_mut(&mut self, name: &str) -> Option<&mut u64> {
         match name {
             "max_frame_bytes" => Some(&mut self.max_frame_bytes),
@@ -407,6 +418,7 @@ pub struct CompositionTarget {
     premises: Vec<serde_json::Value>,
     assumptions: Vec<Vec<usize>>,
     components: fsl_semantics::check::ComponentPackages,
+    declared_mismatch: Option<InterfaceMismatch>,
 }
 
 impl CompositionTarget {
@@ -424,7 +436,18 @@ impl CompositionTarget {
             premises,
             assumptions,
             components,
+            declared_mismatch: None,
         }
+    }
+
+    /// Carries the mismatch independently derived from the admitted package
+    /// declaration to verdict settlement.
+    pub(crate) fn with_declared_mismatch(
+        mut self,
+        declared_mismatch: Option<InterfaceMismatch>,
+    ) -> Self {
+        self.declared_mismatch = declared_mismatch;
+        self
     }
 
     /// The derived `assumptions`: one array per `component-guarantee` entry
@@ -680,8 +703,9 @@ pub enum ProviderVerdict {
     /// cause `replay-refused`, one the replay does not reproduce
     /// `inconclusive` with cause `replay-parity`.
     RefutedContract {
-        /// The reported counterexample.
-        counterexample: Box<fsl_replay::contract_check::ContractCounterexample>,
+        /// The reported counterexample, as the FSpec FR-485 document the
+        /// provider wrote: FSL replays it from its state records.
+        counterexample: Box<fsl_replay::contract_check::ContractCounterexampleDocument>,
     },
     /// The provider refuted the claim, but its counterexample cannot be
     /// mapped to an assignment of the claim's parameters (FR-290
@@ -1002,6 +1026,8 @@ pub struct ProviderItemInput<'a> {
     pub routed: Option<RequirementItem>,
     /// The ceiling on the package's emission.
     pub emit: EmitLimits,
+    /// The strict reader's ceilings on the package read back.
+    pub read: fsl_package::V2ReadLimits,
     /// The claim's target.
     pub selection: Result<ValueTarget<'a>, Selection>,
 }
@@ -1014,16 +1040,17 @@ pub(crate) struct ProviderWork<'a> {
     packages: &'a PackageInput,
     routed: Option<RequirementItem>,
     emit: EmitLimits,
+    read: fsl_package::V2ReadLimits,
     selection: ProviderSelection<'a>,
 }
 
 /// The selected target retained until an external provider's verdict settles.
 enum ProviderSelection<'a> {
     Composition(CompositionTarget),
-    Value(Result<ValueTarget<'a>, Selection>),
+    Value(Result<Box<ValueTarget<'a>>, Selection>),
     Contract(
         Result<
-            crate::contract_check::ContractRequest<'a>,
+            Box<crate::contract_check::ContractRequest<'a>>,
             fsl_replay::contract_check::ContractSelection,
         >,
     ),
@@ -1082,7 +1109,8 @@ pub(crate) fn provider_item_over<'a>(
             packages: input.packages,
             routed: input.routed,
             emit: input.emit,
-            selection: ProviderSelection::Value(input.selection),
+            read: input.read,
+            selection: ProviderSelection::Value(input.selection.map(Box::new)),
         },
     )
 }
@@ -1109,9 +1137,46 @@ pub(crate) fn package_provider_item<'a>(
             packages: input.packages,
             routed: input.routed,
             emit: input.emit,
-            selection: ProviderSelection::Value(Ok(input.target)),
+            read: input.read,
+            selection: ProviderSelection::Value(Ok(Box::new(input.target))),
         },
     )
+}
+
+/// The package route's `composition` item at its admitted package bytes,
+/// with the derived target and routed request. No source package is needed.
+#[implements("FR-940-AC-64")]
+pub(crate) fn package_composition_provider_item<'a>(
+    index: RequestIndex,
+    backend: &BackendId,
+    admitted: std::sync::Arc<AdmittedPackage>,
+    input: PackageCompositionProviderInput<'a>,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new_with_provider(
+        index,
+        input.family,
+        Capability::Composition,
+        backend.as_str(),
+        ProviderWork {
+            package: WorkPackage::Admitted(admitted),
+            shared: None,
+            packages: input.packages,
+            routed: input.routed,
+            emit: input.emit,
+            read: input.read,
+            selection: ProviderSelection::Composition(input.target),
+        },
+    )
+}
+
+/// What [`package_composition_provider_item`] builds an item from.
+pub(crate) struct PackageCompositionProviderInput<'a> {
+    pub(crate) family: Option<fsl_semantics::check::DeclarationFamily>,
+    pub(crate) packages: &'a PackageInput,
+    pub(crate) routed: Option<RequirementItem>,
+    pub(crate) emit: EmitLimits,
+    pub(crate) read: fsl_package::V2ReadLimits,
+    pub(crate) target: CompositionTarget,
 }
 
 /// What [`package_provider_item`] builds an item from.
@@ -1120,6 +1185,7 @@ pub(crate) struct PackageProviderInput<'a> {
     pub(crate) packages: &'a PackageInput,
     pub(crate) routed: Option<RequirementItem>,
     pub(crate) emit: EmitLimits,
+    pub(crate) read: fsl_package::V2ReadLimits,
     pub(crate) target: ValueTarget<'a>,
 }
 
@@ -1135,7 +1201,7 @@ pub(crate) fn contract_provider_item_over<'a>(
     package: &'a CheckedPackage,
     packages: &'a PackageInput,
     routed: Option<RequirementItem>,
-    emit: EmitLimits,
+    (emit, read): (EmitLimits, fsl_package::V2ReadLimits),
     selection: Result<
         crate::contract_check::ContractRequest<'a>,
         fsl_replay::contract_check::ContractSelection,
@@ -1155,7 +1221,8 @@ pub(crate) fn contract_provider_item_over<'a>(
             packages,
             routed,
             emit,
-            selection: ProviderSelection::Contract(selection),
+            read,
+            selection: ProviderSelection::Contract(selection.map(Box::new)),
         },
     )
 }
@@ -1168,7 +1235,11 @@ pub(crate) fn composition_provider_item_over<'a>(
     backend: &BackendId,
     package: &'a CheckedPackage,
     packages: &'a PackageInput,
-    (routed, emit): (Option<RequirementItem>, EmitLimits),
+    (routed, emit, read): (
+        Option<RequirementItem>,
+        EmitLimits,
+        fsl_package::V2ReadLimits,
+    ),
     target: CompositionTarget,
     shared: Option<Shared<'a>>,
 ) -> AnalyzeItem<'a> {
@@ -1184,6 +1255,7 @@ pub(crate) fn composition_provider_item_over<'a>(
             packages,
             routed,
             emit,
+            read,
             selection: ProviderSelection::Composition(target),
         },
     )
@@ -1221,8 +1293,9 @@ pub(crate) fn admitted_bytes(
     package: &CheckedPackage,
     packages: &PackageInput,
     emit: EmitLimits,
+    limits: fsl_package::V2ReadLimits,
 ) -> Result<EmittedPackage, NotAdmitted> {
-    let read = read_package(package, packages, emit)?;
+    let read = read_package(package, packages, emit, limits)?;
     Ok(read.emission().package().clone())
 }
 
@@ -1244,27 +1317,57 @@ pub(crate) fn read_package<'p>(
     package: &'p CheckedPackage,
     packages: &PackageInput,
     emit: EmitLimits,
+    limits: fsl_package::V2ReadLimits,
 ) -> Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted> {
-    read_package_with_temporal_selections(package, packages, emit, &[])
+    read_package_with_temporal_selections(package, packages, emit, limits, &[])
 }
 
 /// Read the source package under its checked acquisition's clock selections.
+#[implements("FR-940-AC-21", "FR-621-AC-31")]
 pub(crate) fn read_package_with_temporal_selections<'p>(
     package: &'p CheckedPackage,
     packages: &PackageInput,
     emit: EmitLimits,
+    limits: fsl_package::V2ReadLimits,
     selections: &[fsl_package::TemporalClockSelection],
 ) -> Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted> {
-    let identity =
-        LibraryName::new(package.graph().package_name()).map_err(|_| NotAdmitted::Other(None))?;
-    let emission = fsl_package::emit_checked_with_temporal_selections(package, selections, emit)
-        .map_err(|refusal| NotAdmitted::Other(Some(Box::new(refusal))))?;
-    fsl_package::read_evaluation_emission(
+    read_package_with_graph(package, packages, emit, limits, selections).0
+}
+
+/// Read the source acquisition once, retaining its canonical graph if only
+/// configured temporal clock selections prevent emission from completing.
+#[implements("FR-940-AC-21", "FR-621-AC-31")]
+pub(crate) fn read_package_with_graph<'p>(
+    package: &'p CheckedPackage,
+    packages: &PackageInput,
+    emit: EmitLimits,
+    limits: fsl_package::V2ReadLimits,
+    selections: &[fsl_package::TemporalClockSelection],
+) -> (
+    Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted>,
+    Option<fsl_package::EmissionGraph>,
+) {
+    let Ok(identity) = LibraryName::new(package.graph().package_name()) else {
+        return (Err(NotAdmitted::Other(None)), None);
+    };
+    let emission = match fsl_package::emit_checked_for_analysis(package, selections, emit) {
+        fsl_package::AnalysisEmission::Complete(emission) => emission,
+        fsl_package::AnalysisEmission::GraphOnly { graph, refusal } => {
+            return (
+                Err(NotAdmitted::Other(Some(Box::new(refusal)))),
+                Some(graph),
+            );
+        }
+        fsl_package::AnalysisEmission::Refused(refusal) => {
+            return (Err(NotAdmitted::Other(Some(Box::new(refusal)))), None);
+        }
+    };
+    let read = fsl_package::read_evaluation_emission(
         package,
         &emission,
         identity,
         packages,
-        fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT),
+        limits,
         emit,
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
@@ -1288,29 +1391,38 @@ pub(crate) fn read_package_with_temporal_selections<'p>(
                     _ => None,
                 })
             },
-            |typed| match typed.host_allocation_failure.as_deref() {
-                Some(failure) => NotAdmitted::HostAllocationFailed(*failure),
-                None => NotAdmitted::Refused(typed),
+            |typed| match typed.reader_failure.as_deref() {
+                Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
+                    NotAdmitted::HostAllocationFailed(*failure)
+                }
+                Some(_) | None => NotAdmitted::Refused(typed),
             },
         )
-    })
+    });
+    (read, None)
 }
 
 /// The one strict read of a run's package, borrowed by every item that
 /// needs the admitted package or its bytes.
 #[derive(Clone, Copy)]
 pub(crate) struct Shared<'r> {
-    /// The package as the strict reader admitted it.
-    pub(crate) admitted: &'r filament_contract_model::CheckedPackageV2,
+    /// The package as the strict reader admitted it, with what it was read
+    /// from and under.
+    pub(crate) read: fsl_package::SourceRead<'r>,
     /// The bytes that were read.
     pub(crate) emitted: &'r EmittedPackage,
 }
 
 impl<'r> Shared<'r> {
-    /// The borrow of `read`.
-    pub(crate) fn of(read: &'r fsl_package::AdmittedPackageRead<'_>) -> Self {
+    /// The borrow of `read`, which was read against `domain_packages` and
+    /// whose bytes were emitted under `selections`.
+    pub(crate) fn of(
+        read: &'r fsl_package::AdmittedPackageRead<'_>,
+        domain_packages: &'r PackageInput,
+        selections: &'r [fsl_package::TemporalClockSelection],
+    ) -> Self {
         Self {
-            admitted: read.admitted(),
+            read: fsl_package::SourceRead::new(read, domain_packages, selections),
             emitted: read.emission().package(),
         }
     }
@@ -1393,7 +1505,7 @@ pub(crate) fn settle_items(
             WorkPackage::Checked(package) => {
                 let bytes = match first.shared {
                     Some(shared) => PackageBytes::of(shared.emitted),
-                    None => match admitted_bytes(package, first.packages, first.emit) {
+                    None => match admitted_bytes(package, first.packages, first.emit, first.read) {
                         Ok(bytes) => {
                             owned = bytes;
                             PackageBytes::of(&owned)
@@ -1451,6 +1563,7 @@ pub(crate) fn settle_items(
 /// Settle a provider item from its verdict: a refusal of its target first,
 /// then the refusal its request settled, then the verdict, whose
 /// counterexample is replayed before it is anything but a candidate.
+#[implements("FR-1044-AC-14")]
 pub(crate) fn finish(
     work: ProviderWork<'_>,
     settled: Option<Result<ProviderVerdict, Refusal>>,
@@ -1466,7 +1579,7 @@ pub(crate) fn finish(
                 .iter()
                 .find(|composition| composition.node() == target.claim().node())
                 .and_then(interface_mismatch),
-            WorkPackage::Admitted(_) => None,
+            WorkPackage::Admitted(_) => target.declared_mismatch.clone(),
         },
         _ => None,
     };
@@ -1543,7 +1656,7 @@ pub(crate) fn finish(
                 EngineReport::Provider(Box::new(ProviderReport::ReplayParity))
             }
             ProviderVerdict::RefutedContract { counterexample } => match contract {
-                Some(request) => read_contract(request, &counterexample),
+                Some(request) => read_contract(*request, &counterexample),
                 // A `contract-counterexample` belongs to an `operation-contract`
                 // item only (FR-968 "Verdicts").
                 None => EngineReport::Provider(Box::new(ProviderReport::ReplayParity)),
@@ -1714,6 +1827,7 @@ pub(crate) fn settle_record(
 /// is written against the graph of the package of the component of the peer
 /// guarantee it names (`packages`), never the graph its own `package` member
 /// names.
+#[ix_trace_rs::string_edge]
 fn component_premises(
     graphs: &BTreeMap<String, WireGraph>,
     packages: &fsl_semantics::check::ComponentPackages,
@@ -1748,10 +1862,10 @@ fn component_premises(
 /// bound one `replay-refused`, any other `replay-parity` (FR-968 "Verdicts").
 fn read_contract(
     request: crate::contract_check::ContractRequest<'_>,
-    received: &fsl_replay::contract_check::ContractCounterexample,
+    received: &fsl_replay::contract_check::ContractCounterexampleDocument,
 ) -> EngineReport {
     use crate::contract_check::ContractRefusal;
-    use crate::contract_check::{ContractOutcome, ContractReport, ReceivedContract, read_received};
+    use crate::contract_check::{read_received, ContractOutcome, ContractReport, ReceivedContract};
     let found = |outcome| EngineReport::Provider(Box::new(ProviderReport::Contract(outcome)));
     match read_received(request, received) {
         Ok(ReceivedContract::Reproduced(reproduced, wire)) => found(ContractReport::Found(
@@ -1765,6 +1879,9 @@ fn read_contract(
         )),
         Err(ContractRefusal::Unsupported(form, reason)) => {
             found(ContractReport::Unsupported(form, reason))
+        }
+        Err(ContractRefusal::CrossModelState(form, models)) => {
+            found(ContractReport::CrossModelState(form, models))
         }
         Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
             CatalogCode::new("invalid_runtime_input", "invalid-value"),

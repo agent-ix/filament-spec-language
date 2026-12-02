@@ -42,7 +42,7 @@ selection.
 
 - A seed, a trace index, a step number, a choice index and a list of
   positive exact rational weights.
-- For a sample, the sampler's `DefinitionRef` (FR-101's `fsl_foundation::selection`).
+- For a sample, the sampler's `DefinitionRef` (FR-101's `filament_semantic_value::selection`).
 
 ## Outputs
 
@@ -132,7 +132,10 @@ pub enum SampleStop {
   vector, and record the step with the selected item index of each choice that drew,
   in choice-index order (a one-item choice records none), its
   drawn values (including those of one-item choices), its exact step
-  probability and its rewards.
+  probability and its rewards: one per reward its operation declares, in
+  ascending name order, and none on the terminal stutter step, every one of
+  whose rewards is 0 (FR-187; FSpec FR-410 "Sampled witness"). A reward a
+  step does not list is 0 on that step.
 - `SampledStep` and `SampledBehaviour` SHALL be public items of `fsl-eval`'s
   simulation module, beside `sample_probabilistic`. `SampleStop` SHALL be
   one too, because it carries `NotMarkov` and `ExpansionStop`, `fsl-eval`
@@ -159,7 +162,7 @@ pub enum SampleStop {
 | FR-188-AC-5 | `weighted_choice` over weights whose scaled total is `2^256` accepts every draw and selects as the generator definition states. Over weights `(2^256, 1)` in canonical value order (scaled total `2^256 + 1`, FSpec TC-354 SM-09) it returns `TotalAboveDrawRange{total: 2^256 + 1}` and the draw counter reads zero. `sample_probabilistic` on `Wide` (an operation with a random parameter whose support `false, true` has weights `(2^256, 1)`) stops with `SampleStop::TotalAboveDrawRange` at that parameter's choice. | Test (TC-623) |
 | FR-188-AC-6 | `SampledStep`, `SampledBehaviour` and `SampleStop` resolve as public items of `fsl-eval`'s simulation module, and the public items of `filament-semantic-value` include none of them. | Test (TC-623) |
 | FR-188-AC-7 | `weighted_choice` over an empty list returns `WeightsRefusal::Empty`, over `(1, 0)` returns `NotPositive{index: 1}` and over `(1, -1/2)` returns `NotPositive{index: 1}`, each with the draw counter at zero. | Test (TC-623) |
-| FR-188-AC-8 | Over `OrdersUndecided`, FR-120-AC-9's `test/orders` dispatch fixture with `pre Low { self.ready() }` on `ready` (a precondition whose dispatched query is undefined at `t1`, which `filament.model.complete/v1` admits), under the workload `workload Steady on M { weight A::ready = 1; }`, whose expansion records `ContractUndetermined` at the initial state: `actions` returns `UndecidedSuccessor{state}`, `weighted_steps` returns `Unsteppable::UndecidedSuccessor`, and `sample_probabilistic` stops with `SampleStop::UndecidedSuccessor`, FR-189 settling it as an undecided successor. The same fixture with a further operation `wobble` (no parameters, an empty postcondition, writing `flag`, added to the domain package) weighted `weight A::wobble = 1` returns the undecided result, not `NotMarkov`. | Test (TC-623) |
+| FR-188-AC-8 | Over `OrdersUndecided`, FR-120-AC-9's `test/orders` dispatch fixture with `pre Low { self.ready() }` on `ready` (a precondition whose dispatched query is undefined at `t1`, which `filament.model.complete/v1` admits), under the workload `workload Steady on M { weight A::ready = 1; }`, whose expansion records `ContractUndetermined` at the initial state: `actions` returns `UndecidedSuccessor{state}`, `weighted_steps` returns `Unsteppable::UndecidedSuccessor`, and `sample_probabilistic` stops with `SampleStop::UndefinedContract` (the query is undefined, ADR-018 UE-6), FR-189 settling it Rejected with the undefined contract; a refused conjunction stops with `SampleStop::UndecidedSuccessor`, settled as an undecided successor. The same fixture with a further operation `wobble` (no parameters, an empty postcondition, writing `flag`, added to the domain package) weighted `weight A::wobble = 1` returns the undecided result, not `NotMarkov`. | Test (TC-623) |
 
 ## Dependencies
 

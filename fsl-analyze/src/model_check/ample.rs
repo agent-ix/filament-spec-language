@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -83,7 +84,7 @@ impl<'r, 'a> Por<'r, 'a> {
                 atom_reads.extend(
                     atoms
                         .letters
-                        .reads(*node)
+                        .reads(EvaluatorFormulaNodeId::from_arena_index(node.index()))
                         .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
                 );
             }

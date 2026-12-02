@@ -48,6 +48,18 @@ requirement is.
   published default; `temporal.max_depth`: optional search horizon, none
   when absent; `temporal.stutter_closure` and `temporal.smt_encoding` as
   FSpec FR-331 states.
+- `fingerprint`: optional item-level object `{bits, seed}` for an EN-1
+  state-key search, with `bits` 64 or 128 and `seed` a caller-supplied,
+  uniformly sampled 32-byte value encoded as 64 lowercase hexadecimal digits.
+  It is absent for exact state-key identity. The option is admitted on
+  `temporal-satisfaction` model-check items and on an `operation-contract`
+  invariant with a model subject routed to EN-1. Other operation-contract
+  routes do not admit it.
+- `spill_memory_ceiling_bytes`: optional positive item-level byte ceiling for
+  the resident frontier and seen-set stores of those same EN-1 state-key
+  searches; absent means in-memory storage. Both options are passed in the
+  request item's `options` to the provider (FSpec FR-331) and are never silently
+  dropped or changed by routing.
 - `reductions`: FR-623.
 
 ### Decision: an invariant item keeps its family's kind
@@ -122,6 +134,7 @@ The Counter fixture is FR-620's.
 | FR-625-AC-3 | `temporal.limits.max_states` 2 settles `incomplete` `LimitReached{max_states}` with `exploration.states` 2; `temporal.max_depth` 1 on `Bounded` settles `inconclusive` with cause `bound-reached`, `depth` 1, never `incomplete` and never `proved`; the document of the two items exits 22. | Test (TC-1585) |
 | FR-625-AC-4 | An `invariant` state clause `self.value <= 3` named as `claim` with no `kind` is read as kind `operation-contract`, family `state-model`, is routed to EN-1 by FR-489's tie-break (its record has `settled_by` `result` and names `backend` `en-1` as FR-621 "The record's `backend` member" states, never `contract-checker`) and settles `proved`, basis `exhaustive`; `self.value <= 2` settles `refuted` with a counterexample ending at `value = 3`. The same claim with `kind` `temporal-satisfaction` settles `invalid-request` with `inapplicable-kind`, `family` `state-model`, and no engine runs. | Test (TC-1585) |
 | FR-625-AC-5 | A Counter domain whose `setTo(n: Integer)` parameter is unbounded and no proof bound settles the item `unsupported` with `unbounded-extent`. | Test (TC-1585) |
+| FR-625-AC-6 | For an EN-1 temporal model-check item and an `operation-contract` invariant routed to EN-1 for a model subject, absent `fingerprint` and spill ceiling request exact in-memory exploration; `fingerprint` with 64- or 128-bit width and 64-digit lowercase seed, and a positive spill memory ceiling, are preserved in the provider request's item options. An invalid width or seed, zero ceiling, or either option on an ordinary operation-contract route is refused before provider dispatch. | Test (TC-3244, TC-3245) |
 
 ## Dependencies
 

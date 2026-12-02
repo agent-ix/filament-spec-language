@@ -20,7 +20,7 @@ use ix_trace_rs::trace;
 
 use crate::counter::{document, document_with_ranged_parameter, PACKAGE, UNLIMITED};
 use crate::lasso_replay::found;
-use crate::liveness::{counter, Fixture};
+use crate::liveness_support::{counter, Fixture};
 
 /// The work-unit bound a model run stops its first expansion at.
 const STOPS_AT: u64 = 1;
@@ -231,6 +231,7 @@ fn a_model_trace_with_an_empty_loop_is_refused() {
 /// `incomplete` run naming the bound, its value and the setting that raises
 /// it, never a verdict and never `pending` (exit 0).
 #[trace("TC-1663", "FR-641-AC-4")]
+#[trace("FR-267-AC-14")]
 #[test]
 fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
     let (fixture, payload) = stuttering();
@@ -262,17 +263,40 @@ fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
     let bytes = fsl_replay::spine::write_clause_run_result(&report).expect("the report writes");
     let written: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
     // FR-267 registers the `incomplete` row only: its outcome names the
-    // exhausted counter.
+    // exhausted counter, its bound and its setting.
     assert_eq!(
         written["disposition"]["temporal"]["kind"], "incomplete",
         "{written}"
     );
     assert_eq!(
         written["disposition"]["outcome"],
-        serde_json::json!({"kind": "incomplete", "limit": "work_units"}),
+        serde_json::json!({
+            "kind": "incomplete",
+            "limit": "work_units",
+            "value": reached.value.to_string(),
+            "setting": "accounting.work_units",
+        }),
         "{written}"
     );
-    fsl_replay::spine::read_native_run_result(&bytes).expect("the written record reads back");
+    let fsl_replay::spine::NativeRunResult::Clause(read_back) =
+        fsl_replay::spine::read_native_run_result(&bytes).expect("the written record reads back")
+    else {
+        panic!("the clause result writer selects a clause result");
+    };
+    // FR-267: the `incomplete` row of a stage `evaluate` temporal
+    // disposition has no truth and an `unavailable` basis.
+    assert_eq!(read_back.stage(), "evaluate");
+    assert_eq!(read_back.category(), "incomplete");
+    assert_eq!(read_back.basis(), "unavailable");
+    assert_eq!(read_back.truth(), None);
+    assert!(matches!(
+        read_back.outcome(),
+        Some(fsl_replay::spine::NativeRunOutcome::Incomplete {
+            limit: "work_units",
+            setting: Some("accounting.work_units"),
+            ..
+        })
+    ));
 }
 
 /// FR-330 "Admit": a post-state no successor of the step has refuses with
@@ -349,6 +373,7 @@ const LARGEST_STEP: u64 = 5;
 /// `expansion.max_candidates`, with no truth, no counterexample and no
 /// decisive record.
 #[trace("TC-2246", "FR-641-AC-7")]
+#[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 #[test]
 fn a_model_trace_over_its_candidate_bound_is_incomplete() {
     let report = stuttering_under(LARGEST_STEP - 1);
@@ -366,9 +391,27 @@ fn a_model_trace_over_its_candidate_bound_is_incomplete() {
     let written: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
     assert_eq!(
         written["disposition"]["outcome"],
-        serde_json::json!({"kind": "incomplete", "limit": "max_candidates"}),
+        serde_json::json!({
+            "kind": "incomplete",
+            "limit": "max_candidates",
+            "value": (LARGEST_STEP - 1).to_string(),
+            "setting": "expansion.max_candidates",
+        }),
         "{written}"
     );
+    let fsl_replay::spine::NativeRunResult::Clause(read_back) =
+        fsl_replay::spine::read_native_run_result(&bytes).expect("the written record reads back")
+    else {
+        panic!("the clause result writer selects a clause result");
+    };
+    assert!(matches!(
+        read_back.outcome(),
+        Some(fsl_replay::spine::NativeRunOutcome::Incomplete {
+            limit: "max_candidates",
+            value: Some("4"),
+            setting: Some("expansion.max_candidates"),
+        })
+    ));
 }
 
 /// FR-641-AC-7: a step with exactly `max_candidates` candidates is expanded

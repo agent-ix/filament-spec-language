@@ -73,22 +73,18 @@ fn tc235_m16_process_field_invariant_and_operation_sources_are_bound() {
             "attempts",
             "ix://filament/native/Integer",
         ));
-        process["clauses"] = json!([clause(
-            "Fulfilment",
-            "NonNegativeAttempts",
-            "self.attempts >= 0",
-        )]);
+        process["clauses"] = json!([
+            clause("Fulfilment", "NonNegativeAttempts", "self.attempts >= 0",),
+            clause("Fulfilment", "RestartAllowed", "self.attempts < 3",),
+            clause(
+                "Fulfilment",
+                "RestartProgress",
+                "self.attempts = pre(self.attempts) + 1",
+            )
+        ]);
         let mut restart = operation("Fulfilment", "restart");
-        restart["pre"] = json!([{
-            "language": "quire",
-            "text": "self.attempts < 3",
-            "origin": origin("Fulfilment/restart"),
-        }]);
-        restart["post"] = json!([{
-            "language": "quire",
-            "text": "self.attempts = pre(self.attempts) + 1",
-            "origin": origin("Fulfilment/restart"),
-        }]);
+        restart["pre"] = json!(["RestartAllowed"]);
+        restart["post"] = json!(["RestartProgress"]);
         restart["frame"]["modifies"] = json!([id("Fulfilment/attempts")]);
         process["operations"].as_array_mut().unwrap().push(restart);
         document["populations"] = json!([{
@@ -102,7 +98,7 @@ fn tc235_m16_process_field_invariant_and_operation_sources_are_bound() {
     });
 
     let package = read_k2(&document).expect("M16 fixture passes the reader");
-    let view = record_charges(&package, 26);
+    let view = record_charges(&package, 28);
     assert_eq!(
         field_for(&package, "Fulfilment/attempts").value_type,
         ValueTypeRef::Native(fsl_semantics::model::domain_package::NativeValueType::Integer),
@@ -212,9 +208,9 @@ fn tc235_m20_process_subtype_inherits_identity_and_steps() {
     assert!(view.type_identities().contains_key(&key("Fulfilment")));
     let subtype_identity = view.type_identities()[&key("ExpressFulfilment")].clone();
     assert!(view.declarations().iter().any(|declaration| {
-        declaration.visible
-            && declaration.preimage.original == key("Fulfilment/correlation_id")
-            && declaration.preimage.owner_effective_type == Some(subtype_identity.clone())
+        declaration.visible()
+            && *declaration.original() == key("Fulfilment/correlation_id")
+            && declaration.owner_effective_type() == Some(subtype_identity.clone())
     }));
     let population = package.records.iter().find_map(|record| match record {
         DomainPackageRecord::Population(population) if population.key == key("PF") => {
@@ -311,7 +307,9 @@ fn tc235_m20_process_subtype_inherits_identity_and_steps() {
         "TypeDefinition.supertypes[0]",
     );
 
-    let cycle = mutate_k2(|document| {
+    // A root process with no identity field is refused by the semantic-IR
+    // reader, so intake ends.
+    let rootless = mutate_k2(|document| {
         document["types"].as_array_mut().unwrap().push(declaration(
             "ExpressFulfilment",
             "saga",
@@ -338,7 +336,17 @@ fn tc235_m20_process_subtype_inherits_identity_and_steps() {
             "origin": origin("PF"),
         }]);
     });
-    let package = read_k2(&cycle).expect("cycle base package reads before normalization mutation");
+    let refusals = intake_refusals(&rootless);
+    assert_eq!(refusals.len(), 1, "{refusals:#?}");
+    assert_malformed_at(
+        &refusals[0],
+        &id("ExpressFulfilment"),
+        "TypeDefinition.identityFields",
+    );
+
+    // The cycle is closed on the records of the admitted subtype package.
+    let package = read_k2(&with_process_subtype(false))
+        .expect("cycle base package reads before normalization mutation");
     let mut records = package.records.clone();
     for record in &mut records {
         if let DomainPackageRecord::Process(process) = record {
@@ -789,6 +797,7 @@ fn tc235_operation_refusals_name_the_declared_position() {
 #[trace("FSpec-TC-235")]
 #[test]
 fn tc235_m22_flags_parameter_is_assembled_as_a_record() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = mutate_k2(|document| {
         type_named_mut(document, "OrderLifecycle")["fields"]
             .as_array_mut()
@@ -806,6 +815,17 @@ fn tc235_m22_flags_parameter_is_assembled_as_a_record() {
                 "Consistent",
                 "not (self.placed and self.cancelled)",
             ));
+        type_named_mut(document, "OrderLifecycle")["clauses"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                clause("OrderLifecycle", "PlaceAllowed", "not self.placed"),
+                clause(
+                    "OrderLifecycle",
+                    "PlaceEnsures",
+                    "self.placed and not self.cancelled",
+                ),
+            ]);
         document["types"].as_array_mut().unwrap().push(declaration(
             "Flags",
             "money",
@@ -826,22 +846,14 @@ fn tc235_m22_flags_parameter_is_assembled_as_a_record() {
             "defaultKind": "none",
             "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
         }]);
-        place["pre"] = json!([{
-            "language": "quire",
-            "text": "not self.placed",
-            "origin": origin("OrderLifecycle/place"),
-        }]);
-        place["post"] = json!([{
-            "language": "quire",
-            "text": "self.placed and not self.cancelled",
-            "origin": origin("OrderLifecycle/place"),
-        }]);
+        place["pre"] = json!(["PlaceAllowed"]);
+        place["post"] = json!(["PlaceEnsures"]);
         place["frame"]["modifies"] = json!([id("OrderLifecycle/placed")]);
         type_named_mut(document, "OrderLifecycle")["operations"][0] = place;
     });
 
     let package = read_k2(&document).expect("M22 K2 plus Flags passes the reader");
-    let view = record_charges(&package, 27);
+    let view = record_charges(&package, 29);
 
     let bytes = serde_json::to_vec(&document).expect("M22 package serializes");
     let packages = package_input([bytes.as_slice()]).unwrap();
@@ -855,6 +867,7 @@ fn tc235_m22_flags_parameter_is_assembled_as_a_record() {
         PACKAGE = PACKAGE,
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "tc-235"),
         "unit.native",
         unit.as_bytes(),
@@ -932,9 +945,9 @@ fn tc235_m02_record_value_field_and_clause_bind_to_order() {
     assert_eq!(clause.text, "self.quoted = self.total");
     let order_type = view.type_identities()[&key("Order")].clone();
     assert!(view.declarations().iter().any(|declaration| {
-        declaration.visible
-            && declaration.preimage.original == key("Order/QuotedIsTotal")
-            && declaration.preimage.owner_effective_type == Some(order_type.clone())
+        declaration.visible()
+            && *declaration.original() == key("Order/QuotedIsTotal")
+            && declaration.owner_effective_type() == Some(order_type.clone())
     }));
 }
 
@@ -993,15 +1006,15 @@ fn tc235_m13_record_invariant_binds_all_reachable_value_sources() {
     });
 
     let package = read_k2(&document).expect("M13 K2 source reads");
-    let view = record_charges(&package, 27);
+    let view = record_charges(&package, 26);
     let money_type = view.type_identities()[&key("Money")].clone();
     let invariant = clause_for(&package, "Money/NonNegative");
     assert_eq!(invariant.owner, key("Money"));
     assert_eq!(invariant.text, "self.amount_minor >= 0");
     assert!(view.declarations().iter().any(|declaration| {
-        declaration.visible
-            && declaration.preimage.original == key("Money/NonNegative")
-            && declaration.preimage.owner_effective_type == Some(money_type.clone())
+        declaration.visible()
+            && *declaration.original() == key("Money/NonNegative")
+            && declaration.owner_effective_type() == Some(money_type.clone())
     }));
 
     assert_eq!(
@@ -1073,7 +1086,7 @@ fn tc235_m13_record_invariant_binds_all_reachable_value_sources() {
         order["fields"].as_array_mut().unwrap().push(discount);
     });
     let pre_package = read_k2(&pre_document).expect("M13 pre-read clause is retained as source");
-    record_charges(&pre_package, 27);
+    record_charges(&pre_package, 26);
     assert_eq!(
         clause_for(&pre_package, "Money/NonNegative").text,
         "pre(self.amount_minor) >= 0",
@@ -1170,10 +1183,9 @@ fn tc235_m17_record_value_specialization_vectors() {
         .declarations()
         .iter()
         .filter(|declaration| {
-            declaration.visible
-                && declaration.preimage.owner_effective_type == Some(taxed_type.clone())
+            declaration.visible() && declaration.owner_effective_type() == Some(taxed_type.clone())
         })
-        .map(|declaration| declaration.preimage.original.node.clone())
+        .map(|declaration| declaration.original().node.clone())
         .collect();
     effective_members.sort();
     assert_eq!(
@@ -1200,8 +1212,12 @@ fn tc235_m17_record_value_specialization_vectors() {
             }),
         ));
     });
-    let wrong_meaning_refusals = normalized_refusals(&wrong_meaning, 24);
-    assert_eq!(wrong_meaning_refusals.len(), 1);
+    let wrong_meaning_refusals = intake_refusals(&wrong_meaning);
+    assert_eq!(
+        wrong_meaning_refusals.len(),
+        1,
+        "{wrong_meaning_refusals:?}"
+    );
     assert_malformed_at(
         &wrong_meaning_refusals[0],
         &id("TaxedMoney"),

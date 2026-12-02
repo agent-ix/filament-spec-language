@@ -10,6 +10,7 @@ use filament_contract_model::{
     TimedModelForm,
 };
 use filament_exact::{Integer, Rational};
+use ix_trace_rs::implements;
 
 /// One admitted timed model, reconstructed from its closed graph nodes.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -364,6 +365,25 @@ impl CheckedClockPlace {
     pub(crate) fn project(node: &CheckedSemanticNodeV2) -> Result<Self, &'static str> {
         project_place(node)
     }
+
+    /// The admitted direct model-union path needed to recover guarded
+    /// presence without copying arbitrary-length clock paths.
+    #[implements("FR-940-AC-29")]
+    pub(crate) fn direct_union_presence_path(
+        node: &CheckedSemanticNodeV2,
+    ) -> Result<Option<(String, String)>, &'static str> {
+        if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Place) {
+            return Err("clock place reference has wrong form");
+        }
+        let path = aggregate(binding(&node.body, "path")?)?;
+        let [field, union] = path else {
+            return Ok(None);
+        };
+        match (project_path_step(field)?, project_path_step(union)?) {
+            (ClockPathStep::Field(field), ClockPathStep::Union(case)) => Ok(Some((field, case))),
+            _ => Ok(None),
+        }
+    }
 }
 
 impl CheckedTimedModel {
@@ -424,7 +444,10 @@ impl CheckedTimedModel {
             }],
             recursion_group: None,
             declaration: Some(CheckedDeclaration {
-                qualified_name: vec![source_alias.into(), "Timed".into()],
+                qualified_name: fsl_semantics::check::node_path::timed_root_name(source_alias)
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
             }),
             owner: Some(owner),
         };
@@ -538,11 +561,11 @@ impl TimedNodeMetadata {
     fn from_node(node: &CheckedSemanticNodeV2) -> Self {
         Self {
             node_id: node.node_id.clone(),
-            schema_version: node.schema_version.clone(),
+            schema_version: node.schema_version.as_ref().into(),
             semantic_type: node.semantic_type.clone(),
             dependencies: node.dependencies.clone(),
             occurrences: node.occurrences.clone(),
-            recursion_group: node.recursion_group.clone(),
+            recursion_group: node.recursion_group.as_deref().map(Into::into),
             declaration: node.declaration.clone(),
             owner: node.owner.clone(),
         }
@@ -553,13 +576,13 @@ impl TimedNodeMetadata {
             owner_model: None,
             check_mode: None,
             node_id: self.node_id.clone(),
-            schema_version: self.schema_version.clone(),
+            schema_version: self.schema_version.as_ref().into(),
             node_tag: "timed_model".into(),
             semantic_form: form.into(),
             semantic_type: self.semantic_type.clone(),
             dependencies: self.dependencies.clone(),
             occurrences: self.occurrences.clone(),
-            recursion_group: self.recursion_group.clone(),
+            recursion_group: self.recursion_group.as_deref().map(Into::into),
             declaration: self.declaration.clone(),
             owner: self.owner.clone(),
             body,
@@ -1389,27 +1412,9 @@ fn find_literal_type(
     nodes: &BTreeMap<CheckedNodeId, &CheckedSemanticNodeV2>,
     kind: &str,
 ) -> Option<CheckedNodeId> {
-    fn visit(value: &CheckedTerm, kind: &str) -> Option<CheckedNodeId> {
-        match value {
-            CheckedTerm::Literal {
-                type_id,
-                value_kind,
-                ..
-            } if value_kind.as_wire() == kind => Some(type_id.clone()),
-            CheckedTerm::Aggregate { members, .. } => {
-                members.iter().find_map(|child| visit(child, kind))
-            }
-            CheckedTerm::Binding { value, .. } => visit(value, kind),
-            CheckedTerm::Application { arguments, .. } => {
-                arguments.iter().find_map(|child| visit(child, kind))
-            }
-            CheckedTerm::ExtensionForm { clauses, .. } => {
-                clauses.iter().find_map(|child| visit(child, kind))
-            }
-            _ => None,
-        }
-    }
-    nodes.values().find_map(|node| visit(&node.body, kind))
+    nodes
+        .values()
+        .find_map(|node| crate::term_scan::first_literal_type(&node.body, kind))
 }
 
 #[cfg(test)]

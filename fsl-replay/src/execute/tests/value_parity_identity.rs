@@ -30,6 +30,7 @@ fn unit() -> String {
 
 fn site(source: &str, function: &str) -> crate::CallSite<crate::FunctionSite> {
     crate::call_site(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, IDENTITY),
         crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, source.as_bytes()),
         [],
@@ -44,7 +45,7 @@ fn site(source: &str, function: &str) -> crate::CallSite<crate::FunctionSite> {
 /// (FR-484 "Retained claim inputs"), binding `value` to its first parameter.
 fn retained_request(source: &str, function: &str, value: i64) -> ReplayRequestWire {
     let located = site(source, function);
-    let compiled = spine(source, &BTreeMap::new());
+    let compiled = spine(source, &fsl_semantics::model::intake::PackageInput::new());
     let mut wire = request(
         source.as_bytes(),
         &compiled,
@@ -66,7 +67,7 @@ fn retained_request(source: &str, function: &str, value: i64) -> ReplayRequestWi
 }
 
 fn function_node(source: &str, function: &str) -> NodeKey {
-    let compiled = spine(source, &BTreeMap::new());
+    let compiled = spine(source, &fsl_semantics::model::intake::PackageInput::new());
     compiled
         .package
         .graph()
@@ -82,7 +83,7 @@ fn function_node(source: &str, function: &str) -> NodeKey {
 #[test]
 fn tc_1252_call_site_mints_the_identity_of_a_value_function_only() {
     let source = unit();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let semantic = compiled.package.graph().semantic_graph();
     for function in ["inc", "add"] {
         let located = site(&source, function).site;
@@ -210,7 +211,7 @@ fn tc_1252_a_wrong_identity_refuses_obligation_before_the_argument_join() {
 #[test]
 fn tc_1252_a_foreign_occurrence_refuses_before_any_call() {
     let source = unit();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let inc_node = (function_node(&source, "inc")).clone();
     // `inc`'s `x + 1` application: an `expression` occurrence found by its
     // region text (a record-less occurrence still counts).

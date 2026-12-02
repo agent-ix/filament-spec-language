@@ -1,19 +1,21 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The part of a protocol's content [`check`](super::check) does not read:
 //! which constructs are not yet checked, and the grammar's required
 //! `using`, role and binder-type resolution.
 
 use std::collections::BTreeMap;
 
-use fsl_forms::{ProtocolConstructKind, ProtocolDeclarationForm, ProtocolNodeKind};
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use fsl_forms::{ProtocolConstructKind, ProtocolDeclarationForm};
 use fsl_foundation::Span;
 
 use super::refusal;
-use crate::check::Scope;
-use crate::check::profile::TemporalProfile;
 use crate::check::profile::protocol_profile;
-use crate::check::refusal::{AliasKind, CheckRefusal, ProtocolAnchorCause};
+use crate::check::profile::TemporalProfile;
+use crate::check::refusal::{AliasKind, ProtocolAnchorCause, SemanticCheckRefusal};
+use crate::check::Scope;
 use crate::value::layer::HeaderLayer;
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 
 /// Whether this checker covers a static node of `kind`: every node kind of
 /// the `run` tree is checked (`graph`, `protocol_controls`, `protocol_slots`,
@@ -92,7 +94,7 @@ pub fn content(
     alias_names: &BTreeMap<String, AliasKind>,
     scope: &Scope,
     models: &[crate::check::lowering::AdmittedModel],
-) -> Vec<CheckRefusal> {
+) -> Vec<SemanticCheckRefusal> {
     let uncovered = protocol
         .declarations
         .iter()
@@ -114,7 +116,7 @@ pub fn content(
         })];
     }
 
-    let mut refusals: Vec<(Span, CheckRefusal)> = Vec::new();
+    let mut refusals: Vec<(Span, SemanticCheckRefusal)> = Vec::new();
     let mut roles: BTreeMap<&str, Vec<Span>> = BTreeMap::new();
     let types = scope.for_declaration(&protocol.name.name);
     for role in &protocol.roles {
@@ -235,8 +237,8 @@ pub fn content(
 pub fn profile_uses(
     protocol: &ProtocolDeclarationForm,
     alias_names: &BTreeMap<String, AliasKind>,
-    profiles: &[ProfileSelection],
-) -> Vec<(Span, CheckRefusal)> {
+    profiles: &[AuthoredProfileSelection],
+) -> Vec<(Span, SemanticCheckRefusal)> {
     let mut refusals = Vec::new();
     let mut add = |using: &fsl_forms::UsingAlias, required, admits| {
         if let Some(refusal) = validate_profile_use(using, required, profiles, alias_names, admits)
@@ -265,11 +267,14 @@ pub fn profile_uses(
 fn validate_profile_use(
     using: &fsl_forms::UsingAlias,
     required: &'static str,
-    profiles: &[ProfileSelection],
+    profiles: &[AuthoredProfileSelection],
     alias_names: &BTreeMap<String, AliasKind>,
     admits: fn(&str) -> bool,
-) -> Option<(Span, CheckRefusal)> {
-    let Some(selection) = profiles.iter().find(|profile| profile.alias == using.alias) else {
+) -> Option<(Span, SemanticCheckRefusal)> {
+    let Some(selection) = profiles
+        .iter()
+        .find(|profile| profile.selection.alias == using.alias)
+    else {
         if alias_names.get(&using.alias) != Some(&AliasKind::Profile) {
             return Some((
                 using.span,
@@ -281,12 +286,12 @@ fn validate_profile_use(
         }
         return None;
     };
-    if !admits(&selection.identity) {
+    if !admits(&selection.selection.identity) {
         return Some((
             using.span,
             refusal(ProtocolAnchorCause::WrongProfileKind {
                 alias: using.alias.clone(),
-                selected: selection.identity.clone(),
+                selected: selection.selection.identity.clone(),
                 required,
                 span: using.span,
             }),

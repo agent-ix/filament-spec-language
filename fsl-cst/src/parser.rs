@@ -10,14 +10,16 @@ use super::cst::{
 };
 use super::diagnostic::{CompleteCause, HostCause};
 use super::grammar::{self, Grammar, Rule, Terminal};
-use super::{CompleteCode, CompleteDiagnostic, ExtensionForms, ParsedSource};
+use super::{CompleteCode, CompleteDiagnostic, ExtensionForms, ParsedSource, ParserContext};
 use crate::lexer::Limits;
 use crate::token::{Kind, LexError};
 use filament_exact::Cancel;
+use filament_semantic_value::selection::valid_selection_identity;
 use fsl_foundation::selection::{
-    valid_selection_identity, ImportSelection, ModelSelection, ProfileSelection, SourceSelections,
+    AuthoredProfileSelection, ImportSelection, ModelSelection, SourceSelections,
 };
 use fsl_foundation::{Phase, Source, Span, SyntaxLimit};
+use ix_trace_rs::implements;
 
 #[derive(Clone, Debug)]
 struct Significant {
@@ -46,25 +48,137 @@ type Scan = (
 pub(crate) const DEFAULT_SYNTAX_DIAGNOSTICS: usize = 100;
 const EXPECTED_ALTERNATIVE_BOUND: usize = 12;
 
-#[derive(Clone, Debug)]
-struct Failure {
-    position: usize,
-    expected: BTreeSet<String>,
+#[cfg(test)]
+std::thread_local! {
+    static TERMINAL_DESCRIPTION_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-impl Failure {
-    fn expected(position: usize, expected: String) -> Self {
-        Self {
-            position,
-            expected: BTreeSet::from([expected]),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Expected<'g> {
+    Terminal(&'g Terminal),
+    Production(Production),
+    Text(&'static str),
+}
+
+impl Expected<'_> {
+    #[implements("NFR-141-AC-8")]
+    fn description(self) -> String {
+        match self {
+            Self::Terminal(terminal) => terminal.description(),
+            Self::Production(production) => format!("{production:?}"),
+            Self::Text(text) => (*text).into(),
         }
     }
 
+    #[implements("NFR-141-AC-8")]
+    fn matches_spelling(self, spelling: &str) -> bool {
+        match self {
+            Self::Terminal(
+                Terminal::Exact(value) | Terminal::Literal(value) | Terminal::ContextualWord(value),
+            ) => *value == spelling,
+            Self::Terminal(Terminal::ExtensionKeyword(value)) => value.as_ref() == spelling,
+            _ => false,
+        }
+    }
+}
+
+const INLINE_EXPECTATIONS: usize = 4;
+
+#[derive(Clone, Debug)]
+struct ExpectedSet<'g> {
+    inline: [Option<Expected<'g>>; INLINE_EXPECTATIONS],
+    inline_len: usize,
+    overflow: Vec<Expected<'g>>,
+}
+
+impl<'g> ExpectedSet<'g> {
+    #[implements("NFR-141-AC-8")]
+    fn one(expected: Expected<'g>) -> Self {
+        let mut inline = [None; INLINE_EXPECTATIONS];
+        inline[0] = Some(expected);
+        Self {
+            inline,
+            inline_len: 1,
+            overflow: Vec::new(),
+        }
+    }
+
+    #[implements("NFR-141-AC-8")]
+    fn iter(&self) -> impl Iterator<Item = Expected<'g>> + '_ {
+        self.inline[..self.inline_len]
+            .iter()
+            .flatten()
+            .chain(self.overflow.iter())
+            .copied()
+    }
+
+    #[implements("NFR-141-AC-8")]
+    fn insert(&mut self, expected: Expected<'g>) {
+        if self.iter().any(|existing| existing == expected) {
+            return;
+        }
+        if self.inline_len < INLINE_EXPECTATIONS {
+            self.inline[self.inline_len] = Some(expected);
+            self.inline_len += 1;
+        } else {
+            self.overflow.push(expected);
+        }
+    }
+
+    #[implements("NFR-141-AC-8")]
+    fn extend(&mut self, other: &Self) {
+        for expected in other.iter() {
+            self.insert(expected);
+        }
+    }
+
+    #[implements("NFR-141-AC-8")]
+    fn contains_spelling(&self, spelling: &str) -> bool {
+        self.iter()
+            .any(|expected| expected.matches_spelling(spelling))
+    }
+
+    #[implements("NFR-141-AC-8")]
+    fn contains_description(&self, description: &str) -> bool {
+        self.iter()
+            .any(|expected| matches!(expected, Expected::Text(value) if value == description))
+    }
+
+    #[implements("NFR-141-AC-8")]
+    fn descriptions(&self) -> BTreeSet<String> {
+        self.iter().map(Expected::description).collect()
+    }
+
+    #[implements("NFR-141-AC-8")]
+    fn joined_descriptions(&self) -> String {
+        self.descriptions()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(" or ")
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Failure<'g> {
+    position: usize,
+    expected: ExpectedSet<'g>,
+}
+
+impl<'g> Failure<'g> {
+    #[implements("NFR-141-AC-8")]
+    fn expected(position: usize, expected: Expected<'g>) -> Self {
+        Self {
+            position,
+            expected: ExpectedSet::one(expected),
+        }
+    }
+
+    #[implements("NFR-141-AC-8")]
     fn merge(mut self, other: Self) -> Self {
         match other.position.cmp(&self.position) {
             std::cmp::Ordering::Greater => other,
             std::cmp::Ordering::Equal => {
-                self.expected.extend(other.expected);
+                self.expected.extend(&other.expected);
                 self
             }
             std::cmp::Ordering::Less => self,
@@ -81,9 +195,9 @@ fn format_expected(
     if let Some(token) = tokens.get(position) {
         if reserved_words.contains(token.spelling.as_ref())
             && expected.iter().any(|item| {
-                item == "identifier"
-                    || item.starts_with("identifier or ")
-                    || item.starts_with("type name other than ")
+                item.as_bytes() == b"identifier"
+                    || item.as_bytes().starts_with(b"identifier or ")
+                    || item.as_bytes().starts_with(b"type name other than ")
             })
         {
             return format!("`{}` is a reserved word", token.spelling);
@@ -108,24 +222,26 @@ fn format_expected(
     }
 
     if expected.len() > EXPECTED_ALTERNATIVE_BOUND {
-        return if expected.contains("decimal literal") || expected.contains("quoted string") {
+        return if expected.get("decimal literal").is_some()
+            || expected.get("quoted string").is_some()
+        {
             "expected an expression".into()
         } else {
             "expected a declaration".into()
         };
     }
 
-    let expression_start = expected.contains("true")
-        || expected.contains("false")
-        || expected.contains("decimal literal") && expected.contains("quoted string")
-        || expected.contains("identifier")
+    let expression_start = expected.get("true").is_some()
+        || expected.get("false").is_some()
+        || expected.get("decimal literal").is_some() && expected.get("quoted string").is_some()
+        || expected.get("identifier").is_some()
         || expected
             .iter()
-            .any(|item| item.starts_with("identifier or "));
+            .any(|item| item.as_bytes().starts_with(b"identifier or "));
     let mut alternatives = expected
         .iter()
-        .filter(|item| !item.starts_with("one of `"))
-        .filter(|item| !(expression_start && item.as_str() == "decimal literal"))
+        .filter(|item| !item.as_bytes().starts_with(b"one of `"))
+        .filter(|item| !(expression_start && item.as_bytes() == b"decimal literal"))
         .cloned()
         .collect::<Vec<_>>();
     if alternatives.is_empty() {
@@ -134,41 +250,37 @@ fn format_expected(
     format!("expected {}", alternatives.join(" or "))
 }
 
+#[implements("FR-762-AC-7", "NFR-141-AC-8", "NFR-141-AC-9", "NFR-141-AC-10")]
+#[ix_trace_rs::string_edge]
 pub(super) fn parse(
     source: Source,
     limits: Limits,
     cancel: &Cancel,
     forms: &ExtensionForms,
+    context: &ParserContext,
 ) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     let custom_grammar =
         (!forms.productions().is_empty()).then(|| grammar::complete_v1_with(forms));
-    let grammar = match custom_grammar.as_ref() {
-        Some(grammar) => grammar,
-        None => grammar::complete_v1(),
-    };
+    let grammar = custom_grammar.as_ref().unwrap_or(&context.grammar);
     let custom_compounds = custom_grammar
         .as_ref()
         .map(grammar::complete_compound_spellings);
-    let compounds = match custom_compounds.as_deref() {
-        Some(compounds) => compounds,
-        None => grammar::default_compound_spellings(),
-    };
+    let compounds = custom_compounds
+        .as_deref()
+        .unwrap_or(&context.compound_spellings);
     let custom_reserved_words = custom_grammar
         .as_ref()
         .map(grammar::complete_reserved_words);
-    let reserved_words = match custom_reserved_words.as_ref() {
-        Some(reserved_words) => reserved_words,
-        None => grammar::default_reserved_words(),
-    };
+    let reserved_words = custom_reserved_words
+        .as_ref()
+        .unwrap_or(&context.reserved_words);
     let (tokens, significant, mut diagnostics, mut recoveries) =
         scan(&source, limits, compounds, cancel)?;
     if diagnostics.len() > limits.diagnostics {
-        let cut_span = diagnostics[limits.diagnostics]
-            .byte_span()
-            .unwrap_or(Span {
-                start: source.text().len(),
-                end: source.text().len(),
-            });
+        let cut_span = diagnostics[limits.diagnostics].byte_span().unwrap_or(Span {
+            start: source.text().len(),
+            end: source.text().len(),
+        });
         diagnostics.truncate(limits.diagnostics);
         diagnostics.push(*super::diagnostic::error(
             &source,
@@ -191,11 +303,17 @@ pub(super) fn parse(
         limits,
         cancel,
     );
+    let declaration_words = declaration_starts(grammar);
+    let declaration_token_starts: Vec<_> = significant
+        .iter()
+        .filter(|token| declaration_words.contains(token.spelling.as_ref()))
+        .map(|token| token.span.start)
+        .collect();
     let (matched, parse_significant, mut parser_diagnostics, parser_recoveries) =
         parse_with_declaration_recovery(
             &source,
             grammar,
-            significant.clone(),
+            significant,
             &diagnostics,
             reserved_words,
             limits,
@@ -228,15 +346,13 @@ pub(super) fn parse(
     // A declaration the recovery skipped is kept as a `Declaration` node,
     // whether or not the declarations around it matched (FR-762-AC-3, AC-9).
     {
-        let starts = declaration_starts(grammar);
         let recovered_declarations: Vec<_> = recoveries
             .iter()
             .filter(|recovery| recovery.expected == "next declaration")
             .filter(|recovery| {
-                significant.iter().any(|token| {
-                    token.span.start == recovery.span.start
-                        && starts.contains(token.spelling.as_ref())
-                })
+                declaration_token_starts
+                    .binary_search(&recovery.span.start)
+                    .is_ok()
             })
             .map(|recovery| recovery.span)
             .collect();
@@ -327,10 +443,12 @@ pub(super) fn parse(
 
 /// The unit's header selections in source order, as a refusal names them.
 fn selection_summary(selections: &SourceSelections) -> String {
-    let profiles = selections
-        .profiles
-        .iter()
-        .map(|selection| format!("profile {} = \"{}\"", selection.alias, selection.identity));
+    let profiles = selections.profiles.iter().map(|selection| {
+        format!(
+            "profile {} = \"{}\"",
+            selection.selection.alias, selection.selection.identity
+        )
+    });
     let imports = selections
         .imports
         .iter()
@@ -431,6 +549,19 @@ type DeclarationRecovery = (
     Vec<Recovery>,
 );
 
+#[implements(
+    "FR-762-AC-1",
+    "FR-762-AC-2",
+    "FR-762-AC-3",
+    "FR-762-AC-4",
+    "FR-762-AC-6",
+    "FR-762-AC-8",
+    "FR-762-AC-9",
+    "FR-762-AC-10",
+    "FR-002-AC-9",
+    "FR-503-AC-1"
+)]
+#[ix_trace_rs::string_edge]
 fn parse_with_declaration_recovery(
     source: &Source,
     grammar: &Grammar,
@@ -510,27 +641,29 @@ fn parse_with_declaration_recovery(
                 ));
             }
             Outcome::No(failure) => {
-                if let Some((forest, recovered, span)) = recover_at_protocol_delimiter(
-                    grammar,
-                    reserved_words,
-                    &tokens,
-                    limits,
-                    cancel,
-                    failure.position,
-                ) {
+                if let Some((forest, recovered, recovery_span, declaration_span)) =
+                    recover_at_protocol_delimiter(
+                        grammar,
+                        reserved_words,
+                        &tokens,
+                        limits,
+                        cancel,
+                        failure.position,
+                    )
+                {
                     if scanned.len().saturating_add(diagnostics.len()) < limits.diagnostics {
                         diagnostics.push(*super::diagnostic::error(
                             source,
                             CompleteCode::InvalidSyntax,
                             CompleteCause::UnexpectedToken,
                             Phase::Parse,
-                            span.start,
-                            span.end,
+                            declaration_span.start,
+                            declaration_span.end,
                             "expected `}` before the next protocol declaration",
                         ));
                     } else {
                         omitted_count = omitted_count.saturating_add(1);
-                        first_omitted_span.get_or_insert(span);
+                        first_omitted_span.get_or_insert(declaration_span);
                     }
                     append_omitted_diagnostic(
                         source,
@@ -544,7 +677,7 @@ fn parse_with_declaration_recovery(
                         limits.diagnostics,
                         Recovery {
                             kind: RecoveryKind::Insert,
-                            span,
+                            span: recovery_span,
                             expected: "}".into(),
                         },
                     );
@@ -635,12 +768,7 @@ fn parse_with_declaration_recovery(
                             |code| (code, CompleteCause::UnsupportedSelection),
                         )
                     };
-                    let expected = failure
-                        .expected
-                        .iter()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(" or ");
+                    let expected = failure.expected.joined_descriptions();
                     let message = tokens
                         .get(failure.position)
                         .filter(|_| declaration_form)
@@ -651,7 +779,7 @@ fn parse_with_declaration_recovery(
                                     format_expected(
                                         &tokens,
                                         failure.position,
-                                        &failure.expected,
+                                        &failure.expected.descriptions(),
                                         reserved_words,
                                     )
                                 },
@@ -725,7 +853,10 @@ fn parse_with_declaration_recovery(
                 let has_lexical_error = lexical_spans
                     .iter()
                     .any(|span| span.start < region.end && region.start < span.end);
-                if next.is_none() && !has_lexical_error && failure.expected.contains(";") {
+                if next.is_none()
+                    && !has_lexical_error
+                    && failure.expected.contains_description(";")
+                {
                     let insertion_span = failure_span(source, &tokens, failure.position);
                     let mut inserted = tokens.clone();
                     inserted.insert(
@@ -742,12 +873,7 @@ fn parse_with_declaration_recovery(
                     let mut retry = Engine::new(grammar, reserved_words, &inserted, limits, cancel);
                     if let Outcome::Match(_) = retry.production(Production::CompleteUnit, 0) {
                         let span = failure_span(source, &tokens, failure.position);
-                        let expected = failure
-                            .expected
-                            .iter()
-                            .cloned()
-                            .collect::<Vec<_>>()
-                            .join(" or ");
+                        let expected = failure.expected.joined_descriptions();
                         let message = derived_form(&tokens, &failure).map_or_else(
                             // Explain query type arguments at the parser's
                             // failure point before falling back to grammar details.
@@ -756,14 +882,13 @@ fn parse_with_declaration_recovery(
                                 format_expected(
                                     &tokens,
                                     failure.position,
-                                    &failure.expected,
+                                    &failure.expected.descriptions(),
                                     reserved_words,
                                 )
                             },
                             str::to_owned,
                         );
-                        if scanned.len().saturating_add(diagnostics.len()) < limits.diagnostics
-                        {
+                        if scanned.len().saturating_add(diagnostics.len()) < limits.diagnostics {
                             diagnostics.push(*super::diagnostic::error(
                                 source,
                                 CompleteCode::InvalidSyntax,
@@ -798,30 +923,19 @@ fn parse_with_declaration_recovery(
                 }
                 if !has_lexical_error {
                     let span = failure_span(source, &tokens, failure.position);
-                    let expected = failure
-                        .expected
-                        .iter()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(" or ");
                     let message = derived_form(&tokens, &failure)
-                    .or_else(|| {
-                        declared_type_name_hint(
-                            &tokens,
-                            &Failure::expected(failure.position, expected.clone()),
-                        )
-                    })
-                    .map_or_else(
-                        || {
-                            format_expected(
-                                &tokens,
-                                failure.position,
-                                &failure.expected,
-                                reserved_words,
-                            )
-                        },
-                        str::to_owned,
-                    );
+                        .or_else(|| declared_type_name_hint(&tokens, failure.position))
+                        .map_or_else(
+                            || {
+                                format_expected(
+                                    &tokens,
+                                    failure.position,
+                                    &failure.expected.descriptions(),
+                                    reserved_words,
+                                )
+                            },
+                            str::to_owned,
+                        );
                     if scanned.len().saturating_add(diagnostics.len()) < limits.diagnostics {
                         diagnostics.push(*super::diagnostic::error(
                             source,
@@ -887,9 +1001,9 @@ fn failure_span(source: &Source, tokens: &[Significant], position: usize) -> Spa
 }
 
 /// Bit constructors have a closed, width-specific hexadecimal token shape.
-/// If a constructor-shaped call violates that shape, report the malformed
-/// spelling at the constructor instead of exposing parser recovery's later
-/// `)`/identifier as an unrelated unexpected token (FR-397-AC-11).
+/// If a constructor-shaped call violates that shape, report the spelling
+/// failure at the constructor instead of exposing a later parser-recovery token.
+#[implements("FR-397-AC-11", "FR-091-AC-49")]
 fn bit_constructor_diagnostics(source: &Source, cst: &LosslessCst) -> Vec<CompleteDiagnostic> {
     let text = source.text();
     let bytes = text.as_bytes();
@@ -930,37 +1044,40 @@ fn bit_constructor_diagnostics(source: &Source, cst: &LosslessCst) -> Vec<Comple
             continue;
         }
         let mut at = after_name;
-        skip_ascii_space(bytes, &mut at);
+        skip_trivia(bytes, &mut at);
         if bytes.get(at) != Some(&b'(') {
             cursor = after_name;
             continue;
         }
         at += 1;
-        skip_ascii_space(bytes, &mut at);
+        skip_trivia(bytes, &mut at);
         let has_bits = bytes.get(at..at + 4) == Some(b"bits");
         if has_bits {
             at += 4;
-            skip_ascii_space(bytes, &mut at);
+            skip_trivia(bytes, &mut at);
         }
         let has_colon = bytes.get(at) == Some(&b':');
         if has_colon {
             at += 1;
-            skip_ascii_space(bytes, &mut at);
+            skip_trivia(bytes, &mut at);
         }
         let payload_start = at;
-        while bytes
-            .get(at)
-            .is_some_and(|byte| !byte.is_ascii_whitespace() && *byte != b')')
-        {
+        while bytes.get(at).is_some_and(|byte| {
+            !byte.is_ascii_whitespace() && *byte != b')' && !bytes[at..].starts_with(b"//")
+        }) {
             at += 1;
         }
         let payload = &bytes[payload_start..at];
+        let uppercase_hex = payload.starts_with(b"0x")
+            && payload
+                .get(2..)
+                .is_some_and(|hex| hex.iter().any(|byte| (b'A'..=b'F').contains(byte)));
         let valid_payload = payload.len() == digits + 2
             && payload.starts_with(b"0x")
             && payload[2..]
                 .iter()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte));
-        skip_ascii_space(bytes, &mut at);
+        skip_trivia(bytes, &mut at);
         let has_close = bytes.get(at) == Some(&b')');
         let valid = has_bits && has_colon && valid_payload && has_close;
         if !valid {
@@ -969,6 +1086,11 @@ fn bit_constructor_diagnostics(source: &Source, cst: &LosslessCst) -> Vec<Comple
             } else {
                 at.max(payload_start)
             };
+            let message = if uppercase_hex {
+                "expected a lowercase hex digit".to_owned()
+            } else {
+                format!("malformed {name:?} bit constructor")
+            };
             diagnostics.push(*super::diagnostic::error(
                 source,
                 CompleteCode::InvalidSyntax,
@@ -976,7 +1098,7 @@ fn bit_constructor_diagnostics(source: &Source, cst: &LosslessCst) -> Vec<Comple
                 Phase::Parse,
                 start,
                 end.max(start + name.len()),
-                format!("malformed {name:?} bit constructor"),
+                message,
             ));
         }
         cursor = (at + usize::from(has_close)).max(start + name.len());
@@ -984,9 +1106,22 @@ fn bit_constructor_diagnostics(source: &Source, cst: &LosslessCst) -> Vec<Comple
     diagnostics
 }
 
-fn skip_ascii_space(bytes: &[u8], at: &mut usize) {
-    while bytes.get(*at).is_some_and(u8::is_ascii_whitespace) {
-        *at += 1;
+fn skip_trivia(bytes: &[u8], at: &mut usize) {
+    loop {
+        while bytes.get(*at).is_some_and(u8::is_ascii_whitespace) {
+            *at += 1;
+        }
+        if bytes.get(*at..).is_some_and(|tail| tail.starts_with(b"//")) {
+            *at += 2;
+            while bytes
+                .get(*at)
+                .is_some_and(|byte| *byte != b'\n' && *byte != b'\r')
+            {
+                *at += 1;
+            }
+        } else {
+            break;
+        }
     }
 }
 
@@ -1051,6 +1186,7 @@ fn header_start_for_failure(
     (!declaration_after_header).then_some(header)
 }
 
+#[ix_trace_rs::string_edge]
 fn next_header_resumption(
     grammar: &Grammar,
     tokens: &[Significant],
@@ -1086,6 +1222,7 @@ fn next_header_resumption(
     None
 }
 
+#[ix_trace_rs::string_edge]
 fn next_declaration_start(
     grammar: &Grammar,
     source: &Source,
@@ -1178,6 +1315,8 @@ fn declaration_starts(grammar: &Grammar) -> BTreeSet<String> {
 /// protocol keyword. Only a delimiter attributable to the preceding
 /// declaration is recoverable; header, selection and EOF errors stay at the
 /// unit boundary.
+#[implements("FR-002-AC-9")]
+#[implements("FR-503-AC-1")]
 fn recover_at_protocol_delimiter(
     grammar: &Grammar,
     reserved_words: &BTreeSet<&'static str>,
@@ -1185,7 +1324,7 @@ fn recover_at_protocol_delimiter(
     limits: Limits,
     cancel: &Cancel,
     failure_position: usize,
-) -> Option<(Forest, Vec<Significant>, Span)> {
+) -> Option<(Forest, Vec<Significant>, Span, Span)> {
     let is_protocol = |token: &Significant| token.kind == Some(Kind::Protocol);
     let next = significant
         .iter()
@@ -1235,9 +1374,13 @@ fn recover_at_protocol_delimiter(
         return None;
     }
     let position = significant.get(next)?.span.start;
-    let span = Span {
+    let recovery_span = Span {
         start: position,
         end: position,
+    };
+    let declaration_span = Span {
+        start: significant.get(owner)?.span.start,
+        end: significant.get(next.checked_sub(1)?)?.span.end,
     };
     let mut recovered = significant.to_vec();
     for _ in 0..depth {
@@ -1245,7 +1388,7 @@ fn recover_at_protocol_delimiter(
             next,
             Significant {
                 kind: Some(Kind::CloseBrace),
-                span,
+                span: recovery_span,
                 spelling: "}".into(),
             },
         );
@@ -1254,7 +1397,12 @@ fn recover_at_protocol_delimiter(
     let Outcome::Match(_) = engine.production(Production::CompleteUnit, 0) else {
         return None;
     };
-    Some((engine.into_forest()?, recovered, span))
+    Some((
+        engine.into_forest()?,
+        recovered,
+        recovery_span,
+        declaration_span,
+    ))
 }
 
 fn selection_prelude_nodes(
@@ -1455,9 +1603,11 @@ fn extract_selections(
                     continue;
                 };
                 match profile_identity(captured.identity) {
-                    Ok(identity) => selections.profiles.push(ProfileSelection {
-                        alias: alias.spelling.to_string(),
-                        identity,
+                    Ok(identity) => selections.profiles.push(AuthoredProfileSelection {
+                        selection: filament_semantic_value::selection::ProfileSelection {
+                            alias: alias.spelling.to_string(),
+                            identity,
+                        },
                         span: node.span,
                         identity_span: captured.identity.span,
                     }),
@@ -1660,10 +1810,10 @@ fn scan(
                 end: range.start,
             };
             tokens.push(cst::token(
+                source,
                 TokenClass::Whitespace,
                 TokenKind::Whitespace,
                 span,
-                &source.text().as_bytes()[cursor..range.start],
             ));
         }
         let span = Span {
@@ -1745,27 +1895,27 @@ fn scan(
         };
         if matches!(kind, Some(Kind::Hex(_))) {
             tokens.push(cst::token(
+                source,
                 class,
                 TokenKind::HexPrefix,
                 Span {
                     start: span.start,
                     end: span.start + 2,
                 },
-                &spelling.as_bytes()[..2],
             ));
-            for (offset, byte) in spelling.as_bytes()[2..].iter().enumerate() {
+            for offset in 0..(spelling.len() - 2) {
                 tokens.push(cst::token(
+                    source,
                     class,
                     TokenKind::HexDigit,
                     Span {
                         start: span.start + 2 + offset,
                         end: span.start + 3 + offset,
                     },
-                    std::slice::from_ref(byte),
                 ));
             }
         } else {
-            tokens.push(cst::token(class, token_kind, span, spelling.as_bytes()));
+            tokens.push(cst::token(source, class, token_kind, span));
         }
         if !matches!(class, TokenClass::Whitespace | TokenClass::Comment) {
             let parts = if matches!(kind, Some(Kind::Hex(_))) {
@@ -1807,13 +1957,13 @@ fn scan(
             end: source.text().len(),
         };
         tokens.push(cst::token(
+            source,
             TokenClass::Whitespace,
             TokenKind::Whitespace,
             span,
-            &source.text().as_bytes()[cursor..],
         ));
     }
-    let tokens = coalesce_complete_cst_tokens(tokens, compounds);
+    let tokens = coalesce_complete_cst_tokens(source, tokens, compounds);
     let significant = coalesce_complete_compounds(significant, compounds);
     if let Some(excess) = tokens.get(limits.tokens) {
         return Err(super::diagnostic::resource_exhausted(
@@ -1829,6 +1979,7 @@ fn scan(
 }
 
 fn coalesce_complete_cst_tokens(
+    source: &Source,
     tokens: Vec<super::CstToken>,
     compounds: &[&'static str],
 ) -> Vec<super::CstToken> {
@@ -1851,15 +2002,15 @@ fn coalesce_complete_cst_tokens(
                 (spelling == compound.as_bytes()).then_some((compound, end))
             })
             .max_by_key(|(compound, _)| compound.len());
-        if let Some((compound, end)) = matched {
+        if let Some((_, end)) = matched {
             output.push(cst::token(
+                source,
                 TokenClass::Token,
                 TokenKind::Grammar,
                 Span {
                     start: tokens[index].span().start,
                     end: tokens[end - 1].span().end,
                 },
-                compound.as_bytes(),
             ));
             index = end;
         } else {
@@ -2089,8 +2240,9 @@ fn interval_bounds(source: &Source, cst: &LosslessCst) -> Vec<CompleteDiagnostic
 /// FR-611: the message for `previous`, `next` or `weak until` written where
 /// a temporal formula admits an operator, naming the derived form that
 /// expresses it (FSpec FR-092 "Derived forms"); `None` for any other failure.
+#[implements("FR-611-AC-1", "NFR-141-AC-8")]
 #[ix_trace_rs::string_edge]
-fn derived_form(tokens: &[Significant], failure: &Failure) -> Option<&'static str> {
+fn derived_form(tokens: &[Significant], failure: &Failure<'_>) -> Option<&'static str> {
     const FORMULA_STARTS: [&str; 16] = [
         "holds",
         "(",
@@ -2111,7 +2263,7 @@ fn derived_form(tokens: &[Significant], failure: &Failure) -> Option<&'static st
     ];
     let word = tokens.get(failure.position)?;
     let follower = tokens.get(failure.position + 1)?;
-    let admits = |operator: &str| failure.expected.contains(&format!("`{operator}`"));
+    let admits = |operator: &str| failure.expected.contains_spelling(operator);
     let starts_formula = || FORMULA_STARTS.contains(&follower.spelling.as_ref());
     match word.spelling.as_ref() {
         "previous" if admits("once") && starts_formula() => {
@@ -2131,8 +2283,8 @@ fn derived_form(tokens: &[Significant], failure: &Failure) -> Option<&'static st
 
 /// Explain that query type arguments take declared names, not inline types,
 /// when parsing stops at the type argument.
-fn declared_type_name_hint(tokens: &[Significant], failure: &Failure) -> Option<&'static str> {
-    let position = failure.position;
+#[ix_trace_rs::string_edge]
+fn declared_type_name_hint(tokens: &[Significant], position: usize) -> Option<&'static str> {
     let is_query = |at: usize| {
         tokens.get(at).is_some_and(|token| {
             matches!(token.spelling.as_ref(), "count" | "sum" | "fold" | "reduce")
@@ -2162,6 +2314,7 @@ fn declared_type_name_hint(tokens: &[Significant], failure: &Failure) -> Option<
 /// An empty unknown declaration body is malformed syntax, while a non-empty
 /// unselected extension-shaped form retains the unsupported cause. Keep the
 /// refusal located at the declaration word in either case.
+#[ix_trace_rs::string_edge]
 fn empty_unknown_declaration_body(tokens: &[Significant], position: usize) -> bool {
     tokens.get(position).is_some_and(Significant::names)
         && tokens.get(position + 1).is_some_and(Significant::names)
@@ -2241,12 +2394,12 @@ struct Refusal {
 
 /// Result of matching one rule at one position.
 #[derive(Debug)]
-enum Outcome {
+enum Outcome<'g> {
     /// Matched; the value is the position after the match.
     Match(usize),
     /// Did not match; the failure is recoverable by an enclosing choice,
     /// option or repetition.
-    No(Failure),
+    No(Failure<'g>),
     /// A resource ceiling was hit; fatal for the whole parse.
     Exhausted(Refusal),
 }
@@ -2273,7 +2426,7 @@ enum Frame<'g> {
         index: usize,
         position: usize,
         first: usize,
-        failure: Option<Failure>,
+        failure: Option<Failure<'g>>,
     },
     /// The optional rule is being matched at `position`.
     Optional { position: usize, first: usize },
@@ -2296,7 +2449,7 @@ enum Step<'g> {
     /// Start matching a production at a position.
     Production(Production, usize),
     /// Hand an outcome to the innermost suspended frame.
-    Return(Outcome),
+    Return(Outcome<'g>),
 }
 
 /// Interpreter steps the work budget allows per significant token.
@@ -2397,7 +2550,7 @@ struct Engine<'a> {
     /// arm no longer needs it. Consulted only if the call's overall outcome
     /// is [`Outcome::No`]: a successful parse never reports it, so this
     /// never changes what a valid input produces.
-    farthest_failure: Option<Failure>,
+    farthest_failure: Option<Failure<'a>>,
     /// The longest `frames` and `pending` grew, for the stack-charge test.
     #[cfg(test)]
     peak: (usize, usize),
@@ -2452,7 +2605,7 @@ impl<'a> Engine<'a> {
     /// so `farthest_failure` always holds the deepest position any attempt
     /// reached this call, independent of which frame later discards its own
     /// copy of the same failure.
-    fn fail(&mut self, failure: Failure) -> Outcome {
+    fn fail(&mut self, failure: Failure<'a>) -> Outcome<'a> {
         self.farthest_failure = Some(match self.farthest_failure.take() {
             Some(farthest) => farthest.merge(failure.clone()),
             None => failure.clone(),
@@ -2460,7 +2613,7 @@ impl<'a> Engine<'a> {
         Outcome::No(failure)
     }
 
-    fn work_exhausted(&self) -> Outcome {
+    fn work_exhausted(&self) -> Outcome<'a> {
         Outcome::Exhausted(Refusal {
             limit: SyntaxLimit::Work {
                 bound: self.maximum_steps,
@@ -2469,7 +2622,7 @@ impl<'a> Engine<'a> {
         })
     }
 
-    fn nodes_exhausted(&self) -> Outcome {
+    fn nodes_exhausted(&self) -> Outcome<'a> {
         Outcome::Exhausted(Refusal {
             limit: SyntaxLimit::Nodes {
                 bound: self.limits.nodes,
@@ -2519,7 +2672,7 @@ impl<'a> Engine<'a> {
     /// happen to fail at the same position for unrelated reasons must not
     /// blend their `expected` sets the way two alternatives of the same
     /// `Choice` deliberately do.
-    fn production(&mut self, production: Production, position: usize) -> Outcome {
+    fn production(&mut self, production: Production, position: usize) -> Outcome<'a> {
         self.frames.clear();
         self.pending.clear();
         self.farthest_failure = None;
@@ -2613,7 +2766,10 @@ impl<'a> Engine<'a> {
         }
         let grammar = self.grammar;
         let Some(rule) = grammar.get(&production) else {
-            return Step::Return(self.fail(Failure::expected(position, format!("{production:?}"))));
+            return Step::Return(self.fail(Failure::expected(
+                position,
+                Expected::Production(production),
+            )));
         };
         self.frames.push(Frame::Production {
             production,
@@ -2645,7 +2801,7 @@ impl<'a> Engine<'a> {
             Rule::Choice(rules) => {
                 let Some(head) = rules.first() else {
                     return Step::Return(
-                        self.fail(Failure::expected(position, "alternative".into())),
+                        self.fail(Failure::expected(position, Expected::Text("alternative"))),
                     );
                 };
                 self.frames.push(Frame::Choice {
@@ -2685,7 +2841,7 @@ impl<'a> Engine<'a> {
     /// the end of a repetition) truncates `pending` to where the failed
     /// attempt began, so the attempt's matches leave the tree. They stay in
     /// the store, where a memoized one can still be reused.
-    fn resume(&mut self, frame: Frame<'a>, outcome: Outcome) -> Step<'a> {
+    fn resume(&mut self, frame: Frame<'a>, outcome: Outcome<'a>) -> Step<'a> {
         match frame {
             Frame::Production {
                 production,
@@ -2830,7 +2986,10 @@ impl<'a> Engine<'a> {
                 } else {
                     Step::Return(match failure {
                         Some(failure) => Outcome::No(failure),
-                        None => self.fail(Failure::expected(end, "repeated production".into())),
+                        None => self.fail(Failure::expected(
+                            end,
+                            Expected::Text("repeated production"),
+                        )),
                     })
                 }
             }
@@ -2838,18 +2997,18 @@ impl<'a> Engine<'a> {
     }
 
     #[ix_trace_rs::string_edge]
-    fn terminal(&mut self, terminal: &Terminal, position: usize) -> Outcome {
+    fn terminal(&mut self, terminal: &'a Terminal, position: usize) -> Outcome<'a> {
         let accepted = match terminal {
             Terminal::End => {
                 return if position == self.tokens.len() {
                     Outcome::Match(position)
                 } else {
-                    self.fail(Failure::expected(position, "end of source".into()))
+                    self.fail(Failure::expected(position, Expected::Text("end of source")))
                 };
             }
             _ => {
                 let Some(token) = self.tokens.get(position) else {
-                    return self.fail(Failure::expected(position, terminal.description()));
+                    return self.fail(Failure::expected(position, Expected::Terminal(terminal)));
                 };
                 match terminal {
                     Terminal::Exact(value)
@@ -2878,7 +3037,7 @@ impl<'a> Engine<'a> {
                         return if spellings.contains(&token.spelling.as_ref()) {
                             Outcome::Match(position)
                         } else {
-                            self.fail(Failure::expected(position, terminal.description()))
+                            self.fail(Failure::expected(position, Expected::Terminal(terminal)))
                         };
                     }
                     Terminal::Bound => {
@@ -2921,7 +3080,10 @@ impl<'a> Engine<'a> {
                                         .is_none_or(|before| before.spelling.as_ref() != "::")
                             });
                         if intrinsic && token.spelling.as_ref() == ")" {
-                            return self.fail(Failure::expected(position, "an expression".into()));
+                            return self.fail(Failure::expected(
+                                position,
+                                Expected::Text("an expression"),
+                            ));
                         }
                         token.spelling.as_ref() == ")"
                     }
@@ -2934,14 +3096,17 @@ impl<'a> Engine<'a> {
             }
         };
         if !accepted {
-            return self.fail(Failure::expected(position, terminal.description()));
+            return self.fail(Failure::expected(position, Expected::Terminal(terminal)));
         }
         Outcome::Match(position + 1)
     }
 }
 
 impl Terminal {
+    #[implements("NFR-141-AC-8")]
     fn description(&self) -> String {
+        #[cfg(test)]
+        TERMINAL_DESCRIPTION_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
         match self {
             Self::Exact(value) | Self::Literal(value) | Self::ContextualWord(value) => {
                 format!("`{value}`")
@@ -3070,14 +3235,15 @@ mod tests {
     fn work(text: &str) -> (usize, usize) {
         let source = source(text);
         let grammar = grammar::complete_v1();
-        let compounds = grammar::complete_compound_spellings(grammar);
+        let compounds = grammar::complete_compound_spellings(&grammar);
+        let reserved_words = grammar::complete_reserved_words(&grammar);
         let cancel = Cancel::new();
         let (_, significant, diagnostics, _) =
             scan(&source, Limits::default(), &compounds, &cancel).expect("scan");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let mut engine = Engine::new(
-            grammar,
-            grammar::default_reserved_words(),
+            &grammar,
+            &reserved_words,
             &significant,
             Limits::default(),
             &cancel,
@@ -3085,6 +3251,55 @@ mod tests {
         let outcome = engine.production(Production::CompleteUnit, 0);
         assert!(matches!(outcome, Outcome::Match(_)), "{outcome:?}");
         (engine.steps, significant.len())
+    }
+
+    #[ix_trace_rs::trace("NFR-141-AC-8")]
+    #[test]
+    fn successful_parse_defers_expected_terminal_descriptions() {
+        TERMINAL_DESCRIPTION_CALLS.with(|calls| calls.set(0));
+        work(&function("x"));
+        let descriptions = TERMINAL_DESCRIPTION_CALLS.with(std::cell::Cell::get);
+        assert_eq!(
+            descriptions, 0,
+            "successful parses do not format expectations"
+        );
+    }
+
+    #[ix_trace_rs::trace("NFR-141-AC-8")]
+    #[test]
+    fn diagnostic_expectations_keep_sorted_unique_descriptions() {
+        let z = Terminal::Exact("z");
+        let a = Terminal::Literal("a");
+        let duplicate = Terminal::Exact("a");
+        let mut expected = ExpectedSet::one(Expected::Terminal(&z));
+        expected.insert(Expected::Terminal(&a));
+        expected.insert(Expected::Terminal(&duplicate));
+
+        assert_eq!(
+            expected.descriptions().into_iter().collect::<Vec<_>>(),
+            ["`a`", "`z`"]
+        );
+    }
+
+    #[ix_trace_rs::trace("FR-611-AC-1", "NFR-141-AC-8")]
+    #[test]
+    fn derived_form_matches_extension_keyword_expectations() {
+        let tokens = [
+            Significant {
+                kind: None,
+                span: Span { start: 0, end: 8 },
+                spelling: "previous".into(),
+            },
+            Significant {
+                kind: None,
+                span: Span { start: 9, end: 13 },
+                spelling: "true".into(),
+            },
+        ];
+        let once = Terminal::ExtensionKeyword("once".into());
+        let failure = Failure::expected(0, Expected::Terminal(&once));
+
+        assert!(derived_form(&tokens, &failure).is_some());
     }
 
     /// The parser's `frames` and `pending` stacks grow by at most a
@@ -3112,18 +3327,14 @@ mod tests {
             )
             .expect("test source");
             let grammar = grammar::complete_v1();
-            let compounds = grammar::complete_compound_spellings(grammar);
+            let compounds = grammar::complete_compound_spellings(&grammar);
+            let reserved_words = grammar::complete_reserved_words(&grammar);
             let cancel = Cancel::new();
             let (_, significant, diagnostics, _) =
                 scan(&source, unlimited, &compounds, &cancel).expect("scan");
             assert!(diagnostics.is_empty(), "{diagnostics:?}");
-            let mut engine = Engine::new(
-                grammar,
-                grammar::default_reserved_words(),
-                &significant,
-                unlimited,
-                &cancel,
-            );
+            let mut engine =
+                Engine::new(&grammar, &reserved_words, &significant, unlimited, &cancel);
             let outcome = engine.production(Production::CompleteUnit, 0);
             assert!(matches!(outcome, Outcome::Match(_)), "{outcome:?}");
             let tokens = significant.len();
@@ -3195,15 +3406,16 @@ mod tests {
     #[test]
     fn nested_trailing_comma_work_is_linear_in_depth() {
         let grammar = grammar::complete_v1();
-        let compounds = grammar::complete_compound_spellings(grammar);
+        let compounds = grammar::complete_compound_spellings(&grammar);
+        let reserved_words = grammar::complete_reserved_words(&grammar);
         let steps = |depth: usize| {
             let source = source(&nested_trailing_comma(depth));
             let cancel = Cancel::new();
             let (_, significant, _, _) =
                 scan(&source, Limits::default(), &compounds, &cancel).expect("scan");
             let mut engine = Engine::new(
-                grammar,
-                grammar::default_reserved_words(),
+                &grammar,
+                &reserved_words,
                 &significant,
                 Limits::default(),
                 &cancel,
@@ -3239,6 +3451,7 @@ mod tests {
     #[test]
     fn deep_brackets_never_overflow_the_stack() {
         on_bounded_stack(|| {
+            let parser_context = ParserContext::new();
             let limits = Limits::default();
             // Deeper than the node ceiling can hold for parentheses.
             let depth = 6_000;
@@ -3262,6 +3475,7 @@ mod tests {
                     limits,
                     &Cancel::new(),
                     &ExtensionForms::default(),
+                    &parser_context,
                 ) {
                     Ok(parsed) => assert!(parsed.is_admissible()),
                     Err(refusal) => {
@@ -3290,6 +3504,7 @@ mod tests {
                 limits,
                 &Cancel::new(),
                 &ExtensionForms::default(),
+                &parser_context,
             )
             .expect("2000 nested Option<...> fit the node ceiling");
             assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

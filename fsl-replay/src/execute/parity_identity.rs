@@ -183,7 +183,9 @@ pub(crate) fn process_provider_obligation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound};
+    use filament_semantic_value::bound::DomainKey;
+    use fsl_foundation::bound::DomainKind;
+    use fsl_foundation::bound::FiniteBound;
     use ix_trace_rs::trace;
 
     fn node() -> NodeKey {

@@ -8,9 +8,12 @@
 //! to the same RFC 8785 bytes. The tree's depth follows the nesting of the
 //! declared value types, so a recursive record makes it as deep as the value
 //! it holds: building, writing and dropping it use heap work lists, and
-//! [`Canonicalizer`] recurses once per nesting level.
+//! [`Canonicalizer`] writes with a work list as well; comparing and cloning
+//! use heap work lists too.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::sync::{Arc, Mutex, RwLock};
 
 use filament_exact::{
@@ -23,14 +26,15 @@ use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 use serde_json::Value as Json;
 
 use filament_checked::key::DeclarationKey;
-use fsl_semantics::check::{EnumBinding, VariantTypeDeclaration};
 use fsl_semantics::model::state::{ModelState, StateField, StateModel};
+use fsl_semantics::source::PlaceStep;
+use fsl_semantics::source::{EnumBinding, VariantTypeDeclaration};
+use ix_trace_rs::implements;
 
 pub(super) mod bounded;
 mod projection;
 
 /// One JSON value in FR-181's typed canonical form, before it is written.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Enc {
     Null,
     Bool(bool),
@@ -74,9 +78,14 @@ enum Step<'a> {
 impl Encode for Enc {
     /// Writes the tree with an explicit step stack, so the depth of a
     /// recursive record (FR-262 Behavior 1, 3 and 4) costs heap and never
-    /// thread stack. A map's keys are encoded to order the entries, and
-    /// those encodings nest only through map-valued keys.
+    /// thread stack. A map's keys are encoded to order the entries, by
+    /// [`Canonicalizer`]'s work list: a map nested through a map key costs
+    /// no native frame either, and a map of one entry or none needs no key
+    /// bytes at all.
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        let limits = Limits::new(u64::MAX);
+        let canonical = Canonicalizer::default();
+        let mut orders = Orders::new();
         let mut steps = vec![Step::Value(self)];
         while let Some(step) = steps.pop() {
             let value = match step {
@@ -132,19 +141,32 @@ impl Encode for Enc {
                 Self::Map(entries) => {
                     // A key with no encoding sorts first, so writing it
                     // refuses before any other entry is written.
-                    let limits = Limits::new(u64::MAX);
-                    let mut keyed: Vec<(Vec<u8>, &Enc, &Enc)> = entries
-                        .iter()
-                        .map(|(key, value)| {
-                            let bytes = quire_canonical::to_vec(key, limits).unwrap_or_default();
-                            (bytes, key, value)
-                        })
-                        .collect();
-                    keyed.sort_by(|left, right| left.0.cmp(&right.0));
+                    let id: *const [(Enc, Enc)] = entries.as_slice();
+                    // Only an order among several entries needs the bytes of
+                    // a key. A map nested in a key had its order found with
+                    // that key's bytes, so it is not encoded again.
+                    let order: Vec<usize> = match orders.get(&id) {
+                        Some(order) => order.clone(),
+                        None if entries.len() > 1 => {
+                            let mut keyed: Vec<(Vec<u8>, usize)> = entries
+                                .iter()
+                                .enumerate()
+                                .map(|(index, (key, _))| {
+                                    let bytes = canonical
+                                        .written_recording(key, limits, &mut orders)
+                                        .unwrap_or_default();
+                                    (bytes, index)
+                                })
+                                .collect();
+                            keyed.sort_by(|left, right| left.0.cmp(&right.0));
+                            keyed.into_iter().map(|(_, index)| index).collect()
+                        }
+                        None => (0..entries.len()).collect(),
+                    };
                     events.push(Step::BeginObject);
                     events.push(Step::Name("entries"));
                     events.push(Step::BeginArray);
-                    for (_, key, value) in keyed {
+                    for (key, value) in order.iter().filter_map(|index| entries.get(*index)) {
                         events.push(Step::BeginObject);
                         events.push(Step::Name("key"));
                         events.push(Step::Value(key));
@@ -168,12 +190,9 @@ impl Encode for Enc {
 impl Drop for Enc {
     /// Dismantles a deep tree with a work list: the derived drop recurses
     /// once per nesting level and overflows the stack on a recursive record.
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
-        let mut pending: Vec<Enc> = Vec::new();
-        take_children(self, &mut pending);
-        while let Some(mut next) = pending.pop() {
-            take_children(&mut next, &mut pending);
-        }
+        fsl_foundation::walk::drop_children(self, take_children);
     }
 }
 
@@ -204,6 +223,293 @@ fn take_children(value: &mut Enc, pending: &mut Vec<Enc>) {
         | Enc::Effective(_)
         | Enc::Declaration(_)
         | Enc::Unencodable(_) => {}
+    }
+}
+
+/// One step of the iterative clone of an [`Enc`] tree.
+enum CloneStep<'a> {
+    /// Clone this value: a leaf at once, any other after its children.
+    Enter(&'a Enc),
+    /// Every child of this value was cloned: build it from them.
+    Build(&'a Enc),
+}
+
+impl Clone for Enc {
+    /// Clones with a work list: a derived clone recurses once per nesting
+    /// level and overflows the stack on a recursive record.
+    fn clone(&self) -> Self {
+        let mut steps = vec![CloneStep::Enter(self)];
+        // The clones of finished children, in order, awaiting their parent.
+        let mut built: Vec<Enc> = Vec::new();
+        while let Some(step) = steps.pop() {
+            match step {
+                CloneStep::Enter(value) => match value {
+                    Self::Null => built.push(Self::Null),
+                    Self::Bool(flag) => built.push(Self::Bool(*flag)),
+                    Self::Str(text) => built.push(Self::Str(text.clone())),
+                    Self::Node(key) => built.push(Self::Node(key.clone())),
+                    Self::Effective(id) => built.push(Self::Effective(id.clone())),
+                    Self::Shared(shared) => built.push(Self::Shared(Arc::clone(shared))),
+                    Self::Declaration(key) => built.push(Self::Declaration(key.clone())),
+                    Self::Unencodable(what) => built.push(Self::Unencodable(what)),
+                    Self::Array(items) => {
+                        steps.push(CloneStep::Build(value));
+                        steps.extend(items.iter().rev().map(CloneStep::Enter));
+                    }
+                    Self::Object(members) => {
+                        steps.push(CloneStep::Build(value));
+                        steps.extend(members.iter().rev().map(|(_, item)| CloneStep::Enter(item)));
+                    }
+                    Self::Map(entries) => {
+                        steps.push(CloneStep::Build(value));
+                        for (key, item) in entries.iter().rev() {
+                            steps.push(CloneStep::Enter(item));
+                            steps.push(CloneStep::Enter(key));
+                        }
+                    }
+                },
+                CloneStep::Build(value) => match value {
+                    Self::Array(items) => {
+                        let from = built.len().saturating_sub(items.len());
+                        let children = built.split_off(from);
+                        built.push(Self::Array(children));
+                    }
+                    Self::Object(members) => {
+                        let from = built.len().saturating_sub(members.len());
+                        let children = built.split_off(from);
+                        built.push(Self::Object(
+                            members
+                                .iter()
+                                .map(|(name, _)| *name)
+                                .zip(children)
+                                .collect(),
+                        ));
+                    }
+                    Self::Map(entries) => {
+                        let from = built.len().saturating_sub(entries.len().saturating_mul(2));
+                        let mut children = built.split_off(from).into_iter();
+                        let mut cloned = Vec::with_capacity(entries.len());
+                        while let (Some(key), Some(item)) = (children.next(), children.next()) {
+                            cloned.push((key, item));
+                        }
+                        built.push(Self::Map(cloned));
+                    }
+                    // Only a value with children is built.
+                    Self::Null
+                    | Self::Bool(_)
+                    | Self::Str(_)
+                    | Self::Node(_)
+                    | Self::Effective(_)
+                    | Self::Shared(_)
+                    | Self::Declaration(_)
+                    | Self::Unencodable(_) => {}
+                },
+            }
+        }
+        built.pop().expect("the root's build leaves its clone")
+    }
+}
+
+/// One step of the iterative comparison of two [`Enc`] trees.
+enum CompareStep<'a> {
+    /// Compare these two values.
+    Pair(&'a Enc, &'a Enc),
+    /// An ordering already known; it decides when everything before it was
+    /// equal.
+    Settled(Ordering),
+    /// Compare the bytes two shared values hold.
+    Bytes(&'a Option<Vec<u8>>, &'a Option<Vec<u8>>),
+}
+
+impl Enc {
+    /// The position of this value's variant, which orders values of
+    /// different variants as the declaration order does.
+    fn rank(&self) -> u8 {
+        match self {
+            Self::Null => 0,
+            Self::Bool(_) => 1,
+            Self::Str(_) => 2,
+            Self::Array(_) => 3,
+            Self::Node(_) => 4,
+            Self::Effective(_) => 5,
+            Self::Object(_) => 6,
+            Self::Shared(_) => 7,
+            Self::Declaration(_) => 8,
+            Self::Map(_) => 9,
+            Self::Unencodable(_) => 10,
+        }
+    }
+
+    /// How two values of one variant compare, or `Equal` when that is up to
+    /// the pairs and orderings pushed onto `steps` (in comparison order).
+    fn compare_pair<'a>(&'a self, other: &'a Self, steps: &mut Vec<CompareStep<'a>>) -> Ordering {
+        // The steps in comparison order, pushed reversed.
+        let mut ordered: Vec<CompareStep<'a>> = Vec::new();
+        match (self, other) {
+            (Self::Null, Self::Null) => return Ordering::Equal,
+            (Self::Bool(left), Self::Bool(right)) => return left.cmp(right),
+            (Self::Str(left), Self::Str(right)) => return left.cmp(right),
+            (Self::Node(left), Self::Node(right)) => return left.cmp(right),
+            (Self::Effective(left), Self::Effective(right)) => return left.cmp(right),
+            (Self::Declaration(left), Self::Declaration(right)) => return left.cmp(right),
+            (Self::Unencodable(left), Self::Unencodable(right)) => return left.cmp(right),
+            (Self::Array(left), Self::Array(right)) => {
+                ordered.extend(left.iter().zip(right).map(|(l, r)| CompareStep::Pair(l, r)));
+                ordered.push(CompareStep::Settled(left.len().cmp(&right.len())));
+            }
+            (Self::Object(left), Self::Object(right)) => {
+                for ((left_name, left), (right_name, right)) in left.iter().zip(right) {
+                    ordered.push(CompareStep::Settled(left_name.cmp(right_name)));
+                    ordered.push(CompareStep::Pair(left, right));
+                }
+                ordered.push(CompareStep::Settled(left.len().cmp(&right.len())));
+            }
+            (Self::Map(left), Self::Map(right)) => {
+                for ((left_key, left), (right_key, right)) in left.iter().zip(right) {
+                    ordered.push(CompareStep::Pair(left_key, right_key));
+                    ordered.push(CompareStep::Pair(left, right));
+                }
+                ordered.push(CompareStep::Settled(left.len().cmp(&right.len())));
+            }
+            (Self::Shared(left), Self::Shared(right)) => {
+                ordered.push(CompareStep::Pair(&left.value, &right.value));
+                ordered.push(CompareStep::Bytes(&left.bytes, &right.bytes));
+            }
+            (left, right) => return left.rank().cmp(&right.rank()),
+        }
+        steps.extend(ordered.into_iter().rev());
+        Ordering::Equal
+    }
+}
+
+impl Ord for Enc {
+    /// Orders by variant, then component by component in order, as a derived
+    /// order does, with a work list: a derived order recurses once per
+    /// nesting level and overflows the stack on a recursive record.
+    fn cmp(&self, other: &Self) -> Ordering {
+        let mut steps = Vec::new();
+        let first = self.compare_pair(other, &mut steps);
+        if first.is_ne() {
+            return first;
+        }
+        while let Some(step) = steps.pop() {
+            let ordering = match step {
+                CompareStep::Pair(left, right) => left.compare_pair(right, &mut steps),
+                CompareStep::Settled(ordering) => ordering,
+                CompareStep::Bytes(left, right) => left.cmp(right),
+            };
+            if ordering.is_ne() {
+                return ordering;
+            }
+        }
+        Ordering::Equal
+    }
+}
+
+impl PartialOrd for Enc {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Enc {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Enc {}
+
+/// One step of the iterative `Debug` rendering of an [`Enc`] tree.
+enum DebugStep<'a> {
+    Value(&'a Enc),
+    Text(&'static str),
+    Name(&'a str),
+    Bytes(&'a Option<Vec<u8>>),
+}
+
+impl fmt::Debug for Enc {
+    /// Writes the shape a derived `Debug` gives on one line, with a work
+    /// list: a derived `Debug` recurses once per nesting level and overflows
+    /// the stack on a recursive record. The alternate (`{:#?}`) form is the
+    /// same single line.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut steps = vec![DebugStep::Value(self)];
+        while let Some(step) = steps.pop() {
+            let value = match step {
+                DebugStep::Value(value) => value,
+                DebugStep::Text(text) => {
+                    out.write_str(text)?;
+                    continue;
+                }
+                DebugStep::Name(name) => {
+                    write!(out, "{name:?}")?;
+                    continue;
+                }
+                DebugStep::Bytes(bytes) => {
+                    write!(out, "{bytes:?}")?;
+                    continue;
+                }
+            };
+            // The steps of one value in writing order; pushed reversed.
+            let mut ordered: Vec<DebugStep<'_>> = Vec::new();
+            match value {
+                Self::Null => out.write_str("Null")?,
+                Self::Bool(flag) => write!(out, "Bool({flag:?})")?,
+                Self::Str(text) => write!(out, "Str({text:?})")?,
+                Self::Node(key) => write!(out, "Node({key:?})")?,
+                Self::Effective(id) => write!(out, "Effective({id:?})")?,
+                Self::Declaration(key) => write!(out, "Declaration({key:?})")?,
+                Self::Unencodable(what) => write!(out, "Unencodable({what:?})")?,
+                Self::Array(items) => {
+                    ordered.push(DebugStep::Text("Array(["));
+                    for (index, item) in items.iter().enumerate() {
+                        if index > 0 {
+                            ordered.push(DebugStep::Text(", "));
+                        }
+                        ordered.push(DebugStep::Value(item));
+                    }
+                    ordered.push(DebugStep::Text("])"));
+                }
+                Self::Object(members) => {
+                    ordered.push(DebugStep::Text("Object(["));
+                    for (index, (name, item)) in members.iter().enumerate() {
+                        if index > 0 {
+                            ordered.push(DebugStep::Text(", "));
+                        }
+                        ordered.push(DebugStep::Text("("));
+                        ordered.push(DebugStep::Name(name));
+                        ordered.push(DebugStep::Text(", "));
+                        ordered.push(DebugStep::Value(item));
+                        ordered.push(DebugStep::Text(")"));
+                    }
+                    ordered.push(DebugStep::Text("])"));
+                }
+                Self::Map(entries) => {
+                    ordered.push(DebugStep::Text("Map(["));
+                    for (index, (key, item)) in entries.iter().enumerate() {
+                        if index > 0 {
+                            ordered.push(DebugStep::Text(", "));
+                        }
+                        ordered.push(DebugStep::Text("("));
+                        ordered.push(DebugStep::Value(key));
+                        ordered.push(DebugStep::Text(", "));
+                        ordered.push(DebugStep::Value(item));
+                        ordered.push(DebugStep::Text(")"));
+                    }
+                    ordered.push(DebugStep::Text("])"));
+                }
+                Self::Shared(shared) => {
+                    ordered.push(DebugStep::Text("Shared(SharedEnc { value: "));
+                    ordered.push(DebugStep::Value(&shared.value));
+                    ordered.push(DebugStep::Text(", bytes: "));
+                    ordered.push(DebugStep::Bytes(&shared.bytes));
+                    ordered.push(DebugStep::Text(" })"));
+                }
+            }
+            steps.extend(ordered.into_iter().rev());
+        }
+        Ok(())
     }
 }
 
@@ -280,11 +586,43 @@ impl Out {
     }
 }
 
-/// One member's value: a typed canonical form, or RFC 8785 bytes already
-/// written.
-enum EncodedMember<'m> {
-    Enc(&'m Enc),
-    Bytes(&'m [u8]),
+/// The order found for each map of two entries or more written while a key
+/// was: the indices of its entries, ascending by their keys' bytes.
+type Orders = HashMap<*const [(Enc, Enc)], Vec<usize>>;
+
+/// One step of [`Canonicalizer`]'s work list.
+enum Task<'a> {
+    /// Write this value.
+    Value(&'a Enc),
+    /// Write these bytes.
+    Lit(&'static [u8]),
+    /// Write these RFC 8785 bytes, written already.
+    Bytes(&'a [u8]),
+    /// Write these bytes, found while ordering a map's entries.
+    Owned(Vec<u8>),
+    /// Open an object's frame, after its `{`.
+    ObjectStart,
+    /// Write a member's name; `true` when a member went before it.
+    Member(&'static str, bool),
+    /// The member's value is written: note where it ended.
+    MemberEnd(&'static str),
+    /// Arrange the object's members by name and close it.
+    ObjectEnd,
+    /// Write the next map key into a buffer of its own.
+    KeyBegin,
+    /// The key is written: keep its bytes.
+    KeyEnd,
+    /// Every key of these entries is written: write the entries ascending
+    /// by them.
+    MapEnd(&'a [(Enc, Enc)]),
+}
+
+/// An object being written: where its members begin, where the member
+/// being written began, and the span of each member written.
+struct ObjectFrame {
+    start: usize,
+    from: usize,
+    spans: Vec<(&'static str, usize, usize)>,
 }
 
 /// One `quire-canonical` string event's value.
@@ -326,6 +664,20 @@ impl Canonicalizer {
         out.finish()
     }
 
+    /// [`Self::written`], noting in `orders` the order of each map it
+    /// finished ordering, so a caller that writes the value itself does not
+    /// find that order again.
+    fn written_recording(
+        &self,
+        value: &Enc,
+        limits: Limits,
+        orders: &mut Orders,
+    ) -> Option<Vec<u8>> {
+        let mut out = Out::new(limits.max_bytes());
+        self.run(vec![Task::Value(value)], &mut out, Some(orders))?;
+        out.finish()
+    }
+
     /// The RFC 8785 bytes of the object of `members` and the member `name`,
     /// whose value is the RFC 8785 bytes `bytes`, when they can be written
     /// directly within `limits`.
@@ -340,53 +692,191 @@ impl Canonicalizer {
         limits: Limits,
     ) -> Option<Vec<u8>> {
         let mut out = Out::new(limits.max_bytes());
-        let members = members
-            .iter()
-            .map(|(name, value)| (*name, EncodedMember::Enc(value)))
-            .chain(std::iter::once((name, EncodedMember::Bytes(bytes))));
-        self.object(members, &mut out)?;
+        let mut tasks = vec![Task::ObjectStart];
+        for (index, (name, value)) in members.iter().enumerate() {
+            tasks.push(Task::Member(name, index > 0));
+            tasks.push(Task::Value(value));
+            tasks.push(Task::MemberEnd(name));
+        }
+        tasks.push(Task::Member(name, !members.is_empty()));
+        tasks.push(Task::Bytes(bytes));
+        tasks.push(Task::MemberEnd(name));
+        tasks.push(Task::ObjectEnd);
+        tasks.reverse();
+        self.run(tasks, &mut out, None)?;
         out.finish()
     }
 
     fn write(&self, value: &Enc, out: &mut Out) -> Option<()> {
-        match value {
-            Enc::Null => out.push(b"null"),
-            Enc::Bool(true) => out.push(b"true"),
-            Enc::Bool(false) => out.push(b"false"),
-            Enc::Str(text) => Self::string(text, out),
-            Enc::Array(items) => {
-                out.push(b"[")?;
-                for (index, item) in items.iter().enumerate() {
-                    if index > 0 {
-                        out.push(b",")?;
-                    }
-                    self.write(item, out)?;
+        self.run(vec![Task::Value(value)], out, None)
+    }
+
+    /// Runs `tasks` (the last is next), writing into `out`. A work list
+    /// stands in for the recursion over the nesting of values, so the depth
+    /// of a tree, of the maps nested through map keys included, costs heap
+    /// and never thread stack.
+    fn run<'a>(
+        &self,
+        mut tasks: Vec<Task<'a>>,
+        out: &mut Out,
+        mut orders: Option<&mut Orders>,
+    ) -> Option<()> {
+        let bound = out.bound;
+        // The buffers of the keys being written, above `out`.
+        let mut buffers: Vec<Out> = Vec::new();
+        let mut frames: Vec<ObjectFrame> = Vec::new();
+        // The bytes of the keys written for the maps being written.
+        let mut keys: Vec<Vec<u8>> = Vec::new();
+        while let Some(task) = tasks.pop() {
+            let current = match buffers.last_mut() {
+                Some(buffer) => buffer,
+                None => &mut *out,
+            };
+            // The tasks of one value in writing order; pushed reversed.
+            let mut ordered: Vec<Task<'a>> = Vec::new();
+            match task {
+                Task::Lit(bytes) => current.push(bytes)?,
+                Task::Bytes(bytes) => current.push(bytes)?,
+                Task::Owned(bytes) => current.push(&bytes)?,
+                Task::ObjectStart => {
+                    current.push(b"{")?;
+                    frames.push(ObjectFrame {
+                        start: current.bytes.len(),
+                        from: 0,
+                        spans: Vec::new(),
+                    });
                 }
-                out.push(b"]")
+                Task::Member(name, after_member) => {
+                    if after_member {
+                        current.push(b",")?;
+                    }
+                    frames.last_mut()?.from = current.bytes.len();
+                    Self::string(name, current)?;
+                    current.push(b":")?;
+                }
+                Task::MemberEnd(name) => {
+                    let frame = frames.last_mut()?;
+                    frame.spans.push((name, frame.from, current.bytes.len()));
+                }
+                Task::ObjectEnd => {
+                    let ObjectFrame {
+                        start, mut spans, ..
+                    } = frames.pop()?;
+                    if !spans.windows(2).all(
+                        |pair| matches!(pair, [left, right] if cmp_names(left.0, right.0).is_lt()),
+                    ) {
+                        spans.sort_by(|left, right| cmp_names(left.0, right.0));
+                        // Two members with one name have no encoding.
+                        if spans
+                            .windows(2)
+                            .any(|pair| matches!(pair, [left, right] if left.0 == right.0))
+                        {
+                            return None;
+                        }
+                        let written = current.bytes.split_off(start);
+                        for (index, (_, from, to)) in spans.iter().enumerate() {
+                            if index > 0 {
+                                current.push(b",")?;
+                            }
+                            current.push(written.get(from - start..to - start)?)?;
+                        }
+                    }
+                    current.push(b"}")?;
+                }
+                Task::KeyBegin => buffers.push(Out::new(bound)),
+                Task::KeyEnd => keys.push(buffers.pop()?.bytes),
+                Task::MapEnd(entries) => {
+                    let from = keys.len().checked_sub(entries.len())?;
+                    let mut keyed: Vec<(Vec<u8>, usize)> =
+                        keys.split_off(from).into_iter().zip(0..).collect();
+                    keyed.sort_by(|left, right| left.0.cmp(&right.0));
+                    if let Some(orders) = orders.as_deref_mut() {
+                        let id: *const [(Enc, Enc)] = entries;
+                        orders.insert(id, keyed.iter().map(|(_, index)| *index).collect());
+                    }
+                    ordered.push(Task::Lit(b"{\"entries\":["));
+                    for (position, (key, index)) in keyed.into_iter().enumerate() {
+                        ordered.push(Task::Lit(if position > 0 {
+                            b",{\"key\":"
+                        } else {
+                            b"{\"key\":"
+                        }));
+                        ordered.push(Task::Owned(key));
+                        ordered.push(Task::Lit(b",\"value\":"));
+                        ordered.push(Task::Value(&entries.get(index)?.1));
+                        ordered.push(Task::Lit(b"}"));
+                    }
+                    ordered.push(Task::Lit(b"],\"type\":\"map\"}"));
+                }
+                Task::Value(value) => match value {
+                    Enc::Null => current.push(b"null")?,
+                    Enc::Bool(true) => current.push(b"true")?,
+                    Enc::Bool(false) => current.push(b"false")?,
+                    Enc::Str(text) => Self::string(text, current)?,
+                    Enc::Array(items) => {
+                        ordered.push(Task::Lit(b"["));
+                        for (index, item) in items.iter().enumerate() {
+                            if index > 0 {
+                                ordered.push(Task::Lit(b","));
+                            }
+                            ordered.push(Task::Value(item));
+                        }
+                        ordered.push(Task::Lit(b"]"));
+                    }
+                    Enc::Node(key) => {
+                        Self::identity(&self.nodes, key, &BorrowedIdentity::Node(key), current)?;
+                    }
+                    Enc::Effective(id) => Self::identity(
+                        &self.effective,
+                        id,
+                        &BorrowedIdentity::Effective(id),
+                        current,
+                    )?,
+                    Enc::Declaration(key) => Self::identity(
+                        &self.declarations,
+                        key,
+                        &BorrowedIdentity::Declaration(key),
+                        current,
+                    )?,
+                    Enc::Shared(shared) => match &shared.bytes {
+                        Some(bytes) => current.push(bytes)?,
+                        None => ordered.push(Task::Value(&shared.value)),
+                    },
+                    Enc::Object(members) => {
+                        ordered.push(Task::ObjectStart);
+                        for (index, (name, item)) in members.iter().enumerate() {
+                            ordered.push(Task::Member(name, index > 0));
+                            ordered.push(Task::Value(item));
+                            ordered.push(Task::MemberEnd(name));
+                        }
+                        ordered.push(Task::ObjectEnd);
+                    }
+                    Enc::Map(entries) => match entries.as_slice() {
+                        [] => ordered.push(Task::Lit(b"{\"entries\":[],\"type\":\"map\"}")),
+                        // One entry needs no order, so its key is written in
+                        // place and its bytes are not kept.
+                        [(key, item)] => {
+                            ordered.push(Task::Lit(b"{\"entries\":[{\"key\":"));
+                            ordered.push(Task::Value(key));
+                            ordered.push(Task::Lit(b",\"value\":"));
+                            ordered.push(Task::Value(item));
+                            ordered.push(Task::Lit(b"}],\"type\":\"map\"}"));
+                        }
+                        _ => {
+                            for (key, _) in entries {
+                                ordered.push(Task::KeyBegin);
+                                ordered.push(Task::Value(key));
+                                ordered.push(Task::KeyEnd);
+                            }
+                            ordered.push(Task::MapEnd(entries));
+                        }
+                    },
+                    Enc::Unencodable(_) => return None,
+                },
             }
-            Enc::Node(key) => Self::identity(&self.nodes, key, &BorrowedIdentity::Node(key), out),
-            Enc::Effective(id) => {
-                Self::identity(&self.effective, id, &BorrowedIdentity::Effective(id), out)
-            }
-            Enc::Declaration(key) => Self::identity(
-                &self.declarations,
-                key,
-                &BorrowedIdentity::Declaration(key),
-                out,
-            ),
-            Enc::Shared(shared) => match &shared.bytes {
-                Some(bytes) => out.push(bytes),
-                None => self.write(&shared.value, out),
-            },
-            Enc::Object(members) => self.object(
-                members
-                    .iter()
-                    .map(|(name, value)| (*name, EncodedMember::Enc(value))),
-                out,
-            ),
-            Enc::Map(entries) => self.map(entries, out),
-            Enc::Unencodable(_) => None,
+            tasks.extend(ordered.into_iter().rev());
         }
+        Some(())
     }
 
     fn string(text: &str, out: &mut Out) -> Option<()> {
@@ -427,78 +917,6 @@ impl Canonicalizer {
             }
         };
         out.push(&bytes)
-    }
-
-    /// The members written in the order held, then arranged by name.
-    fn object<'m>(
-        &self,
-        members: impl Iterator<Item = (&'static str, EncodedMember<'m>)>,
-        out: &mut Out,
-    ) -> Option<()> {
-        out.push(b"{")?;
-        let start = out.bytes.len();
-        let mut spans = Vec::with_capacity(members.size_hint().0);
-        for (index, (name, value)) in members.enumerate() {
-            if index > 0 {
-                out.push(b",")?;
-            }
-            let from = out.bytes.len();
-            Self::string(name, out)?;
-            out.push(b":")?;
-            match value {
-                EncodedMember::Enc(value) => self.write(value, out)?,
-                EncodedMember::Bytes(bytes) => out.push(bytes)?,
-            }
-            spans.push((name, from, out.bytes.len()));
-        }
-        if !spans
-            .windows(2)
-            .all(|pair| matches!(pair, [left, right] if cmp_names(left.0, right.0).is_lt()))
-        {
-            spans.sort_by(|left, right| cmp_names(left.0, right.0));
-            // Two members with one name have no encoding.
-            if spans
-                .windows(2)
-                .any(|pair| matches!(pair, [left, right] if left.0 == right.0))
-            {
-                return None;
-            }
-            let written = out.bytes.split_off(start);
-            for (index, (_, from, to)) in spans.iter().enumerate() {
-                if index > 0 {
-                    out.push(b",")?;
-                }
-                out.push(written.get(from - start..to - start)?)?;
-            }
-        }
-        out.push(b"}")
-    }
-
-    /// FR-181's `map`: every key's bytes first, then the entries ascending
-    /// by them.
-    fn map(&self, entries: &[(Enc, Enc)], out: &mut Out) -> Option<()> {
-        let mut keyed = Vec::with_capacity(entries.len());
-        for (key, value) in entries {
-            // A key's bytes are part of the map's, so they too stay within
-            // the bound.
-            let mut bytes = Out::new(out.bound);
-            self.write(key, &mut bytes)?;
-            keyed.push((bytes.bytes, value));
-        }
-        keyed.sort_by(|left, right| left.0.cmp(&right.0));
-        out.push(b"{\"entries\":[")?;
-        for (index, (key, value)) in keyed.iter().enumerate() {
-            out.push(if index > 0 {
-                b",{\"key\":"
-            } else {
-                b"{\"key\":"
-            })?;
-            out.push(key)?;
-            out.push(b",\"value\":")?;
-            self.write(value, out)?;
-            out.push(b"}")?;
-        }
-        out.push(b"],\"type\":\"map\"}")
     }
 }
 
@@ -541,10 +959,18 @@ impl Enc {
 }
 
 /// The state key an engine encodes: FR-181's `simulation-state` envelope.
-pub struct ModelKey(pub(super) Enc);
+pub struct ModelKey(
+    pub(super) Enc,
+    #[cfg(feature = "engine-probe")] pub(super) Option<Arc<dyn super::probe::ModelWorkObserver>>,
+);
 
 impl Encode for ModelKey {
+    #[implements("FR-120-AC-4")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        #[cfg(feature = "engine-probe")]
+        if let Some(observer) = &self.1 {
+            observer.record(super::probe::ModelWorkEvent::TreeStateEncode, 1);
+        }
         self.0.encode_into(writer)
     }
 }
@@ -650,6 +1076,19 @@ pub(crate) fn reference_enc(reference: &ObjectReference) -> Enc {
     projection::reference(reference)
 }
 
+pub(super) fn clock_place_enc(
+    object: &ObjectReference,
+    field: &DeclarationKey,
+    path: &[PlaceStep],
+    slots: &[usize],
+) -> Enc {
+    projection::clock_place(object, field, path, slots)
+}
+
+pub(super) fn clock_place_step_enc(step: &PlaceStep, slot: Option<usize>) -> Enc {
+    projection::clock_place_step(step, slot)
+}
+
 /// FR-181's reference triple as RFC 8785 text: the encoding FR-196 names for
 /// the `binding` member of a probability product key.
 ///
@@ -671,6 +1110,14 @@ pub fn encode_reference<S: Sink + ?Sized>(
     writer: &mut Writer<'_, S>,
 ) -> Result<(), Error> {
     projection::write_reference(reference, writer)
+}
+
+/// Write the existing declaration record directly through the caller's writer.
+pub(crate) fn encode_declaration<S: Sink + ?Sized>(
+    key: &DeclarationKey,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), Error> {
+    projection::write_declaration(writer, DeclarationRecord::of_key(key))
 }
 
 /// The UnitId text: the RFC 8785 text of its structural identity record.
@@ -1048,26 +1495,18 @@ impl<'t> Typing<'t> {
     }
 }
 
-/// FR-181's typed canonical form of `value`, its records, tuples, unions and
-/// enums read from `typing`.
-pub(crate) fn value_enc(value: &Value, typing: Typing<'_>) -> Enc {
-    value_enc_with(value, typing, &|_| None)
-}
-
-/// FR-120's typed canonical form of `value`, where a record value is
+/// FR-120's typed canonical form of `value`, its records, tuples, unions and
+/// enums read from `typing`. A record value is
 /// `{"type":"record","name":…,"fields":[{name, value}…]}` with `name` the
 /// declaration identity text, one entry per declared field in
 /// declaration order and an absent field `null`; a tuple is
 /// `{"type":"tuple","name":…,"components":[…]}`; a union is
 /// `{"type":"union","name":…,"member":…,"components":[…]}`; and an enum is
-/// `{"type":"enum","name":…,"member":…}` with `name` the variant type's
-/// declaration identity text and `member` the declared case.
-pub(crate) fn typed_value_enc(
-    value: &Value,
-    types: &TypeEnvironment,
-    variants: &[VariantTypeDeclaration],
-) -> Enc {
-    value_enc(value, Typing::with_variants(types, variants))
+/// `{"type":"enum","name":…,"member":…}` with `name` the declaration identity
+/// text of the model variant type or source `enum` and `member` the declared
+/// case.
+pub(crate) fn value_enc(value: &Value, typing: Typing<'_>) -> Enc {
+    value_enc_with(value, typing, &|_| None)
 }
 
 /// A reference's replacement in a key-free encoding (FR-152): `Some` for a
@@ -1104,73 +1543,92 @@ fn value_enc_with_decimal_mode(
 /// names; options and collections, which may hold any of these, element by
 /// element.
 pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
-    let slot_equal = |left: &FieldValue, right: &FieldValue| match (left, right) {
-        (FieldValue::Present(left), FieldValue::Present(right)) => values_equal(left, right),
-        (FieldValue::Absent | FieldValue::Null, FieldValue::Absent | FieldValue::Null) => true,
-        _ => false,
-    };
-    match (left, right) {
-        (Value::Composite(left), Value::Composite(right)) => {
-            left.declaration() == right.declaration()
-                && left.slots().len() == right.slots().len()
-                && left
-                    .slots()
-                    .iter()
-                    .zip(right.slots())
-                    .all(|(left, right)| slot_equal(left, right))
-        }
-        (Value::Union(left), Value::Union(right)) => {
-            left.declaration() == right.declaration()
-                && left.member().identifier() == right.member().identifier()
-                && left.payload().len() == right.payload().len()
-                && left
-                    .payload()
-                    .iter()
-                    .zip(right.payload())
-                    .all(|(left, right)| values_equal(left, right))
-        }
-        (Value::Enum(left), Value::Enum(right)) => left == right,
-        (Value::Option(left), Value::Option(right)) => {
-            left.payload_type() == right.payload_type()
-                && match (left.payload(), right.payload()) {
-                    (Some(left), Some(right)) => values_equal(left, right),
-                    (None, None) => true,
-                    _ => false,
+    // The pairs still to compare: a mismatch anywhere decides, so the order
+    // does not matter and the work list replaces one native frame per
+    // nesting level.
+    let mut pairs = vec![(left, right)];
+    while let Some((left, right)) = pairs.pop() {
+        match (left, right) {
+            (Value::Composite(left), Value::Composite(right)) => {
+                if left.declaration() != right.declaration()
+                    || left.slots().len() != right.slots().len()
+                {
+                    return false;
                 }
-        }
-        (Value::Collection(left), Value::Collection(right)) => {
-            left.collection_type() == right.collection_type()
-                && left.elements().len() == right.elements().len()
-                && left
-                    .elements()
-                    .iter()
-                    .zip(right.elements())
-                    .all(|(left, right)| values_equal(left, right))
-        }
-        (
-            Value::Composite(_)
-            | Value::Union(_)
-            | Value::Enum(_)
-            | Value::Option(_)
-            | Value::Collection(_),
-            _,
-        )
-        | (
-            _,
-            Value::Composite(_)
-            | Value::Union(_)
-            | Value::Enum(_)
-            | Value::Option(_)
-            | Value::Collection(_),
-        ) => false,
-        _ => {
-            let (left, right) = (untyped_value_enc(left), untyped_value_enc(right));
-            !matches!(
-                (&left, &right),
-                (Enc::Unencodable(_), _) | (_, Enc::Unencodable(_))
-            ) && left == right
+                for (left, right) in left.slots().iter().zip(right.slots()) {
+                    match (left, right) {
+                        (FieldValue::Present(left), FieldValue::Present(right)) => {
+                            pairs.push((left, right));
+                        }
+                        (
+                            FieldValue::Absent | FieldValue::Null,
+                            FieldValue::Absent | FieldValue::Null,
+                        ) => {}
+                        _ => return false,
+                    }
+                }
+            }
+            (Value::Union(left), Value::Union(right)) => {
+                if left.declaration() != right.declaration()
+                    || left.member().identifier() != right.member().identifier()
+                    || left.payload().len() != right.payload().len()
+                {
+                    return false;
+                }
+                pairs.extend(left.payload().iter().zip(right.payload()));
+            }
+            (Value::Enum(left), Value::Enum(right)) => {
+                if left != right {
+                    return false;
+                }
+            }
+            (Value::Option(left), Value::Option(right)) => {
+                if left.payload_type() != right.payload_type() {
+                    return false;
+                }
+                match (left.payload(), right.payload()) {
+                    (Some(left), Some(right)) => pairs.push((left, right)),
+                    (None, None) => {}
+                    _ => return false,
+                }
+            }
+            (Value::Collection(left), Value::Collection(right)) => {
+                if left.collection_type() != right.collection_type()
+                    || left.elements().len() != right.elements().len()
+                {
+                    return false;
+                }
+                pairs.extend(left.elements().iter().zip(right.elements()));
+            }
+            (
+                Value::Composite(_)
+                | Value::Union(_)
+                | Value::Enum(_)
+                | Value::Option(_)
+                | Value::Collection(_),
+                _,
+            )
+            | (
+                _,
+                Value::Composite(_)
+                | Value::Union(_)
+                | Value::Enum(_)
+                | Value::Option(_)
+                | Value::Collection(_),
+            ) => return false,
+            _ => {
+                let (left, right) = (untyped_value_enc(left), untyped_value_enc(right));
+                if matches!(
+                    (&left, &right),
+                    (Enc::Unencodable(_), _) | (_, Enc::Unencodable(_))
+                ) || left != right
+                {
+                    return false;
+                }
+            }
         }
     }
+    true
 }
 
 /// A value's typed canonical form where no package declarations are at
@@ -1188,15 +1646,20 @@ pub fn value_json(value: &Value) -> Option<serde_json::Value> {
 }
 
 /// A value's FR-181 typed canonical form as JSON, its records, tuples,
-/// unions and enums read from `types` and `variants`.
+/// unions and enums read from `types`, `variants` and `enums`.
 ///
 /// `None` when the value is unencodable.
+#[implements("FR-120-AC-16")]
 pub fn typed_value_json(
     value: &Value,
     types: &TypeEnvironment,
     variants: &[VariantTypeDeclaration],
+    enums: &[EnumBinding],
 ) -> Option<serde_json::Value> {
-    canonical_json(&typed_value_enc(value, types, variants))
+    canonical_json(&value_enc(
+        value,
+        Typing::with_variants(types, variants).with_enums(enums),
+    ))
 }
 
 /// A typed value with both model variants and an authenticated enum index.
@@ -1214,6 +1677,7 @@ pub fn typed_value_json_with_enum_members(
 }
 
 /// A typed value with enum identities read from an admitted package.
+#[implements("FR-120-AC-16")]
 pub fn package_value_json(
     value: &Value,
     types: &TypeEnvironment,
@@ -1228,7 +1692,7 @@ pub struct RunValueContext<'a> {
     enums: &'a [EnumBinding],
     variants: &'a [VariantTypeDeclaration],
     enum_members: Option<&'a filament_semantic_value::enumeration::EnumMemberIndex>,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 }
 
 impl<'a> RunValueContext<'a> {
@@ -1238,7 +1702,7 @@ impl<'a> RunValueContext<'a> {
         enums: &'a [EnumBinding],
         variants: &'a [VariantTypeDeclaration],
         enum_members: Option<&'a filament_semantic_value::enumeration::EnumMemberIndex>,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {
         Self {
             types,
@@ -1383,15 +1847,25 @@ pub(super) fn object_enc(
     projection::object(model, object, typing, placeholder)
 }
 
+#[implements("FR-120-AC-37", "FR-126-AC-26")]
 pub(super) fn initial_object_enc(
     model: &StateModel,
     object: &fsl_semantics::model::state::StateObject,
+    identity: (&DeclarationKey, &str),
     typing: Typing<'_>,
     placeholder: &Placeholder<'_>,
     overrides: &InitialOverrides,
     renaming: &InitialRenaming,
 ) -> Enc {
-    projection::initial_object(model, object, typing, placeholder, overrides, renaming)
+    projection::initial_object(
+        model,
+        object,
+        identity,
+        typing,
+        placeholder,
+        overrides,
+        renaming,
+    )
 }
 
 /// A declaration's identity text, or `None` when it has no canonical
@@ -1402,8 +1876,13 @@ pub fn declaration_identity_text(key: &DeclarationKey) -> Option<String> {
 
 /// FR-181's state key for a model state (FR-120 "State, state key and
 /// anchor"): the unused members are empty maps.
+#[implements("FR-120-AC-4")]
 pub(super) fn model_key(model: &StateModel, state: &ModelState, typing: Typing<'_>) -> ModelKey {
-    ModelKey(projection::model_state(model, state, typing))
+    ModelKey(
+        projection::model_state(model, state, typing),
+        #[cfg(feature = "engine-probe")]
+        None,
+    )
 }
 
 pub(super) fn initial_model_key(
@@ -1413,16 +1892,18 @@ pub(super) fn initial_model_key(
     overrides: &InitialOverrides,
     renaming: &InitialRenaming,
 ) -> ModelKey {
-    ModelKey(projection::initial_model_state(
-        model, state, typing, overrides, renaming,
-    ))
+    ModelKey(
+        projection::initial_model_state(model, state, typing, overrides, renaming),
+        #[cfg(feature = "engine-probe")]
+        None,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        CollectionKind, CollectionType, Integer, Quantity, Rational, Timestamp, UnitId, Uuid,
-        ValueType, from_admitted,
+        from_admitted, CollectionKind, CollectionType, Integer, Quantity, Rational, Timestamp,
+        UnitId, Uuid, ValueType,
     };
     use ix_trace_rs::trace;
 
@@ -1636,7 +2117,7 @@ mod tests {
     /// with the nullary member `none` and the member `tagged(Tag)` (`33…`),
     /// and the values `Tag { sku }`, `Pair(true, -3)` and `none`.
     pub(super) fn declared() -> (TypeEnvironment, impl Fn(i64) -> Value, Value, Value) {
-        use filament_exact::{Presence, UnionMember, UnionValue, from_admitted_slots};
+        use filament_exact::{from_admitted_slots, Presence, UnionMember, UnionValue};
         use filament_semantic_value::declaration::{
             CompositeDeclaration, FieldDeclaration, UnionMemberDeclaration,
         };
@@ -2049,5 +2530,266 @@ mod tests {
             canonical.object_with(&unencodable, "memory", memory, Limits::new(u64::MAX)),
             None
         );
+    }
+
+    /// A thread stack too small for any recursion per nesting level here.
+    const SMALL_STACK: usize = 512 * 1024;
+    /// Deep enough that one native frame per level overflows `SMALL_STACK`.
+    const DEEP: usize = 200_000;
+
+    fn on_small_stack(work: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(work)
+            .expect("the thread starts")
+            .join()
+            .expect("the work does not overflow the stack");
+    }
+
+    /// `depth` arrays, each holding the one below, around `leaf`.
+    fn nested_arrays(depth: usize, leaf: Enc) -> Enc {
+        let mut tree = leaf;
+        for _ in 0..depth {
+            tree = Enc::Array(vec![tree]);
+        }
+        tree
+    }
+
+    /// Objects, shared values and maps nested around `leaf`, in turn.
+    fn nested_mixed(depth: usize, leaf: Enc) -> Enc {
+        let mut tree = leaf;
+        for level in 0..depth {
+            tree = match level % 3 {
+                0 => Enc::Object(vec![("a", tree), ("b", Enc::Null)]),
+                1 => Enc::Shared(Arc::new(SharedEnc {
+                    value: tree,
+                    bytes: None,
+                })),
+                _ => Enc::Map(vec![(Enc::text("k"), tree)]),
+            };
+        }
+        tree
+    }
+
+    /// A deep tree clones, compares, orders, prints and writes on a small
+    /// stack, and drops there too.
+    #[test]
+    fn a_deep_tree_clones_compares_and_prints_on_a_small_stack() {
+        on_small_stack(|| {
+            for build in [nested_arrays, nested_mixed] {
+                let tree = build(DEEP, Enc::Null);
+                let same = tree.clone();
+                assert_eq!(tree, same);
+                assert_eq!(tree.cmp(&same), Ordering::Equal);
+                let other = build(DEEP, Enc::Bool(true));
+                assert_ne!(tree, other);
+                assert_eq!(tree.cmp(&other), Ordering::Less);
+                assert_eq!(other.partial_cmp(&tree), Some(Ordering::Greater));
+                let printed = format!("{tree:?}");
+                assert!(printed.starts_with("Array([") || printed.starts_with("Shared(SharedEnc"));
+                assert!(printed.contains("Null"));
+            }
+        });
+    }
+
+    /// An ordinary tree compares and prints as a derived implementation
+    /// does: by variant, then component by component, a shorter list first.
+    #[test]
+    fn ordinary_trees_compare_clone_and_print_as_derived() {
+        let shared = |value: Enc, bytes: Option<&[u8]>| {
+            Enc::Shared(Arc::new(SharedEnc {
+                value,
+                bytes: bytes.map(<[u8]>::to_vec),
+            }))
+        };
+        let ascending = [
+            Enc::Null,
+            Enc::Bool(false),
+            Enc::Bool(true),
+            Enc::text("a"),
+            Enc::text("b"),
+            Enc::Array(Vec::new()),
+            Enc::Array(vec![Enc::Null]),
+            Enc::Array(vec![Enc::Null, Enc::Null]),
+            Enc::Array(vec![Enc::Bool(false)]),
+            Enc::Node(crate::test_ids::node_key([1])),
+            Enc::Effective(crate::test_ids::effective_id([1])),
+            Enc::Object(Vec::new()),
+            Enc::Object(vec![("a", Enc::Null)]),
+            Enc::Object(vec![("a", Enc::Null), ("a", Enc::Null)]),
+            Enc::Object(vec![("a", Enc::Bool(true))]),
+            Enc::Object(vec![("b", Enc::Null)]),
+            shared(Enc::Null, None),
+            shared(Enc::Null, Some(b"n")),
+            shared(Enc::Bool(false), None),
+            Enc::Map(Vec::new()),
+            Enc::Map(vec![(Enc::Null, Enc::Null)]),
+            Enc::Map(vec![(Enc::Null, Enc::Bool(false))]),
+            Enc::Map(vec![(Enc::Bool(false), Enc::Null)]),
+            Enc::Unencodable("a"),
+            Enc::Unencodable("b"),
+        ];
+        // Each group is ordered by `rank`, so ascending order is only
+        // asserted between neighbours of one variant or of rising rank.
+        for pair in ascending.windows(2) {
+            let [lower, higher] = pair else {
+                unreachable!()
+            };
+            if lower.rank() <= higher.rank() {
+                assert_eq!(lower.cmp(higher), Ordering::Less, "{lower:?} < {higher:?}");
+                assert_eq!(higher.cmp(lower), Ordering::Greater);
+            }
+        }
+        for tree in &ascending {
+            assert_eq!(tree.clone(), *tree);
+            assert_eq!(tree.cmp(tree), Ordering::Equal);
+        }
+        assert_eq!(
+            format!(
+                "{:?}",
+                Enc::Object(vec![
+                    ("a", Enc::Array(vec![Enc::Null, Enc::Bool(true)])),
+                    ("b", Enc::Map(vec![(Enc::text("k"), Enc::Null)])),
+                ])
+            ),
+            r#"Object([("a", Array([Null, Bool(true)])), ("b", Map([(Str("k"), Null)]))])"#
+        );
+        assert_eq!(
+            format!("{:?}", shared(Enc::Null, Some(b"n"))),
+            "Shared(SharedEnc { value: Null, bytes: Some([110]) })"
+        );
+    }
+
+    /// The direct writer writes a tree of any depth, on a small stack, and
+    /// its bytes are the ones `quire-canonical` gives.
+    #[test]
+    fn the_direct_writer_writes_any_depth_as_the_encoder_does() {
+        on_small_stack(|| {
+            let canonical = Canonicalizer::default();
+            let limits = Limits::new(u64::MAX);
+            let deep = nested_arrays(DEEP, Enc::Null);
+            let expected = format!("{}null{}", "[".repeat(DEEP), "]".repeat(DEEP));
+            assert_eq!(
+                canonical.written(&deep, limits),
+                Some(expected.into_bytes())
+            );
+            let mixed = nested_mixed(DEEP, Enc::Null);
+            let written = canonical
+                .written(&mixed, limits)
+                .expect("a mixed tree writes");
+            assert_eq!(quire_canonical::to_vec(&mixed, limits).ok(), Some(written));
+        });
+    }
+
+    /// Values nested deep compare on a small stack, equal and different.
+    #[test]
+    fn deep_values_compare_on_a_small_stack() {
+        on_small_stack(|| {
+            let nest = |leaf: bool| {
+                let mut value = Value::Boolean(leaf);
+                for _ in 0..DEEP {
+                    value =
+                        filament_exact::OptionValue::from_admitted(ValueType::Boolean, Some(value));
+                }
+                value
+            };
+            assert!(values_equal(&nest(true), &nest(true)));
+            assert!(!values_equal(&nest(true), &nest(false)));
+        });
+    }
+
+    /// The text of a map as the previous recursive encoder wrote it: each
+    /// key's bytes found on their own, the entries ascending by them, equal
+    /// keys in the order held.
+    fn reference_map_text(entries: &[(Enc, Enc)]) -> String {
+        let mut keyed: Vec<(String, String)> = entries
+            .iter()
+            .map(|(key, value)| (reference_text(key), reference_text(value)))
+            .collect();
+        keyed.sort_by(|left, right| left.0.cmp(&right.0));
+        let entries: Vec<String> = keyed
+            .iter()
+            .map(|(key, value)| format!(r#"{{"key":{key},"value":{value}}}"#))
+            .collect();
+        format!(r#"{{"entries":[{}],"type":"map"}}"#, entries.join(","))
+    }
+
+    /// The text of the maps, nulls and strings of a tree, by recursion.
+    fn reference_text(value: &Enc) -> String {
+        match value {
+            Enc::Null => "null".to_owned(),
+            Enc::Str(text) => format!("{text:?}"),
+            Enc::Map(entries) => reference_map_text(entries),
+            _ => unreachable!("the reference covers maps, nulls and strings"),
+        }
+    }
+
+    /// A chain of `depth` maps nested through the first of their keys, each
+    /// beside the `others` as more entries.
+    fn keyed_chain(depth: usize, others: &[Enc]) -> Enc {
+        let mut tree = Enc::Null;
+        for _ in 0..depth {
+            let mut entries = vec![(tree, Enc::text("v"))];
+            entries.extend(others.iter().map(|key| (key.clone(), Enc::Null)));
+            tree = Enc::Map(entries);
+        }
+        tree
+    }
+
+    /// Chains of maps nested through map keys, with entries that order by
+    /// their key bytes, write as the previous recursive encoder wrote them,
+    /// by both routes.
+    #[test]
+    fn maps_nested_through_keys_write_as_the_recursive_encoder_did() {
+        let limits = Limits::new(u64::MAX);
+        let canonical = Canonicalizer::default();
+        let others = [Enc::text("z"), Enc::Null, Enc::text("a")];
+        for depth in 1..=12 {
+            for others in [&others[..0], &others[..1], &others[..]] {
+                let tree = keyed_chain(depth, others);
+                let expected = reference_text(&tree);
+                assert_eq!(
+                    quire_canonical::to_vec(&tree, limits).ok(),
+                    Some(expected.clone().into_bytes()),
+                    "depth {depth}, {} more entries",
+                    others.len()
+                );
+                assert_eq!(
+                    canonical.written(&tree, limits),
+                    Some(expected.into_bytes())
+                );
+            }
+        }
+    }
+
+    /// Maps nested through map keys 200,000 deep encode on a small stack, and
+    /// the encoder and the direct writer give the same bytes.
+    #[test]
+    fn deep_maps_nested_through_keys_encode_on_a_small_stack() {
+        on_small_stack(|| {
+            let limits = Limits::new(u64::MAX);
+            let tree = keyed_chain(DEEP, &[]);
+            let encoded = quire_canonical::to_vec(&tree, limits).expect("the chain encodes");
+            assert_eq!(
+                Canonicalizer::default().written(&tree, limits),
+                Some(encoded)
+            );
+        });
+    }
+
+    /// Maps of two entries nested through map keys, thousands deep, encode on
+    /// a small stack in time that follows their number, and the encoder and
+    /// the direct writer give the same bytes.
+    #[test]
+    fn deep_multi_entry_maps_nested_through_keys_encode_on_a_small_stack() {
+        on_small_stack(|| {
+            let limits = Limits::new(u64::MAX);
+            let tree = keyed_chain(4_000, &[Enc::text("z")]);
+            let encoded = quire_canonical::to_vec(&tree, limits).expect("the chain encodes");
+            assert_eq!(
+                Canonicalizer::default().written(&tree, limits),
+                Some(encoded)
+            );
+        });
     }
 }

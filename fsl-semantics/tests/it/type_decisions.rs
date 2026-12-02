@@ -5,24 +5,29 @@
 
 #[cfg(feature = "test-support")]
 use filament_checked::key::DeclarationKey;
+#[cfg(feature = "test-support")]
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 #[cfg(feature = "test-support")]
 use fsl_foundation::Span;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::{
-    ApplicationTerm, AssemblyRefusal, BodyTerm, CheckRefusal, CheckedGraph, LeafTerm, MemberTerm,
-    PackageDeclarations,
+    ApplicationTerm, AssemblyRefusal, BodyTerm, LeafTerm, MemberTerm, PackageDeclarations,
+    SemanticCheckRefusal,
 };
 #[cfg(feature = "test-support")]
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 #[cfg(feature = "test-support")]
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, NativeValueType, TuplePositionRecord,
-    TupleValueTypeRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, NativeValueType, TuplePositionRecord, TupleValueTypeRecord,
+    ValueTypeRef,
 };
+#[cfg(feature = "test-support")]
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::value::Member;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNITS: &str =
@@ -40,6 +45,7 @@ fn unit_text(declarations: &str) -> String {
 fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> {
     let text = unit_text(declarations);
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("test", "type-decisions"),
         "type-decisions.native",
         text.as_bytes(),
@@ -58,7 +64,7 @@ fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> 
 }
 
 /// S1 to S3 under `CheckMode::Linked`; S1 and S2 must accept the unit.
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     assemble(declarations)
         .unwrap_or_else(|refusal| panic!("assembly succeeds: {refusal:?}"))
         .check(
@@ -72,9 +78,10 @@ fn check(declarations: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
 fn check_selected(
     declarations: &str,
     selected: SelectedModels,
-) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let text = unit_text(declarations);
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("test", "type-decisions"),
         "type-decisions.native",
         text.as_bytes(),
@@ -119,7 +126,7 @@ fn assert_assembly_refused(declarations: &str, code: Code, cause: &str) {
 }
 
 /// The one refusal of `declarations`, with its code and cause.
-fn assert_refused(declarations: &str, code: Code, cause: &str) -> CheckRefusal {
+fn assert_refused(declarations: &str, code: Code, cause: &str) -> SemanticCheckRefusal {
     let refusals = check(declarations).expect_err("the unit is refused");
     let [refusal] = refusals.as_slice() else {
         panic!("one typed refusal: {refusals:?}");
@@ -220,6 +227,7 @@ fn a_dotted_tuple_position_is_a_syntax_error() {
          function f using v(p: Pair): Boolean pure { p.0 }",
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("test", "type-decisions"),
         "type-decisions.native",
         text.as_bytes(),

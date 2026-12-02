@@ -143,6 +143,18 @@ the package means the same whichever order the two files are listed in.
   unit binds `N`, in every position a type name is written: a type form, a
   state clause's context or operation, an `allInstances` or `lookup` type
   argument, a variant case `N::T::Case`, and a timed model's predicate.
+- Every other join through a model alias `N` SHALL read the package its own
+  unit binds `N` to, the join keyed by the alias and the package identity,
+  never by the alias alone: a workload weight, a reward and a `delay` on
+  `N::T::op` name the `T::op` of that package; a claim's reward and workload
+  content state that package's operations only; a verification-plan domain
+  `N::T` is that package's `T`; `N::P` in a population position is that
+  package's population `P`; each package selected under `N` has its own
+  checked `terminal` record, and a second `terminal` declaration for `N` is
+  one for the same alias on the same package; and a unit's `time N`,
+  time invariants and `urgent` declarations belong to the timed model of that
+  package. A reader of one of these records finds its package in the record,
+  not by looking up the alias.
 - The package SHALL record each selected domain package identity over
   every unit once, by its `model_root` node (FR-110).
 - `dependency_selections` SHALL hold one entry per directly imported
@@ -262,6 +274,10 @@ the package means the same whichever order the two files are listed in.
 | FR-480-AC-17 | With unit `b` alone selecting `Config`, a timed model in `b` whose time invariant and `urgent when` predicate read `convert<Config::Call>(self)` checks, though the canonically first unit binds no `Config`. This verifies type-name resolution through `b`'s alias; their named-population scope is FR-230-AC-58's (FR-391). | Test |
 | FR-480-AC-18 | Units `a` and `b` each select `example/config-version` as `M`; in the unit lists `[a, b]` and `[b, a]`, each unit's `M::ConfigVersion` as a parameter type and a state clause context is one type. | Test |
 | FR-480-AC-19 | A `native-compile/1` request whose `program` is `[]` refuses at stage `request` with code `invalid-request`, exit 20, with a message naming the program, before any unit or model is read (FR-027); `PackageDeclarations::assemble_units` handed an empty unit list refuses `invalid_package`/`established-invariant-broken` (`AssemblyCause::EmptyUnitList`). The command's refusal is the request reader's because an empty array is a malformed request, not a package, so an empty list that reaches the assembler breaks its callers' invariant. | Test (TC-2179) |
+| FR-480-AC-20 | With units `a` and `b` binding `N` to `example/config-version` and `example/alternate-config-version`, which declare the same names, in both assignments of the packages to the units, each unit's workload weight and reward on `N::ConfigVersion::attemptUpdate` resolves to the operation of its own package, no `duplicate-reward` is reported for the two units' reward `cost`, and each unit's `expected accumulate cost` claim has the reward and workload content of its own package's operations only. | Test |
+| FR-480-AC-21 | In AC-20's units, each unit's verification-plan domain `N::ConfigVersion` has its own package's declaration key, and `exists(c in N::config_history : c = self)` in each unit's invariant on `N::ConfigVersion` checks over its own package's population. | Test |
+| FR-480-AC-22 | In AC-20's units, the checked package has one terminal record per package, found by (alias, package identity): the declared record on the declaring unit's package and one with no declaration on the other, and a `terminal` declaration in each unit for `N` is not a second declaration. Each unit's `time N` is the timed model of its own package, found by (alias, package identity). | Test |
+| FR-480-AC-23 | In AC-20's units, one probabilistic claim of each unit checked and analyzed end to end uses its own package's operations, rewards and workload only, in both assignments; with the units' source models of one package under one alias (FR-569), the claims merge as before. | Test |
 
 ## Dependencies
 

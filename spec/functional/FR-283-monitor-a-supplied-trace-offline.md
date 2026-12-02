@@ -231,9 +231,8 @@ impl MonitorRecord {
 
 `MonitorRecord::atom()` is the name of the atom an `InsufficientData` or
 `Indeterminate` record names, and is `None` for every other record. The
-name follows the atom rendering rule in Behavior: whole caller source text
-when one region or byte-identical candidate texts identify it, and the
-canonical printed form below when a shared node has differing candidate texts.
+name follows the atom rendering rule in Behavior: the whole caller source text
+at the exact captured occurrence and region of the selected consuming use.
 A `holds` atom includes the whole `holds(...)`. An `InsufficientData` record's atom is its aggregate, such as
 `count over past[0, 9] min_count 2 >= 1`. An `Indeterminate` record's atom
 is the `atom` its FR-501 reason (`MissingValuation`,
@@ -479,34 +478,23 @@ clause reports no verdict for the others.
 - When a record names an atom (`InsufficientData`'s `atom`, an
   `Indeterminate` reason's `atom`), the `monitor` operation SHALL apply the
   following same rule on both source and checked-package routes and expose the name as
-  `MonitorRecord::atom()`. Candidate `Expression` regions are those of the
-  formula node within the selected claim declaration's region and source,
-  selected using the explicit `Claim` occurrence. The `monitor` operation SHALL
-  retain all such candidates. Declaration containment does not select
-  a first use.
-  - When exactly one valid candidate region exists, the `monitor` operation SHALL
-    return the exact caller text of the whole atom and that exact
-    region as its locus.
-  - When several candidate regions have byte-identical whole caller texts,
-    the `monitor` operation SHALL return that text and the selected claim
-    declaration's actual region as its coarser locus. An arbitrary candidate
-    is not the selected locus.
-  - When several candidate regions have differing caller texts, the
-    `monitor` operation SHALL return the checked node's canonical printed
-    form under FR-931's existing atom printer for `holds` leaves, or under
-    "Canonical window-aggregate labels" below for aggregate leaves,
-    and the selected claim declaration's actual region as its locus.
-    The `monitor` operation SHALL retain the original evaluator outcome or
-    refusal unchanged. This valid case introduces no attribution refusal
-    or new disposition row.
+  `MonitorRecord::atom()`. The exact owner declaration, claim occurrence,
+  consuming slot and wire visit select the original expression occurrence
+  and region through FSpec FR-322's consuming-use locations. The source
+  route reads the original lowering capture; the checked-package route
+  reads the admitted use-location row through its bounded cursor.
+  The `monitor` operation SHALL return the exact whole caller text and
+  the selected use's region as its locus, including when equal checked
+  nodes have identical or different source spellings.
+  The `monitor` operation SHALL retain the original evaluator outcome or
+  refusal unchanged, without an attribution refusal or new disposition row.
   Text SHALL come from caller `sources` matched by native source reference.
-  The report layer owns text retrieval and canonical printing, reusing
-  FR-931's expression, literal and identity printers; an
-  occurrence-source helper supplies admitted regions and occurrence identity,
+  The report layer owns text retrieval; an occurrence-source helper supplies
+  the captured region and occurrence identity,
   never text. Source rank, formula-use pairing by order, label-string
   deduplication and synthetic loci SHALL NOT select an occurrence. Atom
   identity remains the checked node's identity even when printed labels
-  are equal. The unique-region case SHALL NOT be universally canonicalized.
+  are equal. Text equality does not select or merge consuming uses.
 - If no element of `sources` has the source of a record's locus or named
   atom as its reference, then the `monitor` operation shall refuse the
   whole request with `MonitorRefusal::SourceNotSupplied` naming the clause
@@ -515,17 +503,16 @@ clause reports no verdict for the others.
   UTF-8 boundaries, then the `monitor` operation shall refuse the whole
   request with `MonitorRefusal::SourceNotSupplied` naming the clause and
   that source's identity, with no clause record.
-  These checks apply to every candidate text region the rule reads and the
-  actual selected locus region, including a coarser declaration locus.
+  These checks apply to the exact selected text and locus region.
   Missing references, wrong references, short bytes and split UTF-8
   endpoints retain this original `SourceNotSupplied` behavior; canonical
   printing SHALL NOT supply missing caller text. Neither route discovers
   source in a handoff or recompiles source to render a package report.
 
-Exact per-use loci for repeated shared nodes remain QSL-2726 work requiring
-admitted use-to-occurrence facts in a later dependency update. Declaration
-containment and the existing `Claim` occurrence provide no such edge fact;
-the coarser declaration locus above does not assert per-use attribution.
+Declaration containment alone does not select a consuming edge. Source
+occurrence ranks, declaration order and canonical text are not substitutes
+for the captured use association. Function-body locations keep their
+separate existing FSpec FR-322 carrier and walk.
 
 - When the trace is finite and ADR-014 A-4's finite-prefix rule makes the
   clause false for every extension, `monitor` shall report a violation.
@@ -565,52 +552,15 @@ the coarser declaration locus above does not assert per-use attribution.
   `UndefinedEvaluation{where, cause}` naming the position and the undefined
   reason.
 
-### Canonical window-aggregate labels
+### Window-aggregate attribution
 
-When the differing-text branch names a window aggregate, the report layer SHALL
-assemble its canonical label from the checked aggregate and its checked
-expressions under the following rule, on both source and checked-package
-routes. This defines aggregate label assembly; FR-931's TL lowering still
-has no aggregate proposition and gains none from this rule.
-
-The label has one of these heads, chosen by the checked aggregate kind:
-
-| Kind | Head |
-| --- | --- |
-| count | `count` |
-| sum, min, max | the kind word followed by ` of ` and `T(value)` |
-| fraction | `fraction holds(` + `T(predicate)` + `)` |
-| quantile | `quantile ` + `R(q)` + ` of ` + `T(value)` |
-
-Here `T` is FR-931's checked-expression printer with the selected clause's
-actual binder names and declaration identities, without the outer `holds`
-wrapper. `R` is FR-931's exact rational literal spelling
-`rational(n, d)` in lowest terms with positive denominator. An existing
-filter appends ` where holds(` + `T(filter)` + `)`; an absent filter appends
-nothing. Every head then appends, in this exact order:
-
-` over past[` + `B(lower)` + `, ` + `B(upper)` + `] min_count ` + `I(min_count)` + ` ` + `comparison` + ` ` + `T(threshold)`.
-
-`I` is FR-931's decimal integer literal printer. `comparison` is exactly
-`<`, `<=`, `=`, `>=` or `>`, as selected by the checked comparison. The
-`past[...]` punctuation and spacing follow FR-003. A position bound `B`
-prints with `I`. A duration bound `B` prints its normalized exact magnitude
-with `R`, one space and its selected clock unit's declaration key under
-FR-931's identity rule. Both duration bounds use the same selected unit
-after FR-194/FR-337's exact conversion; authored unit aliases and the
-original choice of equivalent time unit do not enter the label. The label
-always includes the checked `min_count`, including `1` when omitted in
-source under FR-194. The threshold retains its checked conversion and
-FR-931 literal spelling. No source reformatting or token-preserving source
-formatter selects a canonical spelling.
-
-The report layer SHALL print all admitted aggregate kinds, including
-quantity-bearing components, under this rule. Missing implementation of a
-specified component printer is implementation work, not an attribution
-refusal or remaining rendering scope. The unique and byte-identical cases
-still retain exact caller text. All three cases retain the original
-evaluator result, refusal, category, basis, support positions and aggregate
-`count`/`min_count`; the shared cases use the actual claim declaration locus.
+Aggregate names follow the same captured-use rule as `holds` names. The
+monitor SHALL retain the exact whole caller text and selected region,
+including authored duration units and omitted default `min_count`.
+Checked aggregate identity still depends on kind, value or predicate,
+filter, normalized window and clock unit, normalized `min_count`, comparison
+and threshold. Attribution changes none of those checked facts, evaluator
+results, refusal categories, basis, support positions or aggregate counts.
 
 ## Acceptance Criteria
 
@@ -627,14 +577,14 @@ evaluator result, refusal, category, basis, support positions and aggregate
 | FR-283-AC-9 | Over AC-1's trace with `x` values 1, 0 and 1, a request selecting `always p` and AC-5's Kernel-helper clause `always holds(q(x) >= 0)` returns two records in request order; over FR-327-AC-1's closed `Counter` trace (`c.value` 0, 1, 2) as a three-position finite document, `eventually[0,2] holds(c.value = 2)` under event-position false-extension, `on origin`, reports `Tested`, category success, exit 0, and `eventually[0,1] holds(c.value = 2)` reports `Violated` at position 0. | Test (TC-765) |
 | FR-283-AC-10 | AC-1's `always p` violation carries a `counterexample` with `trace_position` 0, a `decisive` beside it with `position` 2, no `quantifier` and no `index`, `element` `false` and the empty `value_path` at the observation's root, and no `witness`. Over a three-position finite trace whose position-0 and position-1 snapshots hold a collection field `items` of values 1, 2, 3 and whose position-2 snapshot holds `items` of values 3, 0, 5, the clause `always holds(forall i in self.items : i > 0)` with activation `on origin` reports `Violated` at position 0 with a `counterexample` of `trace_position` 0 and a `decisive` of `position` 2 naming the `forall` occurrence key as `quantifier`, `element` 0, `index` 1 and the FR-207 `value_path` to `items`, equal to the values FR-107's evaluator retains for that `holds` atom over the position-2 observation, and no `witness`. | Test (TC-765) |
 | FR-283-AC-11 | Over FR-327-AC-7's non-model subject `c: Counter` (a record with the attribute `level`, `Int[0, 9]`) as a `Samples` trace with `level` samples 0, 1, 2 and no `over`, under event-position false-extension: `always[0,2] (count over past[0, 9] min_count 2 >= 1)` `on origin` reports `InsufficientData` at position 0 with `count` 1 and `min_count` 2, `MonitorRecord::atom()` the source text `count over past[0, 9] min_count 2 >= 1`, category undefined, the label `undefined` with reason `insufficient-data`, and exit 10; `always[0,0] (count where holds(c.level > 9) over past[0, 0] min_count 0 >= 1)` `on origin` reports `Violated` at position 0 with no `counterexample` and a `decisive` naming its aggregate occurrence at position 0 (FR-330-AC-17); the first clause selected with an `over` present refuses the whole request with `MonitorRefusal::ClauseRefused`, `invalid_runtime_input`/`invalid-value`, and no record. | Test (TC-765) |
-| FR-283-AC-12 | Over AC-1's trace, `always p` with accounting `work_units` 0 reports `Incomplete` naming `work_units`, category incomplete, exit 22. Over AC-11's samples, `always[1,1] (count over past[0, 9] min_count 1 >= 1)` `on origin`, whose window at position 1 holds the 2 values of positions 0 and 1, reports `WindowLimitReached` with `limit` `max_window_values`, `value` 1 and `setting` `monitor.max_window_values`, category incomplete, exit 22, when `max_window_values` is 1, and `Tested` when it is 2. FR-330-AC-7's clause `always[0,1] holds(InUnit(c.value))` over a two-position `Document` trace with `c.value` 0, 2, with `sources` holding the unit's source, reports `ConditionRefused` at position 1 with the record `integer_out_of_domain`/`outside-domain`, its `expected` field and a `locus` whose `file` is the unit's authored path and whose `span` is the `holds` condition's span, category refusal, exit 20; the same request with `sources` empty refuses the whole request with `MonitorRefusal::SourceNotSupplied` naming the clause and the unit's source identity, `invalid_runtime_input`/`missing-member` naming `sources`, no record and exit 20; and so does the request whose `sources` holds a `Source` with the unit's reference and bytes shorter than the condition's span. | Test (TC-766) |
+| FR-283-AC-12 | Over AC-1's trace, `always p` with accounting `work_units` 0 reports `Incomplete` naming `work_units`, category incomplete, exit 22. Over AC-11's samples, `always[1,1] (count over past[0, 9] min_count 1 >= 1)` `on origin`, whose window at position 1 holds the 2 values of positions 0 and 1, reports `WindowLimitReached` with `limit` `max_window_values`, `value` 1 and `setting` `monitor.max_window_values`, category incomplete, exit 22, when `max_window_values` is 1, and `Tested` when it is 2. A unit compiled with `check_mode` `kernel` (FR-952) declares `type Zero = Int[0, 0];`, `function ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure { xs }`, `function refusingCount using v(n: Integer): Zero pure { count<Zero>(m in ints(sequence[n]): m > 0) }` and the clause `always[0,1] holds(refusingCount(c.value) = 0)`, whose condition is refused where the count leaves `Zero`. Monitoring that clause over a two-position `Document` trace with `c.value` 0, 1, with `sources` holding the unit's source, reports `ConditionRefused` at position 1 with the record `integer_out_of_domain`/`outside-domain`, its `expected` field and a `locus` whose `file` is the unit's authored path and whose `span` is that of `count<Zero>(m in ints(sequence[n]): m > 0)` in `refusingCount`'s body, category refusal, exit 20; the same request with `sources` empty refuses the whole request with `MonitorRefusal::SourceNotSupplied` naming the clause and the unit's source identity, `invalid_runtime_input`/`missing-member` naming `sources`, no record and exit 20; and so does the request whose `sources` holds a `Source` with the unit's reference and bytes shorter than that span. | Test (TC-766) |
 | FR-283-AC-13 | Each of these refuses the whole request with no record: over AC-2's lasso, `eventually[0,2] holds(q)` under event-position false-extension, a bounded profile, `MonitorRefusal::ClauseRefused` naming it with `invalid_runtime_input`/`invalid-value` (FR-330-AC-3); a request selecting another clause of the same unit, `always[0,2] holds(p)`, and then that clause, `ClauseRefused` naming `always[0,2] holds(p)`, the first in request order, with the same record, because the unit's one temporal profile (FR-326) is bounded for every clause it holds; a selection `Absent`, `MonitorRefusal::UnknownClause` naming `Absent`; AC-2's clause with an `over` naming key `ghost`, and the same clause with no `over`, `ClauseRefused` with `invalid_runtime_input`/`wrong-role-mapping`; FR-330-AC-17's record-trace-subject clause `always[0,2] A` over AC-1's `Document` trace, `ClauseRefused` with `invalid_runtime_input`/`invalid-value`. A request selecting `Absent` and then the bounded clause reports `UnknownClause`, the first in request order. Over FR-501-AC-7's trace (stamps 0, 1, 1, no order keys) as a `Typed` `Timestamped` trace with an agreeing `binding`, `holds(p) until[0,1] holds(q)` reports a `TraceRefused` record with `invalid_runtime_input`/`invalid-value` at position 2, category refusal, exit 20. With a test trace evaluator that returns `TemporalRefusal::Fault` for one selected clause, the request fails with `StageFailure::Fault`, no record for any clause, and exit 30. | Test (TC-766) |
 | FR-283-AC-14 | Each `MonitorRecord` this operation returns renders through `OutcomeItem::from_clause_run` (FR-286), and the document built from the records equals `OutcomeDocument::from_clause_runs` over the same clause runs, for the runs FR-286-AC-13 names. | Test (TC-765) |
 | FR-283-AC-15 | Over FR-501-AC-4's trace (stamps 0, 2, 5, `W` 5, `Complete { through: 5 }`, scope `Closed`, `p` false at stamps 0 and 5 and its valuation absent at stamp 2) as a `Typed` `Timestamped` trace, with `temporal_selections` holding the clause's `TimestampedEvent` selection and a `binding` that agrees with the emitted rows, `eventually[0,5] holds(p)` under the finite-window profile reports `Indeterminate` at position 0 with reason `MissingValuation { position: 1, atom: holds(p) }`, its `atom` and `MonitorRecord::atom()` the source text `holds(p)` of the whole `holds` atom, category indeterminate, exit 11; with `sources` empty the same request refuses with `MonitorRefusal::SourceNotSupplied`; with `W` 3 it reports `Pending`, exit 0. The same trace whose `binding` asserts another clock name refuses the whole request with `MonitorRefusal::ClauseRefused`, `invalid_runtime_input`/`invalid-value` with `mismatched_dimension` `Clock`, and no record, also when its position 1 snapshot fails FR-106 admission; with `temporal_selections` empty it refuses with `ClauseRefused`, `missing_declaration`/`missing-selection`; the clause over AC-1's `Document` trace refuses with `ClauseRefused`, `invalid_runtime_input`/`invalid-value` (FR-330-AC-9). Over the same `Timestamped` trace (binding unit `ms`), each of these refuses the whole request with `ClauseRefused` naming the clause and no record: `temporal_selections` lacking the selection of a clock-bearing declaration the request does not select, `missing_declaration`/`missing-selection` with `member` `temporal_selections`; `temporal_selections` with a selection repeated, with a surplus selection at a span no declaration holds, or with the clause's selection replaced by an `EventPosition` configuration, each `invalid_runtime_input`/`invalid-value` with `member` `temporal_selections`; the clause's selection with `timestamp_unit` `us`, `invalid_runtime_input`/`invalid-value` with `mismatched_dimension` `TimestampUnit`, `asserted` `ms` and `expected` `us`; `packages` empty, its package document truncated to one byte, or another document under its identity, each `invalid_runtime_input`/`invalid-value` with `member` `packages` and `stage` `strict-read`; and a `binding` whose profile, clock parameters or timestamp unit is forged, `invalid_runtime_input`/`invalid-value` with `mismatched_dimension` `Profile`, `ClockParameters` and `TimestampUnit` respectively, though position 1 names a snapshot `snapshots` does not hold, so no position is admitted. | Test (TC-765) |
 | FR-283-AC-16 | Over AC-15's `Timestamped` trace, in a package declaring two clock-bearing finite-window clauses `Window` and `Window2`: a request selecting `Window` then `Window2` whose `temporal_selections` lack `Window2`'s selection refuses with `ClauseRefused` naming `Window2`, `missing_declaration`/`missing-selection` with `member` `temporal_selections`; a request selecting `Window2` then `Window` whose `packages` is empty refuses with `ClauseRefused` naming `Window2`, `invalid_runtime_input`/`invalid-value` with `member` `packages` and `stage` `strict-read`; and for a package checked against a library dependency, a request whose `packages` omits the library's domain package document refuses with `ClauseRefused`, `invalid_runtime_input`/`invalid-value` with `member` `packages` and `stage` `closure`. Each has no record. | Test (TC-765) |
 | FR-283-AC-17 | Over the `Finite` trace `c.value` 0, 1, 2, FR-330-AC-1's `Bounded` (event-position) returns `violation` at position 0 with `truth` `false`, and FR-330-AC-2's `Reaches` (infinite-trace) returns `success` with `truth` `true`, its prefix being a good prefix (FR-328). The same records come back when the request also sets `limits.max_window_values` to 1 and when it passes an empty `temporal_selections`. A `Document` trace of the same snapshots carrying `"closed": true`, and one carrying `"open": true`, are each refused `invalid_runtime_input`/`unknown-member` naming that member, before any position is admitted. | Test (TC-2323) |
-| FR-283-AC-18 | On both source and checked-package routes, TC-1295 rows 45–47 give exact whole caller text and exact expression locus for a unique candidate, identical caller text and the actual coarser claim declaration locus for shared byte-identical candidates, and FR-931's literal canonical name `holds(p.ok)` and that declaration locus for shared differing spellings. The original verdict or refusal, category and support positions remain unchanged, with no attribution refusal for valid differing texts. Missing caller sources and invalid selected spans retain `SourceNotSupplied`; no handoff fallback supplies them. | Test |
-| FR-283-AC-19 | TC-1295's aggregate controls retain exact caller text for unique and byte-identical regions and render differing shared regions by the canonical aggregate assembly above, including omitted versus explicit `min_count 1` and equivalent reformatted duration bounds. Both routes use the actual declaration locus for shared regions and retain the original evaluator outcome and aggregate counts. Changing a window, filter, threshold, kind or normalized min_count changes the checked aggregate and is not collapsed by label identity; missing source or invalid spans retain `SourceNotSupplied`, never a canonical fallback. | Test |
+| FR-283-AC-18 | On both source and checked-package routes, TC-1295 rows 45–47 give each consuming use its exact whole caller text and selected expression region for unique, byte-identical shared and differently spelled shared atoms. A repeat whose captured occurrence ordinals descend still follows its explicit root and visit; text equality and declaration containment select no occurrence. The original verdict or refusal, category and support positions remain unchanged. Missing caller sources and invalid selected spans retain `SourceNotSupplied`; no handoff or canonical-print fallback supplies them. | Test |
+| FR-283-AC-19 | TC-1295's aggregate controls retain each use's exact caller text and selected locus, including omitted versus explicit `min_count 1` and equivalent reformatted duration bounds. Both routes retain the original evaluator outcome and aggregate counts. Changing a window, filter, threshold, kind or normalized min_count changes the checked aggregate and is not collapsed by label identity; missing source or invalid spans retain `SourceNotSupplied`. | Test |
 
 ## Dependencies
 
@@ -644,8 +594,8 @@ evaluator result, refusal, category, basis, support positions and aggregate
 - [FR-106](FR-106-admit-snapshots-and-invocations.md): position admission.
 - FR-330: the `Temporal` selection, `TraceInput`, the trace-subject route and `TemporalCounterexample`; FR-327 to FR-329: the trace evaluator; FR-267: the temporal-disposition rows the verdict follows; FR-261: the shared reader.
 - FR-194: window aggregates and `max_window_values`; FR-501 and FR-504: the finite-window and progressed evaluations; FR-522 and FR-515: binding authentication against the package's rows; FR-100: the rendered `locus`.
-- FR-931: canonical `holds` printing and the expression, literal and identity
-  component printers used by canonical window-aggregate label assembly.
+- FSpec FR-322: captured consuming-use roots, slots, occurrences, regions and
+  independently retained source-relative paths.
 - [FR-275](FR-275-take-a-typed-request-limits-and-cancel-on-every-lifecycle-operation.md): the call shape.
 - ADR-018 (draft): the temporal clauses.
 - FSpec FR-300: the `monitor` operation; FSpec FR-362: the missing fairness

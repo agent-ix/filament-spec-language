@@ -14,6 +14,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::{
+    Activation, BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, TemporalProfile,
+    UnaryTemporal,
+};
 use filament_eval::CallFailure;
 use filament_exact::Meter;
 use fsl_package::checked_views::{
@@ -26,7 +30,6 @@ use fsl_package::{
     CheckedSelection, Emission, ExactTypeProjection, ExactTypeProjectionError, NativeJoinBudget,
     SelectedExactIdentities, TemporalBinding, TemporalClauseRef,
 };
-use fsl_semantics::check::{Activation, CheckedFormula, FormulaNode, TemporalProfile};
 
 use super::call::{
     evaluate_temporal_evidence, fault, refusal, select_occurrence, EvaluatedEvidence,
@@ -166,6 +169,7 @@ pub(super) fn clock_time_unit(clock: &fsl_package::ClockConfiguration) -> Option
 }
 
 /// Whether the package declares a unit named `unit`, whichever route built it.
+#[ix_trace_rs::string_edge]
 fn package_declares_unit(package: &CheckedPackageV2, unit: &str) -> bool {
     package.resolved_graph().nodes.iter().any(|node| {
         node.node_tag.as_ref() == "scalar_type"
@@ -188,7 +192,7 @@ fn collect_time_unit_scales(
     source: Option<&SourceCheck<'_>>,
     bare: Option<&BarePackage<'_>>,
 ) -> BTreeMap<Box<str>, ClockScale> {
-    use fsl_semantics::check::TimeUnitCause;
+    use fsl_semantics::source::TimeUnitCause;
     let mut scales = BTreeMap::new();
     for binding in &rows.bindings {
         let Some(unit) = clock_time_unit(&binding.clock) else {
@@ -643,7 +647,8 @@ impl<'p> EvidencePackage<'p> {
                 .temporal_clauses()
                 .get(found.clause)
                 .ok_or_else(unresolved)?;
-            if !same_formula(graph, node.clause().formula()) {
+            let evaluator_clause = node.clause().evaluator_view();
+            if !same_formula(graph, evaluator_clause.formula()) {
                 return Err(unreadable("formula-differs"));
             }
         }
@@ -716,7 +721,9 @@ impl<'p> EvidencePackage<'p> {
 /// profile is named too: the evaluator refuses it as the in-process route
 /// does (`not-finite-window-profile`).
 fn finite_window_profile(identity: &str) -> Option<TemporalProfile> {
-    TemporalProfile::from_identity(identity)
+    filament_checked::model::temporal::TemporalProfile::ALL
+        .into_iter()
+        .find(|profile| profile.identity() == identity)
 }
 
 /// The atom indices of the instance-bound atoms (FR-532 "Atom index"), given
@@ -761,8 +768,7 @@ enum IntervalKey {
 
 /// The operation identity of `node` and its interval.
 fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>)> {
-    use fsl_foundation::bound::TemporalUpper;
-    use fsl_semantics::check::{BinaryTemporal, CheckedInterval, UnaryTemporal};
+    use filament_semantic_value::bound::TemporalUpper;
     let key = |interval: &Option<CheckedInterval>| {
         interval.as_ref().map(|interval| match interval {
             CheckedInterval::Steps(steps) => IntervalKey::Steps {
@@ -792,8 +798,8 @@ fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>
     Some(match node {
         FormulaNode::Constant(true) => ("filament.op.temporal.true", None),
         FormulaNode::Constant(false) => ("filament.op.temporal.false", None),
-        FormulaNode::Holds { .. } => ("filament.op.temporal.holds", None),
-        FormulaNode::Aggregate { .. } => ("filament.op.temporal.aggregate", None),
+        FormulaNode::Holds => ("filament.op.temporal.holds", None),
+        FormulaNode::Aggregate => ("filament.op.temporal.aggregate", None),
         FormulaNode::Not(_) => ("filament.op.temporal.not", None),
         FormulaNode::And(..) => ("filament.op.temporal.and", None),
         FormulaNode::Or(..) => ("filament.op.temporal.or", None),
@@ -931,20 +937,31 @@ pub fn native_atom_operands(view: &TemporalSubjectView<'_>) -> Vec<Option<Checke
 #[cfg(test)]
 mod tests {
     use super::{finite_window_profile, operation_of};
+    use filament_checked::model::temporal::{FormulaNode, TemporalProfile};
     use fsl_foundation::source::Span;
-    use fsl_semantics::check::{FormulaNode, TemporalProfile};
+    use fsl_semantics::check::FormulaNode as SourceFormulaNode;
 
     /// FR-516 "Window aggregate atoms": the package cross-check reads no
     /// aggregate node, so `same_formula` never takes it for a `holds` atom.
     #[test]
     fn an_aggregate_node_has_a_package_operation() {
         let span = Span { start: 0, end: 1 };
+        let source_aggregate = SourceFormulaNode::Aggregate { span };
+        let source_holds = SourceFormulaNode::Holds { span };
+        assert!(matches!(
+            source_aggregate,
+            SourceFormulaNode::Aggregate { span: source_span } if source_span == span
+        ));
+        assert!(matches!(
+            source_holds,
+            SourceFormulaNode::Holds { span: source_span } if source_span == span
+        ));
         assert_eq!(
-            operation_of(&FormulaNode::Aggregate { span }),
+            operation_of(&FormulaNode::Aggregate),
             Some(("filament.op.temporal.aggregate", None))
         );
         assert_eq!(
-            operation_of(&FormulaNode::Holds { span }).map(|(identity, _)| identity),
+            operation_of(&FormulaNode::Holds).map(|(identity, _)| identity),
             Some("filament.op.temporal.holds")
         );
     }

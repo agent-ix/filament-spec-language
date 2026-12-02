@@ -26,36 +26,41 @@
 //! state object as `self`, as a `terminal when` predicate does (FR-124): the
 //! one object type the model's populations range over.
 
+use crate::check::Edge;
 use fsl_foundation::source::node_table::{
-    DebugTable, DebugWith, NodeKeyDebug, NodeList, With, standalone,
+    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     Charge, ChargePoint, EffectiveId, Integer, Meter, NodeKey, Rational, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::{
-    BinaryOperator, ExprId, ExprNode, ExpressionForm, QuantityForm, StateClauseKind,
-    TimeInvariantForm, TypeFormHead, UrgentForm, UrgentTarget,
+    BinaryOperator, ExprId, ExprNode, ExpressionForm, QuantityForm, TimeInvariantForm,
+    TypeFormHead, UrgentForm, UrgentTarget,
 };
-use fsl_foundation::Span;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
+use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
+use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 pub use self::collection_write::{CollectionWrite, Written};
 use super::assemble::TimedDeclaration;
 use super::check::NamedScope;
 use super::ir::{CheckedBody, CheckedNode};
-use super::lowering::{AdmittedModel, CollectionShape, PlaceStep, strictly_below};
+use super::lowering::{strictly_below, AdmittedModel, ClaimConstraint, CollectionShape, PlaceStep};
 use super::refusal::TimedConstruct;
 use super::refusal::{
-    CheckCause, CheckRefusal, ExcludedClauseForm, TemporalCause, TimedOmission,
+    CheckCause, ExcludedClauseForm, SemanticCheckRefusal, TemporalCause, TimedOmission,
     UnwrittenTimedMember,
 };
 use super::state_clause::{
-    ClauseDeclarations, ClauseOperation, ClauseView, PopulationDomain, StateClauseDeclaration,
-    check_clause, check_clause_named, population_of,
+    check_clause, check_clause_named, population_of, ClauseDeclarations, ClauseOperation,
+    ClauseView, PopulationDomain, StateClauseDeclaration,
 };
 use super::state_graph_claim::StatePredicate;
 use super::temporal_clause::{ModelTimeSource, TimeSourceKind};
@@ -66,6 +71,8 @@ use crate::value::member::AcceptedPoint;
 mod collection_write;
 mod quantified;
 mod reading;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod stack_safe_fixture;
 
 pub(crate) use reading::site as clock_reading_site;
 
@@ -74,6 +81,11 @@ pub(crate) use reading::site as clock_reading_site;
 pub struct ClockId(usize);
 
 impl ClockId {
+    /// The clock field's position in a normalized timed-model table.
+    pub const fn from_index(index: usize) -> Self {
+        Self(index)
+    }
+
     /// The field's position in [`TimedModel::clocks`].
     pub const fn index(self) -> usize {
         self.0
@@ -246,6 +258,25 @@ pub enum SlotRef {
     Family,
 }
 
+/// Stable identity of one timed form's source or package origin.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TimedSite {
+    /// A form read from source, located by byte span.
+    Source(Span),
+    /// A form read from an admitted package, located by its checked node.
+    PackageOrigin(NodeKey),
+}
+
+impl TimedSite {
+    /// The source location when the form originated in source.
+    pub const fn source_span(&self) -> Option<Span> {
+        match self {
+            Self::Source(span) => Some(*span),
+            Self::PackageOrigin(_) => None,
+        }
+    }
+}
+
 /// An atomic clock constraint `x ~ c` over the clock `x` of `self`, or of
 /// the object `self` reaches through the reference fields `via`, its bound
 /// exact in the model's unit (FR-230 `ClockConstraint`).
@@ -259,7 +290,7 @@ pub struct ClockConstraint {
     binding: Option<ElementBinding>,
     op: ClockOp,
     bound: Rational,
-    span: Span,
+    site: TimedSite,
     /// The position of the operation's `Clock` parameter the constraint
     /// reads (FR-230 "Operation parameters"): it constrains the place an
     /// instance binds that parameter to, when that place is of `clock`.
@@ -267,6 +298,63 @@ pub struct ClockConstraint {
 }
 
 impl ClockConstraint {
+    /// Construct a normalized clock constraint shared by source and package
+    /// timed-model inputs.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is one normalized constraint component shared by both routes"
+    )]
+    #[implements("FR-940-AC-39")]
+    pub fn from_parts(
+        clock: ClockId,
+        via: Vec<PlaceStep>,
+        slots: Vec<SlotRef>,
+        binding: Option<ElementBinding>,
+        op: ClockOp,
+        bound: Rational,
+        span: Span,
+        parameter: Option<usize>,
+    ) -> Self {
+        Self {
+            clock,
+            via,
+            slots,
+            binding,
+            op,
+            bound,
+            site: TimedSite::Source(span),
+            parameter,
+        }
+    }
+
+    /// Construct a clock constraint whose origin is an admitted package node.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is one normalized constraint component shared by both routes"
+    )]
+    #[implements("FR-940-AC-39")]
+    pub fn from_package_parts(
+        clock: ClockId,
+        via: Vec<PlaceStep>,
+        slots: Vec<SlotRef>,
+        binding: Option<ElementBinding>,
+        op: ClockOp,
+        bound: Rational,
+        origin: NodeKey,
+        parameter: Option<usize>,
+    ) -> Self {
+        Self {
+            clock,
+            via,
+            slots,
+            binding,
+            op,
+            bound,
+            site: TimedSite::PackageOrigin(origin),
+            parameter,
+        }
+    }
+
     /// The position of the operation's `Clock` parameter this constrains,
     /// when it reads one: the place an instance binds the parameter to,
     /// when that place is a place of [`Self::clock`].
@@ -311,8 +399,13 @@ impl ClockConstraint {
     }
 
     /// The span of the constraint as written.
-    pub fn span(&self) -> Span {
-        self.span
+    pub fn site(&self) -> &TimedSite {
+        &self.site
+    }
+
+    /// The source location when this constraint originated in source.
+    pub fn span(&self) -> Option<Span> {
+        self.site.source_span()
     }
 }
 
@@ -321,16 +414,36 @@ impl ClockConstraint {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedTimedPredicate {
     parameters: Vec<(String, ValueType)>,
-    body: CheckedBody,
+    body: Option<CheckedBody>,
+    package: Option<super::PackagePredicate>,
+    package_reads_self: bool,
     slots: usize,
     /// Each slot's binder name, for the parameter nodes lowering writes.
     slot_names: Vec<String>,
 }
 
 impl CheckedTimedPredicate {
+    /// A timed predicate backed by an admitted package expression.
+    #[implements("FR-940-AC-39")]
+    pub fn from_package(
+        parameters: Vec<(String, ValueType)>,
+        package: super::PackagePredicate,
+        reads_self: bool,
+    ) -> Self {
+        let slot_names = parameters.iter().map(|(name, _)| name.clone()).collect();
+        Self {
+            parameters,
+            slots: package.slots(),
+            body: None,
+            package: Some(package),
+            package_reads_self: reads_self,
+            slot_names,
+        }
+    }
+
     /// The checked body.
-    pub(crate) fn checked_body(&self) -> &CheckedBody {
-        &self.body
+    pub(crate) fn checked_body(&self) -> Option<&CheckedBody> {
+        self.body.as_ref()
     }
 
     /// Each slot's binder name.
@@ -342,7 +455,9 @@ impl CheckedTimedPredicate {
     /// is evaluated once at a state and not once for each object (FR-230
     /// "Time invariants and urgency").
     pub fn reads_self(&self) -> bool {
-        self.body.reads_local(0)
+        self.body
+            .as_ref()
+            .map_or(self.package_reads_self, |body| body.reads_local(0))
     }
 
     /// The slots the body is checked over, in order: `self`, then the
@@ -354,7 +469,11 @@ impl CheckedTimedPredicate {
 
 impl StatePredicate for CheckedTimedPredicate {
     fn body(&self) -> Option<CheckedNode<'_>> {
-        Some(self.body.root())
+        self.body.as_ref().map(CheckedBody::root)
+    }
+
+    fn package_expression(&self) -> Option<&super::PackagePredicate> {
+        self.package.as_ref()
     }
 
     fn slots(&self) -> usize {
@@ -414,6 +533,39 @@ pub struct ConvexPart {
     families: Vec<QuantifiedFamily>,
 }
 
+impl ConvexPart {
+    /// This part, with an empty one left in its place.
+    fn take(&mut self) -> Self {
+        std::mem::replace(
+            self,
+            Self {
+                data: None,
+                presences: Vec::new(),
+                element_presences: Vec::new(),
+                elements: Vec::new(),
+                binders: Vec::new(),
+                empty_collection_branch: false,
+                clocks: Vec::new(),
+                families: Vec::new(),
+            },
+        )
+    }
+}
+
+impl Drop for ConvexPart {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        // Quantifier families nest as deep as the guard does: drop the parts
+        // from an explicit stack, not one native frame per level.
+        drop_children(self, |part, pending| {
+            for family in part.families.drain(..) {
+                let mut family = family;
+                pending.append(&mut family.parts);
+            }
+        });
+    }
+}
+
 /// A quantifier over a clock collection with no declared maximum, read as
 /// the family of its entries indexed by size (FR-230 "Quantified reads"):
 /// at a state whose collection holds `n` elements, either every slot below
@@ -469,6 +621,35 @@ impl ClockGuard {
 }
 
 impl ConvexPart {
+    /// Construct one normalized guard part shared by source and package
+    /// timed-model inputs.
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-940-AC-39")]
+    pub fn from_parts(
+        data: Option<CheckedTimedPredicate>,
+        presences: Vec<(ClockId, bool)>,
+        element_presences: Vec<(ClockId, ElementBinding, bool)>,
+        elements: Vec<ElementBinding>,
+        binders: Vec<ElementBinding>,
+        empty_collection_branch: bool,
+        clocks: Vec<ClockConstraint>,
+        families: Vec<QuantifiedFamily>,
+    ) -> Option<Self> {
+        if empty_collection_branch && families.is_empty() {
+            return None;
+        }
+        Some(Self {
+            data,
+            presences,
+            element_presences,
+            elements,
+            binders,
+            empty_collection_branch,
+            clocks,
+            families,
+        })
+    }
+
     /// The part's data predicate; `None` when the part reads no data.
     pub fn data(&self) -> Option<&CheckedTimedPredicate> {
         self.data.as_ref()
@@ -525,7 +706,7 @@ pub struct ClockGuard {
     /// The precondition's context type, which `self` ranges over.
     pub(crate) context: EffectiveId,
     /// The precondition's declaration span.
-    span: Span,
+    site: TimedSite,
     /// The execution point the precondition is bound to, whose
     /// point-qualified anchor the guard names by its `point_anchor` (FSpec
     /// FR-342-AC-13).
@@ -533,6 +714,57 @@ pub struct ClockGuard {
 }
 
 impl ClockGuard {
+    /// Construct one normalized operation guard shared by source and package
+    /// timed-model inputs.
+    #[implements("FR-940-AC-39")]
+    pub fn from_parts(
+        clause: String,
+        operation: ClauseOperation,
+        parts: Vec<ConvexPart>,
+        index: usize,
+        context: EffectiveId,
+        span: Span,
+        point: Option<AcceptedPoint>,
+    ) -> Option<Self> {
+        if parts.is_empty() {
+            return None;
+        }
+        Some(Self {
+            clause,
+            operation,
+            parts,
+            index,
+            context,
+            site: TimedSite::Source(span),
+            point,
+        })
+    }
+
+    /// Construct one package-origin operation guard.
+    #[implements("FR-940-AC-39")]
+    pub fn from_package_parts(
+        clause: String,
+        operation: ClauseOperation,
+        parts: Vec<ConvexPart>,
+        index: usize,
+        context: EffectiveId,
+        origin: NodeKey,
+        point: Option<AcceptedPoint>,
+    ) -> Option<Self> {
+        if parts.is_empty() {
+            return None;
+        }
+        Some(Self {
+            clause,
+            operation,
+            parts,
+            index,
+            context,
+            site: TimedSite::PackageOrigin(origin),
+            point,
+        })
+    }
+
     /// The precondition's declared name.
     pub fn clause(&self) -> &str {
         &self.clause
@@ -555,8 +787,13 @@ impl ClockGuard {
     }
 
     /// The precondition's declaration span.
-    pub fn span(&self) -> Span {
-        self.span
+    pub fn site(&self) -> &TimedSite {
+        &self.site
+    }
+
+    /// The source location when this guard originated in source.
+    pub fn span(&self) -> Option<Span> {
+        self.site.source_span()
     }
 }
 
@@ -566,7 +803,7 @@ impl ClockGuard {
 pub struct ClockReset {
     clock: ClockId,
     value: Rational,
-    span: Span,
+    site: TimedSite,
     selection: Option<SlotSelection>,
     /// The position of the operation's `Clock` parameter the reset writes,
     /// when it writes one (FR-230 "Operation parameters").
@@ -623,6 +860,47 @@ impl SlotSelection {
 }
 
 impl ClockReset {
+    /// Construct one normalized reset shared by source and package timed
+    /// model inputs.
+    #[implements("FR-940-AC-39")]
+    pub fn from_parts(
+        clock: ClockId,
+        value: Rational,
+        span: Span,
+        selection: Option<SlotSelection>,
+        parameter: Option<usize>,
+        slots: Vec<u64>,
+    ) -> Self {
+        Self {
+            clock,
+            value,
+            site: TimedSite::Source(span),
+            selection,
+            parameter,
+            slots,
+        }
+    }
+
+    /// Construct a reset whose origin is an admitted package node.
+    #[implements("FR-940-AC-39")]
+    pub fn from_package_parts(
+        clock: ClockId,
+        value: Rational,
+        origin: NodeKey,
+        selection: Option<SlotSelection>,
+        parameter: Option<usize>,
+        slots: Vec<u64>,
+    ) -> Self {
+        Self {
+            clock,
+            value,
+            site: TimedSite::PackageOrigin(origin),
+            selection,
+            parameter,
+            slots,
+        }
+    }
+
     /// The position of the operation's `Clock` parameter this resets, when
     /// it resets one: the place an instance binds the parameter to, when
     /// that place is a place of [`Self::clock`].
@@ -652,8 +930,13 @@ impl ClockReset {
     }
 
     /// The span of the reset conjunct.
-    pub fn span(&self) -> Span {
-        self.span
+    pub fn site(&self) -> &TimedSite {
+        &self.site
+    }
+
+    /// The source location when this reset originated in source.
+    pub fn span(&self) -> Option<Span> {
+        self.site.source_span()
     }
 }
 
@@ -708,7 +991,7 @@ pub struct ClockResets {
     /// The postcondition's context type, which `self` ranges over.
     pub(crate) context: EffectiveId,
     /// The postcondition's declaration span.
-    span: Span,
+    site: TimedSite,
     /// The execution point the postcondition is bound to, whose
     /// point-qualified anchor the reset names by its `point_anchor` (FSpec
     /// FR-342-AC-13).
@@ -716,6 +999,75 @@ pub struct ClockResets {
 }
 
 impl ClockResets {
+    /// Construct one normalized postcondition reset table shared by source
+    /// and package timed-model inputs.
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-940-AC-39")]
+    pub fn from_parts(
+        clause: String,
+        operation: ClauseOperation,
+        resets: Vec<ClockReset>,
+        writes: Vec<CollectionWrite>,
+        drops: Vec<ClockId>,
+        drop_spans: Vec<Span>,
+        requires: Vec<(ClockId, bool)>,
+        index: usize,
+        context: EffectiveId,
+        span: Span,
+        point: Option<AcceptedPoint>,
+    ) -> Option<Self> {
+        if drop_spans.len() != drops.len() {
+            return None;
+        }
+        Some(Self {
+            clause,
+            operation,
+            resets,
+            writes,
+            drops,
+            drop_spans,
+            requires,
+            index,
+            context,
+            site: TimedSite::Source(span),
+            point,
+        })
+    }
+
+    /// Construct one package-origin reset table.
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-940-AC-39")]
+    pub fn from_package_parts(
+        clause: String,
+        operation: ClauseOperation,
+        resets: Vec<ClockReset>,
+        writes: Vec<CollectionWrite>,
+        drops: Vec<ClockId>,
+        drop_spans: Vec<Span>,
+        requires: Vec<(ClockId, bool)>,
+        index: usize,
+        context: EffectiveId,
+        origin: NodeKey,
+        point: Option<AcceptedPoint>,
+    ) -> Option<Self> {
+        if drop_spans.len() != drops.len() {
+            return None;
+        }
+        Some(Self {
+            clause,
+            operation,
+            resets,
+            writes,
+            drops,
+            drop_spans,
+            requires,
+            index,
+            context,
+            site: TimedSite::PackageOrigin(origin),
+            point,
+        })
+    }
+
     /// The postcondition's declared name.
     pub fn clause(&self) -> &str {
         &self.clause
@@ -737,8 +1089,13 @@ impl ClockResets {
     }
 
     /// The postcondition's declaration span.
-    pub fn span(&self) -> Span {
-        self.span
+    pub fn site(&self) -> &TimedSite {
+        &self.site
+    }
+
+    /// The source location when this reset table originated in source.
+    pub fn span(&self) -> Option<Span> {
+        self.site.source_span()
     }
 
     /// The writes of clock collection fields, in source order (FR-230
@@ -769,14 +1126,14 @@ impl ClockResets {
 /// clocks.
 #[derive(Debug)]
 pub struct TimeInvariant {
-    name: String,
+    name: Option<String>,
     context: EffectiveId,
     alternatives: Vec<StateAlternative>,
     bounds: Vec<ClockConstraint>,
     binders: Vec<ElementBinding>,
     /// The declaration's span: the `time invariant` declaration, or the
     /// time declaration for a bound of a `max` constraint on clocks.
-    span: Span,
+    site: TimedSite,
     /// Whether the invariant is a `max` constraint on clocks (FR-230
     /// "Clock constraints on a type"), whose predicate is `true`.
     from_bound: bool,
@@ -913,6 +1270,16 @@ pub struct StateAlternative {
 }
 
 impl StateAlternative {
+    /// Construct a normalized predicate alternative shared by source and
+    /// package timed-model inputs.
+    #[implements("FR-940-AC-39")]
+    pub fn from_parts(presences: Vec<(ClockId, bool)>, predicate: CheckedTimedPredicate) -> Self {
+        Self {
+            presences,
+            predicate,
+        }
+    }
+
     /// Each `Option<Clock>` place of `self` whose presence the alternative
     /// requires, and whether present.
     pub fn presences(&self) -> &[(ClockId, bool)] {
@@ -926,9 +1293,59 @@ impl StateAlternative {
 }
 
 impl TimeInvariant {
-    /// The declared name.
+    /// Construct one normalized time invariant shared by source and package
+    /// timed-model inputs.
+    #[implements("FR-940-AC-39")]
+    pub fn from_parts(
+        name: String,
+        context: EffectiveId,
+        alternatives: Vec<StateAlternative>,
+        bounds: Vec<ClockConstraint>,
+        binders: Vec<ElementBinding>,
+        span: Span,
+        from_bound: bool,
+    ) -> Option<Self> {
+        if alternatives.is_empty() || bounds.is_empty() {
+            return None;
+        }
+        Some(Self {
+            name: Some(name),
+            context,
+            alternatives,
+            bounds,
+            binders,
+            site: TimedSite::Source(span),
+            from_bound,
+        })
+    }
+
+    /// Construct a time invariant read from an admitted package node.
+    #[implements("FR-940-AC-39")]
+    pub fn from_package_parts(
+        context: EffectiveId,
+        alternatives: Vec<StateAlternative>,
+        bounds: Vec<ClockConstraint>,
+        binders: Vec<ElementBinding>,
+        origin: NodeKey,
+    ) -> Option<Self> {
+        if alternatives.is_empty() || bounds.is_empty() {
+            return None;
+        }
+        Some(Self {
+            name: None,
+            context,
+            alternatives,
+            bounds,
+            binders,
+            site: TimedSite::PackageOrigin(origin),
+            from_bound: false,
+        })
+    }
+
+    /// The declared name, or a generic label when a package node has no
+    /// source declaration name.
     pub fn name(&self) -> &str {
-        &self.name
+        self.name.as_deref().unwrap_or("time invariant")
     }
 
     /// The object type `self` ranges over.
@@ -954,8 +1371,13 @@ impl TimeInvariant {
     }
 
     /// The declaration's span.
-    pub fn span(&self) -> Span {
-        self.span
+    pub fn site(&self) -> &TimedSite {
+        &self.site
+    }
+
+    /// The source location when this invariant originated in source.
+    pub fn span(&self) -> Option<Span> {
+        self.site.source_span()
     }
     /// Whether the invariant is a `max` constraint on clocks, whose
     /// predicate is `true` (FR-230 "Clock constraints on a type").
@@ -1064,7 +1486,7 @@ pub struct GuardNodes {
     /// The point-qualified `operation_anchor` of a point-bound guard (FSpec
     /// FR-342-AC-13), its final `point_anchor` binding.
     pub point_anchor: Option<NodeKey>,
-    /// The guarding precondition's declaration span.
+    /// The guarding preconditions' declaration span.
     pub span: Span,
     /// The parts, in the precondition's disjunctive-form order.
     pub parts: Vec<PartNodes>,
@@ -1341,7 +1763,7 @@ pub(crate) fn guard_part_site(model: &str, guard: usize, part: usize) -> String 
 /// alternative `alternative` of the time invariant at `invariant` among the
 /// invariants of the timed model `model`. Spaced, so it names no declared
 /// type.
-pub(crate) fn invariant_site(model: &str, invariant: usize, alternative: usize) -> String {
+pub fn invariant_site(model: &str, invariant: usize, alternative: usize) -> String {
     format!("timed {model} invariant {invariant} {alternative}")
 }
 
@@ -1384,6 +1806,8 @@ pub struct TimedModel {
     clause_nodes: Option<TimedClauseNodes>,
     /// The `clock_place` template node of each clock, once S3 wrote them.
     place_nodes: Vec<NodeKey>,
+    /// The constraints claims name on these clocks, once S3 lowered them.
+    claim_constraints: Vec<(ConstraintNodes, NodeKey)>,
 }
 
 impl DebugWith for TimedModel {
@@ -1402,6 +1826,7 @@ impl DebugWith for TimedModel {
             sites,
             clause_nodes,
             place_nodes,
+            claim_constraints,
         } = self;
         f.debug_struct("TimedModel")
             .field("model", &model)
@@ -1417,6 +1842,10 @@ impl DebugWith for TimedModel {
             .field("sites", &sites)
             .field("clause_nodes", &With(clause_nodes, table))
             .field("place_nodes", &NodeList(place_nodes.iter(), table))
+            .field(
+                "claim_constraints",
+                &NodeList(claim_constraints.iter().map(|(_, node)| node), table),
+            )
             .finish()
     }
 }
@@ -1428,19 +1857,23 @@ impl std::fmt::Debug for TimedModel {
 }
 
 impl TimedModel {
-    /// Rebuild the delay tables of an admitted model with required direct
-    /// clock fields and no timed clauses. Package readers attach the verified
-    /// clock-place nodes in runtime field order after joining their provenance.
+    /// Rebuild the delay tables of an admitted model with required dense
+    /// clock places outside collection slots. Package readers attach the
+    /// verified clock-place nodes in runtime field order after joining their
+    /// provenance, then attach the admitted timed clauses.
+    #[implements("FR-940-AC-29")]
     pub(crate) fn direct_dense(
         model: &AdmittedModel,
         identity: String,
         model_node: NodeKey,
     ) -> Option<Self> {
         let clocks = clock_fields(model);
-        if clocks
-            .iter()
-            .any(|clock| clock.guarded || !matches!(clock.path.as_slice(), [PlaceStep::Field(_)]))
-        {
+        if clocks.iter().any(|clock| {
+            clock
+                .path
+                .iter()
+                .any(|step| matches!(step, PlaceStep::Slot(_)))
+        }) {
             return None;
         }
         let dimensions = model
@@ -1468,6 +1901,7 @@ impl TimedModel {
             sites: Vec::new(),
             clause_nodes: None,
             place_nodes: Vec::new(),
+            claim_constraints: Vec::new(),
         })
     }
 
@@ -1480,6 +1914,65 @@ impl TimedModel {
             return None;
         }
         self.place_nodes = nodes;
+        Some(self)
+    }
+
+    /// Attach normalized timed clauses reconstructed from an admitted
+    /// package. Every clock reference must point into this model's clock
+    /// table; incomplete clause tables are rejected as a whole.
+    #[implements("FR-940-AC-39")]
+    pub fn with_package_clauses(
+        mut self,
+        guards: Vec<ClockGuard>,
+        resets: Vec<ClockResets>,
+        invariants: Vec<TimeInvariant>,
+    ) -> Option<Self> {
+        let clock_count = self.clocks.len();
+        let valid_constraint = |constraint: &ClockConstraint| {
+            constraint.clock.index() < clock_count
+                && (!constraint.slots.is_empty() || constraint.binding.is_none())
+        };
+        if guards.iter().any(|guard| {
+            guard.parts.is_empty()
+                || guard.parts.iter().any(|part| {
+                    part.clocks
+                        .iter()
+                        .any(|constraint| !valid_constraint(constraint))
+                        || part
+                            .presences
+                            .iter()
+                            .any(|(clock, _)| clock.index() >= clock_count)
+                        || part
+                            .element_presences
+                            .iter()
+                            .any(|(clock, _, _)| clock.index() >= clock_count)
+                })
+        }) || resets.iter().any(|table| {
+            table.drops.iter().any(|clock| clock.index() >= clock_count)
+                || table
+                    .requires
+                    .iter()
+                    .any(|(clock, _)| clock.index() >= clock_count)
+                || table
+                    .resets
+                    .iter()
+                    .any(|reset| reset.clock.index() >= clock_count)
+        }) || invariants.iter().any(|invariant| {
+            invariant.alternatives.iter().any(|alternative| {
+                alternative
+                    .presences
+                    .iter()
+                    .any(|(clock, _)| clock.index() >= clock_count)
+            }) || invariant
+                .bounds
+                .iter()
+                .any(|bound| !valid_constraint(bound))
+        }) {
+            return None;
+        }
+        self.guards = guards;
+        self.resets = resets;
+        self.invariants = invariants;
         Some(self)
     }
 
@@ -1565,13 +2058,13 @@ impl TimedModel {
     /// FR-322 "Clause nodes" and FR-322-AC-267): `None` when S4 writes every
     /// clock place, guard, reset, time invariant, `Clock` parameter and
     /// urgency of the model.
-    pub fn unwritten(&self) -> Option<(TimedOmission, Span)> {
+    pub fn unwritten(&self) -> Option<(TimedOmission, TimedSite)> {
         use TimedOmission::{Excluded, Unwritten};
         use UnwrittenTimedMember as Member;
         for (at, guard) in self.guards.iter().enumerate() {
             for (index, part) in guard.parts.iter().enumerate() {
                 if !part.elements.is_empty() || !part.families.is_empty() {
-                    return Some((Unwritten(Member::QuantifiedClause), guard.span));
+                    return Some((Unwritten(Member::QuantifiedClause), guard.site.clone()));
                 }
                 if part.clocks.is_empty()
                     && !guard.covered()
@@ -1580,17 +2073,18 @@ impl TimedModel {
                 {
                     // Located at the disjunct: its data predicate's site.
                     let site = guard_part_site(&self.model, at, index);
-                    let span = self
+                    let site = self
                         .sites
                         .iter()
                         .find(|(held, _)| *held == site)
                         .and_then(|(_, spans)| spans.span(spans.root()))
-                        .unwrap_or(guard.span);
-                    return Some((Excluded(ExcludedClauseForm::DataOnlyDisjunct), span));
+                        .map(TimedSite::Source)
+                        .unwrap_or_else(|| guard.site.clone());
+                    return Some((Excluded(ExcludedClauseForm::DataOnlyDisjunct), site));
                 }
                 if let Some(found) = part.clocks.iter().find_map(|constraint| {
                     self.unwritten_constraint(constraint)
-                        .map(|member| (Unwritten(member), constraint.span))
+                        .map(|member| (Unwritten(member), constraint.site.clone()))
                 }) {
                     return Some(found);
                 }
@@ -1598,11 +2092,19 @@ impl TimedModel {
         }
         for written in &self.resets {
             if let Some(write) = written.writes.first() {
-                return Some((Excluded(ExcludedClauseForm::CollectionWrite), write.span()));
+                return Some((
+                    Excluded(ExcludedClauseForm::CollectionWrite),
+                    TimedSite::Source(write.span()),
+                ));
             }
             if !written.drops.is_empty() {
-                let span = written.drop_spans.first().copied().unwrap_or(written.span);
-                return Some((Excluded(ExcludedClauseForm::PresenceDrop), span));
+                let site = written
+                    .drop_spans
+                    .first()
+                    .copied()
+                    .map(TimedSite::Source)
+                    .unwrap_or_else(|| written.site.clone());
+                return Some((Excluded(ExcludedClauseForm::PresenceDrop), site));
             }
             for reset in &written.resets {
                 if reset.parameter.is_some() {
@@ -1627,15 +2129,18 @@ impl TimedModel {
                         ..
                     }) => {
                         return Some(if *presence {
-                            (Unwritten(Member::ElementReset), *span)
+                            (Unwritten(Member::ElementReset), TimedSite::Source(*span))
                         } else {
-                            (Excluded(ExcludedClauseForm::ElementDataSelection), *span)
+                            (
+                                Excluded(ExcludedClauseForm::ElementDataSelection),
+                                TimedSite::Source(*span),
+                            )
                         });
                     }
                     Some(_) if slots == 1 => continue,
                     None | Some(_) => Unwritten(Member::ElementReset),
                 };
-                return Some((omission, reset.span));
+                return Some((omission, reset.site.clone()));
             }
         }
         for invariant in &self.invariants {
@@ -1645,7 +2150,7 @@ impl TimedModel {
                         .binding()
                         .is_some_and(|binding| invariant.binders.contains(binding))
             }) {
-                return Some((Unwritten(Member::QuantifiedClause), invariant.span));
+                return Some((Unwritten(Member::QuantifiedClause), invariant.site.clone()));
             }
         }
         self.urgency
@@ -1654,7 +2159,12 @@ impl TimedModel {
             .find(|(urgency, predicate)| {
                 matches!(urgency, Urgency::When { .. }) && predicate.is_none()
             })
-            .map(|(urgency, _)| (Unwritten(Member::ElementPresence), urgency.span()))
+            .map(|(urgency, _)| {
+                (
+                    Unwritten(Member::ElementPresence),
+                    TimedSite::Source(urgency.span()),
+                )
+            })
     }
 
     /// Why S4 does not write `constraint` yet, `None` when it does: a
@@ -1729,6 +2239,39 @@ impl TimedModel {
         &self.place_nodes
     }
 
+    /// List a `clock_constraint` node a claim names on a clock of this
+    /// model: `false` when `claim`'s place is no clock of this model.
+    #[implements("FR-254-AC-14")]
+    pub(crate) fn add_claim_constraint(&mut self, claim: &ClaimConstraint) -> bool {
+        let Some(index) = self
+            .place_nodes
+            .iter()
+            .position(|held| *held == claim.place)
+        else {
+            return false;
+        };
+        self.claim_constraints.push((
+            ConstraintNodes {
+                target: ConstraintTargetNodes::Place {
+                    clock: ClockId(index),
+                    owner: claim.owner.clone(),
+                    slots: Vec::new(),
+                },
+                comparison: claim.comparison,
+                bound: claim.bound.clone(),
+                span: claim.span,
+            },
+            claim.node.clone(),
+        ));
+        true
+    }
+
+    /// The constraints the claims' `clock_predicate`s name on this model's
+    /// clocks, each with its node.
+    pub fn claim_constraints(&self) -> &[(ConstraintNodes, NodeKey)] {
+        &self.claim_constraints
+    }
+
     /// Record the `clock_place` template node of each clock.
     pub(crate) fn set_place_nodes(&mut self, nodes: Vec<NodeKey>) {
         self.place_nodes = nodes;
@@ -1736,6 +2279,7 @@ impl TimedModel {
 }
 
 /// One guard part before its data predicate is typed.
+#[derive(Default)]
 struct PartDraft {
     data: Option<ExpressionForm>,
     /// Each `Option<Clock>` place's presence the part requires, and whether
@@ -1751,6 +2295,19 @@ struct PartDraft {
     /// Each quantifier family the part conjoins: its field, whether every
     /// slot must enable a part, and its template parts.
     families: Vec<(Vec<String>, bool, Vec<PartDraft>)>,
+}
+
+impl Drop for PartDraft {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        // Quantifier families nest as deep as the guard does: drop the parts
+        // from an explicit stack, not one native frame per level.
+        drop_children(self, |part, pending| {
+            for (_, _, parts) in part.families.drain(..) {
+                pending.extend(parts);
+            }
+        });
+    }
 }
 
 /// An unbounded quantifier's body read at [`SlotRef::Family`]:
@@ -1938,8 +2495,8 @@ pub(crate) struct Inputs<'a> {
 }
 
 /// `cause`, located by the span it carries.
-fn refusal(cause: CheckCause) -> CheckRefusal {
-    CheckRefusal {
+fn refusal(cause: CheckCause) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
         location: filament_semantic_value::location::ExpressionLocation::root(
             filament_semantic_value::location::ExpressionOwner::Expression,
         ),
@@ -2170,6 +2727,8 @@ impl Clocks<'_> {
     /// `self`, `o.x`: a read no clock constraint admits (FR-230). The field
     /// is looked up on the operand's object type; when that type is not
     /// known, `.x` reads a clock when every package field named `x` is one.
+    #[implements("FR-230-AC-11")]
+    #[implements("FR-230-AC-54")]
     fn foreign(
         &self,
         form: &ExpressionForm,
@@ -2334,6 +2893,249 @@ pub(crate) fn first_clock_read(
         declarations: &declarations,
     };
     Located::of(form, &clocks, context)?.first(form.expression.root_id())
+}
+
+/// [`first_clock_read`] for a claim expression whose object is the binder
+/// `binder` (the claim's `over` or `on each` binder), not `self`: each free occurrence of the binder reads as
+/// `self` (FSpec FR-420 "Windows on an idle tail" names the claim predicates
+/// and guards that read a clock).
+pub(crate) fn first_clock_read_of_binder(
+    form: &ExpressionForm,
+    binder: Option<&str>,
+    model: &AdmittedModel,
+    models: &[AdmittedModel],
+    clock_reading: &[super::assemble::ClockReadingDeclaration],
+    scope: &super::check::Scope,
+    context: &EffectiveId,
+) -> Option<Span> {
+    let Some(binder) = binder else {
+        return first_clock_read(form, model, models, clock_reading, scope, context);
+    };
+    let names = BTreeSet::from([binder]);
+    let root = form.expression.root_id();
+    let leaves: BTreeMap<ExprId, ExprNode> =
+        reading::free_occurrences(&form.expression, root, &names)
+            .into_iter()
+            .map(|(id, _)| (id, ExprNode::SelfRef))
+            .collect();
+    let rebound = form.cut(root, &leaves)?;
+    first_clock_read(&rebound, model, models, clock_reading, scope, context)
+}
+
+/// One convex part of a claim predicate that reads a clock: its data
+/// predicate over the claim's `over` binder, `None` for `true`, and its
+/// atomic constraints over that object's own clocks.
+pub(crate) struct ClaimPartDraft {
+    pub(crate) data: Option<ExpressionForm>,
+    pub(crate) clocks: Vec<ClockConstraint>,
+}
+
+/// What [`claim_clock_parts`] reads: a claim expression, the `over` binder
+/// it reads its object by, and the object's timed model.
+pub(crate) struct ClaimClockInput<'a> {
+    pub(crate) form: &'a ExpressionForm,
+    pub(crate) binder: &'a str,
+    /// The binder's object type.
+    pub(crate) context: &'a EffectiveId,
+    /// The model alias, as a refusal names it.
+    pub(crate) alias: &'a str,
+    pub(crate) model: &'a AdmittedModel,
+    pub(crate) models: &'a [AdmittedModel],
+    pub(crate) clock_reading: &'a [super::assemble::ClockReadingDeclaration],
+    pub(crate) scope: &'a super::check::Scope,
+    pub(crate) units: &'a TimeUnits,
+    /// The model's time source, `None` for an untimed model.
+    pub(crate) source: Option<&'a ModelTimeSource>,
+    pub(crate) rational_bits: u64,
+    pub(crate) nodes: u64,
+    pub(crate) locate: &'a dyn Fn(Span) -> Option<SourceRegion>,
+}
+
+/// FSpec FR-322 "Clock-reading predicate expression", FR-230 "Clock
+/// constraints and guards": the disjunctive form of a claim predicate that
+/// reads a clock, one part for each disjunct. `None` when it reads none.
+///
+/// A part constrains the `over` object's own clocks. A read through another
+/// object or a collection, or a presence read, is not checked yet; a
+/// disjunct that constrains no clock has no package form.
+#[implements("FR-254-AC-14", "FR-254-AC-15")]
+#[implements("FR-254-AC-18")]
+#[implements("FR-254-AC-19")]
+pub(crate) fn claim_clock_parts(
+    input: &ClaimClockInput<'_>,
+    meter: &mut Meter,
+) -> Result<Option<Vec<ClaimPartDraft>>, CheckCause> {
+    let form = input.form;
+    let Some(read) = first_clock_read_of_binder(
+        form,
+        Some(input.binder),
+        input.model,
+        input.models,
+        input.clock_reading,
+        input.scope,
+        input.context,
+    ) else {
+        return Ok(None);
+    };
+    let not_checked = || CheckCause::TimedNotChecked {
+        construct: TimedConstruct::ClockReadingPredicate,
+        span: read,
+    };
+    // A `clock_predicate` constrains a `time dense` model's clocks.
+    if !input
+        .source
+        .is_some_and(|source| matches!(source.source, TimeSourceKind::Dense))
+    {
+        return Err(not_checked());
+    }
+    let root = form.expression.root_id();
+    let names = BTreeSet::from([input.binder]);
+    // The binder reads as `self`, so an authored `self` would be taken for
+    // it; a claim predicate has none.
+    if form
+        .expression
+        .iter()
+        .any(|node| matches!(node.node(), ExprNode::SelfRef))
+    {
+        return Err(not_checked());
+    }
+    let occurrences = reading::free_occurrences(&form.expression, root, &names);
+    let Some(written) = occurrences
+        .first()
+        .and_then(|(id, _)| form.expression.get(*id))
+        .map(|node| node.node().clone())
+    else {
+        return Err(not_checked());
+    };
+    let leaves: BTreeMap<ExprId, ExprNode> = occurrences
+        .into_iter()
+        .map(|(id, _)| (id, ExprNode::SelfRef))
+        .collect();
+    let rebound = form.cut(root, &leaves).ok_or_else(not_checked)?;
+    let declarations = reading::Declarations::new(
+        input.clock_reading,
+        input.models,
+        input.scope.model_spellings(),
+        input.scope.source_owners(),
+    );
+    let target = input
+        .source
+        .and_then(|source| input.units.target(&source.unit).ok())
+        .flatten();
+    let clocks = Clocks {
+        model: input.model,
+        fields: clock_fields(input.model),
+        units: input.units,
+        target,
+        rational_bits: input.rational_bits,
+        declarations: &declarations,
+    };
+    let located = Located::of(&rebound, &clocks, input.context).ok_or_else(not_checked)?;
+    if located.data_presence.contains(&true) {
+        return Err(not_checked());
+    }
+    let mut budget = PartBudget {
+        limit: input.nodes,
+        used: 0,
+        meter,
+        locate: input.locate,
+    };
+    // A read the guard reading cannot place is a misused clock only where it
+    // reads a clock place of the object itself; through a reference, a
+    // collection or a population it is a read not written yet.
+    let within_body = |span: Span| {
+        located.form.expression.iter().any(|node| {
+            traversal(node.node()).is_some_and(|(_, source)| {
+                node.node().children().into_iter().any(|child| {
+                    child != source
+                        && located
+                            .spans
+                            .get(child.index())
+                            .is_some_and(|body| body.start <= span.start && span.end <= body.end)
+                })
+            })
+        })
+    };
+    // A traversal that reads a clock has no claim part. Only its body is
+    // tested: an own-clock constraint outside it does not make a data-only
+    // traversal a clock read.
+    if located.form.expression.iter().any(|node| {
+        traversal(node.node()).is_some_and(|(_, source)| {
+            node.node()
+                .children()
+                .into_iter()
+                .any(|child| child != source && located.reads_clock(child))
+        })
+    }) {
+        return Err(not_checked());
+    }
+    let own_place = |span: Span| {
+        !within_body(span)
+            && located.spans.iter().enumerate().any(|(at, at_span)| {
+                *at_span == span
+                    && (located.clock.get(at).copied().flatten().is_some()
+                        || located.option.get(at).copied().flatten().is_some())
+            })
+    };
+    let placed = |cause: CheckCause| match &cause {
+        CheckCause::Temporal(temporal) => match temporal.as_ref() {
+            TemporalCause::ClockReadOutsideConstraint { span } if !own_place(*span) => {
+                not_checked()
+            }
+            _ => cause,
+        },
+        _ => cause,
+    };
+    let (dnf, _) = guard(&located, &clocks, input.context, &mut budget).map_err(placed)?;
+    let mut parts = Vec::with_capacity(dnf.len());
+    for (literals, constraints) in dnf {
+        let mut part = draft_part(&located, literals, constraints).map_err(placed)?;
+        let own = part.presences.is_empty()
+            && part.element_presences.is_empty()
+            && part.elements.is_empty()
+            && part.families.is_empty()
+            && !part.empty_collection_branch
+            && part.clocks.iter().all(|constraint| {
+                constraint.via.is_empty()
+                    && constraint.slots.is_empty()
+                    && constraint.binding.is_none()
+                    && constraint.parameter.is_none()
+                    && clocks
+                        .fields
+                        .get(constraint.clock.0)
+                        .is_some_and(|field| !field.bit && !field.guarded)
+            });
+        if !own {
+            return Err(not_checked());
+        }
+        if part.clocks.is_empty() {
+            return Err(timed(TemporalCause::ExcludedClauseForm {
+                model: input.alias.to_owned(),
+                form: ExcludedClauseForm::DataOnlyPredicateDisjunct,
+                span: read,
+            }));
+        }
+        let data = match part.data.take() {
+            None => None,
+            Some(data) => {
+                let selves: BTreeMap<ExprId, ExprNode> = data
+                    .expression
+                    .iter()
+                    .filter(|node| matches!(node.node(), ExprNode::SelfRef))
+                    .map(|node| (node.id(), written.clone()))
+                    .collect();
+                Some(
+                    data.cut(data.expression.root_id(), &selves)
+                        .ok_or_else(not_checked)?,
+                )
+            }
+        };
+        parts.push(ClaimPartDraft {
+            data,
+            clocks: std::mem::take(&mut part.clocks),
+        });
+    }
+    Ok(Some(parts))
 }
 
 /// The record-field path `f.g…` of `self.f.g…` at `id` of `form`, the
@@ -3195,7 +3997,7 @@ fn limit_exceeded(
 }
 
 fn timed(cause: TemporalCause) -> CheckCause {
-    CheckCause::Temporal(Box::new(cause))
+    CheckCause::Temporal(Edge::new(cause))
 }
 
 /// The disjunctive forms, read positively and negated, of the atomic clock
@@ -3432,7 +4234,11 @@ fn part_predicate(
                 | DataLiteral::Presence(_)
                 | DataLiteral::ElementPresence(..) => return None,
             };
-            if positive { Some(cut) } else { cut.negated() }
+            if positive {
+                Some(cut)
+            } else {
+                cut.negated()
+            }
         })
         .collect::<Option<Vec<_>>>()?;
     ExpressionForm::conjunction(operands)
@@ -3446,97 +4252,158 @@ fn draft_part(
     literals: Vec<(DataLiteral, bool)>,
     clocks: Vec<ClockConstraint>,
 ) -> Result<PartDraft, CheckCause> {
-    let (element_presences, literals): (Vec<_>, Vec<_>) = literals
-        .into_iter()
-        .partition(|(literal, _)| matches!(literal, DataLiteral::ElementPresence(..)));
-    let mut element_presences: Vec<(ClockId, ElementBinding, bool)> = element_presences
-        .into_iter()
-        .filter_map(|(literal, positive)| match literal {
-            DataLiteral::ElementPresence(clock, binding) => Some((clock, binding, positive)),
-            _ => None,
-        })
-        .collect();
-    element_presences.sort_by_key(|(clock, binding, positive)| (*clock, binding.slot, *positive));
-    element_presences.dedup();
-    let (presences, literals): (Vec<_>, Vec<_>) = literals
-        .into_iter()
-        .partition(|(literal, _)| matches!(literal, DataLiteral::Presence(_)));
-    let mut presences: Vec<(ClockId, bool)> = presences
-        .into_iter()
-        .filter_map(|(literal, positive)| match literal {
-            DataLiteral::Presence(clock) => Some((clock, positive)),
-            _ => None,
-        })
-        .collect();
-    // A part requiring a place both present and absent is never enabled:
-    // no state meets both requirements.
-    presences.sort();
-    presences.dedup();
-    // FR-230-AC-39: a constraint on an `Option<Clock>` reads its clock only
-    // where the part establishes its presence, of the place or of the
-    // element at the constraint's own slot.
-    if let Some(unproved) = clocks.iter().find(|constraint| {
-        located.bit(constraint.clock)
-            && !presences.contains(&(constraint.clock, true))
-            && !element_presences.iter().any(|(clock, binding, present)| {
-                *present && *clock == constraint.clock && constraint.binding() == Some(binding)
+    fold(&mut DraftWalk { located }, (literals, clocks))
+}
+
+/// The walk of [`draft_part`]: one guard part at a time, so the nesting of
+/// quantifier families is not the depth of the native stack.
+struct DraftWalk<'a, 'f> {
+    located: &'a Located<'f>,
+}
+
+/// What an open guard part keeps until the parts of its families are
+/// drafted.
+struct DraftFrame {
+    data: Option<ExpressionForm>,
+    presences: Vec<(ClockId, bool)>,
+    elements: Vec<(ElementBinding, Span)>,
+    element_presences: Vec<(ClockId, ElementBinding, bool)>,
+    empty_collection_branch: bool,
+    clocks: Vec<ClockConstraint>,
+    /// Each family's field, whether every slot must enable a part, and how
+    /// many template parts it has: the parts are the next children.
+    families: Vec<(Vec<String>, bool, usize)>,
+}
+
+impl Fold for DraftWalk<'_, '_> {
+    type Node = (Vec<(DataLiteral, bool)>, Vec<ClockConstraint>);
+    type Frame = DraftFrame;
+    type Out = PartDraft;
+    type Err = CheckCause;
+
+    fn enter(
+        &mut self,
+        (literals, clocks): Self::Node,
+        kids: &mut Kids<'_, '_, Self::Node>,
+    ) -> Result<Entered<DraftFrame, PartDraft>, CheckCause> {
+        let located = self.located;
+        let (element_presences, literals): (Vec<_>, Vec<_>) = literals
+            .into_iter()
+            .partition(|(literal, _)| matches!(literal, DataLiteral::ElementPresence(..)));
+        let mut element_presences: Vec<(ClockId, ElementBinding, bool)> = element_presences
+            .into_iter()
+            .filter_map(|(literal, positive)| match literal {
+                DataLiteral::ElementPresence(clock, binding) => Some((clock, binding, positive)),
+                _ => None,
             })
-    }) {
-        return Err(timed(TemporalCause::UnprovedPresence {
-            span: unproved.span,
-        }));
-    }
-    let (families, literals): (Vec<_>, Vec<_>) = literals
-        .into_iter()
-        .partition(|(literal, _)| matches!(literal, DataLiteral::Family(_)));
-    let empty_collection_branch = literals
-        .iter()
-        .any(|(literal, _)| matches!(literal, DataLiteral::EmptyCollection(_)));
-    let data = if literals.is_empty() {
-        None
-    } else {
-        Some(
-            part_predicate(located, &literals)
-                .ok_or_else(|| timed(located.outside(located.root())))?,
-        )
-    };
-    let mut elements: Vec<(ElementBinding, Span)> = Vec::new();
-    for (literal, _) in &literals {
-        if let DataLiteral::Element(_, binding, span) = literal {
-            if !elements.iter().any(|(held, _)| held == binding) {
-                elements.push((binding.clone(), *span));
+            .collect();
+        element_presences
+            .sort_by_key(|(clock, binding, positive)| (*clock, binding.slot, *positive));
+        element_presences.dedup();
+        let (presences, literals): (Vec<_>, Vec<_>) = literals
+            .into_iter()
+            .partition(|(literal, _)| matches!(literal, DataLiteral::Presence(_)));
+        let mut presences: Vec<(ClockId, bool)> = presences
+            .into_iter()
+            .filter_map(|(literal, positive)| match literal {
+                DataLiteral::Presence(clock) => Some((clock, positive)),
+                _ => None,
+            })
+            .collect();
+        // A part requiring a place both present and absent is never enabled:
+        // no state meets both requirements.
+        presences.sort();
+        presences.dedup();
+        // FR-230-AC-39: a constraint on an `Option<Clock>` reads its clock only
+        // where the part establishes its presence, of the place or of the
+        // element at the constraint's own slot.
+        if let Some(unproved) = clocks.iter().find(|constraint| {
+            located.bit(constraint.clock)
+                && !presences.contains(&(constraint.clock, true))
+                && !element_presences.iter().any(|(clock, binding, present)| {
+                    *present && *clock == constraint.clock && constraint.binding() == Some(binding)
+                })
+        }) {
+            return Err(timed(TemporalCause::UnprovedPresence {
+                span: unproved
+                    .span()
+                    .unwrap_or_else(|| located.span(located.root())),
+            }));
+        }
+        let (families, literals): (Vec<_>, Vec<_>) = literals
+            .into_iter()
+            .partition(|(literal, _)| matches!(literal, DataLiteral::Family(_)));
+        let empty_collection_branch = literals
+            .iter()
+            .any(|(literal, _)| matches!(literal, DataLiteral::EmptyCollection(_)));
+        let data = if literals.is_empty() {
+            None
+        } else {
+            Some(
+                part_predicate(located, &literals)
+                    .ok_or_else(|| timed(located.outside(located.root())))?,
+            )
+        };
+        let mut elements: Vec<(ElementBinding, Span)> = Vec::new();
+        for (literal, _) in &literals {
+            if let DataLiteral::Element(_, binding, span) = literal {
+                if !elements.iter().any(|(held, _)| held == binding) {
+                    elements.push((binding.clone(), *span));
+                }
             }
         }
-    }
-    elements.sort_by_key(|(binding, _)| binding.slot);
-    let families = families
-        .into_iter()
-        .filter_map(|(literal, positive)| match literal {
-            DataLiteral::Family(family) => Some((family, positive)),
-            _ => None,
-        })
-        .map(|(family, positive)| {
+        elements.sort_by_key(|(binding, _)| binding.slot);
+        // Each family's template parts are the next children, in the order
+        // of the families.
+        let mut shape = Vec::new();
+        for (literal, positive) in families {
+            let DataLiteral::Family(family) = literal else {
+                continue;
+            };
             let template = if positive {
                 &family.positive
             } else {
                 &family.negative
             };
-            let parts = template
-                .iter()
-                .map(|(literals, clocks)| draft_part(located, literals.clone(), clocks.clone()))
-                .collect::<Result<Vec<_>, CheckCause>>()?;
-            Ok((family.path.clone(), family.forall == positive, parts))
+            kids.extend(
+                template
+                    .iter()
+                    .map(|(literals, clocks)| (literals.clone(), clocks.clone())),
+            );
+            shape.push((
+                family.path.clone(),
+                family.forall == positive,
+                template.len(),
+            ));
+        }
+        Ok(Entered::Open(DraftFrame {
+            data,
+            presences,
+            elements,
+            element_presences,
+            empty_collection_branch,
+            clocks,
+            families: shape,
+        }))
+    }
+
+    fn exit(&mut self, frame: DraftFrame, kids: &mut [PartDraft]) -> Result<PartDraft, CheckCause> {
+        let mut parts = kids.iter_mut().map(std::mem::take);
+        let families = frame
+            .families
+            .into_iter()
+            .map(|(path, each, count)| (path, each, parts.by_ref().take(count).collect()))
+            .collect();
+        Ok(PartDraft {
+            data: frame.data,
+            presences: frame.presences,
+            element_presences: frame.element_presences,
+            elements: frame.elements,
+            empty_collection_branch: frame.empty_collection_branch,
+            clocks: frame.clocks,
+            families,
         })
-        .collect::<Result<Vec<_>, CheckCause>>()?;
-    Ok(PartDraft {
-        data,
-        presences,
-        element_presences,
-        elements,
-        empty_collection_branch,
-        clocks,
-        families,
-    })
+    }
 }
 
 /// What one state clause contributes to its operation's timing.
@@ -3684,6 +4551,8 @@ fn post_presence(located: &Located<'_>, id: ExprId) -> Option<(ClockId, bool)> {
 /// writing a clock-bearing record whole, whose clock components are resets
 /// and whose data components stay a data write (FR-230 "Records, tuples
 /// and unions").
+#[implements("FR-230-AC-11")]
+#[implements("FR-230-AC-67")]
 fn resets(
     located: &Located<'_>,
     clause: &StateClauseDeclaration,
@@ -4082,65 +4951,136 @@ impl RecordWrite<'_, '_, '_> {
         cut: &mut ResetCut,
         out: &mut Vec<(ClockId, Rational, Span)>,
     ) -> Result<(), TemporalCause> {
-        let located = self.located;
-        let Some(ExprNode::Record { fields, .. }) = located.node(literal) else {
-            return Err(TemporalCause::ClockWrite {
-                span: located.span(literal),
-            });
-        };
-        cut.literals.insert(literal);
-        let named: BTreeSet<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
-        let omitted = self.places_below(&path).any(|(_, clock)| {
-            clock.path.get(path.len()).is_some_and(|step| match step {
-                PlaceStep::Field(component) => !named.contains(component.as_str()),
-                PlaceStep::Slot(_) | PlaceStep::Union(_) => false,
-            })
-        });
-        if omitted {
-            return Err(TemporalCause::ClockWrite {
-                span: located.span(literal),
-            });
-        }
-        for (name, initializer) in fields {
-            let mut below = path.clone();
-            below.push(PlaceStep::Field(name.clone()));
-            let place = self
-                .places_below(&path)
-                .find(|(_, clock)| clock.path == below)
-                .map(|(index, _)| index);
-            let bears = self.places_below(&below).next().is_some();
-            let fsl_forms::FieldInitializer::Value(value) = initializer else {
-                if place.is_some() || bears {
-                    return Err(TemporalCause::ClockWrite { span: self.span });
-                }
-                continue;
-            };
-            if let Some(index) = place {
-                if located.reads_clock(*value) {
-                    return Err(TemporalCause::ClockWrite { span: self.span });
-                }
-                let value_span = located.span(*value);
-                let constant = match located.constant(*value, self.clocks) {
-                    Ok(constant) => constant,
-                    Err(TemporalCause::ClockBoundNotConstant { .. }) => {
-                        return Err(TemporalCause::ClockWrite { span: value_span });
-                    }
-                    Err(cause) => return Err(cause),
+        fold(
+            &mut ComponentWalk {
+                write: self,
+                cut,
+                out,
+            },
+            ComponentNode::Record(Rc::new(path), literal),
+        )
+    }
+}
+
+/// The walk of [`RecordWrite::components`]: one record literal and one of
+/// its fields at a time, so the nesting of the literals is not the depth of
+/// the native stack.
+struct ComponentWalk<'a, 'w, 'f, 'c> {
+    write: &'a RecordWrite<'w, 'f, 'c>,
+    cut: &'a mut ResetCut,
+    out: &'a mut Vec<(ClockId, Rational, Span)>,
+}
+
+/// A node of the walk of [`RecordWrite::components`].
+enum ComponentNode<'f> {
+    /// The record literal `1` written at the path `0`.
+    Record(Rc<Vec<PlaceStep>>, ExprId),
+    /// The field `name` of a record literal written at `path`, with its
+    /// initializer: read in the order of the record's fields, so each
+    /// field's refusals and effects come before those of the next field.
+    Field {
+        path: Rc<Vec<PlaceStep>>,
+        name: &'f str,
+        initializer: &'f fsl_forms::FieldInitializer,
+    },
+}
+
+impl<'f> Fold for ComponentWalk<'_, '_, 'f, '_> {
+    type Node = ComponentNode<'f>;
+    type Frame = ();
+    type Out = ();
+    type Err = TemporalCause;
+
+    fn enter(
+        &mut self,
+        node: ComponentNode<'f>,
+        kids: &mut Kids<'_, '_, ComponentNode<'f>>,
+    ) -> Result<Entered<(), ()>, TemporalCause> {
+        let write = self.write;
+        let located = write.located;
+        match node {
+            ComponentNode::Record(path, literal) => {
+                let Some(ExprNode::Record { fields, .. }) = located.node(literal) else {
+                    return Err(TemporalCause::ClockWrite {
+                        span: located.span(literal),
+                    });
                 };
-                let in_frame = self
-                    .clocks
-                    .fields
-                    .get(index)
-                    .is_some_and(|field| self.written.contains(&field.field));
-                if !in_frame {
-                    return Err(TemporalCause::ClockWrite { span: self.span });
+                self.cut.literals.insert(literal);
+                let named: BTreeSet<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+                let omitted = write.places_below(&path).any(|(_, clock)| {
+                    clock.path.get(path.len()).is_some_and(|step| match step {
+                        PlaceStep::Field(component) => !named.contains(component.as_str()),
+                        PlaceStep::Slot(_) | PlaceStep::Union(_) => false,
+                    })
+                });
+                if omitted {
+                    return Err(TemporalCause::ClockWrite {
+                        span: located.span(literal),
+                    });
                 }
-                cut.removed.insert(*value);
-                out.push((ClockId(index), constant, value_span));
-            } else if bears {
-                self.components(below, *value, cut, out)?;
+                kids.extend(
+                    fields
+                        .iter()
+                        .map(|(name, initializer)| ComponentNode::Field {
+                            path: path.clone(),
+                            name: name.as_str(),
+                            initializer,
+                        }),
+                );
+                Ok(Entered::Open(()))
+            }
+            ComponentNode::Field {
+                path,
+                name,
+                initializer,
+            } => {
+                let mut below = path.to_vec();
+                below.push(PlaceStep::Field(name.to_owned()));
+                let place = write
+                    .places_below(&path)
+                    .find(|(_, clock)| clock.path == below)
+                    .map(|(index, _)| index);
+                let bears = write.places_below(&below).next().is_some();
+                let fsl_forms::FieldInitializer::Value(value) = initializer else {
+                    if place.is_some() || bears {
+                        return Err(TemporalCause::ClockWrite { span: write.span });
+                    }
+                    return Ok(Entered::Done(()));
+                };
+                if let Some(index) = place {
+                    if located.reads_clock(*value) {
+                        return Err(TemporalCause::ClockWrite { span: write.span });
+                    }
+                    let value_span = located.span(*value);
+                    let constant = match located.constant(*value, write.clocks) {
+                        Ok(constant) => constant,
+                        Err(TemporalCause::ClockBoundNotConstant { .. }) => {
+                            return Err(TemporalCause::ClockWrite { span: value_span });
+                        }
+                        Err(cause) => return Err(cause),
+                    };
+                    let in_frame = write
+                        .clocks
+                        .fields
+                        .get(index)
+                        .is_some_and(|field| write.written.contains(&field.field));
+                    if !in_frame {
+                        return Err(TemporalCause::ClockWrite { span: write.span });
+                    }
+                    self.cut.removed.insert(*value);
+                    self.out.push((ClockId(index), constant, value_span));
+                    Ok(Entered::Done(()))
+                } else if bears {
+                    kids.push(ComponentNode::Record(Rc::new(below), *value));
+                    Ok(Entered::Open(()))
+                } else {
+                    Ok(Entered::Done(()))
+                }
             }
         }
+    }
+
+    fn exit(&mut self, (): (), _kids: &mut [()]) -> Result<(), TemporalCause> {
         Ok(())
     }
 }
@@ -4564,7 +5504,7 @@ fn time_invariant(
                         ClockOp::LessOrEqual
                     },
                     bound: clocks.quantity(&bound.bound).map_err(timed)?,
-                    span: bound.span,
+                    site: TimedSite::Source(bound.span),
                 });
             }
             fsl_forms::TimeInvariantBoundForm::Quantified(bound) => {
@@ -4591,7 +5531,7 @@ fn time_invariant(
                 .any(|alternative| !alternative.presences.contains(&(bound.clock, true)))
     }) {
         return Err(timed(TemporalCause::UnprovedPresence {
-            span: unproved.span,
+            span: unproved.span().unwrap_or(form.span),
         }));
     }
     Ok(InvariantDraft {
@@ -4636,7 +5576,9 @@ fn state_alternatives(
     for (literals, constraints) in dnf {
         if let Some(constraint) = constraints.first() {
             return Err(timed(TemporalCause::ClockReadOutsideConstraint {
-                span: constraint.span,
+                span: constraint
+                    .span()
+                    .unwrap_or_else(|| located.span(located.root())),
             }));
         }
         let (presences, literals): (Vec<_>, Vec<_>) = literals
@@ -4727,7 +5669,7 @@ fn clock_bounds(
                     binding: None,
                     op: ClockOp::LessOrEqual,
                     bound: bound.value.clone(),
-                    span,
+                    site: TimedSite::Source(span),
                 });
         }
         for (owner, bounds) in by_owner {
@@ -4828,11 +5770,11 @@ pub(crate) fn prepare(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
     meter: &mut Meter,
-) -> Result<TimedDrafts, CheckRefusal> {
+) -> Result<TimedDrafts, SemanticCheckRefusal> {
     // FR-146 over the clock-reading declarations, which have no function
     // node for the value checker's measure check to reach (FR-091-AC-30).
     if let Some((cycle, name)) = reading::unmeasured_cycle(inputs.clock_reading) {
-        return Err(CheckRefusal {
+        return Err(SemanticCheckRefusal {
             location: filament_semantic_value::location::ExpressionLocation::root(
                 filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
                     name: clock_reading_site(name),
@@ -5070,6 +6012,8 @@ fn model_declares_field_path(
     true
 }
 
+#[implements("FR-480-AC-22")]
+#[implements("FR-254-AC-19")]
 fn prepare_models(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
@@ -5227,7 +6171,12 @@ fn prepare_models(
             .iter()
             .copied()
             .filter(|form| {
-                model.alias().is_some_and(|alias| {
+                // FR-480-AC-22: a declaration belongs to the model its own
+                // unit binds the alias to, not to every model of the alias.
+                inputs.spellings.reads(
+                    inputs.source_owners.get(timed_declaration_name(form)),
+                    model,
+                ) && model.alias().is_some_and(|alias| {
                     declaration_owners
                         .get(timed_declaration_name(form))
                         .map(String::as_str)
@@ -5396,7 +6345,7 @@ fn element_type(
     context: &EffectiveId,
     path: &[String],
     span: Span,
-) -> Result<ValueType, CheckRefusal> {
+) -> Result<ValueType, SemanticCheckRefusal> {
     let not_checked = || {
         refusal(CheckCause::TimedNotChecked {
             construct: TimedConstruct::Clock,
@@ -5439,7 +6388,7 @@ fn typed(
     form: &ExpressionForm,
     checking: &Checking<'_, '_>,
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
-) -> Result<(CheckedTimedPredicate, u64), CheckRefusal> {
+) -> Result<(CheckedTimedPredicate, u64), SemanticCheckRefusal> {
     typed_in(view, form, checking.declarations, cx, None)
 }
 
@@ -5451,7 +6400,7 @@ fn typed_in(
     declarations: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
     named: Option<NamedScope>,
-) -> Result<(CheckedTimedPredicate, u64), CheckRefusal> {
+) -> Result<(CheckedTimedPredicate, u64), SemanticCheckRefusal> {
     let reborrowed = &mut cx.reborrow(declarations.scope);
     let typed = match named {
         Some(named) => check_clause_named(view, declarations, reborrowed, named),
@@ -5483,7 +6432,9 @@ fn typed_in(
     Ok((
         CheckedTimedPredicate {
             parameters: typed.parameters,
-            body: typed.body,
+            body: Some(typed.body),
+            package: None,
+            package_reads_self: false,
             slots: typed.slots,
             slot_names: typed.slot_names,
         },
@@ -5499,7 +6450,7 @@ fn typed_alternative(
     named: &NamedScope,
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
     nodes_used: &mut u64,
-) -> Result<StateAlternative, CheckRefusal> {
+) -> Result<StateAlternative, SemanticCheckRefusal> {
     typed_alternative_in(
         alternative,
         source_owner,
@@ -5521,7 +6472,7 @@ fn typed_alternative_in(
     named: &NamedScope,
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
     nodes_used: &mut u64,
-) -> Result<StateAlternative, CheckRefusal> {
+) -> Result<StateAlternative, SemanticCheckRefusal> {
     let (predicate, used) = typed_in(
         &state_view(
             &alternative.predicate,
@@ -5584,90 +6535,165 @@ fn check_part(
     declarations: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
     nodes_used: &mut u64,
-) -> Result<ConvexPart, CheckRefusal> {
-    let mut clock_binders = Vec::new();
-    for binding in part.clocks.iter().filter_map(ClockConstraint::binding) {
-        if !clock_binders.contains(binding) {
-            clock_binders.push(binding.clone());
-        }
-    }
-    let binders = part
-        .elements
-        .iter()
-        .map(|(binding, span)| {
-            let element = element_type(checking, &clause.context, &binding.path, *span)?;
-            Ok((binding.name.clone(), element))
-        })
-        .collect::<Result<Vec<_>, CheckRefusal>>()?;
-    let data = match &part.data {
-        None => None,
-        Some(form) => {
-            let view = ClauseView {
-                source_owner: clause.source_owner.as_ref(),
-                kind: StateClauseKind::Precondition,
-                complete_value: super::state_clause::is_complete_value(&clause.selection),
-                context: Some(clause.context.clone()),
-                receiver: Some(("self", ValueType::Reference(clause.context.clone()))),
-                operation: Some(operation),
-                authored_operation: clause.authored_operation.as_deref(),
-                context_population: clause.context_population.clone(),
-                frame_population: clause.frame_population.clone(),
-                binders: &binders,
-                presence_places: checking.presence_places,
-                body: &form.expression,
-            };
-            // FR-391: a data predicate cut from a timed state-clause guard
-            // retains the same selected-model population names as the
-            // clause body. Without this scope, a `count`/quantifier over
-            // `Config::calls` is re-read as an unresolved segment here.
-            let named = NamedScope::of(declarations.models, declarations.scope, declarations.unit);
-            let (predicate, used) = typed_in(&view, form, declarations, cx, Some(named))?;
-            *nodes_used = (*nodes_used).max(used);
-            Some(predicate)
-        }
-    };
-    let families = part
-        .families
-        .into_iter()
-        .map(|(path, each, parts)| {
-            let parts = parts
-                .into_iter()
-                .map(|part| {
-                    check_part(
-                        part,
-                        clause,
-                        operation,
-                        checking,
-                        checking.declarations,
-                        cx,
-                        nodes_used,
-                    )
-                })
-                .collect::<Result<Vec<_>, CheckRefusal>>()?;
-            Ok(QuantifiedFamily { path, each, parts })
-        })
-        .collect::<Result<Vec<_>, CheckRefusal>>()?;
-    Ok(ConvexPart {
-        data,
-        presences: part.presences,
-        element_presences: part.element_presences,
-        elements: part
-            .elements
-            .into_iter()
-            .map(|(binding, _)| binding)
-            .collect(),
-        binders: clock_binders,
-        empty_collection_branch: part.empty_collection_branch,
-        clocks: part.clocks,
-        families,
-    })
+) -> Result<ConvexPart, SemanticCheckRefusal> {
+    fold(
+        &mut PartCheck {
+            clause,
+            operation,
+            checking,
+            declarations,
+            cx,
+            nodes_used,
+        },
+        (part, true),
+    )
 }
 
+/// The walk of [`check_part`]: one guard part at a time, so the nesting of
+/// quantifier families is not the depth of the native stack.
+struct PartCheck<'a, 'c, 'e> {
+    clause: &'a StateClauseDeclaration,
+    operation: &'a ClauseOperation,
+    checking: &'a Checking<'a, 'a>,
+    /// The declarations of the outermost part.
+    declarations: &'a ClauseDeclarations<'a>,
+    cx: &'a mut CheckContext<'c, ClauseDeclarations<'e>>,
+    nodes_used: &'a mut u64,
+}
+
+/// What an open guard part keeps until the parts of its families are typed.
+struct PartFrame {
+    data: Option<CheckedTimedPredicate>,
+    presences: Vec<(ClockId, bool)>,
+    element_presences: Vec<(ClockId, ElementBinding, bool)>,
+    elements: Vec<ElementBinding>,
+    binders: Vec<ElementBinding>,
+    empty_collection_branch: bool,
+    clocks: Vec<ClockConstraint>,
+    /// Each family's field, whether every slot must enable a part, and how
+    /// many template parts it has: the parts are the next children.
+    families: Vec<(Vec<String>, bool, usize)>,
+}
+
+impl Fold for PartCheck<'_, '_, '_> {
+    /// A part, and whether it is the outermost one.
+    type Node = (PartDraft, bool);
+    type Frame = PartFrame;
+    type Out = ConvexPart;
+    type Err = SemanticCheckRefusal;
+
+    fn enter(
+        &mut self,
+        (mut part, outermost): Self::Node,
+        kids: &mut Kids<'_, '_, Self::Node>,
+    ) -> Result<Entered<PartFrame, ConvexPart>, SemanticCheckRefusal> {
+        let (clause, operation, checking) = (self.clause, self.operation, self.checking);
+        // The parts of a family are typed against the declarations of the
+        // checking context, not those of the outermost part.
+        let declarations = if outermost {
+            self.declarations
+        } else {
+            checking.declarations
+        };
+        let mut clock_binders = Vec::new();
+        for binding in part.clocks.iter().filter_map(ClockConstraint::binding) {
+            if !clock_binders.contains(binding) {
+                clock_binders.push(binding.clone());
+            }
+        }
+        let binders = part
+            .elements
+            .iter()
+            .map(|(binding, span)| {
+                let element = element_type(checking, &clause.context, &binding.path, *span)?;
+                Ok((binding.name.clone(), element))
+            })
+            .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
+        let data = match &part.data {
+            None => None,
+            Some(form) => {
+                let view = ClauseView {
+                    source_owner: clause.source_owner.as_ref(),
+                    kind: StateClauseKind::Precondition,
+                    complete_value: super::state_clause::is_complete_value(&clause.selection),
+                    context: Some(clause.context.clone()),
+                    receiver: Some(("self", ValueType::Reference(clause.context.clone()))),
+                    operation: Some(operation),
+                    authored_operation: clause.authored_operation.as_deref(),
+                    context_population: clause.context_population.clone(),
+                    frame_population: clause.frame_population.clone(),
+                    binders: &binders,
+                    presence_places: checking.presence_places,
+                    body: &form.expression,
+                };
+                // FR-391: a data predicate cut from a timed state-clause guard
+                // retains the same selected-model population names as the
+                // clause body. Without this scope, a `count`/quantifier over
+                // `Config::calls` is re-read as an unresolved segment here.
+                let named =
+                    NamedScope::of(declarations.models, declarations.scope, declarations.unit);
+                let (predicate, used) =
+                    typed_in(&view, form, declarations, &mut *self.cx, Some(named))?;
+                *self.nodes_used = (*self.nodes_used).max(used);
+                Some(predicate)
+            }
+        };
+        // Each family's parts are the next children, in the order of the
+        // families.
+        let mut shape = Vec::new();
+        for (path, each, parts) in std::mem::take(&mut part.families) {
+            shape.push((path, each, parts.len()));
+            kids.extend(parts.into_iter().map(|part| (part, false)));
+        }
+        Ok(Entered::Open(PartFrame {
+            data,
+            presences: std::mem::take(&mut part.presences),
+            element_presences: std::mem::take(&mut part.element_presences),
+            elements: std::mem::take(&mut part.elements)
+                .into_iter()
+                .map(|(binding, _)| binding)
+                .collect(),
+            binders: clock_binders,
+            empty_collection_branch: part.empty_collection_branch,
+            clocks: std::mem::take(&mut part.clocks),
+            families: shape,
+        }))
+    }
+
+    fn exit(
+        &mut self,
+        frame: PartFrame,
+        kids: &mut [ConvexPart],
+    ) -> Result<ConvexPart, SemanticCheckRefusal> {
+        let mut parts = kids.iter_mut().map(ConvexPart::take);
+        let families = frame
+            .families
+            .into_iter()
+            .map(|(path, each, count)| QuantifiedFamily {
+                path,
+                each,
+                parts: parts.by_ref().take(count).collect(),
+            })
+            .collect();
+        Ok(ConvexPart {
+            data: frame.data,
+            presences: frame.presences,
+            element_presences: frame.element_presences,
+            elements: frame.elements,
+            binders: frame.binders,
+            empty_collection_branch: frame.empty_collection_branch,
+            clocks: frame.clocks,
+            families,
+        })
+    }
+}
+
+#[implements("FR-230-AC-58")]
 pub(crate) fn check(
     drafts: TimedDrafts,
     checking: &Checking<'_, '_>,
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
-) -> Result<(Vec<TimedModel>, u64), CheckRefusal> {
+) -> Result<(Vec<TimedModel>, u64), SemanticCheckRefusal> {
     let mut nodes_used = checking.declarations.nodes_used;
     let mut models = Vec::with_capacity(drafts.models.len());
     for draft in drafts.models {
@@ -5683,7 +6709,8 @@ pub(crate) fn check(
             checking.declarations.scope,
             checking.declarations.unit,
         )
-        .of_alias(&draft.model);
+        .of_alias(&draft.model)
+        .of_package(draft.model_node.package());
         let mut sites = Vec::new();
         let mut guards = Vec::with_capacity(draft.guards.len());
         for (index, parts) in draft.guards {
@@ -5722,7 +6749,7 @@ pub(crate) fn check(
                 parts: checked,
                 index,
                 context: clause.context.clone(),
-                span: clause.spans.declaration,
+                site: TimedSite::Source(clause.spans.declaration),
                 point: clause.execution_point.clone(),
             });
         }
@@ -5749,7 +6776,7 @@ pub(crate) fn check(
                             &mut nodes_used,
                         )
                     })
-                    .collect::<Result<Vec<_>, CheckRefusal>>()?
+                    .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?
             } else {
                 let mut typed = Vec::with_capacity(invariant.alternatives.len());
                 for (at, alternative) in invariant.alternatives.into_iter().enumerate() {
@@ -5776,12 +6803,12 @@ pub(crate) fn check(
                 continue;
             };
             invariants.push(TimeInvariant {
-                name: invariant.name,
+                name: Some(invariant.name),
                 context,
                 alternatives,
                 bounds: invariant.bounds,
                 binders: invariant.binders,
-                span: invariant.span,
+                site: TimedSite::Source(invariant.span),
                 from_bound: invariant.from_bound,
             });
         }
@@ -5930,7 +6957,7 @@ pub(crate) fn check(
                 checked.push(ClockReset {
                     clock: reset.clock,
                     value: reset.value,
-                    span: reset.span,
+                    site: TimedSite::Source(reset.span),
                     selection,
                     parameter: reset.parameter,
                     slots: reset.slots.iter().map(|slot| slot.value).collect(),
@@ -5940,7 +6967,7 @@ pub(crate) fn check(
                 clause: written.clause,
                 index: written.index,
                 context: written.context,
-                span: written.span,
+                site: TimedSite::Source(written.span),
                 point: written.point,
                 operation: written.operation,
                 resets: checked,
@@ -5964,6 +6991,7 @@ pub(crate) fn check(
             sites,
             clause_nodes: None,
             place_nodes: Vec::new(),
+            claim_constraints: Vec::new(),
         });
     }
     Ok((models, nodes_used))
@@ -5973,8 +7001,9 @@ pub(crate) fn check(
 /// emission writes yet (FR-230): refused at the member rather than
 /// compiled and silently missing from the package's identity. `None` when
 /// S4 writes the whole model.
-pub(crate) fn not_emitted(model: &TimedModel) -> Option<CheckRefusal> {
-    let (omission, span) = model.unwritten()?;
+pub(crate) fn not_emitted(model: &TimedModel) -> Option<SemanticCheckRefusal> {
+    let (omission, site) = model.unwritten()?;
+    let span = site.source_span()?;
     let model = model.model.clone();
     Some(refusal(timed(match omission {
         TimedOmission::Unwritten(member) => TemporalCause::TimedModelNotEmitted {
@@ -5986,16 +7015,49 @@ pub(crate) fn not_emitted(model: &TimedModel) -> Option<CheckRefusal> {
     })))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
-    use fsl_forms::{ExpressionForm, ExpressionSpans, parse_clause_text};
+    use fsl_forms::{parse_clause_text, ExpressionForm, ExpressionSpans};
     use ix_trace_rs::trace;
 
     use super::DataLiteral;
 
+    /// FR-940-AC-39: a source guard cannot be constructed from an empty
+    /// disjunction; package-only fallible clause attachment cannot narrow it.
+    #[trace("FR-940-AC-39")]
+    #[test]
+    fn source_guard_constructor_rejects_empty_alternatives() {
+        let context = filament_exact::EffectiveId::new(
+            None,
+            filament_exact::OriginalDeclarationKey::new("source/test", "ix://source/test/Call"),
+        );
+        let operation = super::ClauseOperation {
+            declaring: context.clone(),
+            declaration: crate::model::operation::OperationDeclaration::new(
+                "send",
+                Vec::new(),
+                None,
+                crate::model::domain_package::OperationEffect::default(),
+            ),
+        };
+
+        let guard = super::ClockGuard::from_parts(
+            "Send".to_owned(),
+            operation,
+            Vec::new(),
+            0,
+            context,
+            fsl_foundation::source::Span { start: 0, end: 0 },
+            None,
+        );
+
+        assert!(guard.is_none(), "an empty guard disjunction is refused");
+    }
+
     /// The data literal that the clause text `text` spells.
-    fn literal(text: &str) -> (DataLiteral, bool) {
-        let expression = parse_clause_text(text, fsl_cst::Limits::default()).expect("one clause");
+    fn literal(parser: &fsl_cst::ParserContext, text: &str) -> (DataLiteral, bool) {
+        let expression =
+            parse_clause_text(parser, text, fsl_cst::Limits::default()).expect("one clause");
         let spans = ExpressionSpans::at_point(&expression, 0).expect("spans fit");
         (
             DataLiteral::EmptyCollection(ExpressionForm { expression, spans }),
@@ -6006,14 +7068,1042 @@ mod tests {
     /// FR-091-AC-70: two spellings of one text are one data literal, because a
     /// literal compares by the text it spells and not by its spelling; a
     /// different text stays a second literal.
-    #[trace("FR-091-AC-70", "TC-1052")]
+    #[trace("FR-091-AC-70", "TC-1052", "NFR-141-AC-10")]
     #[test]
     fn two_spellings_of_one_text_dedup_to_one_data_literal() {
-        let mut same = vec![literal("x = \"\u{e9}\""), literal("x = \"\\u00e9\"")];
+        let parser = fsl_cst::ParserContext::new();
+        let mut same = vec![
+            literal(&parser, "x = \"\u{e9}\""),
+            literal(&parser, "x = \"\\u00e9\""),
+        ];
         same.dedup();
         assert_eq!(same.len(), 1);
-        let mut different = vec![literal("x = \"\u{e9}\""), literal("x = \"e\\u0301\"")];
+        let mut different = vec![
+            literal(&parser, "x = \"\u{e9}\""),
+            literal(&parser, "x = \"e\\u0301\""),
+        ];
         different.dedup();
         assert_eq!(different.len(), 2);
+    }
+
+    // ---- stack-safe walks of the timed-model checker (FR-356-AC-8,
+    // FR-356-AC-11, TC-902) ----
+
+    use super::stack_safe_fixture::{located, with_checking, Fixture, Tree};
+    use super::*;
+    use crate::small_stack::on_small_stack;
+
+    /// How deep the deep tests nest: a native frame per level overflows the
+    /// 512 KiB stack long before it.
+    const DEEP: usize = 100_000;
+
+    fn point(at: usize) -> Span {
+        Span { start: at, end: at }
+    }
+
+    fn name(text: &str) -> fsl_forms::NameForm {
+        fsl_forms::NameForm {
+            name: text.to_owned(),
+            segments: Box::new([text.to_owned()]),
+            span: point(0),
+        }
+    }
+
+    /// A part with no clock, element or data, holding the families
+    /// `families`.
+    fn convex(families: Vec<QuantifiedFamily>) -> ConvexPart {
+        ConvexPart {
+            data: None,
+            presences: Vec::new(),
+            element_presences: Vec::new(),
+            elements: Vec::new(),
+            binders: Vec::new(),
+            empty_collection_branch: false,
+            clocks: Vec::new(),
+            families,
+        }
+    }
+
+    /// A draft with no clock, element or data, holding the families
+    /// `families`.
+    fn draft(families: Vec<(Vec<String>, bool, Vec<PartDraft>)>) -> PartDraft {
+        PartDraft {
+            data: None,
+            presences: Vec::new(),
+            element_presences: Vec::new(),
+            elements: Vec::new(),
+            empty_collection_branch: false,
+            clocks: Vec::new(),
+            families,
+        }
+    }
+
+    /// FR-356-AC-8: a convex part 100,000 families deep drops on a 512 KiB
+    /// stack.
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_drop_convex_part() {
+        on_small_stack(|| {
+            let mut part = convex(Vec::new());
+            for _ in 0..DEEP {
+                part = convex(vec![QuantifiedFamily {
+                    path: vec!["g".to_owned()],
+                    each: true,
+                    parts: vec![part],
+                }]);
+            }
+            drop(part);
+        });
+    }
+
+    /// FR-356-AC-8: a family whose parts nest 100,000 families deep drops on
+    /// a 512 KiB stack. `QuantifiedFamily` has no drop of its own: its parts
+    /// are convex parts, which do.
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_drop_quantified_family() {
+        on_small_stack(|| {
+            let mut family = QuantifiedFamily {
+                path: Vec::new(),
+                each: false,
+                parts: Vec::new(),
+            };
+            for _ in 0..DEEP {
+                family = QuantifiedFamily {
+                    path: Vec::new(),
+                    each: false,
+                    parts: vec![convex(vec![family])],
+                };
+            }
+            drop(family);
+        });
+    }
+
+    /// FR-356-AC-8: a guard part draft 100,000 families deep drops on a 512
+    /// KiB stack.
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_drop_part_draft() {
+        on_small_stack(|| {
+            let mut part = draft(Vec::new());
+            for _ in 0..DEEP {
+                part = draft(vec![(vec!["g".to_owned()], true, vec![part])]);
+            }
+            drop(part);
+        });
+    }
+
+    // -- `draft_part` --
+
+    /// The body of `draft_part` before it was made stack-safe.
+    fn draft_part_recursive(
+        located: &Located<'_>,
+        literals: Vec<(DataLiteral, bool)>,
+        clocks: Vec<ClockConstraint>,
+    ) -> Result<PartDraft, CheckCause> {
+        let (element_presences, literals): (Vec<_>, Vec<_>) = literals
+            .into_iter()
+            .partition(|(literal, _)| matches!(literal, DataLiteral::ElementPresence(..)));
+        let mut element_presences: Vec<(ClockId, ElementBinding, bool)> = element_presences
+            .into_iter()
+            .filter_map(|(literal, positive)| match literal {
+                DataLiteral::ElementPresence(clock, binding) => Some((clock, binding, positive)),
+                _ => None,
+            })
+            .collect();
+        element_presences
+            .sort_by_key(|(clock, binding, positive)| (*clock, binding.slot, *positive));
+        element_presences.dedup();
+        let (presences, literals): (Vec<_>, Vec<_>) = literals
+            .into_iter()
+            .partition(|(literal, _)| matches!(literal, DataLiteral::Presence(_)));
+        let mut presences: Vec<(ClockId, bool)> = presences
+            .into_iter()
+            .filter_map(|(literal, positive)| match literal {
+                DataLiteral::Presence(clock) => Some((clock, positive)),
+                _ => None,
+            })
+            .collect();
+        presences.sort();
+        presences.dedup();
+        if let Some(unproved) = clocks.iter().find(|constraint| {
+            located.bit(constraint.clock)
+                && !presences.contains(&(constraint.clock, true))
+                && !element_presences.iter().any(|(clock, binding, present)| {
+                    *present && *clock == constraint.clock && constraint.binding() == Some(binding)
+                })
+        }) {
+            return Err(timed(TemporalCause::UnprovedPresence {
+                span: unproved
+                    .span()
+                    .unwrap_or_else(|| located.span(located.root())),
+            }));
+        }
+        let (families, literals): (Vec<_>, Vec<_>) = literals
+            .into_iter()
+            .partition(|(literal, _)| matches!(literal, DataLiteral::Family(_)));
+        let empty_collection_branch = literals
+            .iter()
+            .any(|(literal, _)| matches!(literal, DataLiteral::EmptyCollection(_)));
+        let data = if literals.is_empty() {
+            None
+        } else {
+            Some(
+                part_predicate(located, &literals)
+                    .ok_or_else(|| timed(located.outside(located.root())))?,
+            )
+        };
+        let mut elements: Vec<(ElementBinding, Span)> = Vec::new();
+        for (literal, _) in &literals {
+            if let DataLiteral::Element(_, binding, span) = literal {
+                if !elements.iter().any(|(held, _)| held == binding) {
+                    elements.push((binding.clone(), *span));
+                }
+            }
+        }
+        elements.sort_by_key(|(binding, _)| binding.slot);
+        let families = families
+            .into_iter()
+            .filter_map(|(literal, positive)| match literal {
+                DataLiteral::Family(family) => Some((family, positive)),
+                _ => None,
+            })
+            .map(|(family, positive)| {
+                let template = if positive {
+                    &family.positive
+                } else {
+                    &family.negative
+                };
+                let parts = template
+                    .iter()
+                    .map(|(literals, clocks)| {
+                        draft_part_recursive(located, literals.clone(), clocks.clone())
+                    })
+                    .collect::<Result<Vec<_>, CheckCause>>()?;
+                Ok((family.path.clone(), family.forall == positive, parts))
+            })
+            .collect::<Result<Vec<_>, CheckCause>>()?;
+        Ok(PartDraft {
+            data,
+            presences,
+            element_presences,
+            elements,
+            empty_collection_branch,
+            clocks,
+            families,
+        })
+    }
+
+    /// The draft `part` as text, its families read recursively (shallow
+    /// drafts only).
+    fn described(part: &PartDraft) -> String {
+        let families: Vec<String> = part
+            .families
+            .iter()
+            .map(|(path, each, parts)| {
+                let parts: Vec<String> = parts.iter().map(described).collect();
+                format!("{path:?} {each} [{}]", parts.join(", "))
+            })
+            .collect();
+        format!(
+            "data={} presences={:?} element_presences={:?} elements={:?} empty={} clocks={:?} families=[{}]",
+            part.data.is_some(),
+            part.presences,
+            part.element_presences,
+            part.elements,
+            part.empty_collection_branch,
+            part.clocks,
+            families.join("; ")
+        )
+    }
+
+    fn bound(value: u64) -> Rational {
+        Rational::from_integer(Integer::from(value))
+    }
+
+    /// A constraint of the clock `clock` at `at`.
+    fn constraint(clock: usize, at: usize) -> ClockConstraint {
+        ClockConstraint::from_parts(
+            ClockId(clock),
+            Vec::new(),
+            Vec::new(),
+            None,
+            ClockOp::Less,
+            bound(1),
+            point(at),
+            None,
+        )
+    }
+
+    type Template = (Vec<(DataLiteral, bool)>, Vec<ClockConstraint>);
+
+    fn family(
+        forall: bool,
+        path: &str,
+        positive: Vec<Template>,
+        negative: Vec<Template>,
+    ) -> DataLiteral {
+        DataLiteral::Family(Rc::new(FamilyDraft {
+            forall,
+            path: vec![path.to_owned()],
+            positive,
+            negative,
+        }))
+    }
+
+    /// Parts of up to `depth` levels of families. Clock 0 is an
+    /// `Option<Clock>` place, so a constraint on it with no presence is a
+    /// refusal at its own span.
+    fn templates(depth: usize) -> Vec<Template> {
+        let mut all: Vec<Template> = vec![
+            (
+                vec![(DataLiteral::Presence(ClockId(0)), true)],
+                vec![constraint(0, 11)],
+            ),
+            (
+                vec![
+                    (DataLiteral::Presence(ClockId(1)), false),
+                    (DataLiteral::Presence(ClockId(1)), true),
+                    (DataLiteral::Presence(ClockId(1)), false),
+                ],
+                vec![constraint(1, 12)],
+            ),
+            (Vec::new(), vec![constraint(0, 13)]),
+            (Vec::new(), vec![constraint(0, 14)]),
+            (Vec::new(), vec![constraint(2, 15)]),
+        ];
+        for _ in 0..depth {
+            let below = all.clone();
+            for first in &below {
+                for second in &below {
+                    for polarity in [true, false] {
+                        all.push((
+                            vec![
+                                (
+                                    family(
+                                        true,
+                                        "g",
+                                        vec![first.clone(), second.clone()],
+                                        vec![second.clone()],
+                                    ),
+                                    polarity,
+                                ),
+                                (
+                                    family(
+                                        false,
+                                        "h",
+                                        vec![second.clone()],
+                                        vec![first.clone(), first.clone()],
+                                    ),
+                                    !polarity,
+                                ),
+                            ],
+                            Vec::new(),
+                        ));
+                    }
+                }
+            }
+            // Keep the next level to the parts of this one that differ.
+            all.truncate(all.len().min(60));
+        }
+        all
+    }
+
+    /// Run `body` over a located tree whose clock 0 is an `Option<Clock>`.
+    fn with_located<R>(body: impl FnOnce(&Located<'_>) -> R) -> R {
+        let mut tree = Tree::new();
+        tree.push(ExprNode::Boolean(true));
+        let form = tree.form();
+        let mut located = located(&form);
+        located.bits = vec![ClockId(0)];
+        body(&located)
+    }
+
+    /// FR-356-AC-11: the stack-safe `draft_part` drafts what the recursive
+    /// body does, and refuses at the node it refuses at, over parts of up to
+    /// three levels.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_draft_part_matches_recursive() {
+        let all = templates(2);
+        assert!(all.len() > 50);
+        let (mut accepted, mut refused) = (0, 0);
+        with_located(|located| {
+            for (literals, clocks) in &all {
+                let old = draft_part_recursive(located, literals.clone(), clocks.clone());
+                let new = draft_part(located, literals.clone(), clocks.clone());
+                match (old, new) {
+                    (Ok(old), Ok(new)) => {
+                        assert_eq!(described(&old), described(&new));
+                        accepted += 1;
+                    }
+                    (Err(old), Err(new)) => {
+                        assert_eq!(format!("{old:?}"), format!("{new:?}"));
+                        refused += 1;
+                    }
+                    (old, new) => panic!("{:?} against {:?}", old.is_ok(), new.is_ok()),
+                }
+            }
+        });
+        assert!(accepted > 10 && refused > 10, "{accepted} {refused}");
+    }
+
+    /// FR-356-AC-11: `draft_part` of a part 100,000 families deep runs on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_draft_part_deep() {
+        on_small_stack(|| {
+            let mut part: Template = (vec![(DataLiteral::Presence(ClockId(1)), true)], Vec::new());
+            for _ in 0..DEEP {
+                part = (
+                    vec![(family(true, "g", vec![part], Vec::new()), true)],
+                    Vec::new(),
+                );
+            }
+            // Dropping the input would walk its families one native frame
+            // each, and the input is not what this test is about: keep a
+            // reference to every level, so none is dropped.
+            std::mem::forget(part.clone());
+            let drafted = with_located(|located| draft_part(located, part.0, part.1))
+                .expect("a part of presences");
+            let mut levels = 0;
+            let mut at = &drafted;
+            while let Some((_, each, parts)) = at.families.first() {
+                assert!(*each);
+                at = &parts[0];
+                levels += 1;
+            }
+            assert_eq!(levels, DEEP);
+            assert_eq!(at.presences, [(ClockId(1), true)]);
+        });
+    }
+
+    // -- `check_part` --
+
+    /// The body of `check_part` before it was made stack-safe.
+    fn check_part_recursive(
+        part: PartDraft,
+        clause: &StateClauseDeclaration,
+        operation: &ClauseOperation,
+        checking: &Checking<'_, '_>,
+        declarations: &ClauseDeclarations<'_>,
+        cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
+        nodes_used: &mut u64,
+    ) -> Result<ConvexPart, SemanticCheckRefusal> {
+        let mut clock_binders = Vec::new();
+        for binding in part.clocks.iter().filter_map(ClockConstraint::binding) {
+            if !clock_binders.contains(binding) {
+                clock_binders.push(binding.clone());
+            }
+        }
+        let binders = part
+            .elements
+            .iter()
+            .map(|(binding, span)| {
+                let element = element_type(checking, &clause.context, &binding.path, *span)?;
+                Ok((binding.name.clone(), element))
+            })
+            .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
+        let data = match &part.data {
+            None => None,
+            Some(form) => {
+                let view = ClauseView {
+                    source_owner: clause.source_owner.as_ref(),
+                    kind: StateClauseKind::Precondition,
+                    complete_value: crate::check::state_clause::is_complete_value(
+                        &clause.selection,
+                    ),
+                    context: Some(clause.context.clone()),
+                    receiver: Some(("self", ValueType::Reference(clause.context.clone()))),
+                    operation: Some(operation),
+                    authored_operation: clause.authored_operation.as_deref(),
+                    context_population: clause.context_population.clone(),
+                    frame_population: clause.frame_population.clone(),
+                    binders: &binders,
+                    presence_places: checking.presence_places,
+                    body: &form.expression,
+                };
+                let named =
+                    NamedScope::of(declarations.models, declarations.scope, declarations.unit);
+                let (predicate, used) = typed_in(&view, form, declarations, cx, Some(named))?;
+                *nodes_used = (*nodes_used).max(used);
+                Some(predicate)
+            }
+        };
+        let mut part = part;
+        let families = std::mem::take(&mut part.families)
+            .into_iter()
+            .map(|(path, each, parts)| {
+                let parts = parts
+                    .into_iter()
+                    .map(|part| {
+                        check_part_recursive(
+                            part,
+                            clause,
+                            operation,
+                            checking,
+                            checking.declarations,
+                            cx,
+                            nodes_used,
+                        )
+                    })
+                    .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
+                Ok(QuantifiedFamily { path, each, parts })
+            })
+            .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
+        Ok(ConvexPart {
+            data,
+            presences: std::mem::take(&mut part.presences),
+            element_presences: std::mem::take(&mut part.element_presences),
+            elements: std::mem::take(&mut part.elements)
+                .into_iter()
+                .map(|(binding, _)| binding)
+                .collect(),
+            binders: clock_binders,
+            empty_collection_branch: part.empty_collection_branch,
+            clocks: std::mem::take(&mut part.clocks),
+            families,
+        })
+    }
+
+    fn binding(slot: u64) -> ElementBinding {
+        ElementBinding::new("e".to_owned(), vec!["g".to_owned()], SlotRef::Held(slot))
+    }
+
+    /// A constraint of the element `binding`.
+    fn element_constraint(slot: u64, at: usize) -> ClockConstraint {
+        ClockConstraint::from_parts(
+            ClockId(0),
+            Vec::new(),
+            vec![SlotRef::Held(slot)],
+            Some(binding(slot)),
+            ClockOp::Less,
+            bound(1),
+            point(at),
+            None,
+        )
+    }
+
+    /// Drafts of up to `depth` levels of families, some of whose leaves read
+    /// a data predicate. A part that reads an element is refused: the scope
+    /// has no such collection.
+    fn drafts(depth: usize) -> Vec<PartDraft> {
+        let leaf = |presence: bool, elements: Vec<usize>, clocks: Vec<ClockConstraint>| PartDraft {
+            data: None,
+            presences: vec![(ClockId(0), presence)],
+            element_presences: Vec::new(),
+            elements: elements
+                .into_iter()
+                .map(|at| (binding(0), point(at)))
+                .collect(),
+            empty_collection_branch: false,
+            clocks,
+            families: Vec::new(),
+        };
+        let mut all = vec![
+            leaf(true, Vec::new(), Vec::new()),
+            leaf(
+                false,
+                Vec::new(),
+                vec![element_constraint(0, 1), element_constraint(1, 2)],
+            ),
+            leaf(true, vec![21], Vec::new()),
+            leaf(true, vec![22], Vec::new()),
+            data_leaf(data_form(Data::Literal)),
+            data_leaf(data_form(Data::Negated)),
+            data_leaf(data_form(Data::Unknown)),
+            data_leaf(data_form(Data::Equal)),
+            data_leaf(data_form(Data::Integer)),
+        ];
+        for _ in 0..depth {
+            let below: Vec<PartDraft> = all.iter().map(clone_draft).collect();
+            for first in &below {
+                for second in &below {
+                    all.push(draft(vec![
+                        (
+                            vec!["g".to_owned()],
+                            true,
+                            vec![clone_draft(first), clone_draft(second)],
+                        ),
+                        (vec!["h".to_owned()], false, vec![clone_draft(second)]),
+                    ]));
+                }
+            }
+            all.truncate(all.len().min(40));
+        }
+        all
+    }
+
+    /// A data predicate of each kind: one that types, one that types at a
+    /// greater node count, and one the clause checker refuses.
+    enum Data {
+        Literal,
+        Negated,
+        Unknown,
+        Equal,
+        Integer,
+    }
+
+    fn data_form(kind: Data) -> ExpressionForm {
+        let mut tree = Tree::new();
+        match kind {
+            Data::Literal => {
+                tree.push(ExprNode::Boolean(true));
+            }
+            Data::Negated => {
+                let inner = tree.push(ExprNode::Boolean(true));
+                let inner = tree.push(ExprNode::Not(inner));
+                tree.push(ExprNode::Not(inner));
+            }
+            Data::Unknown => {
+                tree.name("unknown_name");
+            }
+            Data::Equal => {
+                let one = tree.push(ExprNode::Integer(filament_exact::Integer::from(1_i64)));
+                let two = tree.push(ExprNode::Integer(filament_exact::Integer::from(1_i64)));
+                tree.push(ExprNode::Binary {
+                    operator: BinaryOperator::Equal,
+                    left: one,
+                    right: two,
+                });
+            }
+            Data::Integer => {
+                tree.push(ExprNode::Integer(filament_exact::Integer::from(5_i64)));
+            }
+        }
+        tree.form()
+    }
+
+    /// A part that reads only the data predicate `form`.
+    fn data_leaf(form: ExpressionForm) -> PartDraft {
+        PartDraft {
+            data: Some(form),
+            presences: Vec::new(),
+            element_presences: Vec::new(),
+            elements: Vec::new(),
+            empty_collection_branch: false,
+            clocks: Vec::new(),
+            families: Vec::new(),
+        }
+    }
+
+    fn clone_draft(part: &PartDraft) -> PartDraft {
+        PartDraft {
+            data: part.data.clone(),
+            presences: part.presences.clone(),
+            element_presences: part.element_presences.clone(),
+            elements: part.elements.clone(),
+            empty_collection_branch: part.empty_collection_branch,
+            clocks: part.clocks.clone(),
+            families: part
+                .families
+                .iter()
+                .map(|(path, each, parts)| {
+                    (path.clone(), *each, parts.iter().map(clone_draft).collect())
+                })
+                .collect(),
+        }
+    }
+
+    /// FR-356-AC-11: the stack-safe `check_part` types what the recursive
+    /// body does, refusing at the same element, over parts of up to three
+    /// levels. A family's parts are typed against the declarations of the
+    /// checking context, as the recursive body types them.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_check_part_matches_recursive() {
+        let fixture = Fixture::new();
+        let all = drafts(2);
+        assert!(all.len() > 20);
+        let (mut most_nodes, mut data_refused) = (0, 0);
+        let (mut accepted, mut refused) = (0, 0);
+        with_checking(&fixture, |checking, clause, operation, declarations, cx| {
+            for part in &all {
+                let mut old_used = 0;
+                let old = check_part_recursive(
+                    clone_draft(part),
+                    clause,
+                    operation,
+                    checking,
+                    declarations,
+                    cx,
+                    &mut old_used,
+                );
+                let mut new_used = 0;
+                let new = check_part(
+                    clone_draft(part),
+                    clause,
+                    operation,
+                    checking,
+                    declarations,
+                    cx,
+                    &mut new_used,
+                );
+                assert_eq!(format!("{old:?}"), format!("{new:?}"));
+                assert_eq!(old_used, new_used);
+                most_nodes = most_nodes.max(new_used);
+                if part.data.is_some() && old.is_err() {
+                    data_refused += 1;
+                }
+                if old.is_ok() {
+                    accepted += 1;
+                } else {
+                    refused += 1;
+                }
+            }
+        });
+        assert!(accepted > 5 && refused > 5, "{accepted} {refused}");
+        // The data predicates were typed, and refused at the clause checker:
+        // the fixture's empty scope has no type for the receiver, so none
+        // types (the success path of data typing is not reached here).
+        assert!(data_refused >= 5, "{data_refused} {most_nodes}");
+    }
+
+    /// FR-356-AC-11: `check_part` of a part 100,000 families deep runs on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_check_part_deep() {
+        on_small_stack(|| {
+            let mut part = draft(Vec::new());
+            part.presences = vec![(ClockId(0), true)];
+            for _ in 0..DEEP {
+                part = draft(vec![(vec!["g".to_owned()], true, vec![part])]);
+            }
+            let fixture = Fixture::new();
+            let checked =
+                with_checking(&fixture, |checking, clause, operation, declarations, cx| {
+                    let mut used = 0;
+                    check_part(
+                        part,
+                        clause,
+                        operation,
+                        checking,
+                        declarations,
+                        cx,
+                        &mut used,
+                    )
+                    .expect("a part of presences")
+                });
+            let mut levels = 0;
+            let mut at = &checked;
+            while let Some(family) = at.families.first() {
+                assert!(family.each);
+                at = &family.parts[0];
+                levels += 1;
+            }
+            assert_eq!(levels, DEEP);
+            assert_eq!(at.presences, [(ClockId(0), true)]);
+        });
+    }
+
+    // -- `RecordWrite::components` --
+
+    /// A record literal write at `[]` over the places `places` of the
+    /// fixture's `Call`, the fields of which the frame writes being
+    /// `framed`.
+    fn with_write<R>(
+        fixture: &Fixture,
+        form: &ExpressionForm,
+        reads: &[ExprId],
+        places: Vec<ClockField>,
+        body: impl FnOnce(&RecordWrite<'_, '_, '_>) -> R,
+    ) -> R {
+        let mut located = located(form);
+        located.first = vec![None; form.expression.len()];
+        for read in reads {
+            located.first[read.index()] = Some(point(1_000_000));
+        }
+        let written: BTreeSet<&DeclarationKey> = places.iter().map(|place| &place.field).collect();
+        let written = written.into_iter().cloned().collect::<Vec<_>>();
+        let written: BTreeSet<&DeclarationKey> = written.iter().collect();
+        fixture.with_clocks(&[], places, |clocks| {
+            body(&RecordWrite {
+                located: &located,
+                context: fixture.context.clone(),
+                clocks,
+                written: &written,
+                span: point(2_000_000),
+            })
+        })
+    }
+
+    /// The body of `RecordWrite::components` before it was made stack-safe.
+    fn components_recursive(
+        write: &RecordWrite<'_, '_, '_>,
+        path: Vec<PlaceStep>,
+        literal: ExprId,
+        cut: &mut ResetCut,
+        out: &mut Vec<(ClockId, Rational, Span)>,
+    ) -> Result<(), TemporalCause> {
+        let located = write.located;
+        let Some(ExprNode::Record { fields, .. }) = located.node(literal) else {
+            return Err(TemporalCause::ClockWrite {
+                span: located.span(literal),
+            });
+        };
+        cut.literals.insert(literal);
+        let named: BTreeSet<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+        let omitted = write.places_below(&path).any(|(_, clock)| {
+            clock.path.get(path.len()).is_some_and(|step| match step {
+                PlaceStep::Field(component) => !named.contains(component.as_str()),
+                PlaceStep::Slot(_) | PlaceStep::Union(_) => false,
+            })
+        });
+        if omitted {
+            return Err(TemporalCause::ClockWrite {
+                span: located.span(literal),
+            });
+        }
+        for (name, initializer) in fields {
+            let mut below = path.clone();
+            below.push(PlaceStep::Field(name.clone()));
+            let place = write
+                .places_below(&path)
+                .find(|(_, clock)| clock.path == below)
+                .map(|(index, _)| index);
+            let bears = write.places_below(&below).next().is_some();
+            let fsl_forms::FieldInitializer::Value(value) = initializer else {
+                if place.is_some() || bears {
+                    return Err(TemporalCause::ClockWrite { span: write.span });
+                }
+                continue;
+            };
+            if let Some(index) = place {
+                if located.reads_clock(*value) {
+                    return Err(TemporalCause::ClockWrite { span: write.span });
+                }
+                let value_span = located.span(*value);
+                let constant = match located.constant(*value, write.clocks) {
+                    Ok(constant) => constant,
+                    Err(TemporalCause::ClockBoundNotConstant { .. }) => {
+                        return Err(TemporalCause::ClockWrite { span: value_span });
+                    }
+                    Err(cause) => return Err(cause),
+                };
+                let in_frame = write
+                    .clocks
+                    .fields
+                    .get(index)
+                    .is_some_and(|field| write.written.contains(&field.field));
+                if !in_frame {
+                    return Err(TemporalCause::ClockWrite { span: write.span });
+                }
+                cut.removed.insert(*value);
+                out.push((ClockId(index), constant, value_span));
+            } else if bears {
+                components_recursive(write, below, *value, cut, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// FR-356-AC-11: the stack-safe `components` returns, and cuts, what the
+    /// recursive body does over record literals that refuse at each point of
+    /// the walk.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_record_components_matches_recursive() {
+        let fixture = Fixture::new();
+        let field = |names: &[&str]| -> Vec<PlaceStep> {
+            names
+                .iter()
+                .map(|name| PlaceStep::Field((*name).to_owned()))
+                .collect()
+        };
+        let places = |fixture: &Fixture| {
+            vec![
+                fixture.place("a_c", field(&["a", "c"])),
+                fixture.place("b", field(&["b"])),
+            ]
+        };
+        type Build = Box<dyn Fn(&mut Tree) -> (Vec<ExprId>, bool)>;
+        // Each case: a record literal tree, the nodes that read a clock and
+        // whether the places exist.
+        let record = |t: &mut Tree, fields: Vec<(&str, Option<ExprId>)>| {
+            t.push(ExprNode::Record {
+                name: name("R"),
+                fields: fields
+                    .into_iter()
+                    .map(|(field, value)| {
+                        (
+                            field.to_owned(),
+                            value.map_or(
+                                fsl_forms::FieldInitializer::Null,
+                                fsl_forms::FieldInitializer::Value,
+                            ),
+                        )
+                    })
+                    .collect(),
+            })
+        };
+        let cases: Vec<(&str, bool, Build)> = vec![
+            (
+                "empty literal",
+                true,
+                Box::new(move |t| {
+                    record(t, vec![]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "a field left out",
+                true,
+                Box::new(move |t| {
+                    let one = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let inner = record(t, vec![("c", Some(c))]);
+                    record(t, vec![("a", Some(inner)), ("z", Some(one))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "an inner field left out",
+                true,
+                Box::new(move |t| {
+                    let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let inner = record(t, vec![]);
+                    record(t, vec![("a", Some(inner)), ("b", Some(b))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "a null clock component",
+                true,
+                Box::new(move |t| {
+                    let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    record(t, vec![("a", None), ("b", Some(b))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "a clock-bearing component that is no record",
+                true,
+                Box::new(move |t| {
+                    let a = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let b = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    record(t, vec![("a", Some(a)), ("b", Some(b))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "a clock component that reads a clock",
+                true,
+                Box::new(move |t| {
+                    let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let inner = record(t, vec![("c", Some(c))]);
+                    let b = t.push(ExprNode::Integer(Integer::from(2_u64)));
+                    record(t, vec![("a", Some(inner)), ("b", Some(b))]);
+                    (vec![b], true)
+                }),
+            ),
+            (
+                "a clock component that is no constant, nested",
+                true,
+                Box::new(move |t| {
+                    let c = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let inner = record(t, vec![("c", Some(c))]);
+                    let b = t.push(ExprNode::Integer(Integer::from(2_u64)));
+                    record(t, vec![("a", Some(inner)), ("b", Some(b))]);
+                    (vec![], true)
+                }),
+            ),
+            (
+                "no clock component, data only",
+                false,
+                Box::new(move |t| {
+                    let x = t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    let y = t.push(ExprNode::Integer(Integer::from(2_u64)));
+                    let inner = record(t, vec![("y", Some(y))]);
+                    record(
+                        t,
+                        vec![("x", Some(x)), ("inner", Some(inner)), ("nothing", None)],
+                    );
+                    (vec![], false)
+                }),
+            ),
+            (
+                "not a record",
+                true,
+                Box::new(move |t| {
+                    t.push(ExprNode::Integer(Integer::from(1_u64)));
+                    (vec![], true)
+                }),
+            ),
+        ];
+        let (mut accepted, mut refused) = (0, 0);
+        for (label, with_places, build) in &cases {
+            let mut tree = Tree::new();
+            let (reads, _) = build(&mut tree);
+            let form = tree.form();
+            let root = form.expression.root_id();
+            let places = if *with_places {
+                places(&fixture)
+            } else {
+                Vec::new()
+            };
+            let old = with_write(&fixture, &form, &reads, places.clone(), |write| {
+                let (mut cut, mut out) = (ResetCut::default(), Vec::new());
+                let result = components_recursive(write, Vec::new(), root, &mut cut, &mut out);
+                (result, cut.literals, cut.removed, out)
+            });
+            let new = with_write(&fixture, &form, &reads, places, |write| {
+                let (mut cut, mut out) = (ResetCut::default(), Vec::new());
+                let result = write.components(Vec::new(), root, &mut cut, &mut out);
+                (result, cut.literals, cut.removed, out)
+            });
+            assert_eq!(old, new, "{label}");
+            if old.0.is_ok() {
+                accepted += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        assert!(accepted >= 1 && refused >= 7, "{accepted} {refused}");
+    }
+
+    /// FR-356-AC-11: `components` of record literals 5,000 levels deep runs
+    /// on a 512 KiB stack and refuses at the innermost literal, which is
+    /// left empty. (The cost grows with the square of the depth, as each
+    /// level builds the path to its field.)
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_record_components_deep() {
+        const LEVELS: usize = 5_000;
+        on_small_stack(|| {
+            let fixture = Fixture::new();
+            let mut tree = Tree::new();
+            let mut at = tree.push(ExprNode::Record {
+                name: name("R"),
+                fields: Vec::new(),
+            });
+            let innermost = at;
+            for _ in 0..LEVELS {
+                at = tree.push(ExprNode::Record {
+                    name: name("R"),
+                    fields: vec![("a".to_owned(), fsl_forms::FieldInitializer::Value(at))],
+                });
+            }
+            let form = tree.form();
+            let root = form.expression.root_id();
+            // One place, `a` repeated `LEVELS` times and then `c`: every
+            // literal but the innermost holds a clock-bearing field `a`.
+            let mut path: Vec<PlaceStep> = vec![PlaceStep::Field("a".to_owned()); LEVELS];
+            path.push(PlaceStep::Field("c".to_owned()));
+            let place = fixture.place("deep", path);
+            let refusal = with_write(&fixture, &form, &[], vec![place], |write| {
+                let (mut cut, mut out) = (ResetCut::default(), Vec::new());
+                let result = write.components(Vec::new(), root, &mut cut, &mut out);
+                assert_eq!(cut.literals.len(), LEVELS + 1);
+                result
+            });
+            assert_eq!(
+                refusal,
+                Err(TemporalCause::ClockWrite {
+                    span: point(innermost.index())
+                })
+            );
+        });
     }
 }

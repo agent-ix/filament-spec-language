@@ -6,15 +6,16 @@
 use filament_exact::Rational;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::SourceIdentity;
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::check::{
-    ArithmeticOp, CaptureIndex, CheckCause, CheckRefusal, CheckedFunctionRef, CheckedGraph,
-    CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridActivation, HybridCause, HybridClock,
+    ArithmeticOp, CaptureIndex, CheckCause, CheckedFunctionRef, CheckedHybridClaim,
+    CheckedHybridModel, CompareOp, FslCheckedGraph, HybridActivation, HybridCause, HybridClock,
     HybridFormula, HybridHorizon, HybridInterval, HybridTerm, ModeIndex, PackageDeclarations,
-    ResetConstraint, TemporalProfile, TransitionIndex, VariableClass, VariableIndex,
+    ResetConstraint, SemanticCheckRefusal, TemporalProfile, TransitionIndex, VariableClass,
+    VariableIndex,
 };
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 
@@ -56,11 +57,13 @@ fn use_case() -> String {
     braking(INVARIANT, FLOW, TRANSITION, STOPPED_FLOW)
 }
 
-type Refusals = Vec<(CheckRefusal, Option<String>)>;
+type Refusals = Vec<(SemanticCheckRefusal, Option<String>)>;
 
 fn assemble(declarations: &str) -> (String, PackageDeclarations) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -81,7 +84,7 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
 }
 
 /// The checked graph, or every refusal with the source text it names.
-fn check(declarations: &str) -> Result<CheckedGraph, Refusals> {
+fn check(declarations: &str) -> Result<FslCheckedGraph, Refusals> {
     let (text, package) = assemble(declarations);
     let regions = package.regions();
     package
@@ -933,9 +936,9 @@ fn timed_claim(body: &str) -> String {
 fn timed_intervals_check_to_exact_rational_seconds_by_profile() {
     let interval = |text: &str| -> HybridInterval {
         let claim = claim_of(&timed_claim(text));
-        match claim.formula {
+        match &claim.formula {
             HybridFormula::Eventually(Some(interval), _)
-            | HybridFormula::Always(Some(interval), _) => interval,
+            | HybridFormula::Always(Some(interval), _) => interval.clone(),
             other => panic!("an interval: {other:?}"),
         }
     };
@@ -1128,4 +1131,304 @@ fn each_hybrid_claim_has_a_hybrid_dynamics_requirement_record() {
 
     // A hybrid declaration alone is no claim, so it has no record.
     assert!(records(&use_case()).is_empty());
+}
+
+/// Run `body` on a 512 KiB stack and require that it finishes.
+fn on_small_stack(body: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(body)
+        .expect("the thread starts")
+        .join()
+        .expect("the work does not overflow the stack");
+}
+
+#[trace("TC-902", "FR-356-AC-8")]
+#[test]
+fn a_deep_hybrid_term_drops_on_a_small_stack() {
+    on_small_stack(|| {
+        let mut term = HybridTerm::Boolean(true);
+        for depth in 0..100_000_usize {
+            term = match depth % 3 {
+                0 => HybridTerm::Not(Box::new(term)),
+                1 => HybridTerm::Logic(
+                    crate::check::LogicOp::And,
+                    Box::new(term),
+                    Box::new(HybridTerm::Boolean(false)),
+                ),
+                _ => HybridTerm::Call(CheckedFunctionRef::new(0), vec![term]),
+            };
+        }
+        drop(term);
+    });
+}
+
+#[trace("TC-902", "FR-356-AC-8")]
+#[test]
+fn a_deep_hybrid_formula_drops_on_a_small_stack() {
+    on_small_stack(|| {
+        let mut formula = HybridFormula::Holds(HybridTerm::Boolean(true));
+        for depth in 0..100_000_usize {
+            formula = match depth % 3 {
+                0 => HybridFormula::Not(Box::new(formula)),
+                1 => HybridFormula::Always(None, Box::new(formula)),
+                _ => HybridFormula::Until(
+                    None,
+                    Box::new(formula),
+                    Box::new(HybridFormula::Holds(HybridTerm::Boolean(false))),
+                ),
+            };
+        }
+        drop(formula);
+    });
+}
+
+/// What the derived `Debug` of [`HybridTerm`] and [`HybridFormula`] was: a
+/// derived mirror the hand-written text is compared with.
+#[derive(Debug)]
+#[allow(dead_code)]
+enum MirrorTerm {
+    Variable(VariableIndex),
+    ActivationVariable(VariableIndex),
+    Capture(CaptureIndex),
+    Constant(Rational),
+    Boolean(bool),
+    Negate(Box<MirrorTerm>),
+    Arithmetic(ArithmeticOp, Box<MirrorTerm>, Box<MirrorTerm>),
+    Compare(CompareOp, Box<MirrorTerm>, Box<MirrorTerm>),
+    Not(Box<MirrorTerm>),
+    Logic(crate::check::LogicOp, Box<MirrorTerm>, Box<MirrorTerm>),
+    Conditional(Box<MirrorTerm>, Box<MirrorTerm>, Box<MirrorTerm>),
+    Call(CheckedFunctionRef, Vec<MirrorTerm>),
+}
+
+#[derive(Debug)]
+#[allow(dead_code)]
+enum MirrorFormula {
+    Holds(MirrorTerm),
+    Not(Box<MirrorFormula>),
+    Logic(
+        crate::check::LogicOp,
+        Box<MirrorFormula>,
+        Box<MirrorFormula>,
+    ),
+    Always(Option<HybridInterval>, Box<MirrorFormula>),
+    Eventually(Option<HybridInterval>, Box<MirrorFormula>),
+    Until(
+        Option<HybridInterval>,
+        Box<MirrorFormula>,
+        Box<MirrorFormula>,
+    ),
+    Release(
+        Option<HybridInterval>,
+        Box<MirrorFormula>,
+        Box<MirrorFormula>,
+    ),
+    Historically(Option<HybridInterval>, Box<MirrorFormula>),
+    Once(Option<HybridInterval>, Box<MirrorFormula>),
+    Since(
+        Option<HybridInterval>,
+        Box<MirrorFormula>,
+        Box<MirrorFormula>,
+    ),
+    Triggered(
+        Option<HybridInterval>,
+        Box<MirrorFormula>,
+        Box<MirrorFormula>,
+    ),
+}
+
+fn mirror_term(term: &HybridTerm) -> MirrorTerm {
+    let boxed = |inner: &HybridTerm| Box::new(mirror_term(inner));
+    match term {
+        HybridTerm::Variable(index) => MirrorTerm::Variable(*index),
+        HybridTerm::ActivationVariable(index) => MirrorTerm::ActivationVariable(*index),
+        HybridTerm::Capture(index) => MirrorTerm::Capture(*index),
+        HybridTerm::Constant(value) => MirrorTerm::Constant(value.clone()),
+        HybridTerm::Boolean(value) => MirrorTerm::Boolean(*value),
+        HybridTerm::Negate(a) => MirrorTerm::Negate(boxed(a)),
+        HybridTerm::Arithmetic(op, a, b) => MirrorTerm::Arithmetic(*op, boxed(a), boxed(b)),
+        HybridTerm::Compare(op, a, b) => MirrorTerm::Compare(*op, boxed(a), boxed(b)),
+        HybridTerm::Not(a) => MirrorTerm::Not(boxed(a)),
+        HybridTerm::Logic(op, a, b) => MirrorTerm::Logic(*op, boxed(a), boxed(b)),
+        HybridTerm::Conditional(a, b, c) => MirrorTerm::Conditional(boxed(a), boxed(b), boxed(c)),
+        HybridTerm::Call(function, arguments) => {
+            MirrorTerm::Call(*function, arguments.iter().map(mirror_term).collect())
+        }
+    }
+}
+
+fn mirror_formula(formula: &HybridFormula) -> MirrorFormula {
+    let boxed = |inner: &HybridFormula| Box::new(mirror_formula(inner));
+    match formula {
+        HybridFormula::Holds(term) => MirrorFormula::Holds(mirror_term(term)),
+        HybridFormula::Not(a) => MirrorFormula::Not(boxed(a)),
+        HybridFormula::Logic(op, a, b) => MirrorFormula::Logic(*op, boxed(a), boxed(b)),
+        HybridFormula::Always(i, a) => MirrorFormula::Always(i.clone(), boxed(a)),
+        HybridFormula::Eventually(i, a) => MirrorFormula::Eventually(i.clone(), boxed(a)),
+        HybridFormula::Until(i, a, b) => MirrorFormula::Until(i.clone(), boxed(a), boxed(b)),
+        HybridFormula::Release(i, a, b) => MirrorFormula::Release(i.clone(), boxed(a), boxed(b)),
+        HybridFormula::Historically(i, a) => MirrorFormula::Historically(i.clone(), boxed(a)),
+        HybridFormula::Once(i, a) => MirrorFormula::Once(i.clone(), boxed(a)),
+        HybridFormula::Since(i, a, b) => MirrorFormula::Since(i.clone(), boxed(a), boxed(b)),
+        HybridFormula::Triggered(i, a, b) => {
+            MirrorFormula::Triggered(i.clone(), boxed(a), boxed(b))
+        }
+    }
+}
+
+/// One term of every variant, and the term nested under another.
+fn every_term() -> Vec<HybridTerm> {
+    let leaf = || Box::new(HybridTerm::Constant(rational(7, 3)));
+    let base = vec![
+        variable(2),
+        HybridTerm::ActivationVariable(VariableIndex::new(1)),
+        HybridTerm::Capture(CaptureIndex::new(0)),
+        constant(5),
+        HybridTerm::Boolean(true),
+        HybridTerm::Negate(leaf()),
+        HybridTerm::Arithmetic(ArithmeticOp::Div, leaf(), Box::new(variable(1))),
+        HybridTerm::Compare(CompareOp::Ge, Box::new(variable(0)), leaf()),
+        HybridTerm::Not(Box::new(HybridTerm::Boolean(false))),
+        HybridTerm::Logic(
+            crate::check::LogicOp::Implies,
+            Box::new(HybridTerm::Boolean(true)),
+            Box::new(HybridTerm::Boolean(false)),
+        ),
+        HybridTerm::Conditional(
+            Box::new(HybridTerm::Boolean(true)),
+            leaf(),
+            Box::new(variable(3)),
+        ),
+        HybridTerm::Call(CheckedFunctionRef::new(4), vec![variable(0), constant(1)]),
+        HybridTerm::Call(CheckedFunctionRef::new(5), Vec::new()),
+    ];
+    let mut all = base.clone();
+    all.extend(
+        base.into_iter()
+            .map(|inner| HybridTerm::Negate(Box::new(inner))),
+    );
+    all
+}
+
+fn every_formula() -> Vec<HybridFormula> {
+    let atom = || Box::new(holds_below_30());
+    let interval = || Some(closed(0, 10));
+    let mut all: Vec<HybridFormula> = every_term().into_iter().map(HybridFormula::Holds).collect();
+    all.extend([
+        HybridFormula::Not(atom()),
+        HybridFormula::Logic(crate::check::LogicOp::Or, atom(), atom()),
+        HybridFormula::Always(interval(), atom()),
+        HybridFormula::Eventually(None, atom()),
+        HybridFormula::Until(interval(), atom(), atom()),
+        HybridFormula::Release(None, atom(), atom()),
+        HybridFormula::Historically(interval(), atom()),
+        HybridFormula::Once(None, atom()),
+        HybridFormula::Since(interval(), atom(), atom()),
+        HybridFormula::Triggered(None, atom(), atom()),
+    ]);
+    let nested: Vec<_> = all
+        .iter()
+        .map(|inner| HybridFormula::Always(interval(), Box::new(inner.clone())))
+        .collect();
+    all.extend(nested);
+    all
+}
+
+fn deep_term(depth: usize) -> HybridTerm {
+    (0..depth).fold(HybridTerm::Boolean(true), |term, level| match level % 3 {
+        0 => HybridTerm::Not(Box::new(term)),
+        1 => HybridTerm::Logic(
+            crate::check::LogicOp::And,
+            Box::new(term),
+            Box::new(HybridTerm::Boolean(false)),
+        ),
+        _ => HybridTerm::Call(CheckedFunctionRef::new(0), vec![term]),
+    })
+}
+
+fn deep_formula(depth: usize) -> HybridFormula {
+    (0..depth).fold(
+        HybridFormula::Holds(deep_term(3)),
+        |formula, level| match level % 3 {
+            0 => HybridFormula::Not(Box::new(formula)),
+            1 => HybridFormula::Always(None, Box::new(formula)),
+            _ => HybridFormula::Until(
+                None,
+                Box::new(formula),
+                Box::new(HybridFormula::Holds(HybridTerm::Boolean(false))),
+            ),
+        },
+    )
+}
+
+/// FR-356-AC-11: a hybrid term and formula write the text the derived
+/// `Debug` wrote in the plain, alternate and hexadecimal forms, and a term
+/// and a formula 100,000 levels deep write theirs on a 512 KiB stack.
+#[trace("TC-902", "FR-356-AC-11")]
+#[test]
+fn stack_safe_debug_hybrid() {
+    let terms = every_term();
+    let formulas = every_formula();
+    assert!(terms.len() > 20 && formulas.len() > 40);
+    for term in &terms {
+        let mirror = mirror_term(term);
+        assert_eq!(format!("{term:?}"), format!("{mirror:?}"));
+        assert_eq!(format!("{term:#?}"), format!("{mirror:#?}"));
+        assert_eq!(format!("{term:x?}"), format!("{mirror:x?}"));
+        assert_eq!(format!("{term:X?}"), format!("{mirror:X?}"));
+    }
+    for formula in &formulas {
+        let mirror = mirror_formula(formula);
+        assert_eq!(format!("{formula:?}"), format!("{mirror:?}"));
+        assert_eq!(format!("{formula:#?}"), format!("{mirror:#?}"));
+        assert_eq!(format!("{formula:x?}"), format!("{mirror:x?}"));
+        assert_eq!(format!("{formula:X?}"), format!("{mirror:X?}"));
+    }
+    on_small_stack(|| {
+        let term = deep_term(100_000);
+        assert!(format!("{term:?}").len() > 100_000);
+        let formula = deep_formula(100_000);
+        assert!(format!("{formula:?}").len() > 100_000);
+    });
+}
+
+/// FR-356-AC-11: the iterative clone of a term and a formula equals the
+/// value it copies.
+#[trace("FR-356-AC-11")]
+#[test]
+fn stack_safe_hybrid_clone_matches_the_original() {
+    for term in every_term() {
+        assert_eq!(term.clone(), term);
+    }
+    for formula in every_formula() {
+        assert_eq!(formula.clone(), formula);
+    }
+}
+
+/// FR-356-AC-11: a claim whose formula, guard and capture nest 100,000
+/// levels deep clones on a 512 KiB stack. `Eq` of a deep claim stays the
+/// derived recursion: no public route compares one (decision D3).
+#[trace("TC-902", "FR-356-AC-11")]
+#[test]
+fn stack_safe_hybrid_claim_clone() {
+    let claim = claim_of(&slow_enough("always [0, 10] holds(h.v < 30)"));
+    on_small_stack(move || {
+        let claim = CheckedHybridClaim {
+            formula: deep_formula(100_000),
+            activation: HybridActivation::Each {
+                parameter: filament_exact::Identifier::new("q").expect("an identifier"),
+                guard: Some(deep_term(100_000)),
+            },
+            captures: vec![crate::check::HybridCapture {
+                name: filament_exact::Identifier::new("c").expect("an identifier"),
+                ty: filament_exact::ValueType::Boolean,
+                value: deep_term(100_000),
+            }],
+            ..claim
+        };
+        let copy = claim.clone();
+        assert_eq!(copy.captures.len(), 1);
+        assert!(matches!(copy.formula, HybridFormula::Not(_)));
+    });
 }

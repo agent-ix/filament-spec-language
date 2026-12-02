@@ -7,9 +7,7 @@
 //! part of a valid certificate.
 
 use filament_exact::Cancel;
-use fsl_analyze::zone_check::{
-    certificate_item, settle_zone_check, ZoneCheckLimits, ZoneCheckOutcome, ZoneItem,
-};
+use fsl_analyze::zone_check::{settle_zone_check, ZoneCheckLimits, ZoneCheckOutcome, ZoneItem};
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay::{
     CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRejection,
@@ -20,11 +18,16 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::trace;
 
-use crate::timed_world::{document, world, World, DENSE};
+use crate::certificate_rejection_support::{state_locus, written_cause};
+use crate::component_certificate::assert_written_rejection;
+use crate::provider_schema_support::{assert_valid, provider_definition};
+use crate::timed_world::{document, family_world, world, World, DENSE};
 use crate::zone_replay::{fault, lock_resetting};
 use crate::zone_search::{
     check, claim, deadlock, lock, proved, quiet, rpc, Certificate, Outcome, INFINITE, SUBJECT,
 };
+
+mod forged_obligation;
 
 /// `NoLateReply` over `Rpc` with `T = 4 ms`, proved, with its certificate.
 fn no_late_reply() -> (crate::timed_world::World, Certificate) {
@@ -49,15 +52,18 @@ fn a_safety_certificate_rejects_an_unexpected_non_zeno_member() {
     );
 }
 
-fn verdict(world: &crate::timed_world::World, certificate: &Certificate) -> ZoneCertificateVerdict {
+pub(crate) fn verdict(
+    world: &crate::timed_world::World,
+    certificate: &Certificate,
+) -> ZoneCertificateVerdict {
     check(world, certificate, CertificateCheckLimits::default()).expect("the check runs")
 }
 
-fn rejected(rule: CertificateRule, at: CertificateLocus) -> ZoneCertificateVerdict {
+pub(crate) fn rejected(rule: CertificateRule, at: CertificateLocus) -> ZoneCertificateVerdict {
     ZoneCertificateVerdict::Rejected(CertificateRejection { rule, at })
 }
 
-fn node(index: usize) -> CertificateLocus {
+pub(crate) fn node(index: usize) -> CertificateLocus {
     CertificateLocus::ZoneNode {
         node: u64::try_from(index).expect("a small index"),
     }
@@ -142,6 +148,59 @@ fn the_search_certificates_are_accepted() {
     );
 }
 
+/// ADR-018 V-6: the core refuses a certificate when a reached timed
+/// successor relation contains a refused operation guard.
+#[trace("FR-245-AC-13")]
+#[test]
+fn a_refused_timed_guard_does_not_supply_certificate_edges() {
+    let (base, certificate) = no_late_reply();
+    let claim = "temporal NoLateReply using inf over (c: M::Call) clock \"model-steps\" on origin \
+         { always holds(not c.late) }\n";
+    let body = crate::analyze_family_support::rpc_body_with(4, ">= 1", ">=", claim).replace(
+        "not self.inflight and (self.phase = 2 or self.phase = 3)",
+        "narrow(self.phase + 3) >= 0",
+    );
+    let body = format!(
+        "function narrow using v(n: Integer): Int[0, 2] pure {{ n }}\n\
+         function undefined_remainder using v(n: Integer): Integer pure {{ 6 mod n }}\n\
+         pre UndefinedSend using v on M::Call::send {{ undefined_remainder(self.phase) >= 0 }}\n{body}"
+    );
+    let refused = crate::timed_world::world_with_mode(
+        &crate::zone_search::rpc_document(),
+        &format!("{}{}", crate::zone_search::TIMED, INFINITE),
+        &body,
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    assert_eq!(
+        base.package.graph().temporal_clauses()[0].clause().name(),
+        "NoLateReply"
+    );
+    let system = refused.system();
+    let timed = TimedSystem::new(&system, "M").expect("the refused timed model");
+    let expansion = timed
+        .guarded_expansion(timed.initial().remove(0).discrete())
+        .expect("the initial state expands");
+    assert!(expansion.undefined.is_some(), "one guard is undefined");
+    assert!(expansion.refused.is_some(), "another guard is refused");
+    let clause_node = &refused.package.graph().temporal_clauses()[0];
+    let check = fsl_replay::check_zone_certificate(
+        fsl_replay::ZoneCertificateRequest {
+            subject: fsl_replay::checked_subject(&(refused.request()), Vec::new())
+                .expect("the zone subject names its package"),
+            model: "M",
+            max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            item: fsl_replay::CertifiedItem::Clause {
+                claim: fsl_replay::node_occurrence(clause_node),
+            },
+        },
+        &certificate.obligation,
+        &certificate,
+        CertificateCheckLimits::default(),
+        &Cancel::new(),
+    );
+    assert_eq!(check, Ok(rejected(CertificateRule::BadState, node(0))));
+}
+
 /// Part of FR-245-AC-2 and FR-245-AC-7 (TC-700, TC-1197): each tampering of
 /// `NoLateReply`'s certificate is rejected at its rule and locus. Removing
 /// a node leaves the first edge that named it `SuccessorMissing` at that
@@ -152,7 +211,7 @@ fn the_search_certificates_are_accepted() {
 /// initial state is `InitialMissing` at that state. The backward edge and
 /// the component reason are tampered in `crate::zone_live_certificate`;
 /// the bad node is FR-245-AC-5's, over `Lock`.
-#[trace("TC-700", "TC-1197")]
+#[trace("TC-700", "TC-1197", "FR-245-AC-7")]
 #[test]
 fn each_tampering_is_rejected_at_its_rule_and_locus() {
     let (world, certificate) = no_late_reply();
@@ -226,6 +285,16 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         panic!("the initial discrete state's locus");
     };
     assert_eq!(state_key, certificate.nodes[0].state_key.clone());
+    let written = state_locus(&state_key);
+    assert_written_rejection(
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+            rule: CertificateRule::InitialMissing,
+            at: CertificateLocus::ModelState(state_key),
+        }),
+        "initial-missing",
+        "StateLocus",
+        &written,
+    );
 }
 
 /// Part of FR-245-AC-3 (TC-700): `NoLateReply`'s certificate checked for the
@@ -234,7 +303,7 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
 /// limit and value, and with `max_certificate_bytes` 1 at that one. Not
 /// covered: the source edit, whose FR-098 recompile waits on S4 writing a
 /// timed model's members (QSL-580).
-#[trace("TC-700")]
+#[trace("TC-700", "FR-245-AC-3")]
 #[test]
 fn identity_and_budgets_are_checked_first() {
     let (world, certificate) = no_late_reply();
@@ -245,13 +314,13 @@ fn identity_and_budgets_are_checked_first() {
     };
     let refusal = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        certificate_item,
         &certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -344,7 +413,13 @@ fn a_locked_node_is_checked_for_divergence() {
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let start = timed.initial().remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
-        system.state_key(state).expect("a state key").1
+        system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("a state key")
+            .1
     };
     let a = key(start.discrete());
     let (_, gone) = timed
@@ -391,21 +466,47 @@ fn a_locked_node_is_checked_for_divergence() {
 }
 
 /// FR-245-AC-7 (TC-1197): the zone loci are written in FSpec FR-331's
-/// `{node}`, `{edge}`, `{component}` and `{member}` forms, each index a
-/// `U64String`.
+/// `{node}`, `{edge}`, `{component}` and `{member}` forms, each index an
+/// integer `Count`, and FR-331's schema admits each written cause and not
+/// its decimal-string index.
 #[trace("TC-1197", "FR-245-AC-7")]
 #[test]
 fn zone_loci_are_written_in_their_fr331_forms() {
-    for (locus, written) in [
-        (node(3), serde_json::json!({"node": "3"})),
+    let schema = provider_definition("CertificateRejected");
+    for (rule, spelled, locus, member, index) in [
+        (CertificateRule::BadState, "bad-state", node(3), "node", 3),
         (
-            CertificateLocus::ZoneEdge { edge: 7 },
-            serde_json::json!({"edge": "7"}),
+            CertificateRule::BackwardEdge,
+            "backward-edge",
+            CertificateLocus::ZoneEdge {
+                edge: 7,
+                verdict: None,
+            },
+            "edge",
+            7,
         ),
         (
+            CertificateRule::WitnessFails,
+            "witness-fails",
             CertificateLocus::ZoneComponent { component: 0 },
-            serde_json::json!({"component": "0"}),
+            "component",
+            0,
         ),
+    ] {
+        let mut cause = written_cause(TerminalValue::Inconclusive(
+            InconclusiveCause::CertificateRejected { rule, at: locus },
+        ));
+        assert_eq!(
+            cause,
+            serde_json::json!(
+                {"type": "certificate-rejected", "rule": spelled, "at": {member: index}}
+            )
+        );
+        assert_valid(&schema, &cause, spelled);
+        cause["at"][member] = serde_json::json!(index.to_string());
+        assert!(!schema.is_valid(&cause), "{cause}");
+    }
+    for (locus, written) in [
         (
             CertificateLocus::CertificateMember(CertificateMember::Bounds),
             serde_json::json!({"member": "bounds"}),
@@ -504,7 +605,7 @@ fn a_settles_proof_settles_through_the_core_checker() {
 
 /// `certificate` with its obligation renamed to `world`'s first clause, so
 /// it is checked as a proof of that clause.
-fn retarget(mut certificate: Certificate, world: &World) -> Certificate {
+pub(crate) fn retarget(mut certificate: Certificate, world: &World) -> Certificate {
     certificate.obligation = ItemObligation {
         subject: SUBJECT,
         kind: ObligationKind::Authored(fsl_replay::node_occurrence(
@@ -515,7 +616,7 @@ fn retarget(mut certificate: Certificate, world: &World) -> Certificate {
     certificate
 }
 
-fn summary(outcome: &Outcome) -> &'static str {
+pub(crate) fn summary(outcome: &Outcome) -> &'static str {
     match outcome {
         ZoneCheckOutcome::Holds { .. } => "Holds",
         ZoneCheckOutcome::HoldsReduced { .. } => "HoldsReduced",
@@ -529,7 +630,7 @@ fn summary(outcome: &Outcome) -> &'static str {
 /// `flip` moves phase 0 to 1, or with `nondet` to 1 or 2, under one
 /// transition identity; `back` returns from 1. The claim is `always
 /// holds(not (c.phase = 2))`.
-fn flip(nondet: bool) -> World {
+pub(crate) fn flip(nondet: bool) -> World {
     let post = if nondet {
         "self.phase = 1 or self.phase = 2"
     } else {
@@ -607,7 +708,7 @@ fn a_deadlock_is_not_hidden_by_coverage() {
 
 /// `go` needs `x >= 2 ms` to leave phase 0, where with `invariant` time is
 /// held to `x <= 1 ms`, so every behaviour is time-locked.
-fn stuck(invariant: bool) -> World {
+pub(crate) fn stuck(invariant: bool) -> World {
     let held = if invariant {
         "time invariant Stuck when { self.phase = 0 } { self.x <= 1 ms }\n"
     } else {
@@ -712,7 +813,13 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let start = timed.initial().remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
-        system.state_key(state).expect("a key").1
+        system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("a key")
+            .1
     };
     let (_, gone) = timed
         .steps(&start)
@@ -891,13 +998,13 @@ fn an_identity_mismatch_names_both_identities() {
     let (world, certificate) = no_late_reply();
     let refusal = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &certificate.obligation,
-        certificate_item,
         &certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -1034,14 +1141,37 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
         }
     }
     let mut owned = std::collections::BTreeSet::new();
+    // Only certificate-owned definitions contribute member loci. References
+    // into identities and domain values retain their own closed vocabularies.
     for definition in [
         "ProbabilityCertificate",
+        "LegacyProbabilityCertificate",
         "ZoneCertificate",
         "CertificateIdentity",
         "DbmBound",
         "ComponentReason",
         "RefinementPart",
         "ProbabilityProductKey",
+        "DelayLongRunCertificate",
+        "DelayLongRunObjective",
+        "DelayLongRunRealization",
+        "DelayLongRunAnchor",
+        "DelayLongRunValueRow",
+        "DelayLongRunPolicyRow",
+        "DelayLongRunAction",
+        "DelayLongRunPostState",
+        "DelayLongRunRawKey",
+        "ProbabilityConditional",
+        "RegionCornerCertificate",
+        "RegionCornerObjective",
+        "RegionCornerRealization",
+        "RegionCornerPolicyRow",
+        "RegionCornerAction",
+        "RegionCornerPostState",
+        "RegionCornerRawKey",
+        "RegionCornerControl",
+        "RegionCornerGiven",
+        "RegionCornerDue",
     ] {
         let definition = schema["$defs"]
             .get(definition)
@@ -1137,4 +1267,238 @@ fn a_strict_guard_at_the_reset_value_is_not_an_advancing_cycle() {
         }
         other => panic!("a Zeno loop is not an admitted witness: {other:?}"),
     }
+}
+
+/// A `ping` step guarded by `y <= 0` resets `x` but never resets `y`.
+/// Although `x <= 1 ms` permits time before the reset, the guard on `y`
+/// forces every repeated `ping` step to take zero time. The cycle is not an
+/// admitted time-divergent witness.
+#[trace("FR-245-AC-2")]
+#[test]
+fn a_guard_on_a_never_reset_clock_is_not_an_advancing_cycle() {
+    let world = quiet(
+        &["x", "y"],
+        &[
+            ("ping", &["x"]),
+            ("go", &["phase"]),
+            ("tock", &["phase", "x"]),
+        ],
+        "",
+        DENSE,
+        "pre Ping using v on M::Call::ping { self.phase = 0 and self.y <= 0 ms }\n\
+         post Pinged using v on M::Call::ping { self.x = 0 ms }\n\
+         pre Go using v on M::Call::go { self.phase = 0 }\n\
+         post Gone using v on M::Call::go { self.phase = 1 }\n\
+         pre Tock using v on M::Call::tock { self.phase = 1 and self.x >= 1 ms }\n\
+         post Tocked using v on M::Call::tock { self.phase = 0 and self.x = 0 ms }\n\
+         time invariant Bounded when { true } { self.x <= 1 ms }\n",
+    );
+    let certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
+    assert_eq!(
+        verdict(&world, &certificate),
+        ZoneCertificateVerdict::Accepted
+    );
+    let ping = certificate
+        .edges
+        .iter()
+        .position(|edge| {
+            edge.from == edge.to
+                && edge
+                    .transition
+                    .as_ref()
+                    .is_some_and(|step| step.operation().contains("Call/ping\""))
+        })
+        .expect("a ping self-loop");
+    let start = certificate.initials[0];
+    let goal = certificate.edges[ping].from;
+    let mut reach: std::collections::BTreeMap<usize, Vec<usize>> =
+        std::collections::BTreeMap::new();
+    reach.insert(start, Vec::new());
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some(node) = queue.pop_front() {
+        for (index, edge) in certificate.edges.iter().enumerate() {
+            if edge.from == node && !reach.contains_key(&edge.to) {
+                let mut path = reach[&node].clone();
+                path.push(index);
+                reach.insert(edge.to, path);
+                queue.push_back(edge.to);
+            }
+        }
+    }
+    let path = reach.remove(&goal).expect("the loop is reachable");
+    let mut zeno = certificate;
+    zeno.admitted = Some(fsl_replay::DivergenceWitness {
+        start,
+        path,
+        target: DivergentTarget::Cycle(vec![ping]),
+    });
+    match verdict(&world, &zeno) {
+        ZoneCertificateVerdict::Rejected(CertificateRejection { rule, .. }) => {
+            assert_eq!(rule, CertificateRule::WitnessFails);
+        }
+        other => panic!("a Zeno loop is not an admitted witness: {other:?}"),
+    }
+}
+
+/// `alpha` (every held element's `x` at most 0) and `go` (at least 5 ms)
+/// enter phase 1, which `y <= 1 ms` bounds and `tick` leaves; `work` needs
+/// phase `from` and `x >= 5 ms`. `ts` declares no maximum, so every read of
+/// `x` is in a quantifier family.
+fn family_gate(from: u8) -> World {
+    family_world(
+        &["ts"],
+        &["y"],
+        &[
+            ("alpha", &["phase", "y"]),
+            ("go", &["phase", "y"]),
+            ("tick", &["phase"]),
+            ("work", &["phase"]),
+        ],
+        INFINITE,
+        &format!(
+            "pre Early using v on M::Call::alpha {{ self.phase = 0 and forall(e in self.ts: e.x <= 0 ms) }}\n\
+             post Earlied using v on M::Call::alpha {{ self.phase = 1 and self.y = 0 ms }}\n\
+             pre Late using v on M::Call::go {{ self.phase = 0 and forall(e in self.ts: e.x >= 5 ms) }}\n\
+             post Lated using v on M::Call::go {{ self.phase = 1 and self.y = 0 ms }}\n\
+             pre Rest using v on M::Call::tick {{ self.phase = 1 }}\n\
+             post Rested using v on M::Call::tick {{ self.phase = 3 }}\n\
+             pre Bad using v on M::Call::work {{ self.phase = {from} and forall(e in self.ts: e.x >= 5 ms) }}\n\
+             post Badded using v on M::Call::work {{ self.phase = 2 }}\n\
+             time invariant Brief when {{ self.phase = 1 }} {{ self.y <= 1 ms }}\n\
+             temporal NoTwo using inf over (c: M::Call) clock \"model-steps\" on origin \
+             {{ always holds(not (c.phase = 2)) }}\n"
+        ),
+    )
+}
+
+/// FR-245 over FR-230 "Family parts" (ADR-026 EZ-4): the checker's LU
+/// bounds include the constants inside a quantifier family. `x` of each
+/// element of `ts` is compared with 5 from below (`go`, `work`) and with 0
+/// from above (`alpha`); with one live element at most, `x` takes the first
+/// two places and `y` the third.
+///
+/// The property is false over `family_gate(1)`: `go` enters phase 1 with
+/// `x >= 5`, where `work` is enabled. The proof of the sibling, whose `work`
+/// needs phase 2, is forged for it: `go` is pointed at `alpha`'s phase-1
+/// node (`x <= 1`, where `work` is disabled), which covers `go`'s successor
+/// only if `x` has no bounds, and the nodes left unreached are dropped.
+#[trace("TC-700", "FR-245-AC-2")]
+#[trace("TC-1197", "FR-245-AC-7")]
+#[test]
+fn bounds_below_a_quantifier_family_constant_are_rejected() {
+    let real = family_gate(1);
+    assert_eq!(summary(&family_claim(&real)), "Violated");
+    let sibling = family_gate(2);
+    let honest = proved(family_claim(&sibling));
+    let bound = |value: i64| Some(filament_exact::Integer::from(value));
+    assert_eq!(honest.scale, filament_exact::Integer::from(1_i64));
+    assert_eq!(honest.lu_bounds.lower, [bound(5), bound(5), bound(0)]);
+    assert_eq!(honest.lu_bounds.upper, [bound(0), bound(0), bound(1)]);
+    assert_eq!(
+        family_verdict(&sibling, &honest),
+        ZoneCertificateVerdict::Accepted
+    );
+    let bounds = rejected(
+        CertificateRule::Malformed,
+        CertificateLocus::CertificateMember(CertificateMember::Bounds),
+    );
+
+    // Node 0 is the initial node, 1 follows `alpha`, 2 follows `go`, and 3
+    // and 4 follow `tick` from each.
+    let step = |certificate: &Certificate, from: usize, to: usize| {
+        certificate
+            .edges
+            .iter()
+            .position(|edge| edge.from == from && edge.to == to)
+            .expect("the edge")
+    };
+    assert_eq!(honest.nodes.len(), 5);
+    let mut forged = retarget(honest, &real);
+    let go = step(&forged, 0, 2);
+    forged.edges[go].to = 1;
+    step(&forged, 2, 4);
+    let mut forged = without_node(&without_node(&forged, 4), 2);
+    for place in [0, 1] {
+        forged.lu_bounds.lower[place] = None;
+        forged.lu_bounds.upper[place] = None;
+    }
+    assert_eq!(family_verdict(&real, &forged), bounds);
+    // One family bound alone, one below its constant.
+    for (lower, value) in [(true, 4), (false, -1)] {
+        let mut lowered = proved(family_claim(&sibling));
+        let side = if lower {
+            &mut lowered.lu_bounds.lower
+        } else {
+            &mut lowered.lu_bounds.upper
+        };
+        side[1] = bound(value);
+        assert_eq!(family_verdict(&sibling, &lowered), bounds, "{lower}");
+    }
+}
+
+/// A quantifier family's live places: one clock field and two live clocks,
+/// the receiver's `y` and one element's `x`.
+const FAMILY_CLOCKS: std::num::NonZeroU64 = std::num::NonZeroU64::MIN.saturating_add(1);
+
+/// [`claim`] over a timed subject of at most [`FAMILY_CLOCKS`] live clocks.
+fn family_claim(world: &World) -> Outcome {
+    claim_within(world, FAMILY_CLOCKS)
+}
+
+/// [`claim`] over a timed subject of at most `max_clocks` live clocks.
+pub(crate) fn claim_within(world: &World, max_clocks: std::num::NonZeroU64) -> Outcome {
+    let system = world.system();
+    let timed = TimedSystem::with_max_clocks(&system, "M", max_clocks).expect("a timed subject");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let letters = system.clause_letters(node).expect("letters");
+    fsl_analyze::zone_check::check_timed_model(
+        fsl_analyze::zone_check::ZoneCheckRequest {
+            subject: &timed,
+            item: fsl_analyze::zone_check::ZoneCheckItem::Clause {
+                clause: node.clause(),
+                letters: &letters,
+            },
+            obligation: ItemObligation {
+                subject: SUBJECT,
+                kind: ObligationKind::Authored(fsl_replay::node_occurrence(node)),
+                reductions: fsl_route::reductions::ObligationReductions::default(),
+            },
+            limits: ZoneCheckLimits::default(),
+            reductions: &fsl_route::reductions::Reductions::default(),
+        },
+        &Cancel::new(),
+    )
+    .expect("EN-6 takes the claim")
+}
+
+/// The core's verdict on `certificate` for `world`'s clause under
+/// [`FAMILY_CLOCKS`].
+fn family_verdict(world: &World, certificate: &Certificate) -> ZoneCertificateVerdict {
+    verdict_within(world, FAMILY_CLOCKS, certificate)
+}
+
+/// The core's verdict on `certificate` for `world`'s clause over at most
+/// `max_clocks` live clocks.
+pub(crate) fn verdict_within(
+    world: &World,
+    max_clocks: std::num::NonZeroU64,
+    certificate: &Certificate,
+) -> ZoneCertificateVerdict {
+    let node = &world.package.graph().temporal_clauses()[0];
+    fsl_replay::check_zone_certificate(
+        fsl_replay::ZoneCertificateRequest {
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
+            model: "M",
+            max_clocks,
+            item: fsl_replay::CertifiedItem::Clause {
+                claim: fsl_replay::node_occurrence(node),
+            },
+        },
+        &certificate.obligation,
+        certificate,
+        CertificateCheckLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("the check runs")
 }

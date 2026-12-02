@@ -25,11 +25,12 @@ use filament_semantic_value::location::{
 
 fn channel_connection_model() -> fsl_semantics::model::intake::SelectedModel {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_foundation::Span;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        ComponentRecord, DomainPackage, DomainPackageRecord, DomainPackageRef, EndpointRecord,
-        Multiplicity, ObjectTypeRecord, PortDirection, RelationshipDirection, RelationshipEnd,
+        ComponentRecord, DomainPackage, DomainPackageRecord, EndpointRecord, Multiplicity,
+        ObjectTypeRecord, PortDirection, RelationshipDirection, RelationshipEnd,
         RelationshipRecord,
     };
     use fsl_semantics::model::intake::SelectedModel;
@@ -139,6 +140,7 @@ fn channel_connection_model() -> fsl_semantics::model::intake::SelectedModel {
 #[ix_trace_rs::trace("FR-897-AC-1", "TC-2533")]
 #[test]
 fn a_channel_emits_only_its_declared_connection_reference() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = "language \"ix:native\" edition \"1-draft\";\n\
         profile p = \"filament.protocol.finite-global/v1\";\n\
         model M = \"example/channel-connection\";\n\
@@ -152,6 +154,7 @@ fn a_channel_emits_only_its_declared_connection_reference() {
         finish Closed as (closed: Boolean) { true };\n\
         }";
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:protocol-connection"),
         "protocol.native",
         text.as_bytes(),
@@ -392,6 +395,222 @@ fn children_of(envelope: &mut Value, position: usize) -> &mut Vec<Value> {
         .expect("children")
 }
 
+fn bound_value_mut<'a>(term: &'a mut Value, name: &str) -> &'a mut Value {
+    let members = if term["term"] == "application" {
+        term["arguments"]
+            .as_array_mut()
+            .expect("application arguments")
+    } else {
+        term["members"].as_array_mut().expect("group members")
+    };
+    &mut members
+        .iter_mut()
+        .find(|member| member["name"] == name)
+        .unwrap_or_else(|| panic!("the authentic binding {name}"))["value"]
+}
+
+fn compensation_wire(source: &str) -> (Value, Vec<u8>) {
+    let document = crate::emit::tests::wire_bytes(&tc1070::document()).unwrap();
+    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let graph = assemble_with_models(source.as_bytes(), &packages)
+        .expect("the compensation fixture assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .expect("the compensation fixture checks");
+    let emission =
+        emit_checked(&CheckedPackage::link(graph)).expect("the compensation fixture emits");
+    assert!(emission.omitted.is_empty());
+    let wire = wire(&emission);
+    assert!(
+        matches!(read_protocol_over(&wire, &document), Read::Verified { .. }),
+        "the original package admits"
+    );
+    (wire, document)
+}
+
+/// Malformed template rows fail whole-package admission before execution.
+#[trace("FR-1048-AC-3", "TC-3215")]
+#[test]
+fn package_protocol_forms_malformed_compensation_rows_are_not_admitted() {
+    let (wire, document) = compensation_wire(tc1070::SOURCE);
+    let at = position(&wire, control(&wire, &["Refunds", "compensate", "Refund"]));
+    let mut missing = wire.clone();
+    missing["semantic_graph"]["nodes"][at]["body"]["arguments"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|member| member["name"] != "recovery");
+    redepend(&mut missing, at);
+    assert_refused_at(
+        read_protocol_over(&missing, &document),
+        CheckedPackageRefusalCode::MalformedWire,
+        None,
+        &format!("/semantic_graph/nodes/{at}"),
+    );
+
+    let mut zero = wire.clone();
+    let attempts = bound_value_mut(&mut zero["semantic_graph"]["nodes"][at]["body"], "attempts");
+    bound_value_mut(attempts, "maximum")["value"] = json!("0");
+    let refusal = assert_refused_at(
+        read_protocol_over(&zero, &document),
+        CheckedPackageRefusalCode::IllTyped,
+        Some(CheckedPackageRefusalCause::TypeMismatch),
+        &format!("/semantic_graph/nodes/{at}/body/arguments/9/value/members/0/value"),
+    );
+    assert!(
+        matches!(refusal.protocol_detail.as_deref(), Some(filament_contract_model::CheckedProtocolRefusalDetail::Interval { member, .. }) if member.as_ref() == "attempts")
+    );
+}
+
+/// Quorum count shape and range are reader admission facts.
+#[trace("FR-1048-AC-7", "TC-3215")]
+#[test]
+fn package_protocol_forms_invalid_quorum_counts_are_not_admitted() {
+    let lowered = emitted(&flow("sequence Main { parallel Par { branch a sequence A {} branch b sequence B {} } join quorum(1) [a,b] outstanding cancel; }"));
+    let at = position(&lowered.wire, run_control(&lowered.wire, "Par"));
+    for count in ["0", "3"] {
+        let mut wire = lowered.wire.clone();
+        let join = bound_value_mut(&mut wire["semantic_graph"]["nodes"][at]["body"], "join");
+        bound_value_mut(join, "count")["value"] = json!(count);
+        assert_refused_at(
+            read_protocol(&wire),
+            CheckedPackageRefusalCode::InvalidPackage,
+            Some(CheckedPackageRefusalCause::InvalidValue),
+            &format!("/semantic_graph/nodes/{at}/body/arguments/2/value/members/1/value"),
+        );
+    }
+    let mut missing = lowered.wire.clone();
+    bound_value_mut(&mut missing["semantic_graph"]["nodes"][at]["body"], "join")["members"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|member| member["name"] != "count");
+    assert_refused_at(
+        read_protocol(&missing),
+        CheckedPackageRefusalCode::MalformedWire,
+        None,
+        &format!("/semantic_graph/nodes/{at}"),
+    );
+}
+
+/// Deleting declaration provenance from both occurrence inventories is
+/// rejected by the strict reader before any execution projection is built.
+#[trace("TC-3215")]
+#[test]
+fn package_protocol_forms_missing_declaration_provenance_is_rejected_before_projection() {
+    let lowered = emitted(&flow("sequence Main { parallel Par { branch z sequence Z {} branch a sequence A {} } join all [z,a]; choice Decide by Buyer visible () { case z when { false } sequence Zed {} case a when { true } sequence Ay {} } }"));
+    let mut wire = lowered.wire;
+    // Keep the occurrence and source-map inventories consistent: the
+    // declaration's own required occurrence is what this case violates.
+    let holder = control(&wire, &["Flow", "run", "Main"])["node_id"].clone();
+    let at = nodes(&wire)
+        .iter()
+        .position(|node| node["node_id"] == holder)
+        .expect("the structural holder");
+    wire["semantic_graph"]["nodes"][at]["occurrences"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|occurrence| occurrence["role"] != "declaration");
+    let source_map = wire["source_map"].as_array_mut().unwrap();
+    let original = source_map.len();
+    source_map.retain(|entry| entry["node_id"] != holder || entry["role"] != "declaration");
+    assert_eq!(source_map.len(), original - 1);
+    assert_refused_at(
+        read_protocol(&wire),
+        CheckedPackageRefusalCode::InvalidSemanticGraph,
+        None,
+        &format!("/semantic_graph/nodes/{at}/declaration"),
+    );
+}
+
+/// Observe boundaries preserve the source eligibility rules, including the
+/// eligible ordinary event and fence cases.
+#[trace("FR-1048-AC-2", "TC-3215", "FSpec-FR-822-AC-2", "FSpec-FR-822-AC-4")]
+#[test]
+fn package_protocol_forms_observe_reader_refuses_each_effectful_action() {
+    let prefix = "protocol Flow using p over (input: Config::ConfigVersion) on origin { role R on Config::ConfigVersion; run ";
+    let suffix = " finish End as (outcome: Boolean) { true }; }";
+    let eligible = admitted_config(&format!("{prefix}observe sequence Main {{ event Seen by R as (seen: Boolean) {{ true }}; fence Barrier ordering seq_cst; }}{suffix}"));
+    let boundary = run_control(&eligible, "Seen");
+    assert_eq!(operator(boundary), "event");
+    let boundary = control(&eligible, &["Flow", "run", "Main"])["body"]["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["name"] == "boundary")
+        .unwrap()
+        .clone();
+    let attempt = "attempt Update by R on Config::ConfigVersion::attemptUpdate contracts [] as (tried: Boolean) { true };";
+    let mut cases = Vec::new();
+    for (action, before, inside) in [
+        ("attempt", "", attempt),
+        (
+            "effect",
+            attempt,
+            "effect Applied of Main::Update as (applied: Boolean) { true };",
+        ),
+        (
+            "commit",
+            "",
+            "commit Committed by R as (committed: Boolean) { true };",
+        ),
+    ] {
+        let mut wire = admitted_config(&format!(
+            "{prefix}sequence Main {{ {before} sequence Observed {{ {inside} }} }}{suffix}"
+        ));
+        let at = position(&wire, control(&wire, &["Flow", "run", "Main", "Observed"]));
+        wire["semantic_graph"]["nodes"][at]["body"]["arguments"]
+            .as_array_mut()
+            .unwrap()
+            .push(boundary.clone());
+        cases.push((wire, domain_document().to_vec(), action));
+    }
+    let lowered = emitted(&flow(
+        "sequence Main { sequence Observed { send Placed via Ch as (placed: Boolean) { true }; } }",
+    ));
+    let mut send = lowered.wire;
+    let at = position(&send, run_control(&send, "Observed"));
+    send["semantic_graph"]["nodes"][at]["body"]["arguments"]
+        .as_array_mut()
+        .unwrap()
+        .push(boundary.clone());
+    cases.push((send, document(), "send"));
+
+    let source = tc1070::SOURCE.replace("    commit Committed by Service", "    sequence Observed { event Report by Service for Refund as (reported: M::Flag) { true }; }\n    commit Committed by Service");
+    let (mut event, document) = compensation_wire(&source);
+    let at = position(
+        &event,
+        control(&event, &["Refunds", "run", "Main", "Observed"]),
+    );
+    event["semantic_graph"]["nodes"][at]["body"]["arguments"]
+        .as_array_mut()
+        .unwrap()
+        .push(boundary);
+    cases.push((event, document, "event-for"));
+    for (wire, document, expected) in cases {
+        let Read::Refused(V2ReadRefusal::Envelope { refusal, .. }) =
+            read_protocol_over(&wire, &document)
+        else {
+            panic!("the reader must refuse observed {expected}");
+        };
+        assert_eq!(
+            refusal.code,
+            CheckedPackageRefusalCode::IllTyped,
+            "{refusal:?}"
+        );
+        assert_eq!(
+            refusal.cause,
+            Some(CheckedPackageRefusalCause::OperatorIneligible),
+            "{refusal:?}"
+        );
+        assert!(
+            matches!(refusal.protocol_detail.as_deref(), Some(filament_contract_model::CheckedProtocolRefusalDetail::ObserveOnlyBoundary { action, .. }) if action.as_ref() == expected),
+            "{refusal:?}"
+        );
+    }
+}
+
 /// I2 retains each emitted protocol node and its occurrence records.
 #[trace("FR-383-AC-19", "FR-493-AC-4", "TC-1063")]
 #[test]
@@ -406,7 +625,7 @@ fn protocol_nodes_and_occurrences_survive_the_whole_i2_read() {
         .collect::<Vec<_>>();
     assert!(!expected.is_empty());
     for node in expected {
-        let key = fsl_foundation::node_wire::node_key_from_json(&node["node_id"]).unwrap();
+        let id = &node["node_id"];
         let typed = admitted
             .resolved_graph()
             .nodes
@@ -424,7 +643,7 @@ fn protocol_nodes_and_occurrences_survive_the_whole_i2_read() {
             "dependencies",
             "occurrences",
         ] {
-            assert_eq!(retained[field], node[field], "{key}: {field}");
+            assert_eq!(retained[field], node[field], "{id}: {field}");
         }
     }
     assert_eq!(
@@ -750,11 +969,10 @@ fn correlation_group<'a>(
     };
     let occurrence = admitted
         .graph()
-        .nodes
-        .iter()
-        .find(|node| node.node_id == *control)
+        .nodes()
+        .find(|node| node.node_id().as_ref() == control)
         .expect("the admitted control")
-        .occurrences
+        .occurrences()
         .iter()
         .find(|occurrence| occurrence.role == CheckedOccurrenceRole::Declaration)
         .expect("the recorded declaration occurrence");
@@ -778,10 +996,16 @@ fn assert_correlation_reencodes(lowered: &Lowered, base: &CheckedPackageV2) {
         base,
         &retained,
         &[],
-        base.resolved_graph().nodes.clone(),
-        base.source_map().to_vec(),
-        (*retained.source_map).clone(),
+        super::super::monitor_plan::PlanGraph {
+            nodes: base.resolved_graph().nodes.clone(),
+            source_map: base.source_map().to_vec(),
+            inspection_source_map: (*retained.source_map).clone(),
+        },
         limits,
+        &mut super::super::use_budget::UseEmissionBudget::new(
+            limits,
+            &filament_exact::Cancel::new(),
+        ),
     )
     .expect("the monitor's final writer re-encodes the package");
     let timed = super::super::emit_timed_models(base, &[], limits)
@@ -863,6 +1087,43 @@ fn protocol_correlation_all_six_source_forms_reach_bare_getters() {
             group.clauses()
         );
     }
+    assert_correlation_reencodes(&lowered, admitted);
+}
+
+/// Equality facts and identities follow canonical end names, including
+/// duplicate authored clauses that share one retained expression occurrence.
+#[trace("FR-1048-AC-1", "FR-1048-AC-8", "TC-3215")]
+#[test]
+fn protocol_correlation_equality_context_follows_canonical_duplicate_ends() {
+    let end = "related by Owns ((if done = done then input else input), input)";
+    let lowered = correlation_source(&format!(
+        "event Done by Buyer as (done: Boolean) {end} {end} {{ true }};"
+    ));
+    let graph = lowered.package.graph();
+    let rows = graph
+        .equality_producer_identities()
+        .iter()
+        .filter(|((_, location), _)| {
+            matches!(&location.origin, Origin::TypeDeclaration { name }
+                if name == "protocol Flow run Main Done related 0 from")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows.len(),
+        1,
+        "canonical duplicate ends share one equality row"
+    );
+    for ((node, location), identity) in rows {
+        assert_eq!(identity.application(), node);
+        assert_eq!(identity.location(), location);
+        assert!(graph
+            .equality_producer_data()
+            .contains_key(&(node.clone(), location.clone())));
+    }
+    let admitted = lowered.ir.as_ref().unwrap();
+    let group = correlation_group(admitted, &correlation_control(&lowered, "Done"));
+    assert_eq!(group.clauses().len(), 2);
+    assert!(group.clauses().iter().all(|row| row.canonical_index == 0));
     assert_correlation_reencodes(&lowered, admitted);
 }
 
@@ -1084,12 +1345,14 @@ fn protocol_correlation_missing_member_is_typed_unavailable_only_when_needed() {
 #[trace("FR-218-AC-15")]
 #[test]
 fn a_related_clause_carries_its_relationship_and_both_ends_into_the_package() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_foundation::Span;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, Multiplicity, ObjectTypeRecord,
-        RelationshipDirection, RelationshipEnd, RelationshipRecord,
+        DomainPackage, DomainPackageRecord, Multiplicity, ObjectTypeRecord, RelationshipDirection,
+        RelationshipEnd, RelationshipRecord,
     };
     use fsl_semantics::model::intake::SelectedModel;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
@@ -1147,6 +1410,7 @@ fn a_related_clause_carries_its_relationship_and_both_ends_into_the_package() {
         finish End as (outcome: Boolean) { true };\n\
         }";
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:related-by-package"),
         "protocol.native",
         source.as_bytes(),
@@ -2136,7 +2400,7 @@ fn activation_capture_self_and_foreign_reads_are_refused_by_the_reader() {
 /// The `expression` occurrences the checked package records for the one node
 /// that has an `expression` occurrence at `at`, in ordinal order.
 pub(super) fn expression_occurrences_of_node_at(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     at: &Location,
 ) -> Vec<(u64, Location)> {
     let expression = |origin: &filament_exact::Origin| origin.role().as_str() == "expression";

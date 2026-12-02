@@ -17,9 +17,9 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{independent, Footprint, Location, TransitionSystem};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::footprint::{
-    derive_footprint, FootprintObject, SymbolicFootprint, SymbolicLocation,
+    derive_atom_reads, derive_footprint, FootprintObject, SymbolicFootprint, SymbolicLocation,
 };
-use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::{FormulaNode, FormulaNodeId, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
@@ -31,9 +31,10 @@ use fsl_semantics::model::population::{
     decide_frame, FrameCharge, FrameDecision, FrameObject, FrameStop,
 };
 use fsl_semantics::model::refusal::ModelRefusalCause;
-use fsl_semantics::model::state::StateObject;
+use fsl_semantics::model::state::StateObjects;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
+use std::sync::Arc;
 
 const PACKAGE: &str = "test/footprints";
 
@@ -208,14 +209,17 @@ struct Subject {
 
 /// The fixture `document` checked with `clauses` as its unit.
 fn subject(document: Vec<u8>, clauses: &[&str]) -> Subject {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n\
+         profile t0 = \"filament.temporal.infinite-trace/v1\";\n\
          model M = \"{PACKAGE}\";\n\
          function Noop using v(): Boolean pure {{ true }}\n{}\n",
         clauses.join("\n"),
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "fr-155"),
         "fr-155.native",
         unit.as_bytes(),
@@ -231,7 +235,7 @@ fn subject(document: Vec<u8>, clauses: &[&str]) -> Subject {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .expect("the kept operation clauses parse");
     let declarations = PackageDeclarations::assemble(
@@ -834,11 +838,11 @@ fn a_post_state_read_outside_the_footprint_stops_the_expansion() {
     assert_eq!(violation.cause().code(), "runtime_invariant");
 }
 
-fn frame_objects(objects: &BTreeMap<String, StateObject>) -> Vec<FrameObject<'_, Value>> {
+fn frame_objects(objects: &StateObjects) -> Vec<FrameObject<'_, Value>> {
     objects
         .iter()
         .map(|(key, object)| FrameObject {
-            object: key.as_str(),
+            object: key.as_ref(),
             type_identity: object.type_identity.clone(),
             fields: object.fields.clone(),
         })
@@ -899,14 +903,20 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
     let after = |changed: &[&str]| {
         let mut after = before.clone();
         for object in changed {
-            after.get_mut(*object).expect("an object").fields.insert(
+            Arc::make_mut(
+                Arc::make_mut(&mut after)
+                    .get_mut(*object)
+                    .expect("an object"),
+            )
+            .fields
+            .insert(
                 key("Counter/v"),
                 Value::Integer(filament_exact::Integer::from(1_i64)),
             );
         }
         after
     };
-    let decide = |post: &BTreeMap<String, StateObject>| {
+    let decide = |post: &StateObjects| {
         decide_frame(
             &FrameDecision {
                 index: model
@@ -1026,7 +1036,11 @@ fn gates_subject_with_spares(spare_type: Json) -> Subject {
                     ],
                 ),
             ],
-            &[("cells", "Cell"), ("gates", "Gate"), ("spares", "SpareCell")],
+            &[
+                ("cells", "Cell"),
+                ("gates", "Gate"),
+                ("spares", "SpareCell"),
+            ],
         ),
         &[
             "post Disarmed using v on M::Gate::disarm { not self.armed }",
@@ -1123,6 +1137,53 @@ fn a_reference_literal_in_a_clause_reads_related_population_membership() {
         .expect("fixed literal has an atom footprint");
     assert!(!fixed_reads.contains(&any_membership("cells")));
     assert!(!fixed_reads.contains(&any_membership("spares")));
+}
+
+/// A temporal atom's exact reads include a model field reached transitively
+/// through two pure helper calls (FSpec FR-383).
+#[trace("FR-156-AC-6", "FSpec-FR-383-AC-16")]
+#[test]
+fn atom_reads_expand_nested_pure_calls_to_the_symbolic_over_object() {
+    let subject = subject(
+        document(
+            vec![
+                level("Value", 3),
+                object_type(
+                    "Counter",
+                    vec![field("Counter", "value", &ident("Value"), "required")],
+                    vec![],
+                ),
+            ],
+            &[("counters", "Counter")],
+        ),
+        &[
+            "function at_most using v(c: M::Counter): Boolean pure { c.value <= 2 }",
+            "function same_truth using v(c: M::Counter): Boolean pure { at_most(c) }",
+            "temporal Reads using t0 over (c: M::Counter) clock \"model-steps\" on origin { always holds(same_truth(c)) }",
+        ],
+    );
+    let graph = subject.package.graph();
+    let temporal = graph
+        .temporal_clauses()
+        .first()
+        .expect("the temporal clause checks");
+    let atom = temporal
+        .clause()
+        .formula()
+        .nodes()
+        .iter()
+        .enumerate()
+        .find_map(|(index, node)| matches!(node, FormulaNode::Holds { .. }).then_some(index))
+        .expect("the formula contains its holds atom");
+    let (condition, _) = temporal
+        .condition(FormulaNodeId::from_arena_index(atom))
+        .expect("the holds atom has a checked condition");
+    let reads = derive_atom_reads(graph, &subject.model(), temporal.clause().over(), condition)
+        .expect("nested local calls have a derivable atom footprint");
+    assert_eq!(
+        reads,
+        symbolic([field_of(&FootprintObject::Receiver, "Counter/value")])
+    );
 }
 
 fn gates_start(subject: &mut Subject) -> DocumentRef {

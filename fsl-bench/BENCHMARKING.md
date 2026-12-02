@@ -16,19 +16,58 @@ no stored measurements or past results are comparison inputs.
 | Evaluator kernels against plain Rust | `make bench-evaluator_kernel` | `benches/evaluator_kernel.rs` | `src/kernel.rs` |
 | Checker: Text-reachable recursive cluster | `make bench-text_cluster` | `benches/text_cluster.rs` | `src/text_cluster.rs` |
 | Model check: `mc/state_graph` (plain and symmetric), `mc/safety` (invariant and deadlock), `mc/liveness`, `mc/frame_candidates`, `mc/observation` | `make bench-mc` | `benches/mc.rs` | `src/mc.rs`, `src/world.rs` |
+| Direct assignments: `mc/frame_candidates/assignments` (swap and step, solved and enumerated) | `make bench-frame_candidates` | `benches/frame_candidates.rs` | `src/mc/frame_candidates.rs` |
 | Protocol reach `reach/workers` at 1, 2, 4 and all workers | `make bench-reach` | `benches/reach.rs` | `src/mc.rs`, `src/world.rs` |
 | Canonical state-key encoding `key/encode` | `make bench-key` | `benches/key.rs` | `src/mc.rs`, `src/world.rs` |
-| EN-4 Okamoto sampling `en4/sample` | `make bench-en4` | `benches/en4.rs` | `src/mc.rs`, `src/world.rs` |
+| EN-4 Okamoto sampling `en4/sample` at 1, 2, 4 and all available workers | `make bench-en4` | `benches/en4.rs` | `src/mc.rs`, `src/world.rs` |
+| Package emit/read and end-to-end replay request | `make bench-package` | `benches/package.rs` | `src/package.rs`, `src/world.rs` |
 | Counts, refusal boundaries, one-shot large inputs and peak RSS | `make bench-probe` | `src/bin/fsl-bench-probe.rs` | all of the above |
 
-`make bench` runs all eleven criterion suites. Each target runs
+`make bench` runs all thirteen criterion suites. Each target runs
 `cargo bench --locked -p fsl-bench --bench <axis>`, and criterion options go
 through `BENCH_ARGS`. Run benches with `-p fsl-bench`, never `--workspace`;
 other crates' dev-dependencies can enable `filament-exact/test-support` and make
 the meter log every charge.
 
+The EN-4 harness applies Criterion's filter before building the model or
+running its sample-count preflight. A filtered cell such as
+`make bench-en4 BENCH_ARGS='en4/sample/400/1'` builds only epsilon 400 and runs
+only the one-worker cell; it does not preflight or build epsilon 120 or 48.
+
+The assignment suite measures one expansion of a prepared Cell with two
+fields over `Int[0, r]`, at ranges 3, 10 and 30. `swap` assigns both fields;
+`step` assigns `a` and leaves `b` open. The solved clauses and their equivalent
+`(post) = true` reference clauses run through the same current engine.
+Parsing, model admission and initial-state preparation happen before timing.
+Times are per expansion; throughput is expansions per second.
+
+The generator test observes exact candidate charges through adjacent
+`max_candidates` budgets. Each expansion charges one argument vector, then
+one unit per generated candidate. At range 99, `swap` charges 2 solved and
+10,001 enumerated; `step` charges 101 solved and 10,001 enumerated. Both
+forms return equal ordered successors and findings. These are engine budget
+observations, separate from the generator fingerprints described below.
+
+For a live comparison of the two algorithms already present in the engine,
+alternate the `assignments/.*/enumerated` and `assignments/.*/solved` filters
+for five rounds. Record each round and host load, then use the median and
+session-noise calculation below. This compares equivalent clause forms on
+current code; it does not reconstruct a historical implementation.
+
 The evaluator-kernel target also runs its Rust report tool before and after
 Criterion so it can identify and summarize only estimates from that invocation.
+
+### Widening redefinitions in model assembly
+
+`make bench-model BENCH_ARGS='model/widening_redefinitions'` runs two rows at
+1,000, 4,000 and 16,000 object types. Each generated package has one field per
+type; the root field refers to the deepest package type and every direct
+specialization widens that field to a reference to the root. `normalize/N`
+times FR-150 normalization of that package. `assemble/N` times
+`PackageDeclarations::assemble_units` with the parsed unit and selected model
+prepared outside the timed region. The smallest-shape test and each benchmark
+setup assert that every package type and field assembles and that widening
+fields settle to the root field's package type.
 
 ### Evaluator kernels
 
@@ -50,12 +89,164 @@ needs no benchmark change; an API change requires updating its generator. Each
 generator has a smallest-size test so invalid inputs fail in `make ci` before
 benchmark time.
 
+### Package emit and read (NFR-141)
+
+`make bench-package` runs the separately selectable `package/emit`,
+`package/read` and `replay/request` groups at 1, 10 and 100 timed models.
+`package/emit` also runs at 250, 500 and 1,000 timed models for the QSL-1929
+scaling measurement. The fixture's source-token and source-node ceilings scale
+with M so the 1,000-model input remains a checked workload. Each model has one object
+type with one clock and one integer value, one operation, one pre/post timed
+transition and one temporal claim. `src/package.rs` prepares the models and
+checked package before timing; the emit row calls the package emitter and the
+read row admits the already emitted bytes through the evaluation-package
+reader. The replay row executes one end-to-end function replay request over
+the same source package. The invocation-local reporter prints Criterion's
+live estimates as milliseconds per package for emit/read and milliseconds per
+request for replay; emit/read also print the 1→10→100 scaling exponent.
+`BENCH_ARGS='package/emit'`, `package/read` or `replay/request` selects one
+axis. Parse-call counts are collected separately with the `counters` feature
+at the replay spine's parser boundary using a caller-owned counter, so timed
+Criterion replay does not include counter overhead.
+
+For a capped, one-input time and peak-RSS measurement, run the probe separately
+for each emission scale. Fixture setup is excluded from `wall_ms`; `peak_rss_kib`
+is the emitter worker process's lifetime peak and therefore includes fixture
+preparation. The package emit probe accepts any positive model count, and each
+process measures one scale so the process-wide RSS values do not accumulate across rows.
+Use `timeout 15m` around each invocation and retain its output, including a
+timeout as an incomplete scale rather than rerunning it under a different name.
+For the four QSL-1929 points, use counts 100, 250, 500 and 1,000. The Criterion
+axis provides the sampled emission time; use the probe for one-shot elapsed time
+and peak RSS. Compute and report the log-log exponent from the same four points.
+
+The isolated replay RSS probe starts a fixture-preparation child and then a
+fresh replay child. Preparation compiles the checked fixture and writes a
+benchmark-local request artifact. The replay child reconstructs the prepared
+request from that artifact before starting its wall-time timer; it does not
+build the checked package or emission. Its peak RSS is process-wide and
+includes artifact decoding and request reconstruction, but excludes the
+fixture-preparation process. The report requires numeric positive RSS in KiB.
+
+For the five-round A/B protocol, build both variants in this ticket's single
+worktree. A's Criterion binary is current `origin/main` production code plus
+this PR's benchmark-only FSL patch. Its A-only feature patch temporarily changes
+the bench crate's `counters` feature to an empty feature so Cargo can resolve the
+real-main `fsl-replay` without the candidate-only seam. The Criterion build does
+not enable `counters`; the replay seam is absent from A's production sources.
+Reverse the A-only patch before applying the replay counter-seam patch and
+building A's separate probe with `counters` enabled. B's Criterion binary is the
+candidate; B's separate probe binary includes the same counter harness and
+replay seam. The report JSON
+intentionally records side labels and measurements only; it does not infer a
+binary's source from the checkout that happens to run the report.
+
+```sh
+git fetch origin main
+git status --short
+mkdir -p target/package-recorder target/package-a-bench target/package-a-probe target/package-b-bench target/package-b-probe
+git diff --binary origin/main...HEAD -- Cargo.toml Cargo.lock fsl-bench > target/package-bench-harness.patch
+git diff --binary origin/main...HEAD -- fsl-replay > target/package-replay-counter.patch
+git switch --detach origin/main
+git apply target/package-bench-harness.patch
+git apply fsl-bench/qsl-1919-a-disable-replay-counter-feature.patch
+CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- build-bench target/package-a-bench
+git apply --reverse fsl-bench/qsl-1919-a-disable-replay-counter-feature.patch
+git apply target/package-replay-counter.patch
+CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- build-probe target/package-a-probe
+git reset --hard origin/main
+git switch <candidate-branch>
+CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- build-bench target/package-b-bench
+CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- build-probe target/package-b-probe
+CARGO_TARGET_DIR=target/package-recorder make bench-package-ab BENCH_PACKAGE_A_BENCH_TARGET=target/package-a-bench BENCH_PACKAGE_B_BENCH_TARGET=target/package-b-bench BENCH_PACKAGE_A_PROBE_TARGET=target/package-a-probe BENCH_PACKAGE_B_PROBE_TARGET=target/package-b-probe BENCH_PACKAGE_A_RESULTS=target/package-a-results.json BENCH_PACKAGE_B_RESULTS=target/package-b-results.json
+```
+
+Proceed only when `git status --short` is empty. If the PR branch needs to be
+rebased onto the fetched main, do that on the same branch before building; if
+the harness patch does not apply cleanly to current main, stop and reconcile
+the branch before collecting any measurements.
+
+The A/B Criterion runs do not compile counters; their only difference is
+candidate production code, with the identical FSL benchmark harness. The A/B
+probe runs compile the identical counter seam and harness on both sides. The
+reporter alternates A then B for five rounds and uses 10 Criterion samples per
+estimate. `run-ab` collects the complete matrix in one invocation. When the
+host's measurement limit requires one measurement per command, use the
+filter-scoped form below. Each `run-ab-cell` command measures exactly one axis
+at one M, or one replay RSS size, while retaining five alternating A/B rounds.
+Run `start` once after builds, with the same `CARGO_TARGET_DIR` as every cell
+command. Use one results directory per side; each command creates one unique
+cell file and refuses to replace an existing file.
+
+```sh
+export CARGO_TARGET_DIR=target/package-recorder
+locked-build run \
+  --class point --owner peter@titan:QSL:codex-lead-1 --ticket QSL-1919 -- \
+  timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
+  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- start
+mkdir -p target/package-a-results target/package-b-results
+# Repeat once for each of the nine axis/M pairs and three RSS sizes.
+locked-build run \
+  --class block --owner peter@titan:QSL:codex-lead-1 --ticket QSL-1919 -- \
+  timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
+  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
+  run-ab-cell package/emit 1 target/package-a-bench target/package-b-bench \
+  target/package-a-probe target/package-b-probe \
+  target/package-a-results target/package-b-results
+# Each cell is a separate locked-build request. Select axis package/emit,
+# package/read or replay/request and M 1, 10 or 100. Use this separate form
+# for each RSS size:
+locked-build run \
+  --class block --owner peter@titan:QSL:codex-lead-1 --ticket QSL-1919 -- \
+  timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
+  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
+  run-ab-cell rss 1 target/package-a-bench target/package-b-bench \
+  target/package-a-probe target/package-b-probe \
+  target/package-a-results target/package-b-results
+locked-build run \
+  --class point --owner peter@titan:QSL:codex-lead-1 --ticket QSL-1919 -- \
+  timeout 15m env CARGO_TARGET_DIR=target/package-recorder \
+  cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- \
+  report-ab-aggregate target/package-a-results target/package-b-results
+```
+
+The aggregate requires the exact twelve expected files on both sides, each
+containing one exact cell and five complete rounds. It rejects missing/failed
+rows, duplicate or extra JSON files, missing load records, and files whose
+session ids differ from one another or from the active marker. It prints each
+cell's load records, per-round measurements,
+medians, session noise, parse-call checks, and emit/read scaling exponents.
+Keep every raw per-cell file and diagnostic. Do not rerun a failed cell under
+new output names or combine files from separate `start` sessions. A cell file
+is reserved before its first round and checkpointed after each completed
+round. If a measurement fails or the 15-minute timeout interrupts it, that
+file remains with an error or fewer than five rounds; the aggregator rejects
+it. The same cell command refuses to overwrite the file. Preserve the partial
+file and its diagnostic, and do not rerun the cell with another filename as a
+substitute. For the unfiltered path, `report-ab <A-results.json> <B-results.json>`
+prints the same full-matrix summaries and checks.
+
+Do not rerun a failed or invalid full session under new result filenames.
+Preserve the original raw result files and diagnostics. A retest requires
+explicit authorization for a whole new session; record the prior result paths
+and the retest authorization with the new evidence. Never replace a failed
+round with a loaded rerun or select a subset of rounds.
+
 ## Comparing a candidate with current main
 
-1. Build current `origin/main` (A) and the candidate (B) in separate worktrees
-   with separate target directories.
+For package axes, the commands above are the source/build procedure. The
+general steps below define the five-round comparison and threshold only.
+
+1. Use the ticket's single worktree. Build A's Criterion binary from
+   `origin/main` plus the FSL harness patch, then build A's probe separately
+   after applying the replay counter seam. Build B's Criterion and probe from
+   the candidate using separate target directories. Retain the exact build
+   commands with the evidence; the report does not claim source identity from
+   the reporter checkout.
 2. In one session, alternate A and B for five rounds each on the same machine;
-   record load average before and after every round.
+   record load average before and after every round. For Criterion axes, each
+   round runs the named axis at every required size. For isolated probes, each
+   round starts a fresh process at every required size.
 3. For each benchmark, calculate each side's median of its five point estimates.
 4. Calculate the session noise from those ten live observations: the largest
    of A's and B's MAD/median and, for criterion runs, the widest 95%
@@ -85,15 +276,29 @@ and under `make bench-probe` (`fsl-bench-probe mc <axis> <sizes>`).
 | `mc/liveness` (`liveness`) | `ring_liveness(n, k)`: `always eventually holds(c.v = 0)` under `fair weak each step`, over the product with the property automaton | seconds per call; states and edges per second |
 | `mc/frame_candidates` (`frame_candidates`) | `wide(m, r)`: one object, one contract-free operation writing `m` fields of `Int[0, r]`, `(r+1)^m` candidates per expansion | seconds per call; edges per second |
 | `mc/observation` (`observation`) | `observation(R)`: a two-state model beside `R` unrelated object types and populations in the same domain package | seconds per call |
+
+The `mc/observation` Criterion case constructs one `ModelSystem` and its
+initial state before timing, then warms the system's first observation so the
+population catalog is admitted once. Each timed call observes that state on
+the same system. This isolates repeated observation work from model-system
+construction while keeping state completeness and extents in each observation.
 | `reach/workers` (`reach_1`, `reach_2`, `reach_4`, `reach_all`) | `protocol(b)`: `b` parallel attempts of one operation, reached under `Sc` with 1, 2, 4 and all available workers | seconds per call; states and edges per second |
 | `key/encode` (`encode`) | `keys(n, f)`: a state of `n` objects of `f` integer fields | seconds per call; key bytes |
-| `en4/sample` (`sample`) | `service(eps)`: the `Service` model, `P95` by Okamoto, indifference `eps` in ten-thousandths; 400, 120 and 48 draw about 10^3, 10^4 and 10^5 samples | seconds per call; samples per second |
+| `en4/sample` (`sample`) | `service(eps)`: the `Service` model, `P95` by Okamoto, indifference `eps` in ten-thousandths; each 400, 120 and 48 case runs with 1, 2, 4 and all available workers, drawing about 10^3, 10^4 and 10^5 samples | seconds per call; samples per second |
 
 The probe reports, per run, states, edges and samples with their rates over
 the timed run (building the input is excluded) and peak RSS. `fsl-bench-probe
 mc-marginal <axis> <small sizes> -- <large sizes>` runs the small input and
 then the large one in one process and prints the peak RSS the large run added
 per state it added; peak RSS is monotone, so the pair must ascend.
+
+The QSL-1911 engine probe is a separate, untimed diagnostic. Run
+`cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin
+fsl-bench-probe -- mc-engine-probe <safety|liveness> <objects> <values>` to
+report engine-observed atom evaluations per admitted product state and raw
+liveness expansions per distinct model key. It uses two atoms and reports the
+raw counts and denominators alongside those ratios; `n/a` means the
+denominator was zero.
 
 Peak RSS prints a number on Linux (`VmHWM`) and macOS (`getrusage(RUSAGE_SELF)`
 through nix's safe API). Darwin reports `ru_maxrss` in bytes; the probe converts
@@ -132,3 +337,84 @@ instance and quotients by the subgroup that fixes it. For `n` interchangeable
 rings of `k` values that is `k * C(k + n - 2, n - 1)` states (18 at 3x3), not
 the 10 orbits of the full group, and two objects reduce nothing. A
 `symmetric` size therefore measures this reduced graph.
+
+### Canonical identity diagnostics
+
+With the default-off `engine-probe` feature, `fsl-bench-probe
+mc-identity-probe <state_graph|state_graph_symmetric|liveness|encode> <n> <k>`
+runs the existing axis once with the caller-owned `ModelCheckProbe`.
+For `encode`, `k` is the field count and the probe reads the same initial
+identity twice. Ordinary Criterion builds omit the feature and the model
+input contains no observer field.
+
+The snapshot separates whole raw-state writes by the unmetered provider,
+caller-budgeted provider and tree-based `ModelKey` encoder. These count writer
+attempts, including refusals, rather than individual JSON events or identity
+leaf-cache writes. Transition counts are transition-order memo misses;
+symmetry counts are object sort-key writes, not whole-state identities.
+The raw counters include renamed states produced by nontrivial symmetry.
+Object sort-key counts are reported separately. Product framing counts are writes in liveness's `encoded_key` method on
+product-key cache misses; they are not raw-state writes. Completed raw model
+expansions and their emitted successor counts include revisits before
+explorer deduplication. The returned `Work` reports the engine's stored graph
+or product states and edges separately. Existing generator fingerprints are
+not engine encode counts.
+
+### QSL-1838/1839 fingerprint and spill evidence
+
+These one-shot measurements use the same `ring_safety` model, 4 objects × 8
+values (4,096 product states and 16,384 edges), in four separate fresh
+processes per probe family. Fingerprint mode uses the fixed `0x11` × 32-byte
+seed from `run_engine_probe`; spill mode uses a 1,024-byte resident
+frontier/seen-set ceiling. Each command was admitted with
+`ix-build run --class block --ticket QSL-1839`.
+
+The engine probe reports bytes charged by EN-1, not process RSS. The identity
+column counts retained canonical keys in exact mode and fixed-width identity
+buffers in fingerprint mode, including the SeenSet identity (which spill may
+write to disk). The other 320 bytes per state are the fixed state and monitor
+charge; fingerprinting does not reduce that amount.
+
+| Mode | Product states | Total charged | Identity charged | Other charged | States/s | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Exact, memory | 4,096 | 18,833,408 B (4,598 B/state) | 17,522,688 B (4,278 B/state) | 1,310,720 B (320 B/state) | 896.3 | 195,168 KiB |
+| Fingerprint64, memory | 4,096 | 1,712,128 B (418 B/state) | 401,408 B (98 B/state) | 1,310,720 B (320 B/state) | 876.8 | 53,664 KiB |
+| Exact, spill | 4,096 | 18,833,408 B (4,598 B/state) | 17,522,688 B (4,278 B/state) | 1,310,720 B (320 B/state) | 730.7 | 183,856 KiB |
+| Fingerprint64, spill | 4,096 | 1,712,128 B (418 B/state) | 401,408 B (98 B/state) | 1,310,720 B (320 B/state) | 720.2 | 52,720 KiB |
+
+The fingerprint memory run used 16,385 key inputs. Compared with exact memory,
+fingerprint memory charged about 90.9% fewer bytes and used about 72.5% less
+peak RSS; this single run was about 2.2% slower. With spill enabled, the
+single-run throughput was about 22.7% slower in exact mode and 21.7% slower in
+fingerprint mode than the corresponding memory run. Peak RSS was 5.8% lower
+for exact spill and 1.8% lower for fingerprint spill. These are individual
+samples, not multi-round estimates.
+
+Exact command axes were `mc-engine-probe safety 4 8` and `mc safety 4 8`;
+fingerprint axes were `safety_fingerprint64`; the spill axes append `_spill`.
+The exact/fingerprint timing commands were respectively:
+
+```sh
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety 4 8
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety_fingerprint64 4 8
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety_spill 4 8
+cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- mc safety_fingerprint64_spill 4 8
+```
+
+The matching storage commands were:
+
+```sh
+cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety_fingerprint64 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety_spill 4 8
+cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin fsl-bench-probe -- mc-engine-probe safety_fingerprint64_spill 4 8
+```
+
+The final timing and storage requests were r2300, r2304–r2310.
+
+For a larger bounded comparison, the same 8-object × 4-value model has 65,536
+states and 524,288 edges. Under the same explicit 256 MiB ix-build lease, exact
+mode stopped at 270,368,768 bytes with `IB_RSS_CAP` against the 268,435,456-byte
+cap (r2311). Fingerprint64 completed in 167.191575 s at 392.0 states/s and
+242,432 KiB peak RSS (r2312). The lease cap is the process bound for this
+experiment; it is separate from the 1,024-byte spill threshold above.

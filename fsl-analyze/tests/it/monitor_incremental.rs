@@ -78,9 +78,9 @@ fn selections(parsed: &fsl_cst::ParsedSource) -> Vec<TemporalClockSelection> {
             };
             let selected = profiles
                 .iter()
-                .find(|profile| profile.alias == clause.profile.alias)
+                .find(|profile| profile.selection.alias == clause.profile.alias)
                 .expect("the temporal profile is selected");
-            let clock = match selected.identity.as_str() {
+            let clock = match selected.selection.identity.as_str() {
                 EVENTS => ClockConfiguration::EventPosition {
                     sequence_authority: "events".into(),
                 },
@@ -112,6 +112,7 @@ fn world() -> World {
 }
 
 fn world_source(source: &str) -> World {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("agent-ix", "monitor-incremental");
@@ -132,6 +133,7 @@ fn world_source(source: &str) -> World {
         .expect("selects")
         .into_value();
     let cst = fsl_cst::parse(
+        &qsl3309_parser_context,
         identity,
         PATH,
         source.as_bytes(),
@@ -808,6 +810,65 @@ fn a_resumed_checkpoint_continues_as_the_original_does() {
         .map(refusal),
         Some(MonitorRefusal::State { .. })
     ));
+}
+
+/// FR-643-AC-4 (TC-1667): a clause whose window bound is `u64::MAX` still
+/// checkpoints, and its resumed session gives the uninterrupted reports.
+#[test]
+#[trace("TC-1667", "FR-643-AC-4")]
+fn a_checkpoint_holding_a_u64_max_window_bound_resumes() {
+    let source = format!(
+        "{UNIT}    temporal Huge using i over (r: Reading) clock \"steps\" on origin \
+         {{ eventually[0,18446744073709551615] holds(r.level = 2) }}\n"
+    );
+    let world = world_source(&source);
+    let names = ["Huge"];
+    let cancel = Cancel::new();
+    let open = || {
+        world
+            .open(
+                &names,
+                MonitorTraceKind::Finite,
+                None,
+                DEFAULT_RETAINED_POSITIONS,
+            )
+            .expect("opens")
+    };
+    let (mut whole, mut head) = (open(), open());
+    for level in [0, 1] {
+        let observed = text(level);
+        whole.step(sample(&observed), &cancel).expect("steps");
+        head.step(sample(&observed), &cancel).expect("steps");
+    }
+    let state = head.checkpoint().expect("a u64::MAX bound checkpoints");
+    let mut resumed = MonitorSession::resume(
+        world.unit.package(),
+        &state,
+        MonitorOpen {
+            clauses: clauses(&names),
+            kind: MonitorTraceKind::Finite,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: None,
+            cover: None,
+            ledger: None,
+            packages: &world.packages,
+            sources: &world.sources,
+            temporal_selections: &world.selections,
+        },
+        &limits(DEFAULT_RETAINED_POSITIONS),
+        &cancel,
+    )
+    .expect("resumes");
+    let observed = text(2);
+    let original = whole.step(sample(&observed), &cancel).expect("steps");
+    let again = resumed.step(sample(&observed), &cancel).expect("steps");
+    let verdicts = |step: &fsl_analyze::monitor_session::MonitorStep| {
+        step.statuses
+            .iter()
+            .map(|(_, status)| (status.record().verdict, status.is_settled()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(verdicts(&original), verdicts(&again));
 }
 
 /// FR-645-AC-3 (TC-1671): a kind the clause's profile does not read refuses at
@@ -2221,7 +2282,7 @@ fn work(usage: &fsl_replay::spine::ClauseRunUsage) -> u64 {
 /// second call's `step` the clause settles `incomplete` on that limit at the
 /// second call and the first call is unaffected.
 #[test]
-#[trace("TC-2628", "FR-643-AC-12")]
+#[trace("TC-2628", "FR-643-AC-12", "FR-267-AC-43")]
 fn each_call_reports_its_own_usage_and_is_charged_its_own_limit() {
     use filament_semantic_value::catalog::Category;
     use fsl_analyze::monitor::SettleTrigger;
@@ -2291,6 +2352,19 @@ fn each_call_reports_its_own_usage_and_is_charged_its_own_limit() {
     assert_eq!(
         step.statuses[0].1.settlement().map(|s| (s.step, s.trigger)),
         Some((2, SettleTrigger::Limit))
+    );
+    // FR-267-AC-43: the written report names the bound and the setting.
+    let bytes = spine::write_clause_run_result(step.statuses[0].1.record().report())
+        .expect("the stopped report writes");
+    let written: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(
+        written["disposition"]["outcome"],
+        serde_json::json!({
+            "kind": "incomplete",
+            "limit": "work_units",
+            "value": (second - 1).to_string(),
+            "setting": "accounting.work_units",
+        })
     );
     let step = limited
         .step(sample(&text(levels[2])), &cancel)

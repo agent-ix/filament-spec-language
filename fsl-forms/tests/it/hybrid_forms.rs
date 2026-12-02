@@ -33,7 +33,9 @@ const BRAKING2: &str = "hybrid Braking2 using p {\n\
      }";
 
 fn parse(text: &str) -> fsl_cst::ParsedSource {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

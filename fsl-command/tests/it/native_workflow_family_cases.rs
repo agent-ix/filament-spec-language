@@ -2,6 +2,7 @@
 //! Extracted source executes against admitted observations; family requirements
 //! arise from checked applications rather than the run's capability request.
 
+#[cfg(feature = "quire-extraction")]
 use crate::config_version_spine::{spine, Case};
 use filament_exact::Cancel;
 use fsl_command::command::{self, RunLimits};
@@ -10,7 +11,6 @@ use fsl_replay::spine::{self as workflow, DependencyInput, ParseRequest, SpineLi
 use fsl_semantics::check::{BodyTerm, Capability, LeafTerm, MemberTerm};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn source(file: &str, identity: &str, document: &str) -> Value {
@@ -18,6 +18,7 @@ fn source(file: &str, identity: &str, document: &str) -> Value {
         "document": document, "formal_revision": 1})
 }
 
+#[cfg(feature = "quire-extraction")]
 fn body() -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -30,6 +31,7 @@ fn body() -> String {
     )
 }
 
+#[cfg(feature = "quire-extraction")]
 fn request() -> Value {
     let program = json!({
             "source": source("spec.md", "ix://agent-ix/native-workflow/original", "Original"),
@@ -62,6 +64,7 @@ fn run(path: &Path) -> command::RunResult {
         .unwrap_or_else(|error| panic!("{}", error.value().expect("error document")))
 }
 
+#[cfg(feature = "quire-extraction")]
 fn object_keys(value: &Value) -> Vec<&str> {
     value
         .as_object()
@@ -71,11 +74,13 @@ fn object_keys(value: &Value) -> Vec<&str> {
         .collect()
 }
 
+#[cfg(feature = "quire-extraction")]
 fn markdown(body: &str, newline: &str) -> String {
     format!("# Original\n\n## Invariants\n\n### parent_order\n```ix:native\n{body}```\n")
         .replace('\n', newline)
 }
 
+#[cfg(feature = "quire-extraction")]
 #[test]
 #[trace("FR-031-AC-4")]
 fn extracted_parent_order_executes_both_truth_values_and_retains_quire_provenance() {
@@ -184,7 +189,14 @@ fn extracted_parent_order_executes_both_truth_values_and_retains_quire_provenanc
             let fsl_replay::spine::NativeRunResult::Clause(read) = read else {
                 panic!("a clause result");
             };
-            assert_eq!(read.extraction(), Some(extraction));
+            assert_eq!(
+                read.extraction()
+                    .map(serde_json::to_value)
+                    .transpose()
+                    .unwrap()
+                    .as_ref(),
+                Some(extraction)
+            );
             assert_eq!(read.stage(), document["disposition"]["stage"]);
             assert_eq!(read.category(), document["disposition"]["category"]);
             assert_eq!(read.truth(), document["disposition"]["truth"].as_bool());
@@ -198,6 +210,7 @@ fn extracted_parent_order_executes_both_truth_values_and_retains_quire_provenanc
 
 /// TC-742: command output uses the strict `/2` reader's shape and keeps
 /// codegen artifact identities out of the FSL result document.
+#[cfg(feature = "quire-extraction")]
 #[test]
 #[trace("TC-742")]
 fn command_clause_result_v2_omits_codegen_artifact_members() {
@@ -261,6 +274,7 @@ fn command_clause_result_v2_omits_codegen_artifact_members() {
     );
 }
 
+#[cfg(feature = "quire-extraction")]
 #[test]
 #[trace("TC-109")]
 fn extracted_bodies_refuse_missing_models_and_absent_declarations() {
@@ -288,6 +302,7 @@ fn extracted_bodies_refuse_missing_models_and_absent_declarations() {
     }
 }
 
+#[cfg(feature = "quire-extraction")]
 #[test]
 #[trace("FR-031-AC-2")]
 fn an_absent_extracted_selection_and_a_formal_fence_never_become_native_truth() {
@@ -335,6 +350,7 @@ fn an_absent_extracted_selection_and_a_formal_fence_never_become_native_truth() 
     assert!(document["disposition"]["truth"].is_null());
 }
 
+#[cfg(feature = "quire-extraction")]
 #[test]
 #[trace("FR-031-AC-9", "TC-109")]
 fn an_extracted_body_with_two_clauses_refuses_its_actual_count() {
@@ -371,6 +387,7 @@ fn an_extracted_body_with_two_clauses_refuses_its_actual_count() {
     assert!(document["disposition"]["truth"].is_null());
 }
 
+#[cfg(feature = "quire-extraction")]
 #[test]
 #[trace("FR-031-AC-9", "TC-109")]
 fn an_extracted_body_with_a_syntax_error_refuses_at_the_source() {
@@ -398,7 +415,14 @@ fn an_extracted_body_with_a_syntax_error_refuses_at_the_source() {
     let fsl_replay::spine::NativeRunResult::Clause(read) = read else {
         panic!("a clause refusal record");
     };
-    assert_eq!(read.extraction(), Some(&document["extraction"]));
+    assert_eq!(
+        read.extraction()
+            .map(serde_json::to_value)
+            .transpose()
+            .unwrap()
+            .as_ref(),
+        Some(&document["extraction"])
+    );
 }
 
 #[test]
@@ -485,9 +509,14 @@ fn checked(body: &str) -> workflow::CheckedUnit {
     )
     .expect("family source parses")
     .into_value();
-    let models = workflow::select(&parsed, &BTreeMap::new(), limits.model, &Cancel::new())
-        .expect("no models required")
-        .into_value();
+    let models = workflow::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &Cancel::new(),
+    )
+    .expect("no models required")
+    .into_value();
     workflow::check(
         &parsed,
         "family".to_owned(),

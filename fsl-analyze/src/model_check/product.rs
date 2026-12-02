@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-018 SM-3, SM-4 and EN-1: a product over the existing transition seam.
 
+use super::graph::{RetainedTransitionSystem, StateRebuildError};
 use fsl_eval::simulation::{
-    Expansion, ExpansionStop, Footprint, OfferedReductions, TransitionSystem,
+    Expansion, ExpansionStop, Footprint, OfferedReductions, PackedPayload, TransitionSystem,
 };
+use ix_trace_rs::implements;
+use quire_canonical as canonical_api;
 use quire_canonical::{Encode, Sink, Writer};
-use quire_canonical_api as canonical_api;
 
 /// Both components of a product state, preserved independently.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -65,44 +67,11 @@ impl<S: Sink + ?Sized, M: Encode, P: Encode> ProductKeyWriter<M, P>
     }
 }
 
-impl<S: canonical_api::Sink + ?Sized, M: canonical_api::Encode, P: canonical_api::Encode>
-    ProductKeyWriter<M, P> for canonical_api::Writer<'_, S>
-{
-    type Error = canonical_api::Error;
-
-    fn begin_array(&mut self) -> Result<(), Self::Error> {
-        canonical_api::Writer::begin_array(self)
-    }
-
-    fn model(&mut self, model: &M) -> Result<(), Self::Error> {
-        model.encode_into(self)
-    }
-
-    fn property(&mut self, property: &P) -> Result<(), Self::Error> {
-        property.encode_into(self)
-    }
-
-    fn end_array(&mut self) -> Result<(), Self::Error> {
-        canonical_api::Writer::end_array(self)
-    }
-}
-
 impl<M: Encode, P: Encode> Encode for ProductKey<M, P> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), quire_canonical::Error> {
-        encode_product_key(writer, &self.model, &self.property)
-    }
-}
-
-impl<M: canonical_api::Encode, P: canonical_api::Encode> canonical_api::Encode
-    for ProductKey<M, P>
-{
-    fn encode_into<S: canonical_api::Sink + ?Sized>(
-        &self,
-        writer: &mut canonical_api::Writer<'_, S>,
-    ) -> Result<(), canonical_api::Error> {
         encode_product_key(writer, &self.model, &self.property)
     }
 }
@@ -326,7 +295,7 @@ impl<'a, M, P> Product<'a, M, P> {
 impl<M, P> TransitionSystem for Product<'_, M, P>
 where
     M: TransitionSystem,
-    M::State: Clone,
+    M::State: Clone + std::fmt::Debug,
     P: PropertyComponent<M>,
 {
     type State = ProductState<M::State, P::State>;
@@ -443,4 +412,64 @@ where
             }
         }
     }
+}
+
+impl<M, P> RetainedTransitionSystem for Product<'_, M, P>
+where
+    M: TransitionSystem,
+    M::State: Clone + std::fmt::Debug,
+    P: PropertyComponent<M>,
+    P::State: Clone + std::fmt::Debug,
+{
+    type Reconstruction = ProductReconstruction<M::State, P::State>;
+
+    #[implements("FR-101-AC-21")]
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        let model = self
+            .model
+            .packed_state(&state.model)
+            .map(StoredModelState::Packed)
+            .unwrap_or_else(|| StoredModelState::Original(state.model.clone()));
+        Ok(ProductReconstruction {
+            model,
+            property: state.property.clone(),
+        })
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        let model = match &reconstruction.model {
+            StoredModelState::Packed(payload) => self
+                .model
+                .restore_packed_state(payload)
+                .ok_or_else(|| {
+                    StateRebuildError::Restore("packed state restore is unavailable".into())
+                })?
+                .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause)))?,
+            StoredModelState::Original(state) => state.clone(),
+        };
+        Ok(ProductState {
+            model,
+            property: reconstruction.property.clone(),
+        })
+    }
+}
+
+/// Retained model/product payload, using a model's packed form when available.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProductReconstruction<Model, Property> {
+    model: StoredModelState<Model>,
+    property: Property,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum StoredModelState<State> {
+    Packed(PackedPayload),
+    Original(State),
 }

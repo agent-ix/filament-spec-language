@@ -5,6 +5,7 @@
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
 use filament_exact::{Integer, IntegerInterval, NodeKey};
 use filament_semantic_value::location::ExpressionOwner;
+use ix_trace_rs::implements;
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
@@ -84,6 +85,7 @@ impl BarePackage<'_> {
     /// Read and project a value `synthesis_request` node from this admitted
     /// package. `declaration` must be selected through this package's
     /// `claim_names` rows by the caller.
+    #[ix_trace_rs::string_edge]
     pub fn project_value_synthesis(
         &self,
         declaration: &CheckedNodeId,
@@ -204,6 +206,7 @@ impl BarePackage<'_> {
 /// Whether the `synthesis_request` node `declaration` names a model object
 /// type as its grammar, which makes it a plan synthesis rather than a value
 /// synthesis (FR-1037).
+#[ix_trace_rs::string_edge]
 pub fn is_plan_synthesis(package: &CheckedPackageV2, declaration: &CheckedNodeId) -> bool {
     let nodes = &package.resolved_graph().nodes;
     let Some(grammar) = nodes
@@ -215,15 +218,37 @@ pub fn is_plan_synthesis(package: &CheckedPackageV2, declaration: &CheckedNodeId
         return false;
     };
     nodes.iter().any(|node| {
-        &node.node_id == grammar
-            && node.node_tag.as_ref() == "model"
-            && node.semantic_form.as_ref() == "object_type"
+        &node.node_id == grammar && is_plan_grammar(&node.node_tag, &node.semantic_form)
     })
+}
+
+/// Whether a checked grammar node selects either FSpec FR-800's state plan
+/// or FR-819's hybrid schedule plan.
+#[implements("FR-1021-AC-3")]
+fn is_plan_grammar(node_tag: &str, semantic_form: &str) -> bool {
+    matches!(
+        (node_tag, semantic_form),
+        ("model", "object_type") | ("hybrid", "hybrid_model")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_plan_grammar;
+
+    #[test]
+    fn both_state_and_hybrid_model_grammars_select_plan_synthesis() {
+        assert!(is_plan_grammar("model", "object_type"));
+        assert!(is_plan_grammar("hybrid", "hybrid_model"));
+        assert!(!is_plan_grammar("hybrid", "hybrid_mode"));
+        assert!(!is_plan_grammar("model", "object_type_member"));
+    }
 }
 
 /// The source-plan binder is a plan record, never its object grammar.
 /// Generic graph admission supplies identity and reference validity; this
 /// FSL declaration rule checks the parameter's admitted type family.
+#[ix_trace_rs::string_edge]
 pub(crate) fn plan_candidate_refusal(
     package: &CheckedPackageV2,
 ) -> Option<filament_contract_model::CheckedPackageRefusal> {
@@ -294,6 +319,7 @@ pub(crate) fn plan_candidate_refusal(
 
 /// Locate only a strict parameter-type refusal at the uniquely joined plan
 /// candidate binding. The original refusal code, cause and node are retained.
+#[ix_trace_rs::string_edge]
 pub(crate) fn locate_plan_candidate_refusal(
     bytes: &[u8],
     refusal: &mut filament_contract_model::CheckedPackageRefusal,
@@ -449,7 +475,7 @@ fn parse_objective(term: &CheckedTerm) -> Option<(&str, &str, &CheckedNodeId)> {
             filament_contract_model::CheckedLiteralValue::Text(value) => Some(value),
             _ => None,
         })?;
-    let root = binding(objective, "root").and_then(reference)?;
+    let root = binding(objective, "expression").and_then(reference)?;
     Some((direction, text, root))
 }
 

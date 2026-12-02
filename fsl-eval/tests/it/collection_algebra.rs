@@ -659,7 +659,7 @@ mod checked {
     use fsl_forms::{BinaryOperator, BinderQuery, Expression, TypeForm};
     use fsl_package::CheckedPackage;
     use fsl_semantics::check::{
-        CheckCause, CheckRefusal, CheckedExpression, EnumBinding, PackageDeclarations,
+        CheckCause, CheckedExpression, EnumBinding, PackageDeclarations, SemanticCheckRefusal,
     };
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::value::enumeration::{
@@ -704,7 +704,7 @@ mod checked {
         package: &CheckedPackage,
         parameters: &[(&str, ValueType)],
         expression: &Expression,
-    ) -> Result<CheckedExpression, CheckRefusal> {
+    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
         package.graph().check_expression(
             parameters
                 .iter()
@@ -723,7 +723,7 @@ mod checked {
         expression: &Expression,
     ) -> IllTypedCause {
         match check(package, parameters, expression).map(|_| ()) {
-            Err(CheckRefusal { cause, .. }) => match *cause {
+            Err(SemanticCheckRefusal { cause, .. }) => match *cause {
                 CheckCause::IllTyped(cause) => cause,
                 cause => panic!("an ill_typed refusal, not {cause:?}"),
             },
@@ -839,7 +839,7 @@ mod checked {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.enums = vec![color.clone(), level.clone()];
             declarations
@@ -909,7 +909,7 @@ mod checked {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types.clone();
             declarations.models = vec![crate::support::model::object_model(
@@ -1001,7 +1001,7 @@ mod checked {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types.clone();
             declarations.models = vec![crate::support::model::object_model(
@@ -1066,7 +1066,7 @@ mod checked {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types =
                 TypeEnvironment::new([crate::support::ids::declared_type()], []).unwrap();
@@ -1114,7 +1114,7 @@ mod checked {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types =
                 TypeEnvironment::new([crate::support::ids::declared_type()], []).unwrap();
@@ -1195,11 +1195,13 @@ mod map_source {
         { m[k] }\n";
 
     fn package(mode: CheckMode, functions: &str) -> CheckedPackage {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n{functions}"
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),

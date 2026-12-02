@@ -9,7 +9,8 @@
 
 use filament_exact::ObjectReference;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::{AccessOrdering, ProtocolNodeId};
+use filament_semantic_value::protocol::AccessOrdering;
+use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Sink, Writer};
 
 use super::memory::{MemoryChoice, MemoryStepId};
@@ -277,13 +278,14 @@ impl DeliveryIdentity {
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct BusinessEffectOccurrence {
     instance: u64,
-    node: ProtocolNodeId,
+    node: String,
     path: ThreadPath,
     ordinal: u64,
 }
 
 impl BusinessEffectOccurrence {
-    pub(crate) fn new(instance: u64, node: ProtocolNodeId, path: ThreadPath, ordinal: u64) -> Self {
+    #[implements("FR-1048-AC-2")]
+    pub(crate) fn new(instance: u64, node: String, path: ThreadPath, ordinal: u64) -> Self {
         Self {
             instance,
             node,
@@ -298,8 +300,9 @@ impl BusinessEffectOccurrence {
     }
 
     /// The effect node's static declaration path.
-    pub fn node(&self) -> ProtocolNodeId {
-        self.node
+    #[implements("FR-1048-AC-2")]
+    pub fn node(&self) -> &str {
+        &self.node
     }
 
     /// The thread's path at the effect occurrence.
@@ -312,12 +315,13 @@ impl BusinessEffectOccurrence {
         self.ordinal
     }
 
+    #[implements("FR-1048-AC-2")]
     fn enc(&self) -> Enc {
         Enc::tagged(
             "business-effect-occurrence",
             vec![
                 ("instance", Enc::text(self.instance.to_string())),
-                ("node", Enc::text(self.node.0.to_string())),
+                ("node", Enc::text(self.node.clone())),
                 ("path", self.path.enc()),
                 ("ordinal", Enc::text(self.ordinal.to_string())),
             ],
@@ -1551,6 +1555,23 @@ impl ProtocolTransition {
         self
     }
 
+    /// Replace only a recorded recommendation's argument vector with that
+    /// of another genuine recommendation, for replay tampering tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_recommendation_arguments_from(mut self, other: &Self) -> Self {
+        if let (
+            Members::Recommendation { arguments, .. },
+            Members::Recommendation {
+                arguments: replacement,
+                ..
+            },
+        ) = (&mut self.members, &other.members)
+        {
+            *arguments = replacement.clone();
+        }
+        self
+    }
+
     /// A `send` step's send record (ADR-027 ST-3, PX-1); `None` for every
     /// other step.
     pub fn send_record(&self) -> Option<&SendRecord> {
@@ -1783,13 +1804,34 @@ impl ProtocolTransition {
     }
 
     /// For an `attempt`, `cattempt`, `cfail` or `ctimeout`, the FR-120
-    /// transition identity of the application it applied (ADR-027 TS-3).
+    /// transition identity of the application it names (ADR-027 TS-3).
     pub fn application(&self) -> Option<&ModelTransition> {
         match &self.members {
             Members::Attempt { application, .. }
             | Members::CAttempt { application, .. }
             | Members::COutcome { application, .. } => Some(application),
             Members::Control
+            | Members::Recommendation { .. }
+            | Members::Record { .. }
+            | Members::Channel { .. }
+            | Members::Memory { .. }
+            | Members::Fence { .. }
+            | Members::Role { .. }
+            | Members::CEnd { .. } => None,
+        }
+    }
+
+    /// The application the step applies: [`Self::application`] of an
+    /// `attempt` or a `cattempt`, the only steps FSpec FR-430 puts in the
+    /// operation's fairness classes. A `cfail` or `ctimeout` names an
+    /// application and applies nothing (FSpec FR-736).
+    pub fn applied_application(&self) -> Option<&ModelTransition> {
+        match &self.members {
+            Members::Attempt { application, .. } | Members::CAttempt { application, .. } => {
+                Some(application)
+            }
+            Members::COutcome { .. }
+            | Members::Control
             | Members::Recommendation { .. }
             | Members::Record { .. }
             | Members::Channel { .. }
@@ -2115,9 +2157,10 @@ pub struct BlockedThread {
 #[cfg(test)]
 mod occurrence_identity_tests {
     use super::{BusinessEffectOccurrence, MessageOccurrence, ThreadPath};
-    use fsl_semantics::check::ProtocolNodeId;
+    use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-1048-AC-2", "FR-894-AC-1")]
     fn distinct_static_nodes_keep_distinct_occurrences() {
         let path = ThreadPath::root(3);
         let first_message = MessageOccurrence::new(3, "Main/First".to_owned(), path.clone(), 0);
@@ -2125,8 +2168,9 @@ mod occurrence_identity_tests {
         assert_ne!(first_message, second_message);
         assert_ne!(first_message.enc(), second_message.enc());
 
-        let first_effect = BusinessEffectOccurrence::new(3, ProtocolNodeId(10), path.clone(), 0);
-        let second_effect = BusinessEffectOccurrence::new(3, ProtocolNodeId(11), path, 0);
+        let first_effect =
+            BusinessEffectOccurrence::new(3, "Main/First".to_owned(), path.clone(), 0);
+        let second_effect = BusinessEffectOccurrence::new(3, "Main/Second".to_owned(), path, 0);
         assert_ne!(first_effect, second_effect);
         assert_ne!(first_effect.enc(), second_effect.enc());
     }

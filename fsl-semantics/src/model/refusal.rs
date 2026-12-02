@@ -14,14 +14,27 @@
 
 use std::collections::BTreeSet;
 
-use crate::model::domain_package::{DomainPackageRef, Multiplicity, ValueTypeRef};
+use crate::model::domain_package::{Multiplicity, ValueTypeRef};
 use crate::model::key::EffectiveId;
 use crate::model::origin::JsonValue;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::UniverseId;
 use filament_semantic_value::catalog::{render_identity, CatalogCode};
 use fsl_foundation::diagnostic::{JsonPointer, ALLOCATION_FAILED};
 use fsl_foundation::source::LocatedSpan;
+
+/// A parameter's type as the parameter type axis compares it (FSpec FR-322
+/// step 4, less the multiplicity its own axis judges): `Option<value_type>`
+/// when `optional`, from presence or from an option value type, and
+/// `value_type` otherwise.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EffectiveParameterType {
+    /// Whether the type is `Option<value_type>`.
+    pub optional: bool,
+    /// The type, or the option's inner type.
+    pub value_type: ValueTypeRef,
+}
 
 /// The offered model selection at a `foreign-model-selection` refusal's
 /// two sites (#163 review finding: each offered value stays distinguishable
@@ -80,6 +93,8 @@ pub enum MemberRoot {
     Variant,
     /// A field member.
     Field,
+    /// A package `dimensions[]` row.
+    Dimension,
 }
 
 /// One step below a [`MemberPath`]'s root.
@@ -196,6 +211,7 @@ impl MemberPath {
                 "types" => Some(MemberRoot::TypeDefinition),
                 "populations" => Some(MemberRoot::PopulationDefinition),
                 "constructs" => Some(MemberRoot::Constructs),
+                "dimensions" => Some(MemberRoot::Dimension),
                 _ => None,
             },
             _ => None,
@@ -246,7 +262,7 @@ pub struct ParseMemberPathError;
 
 impl std::fmt::Display for ParseMemberPathError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("not a member path: it starts with $, TypeDefinition, PopulationDefinition, Operation, Relationship or constructs[], then .name and [n] steps")
+        f.write_str("not a member path: it starts with $, TypeDefinition, PopulationDefinition, Operation, Relationship, Variant, Field, Dimension or constructs[], then .name and [n] steps")
     }
 }
 
@@ -266,6 +282,7 @@ impl std::str::FromStr for MemberPath {
             ("Relationship", MemberRoot::Relationship),
             ("Variant", MemberRoot::Variant),
             ("Field", MemberRoot::Field),
+            ("Dimension", MemberRoot::Dimension),
             ("constructs[]", MemberRoot::Constructs),
         ] {
             if let Some(rest) = text.strip_prefix(spelling) {
@@ -291,6 +308,7 @@ impl std::fmt::Display for MemberPath {
             MemberRoot::Relationship => "Relationship",
             MemberRoot::Variant => "Variant",
             MemberRoot::Field => "Field",
+            MemberRoot::Dimension => "Dimension",
             MemberRoot::Constructs => "constructs[]",
         })?;
         for segment in &self.segments {
@@ -492,10 +510,10 @@ pub enum ModelRefusalCause {
     VarianceParameter {
         /// The parameter's position.
         index: usize,
-        /// The redefining (declared) parameter's value type.
-        declared: ValueTypeRef,
-        /// The redefined parameter's value type.
-        redefined: ValueTypeRef,
+        /// The redefined operation's parameter type: the expected one.
+        declared: EffectiveParameterType,
+        /// The redefining operation's parameter type: the actual one.
+        redefined: EffectiveParameterType,
     },
     /// A redefining operation's effect writes a field the redefined
     /// operation's effect does not cover.
@@ -1523,8 +1541,11 @@ pub mod fixtures {
     //! module's tests and the layer-5 evaluator's catalog tests
     //! (`value::expression::causes`), which reach it across the
     //! `fsl-semantics` crate boundary through `test-support`.
-    use super::{MemberPath, MemberRoot, ModelRefusalCause, OfferedSelection};
+    use super::{
+        EffectiveParameterType, MemberPath, MemberRoot, ModelRefusalCause, OfferedSelection,
+    };
     use crate::model::domain_package::{Multiplicity, ValueTypeRef};
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use filament_checked::key::DeclarationKey;
     use filament_exact::UniverseId;
     use fsl_foundation::source::{LocatedSpan, Position};
@@ -1651,8 +1672,14 @@ pub mod fixtures {
         TypeMismatch => ModelRefusalCause::TypeMismatch,
         VarianceParameter => ModelRefusalCause::VarianceParameter {
             index: 0,
-            declared: ValueTypeRef::Package(key("p")),
-            redefined: ValueTypeRef::Package(key("p")),
+            declared: EffectiveParameterType {
+                optional: false,
+                value_type: ValueTypeRef::Package(key("p")),
+            },
+            redefined: EffectiveParameterType {
+                optional: false,
+                value_type: ValueTypeRef::Package(key("p")),
+            },
         },
         EffectEscape => ModelRefusalCause::EffectEscape { field: key("p") },
         UnprovedRefinement => ModelRefusalCause::UnprovedRefinement,
@@ -1662,7 +1689,7 @@ pub mod fixtures {
         },
         ForeignModelSelection => ModelRefusalCause::ForeignModelSelection {
             actual: OfferedSelection::Document(String::new()),
-            expected: crate::model::domain_package::DomainPackageRef::fixture("p"),
+            expected: filament_checked::model::domain_package::DomainPackageRef::fixture("p"),
         },
         IncompleteScope => ModelRefusalCause::IncompleteScope {
             selection: String::new(),
@@ -1719,8 +1746,8 @@ pub mod fixtures {
         },
         ForeignAlias => ModelRefusalCause::ForeignAlias {
             alias: String::new(),
-            offered: Box::new(crate::model::domain_package::DomainPackageRef::fixture("p")),
-            expected: Box::new(crate::model::domain_package::DomainPackageRef::fixture("p")),
+            offered: Box::new(filament_checked::model::domain_package::DomainPackageRef::fixture("p")),
+            expected: Box::new(filament_checked::model::domain_package::DomainPackageRef::fixture("p")),
         },
         ConflictingBinding => ModelRefusalCause::ConflictingBinding {
             key: key("p"),
@@ -1900,12 +1927,25 @@ pub mod fixtures {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 pub(crate) mod tests {
     use super::fixtures::exhaustive_samples;
     use super::ModelRefusalCause;
     use filament_semantic_value::catalog::CatalogCode;
     use ix_trace_rs::trace;
+
+    /// FSpec FR-142-AC-20: the `Dimension` root parses and prints back.
+    #[trace("FSpec-FR-142-AC-20")]
+    #[test]
+    fn dimension_member_path_round_trips() {
+        let parsed: super::MemberPath = "Dimension.identity".parse().expect("well-formed");
+        assert_eq!(parsed.root(), super::MemberRoot::Dimension);
+        assert_eq!(parsed.to_string(), "Dimension.identity");
+        assert_eq!(
+            super::MemberPath::new(super::MemberRoot::Dimension).name("identity"),
+            parsed
+        );
+    }
 
     /// The spec's spelling parses to the typed path and prints back, and the
     /// reader's document location maps onto the same path.

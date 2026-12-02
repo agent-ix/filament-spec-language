@@ -2,11 +2,11 @@
 //! What the temporal evaluator returns: an outcome that settles the clause
 //! on the trace, and the typed refusals of a trace it cannot read.
 
+use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
 use filament_exact::Incomplete;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_semantics::check::{FormulaNodeId, TemporalProfile};
 
 use super::letters::UndefinedCause;
 use super::position::{PositionRefusal, TemporalPosition};
@@ -61,6 +61,8 @@ pub enum TemporalOutcome {
     },
     /// The work budget ran out; no truth value (ADR-014 TR-5).
     Incomplete(Incomplete),
+    /// A semantic family result was incomplete independently of the kernel meter.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// A window aggregate outgrew `max_window_values` (FR-194; ADR-018
     /// V-7); no truth value.
     WindowLimitReached(WindowLimitReached),
@@ -75,7 +77,9 @@ impl TemporalOutcome {
             Self::InsufficientData(_) => Category::Undefined,
             Self::Pending => Category::Inconclusive,
             Self::MissingFairnessPremise { .. } => Category::Unsupported,
-            Self::Incomplete(_) | Self::WindowLimitReached(_) => Category::Incomplete,
+            Self::Incomplete(_) | Self::FamilyIncomplete(_) | Self::WindowLimitReached(_) => {
+                Category::Incomplete
+            }
         }
     }
 }

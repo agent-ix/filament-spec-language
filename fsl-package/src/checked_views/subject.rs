@@ -10,7 +10,8 @@ use filament_contract_model::{
     CheckedTerm, LawRole, ModelForm, TemporalBinding, TemporalClauseName, TemporalForm, ValueForm,
 };
 use filament_exact::{Origin, Role};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 
 use super::graph::Graph;
 use super::ViewRefusal;
@@ -560,13 +561,24 @@ pub fn temporal_subject<'p>(
 }
 
 /// The same bounded formula walk for a hyper clause's body wrapper.
+#[implements("FR-940-AC-16", "FR-940-AC-17")]
 pub(super) fn formula_graph_of<'p>(
     package: &'p CheckedPackageV2,
     root: &CheckedNodeId,
 ) -> Result<Vec<FormulaNodeUse<'p>>, ViewRefusal> {
+    formula_graph_with_predicates(package, root).map(|(formula, _)| formula)
+}
+
+/// The shared bounded syntax walk, retaining the expression node of each
+/// `holds` use in the same pre-order as its formula arena.
+#[implements("FR-940-AC-16", "FR-940-AC-17", "FR-940-AC-39", "FR-940-AC-58")]
+pub(crate) fn formula_graph_with_predicates<'p>(
+    package: &'p CheckedPackageV2,
+    root: &CheckedNodeId,
+) -> Result<(Vec<FormulaNodeUse<'p>>, Vec<CheckedNodeId>), ViewRefusal> {
     let graph = Graph::new(package);
     let at = graph.position(root).ok_or(ViewRefusal::UnresolvedClause)?;
-    formula_reads(&graph, at, FORMULA_VISITS).map(|(formula, _)| formula)
+    formula_reads(&graph, at, FORMULA_VISITS)
 }
 
 /// [`temporal_subject`] with an explicit formula-visit budget, so a test can

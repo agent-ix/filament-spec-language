@@ -91,6 +91,7 @@ fn two_model_parity(equal: bool) {
 fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bool) {
     use crate::counter::UNLIMITED;
     use filament_exact::{Cancel, Meter, ValueType};
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_analyze::model_check::{check_hyper, HyperCheckRequest};
     use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch, HyperLetters, ParameterBinding};
     use fsl_eval::model_subject::ModelSubject;
@@ -99,7 +100,6 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         PackageModelInput,
     };
     use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
-    use fsl_foundation::source::provenance::OccurrenceKey;
     use fsl_package::{AnalysisView, BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
     use fsl_replay::{
         check_package_hyper_closure, HyperOutcome, ModelCheckLimits, PackageHyperClosureRequest,
@@ -112,6 +112,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         .expect("source oracle before deletion");
     let source = compiled.checked();
     let source_clause = &source.graph().hyper_clauses()[0];
+    let source_evaluator_clause = source_clause.evaluator_view();
     let models = [
         std::fs::read(ws.path("model.json")).expect("model"),
         std::fs::read(ws.path("other.json")).expect("other model"),
@@ -152,17 +153,13 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         bare.node_key(&row.declaration).expect("claim key"),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
     );
-    let form = bare.hyper_clause_form(&occurrence).expect("two-model form");
-    let clause = fsl_semantics::check::CheckedHyperClause::of_package_form(
-        form,
-        bare.world().expect("package world").types(),
-        10_000,
-    )
-    .expect("checked package form");
     let selection = fsl_analyze::analyze::document::SubjectSelection::default_over(&snapshots);
     let binding = selection.binding(&packages, &snapshots);
     let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
         .expect("package input");
+    let (package_source_clause, clause, package_metadata) = input
+        .hyper_clause_with_source(&occurrence, 10_000)
+        .expect("checked package form");
     let simulation = ModelSimulationRequest {
         input: input.input(),
         packages: &packages,
@@ -180,19 +177,31 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let mut source_simulation = simulation.clone();
     source_simulation.input = ModelCheckInput::source(source);
     let package_systems: Vec<_> = clause
+        .identity()
         .aliases()
         .iter()
         .map(|alias| {
-            ModelSystem::for_hyper_alias(simulation.clone(), &clause, alias.as_str())
-                .expect("package scoped model")
+            ModelSystem::for_hyper_alias_with_package_models(
+                simulation.clone(),
+                &clause,
+                alias.as_str(),
+                package_metadata
+                    .subject_models()
+                    .expect("package hyper clause has authenticated subject models"),
+            )
+            .expect("package scoped model")
         })
         .collect();
     let source_systems: Vec<_> = source_clause
         .aliases()
         .iter()
         .map(|alias| {
-            ModelSystem::for_hyper_alias(source_simulation.clone(), source_clause, alias.as_str())
-                .expect("source scoped model")
+            ModelSystem::for_hyper_alias(
+                source_simulation.clone(),
+                &source_evaluator_clause,
+                alias.as_str(),
+            )
+            .expect("source scoped model")
         })
         .collect();
     assert_eq!(package_systems.len(), 2);
@@ -206,14 +215,15 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         );
     }
     let mut instance = Vec::new();
-    for parameter in clause.parameters() {
+    for parameter in package_source_clause.parameters() {
         let slot = clause
+            .identity()
             .aliases()
             .iter()
-            .position(|alias| alias == &parameter.alias)
+            .position(|alias| alias == parameter.alias.as_str())
             .expect("parameter alias");
         let binding = package_systems[slot]
-            .instances(&ValueType::Reference(parameter.population.object()))
+            .instances(&ValueType::Reference(parameter.object.clone()))
             .expect("parameter universe")
             .into_iter()
             .next()
@@ -226,9 +236,12 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let letters =
         CheckedHyperLetters::for_evaluator(&bare, &clause, package_systems.iter().collect())
             .expect("package letters");
-    let source_letters =
-        CheckedHyperLetters::new(source, source_clause, source_systems.iter().collect())
-            .expect("source letters");
+    let source_letters = CheckedHyperLetters::new(
+        source,
+        &source_evaluator_clause,
+        source_systems.iter().collect(),
+    )
+    .expect("source letters");
     let mut reachable: Vec<Vec<ModelSimState>> = Vec::new();
     for system in &package_systems {
         let initial = system.initial().into_iter().next().expect("initial Vault");
@@ -259,11 +272,12 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let mut readings = 0;
     for left in &reachable[0] {
         for right in &reachable[1] {
-            for (index, formula) in clause.body().nodes().iter().enumerate() {
+            for (index, formula) in package_source_clause.body().nodes().iter().enumerate() {
                 if !matches!(formula, fsl_semantics::check::FormulaNode::Holds { .. }) {
                     continue;
                 }
-                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(index);
+                let atom =
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
                 let mut source_meter = Meter::new(UNLIMITED);
                 let mut package_meter = Meter::new(UNLIMITED);
                 assert_eq!(
@@ -290,6 +304,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         return;
     }
     let subjects: Vec<_> = clause
+        .identity()
         .aliases()
         .iter()
         .map(|_| ModelSubject {
@@ -300,10 +315,22 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let originals =
         PackageHyperClosureRequest::new(&bare, &occurrence, &subjects, UNLIMITED, 10_000)
             .expect("independently rebuilt model roots");
+    // The independent rebuild holds the same parameters, each with the one
+    // population of its own model that overlaps its type.
+    assert_eq!(
+        originals.clause().parameters(),
+        package_source_clause.parameters()
+    );
+    for parameter in originals.clause().parameters() {
+        assert_eq!(parameter.populations.len(), 1, "{}", parameter.name);
+    }
     let matcher = CheckedStepMatch::for_evaluator(&bare, &clause);
     let outcome = check_hyper(
         HyperCheckRequest {
-            clause: &clause,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            clause: &package_source_clause,
+            evaluator_clause: &clause,
             subjects: subjects
                 .iter()
                 .map(|subject| ModelSubject {
@@ -317,6 +344,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             max_depth: None,
             meter: UNLIMITED,
             reductions: fsl_route::reductions::Reductions::default(),
+            retained: None,
         },
         &Cancel::new(),
     )
@@ -356,13 +384,26 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     }
 }
 
-#[trace("FR-940-AC-17", "FR-940-AC-18", "FR-176-AC-1", "FR-163-AC-1")]
+#[trace(
+    "FR-940-AC-17",
+    "FR-940-AC-18",
+    "FR-176-AC-1",
+    "FR-163-AC-1",
+    "FR-172-AC-10",
+    "FR-173-AC-6"
+)]
 #[test]
 fn two_model_package_hyper_proof_matches_source_without_source() {
     two_model_parity(true);
 }
 
-#[trace("FR-940-AC-17", "FR-940-AC-18", "FR-176-AC-2", "FR-183-AC-1")]
+#[trace(
+    "FR-940-AC-17",
+    "FR-940-AC-18",
+    "FR-176-AC-2",
+    "FR-183-AC-1",
+    "FR-173-AC-6"
+)]
 #[test]
 fn two_model_package_hyper_refutation_replays_without_source() {
     two_model_parity(false);

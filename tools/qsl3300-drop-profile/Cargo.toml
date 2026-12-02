@@ -1,0 +1,16 @@
+[package]
+name = "qsl3300-drop-profile"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[dependencies]
+fsl-foundation = { path = "../../fsl-foundation" }
+filament-exact = { workspace = true }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+
+# Used by the tests only. `test-support` is a test-build feature, so it is
+# never a normal edge (FR-087-AC-1, FR-400-AC-9).
+[dev-dependencies]
+fsl-semantics = { path = "../../fsl-semantics", features = ["test-support"] }
+filament-semantic-value = { workspace = true }

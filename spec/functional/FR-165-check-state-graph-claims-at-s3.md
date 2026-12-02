@@ -74,7 +74,7 @@ pub enum StateGraphForm {
 - The claim's `Requirements{kind: temporal-satisfaction, extent:
   Unbounded{domains}}`, with `domains` naming the claim, and its
   `StateGraphForm` recorded beside it.
-- A typed `CheckRefusal` with a span, and no checked claim, on refusal.
+- A typed `SemanticCheckRefusal` with a span, and no checked claim, on refusal.
 - For the request writer: the request's deadlock-freedom items.
 
 ## Behavior
@@ -134,8 +134,11 @@ pub enum StateGraphForm {
 - S3 SHALL record a claim's `over` binding (`Some` when written, `None`
   when absent) and SHALL NOT instantiate it. A population universe is a
   request-time input (`ModelSubject.universes`, FR-125), not an S3 input, so
-  FR-125 instantiates the claim: one instance per object of the parameter's
-  universe, or one instance when the claim has no `over` binding.
+  FR-125 instantiates the claim: one instance per admitted key of the
+  parameter's type, or one instance when the claim has no `over` binding.
+- S3 SHALL NOT refuse a claim's `over` type as ambiguous because more than
+  one population overlaps it. The claim names no context population; FR-104's
+  one-population rule is for a state clause's `on`.
 - The form and every predicate SHALL be part of the claim's checked
   identity, so two claims that differ only in form have different node
   identities.
@@ -214,6 +217,7 @@ A state-graph claim is requested by name in a `native-analyze/1` item
 | FR-165-AC-5 | Over a fixture unit whose operation `setVersion` takes parameter `newVersion: Int`, S3 refuses a `possible` claim whose predicate is `c.versionNumber = newVersion` with `missing-name` at `newVersion`, not `expression-form`; the same claim with `pre(c.versionNumber)` still refuses `expression-form`, with no checked claim. A predicate with an unknown name and a recognised operator, `{ eventually c.versionNumber = newName }`, refuses `missing-name` at `newName`, not `expression-form`. | Test (TC-590) |
 | FR-165-AC-6 | Over the same `over (c: Config::ConfigVersion)`, S1 refuses `invalid_syntax`, with no claim, at the named token: `{ if eventually c.versionNumber = 1 then c.versionNumber = 2 else c.versionNumber = 3 }` and `{ let n = eventually c.versionNumber = 1 in n = 2 }` at `eventually`; `{ exists(d in c.versionNumber: eventually d = 2) }`, `{ f(c.versionNumber, eventually c.versionNumber = 1) }` and `{ c.versionNumber = eventually c.versionNumber = 2 }` at `eventually`; `{ c.versionNumber = 1; fair weak Config::ConfigVersion::attemptUpdate }` at the `;` after the predicate; `from (c.versionNumber = 1; fair weak Config::ConfigVersion::attemptUpdate)` at the `;`; `from (fair weak Config::ConfigVersion::attemptUpdate; c.versionNumber = 1)` at `fair`; `unique path ... to (c.versionNumber = 2); fair weak Config::ConfigVersion::attemptUpdate` at `fair`; `{ c.versionNumber = 1 until c.versionNumber = 2 until c.versionNumber = 3 }` at the second `until`. | Test (TC-590) |
 | FR-165-AC-7 | In a unit with `profile v = "filament.value.complete/v1";` and `profile inf = "filament.temporal.infinite-trace/v1";`, `possible Bad using inf over (c: Config::ConfigVersion) { c.versionNumber = 2 }` refuses `unknown_profile`/`wrong-selection-role` at `inf`, retaining alias `inf`, the identity and the required kind state-bearing layer, with no checked claim; the same claim `using v` checks to `Possible`; `always possible` and `unique path` claims `using inf` refuse the same way. With `profile pp = "filament.protocol.finite-global/v1";` the same three claims `using pp` each refuse `unknown_profile`/`wrong-selection-role` at `pp`, retaining alias `pp`, identity `filament.protocol.finite-global/v1` and the required kind, with no checked claim; with `profile tc = "filament.temporal.complete/v1";` the `possible` claim `using tc` checks. | Test (TC-1545) |
+| FR-165-AC-8 | Over a model with two populations of member type `Animal`, a `possible` claim `over (x: M::Animal)` checks with no `ambiguous_declaration` refusal, and over a request naming both universes it has one instance per admitted key. | Test (TC-520) |
 
 ## Dependencies
 

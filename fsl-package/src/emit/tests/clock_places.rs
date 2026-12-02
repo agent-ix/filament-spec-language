@@ -5,7 +5,7 @@
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::checked_v2::{CheckedTimedModel, read_checked_package_v2};
+use crate::checked_v2::{read_checked_package_v2, CheckedTimedModel};
 use crate::emit::timed_models_of;
 use filament_contract_model::CheckedPackageEvidence;
 use filament_semantic_value::checking::CheckMode;
@@ -320,7 +320,10 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
         let mut evidence = super::read_evidence(&emission);
         for document in packages.values() {
             evidence
-                .insert_domain_package_document(package_identity(document), document.clone())
+                .insert_domain_package_document(
+                    package_identity(document),
+                    document.as_ref().clone(),
+                )
                 .expect("the actual selected Model document is supplied once");
         }
         let admitted = read_checked_package_v2(
@@ -631,19 +634,17 @@ fn clock_reference_fields_emit_and_read_back_as_data() {
     let wire = wire(&emission);
     assert!(!emission.equality_producer_identity_rows().is_empty());
     for row in emission.equality_producer_identity_rows() {
-        assert!(
-            nodes(&wire).iter().any(|node| node["node_id"]
-                == serde_json::to_value(row.checked_node()).expect("node id"))
-        );
+        assert!(nodes(&wire)
+            .iter()
+            .any(|node| node["node_id"]
+                == serde_json::to_value(row.checked_node()).expect("node id")));
         assert_eq!(row.source_map_entry().node_id, *row.checked_node());
-        assert!(
-            wire["checked_term_data"]["equality_decisions"]
-                .as_array()
-                .expect("equality decisions")
-                .iter()
-                .any(|decision| decision["application"]
-                    == serde_json::to_value(row.checked_node()).expect("application id"))
-        );
+        assert!(wire["checked_term_data"]["equality_decisions"]
+            .as_array()
+            .expect("equality decisions")
+            .iter()
+            .any(|decision| decision["application"]
+                == serde_json::to_value(row.checked_node()).expect("application id")));
     }
     clock_reference_field_readback(document, emission, &wire);
 }
@@ -790,12 +791,11 @@ fn clock_reference_field_readback(document: Vec<u8>, emission: Emission, wire: &
     .admitted;
     let object = admitted
         .graph()
-        .nodes
-        .iter()
-        .find(|node| node.semantic_form.as_ref() == "object_type")
+        .nodes()
+        .find(|node| node.semantic_form().as_ref() == "object_type")
         .expect("object node");
     let fields = admitted
-        .model_object_fields(&object.node_id)
+        .model_object_fields(&object.node_id())
         .expect("typed fields");
     assert_eq!(
         fields.field("r").expect("r").member_type(),
@@ -1469,10 +1469,12 @@ pub(super) fn assemble_units_with_models(
     units: &[(&str, &str)],
     documents: &[&[u8]],
 ) -> Result<PackageDeclarations, String> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let units: Vec<_> = units
         .iter()
         .map(|(identity, text)| {
             let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 fsl_foundation::SourceIdentity::new("agent-ix", *identity),
                 "program.native",
                 text.as_bytes(),
@@ -1511,8 +1513,7 @@ pub(super) fn assemble_units_with_models(
 /// two units each write `time Config` with `Config` bound to a different
 /// package. The emitter reads each source's timed models, and so its clock
 /// places, urgencies and clauses, through the model node: a source reads its
-/// own package's timed model only. (S4 cannot yet write both models: their
-/// declarations are both named `Config::Timed`.)
+/// own package's timed model only.
 #[trace("FR-480")]
 #[test]
 fn two_units_timing_two_packages_under_one_alias_emit_their_own_clock_places() {
@@ -1556,6 +1557,56 @@ fn two_units_timing_two_packages_under_one_alias_emit_their_own_clock_places() {
         .collect();
     places.sort_unstable();
     assert_eq!(places, [1, 2]);
+}
+
+/// FR-480-AC-22 (QSL-1638), FR-322 "Timed-model nodes": AC-22's two units
+/// each time `Config` bound to a different package, and the package emits.
+/// Each package's timed model is its own node, so the two roots named
+/// `Config::Timed` are two nodes with their own clock places.
+#[trace("FR-480-AC-22")]
+#[test]
+fn two_packages_timed_under_one_alias_emit_two_timed_roots() {
+    const OTHER: &str = "example/other-config-version";
+    let first = clocked_document();
+    let second = String::from_utf8(clocked_document_with(false))
+        .expect("the document is UTF-8")
+        .replace("example/config-version", OTHER);
+    let a = clocked_unit("unit s : Time = rational(1000, 1) * ms;\n");
+    let b = "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.model.complete/v1\";\n\
+             profile t = \"filament.temporal.complete/v1\";\n"
+        .to_owned()
+        + &format!("model Config = {OTHER:?};\ntime Config dense unit s;\n");
+    let graph = assemble_units_with_models(
+        &[("a", &a), ("b", &b)],
+        &[first.as_slice(), second.as_bytes()],
+    )
+    .expect("the units assemble")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("each unit times its own package: {refusals:?}"));
+    let emission = emit_checked(&CheckedPackage::link(graph)).expect("both timed models emit");
+    let wire = wire(&emission);
+    let mut places: Vec<usize> = nodes(&wire)
+        .iter()
+        .filter(|node| node["semantic_form"] == "timed_model")
+        .map(|node| {
+            nodes(&wire)
+                .iter()
+                .filter(|place| place["semantic_form"] == "clock_place")
+                .filter(|place| {
+                    reached(&wire, node)
+                        .iter()
+                        .any(|reached| reached["node_id"] == place["node_id"])
+                })
+                .count()
+        })
+        .collect();
+    places.sort_unstable();
+    assert_eq!(places, [1, 2], "two timed roots, one per package");
 }
 
 /// FR-230-AC-60 (TC-1334), FSpec FR-322 "Population references": a time
@@ -1769,10 +1820,7 @@ fn two_time_declarations_of_equal_content_are_one_source_with_two_occurrences() 
 #[test]
 fn equal_timed_nodes_merge_by_region_and_unequal_ones_are_refused() {
     let (_, _, package) = two_time_package("");
-    emit_checked(&package).expect("the package emits");
-    let (nodes, map) = crate::emit::TIMED_GRAPH
-        .with(|held| held.borrow().clone())
-        .expect("a timed graph");
+    let (_, (nodes, map)) = emit_checked_with_typed_graph(&package);
     let source = nodes
         .iter()
         .find(|node| node.semantic_form.as_ref() == "time_source")

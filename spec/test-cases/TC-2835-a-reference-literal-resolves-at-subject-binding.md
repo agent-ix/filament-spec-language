@@ -24,7 +24,15 @@ footprint omits population membership.
    `M::Counter#"zz"`.
 2. Analyze a protocol whose `choice` guard compares the received `got.target` to `M::Counter#"b"`,
    then to `M::Counter#"a"`.
-3. Analyze FR-1000-AC-5's two clauses.
+3. Analyze FR-1000-AC-5's two dereference clauses, then over the AC-4 subject
+   with initial member `a` and universe `{a, b}`, run
+   these source model temporal clauses: `always[0,0] holds(c =
+   M::Counter#"a")` and its `b` variant on origin; `always[0,0]
+   holds(c.versionNumber = 0)` on each `(d: M::Counter)` guarded by `d =
+   M::Counter#"a"` and its `b` variant; and `capture selected: Boolean =
+   c = M::Counter#"a"; always[0,0] holds(true)` on origin and its `b` variant.
+   Evaluate the same on-each guards through the checked-package model letters
+   route.
 
 ## Expected Results
 
@@ -32,6 +40,9 @@ footprint omits population membership.
   naming `Counter` and `7a7a`, reported as the request's binding refusal
   at subject admission, with no item run and no state explored.
 - Step 2: `ill_typed`/`operator-ineligible` at the literal; then admitted.
-- Step 3: the `b` clause is undefined, reason `absent-key`, with
-  `counters` membership in its footprint; the `a` clause is decided with no
-  membership location for the literal.
+- Step 3: the original `b` dereference clause is undefined, reason
+  `absent-key`, with `counters` membership in its footprint; the `a`
+  dereference clause is decided with no membership location for the literal.
+  In the source temporal cases, the `a` formula, guard and capture initializer
+  hold; their `b` variants are undefined. The checked-package guard route
+  returns true for `a` and undefined for `b`.

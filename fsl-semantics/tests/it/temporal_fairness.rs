@@ -7,16 +7,17 @@
 //! does, FR-337), so the atoms read `c.versionNumber` and `c.healthy` as
 //! text only here; [`node_identity`] runs the whole package check.
 
+use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, PropertyForm,
 };
-use fsl_foundation::bound::{DomainKey, DomainKind, TemporalInterval, TemporalUpper};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::Span;
 use fsl_semantics::check::{
-    check_clauses, Capability, CheckCause, CheckRefusal, CheckedInterval, CheckedTemporalClause,
-    TemporalCause, TemporalProfile, TemporalTraceFamily,
+    check_clauses, Capability, CheckCause, CheckedInterval, CheckedTemporalClause,
+    SemanticCheckRefusal, TemporalCause, TemporalProfile, TemporalTraceFamily,
 };
 use fsl_semantics::family::{ClaimExtent, FamilyContract};
 use ix_trace_rs::trace;
@@ -44,7 +45,7 @@ const INFINITE: &str = "filament.temporal.infinite-trace/v1";
 const CONFIG_VERSION: &str = "Config::ConfigVersion";
 const ATTEMPT_UPDATE: &str = "Config::ConfigVersion::attemptUpdate";
 
-type Outcome = Result<CheckedTemporalClause, StageFailure<CheckRefusal>>;
+type Outcome = Result<CheckedTemporalClause, StageFailure<SemanticCheckRefusal>>;
 
 /// The `ConfigVersion` document, with its one `attemptUpdate` operation.
 fn config_version() -> Vec<u8> {
@@ -113,7 +114,7 @@ fn checked(profile: &str, body: &str) -> (String, CheckedTemporalClause) {
 fn refused(profile: &str, body: &str) -> (String, TemporalCause) {
     match check_in(&config_version(), profile, CONFIG_VERSION, body) {
         (text, Err(StageFailure::Refused(refusal))) => match *refusal.cause {
-            CheckCause::Temporal(cause) => (text, *cause),
+            CheckCause::Temporal(cause) => (text, cause.into_inner()),
             other => panic!("a temporal refusal, not {other:?}"),
         },
         (_, other) => panic!("{body}: a temporal refusal, not {other:?}"),

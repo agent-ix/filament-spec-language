@@ -10,9 +10,10 @@ use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     read_native_run_result, run_clause, write_clause_run_result, write_clause_run_result_for,
-    ClauseRunRequest, ClauseRunSelection, NativeRunResult, OverObject, TemporalRecord, TraceInput,
+    ClauseDisposition, ClauseRunRequest, ClauseRunSelection, NativeRunResult, OverObject,
+    TemporalRecord, TemporalUndefinedCause, TemporalVerdict, TraceInput,
 };
-use fsl_replay::ModelStep;
+use fsl_replay::{ClauseRunCounterexample, CounterexampleKind, ModelStep, UndefinedLocus};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -178,14 +179,28 @@ impl Fixture {
             .expect("the source model and temporal clause check");
             let system = model_system(checked.package(), &request, missing_b);
             let mut state = system.initial().pop().expect("one authored initial state");
-            let mut keys = vec![system.state_key(&state).unwrap().1];
+            let mut keys = vec![
+                system
+                    .state_key(
+                        &state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .unwrap()
+                    .1,
+            ];
             let mut steps = Vec::new();
             for _ in 0..4 {
                 let expansion = system.successors(&state).expect("the model expands");
                 let Some((transition, successor)) = expansion.successors.into_iter().next() else {
                     break;
                 };
-                let key = system.state_key(&successor).unwrap().1;
+                let key = system
+                    .state_key(
+                        &successor,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .unwrap()
+                    .1;
                 keys.push(key.clone());
                 steps.push(ModelStep {
                     transition,
@@ -282,6 +297,8 @@ fn replay_read_witness(
         .find(|node| node.clause().name() == "Low")
         .unwrap();
     let letters = system.clause_letters(node).unwrap();
+    let operations =
+        fsl_replay::OperationIdentities::from_identity_texts(system.operation_identity_texts());
     let read = read_native_run_result(&serde_json::to_vec(document).unwrap()).unwrap();
     let NativeRunResult::Clause(record) = read else {
         panic!("a clause record")
@@ -311,15 +328,17 @@ fn replay_read_witness(
             else {
                 panic!("the prefix takes real operations")
             };
-            ModelStep {
-                transition: transition.clone(),
-                post_state: StateKey::from_canonical_bytes(
-                    URL_SAFE_NO_PAD.decode(step.post_state.key()).unwrap(),
-                ),
+            Ok(ModelStep {
+                transition: operations.restore(transition.clone()).map_err(|_| {
+                    fsl_replay::ReplayRefusal::ModelGraphEvidence {
+                        pointer: "/transition/operation".to_owned(),
+                    }
+                })?,
+                post_state: step.post_state.key().clone(),
                 delay: None,
-            }
+            })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, fsl_replay::ReplayRefusal>>()?;
     let loop_steps = carried.model_loop().collect::<Vec<_>>();
     assert_eq!(loop_steps.len(), 1);
     assert!(matches!(
@@ -345,7 +364,7 @@ fn replay_read_witness(
     fsl_replay::evaluate_model_trace(
         &system,
         &payload,
-        node.clause(),
+        &node.clause().evaluator_view(),
         &letters,
         request.accounting,
     )
@@ -357,7 +376,8 @@ fn counterexample(document: &Value) -> &Value {
 
 fn assert_native_binding(binding: &Value) {
     assert_eq!(binding["type"], "reference");
-    assert_eq!(binding["identity"], "a");
+    // FSpec FR-181: the UTF-8 bytes of the object identity "a".
+    assert_eq!(binding["identity"], "61");
     assert_eq!(
         binding["object_type"],
         json!({"owner_effective_type":null,
@@ -441,9 +461,15 @@ fn source_model_terminal_witness_uses_the_reconstructed_state_key() {
     read_native_run_result(&serde_json::to_vec(document).unwrap()).unwrap();
 }
 
+/// FR-120's declaration identity text of the fixture's operation, and the
+/// `node` URI every writer writes for it.
+const ATTEMPT_UPDATE: &str = r#"{"node":"ix://example/config-version/ConfigVersion/attemptUpdate","package":"example/config-version"}"#;
+const ATTEMPT_UPDATE_URI: &str = "ix://example/config-version/ConfigVersion/attemptUpdate";
+
 /// A failing later activation keeps its real position and each taken model successor.
 #[test]
 #[trace("TC-1160", "FR-267-AC-30", "TC-840", "FR-330-AC-19")]
+#[trace("TC-471", "FR-120-AC-40")]
 fn source_model_later_violation_keeps_taken_transitions_and_state_keys() {
     let fixture = Fixture::new(
         "holds(c.versionNumber <= 1)",
@@ -464,10 +490,7 @@ fn source_model_later_violation_keeps_taken_transitions_and_state_keys() {
             step["post_state"]["key"],
             URL_SAFE_NO_PAD.encode(fixture.state_keys[index + 1].as_bytes())
         );
-        assert_eq!(
-            step["transition"]["operation"],
-            json!("ix://example/config-version/ConfigVersion/attemptUpdate")
-        );
+        assert_eq!(step["transition"]["operation"], json!(ATTEMPT_UPDATE_URI));
         assert_native_binding(&step["transition"]["receiver"]);
         assert_eq!(step["transition"]["arguments"], json!([]));
     }
@@ -490,6 +513,25 @@ fn source_model_later_violation_keeps_taken_transitions_and_state_keys() {
     assert!(counterexample.is_model());
     assert_eq!(counterexample.trace_position(), 2);
     assert_eq!(counterexample.model_prefix().count(), 3);
+    for step in counterexample.model_prefix() {
+        let fsl_replay::spine::ModelTransitionRead::Transition(transition) = &step.transition
+        else {
+            panic!("a transition step")
+        };
+        assert_eq!(
+            transition.operation(),
+            serde_json::to_string(ATTEMPT_UPDATE_URI).unwrap(),
+            "the native result reader holds no package and reads the URI as a name"
+        );
+        let package = fsl_replay::OperationIdentities::from_identity_texts([ATTEMPT_UPDATE]);
+        assert_eq!(
+            package
+                .restore(transition.clone())
+                .expect("the package names the operation")
+                .operation(),
+            ATTEMPT_UPDATE
+        );
+    }
     let replay = replay_read_witness(&fixture, &document)
         .expect("decoded native steps replay over the authenticated source model");
     let fsl_replay::ModelTraceEnd::Evaluated(replay) = replay else {
@@ -508,7 +550,8 @@ fn source_model_later_violation_keeps_taken_transitions_and_state_keys() {
     stale["disposition"]["temporal"]["counterexample"]["prefix"][0]["transition"]["operation"] =
         json!("ix://example/config-version/ConfigVersion/missing");
     assert!(
-        matches!(replay_read_witness(&fixture, &stale), Err(fsl_replay::ReplayRefusal::ModelTrace(ref error)) if matches!(**error, fsl_replay::ModelTraceRefusal::NotEnabled { step: 0, .. }))
+        matches!(replay_read_witness(&fixture, &stale), Err(fsl_replay::ReplayRefusal::ModelGraphEvidence { ref pointer }) if pointer == "/transition/operation"),
+        "a URI the checked package has no operation for is refused"
     );
 }
 
@@ -524,6 +567,10 @@ fn source_model_witness_reference_mutations_name_the_offending_member() {
     ] {
         for (name, value) in [
             ("identity", Some(json!(17))),
+            ("identity", Some(json!("a"))),
+            ("identity", Some(json!(""))),
+            ("identity", Some(json!("6A"))),
+            ("identity", Some(json!("ff"))),
             ("universe", Some(json!([]))),
             (
                 "object_type",
@@ -542,36 +589,268 @@ fn source_model_witness_reference_mutations_name_the_offending_member() {
     );
 }
 
-/// A genuinely undefined reconstructed model condition may omit its witness.
+/// A genuinely undefined reconstructed model condition always carries its
+/// witness: the transitions reaching the failing state and that state's key,
+/// the clause's fairness set and the undefined expression's locus, from source
+/// and from the checked package, and the strict reader requires it.
 #[test]
-#[trace("TC-1160", "FR-267-AC-30", "FR-267-AC-31")]
-fn source_model_undefined_can_omit_its_counterexample() {
+#[trace("TC-1160", "FR-330-AC-21", "FR-267-AC-30", "FR-267-AC-31")]
+fn source_model_undefined_carries_its_counterexample() {
+    // `b` is in the universe and in no initial state, so reading it is a
+    // family `absent-key`.
+    const MISSING: &str = "deref(Config::ConfigVersion#\"b\").versionNumber";
+    let behind = format!("always holds(c.versionNumber < 2 or {MISSING} >= 0)");
+    let cases = [
+        // body, advances, position, fairness set size
+        (format!("holds({MISSING} >= 0)"), false, 0, 0),
+        (behind.clone(), true, 2, 0),
+        (
+            format!("fair weak Config::ConfigVersion::attemptUpdate; {behind}"),
+            true,
+            2,
+            1,
+        ),
+    ];
+    for (body, advances, position, fairness) in cases {
+        let fixture = Fixture::with_universe(&body, "on origin", advances, true);
+        let disposition = run_clause(fixture.model_request())
+            .expect("the source request reports")
+            .disposition;
+        let ClauseDisposition::Temporal(TemporalVerdict::Undefined { cause, .. }) = disposition
+        else {
+            panic!("{body}: an undefined verdict, found {disposition:?}")
+        };
+        assert!(
+            matches!(cause, TemporalUndefinedCause::Family(_)),
+            "{body}: {cause:?}"
+        );
+        let document = fixture.result();
+        assert_eq!(document["disposition"]["temporal"]["kind"], "undefined");
+        assert_eq!(document["disposition"]["temporal"]["position"], position);
+        let witness = counterexample(&document);
+        assert_eq!(witness["trace"], "model", "{document}");
+        assert_eq!(witness["initial_state"], 0);
+        assert_eq!(witness["trace_position"], position);
+        assert_eq!(witness["loop"], json!([]));
+        assert_eq!(witness["interval"], Value::Null);
+        assert_eq!(
+            witness["fairness"].as_array().unwrap().len(),
+            fairness,
+            "{witness}"
+        );
+        assert_native_binding(&witness["over_binding"]);
+        let key = |index: usize| URL_SAFE_NO_PAD.encode(fixture.state_keys[index].as_bytes());
+        let prefix = witness["prefix"].as_array().unwrap();
+        assert_eq!(prefix.len(), position);
+        for (index, step) in prefix.iter().enumerate() {
+            assert_eq!(step["post_state"]["key"], key(index + 1));
+            assert_eq!(step["transition"]["operation"], json!(ATTEMPT_UPDATE_URI));
+        }
+        let kind = &witness["kind"];
+        assert_eq!(kind["type"], "undefined-evaluation");
+        assert_eq!(kind["where"]["position"], position);
+        assert_eq!(kind["where"]["state_key"]["key"], key(position));
+        assert!(kind["where"]["locus"]["formula_node"].is_u64(), "{kind}");
+        assert_eq!(kind["cause"], document["disposition"]["outcome"]["reason"]);
+        let package_document = package_result(&fixture);
+        let mut source_semantics = document.clone();
+        assert!(source_semantics.get("claim").is_some());
+        assert!(source_semantics.get("package_id").is_some());
+        let source_fields = source_semantics.as_object_mut().expect("source result");
+        source_fields.remove("claim");
+        source_fields.remove("package_id");
+        assert_eq!(package_document, source_semantics);
+
+        for missing in [None, Some(Value::Null)] {
+            assert_member_refused(&document, "/disposition/temporal/counterexample", missing);
+        }
+    }
+}
+
+/// The model arm spells a guard and a capture locus, and the strict reader
+/// reads each back. The locus is substituted into a real run's evaluation.
+#[test]
+#[trace("TC-1160", "FR-330-AC-21")]
+fn source_model_undefined_writes_guard_and_capture_loci() {
     let fixture = Fixture::with_universe(
         "holds(deref(Config::ConfigVersion#\"b\").versionNumber >= 0)",
         "on origin",
         false,
         true,
     );
-    let document = fixture.result();
-    assert_eq!(document["disposition"]["temporal"]["kind"], "undefined");
-    assert_eq!(document["disposition"]["temporal"]["position"], 0);
-    assert!(document["disposition"]["temporal"]
-        .get("counterexample")
-        .is_none());
-    let read = read_native_run_result(&serde_json::to_vec(&document).unwrap()).unwrap();
-    let NativeRunResult::Clause(record) = read else {
-        panic!("a clause record")
+    for (locus, spelled) in [
+        (UndefinedLocus::Activation, json!({"guard": "on-each"})),
+        (
+            UndefinedLocus::Capture("m".to_owned()),
+            json!({"capture": "m"}),
+        ),
+    ] {
+        let request = fixture.model_request();
+        let selection = request.selection.clone();
+        let mut report = run_clause(request).expect("the source request reports");
+        let Some(ClauseRunCounterexample::Model(model)) = &mut report.counterexample else {
+            panic!("a model counterexample")
+        };
+        let CounterexampleKind::UndefinedEvaluation(evaluation) = &mut model.behaviour.kind else {
+            panic!("an undefined evaluation")
+        };
+        evaluation.site.locus = locus;
+        let bytes = write_clause_run_result_for(&report, Some(&selection))
+            .expect("the model arm spells the locus");
+        read_native_run_result(&bytes).expect("the document strictly reads");
+        let document: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(counterexample(&document)["kind"]["where"]["locus"], spelled);
+    }
+}
+
+/// Reference literals are resolved consistently in model atoms, activation
+/// guards, captures and the checked-package guard route.
+#[test]
+#[trace("TC-2835", "FR-1000-AC-5")]
+fn temporal_model_reference_literals_work_in_guards_and_captures() {
+    const A: &str = "Config::ConfigVersion#\"a\"";
+    const B: &str = "Config::ConfigVersion#\"b\"";
+
+    // Control: temporal formula atoms already resolve both an initial-state
+    // key and a key present only in the admitted universe.
+    for (literal, expected) in [(A, "holds"), (B, "undefined")] {
+        let fixture = Fixture::with_universe(
+            &format!("always[0,0] holds(c = {literal})"),
+            "on origin",
+            false,
+            true,
+        );
+        let document = fixture.result();
+        assert_eq!(
+            document["disposition"]["temporal"]["kind"], expected,
+            "{document}"
+        );
+    }
+
+    // Source guards must use the same subject bindings as formula atoms.
+    for (literal, expected) in [(A, "holds"), (B, "undefined")] {
+        let fixture = Fixture::with_universe(
+            "always[0,0] holds(c.versionNumber = 0)",
+            &format!("on each (d: Config::ConfigVersion) when (d = {literal})"),
+            false,
+            true,
+        );
+        let document = fixture.result();
+        assert_eq!(
+            document["disposition"]["temporal"]["kind"], expected,
+            "{document}"
+        );
+    }
+
+    // Capture initializers also receive the subject's fixed or universe-only
+    // reference decision before the captured value is read by a holds atom.
+    for (literal, expected) in [(A, "holds"), (B, "undefined")] {
+        let fixture = Fixture::with_universe(
+            &format!(
+                "capture selected: Boolean = c = {literal}; \
+                 always[0,0] holds(true)"
+            ),
+            "on origin",
+            false,
+            true,
+        );
+        let document = fixture.result();
+        assert_eq!(
+            document["disposition"]["temporal"]["kind"], expected,
+            "{document}"
+        );
+    }
+
+    // The checked-package model route evaluates the same on-each guard.
+    for (literal, expected) in [(A, "holds"), (B, "undefined")] {
+        let fixture = Fixture::with_universe(
+            "always[0,0] holds(true)",
+            &format!("on each (d: Config::ConfigVersion) when (d = {literal})"),
+            false,
+            true,
+        );
+        let text = std::fs::read(fixture.directory.path().join("unit.native")).unwrap();
+        let checked = crate::support::front_end::checked(
+            SourceIdentity::new("test", "unit.native"),
+            "unit.native",
+            &text,
+            &fixture.request.packages,
+            &fixture.request.dependencies,
+        )
+        .expect("the checked model package admits the temporal guard");
+        let node = checked
+            .package()
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .find(|node| node.clause().name() == "Low")
+            .expect("the model package contains Low");
+        let system = model_system(checked.package(), &fixture.request, true);
+        let state = system.initial().pop().expect("the initial model state");
+        let instance = fsl_eval::model_subject::ModelInstance {
+            population: DeclarationKey {
+                package: PACKAGE.to_owned(),
+                node: POPULATION.to_owned(),
+            },
+            key: "a".to_owned(),
+        };
+        let key = node.identity();
+        let letters = system
+            .package_clause_letters(node.clause(), &key)
+            .expect("the checked-package letters admit temporal references");
+        let mut meter = filament_exact::Meter::new(fixture.request.accounting);
+        let activation = fsl_eval::model_subject::ModelLetters::activation(
+            &letters, &instance, &state, &mut meter,
+        )
+        .expect("the checked-package guard evaluates");
+        match expected {
+            "holds" => assert!(matches!(activation, fsl_eval::temporal::AtomReading::True)),
+            "undefined" => assert!(matches!(
+                activation,
+                fsl_eval::temporal::AtomReading::Undefined(_)
+            )),
+            _ => unreachable!("the expected outcomes are a closed test table"),
+        }
+    }
+}
+
+/// The fixture's model run over the checked package, written for its selection.
+fn package_result(fixture: &Fixture) -> Value {
+    let request = fixture.model_request();
+    let text = std::fs::read(fixture.directory.path().join("unit.native")).unwrap();
+    let checked = crate::support::front_end::checked(
+        SourceIdentity::new("test", "unit.native"),
+        "unit.native",
+        &text,
+        &request.packages,
+        &request.dependencies,
+    )
+    .unwrap();
+    let ClauseRunSelection::Temporal {
+        name, trace, over, ..
+    } = &request.selection
+    else {
+        panic!("a temporal selection")
     };
-    assert!(matches!(
-        record.temporal(),
-        Some(TemporalRecord::Undefined {
-            position: 0,
-            counterexample: None,
-        })
-    ));
-    let mut malformed = document;
-    malformed["disposition"]["temporal"]["counterexample"] = Value::Null;
-    assert!(read_native_run_result(&serde_json::to_vec(&malformed).unwrap()).is_err());
+    let report =
+        fsl_replay::spine::run_package_temporal(&fsl_replay::spine::PackageTemporalRequest {
+            package: checked.package(),
+            packages: &request.packages,
+            model_limits: request.limits.model,
+            snapshots: &request.snapshots,
+            observation_limits: request.observation_limits,
+            accounting: request.accounting,
+            name,
+            trace,
+            over: Some(over),
+            ledger: None,
+            sources: &[],
+            authentication: None,
+            cancel: &filament_exact::Cancel::new(),
+        });
+    let bytes = write_clause_run_result_for(&report, Some(&request.selection))
+        .expect("the package route's model report writes");
+    serde_json::from_slice(&bytes).unwrap()
 }
 
 /// References nested in real operation arguments keep the same closed native shape.
@@ -599,6 +878,10 @@ fn source_model_witness_checks_references_inside_sequence_arguments() {
     let base = "/disposition/temporal/counterexample/prefix/0/transition/arguments/0/elements/0";
     for (name, value) in [
         ("identity", Some(json!(false))),
+        ("identity", Some(json!("a"))),
+        ("identity", Some(json!(""))),
+        ("identity", Some(json!("6A"))),
+        ("identity", Some(json!("ff"))),
         ("universe", Some(json!([]))),
         (
             "object_type",

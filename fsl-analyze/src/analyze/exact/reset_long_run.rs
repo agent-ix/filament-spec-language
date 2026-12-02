@@ -1,0 +1,728 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Producer of source-bound reset-position delay-ratio certificates.
+
+use super::candidate::{sort, CandidateBudget};
+use super::*;
+use crate::exact_probabilistic::reset_long_run::{
+    self as kernel, BuildError, EndpointSide, Expanded, Source, Stage,
+};
+use crate::exact_probabilistic::{decide_delay_long_run_mdp, LongRunResult, ProductAction};
+use filament_exact::{Integer, ValueType};
+use fsl_eval::model_subject::ModelInstance;
+use fsl_eval::simulation::model::{PredicateReading, RegionCause};
+use fsl_replay::{
+    Corner, DigitalTail, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
+    LongRunProbabilityComponent, LongRunProbabilityDocument, RegionClock, RegionKey,
+    ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
+    ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide, Schedule,
+};
+use fsl_semantics::check::ClaimActivation;
+use ix_trace_rs::implements;
+use serde_json::{json, Value as JsonValue};
+
+mod document;
+use document::document;
+
+#[implements("FR-204-AC-41", "FR-204-AC-45", "FR-204-AC-46", "FR-922-AC-12")]
+#[implements("FR-480-AC-22", "FR-940-AC-61")]
+pub(super) fn run(
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+) -> EngineReport {
+    let claim = request.claim;
+    let ProbForm::LongRunFraction {
+        predicate, bound, ..
+    } = &claim.form
+    else {
+        return broken();
+    };
+    let simulation = request.subject.simulation.clone();
+    let work = WorkScope::new(simulation.meter);
+    let subject = SubjectLimits {
+        expansion: simulation.expansion,
+        meter: &simulation.meter,
+    };
+    let limits = request.limits;
+    if !matches!(claim.activation, ClaimActivation::Origin)
+        || !matches!(claim.scheduler, ProbScheduler::Every)
+        || !claim.fairness.is_empty()
+        || predicate.clock_parts().is_some()
+    {
+        return outside_stage(request, cancel, tamper, tamper_witness, work, subject);
+    }
+    let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
+        Ok(system) => system,
+        Err(error) => return build_refusal(error, subject),
+    };
+    let timed = match TimedSystem::for_subject(&system, &claim.subject) {
+        Ok(timed) => timed,
+        Err(_) => return unavailable(subject),
+    };
+    let document_limits = ProbabilityDocumentLimits {
+        bytes: limits.document.bytes,
+        storage_bytes: limits.document.storage_bytes,
+        states: limits.model.limits.max_states,
+        edges: limits.model.limits.max_transitions,
+        scalar_bits: limits.max_rational_bits,
+        accounting: simulation.meter,
+    };
+    let mut candidate = CandidateBudget::new(document_limits, &work, cancel);
+    let source = match kernel::source(
+        &system,
+        &timed,
+        &claim.subject,
+        &limits,
+        cancel,
+        &mut candidate.meter,
+    ) {
+        Ok(source) => source,
+        Err(BuildError::UndefinedReplay) => {
+            return super::long_run::run_in_scope(
+                request,
+                cancel,
+                tamper,
+                tamper_witness,
+                work.clone(),
+            )
+        }
+        Err(BuildError::OutsideStage) => {
+            return outside_stage(
+                request,
+                cancel,
+                tamper,
+                tamper_witness,
+                work.clone(),
+                subject,
+            )
+        }
+        Err(error) => return build_error(error, subject),
+    };
+    let bindings = match bindings(&system, claim) {
+        Ok(bindings) => bindings,
+        Err(error) => return build_refusal(error, subject),
+    };
+    if let Err(error) =
+        candidate.reserve(usize::try_from(source.retained_bytes).unwrap_or(usize::MAX))
+    {
+        return document_failure(error, subject);
+    }
+    let Some((states_per_binding, edges_per_binding)) = kernel::expanded_shape(&source) else {
+        return settled(
+            &ExactProbBuildIssue::Limit {
+                limit: ModelCheckLimit::ExactProbMaxStates,
+                value: u64::try_from(limits.model.limits.max_states).unwrap_or(u64::MAX),
+            },
+            subject,
+        );
+    };
+    for (count, bound, name) in [
+        (
+            states_per_binding.checked_mul(bindings.len()),
+            limits.model.limits.max_states,
+            ModelCheckLimit::ExactProbMaxStates,
+        ),
+        (
+            edges_per_binding.checked_mul(bindings.len()),
+            limits.model.limits.max_transitions,
+            ModelCheckLimit::ExactProbMaxTransitions,
+        ),
+    ] {
+        if count.is_none_or(|count| count > bound) {
+            return settled(
+                &ExactProbBuildIssue::Limit {
+                    limit: name,
+                    value: u64::try_from(bound).unwrap_or(u64::MAX),
+                },
+                subject,
+            );
+        }
+    }
+    let item = match claim_subject::claim_identity(claim) {
+        Ok(item) => item,
+        Err(error) => return graph_failure(error, &limits, subject),
+    };
+    let objective = match bound {
+        Bound::AtLeast(_) => UnboundedObjective::Min,
+        Bound::AtMost(_) => UnboundedObjective::Max,
+    };
+    let mut parts = Vec::new();
+    for (instance, reference) in bindings {
+        let mut held = Vec::new();
+        for state in &source.states {
+            let reading = system.state_predicates_with_cancel(
+                &state.model,
+                &[(predicate, reference.as_ref())],
+                cancel,
+            );
+            match reading {
+                Ok(readings) => match readings.first() {
+                    Some(PredicateReading::True) => held.push(true),
+                    Some(PredicateReading::False) => held.push(false),
+                    Some(PredicateReading::Refused(outcome)) => {
+                        return build_refusal(
+                            ProductRefusal::PredicateRefused(outcome.clone()),
+                            subject,
+                        )
+                    }
+                    Some(PredicateReading::Undefined { .. }) => {
+                        // Existing undefined-path production/replay owns the
+                        // canonical concrete path, never a numerical verdict.
+                        return super::long_run::run_in_scope(
+                            request,
+                            cancel,
+                            tamper,
+                            tamper_witness,
+                            work.clone(),
+                        );
+                    }
+                    None => return broken(),
+                },
+                Err(error) => return build_refusal(ProductRefusal::Expansion(error), subject),
+            }
+        }
+        // Key encoding and source expansion have separate caller meters on
+        // the same shared work scope, never independent work allowances.
+        let mut expansion_meter = work.meter().with_cancel(cancel.clone());
+        let expanded = kernel::expand(
+            &source,
+            &held,
+            instance.clone(),
+            &mut |state, stage| {
+                product_key(
+                    &system,
+                    &timed,
+                    &source,
+                    reference.as_ref(),
+                    state,
+                    stage,
+                    &mut candidate,
+                )
+            },
+            &limits,
+            cancel,
+            &mut expansion_meter,
+        );
+        let expanded = match expanded {
+            Ok(expanded) => expanded,
+            Err(error) => return build_error(error, subject),
+        };
+        let predicate = expanded
+            .product
+            .labels
+            .iter()
+            .map(|row| row[0])
+            .collect::<Vec<_>>();
+        let solution = match decide_delay_long_run_mdp(
+            &expanded.product,
+            &predicate,
+            objective,
+            &limits,
+            cancel,
+            &mut candidate.meter,
+        ) {
+            Ok(solution) => solution,
+            Err(error) => return unbounded_failure(error, &limits, subject),
+        };
+        parts.push(Part {
+            expanded,
+            solution,
+            reference,
+        });
+    }
+    let mut document = match document(
+        item.clone(),
+        bound,
+        &source,
+        &parts,
+        &system,
+        timed.source().unit_node.clone(),
+        &mut candidate,
+    ) {
+        Ok(document) => document,
+        Err(error) => return document_failure(error, subject),
+    };
+    let failing = parts.iter().enumerate().find_map(|(part, data)| {
+        data.expanded
+            .product
+            .initial
+            .iter()
+            .find_map(
+                |(initial, _, state)| match data.solution.values.get(state.index()) {
+                    Some(ExtRational::Finite(value)) if !bound_holds(bound, value) => {
+                        Some((part, *initial, *state))
+                    }
+                    _ => None,
+                },
+            )
+    });
+    let checker = match check_subject(&simulation, cancel) {
+        Some(Ok(checker)) => checker,
+        Some(Err(error)) => return EngineReport::Refused(admission(&error)),
+        None => return broken(),
+    };
+    if let Some((part, initial, state)) = failing {
+        let subsystem = match fsl_replay::ProbabilitySubsystemCertificate::from_reset_long_run(
+            &document,
+            document_limits,
+            cancel,
+        ) {
+            Ok(subsystem) => subsystem,
+            Err(error) => return document_failure(error, subject),
+        };
+        let data = &parts[part];
+        let Some(model) = source
+            .initial
+            .get(usize::try_from(initial).unwrap_or(usize::MAX))
+            .and_then(|state| source.states.get(*state))
+            .map(|state| state.model.clone())
+        else {
+            return broken();
+        };
+        let mut witness = ProbabilisticCounterexample {
+            item: item.clone(),
+            binding: data.reference.clone(),
+            instance: None,
+            initial: model,
+            initial_key: wire_key(&data.expanded.product.states[state.index()])
+                .expect("expanded key")
+                .clone(),
+            scheduler: Vec::new(),
+            paths: Vec::new(),
+            subsystem: Some(Box::new(subsystem)),
+        };
+        if let Some(tamper) = tamper_witness {
+            tamper(&mut witness);
+        }
+        return finish_replay(
+            checker.replay_witness_with_work_scope(&item, &witness, &limits, cancel, Some(&work)),
+            claim,
+            &system,
+            ReplayWitness {
+                witness: &witness,
+                scheduler: &[],
+            },
+            &limits,
+            subject,
+            cancel,
+        );
+    }
+    let mut certificate = ExactProbabilityCertificate {
+        values: document.certificate.values.clone(),
+    };
+    if let Some(tamper) = tamper {
+        tamper(&mut certificate);
+        document.certificate.values = certificate.values.clone();
+    }
+    let bytes = match fsl_replay::write_reset_long_run_probability_certificate(
+        &document,
+        document_limits,
+        cancel,
+    ) {
+        Ok(bytes) => bytes,
+        Err(error) => return document_failure(error, subject),
+    };
+    let claims = match simulation.source_package() {
+        Some(package) => package.graph().probabilistic_model().claims(),
+        None => return broken(),
+    };
+    let checked = checker.check_document_as_with_work_scope(
+        claims,
+        &item,
+        &bytes,
+        fsl_replay::CertificateRole::Claim,
+        document_limits,
+        cancel,
+        &work,
+    );
+    checked_report(checked, certificate, None, None, subject)
+}
+
+struct Part {
+    expanded: Expanded,
+    solution: LongRunResult,
+    reference: Option<ObjectReference>,
+}
+
+type ClaimBinding = (Option<ModelInstance>, Option<ObjectReference>);
+
+pub(super) fn bindings(
+    system: &ModelSystem<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+) -> Result<Vec<ClaimBinding>, ProductRefusal> {
+    let Some(over) = &claim.over else {
+        return Ok(vec![(None, None)]);
+    };
+    let ValueType::Reference(object) = &over.value_type else {
+        return Err(ProductRefusal::Internal(
+            filament_semantic_value::catalog::InternalFault::new(
+                "reset-long-run",
+                "over-is-an-object-type",
+            ),
+        ));
+    };
+    system
+        .claim_bindings(&over.value_type)
+        .map_err(ProductRefusal::NotSimulated)?
+        .into_instances()
+        .into_iter()
+        .map(|instance| {
+            let reference = system
+                .written_reference(object.clone(), &instance)
+                .map_err(ProductRefusal::Internal)?;
+            Ok((Some(instance), Some(reference)))
+        })
+        .collect()
+}
+
+/// A claim outside the reset stage still replays an undefined read reached
+/// with positive probability; only a walk without one needs the general
+/// route.
+#[implements("FR-204-AC-45", "FSpec-FR-411-AC-12")]
+#[implements("FR-921-AC-33")]
+pub(super) fn outside_stage(
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: WorkScope,
+    subject: SubjectLimits<'_>,
+) -> EngineReport {
+    let claim = request.claim;
+    let simulation = request.subject.simulation.clone();
+    let limits = request.limits;
+    // This lane reads actual timed positions and the full constructor grid.
+    // The legacy undefined-only product is not its admission prerequisite.
+    let native_free_origin = matches!(claim.activation, ClaimActivation::Origin)
+        && matches!(claim.scheduler, ProbScheduler::Every)
+        && simulation.input.time_sources.iter().any(|source| {
+            claim
+                .subject
+                .owns(&source.model, source.model_node.package())
+                && matches!(source.source, fsl_semantics::source::TimeSourceKind::Dense)
+        })
+        && !simulation.input.probabilistic.delays().iter().any(|delay| {
+            claim
+                .subject
+                .owns_operation(delay.operation().model(), delay.operation().key())
+        });
+    if native_free_origin {
+        return super::long_run::run_delay_general_in_scope(
+            request,
+            cancel,
+            tamper,
+            tamper_witness,
+            work,
+        );
+    }
+
+    let probe = ProductRequest {
+        subject: fsl_eval::model_subject::ModelSubject {
+            simulation: simulation.clone(),
+            proof_bounds: request.subject.proof_bounds.clone(),
+        },
+        claim,
+        limits,
+    };
+    match crate::exact_probabilistic::build_retaining_monitor_in_scope(probe, work.clone(), cancel)
+    {
+        Ok((ProbBuild::Undefined(path), monitor)) => super::undefined::run(
+            simulation,
+            claim,
+            path,
+            monitor,
+            &limits,
+            cancel,
+            subject,
+            tamper_witness,
+            &work,
+        ),
+        Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
+        // The digital product's form and timing refusals are the subject being
+        // outside R, which needs the general route rather than Unsupported.
+        Ok((ProbBuild::Built(_) | ProbBuild::ActivationFrontier { .. }, _))
+        | Err(
+            ProductRefusal::TimedFormShape { .. }
+            | ProductRefusal::StrictClockConstraint { .. }
+            | ProductRefusal::DelayDistribution { .. }
+            | ProductRefusal::ZeroDelayCycle { .. }
+            | ProductRefusal::NotStochastic { .. }
+            | ProductRefusal::RegionTie { .. }
+            | ProductRefusal::ZeroWeightWindow { .. }
+            | ProductRefusal::WorkloadFreeDelays(_),
+        ) => super::long_run::run_delay_general_in_scope(
+            request,
+            cancel,
+            tamper,
+            tamper_witness,
+            work,
+        ),
+        Err(error) => build_refusal(error, subject),
+    }
+}
+
+#[implements("FR-204-AC-45", "FR-204-AC-46")]
+pub(super) fn unavailable(subject: SubjectLimits<'_>) -> EngineReport {
+    settled(
+        &ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
+        subject,
+    )
+}
+pub(super) fn build_error(error: BuildError, subject: SubjectLimits<'_>) -> EngineReport {
+    match error {
+        BuildError::OutsideStage => unavailable(subject),
+        BuildError::UndefinedReplay => broken(),
+        BuildError::Refused(error) => build_refusal(error, subject),
+        BuildError::Document(error) => document_failure(error, subject),
+    }
+}
+fn bound_holds(bound: &Bound, value: &Rational) -> bool {
+    match bound {
+        Bound::AtLeast(threshold) => value >= threshold,
+        Bound::AtMost(threshold) => value <= threshold,
+    }
+}
+fn wire_key(
+    state: &crate::exact_probabilistic::ProbKey,
+) -> Result<&ProbabilityProductKey, ProbabilityDocumentError> {
+    state
+        .certificate_state
+        .as_ref()
+        .ok_or(ProbabilityDocumentError::Malformed)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-196-AC-25", "FR-204-AC-42")]
+#[implements("FR-196-AC-26")]
+fn product_key(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    source: &Source,
+    binding: Option<&ObjectReference>,
+    state: usize,
+    stage: Stage<'_>,
+    candidate: &mut CandidateBudget<'_>,
+) -> Result<ProbabilityProductKey, BuildError> {
+    let root = &source.states[state];
+    let mut pending = None;
+    let (control, time, approach) = match stage {
+        Stage::Reset { held } => (ResetLongRunControl::Reset { held }, zero(), 0_i8),
+        Stage::Lock {
+            held,
+            source: root_key,
+            delay,
+        } => (
+            ResetLongRunControl::StopLock {
+                held,
+                source: root_key.clone(),
+            },
+            delay.clone(),
+            0,
+        ),
+        Stage::Endpoint {
+            held,
+            source: root_key,
+            choice,
+            side,
+        }
+        | Stage::Draw {
+            held,
+            source: root_key,
+            choice,
+            side,
+            ..
+        } => {
+            if let Stage::Draw { draw, .. } = stage {
+                let identity = candidate.identity;
+                let cancel = candidate.cancel;
+                let mut admission = candidate.admission();
+                let bytes = system
+                    .pending_transition_key_bytes_with_budget(
+                        &choice.scheduled,
+                        &draw.random,
+                        identity,
+                        &mut admission,
+                        cancel,
+                    )
+                    .map_err(|error| admission.refusal(error))?;
+                pending = Some(
+                    serde_json::from_slice(&bytes)
+                        .map_err(|_| ProbabilityDocumentError::Malformed)?,
+                );
+            }
+            let (endpoint, closed, direction, wire_side) = match side {
+                EndpointSide::Point => (&choice.interval.lower, true, 0, ResetLongRunSide::Point),
+                EndpointSide::Lower => (
+                    &choice.interval.lower,
+                    choice.interval.lower_closed,
+                    1,
+                    ResetLongRunSide::Lower,
+                ),
+                EndpointSide::Upper => (
+                    &choice.interval.upper,
+                    choice.interval.upper_closed,
+                    -1,
+                    ResetLongRunSide::Upper,
+                ),
+            };
+            let interval = ResetLongRunInterval {
+                lower: ticks(&choice.interval.lower, source.scale)?,
+                lower_closed: choice.interval.lower_closed,
+                upper: ticks(&choice.interval.upper, source.scale)?,
+                upper_closed: choice.interval.upper_closed,
+            };
+            (
+                ResetLongRunControl::Endpoint {
+                    held,
+                    source: root_key.clone(),
+                    identity: Box::new(full_schedule(system, &choice.scheduled)?),
+                    interval,
+                    side: wire_side,
+                },
+                endpoint.clone(),
+                if closed { 0 } else { direction },
+            )
+        }
+    };
+    let point = ticks(&time, source.scale)?;
+    let mut clocks = Vec::new();
+    let mut coordinates = Vec::new();
+    for (index, place) in timed.places().iter().enumerate() {
+        if !source.full_resets
+            && !source
+                .retained_fields
+                .get(place.clock().index())
+                .copied()
+                .ok_or(BuildError::OutsideStage)?
+        {
+            continue;
+        }
+        let field = timed
+            .model()
+            .clock(place.clock())
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        let owner = field.owner();
+        let owner = owner.original();
+        let declaring = fsl_semantics::model::key::model_node_key(
+            owner.package(),
+            "model",
+            "object_type",
+            owner.node(),
+        )
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        let declaring = fsl_foundation::node_wire::node_key_to_json(&declaring)
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        let receiver = fsl_eval::simulation::model::reference_canonical_text(place.object())
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        let receiver: JsonValue =
+            serde_json::from_str(&receiver).map_err(|_| ProbabilityDocumentError::Malformed)?;
+        let identity = json!([declaring, field.name(), receiver]);
+        // The established key contract has no slot-path member. A collision
+        // requires the general route, never invented field identifiers.
+        if clocks
+            .iter()
+            .any(|clock: &RegionClock| clock.identity == identity)
+        {
+            // the canonical clock identities collide.
+            return Err(BuildError::OutsideStage);
+        }
+        let cap = source.caps[index];
+        let live = timed.live(place, &root.model);
+        let (position, corner) = if !live {
+            (fsl_replay::ClockPlace::Integer(0), 0)
+        } else if approach < 0 && point > 0 && point < cap {
+            (
+                fsl_replay::ClockPlace::Open {
+                    integer: point - 1,
+                    class: 1,
+                },
+                point,
+            )
+        } else if approach > 0 && point < cap - 1 {
+            (
+                fsl_replay::ClockPlace::Open {
+                    integer: point,
+                    class: 1,
+                },
+                point,
+            )
+        } else if point >= cap || approach > 0 && point == cap - 1 {
+            (fsl_replay::ClockPlace::Saturated, cap - 1)
+        } else {
+            (fsl_replay::ClockPlace::Integer(point), point)
+        };
+        clocks.push(RegionClock {
+            identity,
+            cap,
+            place: position,
+        });
+        coordinates.push(corner);
+    }
+    let binding = binding
+        .map(|reference| {
+            fsl_eval::simulation::model::reference_canonical_text(reference)
+                .map_err(|_| ProbabilityDocumentError::Malformed)
+                .and_then(|text| {
+                    serde_json::from_str(&text).map_err(|_| ProbabilityDocumentError::Malformed)
+                })
+        })
+        .transpose()?;
+    let key = RegionKey {
+        binding,
+        discrete: serde_json::from_slice(&root.key)
+            .map_err(|_| ProbabilityDocumentError::Malformed)?,
+        unit: json!([
+            "declared",
+            fsl_foundation::node_wire::node_key_to_json(&timed.source().unit_node)
+                .map_err(|_| ProbabilityDocumentError::Malformed)?
+        ]),
+        scale: source.scale,
+        clocks,
+        claim_clocks: Vec::new(),
+        tail: DigitalTail::Running,
+        monitor: Some(control.to_json()?.into()),
+        accumulator: None,
+        pending,
+        corner: Some(Corner {
+            coordinates,
+            ticks_per_unit: 1,
+        }),
+    }
+    .encode()
+    .map_err(ProbabilityDocumentError::Graph)?;
+    candidate.reserve(key.as_bytes().len())?;
+    Ok(key)
+}
+
+fn ticks(value: &Rational, scale: u64) -> Result<u64, ProbabilityDocumentError> {
+    let scaled = value.mul(&Rational::from_integer(Integer::from(scale)));
+    if scaled.denominator().as_big() != &BigInt::from(1_u8) {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    scaled
+        .numerator()
+        .to_u64()
+        .ok_or(ProbabilityDocumentError::Malformed)
+}
+
+fn zero() -> Rational {
+    Rational::from_integer(Integer::zero())
+}
+
+#[implements("FR-196-AC-25")]
+fn full_schedule(
+    system: &ModelSystem<'_>,
+    transition: &filament_semantic_value::model_transition::ModelTransition,
+) -> Result<Schedule, ProbabilityDocumentError> {
+    let bytes = system
+        .transition_key(transition)
+        .map_err(ProbabilityDocumentError::KeyEncoding)?;
+    Schedule::read_transition(
+        &bytes,
+        quire_canonical::Limits::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+        ),
+    )
+    .map_err(|_| ProbabilityDocumentError::Malformed)
+}

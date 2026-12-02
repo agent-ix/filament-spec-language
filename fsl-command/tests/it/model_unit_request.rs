@@ -64,7 +64,7 @@ fn original_effective_identity_reaches_native_requests() {
     let packages = package_input_from_sources([("example/identity", &model_source)]).unwrap();
     std::fs::write(
         directory.path().join("model.json"),
-        &packages["example/identity"],
+        packages["example/identity"].as_slice(),
     )
     .unwrap();
     let document_entry = json!([{"format": "semantic-ir/2.0.0", "source": source("model.json")}]);
@@ -290,7 +290,7 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
                 .count(),
             2
         );
-        std::fs::write(directory.path().join("plant.json"), document).unwrap();
+        std::fs::write(directory.path().join("plant.json"), document.as_slice()).unwrap();
         let path = compile_request(
             directory.path(),
             &[],
@@ -360,6 +360,7 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
 #[test]
 #[trace("TC-3013", "FR-710-AC-12")]
 fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     for (original, changed, offending, code, cause, retained) in [
         (
             "SysPump.PumpOut",
@@ -452,6 +453,7 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
     ] {
         let model = SYSTEMS_MODEL.replace(original, changed);
         let parsed = cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("agent-ix", "test:plant.fsl"),
             "plant.fsl",
             model.as_bytes(),
@@ -511,6 +513,7 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
                 )
                 .replace(original, changed);
             let parsed = cst::parse(
+                &qsl3309_parser_context,
                 SourceIdentity::new("agent-ix", "test:plant.fsl"),
                 "plant.fsl",
                 model.as_bytes(),
@@ -721,7 +724,7 @@ fn write_route_request(directory: &Path, name: &str, format: &str, request: Valu
 fn format_cases(directory: &Path) -> [(String, String, &'static str); 2] {
     let compiled = package_input([SHOP.as_bytes()]).expect("the model unit compiles");
     let json_path = directory.join("model.semantic-ir.json");
-    std::fs::write(&json_path, &compiled["example/shop"]).unwrap();
+    std::fs::write(&json_path, compiled["example/shop"].as_slice()).unwrap();
     let native_path = directory.join("model.native");
     std::fs::write(&native_path, SHOP).unwrap();
     [
@@ -813,7 +816,11 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
     let document = package_input_from_sources([("example/shop", &model_source)])
         .expect("the source compiles to its Semantic IR document")["example/shop"]
         .clone();
-    std::fs::write(directory.path().join("shop.semantic-ir.json"), &document).unwrap();
+    std::fs::write(
+        directory.path().join("shop.semantic-ir.json"),
+        document.as_slice(),
+    )
+    .unwrap();
     let document_entry =
         json!([{"format": "semantic-ir/2.0.0", "source": source("shop.semantic-ir.json")}]);
     let path = compile_request(
@@ -942,7 +949,7 @@ fn check_takes_a_model_unit_as_a_selection_and_as_its_source() {
     assert_eq!(checked["last_stage"], "S4", "{checked}");
     let document = package_input([SHOP.as_bytes()]).expect("the compiled document");
     let document_path = directory.path().join("shop.semantic-ir.json");
-    std::fs::write(&document_path, &document["example/shop"]).unwrap();
+    std::fs::write(&document_path, document["example/shop"].as_slice()).unwrap();
     let document_inputs = CheckInputs {
         models: vec![("example/shop".to_owned(), document_path)],
         ..CheckInputs::default()
@@ -1089,8 +1096,8 @@ fn analyze_duplicate_domain_packages_keep_the_typed_conflict_refusal() {
     .unwrap();
     let package = package_input([SHOP.as_bytes()]).expect("the model compiles");
     let document = &package["example/shop"];
-    std::fs::write(directory.path().join("first.json"), document).unwrap();
-    std::fs::write(directory.path().join("second.json"), document).unwrap();
+    std::fs::write(directory.path().join("first.json"), document.as_slice()).unwrap();
+    std::fs::write(directory.path().join("second.json"), document.as_slice()).unwrap();
     let request = json!({
         "package": {"directory": "handoff"},
         "models": [
@@ -1128,6 +1135,7 @@ fn analyze_duplicate_domain_packages_keep_the_typed_conflict_refusal() {
 #[test]
 #[trace("TC-2998", "FR-710-AC-9")]
 fn a_compile_request_over_a_model_unit_writes_its_document() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let directory = tempfile::tempdir().unwrap();
     let output = json!({"package": "shop.semantic-ir.json"});
     let path = compile_request(
@@ -1139,6 +1147,7 @@ fn a_compile_request_over_a_model_unit_writes_its_document() {
     );
     let outcome = command::compile_outcome(&path).expect("the model unit compiles");
     let parsed = cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "test:shop.fsl"),
         "shop.fsl",
         SHOP.as_bytes(),

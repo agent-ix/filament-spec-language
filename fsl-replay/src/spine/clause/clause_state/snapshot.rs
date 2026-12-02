@@ -17,19 +17,19 @@
 
 use filament_exact::Meter;
 use fsl_eval::temporal::{
-    ClauseStream, DecisiveAtom, DescentSlice, ObservedRun, StreamStop, TapeEntry, TapeReading,
-    descend_positions, push_object, read_object_letter, read_object_stop,
+    descend_positions, push_object, read_object_letter, read_object_stop, ClauseStream,
+    DecisiveAtom, DescentSlice, ObservedRun, StreamStop, TapeEntry, TapeReading,
 };
 use fsl_semantics::check::FormulaNode;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
-    AdmissionFailure, DocumentProvision, DocumentRef, Provisions, admit_trace_snapshot,
+    admit_trace_snapshot, AdmissionFailure, DocumentProvision, DocumentRef, Provisions,
 };
 use std::collections::BTreeMap;
 
 use super::super::temporal::{
-    OverMiss, SnapshotTape, TraceInput, decisive_over, resolve_over, streamed_sample_report,
-    with_decisive_by,
+    decisive_over, resolve_over, streamed_sample_report, with_decisive_by, OverMiss, SnapshotTape,
+    TraceInput,
 };
 use super::super::{
     ClauseDisposition, ClauseRunReport, ClauseRunUsage, CompiledRun, ConsequentEventRefusal,
@@ -75,6 +75,7 @@ impl<'a> ClauseState<'a> {
     /// The compiled run the state's own reads go through.
     pub(super) fn compiled<'b>(&'b self, provision: &'b DocumentProvision) -> CompiledRun<'b> {
         CompiledRun {
+            consequent_limits: None,
             packages: self.open.packages,
             model_limits: self.open.limits.model,
             provisions: Provisions {
@@ -87,6 +88,7 @@ impl<'a> ClauseState<'a> {
             package_name: self.package.emitted_package_name().unwrap_or_default(),
             sources: self.open.sources,
             progress_capacity: self.open.limits.covered_positions,
+            emit: crate::spine::PackageLimits::default().emit(),
         }
     }
 
@@ -387,6 +389,7 @@ impl<'a> ClauseState<'a> {
     /// violation, its decisive record.
     pub(super) fn snapshot_finite_report(&self, meter: &mut Meter) -> ClauseRunReport {
         let finish = |disposition: ClauseDisposition, meter: &Meter| ClauseRunReport {
+            binding: None,
             basis: match &disposition {
                 ClauseDisposition::Temporal(verdict) => verdict.basis(),
                 _ => SettlementBasis::Unavailable,
@@ -517,7 +520,7 @@ impl ClauseState<'_> {
     /// which its reading stopped, read again; and a `Finite` trace's report.
     pub(super) fn restore_snapshot(
         &mut self,
-        carried: &serde_json::Value,
+        carried: &str,
         stop: Option<u64>,
         meter: &mut Meter,
     ) -> Result<(), ClauseRefusal> {
@@ -548,8 +551,12 @@ impl ClauseState<'_> {
             }
         }
         if self.stream.is_some() && self.exhausted.is_none() {
-            let mut stream = ClauseStream::from_state(self.node.clause(), carried, meter)
-                .ok_or_else(mismatch)?;
+            let mut stream = ClauseStream::from_state(
+                &self.node.clause().evaluator_view(),
+                carried.as_bytes(),
+                meter,
+            )
+            .ok_or_else(mismatch)?;
             if let (Some(at), Some(Ok(over))) = (stop, self.objects.over.as_ref()) {
                 if let Some(TapeEntry::Object(environment)) = self.tape.entry(at) {
                     let read =

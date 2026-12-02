@@ -96,7 +96,11 @@ selection, admission or evaluation result is a report.
   `frame_violation`/`unauthorized-change` and the complete FR-115
   `FrameWitness` as `frame_witness`, with no `outcome` member; for `evaluate` `internal-failure`, the `InternalFault`'s stage
   and invariant, as FR-100's internal-failure section gives them;
-- `package_id`: the compiled package's identity, when compile completed;
+- `package_id`: the compiled package's identity, when compile completed, and
+  `claim`: the FSpec FR-331 claim occurrence of the selected state or temporal
+  clause, both as
+  [FR-267](FR-267-write-run-results-as-native-run-result-2.md)'s "Run identity
+  wire" defines them;
 - `consequent_source_events`: `Unavailable` for every run that completes no
   Boolean truth and for a `Function` or `Frame` selection; for a `Clause`
   run that completes a Boolean, `Produced(events)` or a typed `Refused`; for
@@ -230,8 +234,37 @@ a reachable implication has no recorded decision
 (`consequent-events-decision-not-recorded`), the clause is temporal
 (`consequent-events-temporal-clause`), or the source map has no region for an
 implication or consequent (`consequent-events-source-region-unavailable`).
-A clause with no implication reports `Produced` with an empty list. Per-element
-decisions inside binders and called functions are out of scope here.
+A clause with no implication reports `Produced` with an empty list. These
+refusals remain the behavior of the ordinary `run_clause` entry.
+
+`run_clause_observed(request, limits)` SHALL run the same pipeline with
+FR-107's explicit caller-owned consequent observation byte/work limits.
+When the ordinary static derivation can produce a stream, this entry SHALL
+preserve that entire stream, including indices and states, even if unused
+additional observation exhausted a limit. Root static metadata remains
+bounded by checked-source admission, independently of semantic work limits.
+
+Where the ordinary stream refuses a reachable binder or call, the observed
+entry SHALL instead publish the native observed stream when complete. Each
+event SHALL carry its actual owning occurrence and optional parent-linked
+element/call context from FR-107, beside the owning package's implication and
+consequent source regions. Source attribution SHALL resolve the occurrence
+in its owning checked package, including imported packages, and SHALL NOT
+choose a structurally equal occurrence from another declaration/package.
+The report package id still names the selected root package. Dynamic event
+indices SHALL be contiguous stream positions; their count/order can depend
+on actual visits. The value-independent static ordinal contract remains in
+force for every legacy local-only Produced stream.
+
+Observation exhaustion/overflow/allocation denial SHALL report
+`consequent-events-observation-limit`; unavailable/ambiguous native source
+attribution SHALL report `consequent-events-source-region-unavailable`.
+Neither case SHALL publish a partial Produced stream or change the run's
+truth, usage, first stop or witness. Missing native decisions SHALL remain a
+typed refusal, never guessed NotReached. Event conversion SHALL consume the
+remaining FR-107 observation byte/work allowance before retaining each
+expanded output event. Temporal and direct Function selection behavior
+remains as defined below.
 
 ## Acceptance Criteria
 
@@ -239,7 +272,7 @@ decisions inside binders and called functions are out of scope here.
 |----|----------|--------------|
 | FR-109-AC-1 | The healthy-parent request reports stage `evaluate`, `success`, `truth: true`, exit code 0, with the compiled `package_id`; violating-parent reports `violation`, `truth: false`, exit 10. | Test |
 | FR-109-AC-2 | missing-model (no package supplied) reports stage `compile`, `refusal`, `missing_import`/`missing-selection`, exit 20, with no `package_id`; a `Clause` selection naming `Absent`, and one naming the function `sameIdentity`, each report stage `select`, `missing_declaration`/`missing-name`. | Test |
-| FR-109-AC-3 | dangling-parent reports stage `admit`, `refusal`, `dangling_reference`, exit 20; incomplete-population reports stage `admit`, `incomplete`, `incomplete_population`, exit 22; exhausted-work (budget zero) reports stage `evaluate`, `incomplete`, FR-100's `{"kind": "incomplete", "limit": "work_units"}`, exit 22; none carries `truth`. | Test |
+| FR-109-AC-3 | dangling-parent reports stage `admit`, `refusal`, `dangling_reference`, exit 20; incomplete-population reports stage `admit`, `incomplete`, `incomplete_population`, exit 22; exhausted-work (budget zero) reports stage `evaluate`, `incomplete`, FR-100's `{"kind": "incomplete", "limit": "work_units", "value": "0", "setting": "accounting.work_units"}`, exit 22; none carries `truth`. | Test |
 | FR-109-AC-4 | A `Function` selection of `sameIdentity` with arguments `{b: child, a: root}` (given in that order) over the distinct-identities snapshot reports `violation`, `truth: false`; with `a` = `b` = `child`, `success`; with `b` naming `ghost`, stage `admit`, `invalid_runtime_input`/`wrong-role-mapping`; with an argument naming `c`, stage `admit`, FR-100's refusal for an unknown parameter; a function returning `Integer` reports stage `select`, `ill_typed`/`type-mismatch`, before any call. | Test |
 | FR-109-AC-5 | Running one request twice gives equal reports, including usage. For each S6a outcome other than `Completed`, the report's `outcome` member and exit code equal what FR-100's mapping gives for the same outcome (checked over the outcomes FR-100-AC-9 constructs); for the kernel `CheckedInvariant` and a `CallFailure::Fault`, which FR-100 handles as an internal failure, the report is stage `evaluate`, category `internal-failure`, carrying the fault's stage and invariant, with no `outcome` member and FR-100's internal-failure exit status. | Test |
 | FR-109-AC-6 | The healthy-parent request whose unit is an I3 extracted source reports `success`, exit 0, with the `package_id` its extracted body compiles to; violating-parent over the same source reports `violation`, exit 10; missing-model over the same source reports stage `compile`, `refusal`, `missing_import`/`missing-selection`, exit 20; the same unit in an `ix:formal` fence reports stage `compile`, `refusal`, `unknown_language`, exit 20, with no `package_id`. | Test |
@@ -247,10 +280,13 @@ decisions inside binders and called functions are out of scope here.
 | FR-109-AC-8 | **RETIRED (misowned CG behavior).** Campaign binding of a serialized result, its external receipt, and generated-source/source-map association are consumed by CG and are owned by FR-267-AC-4 and FR-267-AC-6; FSL's state-clause run does not own or assert those checks. Route this criterion to the CG owner; no FSL criterion replaces it. | Test, retired |
 | FR-109-AC-9 | The step 1 unit with the clause `invariant Ratio using v on Config::ConfigVersion at current { 6 / (self.versionNumber - self.versionNumber) >= 0 }` added reports stage `compile`, `ill_typed`, exit 20, no `package_id` and no `truth`, and admits and evaluates nothing: the checker refuses integer `/` that has no `Rational` expected type, so no linked clause divides by zero at run time. | Test |
 | FR-109-AC-10 | FR-115's forbidden-parent-change `Frame` run reports stage `evaluate`, category `violation`, `truth: false`, and a `refusal` record with `frame_violation`/`unauthorized-change` and its complete `FrameWitness` as `frame_witness`; it carries no `outcome` or FR-351 separating `witness`. The same frame's changed-version run reports `success` with no `refusal` or `frame_witness`. | Test |
-| FR-109-AC-11 | For a `Clause` run completing a Boolean over nested implication, conjunction, disjunction and negation (`(false implies (true implies false))` under `and`, an implication under `or` and under `not`), `consequent_source_events` is `Produced` with one event per `implies` node in pre-order, `index` equal to position, the report's `package_id`, `implication` and `consequent` regions equal to the checked package source map's regions of those nodes, and the `Entered`, `Skipped` or `NotReached` state native evaluation gave each, for both a true and a false verdict; a clause with no implication reports `Produced` with no events. | Test |
-| FR-109-AC-12 | For a clause whose implication is under a `forall` or `exists` binder, or whose body calls a function, `consequent_source_events` is `Refused` with `consequent-events-under-binder` or `consequent-events-called-function`, never `NotReached`, and the report's disposition and `truth` equal those of the same run without the events. | Test |
+| FR-109-AC-11 | For a legacy local-only `Clause` run completing a Boolean over nested implication, conjunction, disjunction and negation (`(false implies (true implies false))` under `and`, an implication under `or` and under `not`), either entry's `consequent_source_events` is the same `Produced` stream with one event per `implies` node in pre-order, value-independent `index` equal to position, the report's `package_id`, `implication` and `consequent` regions equal to the checked package source map's regions of those nodes, and the `Entered`, `Skipped` or `NotReached` state native evaluation gave each, for both a true and a false verdict; a clause with no implication reports `Produced` with no events. | Test |
+| FR-109-AC-12 | For the ordinary `run_clause` entry over a clause whose implication is under a `forall` or `exists` binder, or whose body calls a function, `consequent_source_events` is `Refused` with `consequent-events-under-binder` or `consequent-events-called-function`, never `NotReached`, and the report's disposition and `truth` equal those of the same run without the events. The observed entry extends these cases under AC-15 to AC-17. | Test |
 | FR-109-AC-13 | A run that completes no Boolean truth (such as an exhausted work budget) and a `Function` selection report `Unavailable`; a completed `Temporal` verdict reports `Refused` with `consequent-events-temporal-clause`; a pending temporal verdict reports `Unavailable`. | Test |
 | FR-109-AC-14 | Over the outcomes FR-100-AC-9 constructs, as AC-5 checks them, a constructed `Outcome::Undefined(Undefined::SumOutOfDomain)` passed through `run_clause`'s mapping reports stage `evaluate`, category `violation`, `truth` false and `UndefinedEvaluation{cause: sum-out-of-domain}`, exit 10, and its cause is present, never null. A state clause `invariant S using v on Config::ConfigVersion at current { sum<Int[1, 9]>(x in seq(i in 0 .. 1: i): x) >= 1 }` added to the step 1 unit reports stage `compile`, `undefined_expression`/`unproved-range` at the `sum`, exit 20, and admits and evaluates nothing; a `sum<Int[0, 9]>` over the same sequence runs and holds, exit 0. | Test (TC-2830) |
+| FR-109-AC-15 | The observed entry over forall, exists, comprehension, fold and seq with alternating antecedents reports complete ordered native per-element Entered/Skipped/NotReached events, exact owning occurrence/source regions and distinct actual contexts, including equal elements and nested binders. Empty domains and early quantifier exits report no fictional later contexts/events. | Test (TC-1269) |
+| FR-109-AC-16 | The observed entry over repeated/nested local calls, calls under binders, an imported call and selected dispatch bodies/preconditions reports the actual entered bodies with their own package/source identity and distinct contexts. A short-circuited call contributes no callee context. Indices equal stream positions; root report package identity is unchanged. | Test (TC-1269) |
+| FR-109-AC-17 | Exhausted observation bytes/work or missing/ambiguous attribution refuses the whole required expanded stream, with no partial Produced and unchanged truth, usage and witness. At the smallest successful native budget, a clause with many statically NotReached implications, skipped binder/call subtrees or a binder with no implication retains its full legacy Produced stream even with both observation limits zero. Native non-Boolean outcomes, temporal selections and direct Function selections retain AC-13 behavior. | Test (TC-1269) |
 
 ## Dependencies
 

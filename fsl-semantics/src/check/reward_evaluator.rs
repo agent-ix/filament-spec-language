@@ -8,7 +8,7 @@ use filament_exact::{Meter, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::diagnostic::Code;
 
-use super::{CheckedGraph, Reward};
+use super::{FslCheckedGraph, Reward};
 
 /// A kernel evaluation failure passed unchanged from S6a to S3.
 ///
@@ -23,6 +23,9 @@ pub struct RewardEvaluationFailure {
     pub catalog: CatalogCode,
     /// The evaluator's original structured fields, in stable order.
     pub fields: Vec<(&'static str, String)>,
+    /// Shared semantic-incomplete details, when evaluation was incomplete for
+    /// a family reason rather than a kernel meter denial.
+    pub semantic_incomplete: Option<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
 }
 
 /// The S6a evaluator S3 uses to check a reward over its finite arguments.
@@ -35,7 +38,7 @@ pub trait RewardEvaluator {
     /// Evaluate `reward` for one argument vector against the assembled graph.
     fn evaluate(
         &self,
-        graph: &CheckedGraph,
+        graph: &FslCheckedGraph,
         reward: &Reward,
         arguments: Vec<Value>,
         meter: &mut Meter,

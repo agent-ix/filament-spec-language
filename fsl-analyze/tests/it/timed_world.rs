@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(
+    dead_code,
+    reason = "shared timed fixture support spans split integration test binaries"
+)]
 //! A timed fixture for EN-6: the domain package `test/timed`, whose object
 //! `Call` holds `phase: Int[0, 3]`, the Booleans `inflight`, `late` and
 //! `retried`, and the clock fields a test names, with the operations it
@@ -109,24 +113,31 @@ fn operation(name: &str, modifies: &[&str], unbounded: bool, scoped: bool) -> Js
 /// The package with clock fields `clocks` and `operations` (name, the
 /// fields it modifies).
 pub(crate) fn document(clocks: &[&str], operations: &[(&str, &[&str])]) -> Vec<u8> {
-    document_with(clocks, operations, false, false)
+    document_with(clocks, operations, false, false, false)
+}
+
+/// [`document`] whose frames modify the receiver only, over a population
+/// that is not symmetric: a step of one object leaves the others as they are.
+pub(crate) fn scoped_document(clocks: &[&str], operations: &[(&str, &[&str])]) -> Vec<u8> {
+    document_with(clocks, operations, false, true, false)
 }
 
 /// [`document`] whose population is declared `symmetric` (FR-151).
 pub(crate) fn symmetric_document(clocks: &[&str], operations: &[(&str, &[&str])]) -> Vec<u8> {
-    document_with(clocks, operations, false, true)
+    document_with(clocks, operations, false, true, true)
 }
 
 /// [`document`] whose first operation also takes `n: Integer`, an
 /// unbounded population root (FR-126).
 pub(crate) fn document_unbounded(clocks: &[&str], operations: &[(&str, &[&str])]) -> Vec<u8> {
-    document_with(clocks, operations, true, false)
+    document_with(clocks, operations, true, false, false)
 }
 
 fn document_with(
     clocks: &[&str],
     operations: &[(&str, &[&str])],
     unbounded: bool,
+    scoped: bool,
     symmetric: bool,
 ) -> Vec<u8> {
     let call = ident("Call");
@@ -156,7 +167,7 @@ fn document_with(
     let operations: Vec<Json> = operations
         .iter()
         .enumerate()
-        .map(|(at, (name, modifies))| operation(name, modifies, unbounded && at == 0, symmetric))
+        .map(|(at, (name, modifies))| operation(name, modifies, unbounded && at == 0, scoped))
         .collect();
     let population = ident("calls");
     json!({
@@ -226,13 +237,34 @@ pub(crate) fn timers_document(max: u64, operations: &[(&str, &[&str])]) -> Vec<u
 pub(crate) const DENSE: &str = "dimension Time;\nunit s : Time = rational(1, 1);\n\
      unit ms : Time = rational(1, 1000) * s;\ntime M dense unit ms;\n";
 
+/// The residual of `always[0, b] eventually[c, c] p` after position 0 has
+/// been read: the outer `always` (occurrence 0) and the inner `eventually`
+/// it started (occurrence 1), both at elapsed 0, in FR-196's normal form.
+pub(crate) fn residual_at_origin() -> Json {
+    json!([
+        "and",
+        ["always", "0", "0", "0"],
+        ["eventually", "1", "0", "0"]
+    ])
+}
+
+/// Whether `key` is the initial product key of such a claim over one clock:
+/// [`residual_at_origin`] with that clock at 0.
+pub(crate) fn is_window_origin(key: &[u8]) -> bool {
+    let key: Json = serde_json::from_slice(key).expect("a canonical key");
+    // The region state is `["region", discrete, unit, scale, clocks, ...]`,
+    // each clock `[identity, integer, cap, fraction class]`.
+    let clock = &key[4][1][4][0];
+    key[5] == json!(["window", residual_at_origin()]) && clock[1] == "0" && clock[3] == "0"
+}
+
 /// A checked package with its snapshot of `c` (`phase` 0, every Boolean
 /// false).
 pub(crate) struct World {
     pub(crate) package: CheckedPackage,
     packages: fsl_semantics::model::intake::PackageInput,
     pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
-    initial: DocumentRef,
+    initials: Vec<DocumentRef>,
     keys: Vec<String>,
     /// The package identity the world's model and population are in.
     identity: String,
@@ -246,6 +278,35 @@ pub(crate) struct World {
 /// complete temporal (`t`) profiles and the header lines `profiles`.
 pub(crate) fn world(document: &[u8], profiles: &str, body: &str) -> World {
     world_over(document, profiles, body, &["c"])
+}
+
+/// The refusals the check returns for `document` with `body` as its unit
+/// under `profiles` (the model profiles [`world`] selects).
+pub(crate) fn refusals(
+    document: &[u8],
+    profiles: &str,
+    body: &str,
+) -> Vec<fsl_semantics::check::SemanticCheckRefusal> {
+    try_refusals(document, profiles, body).expect_err("the unit is refused")
+}
+
+/// [`refusals`] as a result: `Ok` where the unit checks.
+pub(crate) fn try_refusals(
+    document: &[u8],
+    profiles: &str,
+    body: &str,
+) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    let packages = package_input([document]).unwrap();
+    let unit = unit_text(PACKAGE, profiles, body);
+    check_unit(
+        &packages,
+        &unit,
+        true,
+        CheckMode::Linked,
+        "fr-239",
+        "package",
+    )
+    .map(|_| ())
 }
 
 /// [`world`] checked under a distinct source identity, for equal names in
@@ -311,6 +372,29 @@ pub(crate) fn world_armed(
     armed: &[&str],
 ) -> World {
     world_built(document, profiles, body, keys, armed, &json!({}))
+}
+
+/// [`world_armed`] checked under `mode`, for runtime undefinedness over a
+/// universe whose objects start differently.
+pub(crate) fn world_armed_with_mode(
+    document: &[u8],
+    profiles: &str,
+    body: &str,
+    keys: &[&str],
+    armed: &[&str],
+    mode: CheckMode,
+) -> World {
+    world_built_in_with_protocol_selection(
+        PACKAGE,
+        &[document],
+        profiles,
+        body,
+        keys,
+        armed,
+        &json!({}),
+        true,
+        mode,
+    )
 }
 
 /// [`world_armed`] whose objects also hold the fields `extra`.
@@ -437,7 +521,59 @@ fn world_built_in_with_protocol_selection(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The S1-S3 pipeline over `unit`: the checked graph, or the refusals the
+/// check returns.
+fn check_unit(
+    packages: &fsl_semantics::model::intake::PackageInput,
+    unit: &str,
+    select_protocol_profile: bool,
+    mode: CheckMode,
+    source_identity: &str,
+    checked_package: &str,
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
+        fsl_foundation::SourceIdentity::new("test", source_identity),
+        "fr-239.native",
+        unit.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 parses the unit");
+    assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
+    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let models = admit_unit(
+        &built.selections().models,
+        packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the model selection admits")
+    .with_parsed_operation_clauses(|text| {
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
+    })
+    .expect("the kept operation clauses parse");
+    let mut declarations = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        checked_package.to_owned(),
+        built,
+        models,
+        Vec::new(),
+    )
+    .expect("the unit assembles");
+    if !select_protocol_profile {
+        declarations.profile_selections.retain(|selection| {
+            selection.selection.identity != "filament.protocol.finite-global/v1"
+        });
+        declarations.protocol_profile = None;
+    }
+    declarations.with_unwritten_timed_members().check(
+        mode,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+}
+
+#[allow(clippy::too_many_arguments)] // one fixture's package, text and universe
 fn world_built_in_with_protocol_selection_and_source(
     package: &str,
     documents: &[&[u8]],
@@ -453,47 +589,15 @@ fn world_built_in_with_protocol_selection_and_source(
 ) -> World {
     let packages = package_input(documents.iter().copied()).unwrap();
     let unit = unit_text(package, profiles, body);
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("test", source_identity),
-        "fr-239.native",
-        unit.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
+    let graph = check_unit(
         &packages,
-        ModelNormalizationLimits::default(),
+        &unit,
+        select_protocol_profile,
+        mode,
+        source_identity,
+        checked_package,
     )
-    .expect("the model selection admits")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
-    })
-    .expect("the kept operation clauses parse");
-    let mut declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        checked_package.to_owned(),
-        built,
-        models,
-        Vec::new(),
-    )
-    .expect("the unit assembles");
-    if !select_protocol_profile {
-        declarations
-            .profile_selections
-            .retain(|selection| selection.identity != "filament.protocol.finite-global/v1");
-        declarations.protocol_profile = None;
-    }
-    let graph = declarations
-        .with_unwritten_timed_members()
-        .check(
-            mode,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
+    .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let header = json!({"identity": package});
     let mut fields = json!({"phase": {"integer": "0"}, "inflight": {"boolean": false},
         "late": {"boolean": false}, "retried": {"boolean": false}});
@@ -529,10 +633,10 @@ fn world_built_in_with_protocol_selection_and_source(
                 .expect("a document names itself"),
             bytes,
         )]),
-        initial: DocumentRef {
+        initials: vec![DocumentRef {
             authority: "test".to_owned(),
             identity: "s0".to_owned(),
-        },
+        }],
         keys: keys.iter().map(|key| (*key).to_owned()).collect(),
         identity: package.to_owned(),
         document: documents[0].to_vec(),
@@ -540,7 +644,7 @@ fn world_built_in_with_protocol_selection_and_source(
     }
 }
 
-const METER: ScalarLimits = ScalarLimits {
+pub(crate) const METER: ScalarLimits = ScalarLimits {
     integer_bits: 1 << 20,
     decimal_digits: 1 << 20,
     scale_expansion: 1 << 20,
@@ -554,9 +658,88 @@ const METER: ScalarLimits = ScalarLimits {
 };
 
 impl World {
+    /// Replace the one initial snapshot with distinct timed model initials.
+    /// Each tuple is `(phase, inflight, late, retried)` for every object.
+    pub(crate) fn with_initial_states(mut self, states: &[(i64, bool, bool, bool)]) -> Self {
+        let mut base: Json = serde_json::from_slice(
+            self.snapshots
+                .values()
+                .next()
+                .expect("the world has an initial snapshot"),
+        )
+        .expect("the initial snapshot is JSON");
+        self.snapshots.clear();
+        self.initials.clear();
+        for (index, &(phase, inflight, late, retried)) in states.iter().enumerate() {
+            base["identity"]["identity"] = json!(format!("s{index}"));
+            for object in base["populations"][0]["objects"]
+                .as_array_mut()
+                .expect("snapshot objects")
+            {
+                object["fields"]["phase"] = json!({"integer": phase.to_string()});
+                object["fields"]["inflight"] = json!({"boolean": inflight});
+                object["fields"]["late"] = json!({"boolean": late});
+                object["fields"]["retried"] = json!({"boolean": retried});
+            }
+            let bytes = base.to_string().into_bytes();
+            let reference = fsl_semantics::model::observation::document_reference(&bytes)
+                .expect("each snapshot names itself");
+            self.snapshots.insert(reference.clone(), bytes);
+            self.initials.push(reference);
+        }
+        self
+    }
+
+    /// The reference of the object `key` of the world's `Call` type.
+    pub(crate) fn reference(&self, key: &str) -> filament_exact::ObjectReference {
+        let (effective, universe) = fsl_semantics::model::observation::declared_type_universe_for(
+            self.package.graph().model_selections(),
+            &self.packages,
+            ModelNormalizationLimits::default(),
+            &DeclarationKey {
+                package: self.identity.clone(),
+                node: format!("ix://{}/Call", self.identity),
+            },
+        )
+        .expect("the universe derives")
+        .expect("Call is declared");
+        filament_exact::ObjectReference::new(
+            universe,
+            effective,
+            filament_exact::ObjectId::new(key).expect("an id"),
+        )
+    }
+
     /// The model system over the world's universe.
     pub(crate) fn system(&self) -> ModelSystem<'_> {
         ModelSystem::new(self.request()).expect("the system admits")
+    }
+
+    /// The checker subject's input matching [`Self::request`].
+    pub(crate) fn subject_input(&self) -> fsl_replay::ProbabilitySubjectInput<'_> {
+        let request = self.request();
+        fsl_replay::ProbabilitySubjectInput {
+            packages: request.packages,
+            normalization: request.normalization,
+            snapshots: request.snapshots,
+            initial: request.initial,
+            universes: request.universes,
+            observation: request.observation,
+            expansion: request.expansion,
+            meter: request.meter,
+            emit: request.emit,
+        }
+    }
+
+    /// The checker subject of the world's checked package (the source
+    /// route), built as [`Self::system`] is.
+    pub(crate) fn checker(&self) -> fsl_replay::ProbabilityCheckSubject<'_> {
+        fsl_replay::ProbabilityCheckSubject::from_checked(
+            &self.package,
+            self.subject_input(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("the subject admits")
     }
 
     /// FR-120's request of [`Self::system`].
@@ -567,7 +750,7 @@ impl World {
             packages: &self.packages,
             normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
-            initial: vec![self.initial.clone()],
+            initial: self.initials.clone(),
             universes: vec![PopulationUniverse {
                 population: DeclarationKey {
                     package: self.identity.clone(),
@@ -629,6 +812,7 @@ pub(crate) fn refining_from(
     body: &str,
     abstract_inflight: bool,
 ) -> Result<Refining, Vec<(String, String, String)>> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([abstract_document, concrete_document]).unwrap();
     let abstract_package = serde_json::from_slice::<Json>(abstract_document).expect("JSON")
         ["package"]["identity"]
@@ -644,6 +828,7 @@ pub(crate) fn refining_from(
          model M = \"{PACKAGE}\";\n{body}",
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "fr-430"),
         "fr-430.native",
         unit.as_bytes(),
@@ -659,7 +844,7 @@ pub(crate) fn refining_from(
     )
     .expect("the model selections admit")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .expect("the kept operation clauses parse");
     let declarations = PackageDeclarations::assemble(
@@ -884,4 +1069,42 @@ impl Refining {
             meter: METER,
         }
     }
+}
+
+/// A dense world whose `c` holds one `Timer` in each of `collections`, each
+/// a sequence with no declared maximum, so every guard quantifier over one
+/// is a quantifier family (FR-230 "Family parts"), and the clock fields
+/// `clocks` of its own.
+pub(crate) fn family_world(
+    collections: &[&str],
+    clocks: &[&str],
+    operations: &[(&str, &[&str])],
+    profiles: &str,
+    body: &str,
+) -> World {
+    let mut document: Json = serde_json::from_slice(&timers_document(1, operations)).expect("JSON");
+    let fields = document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Call fields");
+    fields.retain(|field| field["name"] != "ts");
+    let mut holding = serde_json::Map::new();
+    for name in collections {
+        let mut field = wire_field(name, &ident("Timer"));
+        field["multiplicity"] = json!({"lower": 0, "ordered": true, "unique": false});
+        fields.push(field);
+        let timer = json!({"record": {
+            "type": ident("Timer"), "fields": {"n": {"integer": "0"}}}});
+        holding.insert((*name).to_owned(), json!({"sequence": [timer]}));
+    }
+    fields.extend(
+        clocks
+            .iter()
+            .map(|name| wire_field(name, "ix://filament/native/Clock")),
+    );
+    world_holding(
+        document.to_string().as_bytes(),
+        profiles,
+        &format!("{DENSE}{body}"),
+        &Json::Object(holding),
+    )
 }

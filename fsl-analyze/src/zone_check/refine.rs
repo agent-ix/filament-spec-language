@@ -47,8 +47,10 @@
 //! whose concrete subject declares `time dense` routes here (FR-430): S3
 //! marks it dense and negotiation keeps EN-6 alone.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 
+use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
@@ -64,7 +66,7 @@ use fsl_replay::{
     UndefinedEvaluation, Undetermined, ZoneCertificate,
 };
 use fsl_route::deadlock::ItemObligation;
-use fsl_semantics::check::{CheckedRefinement, ClockOp};
+use fsl_semantics::check::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 
@@ -76,6 +78,8 @@ use super::search::{
     ZoneCheckLimits, ZoneCheckRefusal, ZoneStats, ZoneStop, ZoneUndecided,
 };
 use super::Dbm;
+
+type GuardCoverGroup = (Vec<usize>, Option<Vec<Vec<PlaceConstraint>>>);
 
 mod live;
 
@@ -257,7 +261,7 @@ pub fn check_timed_refinement<S>(
     request: TimedRefinementRequest<'_, S>,
     cancel: &Cancel,
 ) -> Result<TimedRefinementOutcome<S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, cancel, false)
+    check_refinement_with_time_source(request, cancel, false).map(|run| run.outcome)
 }
 
 /// EN-6's refinement product for an untimed concrete model with arbitrary
@@ -268,7 +272,7 @@ pub fn check_free_delay_refinement<S>(
     request: TimedRefinementRequest<'_, S>,
     cancel: &Cancel,
 ) -> Result<TimedRefinementOutcome<S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, cancel, true)
+    check_refinement_with_time_source(request, cancel, true).map(|run| run.outcome)
 }
 
 fn timed_subject_refusal(refusal: TimedSubjectRefusal) -> TimedRefinementRefusal {
@@ -280,11 +284,28 @@ fn timed_subject_refusal(refusal: TimedSubjectRefusal) -> TimedRefinementRefusal
     }
 }
 
-fn check_refinement_with_time_source<S>(
-    request: TimedRefinementRequest<'_, S>,
+/// The native outcome and the two actual runtimes that produced it.
+pub(crate) struct TimedRefinementRun<'a, S> {
+    pub(crate) outcome: TimedRefinementOutcome<S>,
+    pub(crate) concrete: ModelSystem<'a>,
+    pub(crate) abstract_system: ModelSystem<'a>,
+}
+
+/// Keep original runtime authority through the immediate output adapter.
+#[implements("FR-940-AC-61")]
+pub(crate) fn check_timed_refinement_retaining_systems<'a, S>(
+    request: TimedRefinementRequest<'a, S>,
+    cancel: &Cancel,
+) -> Result<TimedRefinementRun<'a, S>, TimedRefinementRefusal> {
+    check_refinement_with_time_source(request, cancel, false)
+}
+
+#[implements("FR-940-AC-61")]
+fn check_refinement_with_time_source<'a, S>(
+    request: TimedRefinementRequest<'a, S>,
     cancel: &Cancel,
     free_delay: bool,
-) -> Result<TimedRefinementOutcome<S>, TimedRefinementRefusal> {
+) -> Result<TimedRefinementRun<'a, S>, TimedRefinementRefusal> {
     let refinement = request.refinement;
     let RefinementSystems {
         concrete,
@@ -297,111 +318,118 @@ fn check_refinement_with_time_source<S>(
         request.abstract_initial.clone(),
     )
     .map_err(TimedRefinementRefusal::Subject)?;
-    // Timed constructors classify data domains with their actual clock
-    // profile bound. An untimed abstract subject keeps the generic preflight.
-    let timed = if free_delay {
-        TimedSystem::free_delay(&concrete, fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS)
-    } else {
-        TimedSystem::new(&concrete, refinement.concrete_model())
-    }
-    .map_err(timed_subject_refusal)?;
-    if timed.carries_clocks() {
-        return Err(ZoneCheckRefusal::CarriedClocks.into());
-    }
-    let auxiliary_timed = if abstract_system
-        .input()
-        .timed_model(refinement.abstract_model())
-        .is_some()
-    {
-        Some(
-            TimedSystem::new(&abstract_system, refinement.abstract_model())
-                .map_err(timed_subject_refusal)?,
-        )
-    } else {
-        check_model_bounds(&abstract_system, BOUND_POSITIONS).map_err(not_simulated)?;
-        None
-    };
-    let mut run = Run::new(
-        &timed,
-        Judged::Refinement,
-        None,
-        &[],
-        request.limits,
-        cancel,
-    );
-    if let Some(auxiliary_timed) = &auxiliary_timed {
-        run.include_auxiliary_timed(auxiliary_timed);
-    }
-    let mut product = Product {
-        refinement,
-        abstract_system: &abstract_system,
-        positions: Vec::new(),
-        known: BTreeMap::new(),
-        depth: Vec::new(),
-        taken: Vec::new(),
-        auxiliary_transforms: Vec::new(),
-        initial_invariant_failures: BTreeMap::new(),
-        death_cuts: Vec::new(),
-        death_sets: Vec::new(),
-        pending_cut: None,
-        pending_death: None,
-    };
-    let ended = product.search(&mut run).and_then(|ended| match ended {
-        Ended::Outcome(outcome) => Ok(outcome),
-        Ended::Holds {
-            initial,
-            root,
-            witness,
-        } => {
-            let certified = product.certificate(&mut run, &initial, root, &witness)?;
-            let refinement_node = refinement
-                .requirement_occurrence()
-                .ok_or(Halt::from(ZoneCheckRefusal::Fault("refinement-record")))?
-                .node();
-            let part = RefinementPart {
-                refinement_node: refinement_node.clone(),
-                positions: certified.positions,
-                taken: certified.taken,
-            };
-            let mut certificate = certified.proof.proving(request.obligation);
-            certificate.refinement = Some(part);
-            Ok(TimedSafetyOutcome::Holds {
-                certificate: Box::new(certificate),
-                stats: run.stats(),
-            })
+    let outcome = (|| {
+        // Timed constructors classify data domains with their actual clock
+        // profile bound. An untimed abstract subject keeps the generic preflight.
+        let timed = if free_delay {
+            TimedSystem::free_delay(&concrete, fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS)
+        } else {
+            TimedSystem::new(&concrete, refinement.concrete_model())
         }
-    });
-    let safety = match ended {
-        Ok(outcome) => outcome,
-        Err(Halt::Refusal(refusal)) => return Err(refusal.into()),
-        Err(Halt::Outcome(searched)) => match *searched {
-            Searched::Stopped { cause, stats } => TimedSafetyOutcome::Stopped {
-                cause: TimedRefinementStop::Zone(cause),
-                stats,
-            },
-            Searched::Undecided { cause, stats } => TimedSafetyOutcome::Undecided {
-                cause: TimedRefinementUndecided::Zone(cause),
-                stats,
-            },
-            Searched::Graph { .. }
-            | Searched::Holds { .. }
-            | Searched::HoldsReduced { .. }
-            | Searched::Violated { .. } => {
-                return Err(ZoneCheckRefusal::Fault("refinement-halt").into());
+        .map_err(timed_subject_refusal)?;
+        if timed.carries_clocks() {
+            return Err(ZoneCheckRefusal::CarriedClocks.into());
+        }
+        let auxiliary_timed = if abstract_system
+            .input()
+            .timed_model(refinement.abstract_model())
+            .is_some()
+        {
+            Some(
+                TimedSystem::new(&abstract_system, refinement.abstract_model())
+                    .map_err(timed_subject_refusal)?,
+            )
+        } else {
+            check_model_bounds(&abstract_system, BOUND_POSITIONS).map_err(not_simulated)?;
+            None
+        };
+        let mut run = Run::new(
+            &timed,
+            Judged::Refinement,
+            None,
+            &[],
+            request.limits,
+            cancel,
+        );
+        if let Some(auxiliary_timed) = &auxiliary_timed {
+            run.include_auxiliary_timed(auxiliary_timed);
+        }
+        let mut product = Product {
+            refinement,
+            abstract_system: &abstract_system,
+            positions: Vec::new(),
+            known: BTreeMap::new(),
+            depth: Vec::new(),
+            taken: Vec::new(),
+            auxiliary_transforms: Vec::new(),
+            initial_invariant_failures: BTreeMap::new(),
+            death_cuts: Vec::new(),
+            death_sets: Vec::new(),
+            pending_cut: None,
+            pending_death: None,
+        };
+        let ended = product.search(&mut run).and_then(|ended| match ended {
+            Ended::Outcome(outcome) => Ok(outcome),
+            Ended::Holds {
+                initial,
+                root,
+                witness,
+            } => {
+                let certified = product.certificate(&mut run, &initial, root, &witness)?;
+                let refinement_node = refinement
+                    .requirement_occurrence()
+                    .ok_or(Halt::from(ZoneCheckRefusal::Fault("refinement-record")))?
+                    .node();
+                let part = RefinementPart {
+                    refinement_node: refinement_node.clone(),
+                    positions: certified.positions,
+                    taken: certified.taken,
+                };
+                let mut certificate = certified.proof.proving(request.obligation);
+                certificate.refinement = Some(part);
+                Ok(TimedSafetyOutcome::Holds {
+                    certificate: Box::new(certificate),
+                    stats: run.stats(),
+                })
             }
-        },
-    };
-    let liveness = if refinement.abstract_operation_fairness().next().is_some()
-        && matches!(safety, TimedSafetyOutcome::Holds { .. })
-    {
-        Some(TimedLivenessHalf::Checked(liveness(
-            &mut product,
-            &mut run,
-        )?))
-    } else {
-        None
-    };
-    Ok(TimedRefinementOutcome { safety, liveness })
+        });
+        let safety = match ended {
+            Ok(outcome) => outcome,
+            Err(Halt::Refusal(refusal)) => return Err(refusal.into()),
+            Err(Halt::Outcome(searched)) => match *searched {
+                Searched::Stopped { cause, stats } => TimedSafetyOutcome::Stopped {
+                    cause: TimedRefinementStop::Zone(cause),
+                    stats,
+                },
+                Searched::Undecided { cause, stats } => TimedSafetyOutcome::Undecided {
+                    cause: TimedRefinementUndecided::Zone(cause),
+                    stats,
+                },
+                Searched::Graph { .. }
+                | Searched::Holds { .. }
+                | Searched::HoldsReduced { .. }
+                | Searched::Violated { .. } => {
+                    return Err(ZoneCheckRefusal::Fault("refinement-halt").into());
+                }
+            },
+        };
+        let liveness = if refinement.abstract_operation_fairness().next().is_some()
+            && matches!(safety, TimedSafetyOutcome::Holds { .. })
+        {
+            Some(TimedLivenessHalf::Checked(liveness(
+                &mut product,
+                &mut run,
+            )?))
+        } else {
+            None
+        };
+        Ok(TimedRefinementOutcome { safety, liveness })
+    })();
+    outcome.map(|outcome| TimedRefinementRun {
+        outcome,
+        concrete,
+        abstract_system,
+    })
 }
 
 /// The liveness half over the product of a holding safety half; its
@@ -660,7 +688,6 @@ impl Product<'_, '_> {
                 }
                 Judgement::Ends(outcome) => return Ok(Ended::Outcome(outcome)),
             };
-            let mut zone = zone;
             let q = self.alive_at_zero(run, q, &mut zone)?;
             if let Some(failure) = self.auxiliary_invariant_failure(run, q, &zone)? {
                 self.initial_invariant_failures.insert(index, failure);
@@ -1441,7 +1468,7 @@ impl Product<'_, '_> {
         };
         // Rows over the same physical block and the same guard have one
         // truth value. Split once and retain every logical row ordinal.
-        let mut groups: Vec<(Vec<usize>, Option<Vec<Vec<PlaceConstraint>>>)> = Vec::new();
+        let mut groups: Vec<GuardCoverGroup> = Vec::new();
         for (ordinal, row) in rows.iter().enumerate() {
             let covers = match &row.step {
                 None => None,

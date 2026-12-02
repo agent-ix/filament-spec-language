@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-249's checked input lowering for a task-derived timed subject.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
+use filament_checked::model::task::{
+    Arrival, CheckedModeSwitch as ModeSwitch, CheckedRelease as Release, CheckedScheduleClaim,
+    CheckedTaskSet as TaskSet, Criticality, SchedulingPolicy, Task, Wcet,
+};
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::{
-    Arrival, CheckedScheduleClaim, Criticality, ModeSwitch, Release, SchedulingPolicy, Task,
-    TaskSet, TimeSourceKind, Wcet,
-};
+use fsl_semantics::source::TimeSourceKind;
 
 use super::{GuardedStep, TimedState, TimedStop, TimedSystem};
 
@@ -187,6 +189,24 @@ pub struct TaskProductPlan<'a> {
     pub mode_switches: Vec<TaskProductModeSwitch<'a>>,
     /// The finite per-task slot families used by FR-249 lowering.
     pub tasks: Vec<TaskProductTask>,
+}
+
+/// The exact job demand selected by a checked task's bounds, when the
+/// fixed-work premises hold. This is a projection over the provider record.
+pub(crate) fn fixed_work(task: &Task) -> Option<&Rational> {
+    match (task.wcet(), task.criticality()) {
+        (Wcet::Single(wcet), Criticality::Lo)
+            if task.bcet() == wcet && *wcet > Rational::from_integer(Integer::zero()) =>
+        {
+            Some(wcet)
+        }
+        (Wcet::Dual { lo, hi }, Criticality::Hi)
+            if task.bcet() == lo && lo == hi && *lo > Rational::from_integer(Integer::zero()) =>
+        {
+            Some(lo)
+        }
+        _ => None,
+    }
 }
 
 /// A selected task claim lowered over an existing dense timed model.
@@ -445,6 +465,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     ///
     /// [`TaskProductPlanRefusal`] when the source is not dense-time or the
     /// checked task claim and release bindings do not resolve to the source.
+    #[implements("FR-249-AC-8")]
     pub fn new(
         source: TimedSystem<'s, 'a>,
         claim_name: &str,
@@ -452,7 +473,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let plan = TaskProductPlan::new(&source, claim_name)?;
         let source_clock_maxima = source_clock_maxima(&source);
         Ok(Self {
-            source,
+            source: source.with_task_source_memo(),
             plan,
             source_clock_maxima,
         })
@@ -517,10 +538,11 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             }
             if state.running == Some((job.task_index, job.slot)) && job.service < job.demand {
                 scheduler_boundaries.push(job.demand.sub(&job.service));
-                let task = &self.plan.task_set.tasks[job.task_index];
-                if task.criticality == Criticality::Hi && job.allowance_phase == AllowancePhase::Lo
+                let task = &self.plan.task_set.tasks()[job.task_index];
+                if task.criticality() == Criticality::Hi
+                    && job.allowance_phase == AllowancePhase::Lo
                 {
-                    if let Wcet::Dual { lo, .. } = &task.wcet {
+                    if let Wcet::Dual { lo, .. } = &task.wcet() {
                         if job.service < *lo {
                             scheduler_boundaries.push(lo.sub(&job.service));
                         }
@@ -543,9 +565,9 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             let Some(last) = last else {
                 continue;
             };
-            let task = &self.plan.task_set.tasks[task_index];
-            let periodic = matches!(&task.arrival, Arrival::Periodic { .. });
-            let interarrival = match &task.arrival {
+            let task = &self.plan.task_set.tasks()[task_index];
+            let periodic = matches!(&task.arrival(), Arrival::Periodic { .. });
+            let interarrival = match &task.arrival() {
                 Arrival::Periodic { period } => period,
                 Arrival::Sporadic { min_interarrival } => min_interarrival,
             };
@@ -598,8 +620,8 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             let Some(last) = last else {
                 continue;
             };
-            let task = &self.plan.task_set.tasks[task_index];
-            let interarrival = match &task.arrival {
+            let task = &self.plan.task_set.tasks()[task_index];
+            let interarrival = match &task.arrival() {
                 Arrival::Periodic { period } => period,
                 Arrival::Sporadic { min_interarrival } => min_interarrival,
             };
@@ -611,10 +633,11 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             }
             if state.running == Some((job.task_index, job.slot)) {
                 offer(job.demand.sub(&job.service));
-                let task = &self.plan.task_set.tasks[job.task_index];
-                if task.criticality == Criticality::Hi && job.allowance_phase == AllowancePhase::Lo
+                let task = &self.plan.task_set.tasks()[job.task_index];
+                if task.criticality() == Criticality::Hi
+                    && job.allowance_phase == AllowancePhase::Lo
                 {
-                    if let Wcet::Dual { lo, .. } = &task.wcet {
+                    if let Wcet::Dual { lo, .. } = &task.wcet() {
                         if job.service < *lo {
                             offer(lo.sub(&job.service));
                         }
@@ -638,7 +661,10 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         &self,
         state: &TaskProductState,
     ) -> Result<Vec<u8>, TaskProductStateKeyRefusal> {
-        let (_, source_key) = self.source.system().state_key(state.source.discrete())?;
+        let (_, source_key) = self.source.system().state_key(
+            state.source.discrete(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )?;
         let mut key = source_key.hex();
         for (place, value) in self
             .source
@@ -731,7 +757,10 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         &self,
         state: &TaskProductState,
     ) -> Result<Vec<u8>, TaskProductStateKeyRefusal> {
-        let (_, source_key) = self.source.system().state_key(state.source.discrete())?;
+        let (_, source_key) = self.source.system().state_key(
+            state.source.discrete(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )?;
         let mut key = source_key.hex();
         for (place, value) in self
             .source
@@ -790,7 +819,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             let task = self
                 .plan
                 .task_set
-                .tasks
+                .tasks()
                 .get(job.task_index)
                 .ok_or(TaskProductStateKeyRefusal::TransitionIdentity)?;
             let release = crate::simulation::model::canonical_json(&job.release)
@@ -802,7 +831,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 job.jitter,
                 job.deadline.sub(&state.now),
                 job.service,
-                task.priority
+                task.priority()
                     .map_or_else(|| "-".to_owned(), |value| value.to_string()),
                 match job.allowance_phase {
                     AllowancePhase::Lo => "lo",
@@ -854,13 +883,13 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     .jobs
                     .iter()
                     .filter(|job| {
-                        self.plan.task_set.tasks[job.task_index].criticality == Criticality::Hi
+                        self.plan.task_set.tasks()[job.task_index].criticality() == Criticality::Hi
                     })
                     .collect();
                 preexisting.sort_by(|left, right| {
-                    self.plan.task_set.tasks[left.task_index]
-                        .name
-                        .cmp(&self.plan.task_set.tasks[right.task_index].name)
+                    self.plan.task_set.tasks()[left.task_index]
+                        .name()
+                        .cmp(self.plan.task_set.tasks()[right.task_index].name())
                         .then_with(|| left.activated_at.cmp(&right.activated_at))
                         .then_with(|| left.occurrence.cmp(&right.occurrence))
                 });
@@ -880,13 +909,13 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             let mut unresolved_demand = false;
             for release in self.plan.releases_for_operation(source.operation()) {
                 let bound = self.plan.tasks.iter().find(|bound| {
-                    self.plan.task_set.tasks[bound.task_index].name == release.task.name
+                    self.plan.task_set.tasks()[bound.task_index].name() == release.task.name()
                 });
                 let Some(bound) = bound else {
                     continue;
                 };
-                let task = &self.plan.task_set.tasks[bound.task_index];
-                let interarrival = match &task.arrival {
+                let task = &self.plan.task_set.tasks()[bound.task_index];
+                let interarrival = match &task.arrival() {
                     Arrival::Periodic { period } => period,
                     Arrival::Sporadic { min_interarrival } => min_interarrival,
                 };
@@ -896,7 +925,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     .and_then(Option::as_ref)
                 {
                     let elapsed = state.now.sub(last);
-                    let spacing_holds = match &task.arrival {
+                    let spacing_holds = match &task.arrival() {
                         Arrival::Periodic { .. } => elapsed == *interarrival,
                         Arrival::Sporadic { .. } => elapsed >= *interarrival,
                     };
@@ -905,7 +934,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                         break;
                     }
                 }
-                let demand = match task.fixed_work() {
+                let demand = match fixed_work(task) {
                     Some(work) => work.clone(),
                     None => {
                         // The upper endpoint is one concrete admitted demand
@@ -913,13 +942,13 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                         // separately marks the remaining interval unresolved;
                         // it cannot use this endpoint to prove closure.
                         unresolved_demand = true;
-                        match &task.wcet {
-                            fsl_semantics::check::Wcet::Single(work) => work.clone(),
-                            fsl_semantics::check::Wcet::Dual { hi, .. } => hi.clone(),
+                        match &task.wcet() {
+                            Wcet::Single(work) => work.clone(),
+                            Wcet::Dual { hi, .. } => hi.clone(),
                         }
                     }
                 };
-                if !task.jitter.is_zero() {
+                if !task.jitter().is_zero() {
                     return Err(TaskProductMoveRefusal::VariableJitter);
                 }
                 let Some(slot) = (0..bound.max_jobs).find(|slot| {
@@ -937,20 +966,20 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     .copied()
                     .unwrap_or(0);
                 let occurrence = state.occurrences[bound.task_index];
-                let deadline = state.now.add(&task.deadline);
+                let deadline = state.now.add(task.deadline());
                 let identity = TaskTransitionIdentity {
                     action: TaskTransitionAction::Activate,
-                    task_set: self.plan.task_set.name.clone(),
-                    task: task.name.clone(),
+                    task_set: self.plan.task_set.name().to_owned(),
+                    task: task.name().to_owned(),
                     job: occurrence,
                     slot,
                     generation,
                     release: source.transition().clone(),
                     source_transition: Some(source.transition().clone()),
                     demand: demand.clone(),
-                    jitter: task.jitter.clone(),
+                    jitter: task.jitter().clone(),
                     deadline: deadline.clone(),
-                    priority: task.priority,
+                    priority: task.priority(),
                     budget_delta: None,
                 };
                 next.arrivals[bound.task_index] = Some(state.now.clone());
@@ -965,13 +994,13 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     generation,
                     occurrence,
                     demand,
-                    jitter: task.jitter.clone(),
+                    jitter: task.jitter().clone(),
                     deadline,
                     activated_at: state.now.clone(),
                     release: source.transition().clone(),
                     service: task_zero(),
                     ready: true,
-                    allowance_phase: if task.criticality == Criticality::Hi
+                    allowance_phase: if task.criticality() == Criticality::Hi
                         && next.criticality_mode == CriticalityMode::Hi
                     {
                         AllowancePhase::Hi
@@ -1007,17 +1036,17 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         for (source, _) in self.source.steps(&state.source)? {
             for release in self.plan.releases_for_operation(source.operation()) {
                 let Some(bound) = self.plan.tasks.iter().find(|bound| {
-                    self.plan.task_set.tasks[bound.task_index].name == release.task.name
+                    self.plan.task_set.tasks()[bound.task_index].name() == release.task.name()
                 }) else {
                     continue;
                 };
-                let task = &self.plan.task_set.tasks[bound.task_index];
+                let task = &self.plan.task_set.tasks()[bound.task_index];
                 if let Some(last) = state
                     .arrivals
                     .get(bound.task_index)
                     .and_then(Option::as_ref)
                 {
-                    let interarrival = match &task.arrival {
+                    let interarrival = match &task.arrival() {
                         Arrival::Periodic { period } => period,
                         Arrival::Sporadic { min_interarrival } => min_interarrival,
                     };
@@ -1051,7 +1080,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 return Vec::new();
             };
             let job = &state.jobs[index];
-            let delta = match &self.plan.task_set.tasks[job.task_index].wcet {
+            let delta = match &self.plan.task_set.tasks()[job.task_index].wcet() {
                 Wcet::Dual { lo, hi } => hi.sub(lo),
                 Wcet::Single(_) => return Vec::new(),
             };
@@ -1109,10 +1138,10 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 return Vec::new();
             };
             let job = &state.jobs[index];
-            let task = &self.plan.task_set.tasks[task_index];
-            if task.criticality == Criticality::Hi
+            let task = &self.plan.task_set.tasks()[task_index];
+            if task.criticality() == Criticality::Hi
                 && job.allowance_phase == AllowancePhase::Lo
-                && matches!(&task.wcet, Wcet::Dual { lo, .. } if job.service >= *lo)
+                && matches!(&task.wcet(), Wcet::Dual { lo, .. } if job.service >= *lo)
             {
                 let mut reached = state.clone();
                 reached.running = None;
@@ -1127,10 +1156,10 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             .iter()
             .filter(|job| {
                 job.ready
-                    && (self.plan.task_set.tasks[job.task_index].criticality != Criticality::Hi
+                    && (self.plan.task_set.tasks()[job.task_index].criticality() != Criticality::Hi
                         || job.allowance_phase == AllowancePhase::Hi
                         || !matches!(
-                            &self.plan.task_set.tasks[job.task_index].wcet,
+                            &self.plan.task_set.tasks()[job.task_index].wcet(),
                             Wcet::Dual { lo, .. } if job.service >= *lo
                         ))
             })
@@ -1439,15 +1468,15 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         supplied: &TaskTransitionIdentity,
     ) -> Result<(), TaskProductReplayRefusal> {
         let set = &self.plan.task_set;
-        if supplied.task_set != set.name {
+        if supplied.task_set != set.name() {
             return Err(member_refusal(
                 step,
                 "/transition/taskset",
                 &supplied.task_set,
-                &set.name,
+                set.name(),
             ));
         }
-        let Some(task) = set.tasks.iter().find(|task| task.name == supplied.task) else {
+        let Some(task) = set.tasks().iter().find(|task| task.name() == supplied.task) else {
             return Err(member_refusal(
                 step,
                 "/transition/task",
@@ -1456,21 +1485,21 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             ));
         };
         if supplied.action == TaskTransitionAction::BudgetChange
-            && task.criticality != Criticality::Hi
+            && task.criticality() != Criticality::Hi
         {
             return Err(member_refusal(
                 step,
                 "/transition/task",
                 &supplied.task,
-                format!("{} is not a hi task", task.name),
+                format!("{} is not a hi task", task.name()),
             ));
         }
-        if supplied.priority != task.priority {
+        if supplied.priority != task.priority() {
             return Err(member_refusal(
                 step,
                 "/transition/priority",
                 format!("{:?}", supplied.priority),
-                format!("{:?}", task.priority),
+                format!("{:?}", task.priority()),
             ));
         }
         Ok(())
@@ -1481,11 +1510,11 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         job: &TaskProductJob,
         action: TaskTransitionAction,
     ) -> TaskTransitionIdentity {
-        let task = &self.plan.task_set.tasks[job.task_index];
+        let task = &self.plan.task_set.tasks()[job.task_index];
         TaskTransitionIdentity {
             action,
-            task_set: self.plan.task_set.name.clone(),
-            task: task.name.clone(),
+            task_set: self.plan.task_set.name().to_owned(),
+            task: task.name().to_owned(),
             job: job.occurrence,
             slot: job.slot,
             generation: job.generation,
@@ -1494,7 +1523,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             demand: job.demand.clone(),
             jitter: job.jitter.clone(),
             deadline: job.deadline.clone(),
-            priority: task.priority,
+            priority: task.priority(),
             budget_delta: None,
         }
     }
@@ -1504,18 +1533,18 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         left: &TaskProductJob,
         right: &TaskProductJob,
     ) -> std::cmp::Ordering {
-        let left_task = &self.plan.task_set.tasks[left.task_index];
-        let right_task = &self.plan.task_set.tasks[right.task_index];
+        let left_task = &self.plan.task_set.tasks()[left.task_index];
+        let right_task = &self.plan.task_set.tasks()[right.task_index];
         match self.plan.policy {
             SchedulingPolicy::FixedPriority | SchedulingPolicy::Amc => left_task
-                .priority
-                .cmp(&right_task.priority)
+                .priority()
+                .cmp(&right_task.priority())
                 .then_with(|| left.activated_at.cmp(&right.activated_at))
                 .then_with(|| left.occurrence.cmp(&right.occurrence)),
             SchedulingPolicy::Edf => left
                 .deadline
                 .cmp(&right.deadline)
-                .then_with(|| left_task.name.cmp(&right_task.name))
+                .then_with(|| left_task.name().cmp(right_task.name()))
                 .then_with(|| left.activated_at.cmp(&right.activated_at))
                 .then_with(|| left.occurrence.cmp(&right.occurrence)),
         }
@@ -1567,29 +1596,30 @@ impl<'a> TaskProductPlan<'a> {
             .source_package()
             .ok_or(TaskProductPlanRefusal::MissingTaskSet)?
             .graph()
-            .task_sets();
+            .evaluator_task_sets();
         let claim = checked
             .claims()
             .iter()
-            .find(|claim| claim.name == claim_name)
+            .find(|claim| claim.name() == claim_name)
             .ok_or(TaskProductPlanRefusal::MissingClaim)?;
         let task_set = checked
             .task_sets()
             .iter()
-            .find(|task_set| task_set.name == claim.task_set)
+            .find(|task_set| task_set.name() == claim.task_set())
             .ok_or(TaskProductPlanRefusal::MissingTaskSet)?;
         let releases = checked
             .releases()
             .iter()
             .filter(|release| {
-                release.task_set() == task_set.name
+                release.task_set() == task_set.name()
                     && release.operation().model() == timed.model().model()
+                    && release.operation().key().package == timed.model().model_node().package()
             })
             .map(|release| {
                 let task = task_set
-                    .tasks
+                    .tasks()
                     .iter()
-                    .find(|task| task.name == release.task())
+                    .find(|task| task.name() == release.task())
                     .ok_or(TaskProductPlanRefusal::MissingTaskSet)?;
                 let declaring = release.operation().declaring();
                 let operation_name = release.operation().name();
@@ -1597,7 +1627,7 @@ impl<'a> TaskProductPlan<'a> {
                     .system()
                     .operations()
                     .into_iter()
-                    .find(|(owner, name, _)| owner == &declaring && *name == operation_name)
+                    .find(|(owner, name, _)| owner == declaring && *name == operation_name)
                     .map(|(_, _, operation)| operation)
                     .ok_or(TaskProductPlanRefusal::UnknownTimedOperation)?
                     .to_owned();
@@ -1612,8 +1642,9 @@ impl<'a> TaskProductPlan<'a> {
             .mode_switches()
             .iter()
             .filter(|switch| {
-                switch.task_set() == task_set.name
+                switch.task_set() == task_set.name()
                     && switch.operation().model() == timed.model().model()
+                    && switch.operation().key().package == timed.model().model_node().package()
             })
             .map(|declaration| {
                 let declaring = declaration.operation().declaring();
@@ -1622,7 +1653,7 @@ impl<'a> TaskProductPlan<'a> {
                     .system()
                     .operations()
                     .into_iter()
-                    .find(|(owner, name, _)| owner == &declaring && *name == operation_name)
+                    .find(|(owner, name, _)| owner == declaring && *name == operation_name)
                     .map(|(_, _, operation)| operation)
                     .ok_or(TaskProductPlanRefusal::UnknownTimedOperation)?
                     .to_owned();
@@ -1633,21 +1664,21 @@ impl<'a> TaskProductPlan<'a> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let tasks = task_set
-            .tasks
+            .tasks()
             .iter()
             .enumerate()
             .map(|(task_index, task)| {
-                let interarrival = match &task.arrival {
+                let interarrival = match &task.arrival() {
                     Arrival::Periodic { period } => period,
                     Arrival::Sporadic { min_interarrival } => min_interarrival,
                 };
-                let max_jobs = candidate_max_jobs(interarrival, &task.deadline)
+                let max_jobs = candidate_max_jobs(interarrival, task.deadline())
                     .ok_or(TaskProductPlanRefusal::TaskQueueBoundOverflow)?;
                 let releases = releases
                     .iter()
                     .enumerate()
                     .filter_map(|(release_index, release)| {
-                        (release.task.name == task.name).then_some(release_index)
+                        (release.task.name() == task.name()).then_some(release_index)
                     })
                     .collect();
                 Ok(TaskProductTask {
@@ -1694,9 +1725,9 @@ impl<'a> TaskProductPlan<'a> {
     /// certificate.
     pub fn has_fixed_work_demand(&self) -> bool {
         self.task_set
-            .tasks
+            .tasks()
             .iter()
-            .all(|task| task.fixed_work().is_some())
+            .all(|task| fixed_work(task).is_some())
     }
 
     /// Auxiliary clocks in FSpec FR-418 order: every active task's arrival
@@ -1705,43 +1736,45 @@ impl<'a> TaskProductPlan<'a> {
     /// subject. All returned clocks advance at unit rate.
     pub fn auxiliary_clocks(&self) -> Vec<TaskProductClock> {
         let mut clocks = Vec::new();
-        for (task, bound) in self.task_set.tasks.iter().zip(&self.tasks) {
+        for (task, bound) in self.task_set.tasks().iter().zip(&self.tasks) {
             if bound.releases.is_empty() {
                 continue;
             }
             clocks.push(TaskProductClock {
-                name: format!("{}.arrival", task.name),
+                name: format!("{}.arrival", task.name()),
                 kind: TaskProductClockKind::Arrival,
                 task_index: bound.task_index,
                 slot: None,
             });
         }
-        for (task, bound) in self.task_set.tasks.iter().zip(&self.tasks) {
-            if bound.releases.is_empty() || task.jitter == Rational::from_integer(Integer::zero()) {
+        for (task, bound) in self.task_set.tasks().iter().zip(&self.tasks) {
+            if bound.releases.is_empty()
+                || *task.jitter() == Rational::from_integer(Integer::zero())
+            {
                 continue;
             }
             for slot in 0..bound.max_jobs {
                 clocks.push(TaskProductClock {
-                    name: format!("{}.slot{slot}.jitter", task.name),
+                    name: format!("{}.slot{slot}.jitter", task.name()),
                     kind: TaskProductClockKind::Jitter,
                     task_index: bound.task_index,
                     slot: Some(slot),
                 });
             }
         }
-        for (task, bound) in self.task_set.tasks.iter().zip(&self.tasks) {
+        for (task, bound) in self.task_set.tasks().iter().zip(&self.tasks) {
             if bound.releases.is_empty() {
                 continue;
             }
             for slot in 0..bound.max_jobs {
                 clocks.push(TaskProductClock {
-                    name: format!("{}.slot{slot}.service", task.name),
+                    name: format!("{}.slot{slot}.service", task.name()),
                     kind: TaskProductClockKind::Service,
                     task_index: bound.task_index,
                     slot: Some(slot),
                 });
                 clocks.push(TaskProductClock {
-                    name: format!("{}.slot{slot}.deadline", task.name),
+                    name: format!("{}.slot{slot}.deadline", task.name()),
                     kind: TaskProductClockKind::Deadline,
                     task_index: bound.task_index,
                     slot: Some(slot),
@@ -1752,28 +1785,18 @@ impl<'a> TaskProductPlan<'a> {
     }
 }
 
+/// The largest constant each source clock field's value is compared with, in
+/// the field or in one a collection write carries it into.
 pub(super) fn source_clock_maxima(source: &TimedSystem<'_, '_>) -> Vec<Rational> {
     let mut maxima = vec![task_zero(); source.model().clocks().len()];
-    for guard in source.model().guards() {
-        for part in guard.parts() {
-            for constraint in part.clocks() {
-                if let Some(maximum) = maxima.get_mut(constraint.clock().index()) {
-                    if constraint.bound() > maximum {
-                        *maximum = constraint.bound().clone();
-                    }
-                }
+    for constraint in source.compared_constraints() {
+        if let Some(maximum) = maxima.get_mut(constraint.clock().index()) {
+            if constraint.bound() > maximum {
+                *maximum = constraint.bound().clone();
             }
         }
     }
-    for invariant in source.model().invariants() {
-        for constraint in invariant.bounds() {
-            if let Some(maximum) = maxima.get_mut(constraint.clock().index()) {
-                if constraint.bound() > maximum {
-                    *maximum = constraint.bound().clone();
-                }
-            }
-        }
-    }
+    source.raise_by_carries(&mut maxima);
     maxima
 }
 

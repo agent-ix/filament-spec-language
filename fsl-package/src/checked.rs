@@ -43,15 +43,15 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 #[cfg(feature = "std")]
-use std::sync::OnceLock;
+use std::sync::{PoisonError, RwLock};
 
-use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, Maybe, With};
+use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 #[cfg(feature = "std")]
 use fsl_foundation::Code;
-use fsl_semantics::check::{
-    AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation, CheckedGraph,
-};
+use fsl_semantics::check::{AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation};
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 /// The caller-owned ceiling of one `filament.checked-package/v2` emission
 /// (FR-255 `emit.output_bytes`, FR-264 Behavior 5). It has no `Default`: the
@@ -62,6 +62,14 @@ pub struct EmitLimits {
     /// Inclusive canonical byte count of one package (`emit.output_bytes`),
     /// used as given, including zero.
     pub output_bytes: u64,
+    /// Work for one consuming-use metadata construction, across all roots.
+    pub use_location_work_units: u64,
+    /// Logical ownership for that producer's rows, copies and scratch data.
+    pub use_location_storage: u64,
+    /// The caller's I2 read limits for a read-back of this emission
+    /// (`i2.*`), when the caller states them; `None` reads back under the
+    /// bounded defaults.
+    read: Option<crate::V2ReadLimits>,
 }
 
 #[cfg(feature = "std")]
@@ -69,13 +77,44 @@ impl EmitLimits {
     /// Limits of `output_bytes` canonical bytes.
     #[must_use]
     pub const fn new(output_bytes: u64) -> Self {
-        Self { output_bytes }
+        Self {
+            output_bytes,
+            use_location_work_units: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
+            use_location_storage: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
+            read: None,
+        }
+    }
+
+    /// These limits carrying the caller's I2 read limits for any read-back
+    /// of this emission (`i2.*`, FR-255): the clause-root lookup of a model
+    /// check reads its own emission back under them, not under a fixed
+    /// 16 MiB input bound.
+    #[must_use]
+    pub const fn with_read(mut self, read: crate::V2ReadLimits) -> Self {
+        self.read = Some(read);
+        self
+    }
+
+    /// The I2 read limits a read-back of this emission takes: the caller's,
+    /// else the bounded defaults with no native-join storage.
+    #[must_use]
+    pub fn read_limits(self) -> crate::V2ReadLimits {
+        self.read.unwrap_or_else(|| crate::V2ReadLimits::bounded(0))
     }
 
     /// These limits with `emit.output_bytes` set to `bound`.
     #[must_use]
     pub const fn with_output_bytes(mut self, bound: u64) -> Self {
         self.output_bytes = bound;
+        self
+    }
+
+    /// State the original caller's independent producer allowances.
+    #[must_use]
+    #[implements("FR-255-AC-50")]
+    pub const fn with_use_location_limits(mut self, work_units: u64, storage: u64) -> Self {
+        self.use_location_work_units = work_units;
+        self.use_location_storage = storage;
         self
     }
 
@@ -98,14 +137,28 @@ impl EmitLimits {
 #[cfg(feature = "std")]
 impl fsl_foundation::SettingLimits for EmitLimits {
     fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
-        vec![(fsl_foundation::Setting::EmitOutputBytes, self.output_bytes)]
+        vec![
+            (fsl_foundation::Setting::EmitOutputBytes, self.output_bytes),
+            (
+                fsl_foundation::Setting::EmitUseLocationWorkUnits,
+                self.use_location_work_units,
+            ),
+            (
+                fsl_foundation::Setting::EmitUseLocationStorage,
+                self.use_location_storage,
+            ),
+        ]
     }
 
     fn set_bound(&mut self, setting: fsl_foundation::Setting, bound: u64) -> bool {
-        if setting != fsl_foundation::Setting::EmitOutputBytes {
-            return false;
+        match setting {
+            fsl_foundation::Setting::EmitOutputBytes => self.output_bytes = bound,
+            fsl_foundation::Setting::EmitUseLocationWorkUnits => {
+                self.use_location_work_units = bound
+            }
+            fsl_foundation::Setting::EmitUseLocationStorage => self.use_location_storage = bound,
+            _ => return false,
         }
-        self.output_bytes = bound;
         true
     }
 }
@@ -186,20 +239,24 @@ pub struct CheckedPackage {
     /// names. [`LibraryName`]'s order is UTF-8 byte order, the order FR-322
     /// writes (ADR-015 D-3).
     selections: BTreeMap<LibraryName, ResolvedDependency>,
+    /// Each library of the closure as this package linked it: the emission
+    /// that library held at the link. This package's bytes and every closure
+    /// handed out with them come from these, so a library emitted again
+    /// later changes neither. Keyed as `selections`.
+    #[cfg(feature = "std")]
+    dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
     /// Identities named by this unit's imports. Kept separately because a
     /// direct identity may first be reached through another import's lock.
     /// Only `link_with` and the emitter read it, so it exists with `std`.
     #[cfg(feature = "std")]
     direct_imports: BTreeSet<LibraryName>,
-    /// FR-304, FR-306: this package's checked abstraction relation, when it
-    /// declares one. The checked package is its only authority.
-    abstraction: Option<CheckedAbstractionRelation>,
-    /// This package's checked emission, set only by the emitter
+    /// This package's latest checked emission, set only by the emitter
     /// ([`Self::remember_emission`]; the bytes stay the emitter's own
     /// output, ADR-013 O-02) so a package reached again, as a dependency or
-    /// by another emit, is not emitted again. Reset when the package changes.
+    /// by another emit, is not emitted again. A successful binding, the one
+    /// change a linked package takes, drops it.
     #[cfg(feature = "std")]
-    emission: OnceLock<Emission>,
+    emission: RwLock<Option<Arc<Emission>>>,
 }
 
 /// One library identity's selection in a package's resolved closure, and the
@@ -368,9 +425,11 @@ impl DebugWith for CheckedPackage {
             graph,
             dependencies,
             selections,
+            // Each is an emission of a dependency written above.
+            #[cfg(feature = "std")]
+                dependency_emissions: _,
             #[cfg(feature = "std")]
             direct_imports,
-            abstraction,
             #[cfg(feature = "std")]
             emission,
         } = self;
@@ -384,24 +443,32 @@ impl DebugWith for CheckedPackage {
             .field("selections", selections);
         #[cfg(feature = "std")]
         out.field("direct_imports", direct_imports);
-        out.field("abstraction", &Maybe(abstraction, table));
         #[cfg(feature = "std")]
-        out.field("emission", &RetainedEmission(emission, table));
+        out.field(
+            "emission",
+            &RetainedEmission(
+                emission
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_deref(),
+                table,
+            ),
+        );
         out.finish()
     }
 }
 
-/// The retained emission, written as `OnceLock` writes it, into `table`.
+/// The retained emission, written into `table`.
 #[cfg(feature = "std")]
-struct RetainedEmission<'a>(&'a OnceLock<Emission>, &'a DebugTable);
+struct RetainedEmission<'a>(Option<&'a Emission>, &'a DebugTable);
 
 #[cfg(feature = "std")]
 impl core::fmt::Debug for RetainedEmission<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let mut out = f.debug_tuple("OnceLock");
-        match self.0.get() {
+        let mut out = f.debug_tuple("Remembered");
+        match self.0 {
             Some(emission) => out.field(&With(emission, self.1)),
-            None => out.field(&format_args!("<uninit>")),
+            None => out.field(&format_args!("<none>")),
         };
         out.finish()
     }
@@ -417,14 +484,15 @@ impl core::fmt::Debug for CheckedPackage {
 /// length drops on a constant native stack (ADR-030 D-1): the derived drop
 /// would recurse once per link.
 impl Drop for CheckedPackage {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         let mut pending = Vec::new();
         self.release_into(&mut pending);
-        while let Some(package) = pending.pop() {
+        fsl_foundation::walk::drop_owned(pending, |package, pending| {
             if let Ok(mut owned) = Arc::try_unwrap(package) {
-                owned.release_into(&mut pending);
+                owned.release_into(pending);
             }
-        }
+        });
     }
 }
 
@@ -501,7 +569,7 @@ impl CheckedPackage {
     ///     )
     ///     .expect("the fixture type has a structural key");
     ///     let mut declarations =
-    ///         PackageDeclarations::new(source, "test/package", fsl_foundation::IdentityLimits::default());
+    ///         PackageDeclarations::new(source, "test/package", filament_semantic_value::identity_limits::IdentityLimits::default());
     ///     declarations.types = TypeEnvironment::new(
     ///         [CompositeDeclaration::new(
     ///             key,
@@ -523,14 +591,15 @@ impl CheckedPackage {
     /// ```
     pub fn link(graph: CheckedGraph) -> Self {
         Self {
-            abstraction: graph.abstraction().cloned(),
             graph: Arc::new(graph),
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
             #[cfg(feature = "std")]
+            dependency_emissions: BTreeMap::new(),
+            #[cfg(feature = "std")]
             direct_imports: BTreeSet::new(),
             #[cfg(feature = "std")]
-            emission: OnceLock::new(),
+            emission: RwLock::new(None),
         }
     }
 
@@ -542,7 +611,12 @@ impl CheckedPackage {
     /// [`LinkRefusal::ConflictingDefinition`].
     /// A refusal yields no package. Each dependency emission the link makes
     /// runs under the caller's `emit` ceiling (`emit.output_bytes`).
+    ///
+    /// The package keeps each library's emission as it is at this link
+    /// ([`Self::dependency_emission`]); two paths holding different bytes of
+    /// one library are a [`LinkRefusal::ConflictingDefinition`].
     #[cfg(feature = "std")]
+    #[implements("FR-640-AC-17")]
     pub fn link_with(
         graph: CheckedGraph,
         imports: Vec<Import>,
@@ -550,12 +624,13 @@ impl CheckedPackage {
     ) -> Result<Self, LinkRefusal> {
         let mut dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>> = BTreeMap::new();
         let mut selections: BTreeMap<LibraryName, ResolvedDependency> = BTreeMap::new();
+        let mut dependency_emissions = BTreeMap::new();
         let direct_imports = imports
             .iter()
             .map(|import| import.identity.clone())
             .collect();
         for import in imports {
-            check_dependency_emission(&import, emit)?;
+            let linked = check_dependency_emission(&import, emit)?;
             let direct = ResolvedDependency {
                 package: Arc::clone(&import.package),
                 path: DependencyPath::Direct,
@@ -574,44 +649,30 @@ impl CheckedPackage {
                                 package: Arc::clone(&import.package),
                             },
                         },
+                        import.package.dependency_emissions.get(identity).cloned(),
                     )
                 });
-            let entries: Vec<(LibraryName, ResolvedDependency)> =
-                core::iter::once((import.identity.clone(), direct))
-                    .chain(transitive)
-                    .collect();
-            for (identity, resolved) in entries {
-                unify(&mut selections, identity, resolved, emit)?;
-            }
-            match dependencies.get(&import.identity) {
-                Some(existing)
-                    if !same_package(existing, &import.package, &import.identity, emit)? =>
-                {
-                    return Err(LinkRefusal::ConflictingDefinition {
-                        identity: import.identity.clone(),
-                        selections: Box::new([
-                            ResolvedDependency {
-                                package: Arc::clone(existing),
-                                path: DependencyPath::Direct,
-                            },
-                            ResolvedDependency {
-                                package: Arc::clone(&import.package),
-                                path: DependencyPath::Direct,
-                            },
-                        ]),
-                    });
-                }
-                _ => {}
+            let entries: Vec<_> = core::iter::once((import.identity.clone(), direct, Some(linked)))
+                .chain(transitive)
+                .collect();
+            for (identity, resolved, linked) in entries {
+                unify(
+                    &mut selections,
+                    &mut dependency_emissions,
+                    identity,
+                    resolved,
+                    linked,
+                )?;
             }
             dependencies.insert(import.identity, import.package);
         }
         Ok(Self {
-            abstraction: graph.abstraction().cloned(),
             graph: Arc::new(graph),
             dependencies,
             selections,
+            dependency_emissions,
             direct_imports,
-            emission: OnceLock::new(),
+            emission: RwLock::new(None),
         })
     }
 
@@ -622,16 +683,12 @@ impl CheckedPackage {
     /// # Errors
     ///
     /// Every refusal of the bindings; a refusal leaves the package unchanged.
+    #[implements("NFR-015-AC-9")]
     pub fn bind_abstraction(
         &mut self,
         bindings: &[AuthoredBinding],
     ) -> Result<(), Vec<AbstractionRefusal>> {
-        self.abstraction = Some(self.graph.check_abstraction(bindings)?);
-        #[cfg(feature = "std")]
-        {
-            self.emission = OnceLock::new();
-        }
-        Ok(())
+        self.bind_abstraction_at(bindings, Vec::new())
     }
 
     /// As [`Self::bind_abstraction`], for a relation read from the
@@ -639,36 +696,53 @@ impl CheckedPackage {
     /// the emitter writes one `declaration` occurrence of the relation node at
     /// each (FSpec FR-451).
     ///
+    /// A successful binding derives again everything checking derives from
+    /// the relation ([`CheckedGraph::bind_abstraction`]) and drops the
+    /// remembered emission. A graph shared before the binding
+    /// ([`Self::shared_graph`]) is unchanged.
+    ///
     /// # Errors
     ///
     /// Every refusal of the bindings; a refusal leaves the package unchanged.
+    #[implements("NFR-015-AC-10")]
+    #[implements("FR-306-AC-5")]
     pub fn bind_abstraction_at(
         &mut self,
         bindings: &[AuthoredBinding],
         sites: Vec<filament_semantic_value::location::ExpressionLocation>,
     ) -> Result<(), Vec<AbstractionRefusal>> {
-        let relation = self.graph.check_abstraction(bindings)?;
-        self.abstraction = Some(relation.with_sites(sites));
+        CheckedGraph::bind_abstraction(&mut self.graph, bindings, sites)?;
+        #[cfg(feature = "std")]
+        {
+            self.emission = RwLock::new(None);
+        }
         Ok(())
     }
 
     /// FR-304: this package's checked abstraction relation, when it declares
     /// one.
     pub fn abstraction(&self) -> Option<&CheckedAbstractionRelation> {
-        self.abstraction.as_ref()
+        self.graph.abstraction()
     }
 
     /// Records `emission`, the emitter's output for this package. Only the
     /// emitter calls this (ADR-013 O-02).
     #[cfg(feature = "std")]
+    #[implements("FR-640-AC-16")]
     pub(crate) fn remember_emission(&self, emission: &Emission) {
-        let _ = self.emission.set(emission.clone());
+        *self
+            .emission
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(emission.clone()));
     }
 
     /// This package's emission, if it has been emitted.
     #[cfg(feature = "std")]
-    pub fn remembered_emission(&self) -> Option<&Emission> {
-        self.emission.get()
+    pub fn remembered_emission(&self) -> Option<Arc<Emission>> {
+        self.emission
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The name the emitter used for this package, if it was
@@ -678,7 +752,28 @@ impl CheckedPackage {
     /// none.
     #[cfg(feature = "std")]
     pub fn emitted_package_name(&self) -> Option<&str> {
-        self.emission.get().map(|emission| emission.package.name())
+        // Every emission of a package declares its graph's package name.
+        self.remembered_emission()
+            .map(|_| self.graph.package_name())
+    }
+
+    /// The emission of the library `identity` of this package's closure that
+    /// this package linked. A later emission of that library does not change
+    /// it.
+    #[cfg(feature = "std")]
+    #[implements("FR-640-AC-17")]
+    pub fn dependency_emission(&self, identity: &LibraryName) -> Option<&Emission> {
+        self.dependency_emissions.get(identity).map(AsRef::as_ref)
+    }
+
+    /// [`Self::dependency_emission`], with that library's checked graph.
+    #[cfg(feature = "std")]
+    pub(crate) fn linked_dependency(
+        &self,
+        identity: &LibraryName,
+    ) -> Option<(&CheckedGraph, &Emission)> {
+        let selected = self.selections.get(identity)?;
+        Some((&selected.package.graph, self.dependency_emission(identity)?))
     }
 
     /// This package's own checked declarations (S3's stage output) -- the
@@ -726,22 +821,21 @@ impl CheckedPackage {
     }
 }
 
-/// Check that the imported package emits complete bytes under the imported
-/// library name. A remembered emission is reused when available.
+/// The imported package's emission, checked to hold complete bytes under the
+/// imported library name. A remembered emission is reused when available.
 #[cfg(feature = "std")]
-fn check_dependency_emission(import: &Import, emit: EmitLimits) -> Result<(), LinkRefusal> {
-    let fresh;
+fn check_dependency_emission(
+    import: &Import,
+    emit: EmitLimits,
+) -> Result<Arc<Emission>, LinkRefusal> {
     let emission = match import.package.remembered_emission() {
         Some(emission) => emission,
-        None => {
-            fresh = emit_checked(&import.package, emit).map_err(|refusal| {
-                LinkRefusal::DependencyEmission {
-                    identity: import.identity.clone(),
-                    refusal: Some(Box::new(refusal)),
-                }
-            })?;
-            &fresh
-        }
+        None => Arc::new(emit_checked(&import.package, emit).map_err(|refusal| {
+            LinkRefusal::DependencyEmission {
+                identity: import.identity.clone(),
+                refusal: Some(Box::new(refusal)),
+            }
+        })?),
     };
     if !emission.omitted().is_empty() {
         return Err(LinkRefusal::DependencyEmission {
@@ -755,28 +849,7 @@ fn check_dependency_emission(import: &Import, emit: EmitLimits) -> Result<(), Li
             actual: emission.package().name().into(),
         });
     }
-    Ok(())
-}
-
-#[cfg(feature = "std")]
-fn same_package(
-    left: &CheckedPackage,
-    right: &CheckedPackage,
-    identity: &LibraryName,
-    emit_limits: EmitLimits,
-) -> Result<bool, LinkRefusal> {
-    if core::ptr::eq(left, right) {
-        return Ok(true);
-    }
-    let emit = |package: &CheckedPackage| {
-        emit_checked(package, emit_limits).map_err(|refusal| LinkRefusal::DependencyEmission {
-            identity: identity.clone(),
-            refusal: Some(Box::new(refusal)),
-        })
-    };
-    let left = emit(left)?;
-    let right = emit(right)?;
-    Ok(left.package().bytes() == right.package().bytes())
+    Ok(emission)
 }
 
 /// A dependency path written `a -> b -> c`.
@@ -788,28 +861,34 @@ fn display_path(path: &[LibraryName]) -> String {
         .join(" -> ")
 }
 
-/// Add `resolved` of `identity` to `selections`, unifying an equal
-/// selection reached by another path (FR-307 diamond rule).
+/// Add one library of the closure: its selection, and the emission it was
+/// linked at. One identity reached twice unifies only when both hold the same
+/// canonical bytes (FR-307).
 #[cfg(feature = "std")]
+#[implements("FR-640-AC-17")]
 fn unify(
     selections: &mut BTreeMap<LibraryName, ResolvedDependency>,
+    emissions: &mut BTreeMap<LibraryName, Arc<Emission>>,
     identity: LibraryName,
     resolved: ResolvedDependency,
-    emit: EmitLimits,
+    linked: Option<Arc<Emission>>,
 ) -> Result<(), LinkRefusal> {
-    match selections.get(&identity) {
-        Some(existing) if same_package(&existing.package, &resolved.package, &identity, emit)? => {
+    if let Some(existing) = selections.get(&identity) {
+        let held = emissions.get(&identity).map(|held| held.package().bytes());
+        return if held == linked.as_deref().map(|linked| linked.package().bytes()) {
             Ok(())
-        }
-        Some(existing) => Err(LinkRefusal::ConflictingDefinition {
-            selections: Box::new([existing.clone(), resolved]),
-            identity,
-        }),
-        None => {
-            selections.insert(identity, resolved);
-            Ok(())
-        }
+        } else {
+            Err(LinkRefusal::ConflictingDefinition {
+                selections: Box::new([existing.clone(), resolved]),
+                identity,
+            })
+        };
     }
+    if let Some(linked) = linked {
+        emissions.insert(identity.clone(), linked);
+    }
+    selections.insert(identity, resolved);
+    Ok(())
 }
 
 /// S4 wire output (ADR-013 T-1): canonical checked-package/v2 bytes and
@@ -831,33 +910,46 @@ fn unify(
 #[cfg(feature = "std")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EmittedPackage {
-    bytes: Arc<[u8]>,
-    name: Box<str>,
+    bytes: Arc<Vec<u8>>,
+    identity: filament_contract_model::ContractSourceV1,
 }
 
 #[cfg(feature = "std")]
 impl EmittedPackage {
     /// The v2 emitter's crate-local constructor (ADR-011 T-8, M-4).
-    /// The encoder writes canonical bytes under `name`; an encoding refusal
-    /// is returned as `E`. External callers cannot construct this type.
+    /// The encoder writes canonical bytes under `name`, locked by `lock`; an
+    /// encoding refusal is returned as `E`. External callers cannot construct this type.
     pub(super) fn new<E>(
         name: &str,
+        lock: &filament_contract_model::CheckedPackageLockV2,
         encode: impl FnOnce(&str) -> Result<Vec<u8>, E>,
     ) -> Result<Self, E> {
+        let mut bytes = encode(name)?;
+        // The encoder grows its buffer; the package keeps only the bytes.
+        bytes.shrink_to_fit();
         Ok(Self {
-            bytes: encode(name)?.into(),
-            name: name.into(),
+            bytes: Arc::new(bytes),
+            identity: filament_contract_model::ContractSourceV1 {
+                name: name.into(),
+                lock: lock.clone(),
+            },
         })
     }
 
     /// The emitted `filament.checked-package/v2` bytes.
     pub fn bytes(&self) -> &[u8] {
-        &self.bytes
+        self.bytes.as_slice()
     }
 
     /// The package name these bytes declare.
     pub fn name(&self) -> &str {
-        &self.name
+        &self.identity.name
+    }
+
+    /// The `{name, lock}` identity these bytes declare.
+    #[ix_trace_rs::implements("FR-267-AC-38")]
+    pub fn identity(&self) -> &filament_contract_model::ContractSourceV1 {
+        &self.identity
     }
 }
 
@@ -873,7 +965,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
     };
     use fsl_semantics::check::PackageDeclarations;
-    static GRAPH: OnceLock<Arc<CheckedGraph>> = OnceLock::new();
+    static GRAPH: std::sync::OnceLock<Arc<CheckedGraph>> = std::sync::OnceLock::new();
     let graph = Arc::clone(GRAPH.get_or_init(|| {
         let source = fsl_foundation::Source::read(
             fsl_foundation::SourceIdentity::new("a", "u"),
@@ -893,7 +985,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             source,
             "test/package",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = TypeEnvironment::new(
             [CompositeDeclaration::new(
@@ -923,9 +1015,9 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
             graph: Arc::clone(&graph),
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
+            dependency_emissions: BTreeMap::new(),
             direct_imports: BTreeSet::new(),
-            abstraction: None,
-            emission: OnceLock::new(),
+            emission: RwLock::new(None),
         },
         |dependency, link| CheckedPackage {
             graph: Arc::clone(&graph),
@@ -934,9 +1026,9 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
                 Arc::new(dependency),
             )]),
             selections: BTreeMap::new(),
+            dependency_emissions: BTreeMap::new(),
             direct_imports: BTreeSet::new(),
-            abstraction: None,
-            emission: OnceLock::new(),
+            emission: RwLock::new(None),
         },
     )
 }
@@ -1016,12 +1108,14 @@ mod tests {
     #[test]
     fn model_correspondence_is_recorded_by_a_real_check_run() {
         use filament_checked::key::DeclarationKey;
+        use filament_checked::model::domain_package::DomainPackageRef;
         use filament_semantic_value::declaration::{ObjectTypeDeclaration, TypeEnvironment};
         use fsl_semantics::check::{AdmittedModel, NodeTag};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
         use fsl_semantics::model::domain_package::{
-            DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
+            DomainPackage, DomainPackageRecord, ObjectTypeRecord,
         };
+        use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
         use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
         let declaration = DeclarationKey::fixture("model.A");
@@ -1044,7 +1138,7 @@ mod tests {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "test/package",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types =
             TypeEnvironment::new([], [ObjectTypeDeclaration::new(a, "M::A", vec![])])
@@ -1092,7 +1186,52 @@ mod tests {
     #[trace("TC-253", "FR-087-AC-3")]
     #[test]
     fn emitted_package_retains_declared_name() {
-        let emitted = EmittedPackage::new("test/package", |_| {
+        const TEXT: &[u8] = b"function f using v(): Boolean pure { true }";
+        let source = fsl_semantics::check::admitted_source(
+            fsl_foundation::SourceIdentity::new("a", "u"),
+            TEXT,
+        );
+        let mut declarations = PackageDeclarations::new(
+            source.clone(),
+            "test/package",
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
+        declarations.functions = vec![fsl_forms::FunctionDeclaration::new(
+            "f",
+            Vec::new(),
+            fsl_forms::TypeForm::builtin(
+                fsl_forms::BuiltinType::Boolean,
+                fsl_foundation::Span { start: 0, end: 0 },
+            ),
+            None,
+            fsl_forms::Expression::boolean(true),
+        )];
+        let graph = declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            )
+            .expect("a constant function checks");
+        let whole_unit = move |_: &_| {
+            fsl_foundation::source::provenance::SourceRegion::new(
+                source.clone(),
+                0,
+                TEXT.len() as u64,
+            )
+            .ok()
+        };
+        let lock = crate::emit::emit_package(
+            &CheckedPackage::link(graph),
+            whole_unit,
+            crate::EmitLimits::fixture(),
+        )
+        .expect("the package emits")
+        .package()
+        .identity()
+        .lock
+        .clone();
+        let emitted = EmittedPackage::new("test/package", &lock, |_| {
             Ok::<_, core::convert::Infallible>(vec![1, 2, 3])
         })
         .expect("the encoder is infallible");

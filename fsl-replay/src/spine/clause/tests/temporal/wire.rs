@@ -37,7 +37,7 @@ fn read(value: &Value) -> Result<crate::spine::ClauseRunRecord, String> {
 /// Write `report`, read it back, and check that the record restores the
 /// report's typed disposition (FR-267): its verdict, trace refusal or
 /// contradiction. An `Incomplete` restores none: its outcome carries the
-/// limit kind only.
+/// limit, its value and its setting only.
 fn round_trips(report: &ClauseRunReport) -> Value {
     let value = document(report);
     let record = read(&value).expect("the document reads");
@@ -79,6 +79,185 @@ fn edited(value: &Value, edit: impl FnOnce(&mut Value)) -> Value {
 
 fn temporal(value: &Value) -> &Value {
     &value["disposition"]["temporal"]
+}
+
+fn bounded_counter_package() -> Vec<u8> {
+    let mut package = fixture::document(OPERATIONS, &[]);
+    let value_type = fixture::base::id("CounterValue");
+    let counter = package["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == fixture::base::id("Counter"))
+        .expect("Counter type");
+    let value = counter["fields"]
+        .as_array_mut()
+        .expect("Counter fields")
+        .iter_mut()
+        .find(|field| field["name"] == "value")
+        .expect("Counter.value field");
+    value["typeRef"] = json!(value_type);
+
+    let bound = |keyword: &str, value: &str| {
+        json!({
+            "identity": fixture::base::id(&format!("CounterValue/constraints/{keyword}")),
+            "keyword": keyword,
+            "operands": {"value": value},
+            "appliesTo": "ix://filament/native/Integer",
+            "diagnosticCode": format!("bound.{keyword}"),
+            "origin": fixture::base::origin("CounterValue"),
+        })
+    };
+    package["constructs"]
+        .as_array_mut()
+        .expect("constructs")
+        .push(json!({
+            "kind": {"module": fixture::base::BUSINESS, "name": "value_type"},
+            "moduleVersion": "1.0.0",
+            "construct": {
+                "identity": "none",
+                "shape": "record",
+                "members": {},
+                "meaning": "filament.meaning.model.value-type/v1",
+            },
+        }));
+    package["types"]
+        .as_array_mut()
+        .expect("types")
+        .push(fixture::base::declaration(
+            "CounterValue",
+            "value_type",
+            json!({
+                "scalar": "integer",
+                "constraints": [bound("min", "0"), bound("max", "3")],
+            }),
+        ));
+    serde_json::to_vec(&package).expect("bounded Counter package")
+}
+
+/// The outcome of a run stopped by an accounting `work_units` bound of 0.
+fn zero_work_units() -> Value {
+    json!({
+        "kind": "incomplete",
+        "limit": "work_units",
+        "value": "0",
+        "setting": "accounting.work_units",
+    })
+}
+
+/// FR-267-AC-43: a temporal clause run and a state clause run stopped by
+/// `work_units` 0 each name the bound and the setting in their outcome, read
+/// back, and refuse without either member or with another setting or spelling.
+#[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
+#[test]
+fn a_budget_stop_names_its_bound_and_setting() {
+    let mut temporal_run = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
+    temporal_run.accounting = default_accounting(0);
+    let temporal_run = document(&report(temporal_run));
+    let mut state_run = super::super::witness::parent_order_request(
+        "healthy-parent",
+        vec![
+            super::super::frame::object("root", 1, None),
+            super::super::frame::object("child", 2, Some("root")),
+        ],
+        true,
+    );
+    state_run.accounting = default_accounting(0);
+    let state_run = document(&report(state_run));
+
+    for stopped in [&temporal_run, &state_run] {
+        assert_eq!(stopped["disposition"]["outcome"], zero_work_units());
+        let record = read(stopped).expect("the written record reads back");
+        assert!(matches!(
+            record.outcome(),
+            Some(crate::spine::NativeRunOutcome::Incomplete {
+                limit: "work_units",
+                value: Some("0"),
+                setting: Some("accounting.work_units"),
+            })
+        ));
+        for (member, path) in [
+            ("value", "disposition.outcome.value"),
+            ("setting", "disposition.outcome.setting"),
+        ] {
+            refuses(
+                &edited(stopped, |value| {
+                    value["disposition"]["outcome"]
+                        .as_object_mut()
+                        .expect("an object")
+                        .remove(member);
+                }),
+                path,
+            );
+        }
+        for (member, wrong, path) in [
+            (
+                "setting",
+                json!("accounting.integer_bits"),
+                "disposition.outcome.setting",
+            ),
+            ("value", json!("00"), "disposition.outcome.value"),
+            ("value", json!(0), "disposition.outcome"),
+        ] {
+            refuses(
+                &edited(stopped, |value| {
+                    value["disposition"]["outcome"][member] = wrong;
+                }),
+                path,
+            );
+        }
+    }
+}
+
+/// FR-267-AC-43 (FSpec FR-352-AC-30): a model-trace run stopped by
+/// `max_candidates` 1 writes `value` `"1"` and `setting`
+/// `expansion.max_candidates` and reads back; the reader refuses the record
+/// without either member and with another setting, so its `max_candidates`
+/// branch is the only thing admitting this outcome.
+#[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
+#[test]
+fn a_candidate_bound_stop_names_its_bound_and_setting() {
+    let stopped = document(&with_disposition(ClauseDisposition::Temporal(
+        TemporalVerdict::ExpansionLimitReached(crate::model_check::limits::ReachedLimit {
+            limit: crate::ModelCheckLimit::MaxCandidates,
+            value: 1,
+        }),
+    )));
+    assert_eq!(
+        stopped["disposition"]["outcome"],
+        json!({
+            "kind": "incomplete",
+            "limit": "max_candidates",
+            "value": "1",
+            "setting": "expansion.max_candidates",
+        })
+    );
+    let record = read(&stopped).expect("the written record reads back");
+    assert!(matches!(
+        record.outcome(),
+        Some(crate::spine::NativeRunOutcome::Incomplete {
+            limit: "max_candidates",
+            value: Some("1"),
+            setting: Some("expansion.max_candidates"),
+        })
+    ));
+    for member in ["value", "setting"] {
+        refuses(
+            &edited(&stopped, |value| {
+                value["disposition"]["outcome"]
+                    .as_object_mut()
+                    .expect("an object")
+                    .remove(member);
+            }),
+            &format!("disposition.outcome.{member}"),
+        );
+    }
+    refuses(
+        &edited(&stopped, |value| {
+            value["disposition"]["outcome"]["setting"] = json!("accounting.work_units");
+        }),
+        "disposition.outcome.setting",
+    );
 }
 
 /// FR-330-AC-2's lasso violation: stage `evaluate`, `violation`, `closed-scope`,
@@ -191,11 +370,7 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
     assert_eq!(starved.basis, SettlementBasis::Unavailable);
     let incomplete = round_trips(&starved);
     assert_eq!(temporal(&incomplete), &json!({"kind": "incomplete"}));
-    assert_eq!(incomplete["disposition"]["outcome"]["kind"], "incomplete");
-    assert_eq!(
-        incomplete["disposition"]["outcome"]["limit"], "work_units",
-        "{incomplete}"
-    );
+    assert_eq!(incomplete["disposition"]["outcome"], zero_work_units());
 
     let undefined = report(finite(Unit::Undefined, "Undefined", &[0, 1, 2]));
     assert_eq!(undefined.basis, SettlementBasis::ClosedScope);
@@ -336,6 +511,107 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
     );
 }
 
+/// FR-267-AC-14 and FR-330-AC-7: the checked package's nested
+/// `InUnitAny(c.value)` condition succeeds for `0, 0`, then writes the original
+/// refusal and its source locus at position 1 for `0, 2`; the strict reader
+/// requires that position.
+#[trace("TC-1160", "FR-267-AC-14", "FR-330-AC-7")]
+#[test]
+fn checked_package_refused_in_unit_condition_writes_and_reads_its_position_and_locus() {
+    let package = bounded_counter_package();
+    let mut holds_request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 0]);
+    holds_request
+        .packages
+        .insert(fixture::base::PACKAGE.to_owned(), package.clone());
+    let holds = report(holds_request);
+    assert_eq!(
+        holds.disposition.exit_code(),
+        0,
+        "the admitted checked package should hold at both zero-valued states: {:?}",
+        holds.disposition
+    );
+    let holds = round_trips(&holds);
+    assert_eq!(temporal(&holds), &json!({"kind": "holds"}));
+    assert_eq!(holds["disposition"]["category"], "success");
+    assert_eq!(holds["disposition"]["truth"], true);
+
+    let mut request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 2]);
+    request
+        .packages
+        .insert(fixture::base::PACKAGE.to_owned(), package);
+    let source = match &request.source {
+        ClauseRunSource::Program { bytes, .. } => {
+            std::str::from_utf8(bytes).expect("the test unit is UTF-8")
+        }
+        #[cfg(feature = "quire-extraction")]
+        ClauseRunSource::Extracted(_) => panic!("the test uses a source program"),
+    };
+    let argument_start = source
+        .find("InUnit(x)")
+        .expect("the nested function argument is in the source")
+        + "InUnit(".len();
+    let position = |byte: usize| {
+        let before = &source[..byte];
+        json!({
+            "byte": byte,
+            "line": before.bytes().filter(|byte| *byte == b'\n').count() + 1,
+            "column": before.rsplit('\n').next().expect("line exists").len() + 1,
+        })
+    };
+    let expected_locus = json!({
+        "file": "counter-temporal.native",
+        "span": {
+            "start": position(argument_start),
+            "end": position(argument_start + 1),
+        },
+    });
+    let report = report(request);
+    assert_eq!(report.disposition.exit_code(), 20);
+    assert_eq!(
+        report.refused_at,
+        Some(1),
+        "expected the nested runtime refusal, got {:?}",
+        report.disposition
+    );
+
+    let value = document(&report);
+    assert_eq!(value["disposition"]["stage"], "evaluate");
+    assert_eq!(
+        temporal(&value),
+        &json!({"kind": "condition-refused", "position": 1})
+    );
+    assert_eq!(value["disposition"]["category"], "refusal");
+    assert!(value["disposition"].get("truth").is_none());
+    assert!(value["disposition"].get("internal_fault").is_none());
+    assert_eq!(value["disposition"]["outcome"]["kind"], "refused");
+    assert_eq!(
+        value["disposition"]["outcome"]["code"],
+        "integer_out_of_domain"
+    );
+    assert_eq!(value["disposition"]["outcome"]["cause"], "outside-domain");
+    assert_eq!(
+        value["disposition"]["outcome"]["fields"]["expected"],
+        "Int[0, 1]"
+    );
+    assert_eq!(value["disposition"]["outcome"]["locus"], expected_locus);
+
+    let record = read(&value).expect("condition-refused reads");
+    assert!(matches!(
+        record.temporal(),
+        Some(TemporalRecord::ConditionRefused { position: 1 })
+    ));
+
+    refuses(
+        &edited(&value, |value| {
+            value["disposition"]["temporal"]
+                .as_object_mut()
+                .expect("temporal object")
+                .remove("position");
+        }),
+        "position",
+    );
+}
+
 /// FR-267-AC-16: the undefined reason `insufficient-data` and the incomplete
 /// limit `max_window_values` are read in their own rows only.
 #[trace("TC-1160", "FR-267-AC-16")]
@@ -364,7 +640,8 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
                 .as_object_mut()
                 .expect("an object")
                 .remove("temporal");
-            value["disposition"]["outcome"]["limit"] = json!("max_window_values");
+            value["disposition"]["outcome"] =
+                json!({"kind": "incomplete", "limit": "max_window_values"});
         }),
         "disposition.outcome.limit",
     );
@@ -749,6 +1026,7 @@ fn a_progress_contradiction_round_trips_its_typed_dimensions() {
 /// family-`undefined` and infinite-trace `violated` rows write and read back
 /// to equal verdicts; dropping a listed member refuses naming it.
 #[trace("TC-1160", "FR-267-AC-15")]
+#[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 #[test]
 fn insufficient_data_window_limit_and_family_undefined_rows_round_trip() {
     // A wire vector: FR-330 refuses a window aggregate over a model subject
@@ -813,6 +1091,13 @@ fn insufficient_data_window_limit_and_family_undefined_rows_round_trip() {
     assert_eq!(
         window["disposition"]["outcome"],
         json!({"kind": "incomplete", "limit": "max_window_values"})
+    );
+    refuses(
+        &edited(&window, |value| {
+            value["disposition"]["outcome"]["value"] = json!("2");
+            value["disposition"]["outcome"]["setting"] = json!("monitor.max_window_values");
+        }),
+        "disposition.outcome.setting",
     );
     for member in ["limit", "value", "setting"] {
         refuses(
@@ -909,11 +1194,7 @@ fn an_undefined_on_each_guard_writes_its_guard_locus() {
         Some(1)
     );
     let record = read(&value).expect("the guard document reads");
-    let Some(TemporalRecord::Undefined {
-        counterexample: Some(counterexample),
-        ..
-    }) = record.temporal()
-    else {
+    let Some(TemporalRecord::Undefined { counterexample, .. }) = record.temporal() else {
         panic!("an undefined row");
     };
     assert_eq!(

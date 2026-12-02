@@ -15,6 +15,8 @@
 //! lookup result, not an FR-370 package refusal, since the package itself
 //! is well formed. The caller decides what it means (FR-338).
 
+use ix_trace_rs::implements;
+
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageV2,
     CheckedSemanticNodeV2, CheckedTerm, TemporalForm,
@@ -22,7 +24,7 @@ use filament_contract_model::{
 
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::WireGraph;
 
 /// One declaration of an admitted temporal clause: its identity triple and
@@ -76,17 +78,43 @@ fn is_clause(node: &CheckedSemanticNodeV2) -> bool {
 /// application's first argument, which IR's reader admitted as a reference
 /// to a `value`/`parameter` node (FSpec FR-370 reader order). `None` when
 /// that argument names no target.
+#[implements("FR-621-AC-31")]
 fn over_of(
     graph: &WireGraph,
     node: &CheckedSemanticNodeV2,
 ) -> Result<Option<NodeKey>, InternalFault> {
+    over_target(node)
+        .map(|target| graph.key(target).map_err(|_| NODE_ID_FAULT))
+        .transpose()
+}
+
+#[implements("FR-621-AC-31")]
+fn over_target(node: &CheckedSemanticNodeV2) -> Option<&filament_contract_model::CheckedNodeId> {
     let CheckedTerm::Application { arguments, .. } = &node.body else {
-        return Ok(None);
+        return None;
     };
     let Some(CheckedTerm::Reference { target }) = arguments.first() else {
-        return Ok(None);
+        return None;
     };
-    graph.key(target).map(Some).map_err(|_| NODE_ID_FAULT)
+    Some(target)
+}
+
+#[implements("FR-621-AC-31")]
+pub(crate) fn emitted_identity(
+    graph: &WireGraph,
+    holder: usize,
+    node: &CheckedSemanticNodeV2,
+) -> Result<Option<crate::EmissionIdentity>, InternalFault> {
+    if !is_clause(node) {
+        return Ok(None);
+    }
+    let over = over_target(node)
+        .map(|target| graph.key_in_row(holder, target).map_err(|_| NODE_ID_FAULT))
+        .transpose()?;
+    Ok(Some(crate::EmissionIdentity::new(
+        crate::EmissionIdentityKind::Temporal,
+        over,
+    )))
 }
 
 /// The clause root of `node`'s `claim` occurrence `occurrence`.

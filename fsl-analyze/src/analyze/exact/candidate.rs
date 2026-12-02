@@ -2,7 +2,11 @@
 //! Cumulative candidate identity admission shared by quantitative proof profiles.
 
 use super::*;
+use crate::exact_probabilistic::{action_steps, policy_action};
+use filament_exact::Integer;
 use fsl_replay::ProbabilityKeyAdmission;
+use ix_trace_rs::implements;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(super) fn rational_bytes(value: &Rational) -> usize {
     usize::try_from(
@@ -17,20 +21,30 @@ pub(super) fn rational_bytes(value: &Rational) -> usize {
 
 pub(super) struct CandidateBudget<'a> {
     pub(super) meter: filament_exact::Meter,
-    retained: u64,
+    pub(super) retained: u64,
     storage_bound: u64,
-    pub(super) identity: fsl_foundation::IdentityLimits,
+    pub(super) identity: filament_semantic_value::identity_limits::IdentityLimits,
     pub(super) cancel: &'a Cancel,
+    work: &'a WorkScope,
 }
 impl<'a> CandidateBudget<'a> {
-    pub(super) fn new(limits: ProbabilityDocumentLimits, cancel: &'a Cancel) -> Self {
+    #[implements("FR-203-AC-29")]
+    pub(super) fn new(
+        limits: ProbabilityDocumentLimits,
+        work: &'a WorkScope,
+        cancel: &'a Cancel,
+    ) -> Self {
         Self {
-            meter: filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone()),
+            meter: work.meter().with_cancel(cancel.clone()),
             retained: 0,
             storage_bound: limits.storage_bytes,
-            identity: fsl_foundation::IdentityLimits::default(),
+            identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             cancel,
+            work,
         }
+    }
+    pub(super) fn work_scope(&self) -> &WorkScope {
+        self.work
     }
     pub(super) fn admission(&mut self) -> ProbabilityKeyAdmission<'_> {
         ProbabilityKeyAdmission::new(
@@ -53,14 +67,8 @@ impl<'a> CandidateBudget<'a> {
         let identity = self.identity;
         let cancel = self.cancel;
         let mut admission = self.admission();
-        ProbabilityProductKey::for_model_state_with_budget(
-            binding,
-            raw,
-            identity,
-            &mut admission,
-            cancel,
-        )
-        .map_err(|error| admission.refusal(error))
+        keys::model_state_key_with_budget(binding, raw, identity, &mut admission, cancel)
+            .map_err(|error| admission.refusal(error))
     }
     pub(super) fn retain_row(
         &mut self,
@@ -86,9 +94,10 @@ impl<'a> CandidateBudget<'a> {
     }
 }
 
+#[implements("FR-203-AC-29")]
 pub(super) fn values(
     product: &ProbProduct,
-    binding: Option<&ObjectReference>,
+    bindings: &[fsl_replay::ClaimBinding],
     values: &[ExtRational],
     budget: &mut CandidateBudget<'_>,
 ) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
@@ -100,16 +109,69 @@ pub(super) fn values(
             .len()
             .saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
     )?;
-    let mut rows = Vec::with_capacity(values.len());
-    for (state, value) in product.states.iter().zip(values) {
-        let ExtRational::Finite(value) = value else {
-            return Err(ProbabilityDocumentError::Unsupported);
-        };
-        budget.reserve(rational_bytes(value))?;
-        rows.push(ExactProbabilityValue {
-            state: budget.key(binding, &state.model)?,
-            value: value.clone(),
-        });
+    let mut rows = Vec::with_capacity(values.len().saturating_mul(bindings.len().max(1)));
+    if bindings.is_empty() {
+        for (state, value) in product.states.iter().zip(values) {
+            let ExtRational::Finite(value) = value else {
+                rows.push(ExactProbabilityValue {
+                    state: budget.key(None, &state.model)?,
+                    value: Rational::from_integer(Integer::from(0_i64)),
+                });
+                continue;
+            };
+            budget.reserve(rational_bytes(value))?;
+            rows.push(ExactProbabilityValue {
+                state: budget.key(None, &state.model)?,
+                value: value.clone(),
+            });
+        }
+    } else {
+        let mut root_positions = BTreeMap::<u32, usize>::new();
+        let mut roots_by_binding = vec![Vec::new(); bindings.len()];
+        for (ordinal, _, initial) in &product.initial {
+            // `explore` emits roots in initial-state then binding order. The
+            // ordinal is retained in `product.initial` independently of the
+            // ModelInstance representation used by the evaluator/checker.
+            let position = root_positions.entry(*ordinal).or_default();
+            let binding_index = *position;
+            *position += 1;
+            if binding_index < roots_by_binding.len() {
+                roots_by_binding[binding_index].push(*initial);
+            }
+        }
+        for (binding_index, binding) in bindings.iter().enumerate() {
+            let mut reached = BTreeSet::new();
+            let mut pending = VecDeque::new();
+            for initial in &roots_by_binding[binding_index] {
+                if reached.insert(initial.index()) {
+                    pending.push_back(*initial);
+                }
+            }
+            while let Some(state) = pending.pop_front() {
+                for edge in product.outgoing(state) {
+                    if reached.insert(edge.to.index()) {
+                        pending.push_back(edge.to);
+                    }
+                }
+            }
+            for (index, (state, value)) in product.states.iter().zip(values).enumerate() {
+                if !reached.contains(&index) {
+                    continue;
+                }
+                let ExtRational::Finite(value) = value else {
+                    rows.push(ExactProbabilityValue {
+                        state: budget.key(Some(&binding.reference), &state.model)?,
+                        value: Rational::from_integer(Integer::from(0_i64)),
+                    });
+                    continue;
+                };
+                budget.reserve(rational_bytes(value))?;
+                rows.push(ExactProbabilityValue {
+                    state: budget.key(Some(&binding.reference), &state.model)?,
+                    value: value.clone(),
+                });
+            }
+        }
     }
     sort(
         &mut rows,
@@ -117,45 +179,247 @@ pub(super) fn values(
         &mut budget.meter,
         budget.cancel,
     )?;
-    if rows.windows(2).any(|pair| pair[0].state == pair[1].state) {
-        return Err(ProbabilityDocumentError::Malformed);
+    let mut unique = Vec::with_capacity(rows.len());
+    for row in rows {
+        if let Some(previous) = unique.last() {
+            let previous: &ExactProbabilityValue = previous;
+            if previous.state == row.state {
+                if previous.value != row.value {
+                    return Err(ProbabilityDocumentError::Malformed);
+                }
+                continue;
+            }
+        }
+        unique.push(row);
     }
-    Ok(ExactProbabilityCertificate { values: rows })
+    Ok(ExactProbabilityCertificate { values: unique })
 }
 
-// In-place insertion gives a fallible, allocation-free comparison boundary.
+/// Build the complete keys for all product states whose exact value is
+/// positive infinity, preserving each admitted binding's reachable graph.
+pub(super) fn positive_infinity_values(
+    product: &ProbProduct,
+    bindings: &[fsl_replay::ClaimBinding],
+    values: &[ExtRational],
+    budget: &mut CandidateBudget<'_>,
+) -> Result<Vec<fsl_replay::ProbabilityProductKey>, ProbabilityDocumentError> {
+    if product.states.len() != values.len() {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let mut keys = Vec::new();
+    if bindings.is_empty() {
+        for (state, value) in product.states.iter().zip(values) {
+            if matches!(value, ExtRational::PlusInfinity) {
+                keys.push(budget.key(None, &state.model)?);
+            }
+        }
+    } else {
+        let mut root_positions = BTreeMap::<u32, usize>::new();
+        let mut roots_by_binding = vec![Vec::new(); bindings.len()];
+        for (ordinal, _, initial) in &product.initial {
+            let position = root_positions.entry(*ordinal).or_default();
+            let binding_index = *position;
+            *position += 1;
+            if binding_index < roots_by_binding.len() {
+                roots_by_binding[binding_index].push(*initial);
+            }
+        }
+        for (binding_index, binding) in bindings.iter().enumerate() {
+            let mut reached = BTreeSet::new();
+            let mut pending = VecDeque::new();
+            for initial in &roots_by_binding[binding_index] {
+                if reached.insert(initial.index()) {
+                    pending.push_back(*initial);
+                }
+            }
+            while let Some(state) = pending.pop_front() {
+                for edge in product.outgoing(state) {
+                    if reached.insert(edge.to.index()) {
+                        pending.push_back(edge.to);
+                    }
+                }
+            }
+            for (index, (state, value)) in product.states.iter().zip(values).enumerate() {
+                if reached.contains(&index) && matches!(value, ExtRational::PlusInfinity) {
+                    keys.push(budget.key(Some(&binding.reference), &state.model)?);
+                }
+            }
+        }
+    }
+    sort(&mut keys, |key| key, &mut budget.meter, budget.cancel)?;
+    keys.dedup();
+    Ok(keys)
+}
+
+pub(super) fn values_for_reference(
+    product: &ProbProduct,
+    binding: Option<&ObjectReference>,
+    solved: &[ExtRational],
+    budget: &mut CandidateBudget<'_>,
+) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
+    let bindings = match binding {
+        None => Vec::new(),
+        Some(reference) => {
+            let instance = product
+                .initial
+                .iter()
+                .find_map(|(_, instance, _)| instance.clone())
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            vec![fsl_replay::ClaimBinding {
+                instance,
+                reference: reference.clone(),
+            }]
+        }
+    };
+    values(product, &bindings, solved, budget)
+}
+
+// Heapsort keeps comparison work logarithmic per item without temporary rows.
+#[implements("FR-203-AC-29")]
 pub(super) fn sort<T>(
     rows: &mut [T],
     key: impl Fn(&T) -> &ProbabilityProductKey,
     meter: &mut filament_exact::Meter,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    for index in 1..rows.len() {
-        let mut position = index;
-        while position > 0 {
-            if let Some(cause) = cancel.tripped() {
-                return Err(ProbabilityDocumentError::Cancelled(cause));
-            }
-            let bytes = key(&rows[position])
-                .as_bytes()
-                .len()
-                .min(key(&rows[position - 1]).as_bytes().len())
-                .saturating_add(1);
-            meter
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                        .work(filament_exact::Integer::from(bytes as u64)),
-                )
-                .map_err(|error| match cancel.tripped() {
-                    Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                    None => ProbabilityDocumentError::Accounting(Box::new(error)),
-                })?;
-            if key(&rows[position - 1]) <= key(&rows[position]) {
-                break;
-            }
-            rows.swap(position - 1, position);
-            position -= 1;
-        }
+    let len = rows.len();
+    for root in (0..len / 2).rev() {
+        sift_down(rows, root, len, &key, meter, cancel)?;
+    }
+    for end in (1..len).rev() {
+        rows.swap(0, end);
+        sift_down(rows, 0, end, &key, meter, cancel)?;
     }
     Ok(())
+}
+
+#[implements("FR-203-AC-29")]
+fn sift_down<T>(
+    rows: &mut [T],
+    mut root: usize,
+    end: usize,
+    key: &impl Fn(&T) -> &ProbabilityProductKey,
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
+) -> Result<(), ProbabilityDocumentError> {
+    loop {
+        let left = root.saturating_mul(2).saturating_add(1);
+        if left >= end {
+            return Ok(());
+        }
+        let right = left.saturating_add(1);
+        let child = if right < end
+            && compare_rows(rows, left, right, key, meter, cancel)? == std::cmp::Ordering::Less
+        {
+            right
+        } else {
+            left
+        };
+        if compare_rows(rows, root, child, key, meter, cancel)? != std::cmp::Ordering::Less {
+            return Ok(());
+        }
+        rows.swap(root, child);
+        root = child;
+    }
+}
+
+#[implements("FR-203-AC-29")]
+fn compare_rows<T>(
+    rows: &[T],
+    left: usize,
+    right: usize,
+    key: &impl Fn(&T) -> &ProbabilityProductKey,
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
+) -> Result<std::cmp::Ordering, ProbabilityDocumentError> {
+    if let Some(cause) = cancel.tripped() {
+        return Err(ProbabilityDocumentError::Cancelled(cause));
+    }
+    let left_key = key(&rows[left]);
+    let right_key = key(&rows[right]);
+    let left_bytes = left_key.as_bytes();
+    let right_bytes = right_key.as_bytes();
+    let mut compared = 0_usize;
+    let mut ordering = None;
+    for (left, right) in left_bytes.iter().zip(right_bytes) {
+        compared = compared.saturating_add(1);
+        match left.cmp(right) {
+            std::cmp::Ordering::Equal => {}
+            different => {
+                ordering = Some(different);
+                break;
+            }
+        }
+    }
+    let ordering = ordering.unwrap_or_else(|| left_bytes.len().cmp(&right_bytes.len()));
+    meter
+        .charge(
+            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge).work(
+                filament_exact::Integer::from(u64::try_from(compared).unwrap_or(u64::MAX)),
+            ),
+        )
+        .map_err(|error| match cancel.tripped() {
+            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
+            None => ProbabilityDocumentError::Accounting(Box::new(error)),
+        })?;
+    Ok(ordering)
+}
+
+#[implements("FR-920-AC-8", "FR-920-AC-11")]
+pub(super) fn ranks(
+    product: &ProbProduct,
+    policy: &[Option<usize>],
+    committed: &[bool],
+    candidate: &mut CandidateBudget<'_>,
+) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
+    let count = product.states.len();
+    let mut reverse = vec![Vec::new(); count];
+    let mut rank: Vec<Option<u64>> = vec![None; count];
+    let mut queue = VecDeque::new();
+    for state in product.ids() {
+        tick(candidate)?;
+        if committed[state.index()]
+            || product
+                .decided
+                .iter()
+                .any(|(terminal, _)| *terminal == state)
+        {
+            rank[state.index()] = Some(0);
+            queue.push_back(state.index());
+            continue;
+        }
+        let choice =
+            policy_action(product, state, policy).ok_or(ProbabilityDocumentError::Malformed)?;
+        for step in
+            action_steps(product, state, &choice).ok_or(ProbabilityDocumentError::Malformed)?
+        {
+            tick(candidate)?;
+            if step.probability > Rational::from_integer(filament_exact::Integer::from(0_u64)) {
+                reverse[step.to.index()].push(state.index());
+            }
+        }
+    }
+    while let Some(next) = queue.pop_front() {
+        tick(candidate)?;
+        let following = rank[next]
+            .ok_or(ProbabilityDocumentError::Malformed)?
+            .checked_add(1)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        for previous in &reverse[next] {
+            if rank[*previous].is_none() {
+                rank[*previous] = Some(following);
+                queue.push_back(*previous);
+            }
+        }
+    }
+    if rank.iter().any(Option::is_none) {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    Ok(rank)
+}
+
+fn tick(candidate: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentError> {
+    let mut admission = candidate.admission();
+    filament_exact::IntegerDecimalBudget::work(&mut admission, 1)
+        .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))
 }

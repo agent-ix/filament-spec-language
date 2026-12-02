@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared helpers for the root integration-test binary.
 
+pub mod canonical_reference;
+pub mod cargo_artifacts;
 #[path = "../../examples/config-version/spine_corpus.rs"]
 pub mod config_version_spine;
-pub mod canonical_reference;
 pub mod front_end;
 pub(crate) mod plan_model;
 #[path = "../../fsl-semantics/tests/support/abstraction.rs"]
 pub(crate) mod probabilistic_model;
 #[path = "refinement_cas.rs"]
 pub mod refinement_cas;
+pub mod route_result;
 pub mod spine_model;
 pub mod workspace;
 

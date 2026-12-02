@@ -2,6 +2,7 @@
 //! Quantity literals evaluated from source text with their own-unit
 //! magnitude (FR-093-AC-33, TC-483).
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Meter, Outcome, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckMode;
@@ -10,11 +11,12 @@ use filament_semantic_value::loss::ValueLoss;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::check::{CheckCause, CheckRefusal};
+use fsl_semantics::check::{CheckCause, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRef, PackageDimensionRecord, PackageUnitRecord,
+    DomainPackage, PackageDimensionRecord, PackageUnitRecord,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
@@ -73,19 +75,20 @@ fn package() -> CheckedPackage {
     package_with(FUNCTIONS).expect("the quantity unit checks")
 }
 
-pub(super) fn package_with(functions: &str) -> Result<CheckedPackage, Vec<CheckRefusal>> {
+pub(super) fn package_with(functions: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
     package_with_aliases(functions, |_| {})
 }
 
 fn package_with_aliases(
     functions: &str,
     configure: impl FnOnce(&mut PackageDeclarations),
-) -> Result<CheckedPackage, Vec<CheckRefusal>> {
+) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{functions}"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -285,6 +288,7 @@ fn a_package_typed_unit_conversion_evaluates_true_for_two_ticks() {
                 function chained using v(): Boolean pure { \
                     convert<Quantity<M::us>>(1 tock) = rational(3, 2) M::us }";
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("test", "fr-091-ac-72"),
         "fr-091-ac-72.native",
         text.as_bytes(),
@@ -616,6 +620,75 @@ fn a_carried_quantity_is_not_an_arithmetic_operand() {
     );
 }
 
+/// A nested carried division names the whole failing expression, including
+/// when only one operand is carried, rather than the slash or enclosing `if`.
+#[trace("FR-497-AC-2", "TC-1287", "FSpec-FR-142-AC-27")]
+#[test]
+fn nested_carried_quantity_division_refusals_cover_the_expression() {
+    use filament_exact::ValueType;
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_forms::BinaryOperator;
+
+    for (left, right) in [
+        ("Quantity<m, Int[-2, 2]>", "Quantity<m, Int[-2, 2]>"),
+        ("Quantity<m, Int[-2, 2]>", "Integer"),
+        ("Integer", "Quantity<m, Int[-2, 2]>"),
+    ] {
+        let source = format!(
+            "dimension Length;\n\
+             unit m : Length = rational(1, 1);\n\
+             function nested using v(numerator: {left}, denominator: {right}): {left} pure {{\n\
+                 if true then numerator / denominator else numerator\n\
+             }}\n"
+        );
+        let mut regions = None;
+        let refusals = package_with_aliases(&source, |declarations| {
+            regions = Some(declarations.regions());
+        })
+        .expect_err("a carried operand refuses before a package or evaluator exists");
+        let [refusal] = refusals.as_slice() else {
+            panic!("one nested division refusal: {refusals:?}");
+        };
+        assert_eq!(
+            refusal.cause.catalog_code(),
+            Some(CatalogCode::new("ill_typed", "type-mismatch"))
+        );
+        let CheckCause::OperandTypeMismatch {
+            operator,
+            left_type,
+            right_type,
+        } = refusal.cause.as_ref()
+        else {
+            panic!("the division retains its operand types: {refusal:?}");
+        };
+        assert_eq!(*operator, BinaryOperator::Divide);
+        assert_eq!(
+            matches!(left_type.as_ref(), ValueType::CarriedQuantity(_)),
+            left.starts_with("Quantity")
+        );
+        assert_eq!(
+            matches!(right_type.as_ref(), ValueType::CarriedQuantity(_)),
+            right.starts_with("Quantity")
+        );
+        assert!(matches!(
+            &refusal.location.origin,
+            filament_semantic_value::location::ExpressionOwner::Body { function, index: 0 }
+                if function == "nested"
+        ));
+        assert_eq!(refusal.location.path(), &[1]);
+        let region = regions
+            .expect("the source has regions")
+            .refusal_region(refusal)
+            .expect("the nested refusal has a source region");
+        let full_source = format!(
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{source}"
+        );
+        let start = usize::try_from(region.start()).expect("the start fits the source");
+        let end = usize::try_from(region.end()).expect("the end fits the source");
+        assert_eq!(&full_source[start..end], "numerator / denominator");
+    }
+}
+
 /// FR-497-AC-6 (TC-1287): a carried quantity is not an element of a sum whose
 /// total is not that very carried type. A `sum` of carried elements into an
 /// `Integer` refuses during checking as a type mismatch, with no package to
@@ -671,6 +744,7 @@ fn a_carried_quantity_exponent_expression_is_not_admitted() {
          function illegal_power using v(a: Quantity<m, Int[-2, 2]>): Quantity<m, Int[-2, 2]> pure {{ a ** 2 }}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),

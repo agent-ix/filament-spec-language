@@ -227,14 +227,6 @@ unit ms : Time = rational(1, 1000) * s;
 function id_bq using v(a: Quantity<ms>[0 ms, 10 ms]): Quantity<ms>[0 ms, 10 ms] pure { a }
 "#;
 
-fn quantity(unit: &str, magnitude: Value) -> Value {
-    json!({"kind": "quantity", "unit": unit, "magnitude": magnitude})
-}
-
-fn rational(numerator: &str, denominator: &str) -> Value {
-    json!({"kind": "rational", "numerator": numerator, "denominator": denominator})
-}
-
 /// The FR-181 canonical Integer.
 fn tagged_integer(value: &str) -> Value {
     json!({"type": "integer", "value": value})
@@ -268,10 +260,13 @@ fn a_quantity_round_trips_normalized() {
 }
 
 #[test]
-#[ignore = "QSL-2877: S1 does not parse Quantity<u>[min, max] (the run refuses with unexpected-token)"]
 #[trace("TC-2371", "FR-650-AC-10")]
 fn a_bounded_quantity_refuses_out_of_range_bounds() {
-    let ten = quantity("ms", rational("10", "1"));
+    let unit = completed(&run_call(QUANTITY_UNIT, "give_ms", json!([])))["unit"]
+        .as_str()
+        .expect("the declared ms unit has its canonical identity")
+        .to_owned();
+    let ten = tagged_quantity(&unit, "10", "1");
     assert_eq!(
         completed(&run_unit(BOUNDED_QUANTITY_UNIT, "id_bq", ten.clone())),
         ten
@@ -280,7 +275,7 @@ fn a_bounded_quantity_refuses_out_of_range_bounds() {
         &run_unit(
             BOUNDED_QUANTITY_UNIT,
             "id_bq",
-            quantity("ms", rational("11", "1")),
+            tagged_quantity(&unit, "11", "1"),
         ),
         "invalid_runtime_input",
         "invalid-value",
@@ -760,10 +755,11 @@ const POPULATION_COLLECTION: &str = "tests/fixtures/population-collection.checke
 
 #[test]
 #[trace("TC-1705", "FR-650-AC-6")]
-#[ignore = "QSL-2877: the fixture tests/fixtures/population-collection.checked-package.json is missing; canonicalization fails before any package request runs"]
 fn a_selected_package_with_a_population_collection_type_refuses_unsupported() {
-    let fixture = std::fs::canonicalize(POPULATION_COLLECTION)
-        .unwrap_or_else(|error| panic!("the fixture {POPULATION_COLLECTION} exists: {error}"));
+    assert!(
+        Path::new(POPULATION_COLLECTION).is_file(),
+        "the fixture exists"
+    );
     for (function, arguments, details) in [
         ("gives", json!([]), json!({"function": "gives"})),
         (
@@ -773,13 +769,20 @@ fn a_selected_package_with_a_population_collection_type_refuses_unsupported() {
         ),
     ] {
         let directory = tempfile::tempdir().unwrap();
+        spine::write(directory.path(), Case::Healthy).unwrap();
+        std::fs::copy(
+            POPULATION_COLLECTION,
+            directory
+                .path()
+                .join("population-collection.checked-package.json"),
+        )
+        .unwrap();
         let request = json!({"format": "native-run/1", "request": {
             "models": [{"format": "semantic-ir/2.0.0", "source":
                 spine_source("spine-model.semantic-ir.json", "SpineModel")}],
-            "package": {"file": fixture.to_string_lossy()},
+            "package": {"file": "population-collection.checked-package.json"},
             "call": {"function": function, "arguments": arguments},
         }});
-        spine::write(directory.path(), Case::Healthy).unwrap();
         let path = directory.path().join("request.json");
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         let output = run_file(&path);
@@ -798,12 +801,16 @@ fn a_selected_package_with_a_population_collection_type_refuses_unsupported() {
 #[test]
 #[trace("TC-2625", "FR-945-AC-1")]
 #[trace("TC-2625", "FR-945-AC-2")]
-#[ignore = "QSL-2877: the fixture tests/fixtures/population-collection.checked-package.json is missing; canonicalization fails before any package request runs"]
 fn a_run_resolves_its_function_in_a_selected_package() {
-    let fixture = std::fs::canonicalize(POPULATION_COLLECTION)
-        .unwrap_or_else(|error| panic!("the fixture {POPULATION_COLLECTION} exists: {error}"));
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
+    std::fs::copy(
+        POPULATION_COLLECTION,
+        directory
+            .path()
+            .join("population-collection.checked-package.json"),
+    )
+    .unwrap();
     let models = json!([{"format": "semantic-ir/2.0.0", "source":
         spine_source("spine-model.semantic-ir.json", "SpineModel")}]);
     let run = |request: Value| {
@@ -818,13 +825,13 @@ fn a_run_resolves_its_function_in_a_selected_package() {
         (output.status.code(), failure)
     };
     let (code, failure) = run(json!({"models": models,
-        "package": {"file": fixture.to_string_lossy()},
+        "package": {"file": "population-collection.checked-package.json"},
         "call": {"function": "missing", "arguments": []}}));
     assert_eq!(code, Some(20), "{failure}");
     assert_eq!(failure["stage"], "call", "{failure}");
     assert_eq!(failure["code"], "missing_declaration", "{failure}");
     let (code, failure) = run(json!({"models": models,
-        "package": {"file": fixture.to_string_lossy()},
+        "package": {"file": "population-collection.checked-package.json"},
         "program": {"source": {"file": "spine-unit.native"}},
         "call": {"function": "gives", "arguments": []}}));
     assert_eq!(code, Some(20), "{failure}");

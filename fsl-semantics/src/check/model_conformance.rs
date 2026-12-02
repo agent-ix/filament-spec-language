@@ -2,7 +2,7 @@
 //! Conformance consumes the same selection owner and the facts of completed
 //! source checking. Structural target resolution belongs to normalization.
 
-use super::field_refinement::{RefinementObligation, checked_refinement_failures};
+use super::field_refinement::{checked_refinement_failures, RefinementObligation};
 use super::lowering::{AdmittedModel, ParentSlotFailure};
 use super::state_clause::{StateClauseDeclaration, TypedStateClause};
 use crate::model::accounting::{NormalizationIncomplete, NormalizationMeter};
@@ -262,17 +262,18 @@ pub(crate) fn check(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use crate::model::accounting::{
         ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
     };
     use crate::model::domain_package::{
-        DomainPackage, DomainPackageRef, FieldMemberRecord, Multiplicity, NativeValueType,
-        ObjectTypeRecord, ValueTypeRef,
+        DomainPackage, FieldMemberRecord, Multiplicity, NativeValueType, ObjectTypeRecord,
+        ValueTypeRef,
     };
     use crate::model::intake::{SelectedModels, SelectedModelsParts};
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::Presence;
     use ix_trace_rs::trace;
 
@@ -387,11 +388,9 @@ mod tests {
                 ),
             ]
         );
-        assert!(
-            failures
-                .iter()
-                .all(|failure| failure.writer.is_none() && failure.obligation.is_none())
-        );
+        assert!(failures
+            .iter()
+            .all(|failure| failure.writer.is_none() && failure.obligation.is_none()));
         assert_eq!(
             meter.consumed(NormalizationLimitKind::WorkUnits),
             before + 6

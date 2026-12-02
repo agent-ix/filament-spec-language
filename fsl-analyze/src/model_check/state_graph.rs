@@ -9,10 +9,11 @@
 //!    exploration. A walk only finds a witness sooner; it settles nothing.
 //! 2. **Phase 1** ([`explore`], FR-167): one canonical breadth-first
 //!    exploration of the subject's `ModelSystem`, with no property
-//!    automaton, retains every edge, labels every node with each predicate
-//!    of each item instance and marks every node it did not fully expand
-//!    open, with the reason. The deadlock-freedom item is decided on the
-//!    same exploration.
+//!    automaton, retains every edge when an item needs graph analysis. A
+//!    deadlock-only run retains the discovery-tree transitions as parent
+//!    links and counts, but does not store adjacency edges. The exploration
+//!    labels each node with each predicate and marks every node it did not
+//!    fully expand open, with the reason.
 //! 3. **Decision** ([`decide`], FR-168): one linear pass over the explored
 //!    graph per item instance, returning evidence only where open nodes
 //!    cannot change it.
@@ -26,21 +27,22 @@ mod decide;
 mod explore;
 mod sample;
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{check_model_bounds, ModelSystem, PredicateReading};
-use fsl_eval::simulation::{
-    ExpansionLimit, ExpansionStop, NotSimulated, Permutation, StateKey, SymmetryGroup,
+use fsl_eval::simulation::model::{
+    check_model_bounds, ModelSystem, NoClaimInstances, PredicateReading,
 };
-use fsl_foundation::selection::DefinitionRef;
+use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, Permutation, StateKey, SymmetryGroup};
 use fsl_replay::ReplayRefusal;
 use fsl_replay::{
-    settle_state_graph, AppliedReduction, GraphReplayResult, IncompleteCause, ModelCheckLimit,
-    ModelCheckLimits, ModelCheckOutcome, OpenCause, Proviso, ReachedLimit, RunEnd,
+    settle_state_graph, AppliedReduction, GraphReplayResult, GraphUndefined, IncompleteCause,
+    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, OpenCause, Proviso, ReachedLimit, RunEnd,
     StateGraphInstanceOutcome, StateGraphMethod, StateGraphOutcome, StateGraphRecord,
     DEFAULT_WITNESS_SEED,
 };
@@ -53,6 +55,8 @@ use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::check::{fault, BOUND_POSITIONS};
 use super::ModelCheckRefusal;
+use crate::analyze::EngineBounds;
+use fsl_foundation::budget::Budget;
 
 /// One state-graph item of a request: a checked claim. Its instances are
 /// derived from the subject's universes (FR-125 Instancing): one per key of
@@ -106,8 +110,18 @@ pub struct StateGraphRequest<'a> {
     pub max_depth: Option<usize>,
     /// The run's caller-raisable budgets.
     pub limits: ModelCheckLimits,
+    /// The maximum number of workers used for one breadth-first level.
+    /// `1` expands on the calling thread. Zero is refused.
+    pub workers: usize,
+    /// Opt-in inexact identity for every subject search (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// Phase 0's seed; `None` runs under [`DEFAULT_WITNESS_SEED`].
     pub seed: Option<u64>,
+    /// The item's `analysis.retained_bytes` allowance (FR-255 "Retained
+    /// bytes"); `None` runs on the published default.
+    pub retained: Option<&'a Budget>,
 }
 
 /// A node handle of an [`ExploredStateGraph`], in discovery order.
@@ -137,13 +151,27 @@ pub struct PredicateLabel {
 /// One explored node.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphNode {
-    /// The node's full canonical state key.
-    pub key: StateKey,
+    /// The full canonical state key in exact mode. Fingerprint mode stores
+    /// only `identity` and reconstructs a key when a violation path is read.
+    pub key: Option<StateKey>,
+    /// Fixed-width coalescing identity in fingerprint mode.
+    pub identity: Option<Vec<u8>>,
     /// Its breadth-first depth.
     pub depth: u64,
     /// Every predicate's reading, by item, instance and predicate; empty for
     /// a node the run discovered and never took from its frontier.
     pub labels: Vec<PredicateLabel>,
+}
+
+impl GraphNode {
+    /// Exact key in exact mode, compact identity as a temporary placeholder
+    /// while a fingerprint violation path is reconstructed.
+    pub(super) fn represented_key(&self) -> StateKey {
+        self.key
+            .clone()
+            .or_else(|| self.identity.clone().map(StateKey::from_canonical_bytes))
+            .expect("each state-graph node has an identity")
+    }
 }
 
 /// One retained edge.
@@ -152,17 +180,34 @@ pub struct GraphEdge {
     /// The source node.
     pub source: NodeIndex,
     /// The FR-120 transition identity.
-    pub transition: ModelTransition,
+    pub transition: usize,
     /// The post-state's node.
     pub target: NodeIndex,
     /// The permutation that maps the concrete successor to its canonical
     /// target; the identity when symmetry is not selected.
-    pub permutation: Permutation,
+    pub permutation: Option<Permutation>,
+}
+
+/// How the breadth-first tree reached one node. Deadlock-only runs retain the
+/// transition on the tree link and omit non-tree adjacency edges.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum ParentLink {
+    /// The path can read its transition from the retained graph edge.
+    Edge(usize),
+    /// A path-only run keeps just the canonical discovery-tree step.
+    Path {
+        source: NodeIndex,
+        transition: usize,
+    },
 }
 
 /// The counts of one exploration.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[implements("FR-126-AC-26")]
 pub struct GraphStats {
+    /// Model initial states generated during this exploration (test-support attribution).
+    #[cfg(feature = "test-support")]
+    pub generated_model_initial_states: u64,
     /// Distinct nodes discovered.
     pub nodes: u64,
     /// Edges retained.
@@ -176,9 +221,12 @@ pub struct GraphStats {
 pub struct ExploredStateGraph {
     /// The nodes, in FR-101 canonical discovery order.
     pub nodes: Vec<GraphNode>,
-    /// The retained edges, each node's in canonical order: transition
-    /// identity bytes, then post-state key bytes.
+    /// The retained edges, each node's in canonical order. Empty for a
+    /// deadlock-only path run, whose transition count remains in `stats`.
     pub edges: Vec<GraphEdge>,
+    /// Distinct transition identities referenced by retained edges or
+    /// path-only parent links.
+    transitions: Vec<ModelTransition>,
     /// The nodes the run did not fully expand, with the reason.
     pub open: BTreeMap<NodeIndex, OpenCause>,
     /// How the run ended.
@@ -188,16 +236,47 @@ pub struct ExploredStateGraph {
     /// Each node's outgoing edges, by index into `edges`, in canonical order.
     outgoing: Vec<Vec<usize>>,
     /// The edge that first reached each node: its breadth-first tree.
-    parent: Vec<Option<usize>>,
+    parent: Vec<Option<ParentLink>>,
     /// Each node's initial-state index; for a node that is no initial state,
     /// its tree root's.
     root: Vec<usize>,
     /// The node of each initial state of the subject, by its index in the
     /// subject's initial list.
     initial: Vec<NodeIndex>,
+    /// The first node in discovery order where one of the subject's own
+    /// expressions is undefined (FR-168), with where and why.
+    subject_undefined: Option<(NodeIndex, GraphUndefined)>,
+    /// The identity mode used to explore this graph.
+    pub fingerprint: Option<super::FingerprintOptions>,
 }
 
 impl ExploredStateGraph {
+    /// The interned transition identity of a retained edge.
+    ///
+    /// Returns `None` when `edge` has an invalid transition index.
+    pub fn transition(&self, edge: &GraphEdge) -> Option<&ModelTransition> {
+        self.transitions.get(edge.transition)
+    }
+
+    /// The number of distinct transition identities held by retained edges
+    /// or path-only parent links.
+    pub fn transition_count(&self) -> usize {
+        self.transitions.len()
+    }
+
+    /// Distinct transition identities referenced by retained edges or parent
+    /// links.
+    pub fn transitions(&self) -> &[ModelTransition] {
+        &self.transitions
+    }
+
+    /// The target permutation, or identity when symmetry is trivial.
+    pub fn permutation(&self, edge: &GraphEdge) -> Permutation {
+        edge.permutation
+            .clone()
+            .unwrap_or_else(Permutation::identity)
+    }
+
     /// The retained edges out of `node`, in canonical order.
     pub fn outgoing(&self, node: NodeIndex) -> impl Iterator<Item = &GraphEdge> {
         self.outgoing
@@ -236,8 +315,10 @@ pub struct StateGraphRun {
     /// requested.
     pub graph: ExploredStateGraph,
     /// Each item's decisions in request order. Instances have one decision
-    /// each; an item with no instances has one item-level `NoInstance`
-    /// marker, not a per-instance decision (FR-125).
+    /// each. Over a subject with no initial state every item has one
+    /// item-level `NoInitialState` marker; otherwise an item with no
+    /// instances has one item-level `NoInstance` marker. Neither marker is a
+    /// per-instance decision (FR-125).
     pub items: Vec<Vec<StateGraphInstanceOutcome>>,
     /// The deadlock-freedom item's outcome, when the request asked for it.
     pub deadlock: Option<ModelCheckOutcome>,
@@ -274,6 +355,7 @@ struct InstanceView<'a> {
 
 /// The instances of `items`, item by item, derived from `system`'s
 /// universes (FR-125 Instancing).
+#[implements("FR-125-AC-13", "FR-125-AC-23")]
 fn instances<'a>(
     items: &[StateGraphItem<'a>],
     system: &ModelSystem<'_>,
@@ -289,17 +371,26 @@ fn instances<'a>(
             let mut bindings: Vec<(Option<ObjectReference>, Option<ModelInstance>)> =
                 match entry.claim.over() {
                     None => vec![(None, None)],
-                    Some(over) => system
-                        .instances(&ValueType::Reference(over.object.clone()))
-                        .map_err(bounds_refusal)?
-                        .iter()
-                        .map(|instance| {
-                            system
-                                .bound_reference(over.object.clone(), instance)
-                                .map(|reference| (Some(reference), Some(instance.clone())))
-                                .map_err(|_| fault("state-graph-instance-references"))
-                        })
-                        .collect::<Result<_, _>>()?,
+                    Some(over) => {
+                        match system.claim_instances(&ValueType::Reference(over.object.clone())) {
+                            Ok(instances) => instances
+                                .as_slice()
+                                .iter()
+                                .map(|instance| {
+                                    system
+                                        .written_reference(over.object.clone(), instance)
+                                        .map(|reference| (Some(reference), Some(instance.clone())))
+                                        .map_err(|_| fault("state-graph-instance-references"))
+                                })
+                                .collect::<Result<_, _>>()?,
+                            Err(NoClaimInstances::NotSimulated(refusal)) => {
+                                return Err(super::check::not_simulated(refusal));
+                            }
+                            Err(
+                                NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance,
+                            ) => Vec::new(),
+                        }
+                    }
                 };
             if let Some(selected) = &entry.binding {
                 bindings.retain(|(_, binding)| binding.as_ref() == Some(selected));
@@ -321,6 +412,7 @@ fn instances<'a>(
 }
 
 /// Collapse symmetry-equivalent claim instances to their least binding.
+#[implements("FR-151-AC-5")]
 fn symmetry_instances<'a>(
     views: Vec<Vec<InstanceView<'a>>>,
     declared: &SymmetryGroup,
@@ -328,6 +420,11 @@ fn symmetry_instances<'a>(
     views
         .into_iter()
         .map(|instances| {
+            let bound: BTreeSet<_> = instances
+                .iter()
+                .filter_map(|view| view.model_instance.as_ref())
+                .map(|binding| (binding.population.clone(), binding.key.clone()))
+                .collect();
             let mut result = Vec::new();
             for view in instances {
                 let Some(binding) = view.model_instance.clone() else {
@@ -339,6 +436,9 @@ fn symmetry_instances<'a>(
                 let mut orbit = declared
                     .class_of(&binding.population, &binding.key)
                     .map_or_else(|| vec![binding.key.clone()], |class| class.keys.clone());
+                // A key that is no instance here is in no orbit (FR-151
+                // "Instances").
+                orbit.retain(|key| bound.contains(&(binding.population.clone(), key.clone())));
                 orbit.sort();
                 let representative = orbit
                     .first()
@@ -380,16 +480,6 @@ fn common_stabiliser(views: &[Vec<InstanceView<'_>>], declared: &SymmetryGroup) 
                 (class.keys.len() >= 2).then_some(class)
             })
             .collect(),
-    }
-}
-
-/// The refusal of an unbounded or unclassifiable subject.
-fn bounds_refusal(refusal: NotSimulated) -> ModelCheckRefusal {
-    match refusal {
-        NotSimulated::RequiresBound(roots) => ModelCheckRefusal::RequiresBound(roots),
-        NotSimulated::UnboundCapacity(names) => ModelCheckRefusal::UnboundCapacity(names),
-        NotSimulated::Extent(failure) => ModelCheckRefusal::Extent(Box::new(failure)),
-        _ => fault("bounds-precheck-returns-only-requires-bound-or-extent"),
     }
 }
 
@@ -513,10 +603,15 @@ pub(super) fn cancelled(cancel: &Cancel) -> Option<Halt> {
 ///
 /// [`ModelCheckRefusal`] when the subject does not admit, a root is
 /// unbounded, or an identity cannot be encoded; nothing is decided then.
+#[implements("FR-167-AC-7", "FR-167-AC-8", "FR-126-AC-33", "FR-126-AC-35")]
 pub fn check_state_graph(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
+    if request.workers == 0 {
+        return Err(ModelCheckRefusal::Workers);
+    }
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let seed = request.seed.unwrap_or(DEFAULT_WITNESS_SEED);
     let budgets = Budgets {
         meter: request.subject.simulation.meter,
@@ -525,34 +620,24 @@ pub fn check_state_graph(
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = ModelSystem::new(request.subject.simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    check_model_bounds(&system, BOUND_POSITIONS).map_err(bounds_refusal)?;
-    let views = instances(&request.items, &system)?;
-    if views.iter().all(Vec::is_empty) && !request.deadlock_freedom {
-        return Ok(StateGraphRun {
-            graph: explore::empty(RunEnd::Completed),
-            items: views.iter().map(|_| vec![no_instance()]).collect(),
-            deadlock: None,
-            seed,
-        });
+    check_model_bounds(&system, BOUND_POSITIONS).map_err(super::check::not_simulated)?;
+    // FR-158 "Resolution": before any expansion.
+    if let Some(name) = &request.reductions.constraint {
+        if !system.has_constraint(name) {
+            return Err(ModelCheckRefusal::UnknownConstraint { name: name.clone() });
+        }
     }
+    let views = instances(&request.items, &system)?;
+    // FR-125 Instancing orders the outcomes `requires-bound` (both checks
+    // above), `no-initial-state`, then `no-instance`: a subject with no
+    // initial state admits no key either.
     if no_initial {
         return Ok(StateGraphRun {
             graph: explore::empty(RunEnd::Completed),
-            items: views
+            items: request
+                .items
                 .iter()
-                .map(|item| {
-                    if item.is_empty() {
-                        return vec![no_instance()];
-                    }
-                    item.iter()
-                        .map(|view| StateGraphInstanceOutcome {
-                            over: view.over.clone(),
-                            outcome: StateGraphOutcome::NoInitialState,
-                            sampled: Vec::new(),
-                            walks_stopped: 0,
-                        })
-                        .collect()
-                })
+                .map(|_| vec![no_initial_state()])
                 .collect(),
             deadlock: request
                 .deadlock_freedom
@@ -560,6 +645,14 @@ pub fn check_state_graph(
                     cause: fsl_replay::UndecidedCause::NoInitialState,
                     stats: fsl_replay::RunStats::default(),
                 }),
+            seed,
+        });
+    }
+    if views.iter().all(Vec::is_empty) && !request.deadlock_freedom {
+        return Ok(StateGraphRun {
+            graph: explore::empty(RunEnd::Completed),
+            items: views.iter().map(|_| vec![no_instance()]).collect(),
+            deadlock: None,
             seed,
         });
     }
@@ -590,6 +683,7 @@ pub fn check_state_graph(
                             },
                             sampled: Vec::new(),
                             walks_stopped: 0,
+                            boundary_states: 0,
                         })
                         .collect()
                 })
@@ -620,6 +714,7 @@ pub fn check_state_graph(
         Ok(initial) => initial,
         Err(halt) => {
             return Ok(stopped_before_exploring(
+                &system,
                 &views,
                 request.deadlock_freedom,
                 halt,
@@ -653,6 +748,7 @@ pub fn check_state_graph(
         Ok(sampled) => sampled,
         Err(halt) => {
             return Ok(stopped_before_exploring(
+                &system,
                 &views,
                 request.deadlock_freedom,
                 halt,
@@ -681,11 +777,15 @@ pub fn check_state_graph(
             reads,
             &por_instances,
             &[],
-            None,
+            request.reductions.constraint.as_deref(),
         )?)
     } else {
         None
     };
+    let retained = request
+        .retained
+        .cloned()
+        .unwrap_or_else(|| EngineBounds::default().item_budget(budgets.meter, cancel));
     let explored = explore::Exploration {
         system: &system,
         limits: &request.limits,
@@ -693,10 +793,15 @@ pub fn check_state_graph(
         cancel,
         budgets,
         views: &views,
+        constraint: request.reductions.constraint.as_deref(),
         deadlock_freedom: request.deadlock_freedom,
         por: por.as_ref(),
         declared_symmetry: &declared_symmetry,
         symmetry: &symmetry_group,
+        retained: &retained,
+        workers: request.workers,
+        fingerprint: request.fingerprint,
+        spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
     }
     .run(initial)?;
     let items = views
@@ -718,16 +823,19 @@ pub fn check_state_graph(
                         },
                         sampled: Vec::new(),
                         walks_stopped: 0,
+                        boundary_states: 0,
                     })
                     .collect());
             }
             item.iter()
                 .map(|view| {
-                    let outcome = decide::decide(
+                    let outcome = decide::decide_with_replay(
                         &explored.graph,
                         entry.claim.form(),
                         view,
                         sampled.witnesses(view),
+                        Some(&system),
+                        explored.replay.as_ref(),
                     )?;
                     let outcome = if explored.reduced {
                         let reductions = applied_reductions(
@@ -752,11 +860,17 @@ pub fn check_state_graph(
                     } else {
                         outcome
                     };
+                    let outcome = fingerprint_clean_outcome(
+                        outcome,
+                        request.fingerprint,
+                        explored.fingerprint_key_inputs,
+                    );
                     Ok(StateGraphInstanceOutcome {
                         over: view.over.clone(),
                         outcome,
                         sampled: sampled.witnesses(view).to_vec(),
                         walks_stopped: sampled.stopped(view),
+                        boundary_states: explored.graph.boundary_states(),
                     })
                 })
                 .collect::<Result<Vec<_>, ModelCheckRefusal>>()
@@ -765,7 +879,13 @@ pub fn check_state_graph(
     Ok(StateGraphRun {
         graph: explored.graph,
         items,
-        deadlock: explored.deadlock,
+        deadlock: explored.deadlock.map(|outcome| {
+            fingerprint_clean_model_outcome(
+                outcome,
+                request.fingerprint,
+                explored.fingerprint_key_inputs,
+            )
+        }),
         seed,
     })
 }
@@ -880,6 +1000,7 @@ pub fn check_and_settle_state_graph(
 
 /// The native item's local resource stop ends settlement immediately after
 /// the failing replay callback. No partial instance result escapes as success.
+#[implements("FR-621-AC-25")]
 fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
@@ -899,6 +1020,7 @@ fn check_and_settle_state_graph_until(
     let proof_bounds = request.subject.proof_bounds.clone();
     let temporal_clock_selections = request.temporal_clock_selections.clone();
     let limits = request.limits;
+    let state_constraint = request.reductions.constraint.is_some();
     let run = check_state_graph(request, cancel)?;
     let subject = ModelSubject {
         simulation,
@@ -908,6 +1030,7 @@ fn check_and_settle_state_graph_until(
         limits,
         max_depth,
         seed: run.seed,
+        state_constraint,
     };
     let mut records = Vec::new();
     for (claim, instances) in claims.into_iter().zip(&run.items) {
@@ -947,14 +1070,106 @@ fn check_and_settle_state_graph_until(
     Ok(SettledStateGraphRun { run, records })
 }
 
+/// A clean proof from fingerprint coalescing is only a collision-risk bound,
+/// not an exhaustive exact-key proof (FR-126-AC-33).
+#[implements("FR-126-AC-33")]
+fn fingerprint_clean_outcome(
+    outcome: StateGraphOutcome,
+    options: Option<super::FingerprintOptions>,
+    fingerprint_key_inputs: u64,
+) -> StateGraphOutcome {
+    let Some(options) = options else {
+        return outcome;
+    };
+    match outcome {
+        StateGraphOutcome::Holds { .. } | StateGraphOutcome::HoldsReduced { .. } => {
+            StateGraphOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs,
+            }
+        }
+        outcome => outcome,
+    }
+}
+
+/// A clean deadlock-freedom proof from fingerprint coalescing is likewise
+/// inconclusive (FR-126-AC-33).
+#[implements("FR-126-AC-33")]
+fn fingerprint_clean_model_outcome(
+    outcome: ModelCheckOutcome,
+    options: Option<super::FingerprintOptions>,
+    fingerprint_key_inputs: u64,
+) -> ModelCheckOutcome {
+    let Some(options) = options else {
+        return outcome;
+    };
+    let stats = outcome.stats();
+    match outcome {
+        ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
+            ModelCheckOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs,
+                stats,
+            }
+        }
+        outcome => outcome,
+    }
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use fsl_replay::StateGraphCertificate;
+    use ix_trace_rs::trace;
+
+    use super::{fingerprint_clean_outcome, StateGraphOutcome};
+    use crate::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+
+    #[test]
+    #[trace("FR-126-AC-33", "TC-3244")]
+    fn fingerprinted_clean_state_graph_is_inconclusive() {
+        let options = FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid fixed seed"),
+        };
+        let outcome = fingerprint_clean_outcome(
+            StateGraphOutcome::Holds {
+                certificate: StateGraphCertificate::default(),
+            },
+            Some(options),
+            17,
+        );
+        assert_eq!(
+            outcome,
+            StateGraphOutcome::FingerprintComplete {
+                fingerprint_bits: 64,
+                fingerprint_seed: [0xab; 32],
+                fingerprint_key_inputs: 17,
+            }
+        );
+    }
+}
+
 /// The run phase 0 stopped before any exploration: every instance and the
 /// deadlock-freedom item decide nothing.
+#[implements("FR-126-AC-26")]
 fn stopped_before_exploring(
+    system: &ModelSystem<'_>,
     views: &[Vec<InstanceView<'_>>],
     deadlock_freedom: bool,
     halt: Halt,
     seed: u64,
 ) -> StateGraphRun {
+    let mut graph = explore::empty(halt.end());
+    #[cfg(feature = "test-support")]
+    let graph_generated = system.generated_initial_count();
+    #[cfg(feature = "test-support")]
+    {
+        graph.stats.generated_model_initial_states = graph_generated;
+    }
+    #[cfg(not(feature = "test-support"))]
+    let _ = (system, &mut graph);
     StateGraphRun {
         items: views
             .iter()
@@ -971,17 +1186,34 @@ fn stopped_before_exploring(
                         },
                         sampled: Vec::new(),
                         walks_stopped: 0,
+                        boundary_states: 0,
                     })
                     .collect()
             })
             .collect(),
-        graph: explore::empty(halt.end()),
+        graph,
         deadlock: deadlock_freedom.then_some(ModelCheckOutcome::Stopped {
             cause: halt.cause,
             limit: halt.limit,
-            stats: fsl_replay::RunStats::default(),
+            stats: fsl_replay::RunStats {
+                // The initial states admitted before the stop were generated.
+                #[cfg(feature = "test-support")]
+                generated_model_initial_states: graph_generated,
+                ..fsl_replay::RunStats::default()
+            },
         }),
         seed,
+    }
+}
+
+/// The item-level FR-125 outcome over a subject with no initial state.
+fn no_initial_state() -> StateGraphInstanceOutcome {
+    StateGraphInstanceOutcome {
+        over: None,
+        outcome: StateGraphOutcome::NoInitialState,
+        sampled: Vec::new(),
+        walks_stopped: 0,
+        boundary_states: 0,
     }
 }
 
@@ -992,5 +1224,6 @@ fn no_instance() -> StateGraphInstanceOutcome {
         outcome: StateGraphOutcome::NoInstance,
         sampled: Vec::new(),
         walks_stopped: 0,
+        boundary_states: 0,
     }
 }

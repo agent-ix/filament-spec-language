@@ -161,9 +161,7 @@ impl Encode for MeasureProductKey<'_, '_> {
                     "collecting"
                 })?;
             }
-            MonitorState::Formula(_)
-            | MonitorState::Deadline { .. }
-            | MonitorState::TimedFormula { .. } => {
+            MonitorState::Formula(_) | MonitorState::Deadline { .. } => {
                 return Err(Error::Serialize("control is not a bounded measure".into()));
             }
         }
@@ -214,6 +212,7 @@ impl super::MeasurePlan<'_> {
     ///
     /// # Errors
     /// An impossible phase/count/sum or a caller's actual admission stop.
+    #[ix_trace_rs::string_edge]
     pub fn restore_fraction_control(
         &self,
         control: NodeRef<'_>,

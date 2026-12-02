@@ -9,18 +9,20 @@ use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    CheckCause, CheckRefusal, CheckedGraph, MeasureObligation, Obligation, PackageDeclarations,
+    CheckCause, MeasureObligation, Obligation, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
                       profile v = \"filament.value.complete/v1\";\n";
 
-fn check(declarations: &str, mode: CheckMode) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+fn check(declarations: &str, mode: CheckMode) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("test", "check-mode"),
         "check-mode.native",
         text.as_bytes(),
@@ -51,12 +53,12 @@ fn check(declarations: &str, mode: CheckMode) -> Result<CheckedGraph, Vec<CheckR
     )
 }
 
-fn refusals(declarations: &str, mode: CheckMode) -> Vec<CheckRefusal> {
+fn refusals(declarations: &str, mode: CheckMode) -> Vec<SemanticCheckRefusal> {
     check(declarations, mode).expect_err("the unit is refused")
 }
 
 /// The one refusal of `declarations` under `mode`.
-fn refusal(declarations: &str, mode: CheckMode) -> CheckRefusal {
+fn refusal(declarations: &str, mode: CheckMode) -> SemanticCheckRefusal {
     let mut all = refusals(declarations, mode);
     assert_eq!(all.len(), 1, "{declarations}: {all:?}");
     all.remove(0)
@@ -97,6 +99,27 @@ fn an_unproved_nonzero_divisor_checks_only_under_kernel() {
          function d4 using v(): P pure { decimal(1, 0) / decimal(0, 3) }",
         |found| matches!(found, Obligation::Nonzero),
     );
+}
+
+/// An exact guard does not prove a decimal parameter divisor nonzero; the
+/// refusal remains at the division.
+#[trace("FR-093-AC-55", "TC-1232")]
+#[test]
+fn a_decimal_nonzero_guard_does_not_discharge_parameter_divisor() {
+    let declarations = "type W = Decimal[-99999, 99999; 2, 2; nearest-even];\n\
+                        function y7 using v(a: W, b: W): W pure { \
+                        if b != decimal(0, 2) then a / b else a }";
+    let refused = refusal(declarations, CheckMode::Linked);
+    assert!(matches!(
+        refused.cause.as_ref(),
+        CheckCause::Unproved(Obligation::Nonzero)
+    ));
+    assert_eq!(refused.cause.cause(), Some("unproved-nonzero"));
+    assert!(matches!(
+        &refused.location.origin,
+        Origin::Body { function, .. } if function == "y7"
+    ));
+    assert_eq!(refused.location.path(), [1]);
 }
 
 /// `value(x)` with no proved `present(x)` is `unproved-presence` under
@@ -169,7 +192,7 @@ fn a_state_clause_still_refuses_its_obligation_under_kernel() {
 #[trace("FR-495-AC-12", "TC-1419")]
 #[test]
 fn kernel_mode_still_refuses_a_nonterminating_recursion() {
-    let missing = |refusal: &CheckRefusal, path: &[usize]| {
+    let missing = |refusal: &SemanticCheckRefusal, path: &[usize]| {
         assert_eq!(
             refusal.cause.as_ref(),
             &CheckCause::UnprovedDecrease {

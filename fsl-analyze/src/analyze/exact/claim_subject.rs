@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The producer's own reading of a probabilistic claim's subject: its
+//! request-item identity, its `over` binding and its bounded formula
+//! monitor's context (FR-1051 P-5). The checker derives each of these with
+//! its own code; the two share only the data types (`ObligationIdentity`,
+//! `ClaimBinding`, `StateContext`).
+
+use filament_exact::ObjectReference;
+use fsl_eval::automaton::{ContextActivation, ContextBinding, ContextRoot, StateContext};
+use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
+use fsl_eval::simulation::NotSimulated;
+use fsl_package::ObligationIdentity;
+use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
+use fsl_semantics::check::CheckedProbabilisticClaim;
+use ix_trace_rs::implements;
+
+/// Preserve the active source or package value owners when writing evidence.
+#[implements("FR-940-AC-39")]
+pub(super) fn value_schema<'a>(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
+) -> fsl_replay::ProbabilisticValueSchema<'a> {
+    let schema =
+        fsl_replay::ProbabilisticValueSchema::new(input.types, input.variant_types, input.enums);
+    match input.enum_members {
+        Some(members) => schema.with_enum_members(members),
+        None => schema,
+    }
+}
+
+/// The claim's request-item identity: its occurrence node, no model, and its
+/// occurrence ordinal, which must fit a `u32`.
+///
+/// # Errors
+/// `ClaimNotBound` for an unassembled claim; `ClaimIdentity` with
+/// `ClaimOrdinalOutOfRange` for an ordinal past `u32::MAX`.
+#[implements("FR-201-AC-87")]
+pub fn claim_identity(
+    claim: &CheckedProbabilisticClaim,
+) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
+    let occurrence = claim
+        .occurrence()
+        .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
+    let ordinal = occurrence.origin().ordinal();
+    let ordinal = u32::try_from(ordinal).map_err(|_| {
+        ExactProbabilityGraphError::ClaimIdentity(
+            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
+        )
+    })?;
+    Ok(ObligationIdentity::new(
+        occurrence.node().clone(),
+        None,
+        ordinal,
+    ))
+}
+
+/// The one instance a claim's `over` parameter binds in `system`, or `None`
+/// for a claim with no `over`.
+///
+/// # Errors
+/// `NoInitialState` or `NoInstance` for the instancing outcomes;
+/// `UnsupportedBinding` for a non-reference parameter or several instances;
+/// `ConflictingIdentity`,
+/// `RequiresBound`, `ExtentLimit` or `ExpansionRefused` when the instances
+/// cannot be listed or referenced.
+#[implements("FR-125-AC-9")]
+pub fn claim_binding(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
+    let mut bindings = claim_bindings(system, claim)?;
+    match bindings.len() {
+        0 => Ok(None),
+        1 => Ok(bindings.pop()),
+        _ => Err(ExactProbabilityGraphError::UnsupportedBinding),
+    }
+}
+
+/// Every admitted instance for unconditional exact product graph routes.
+/// Conditional quantile routes keep using [`claim_binding`] and its
+/// single-binding contract.
+#[implements("FR-196-AC-10", "FR-196-AC-15", "FR-203-AC-23", "FR-203-AC-27")]
+pub(super) fn claim_bindings(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
+    let Some(over) = &claim.over else {
+        return Ok(Vec::new());
+    };
+    let filament_exact::ValueType::Reference(object) = &over.value_type else {
+        return Err(ExactProbabilityGraphError::UnsupportedBinding);
+    };
+    let listed = system
+        .claim_instances(&over.value_type)
+        .map_err(|refusal| match refusal {
+            NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(_)) => {
+                ExactProbabilityGraphError::RequiresBound
+            }
+            NoClaimInstances::NotSimulated(NotSimulated::Extent(
+                fsl_semantics::family::ClassifyFailure::Limit(_),
+            )) => ExactProbabilityGraphError::ExtentLimit,
+            NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(_)) => {
+                ExactProbabilityGraphError::ConflictingIdentity
+            }
+            NoClaimInstances::NotSimulated(_) => ExactProbabilityGraphError::ExpansionRefused,
+            NoClaimInstances::NoInitialState => ExactProbabilityGraphError::NoInitialState,
+            NoClaimInstances::NoInstance => ExactProbabilityGraphError::NoInstance,
+        })?;
+    listed
+        .as_slice()
+        .iter()
+        .map(|instance| {
+            let reference = system
+                .written_reference(object.clone(), instance)
+                .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+            Ok(ClaimBinding {
+                instance: instance.clone(),
+                reference,
+            })
+        })
+        .collect()
+}
+
+/// The workload a claim's scheduler names in `system`, or `None` for every
+/// scheduler.
+///
+/// # Errors
+/// `UnsupportedClaimForm` when the named workload is not declared on the
+/// claim's model.
+pub(super) fn claim_workload<'a>(
+    system: &ModelSystem<'a>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<Option<&'a fsl_semantics::check::Workload>, ExactProbabilityGraphError> {
+    match &claim.scheduler {
+        fsl_semantics::check::ProbScheduler::Every => Ok(None),
+        fsl_semantics::check::ProbScheduler::Workload(name) => system
+            .input()
+            .source_probabilistic
+            .and_then(|model| model.workload(name))
+            .filter(|workload| claim.subject.owns_workload(workload))
+            .map(Some)
+            .ok_or(ExactProbabilityGraphError::UnsupportedClaimForm),
+    }
+}
+
+/// Resolve a source workload to its field-for-field evaluator projection.
+pub(super) fn evaluator_workload<'a>(
+    system: &ModelSystem<'a>,
+    source: &fsl_semantics::check::Workload,
+) -> Option<&'a filament_checked::model::task::Workload> {
+    system
+        .input()
+        .probabilistic
+        .workload(source.name())
+        .filter(|workload| workload.model() == source.model())
+}
+
+/// FR-338's monitor context for the claim read under `binding`: the claim
+/// occurrence as root, its temporal profile, origin activation, and the
+/// `over` parameter bound to the instance's key.
+///
+/// # Errors
+/// `ClaimNotBound` for a claim with no occurrence, temporal profile or
+/// parameter node; `UnsupportedBinding` when `binding` and `over` disagree.
+pub fn monitor_context(
+    claim: &CheckedProbabilisticClaim,
+    binding: Option<&ObjectReference>,
+) -> Result<StateContext, ExactProbabilityGraphError> {
+    let profile = fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
+        .map(fsl_semantics::evaluator::temporal_profile)
+        .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
+    let occurrence = claim
+        .occurrence()
+        .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
+    let binding = match (&claim.over, binding) {
+        (None, None) => Vec::new(),
+        (Some(over), Some(reference)) => {
+            let parameter = over
+                .node()
+                .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
+            vec![ContextBinding::instance(
+                parameter.clone(),
+                reference.object().as_str(),
+            )]
+        }
+        _ => return Err(ExactProbabilityGraphError::UnsupportedBinding),
+    };
+    Ok(StateContext {
+        root: ContextRoot::Clause(occurrence.clone()),
+        profile,
+        activation: ContextActivation::Origin,
+        binding,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    /// The checked `Link` package with one claim `over (m: M::Msg)`, written
+    /// as the first probabilistic claim of its source.
+    fn link() -> fsl_replay::spine::CheckedUnit {
+        use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+        let model = include_bytes!(
+            "../../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
+        );
+        let packages = fsl_semantics::model::intake::package_input([model.as_slice()])
+            .expect("the Link model admits");
+        let text = format!(
+            "{}\nprobabilistic Likely using ev on M over (m: M::Msg) under Even on origin \
+             {{ probability >= 0.9 [ eventually[0,2] holds(m.delivered) ] }}",
+            include_str!("../../../../tools/fsl-probability-check/tests/fixtures/link.native")
+                .replace(
+                    "profile inf = \"filament.temporal.infinite-trace/v1\";",
+                    "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+                 profile ev = \"filament.temporal.event-position.false-extension/v1\";"
+                )
+        );
+        let source = fsl_foundation::SourceIdentity::new("test", "claim-subject");
+        let cancel = filament_exact::Cancel::new();
+        let spine = SpineLimits::default();
+        let parsed = parse(
+            &ParseRequest {
+                source: &source,
+                path: "claim-subject.native",
+                bytes: text.as_bytes(),
+            },
+            spine.source,
+            &cancel,
+        )
+        .expect("the Link claim parses")
+        .into_value();
+        let models = select(&parsed, &packages, spine.model, &cancel)
+            .expect("the Link model is selected")
+            .into_value();
+        check(
+            &parsed,
+            "claim-subject".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            spine,
+            &cancel,
+        )
+        .expect("the Link claim checks")
+        .into_value()
+    }
+
+    fn reference(key: &str) -> ObjectReference {
+        ObjectReference::new(
+            crate::test_ids::universe_id([1]),
+            crate::test_ids::effective_id([2]),
+            filament_exact::ObjectId::new(key).expect("a key"),
+        )
+    }
+
+    #[test]
+    fn identity_is_the_occurrence_node_no_model_and_its_ordinal() {
+        let checked = link();
+        let claims = checked.package().graph().probabilistic_model().claims();
+        let [claim] = claims else {
+            panic!("one probabilistic claim");
+        };
+        let occurrence = claim.occurrence().expect("an assembled claim");
+        let identity = claim_identity(claim).expect("an identity");
+        assert_eq!(identity.node(), occurrence.node());
+        assert_eq!(identity.model(), None);
+        assert_eq!(identity.ordinal(), 0);
+    }
+
+    #[test]
+    fn monitor_context_binds_the_over_parameter_to_the_instance_key() {
+        let checked = link();
+        let claims = checked.package().graph().probabilistic_model().claims();
+        let [claim] = claims else {
+            panic!("one probabilistic claim");
+        };
+        let bound = reference("m1");
+        let context = monitor_context(claim, Some(&bound)).expect("a context");
+        let parameter = claim
+            .over
+            .as_ref()
+            .and_then(|over| over.node())
+            .expect("the over parameter node")
+            .clone();
+        let expected = StateContext {
+            root: ContextRoot::Clause(claim.occurrence().expect("an occurrence").clone()),
+            profile: fsl_semantics::evaluator::temporal_profile(
+                fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
+                    .expect("a temporal profile"),
+            ),
+            activation: ContextActivation::Origin,
+            binding: vec![ContextBinding::instance(parameter, "m1")],
+        };
+        assert_eq!(format!("{context:?}"), format!("{expected:?}"));
+        assert!(matches!(
+            monitor_context(claim, None),
+            Err(ExactProbabilityGraphError::UnsupportedBinding)
+        ));
+    }
+
+    #[trace("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
+    #[test]
+    fn unsupported_graph_refusals_name_the_claim_form_and_occurrence() {
+        let checked = link();
+        let [claim] = checked.package().graph().probabilistic_model().claims() else {
+            panic!("one probabilistic claim");
+        };
+        let occurrence = claim.occurrence().expect("an assembled claim");
+        let locus = fsl_replay::claim_locus_wire(occurrence).expect("a wire locus");
+        let limits = crate::exact_probabilistic::ExactProbLimits::default();
+        let errors = [
+            (ExactProbabilityGraphError::Cycle, "cycle-product"),
+            (
+                ExactProbabilityGraphError::UnsupportedDraw,
+                "multi-state-draw",
+            ),
+            (
+                ExactProbabilityGraphError::UnsupportedBinding,
+                "over-binding",
+            ),
+            (
+                ExactProbabilityGraphError::UnsupportedClaimForm,
+                "probability",
+            ),
+        ];
+        for (error, form) in errors {
+            let meter = fsl_replay::AccountingLimits::default().0;
+            let subject = super::super::SubjectLimits {
+                expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+                meter: &meter,
+            };
+            let report = super::super::graph_failure_at_claim(error, &limits, subject, Some(claim));
+            let super::super::EngineReport::Refused(super::super::Refusal::UnsupportedWithDetail(
+                code,
+                detail,
+            )) = report
+            else {
+                panic!("expected a typed unsupported refusal");
+            };
+            assert_eq!(code, super::super::NOT_YET);
+            assert_eq!(detail["claim"], claim.name);
+            assert_eq!(detail["form"], form);
+            assert_eq!(detail["locus"], locus);
+        }
+    }
+
+    #[trace("FR-203-AC-22")]
+    #[test]
+    fn bounded_monitor_translation_refusal_names_the_claim_form_and_occurrence() {
+        let checked = link();
+        let [claim] = checked.package().graph().probabilistic_model().claims() else {
+            panic!("one probabilistic claim");
+        };
+        let occurrence = claim.occurrence().expect("an assembled claim");
+        let locus = fsl_replay::claim_locus_wire(occurrence).expect("a wire locus");
+        let meter = fsl_replay::AccountingLimits::default().0;
+        let subject = super::super::SubjectLimits {
+            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+            meter: &meter,
+        };
+        let report = super::super::bounded_monitor_failure(
+            fsl_eval::automaton::QualifiedBoundedError::Translation(
+                fsl_eval::automaton::TranslationRefusal::NotTranslated(
+                    fsl_eval::automaton::NotTranslated,
+                ),
+            ),
+            subject,
+            claim,
+        );
+        let super::super::EngineReport::Refused(super::super::Refusal::UnsupportedWithDetail(
+            code,
+            detail,
+        )) = report
+        else {
+            panic!("expected an unsupported translation refusal");
+        };
+        assert_eq!(code, super::super::NOT_YET);
+        assert_eq!(detail["claim"], claim.name);
+        assert_eq!(detail["form"], "probability");
+        assert_eq!(detail["locus"], locus);
+    }
+}

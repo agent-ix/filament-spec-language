@@ -16,7 +16,8 @@ use fsl_route::request::{
     items_from_requirements, BoundRefusal, ExtentClassification, RequestWriter,
 };
 use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, Mode, ProviderOrigin, Registry};
-use fsl_semantics::check::{Capability, CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::{Capability, PackageDeclarations};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// ADR-018 §6's `Reaches`: `eventually holds(c.versionNumber = 2)` under the
@@ -33,6 +34,7 @@ fn reaches() -> CheckedGraph {
          on origin { eventually holds(c.versionNumber = 2) }\n",
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:negotiation"),
         "program.native",
         text.as_bytes(),

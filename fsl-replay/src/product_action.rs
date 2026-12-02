@@ -5,7 +5,7 @@
 //!
 //! [`ProductAction`] is the closed body form: `["identity",schedule]`,
 //! `["post-state",product_key]`, `["terminal-stutter"]`, `["delay"]`,
-//! `["enter-idle-delay"]`, `["idle-delay"]`, `["idle-observe"]`,
+//! `["enter-idle-delay"]`, `["enter-idle-tail"]`, `["idle-delay"]`, `["idle-observe"]`,
 //! `["workload-resolve",schedule,delay]` and
 //! `["free-delays",[[given,free],...]]`, written and read as RFC 8785 JCS
 //! octets through `quire-canonical`. Parsing is syntactic only: it checks the
@@ -15,6 +15,7 @@
 //! admits a `FreeDelays` body against the race the checker rederived, and
 //! every refusal is `invalid_runtime_input`/`invalid-value`.
 
+use ix_trace_rs::implements;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
@@ -61,6 +62,16 @@ impl PartialEq for Schedule {
 
 impl Eq for Schedule {}
 
+impl Encode for Schedule {
+    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        self.document.root().encode_into(writer)
+    }
+}
+
 impl PartialOrd for Schedule {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
@@ -74,6 +85,83 @@ impl Ord for Schedule {
 }
 
 impl Schedule {
+    /// Read the original full Schedule, including opaque clock selectors, from
+    /// the shared pending-transition owner's canonical drawn payload.
+    ///
+    /// # Errors
+    /// Malformed pending syntax and the original caller's key refusals.
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub fn read_pending_with_budget(
+        bytes: &[u8],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let scope = crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+        let document = scope.read(bytes)?;
+        let Node::Array(mut parts) = document.root().node() else {
+            return Err(ModelKeyError::Unsupported("drawn pending Schedule"));
+        };
+        if parts.len() != 3
+            || !matches!(
+                parts.next().map(|node| node.node()),
+                Some(Node::String("drawn"))
+            )
+        {
+            return Err(ModelKeyError::Unsupported("drawn pending Schedule"));
+        }
+        let schedule = parts
+            .next()
+            .ok_or(ModelKeyError::Unsupported("drawn pending Schedule"))?;
+        if !matches!(parts.next().map(|node| node.node()), Some(Node::Array(_))) {
+            return Err(ModelKeyError::Unsupported("drawn pending Schedule"));
+        }
+        Self::from_node_with_scope(schedule, &scope)
+    }
+    /// Read raw Schedule octets with the actual caller's key admission.
+    ///
+    /// # Errors
+    /// Original key cancellation, denial, syntax and encoding refusals.
+    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    pub fn read_canonical_with_budget(
+        bytes: &[u8],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        let scope = crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+        let document = scope.read(bytes)?;
+        Self::from_node_with_scope(document.root(), &scope)
+    }
+
+    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    pub(crate) fn from_node_with_scope(
+        node: NodeRef<'_>,
+        scope: &crate::probability_certificate::ModelKeyScope<'_>,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        Self::admit_node(node).map_err(|_| {
+            fsl_eval::simulation::model::ModelKeyError::Unsupported("canonical Schedule triple")
+        })?;
+        let bytes = scope.encode(&node)?;
+        let document = scope.read(&bytes)?;
+        Ok(Self { bytes, document })
+    }
+    /// Read the existing raw Schedule triple from its complete canonical octets.
+    /// This checks syntax and canonical identity order, not source membership.
+    ///
+    /// # Errors
+    /// A malformed triple or noncanonical JSON encoding.
+    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    pub fn read_canonical(bytes: &[u8]) -> Result<Self, ProductActionRefusal> {
+        let document = read_document(bytes).ok_or(ProductActionRefusal::NotCanonical)?;
+        let schedule = Self::from_node(document.root())?;
+        if schedule.as_bytes() != bytes {
+            return Err(ProductActionRefusal::NotCanonical);
+        }
+        Ok(schedule)
+    }
+
     /// The canonical schedule of `identity`, from FR-181's transition
     /// identity of the identity in `system`.
     ///
@@ -92,6 +180,7 @@ impl Schedule {
         Self::from_identity_bytes(&transition)
     }
 
+    #[ix_trace_rs::string_edge]
     fn from_identity_bytes(bytes: &[u8]) -> Result<Self, ProductActionError> {
         let transition = read_document(bytes).ok_or(ProductActionError::Schedule)?;
         let Node::Object(members) = transition.root().node() else {
@@ -124,6 +213,7 @@ impl Schedule {
     ///
     /// # Errors
     /// A malformed transition identity or a refused canonical encoding.
+    #[ix_trace_rs::string_edge]
     pub fn read_transition(bytes: &[u8], limits: Limits) -> Result<Self, ProductActionError> {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -204,11 +294,24 @@ impl Schedule {
     /// A schedule member of a body: an array of exactly an operation, an
     /// object receiver and an argument array.
     fn from_node(node: NodeRef<'_>) -> Result<Self, ProductActionRefusal> {
+        Self::admit_node(node)?;
+        let bytes = to_vec(&node, LIMITS).map_err(|_| ProductActionRefusal::NotCanonical)?;
+        let document = read_document(&bytes).ok_or(ProductActionRefusal::NotCanonical)?;
+        Ok(Self { bytes, document })
+    }
+
+    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    fn admit_node(node: NodeRef<'_>) -> Result<(), ProductActionRefusal> {
         let Node::Array(items) = node.node() else {
             return Err(ProductActionRefusal::Shape);
         };
-        let items: Vec<NodeRef<'_>> = items.collect();
-        let [operation, receiver, arguments] = items.as_slice() else {
+        let mut items = items;
+        if items.len() != 3 {
+            return Err(ProductActionRefusal::Shape);
+        }
+        let (Some(operation), Some(receiver), Some(arguments)) =
+            (items.next(), items.next(), items.next())
+        else {
             return Err(ProductActionRefusal::Shape);
         };
         if !matches!(operation.node(), Node::Object(_))
@@ -217,9 +320,7 @@ impl Schedule {
         {
             return Err(ProductActionRefusal::Shape);
         }
-        let bytes = to_vec(&node, LIMITS).map_err(|_| ProductActionRefusal::NotCanonical)?;
-        let document = read_document(&bytes).ok_or(ProductActionRefusal::NotCanonical)?;
-        Ok(Self { bytes, document })
+        Ok(())
     }
 }
 
@@ -236,7 +337,8 @@ pub struct FreeDelayActionRow {
 /// FR-196's closed canonical semantic action body.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProductAction {
-    /// `["reset"]`: return to the conditioned instance's initial waiting state.
+    /// `["reset"]`: return to the conditioned instance's initial waiting state
+    /// and the reset process's initial product key.
     Reset,
     /// `["identity",schedule]`.
     Identity(Schedule),
@@ -248,6 +350,9 @@ pub enum ProductAction {
     UnitDelay,
     /// `["enter-idle-delay"]`.
     EnterIdleDelay,
+    /// `["enter-idle-tail"]`: a region product's quiescent state enters its
+    /// decided tail-entry state (FR-196 item 1).
+    EnterIdleTail,
     /// `["idle-delay"]`.
     IdleDelay,
     /// `["idle-observe"]`.
@@ -307,15 +412,16 @@ impl ProductAction {
     pub fn to_bytes(&self) -> Result<Vec<u8>, ProductActionError> {
         let key;
         let view = match self {
-            Self::Reset => View::Tag("reset"),
             Self::Identity(schedule) => View::Scheduled("identity", schedule),
             Self::PostState(product_key) => {
                 key = read_document(product_key.as_bytes()).ok_or(ProductActionError::Canonical)?;
                 View::PostState(key.root())
             }
+            Self::Reset => View::Tag("reset"),
             Self::TerminalStutter => View::Tag("terminal-stutter"),
             Self::UnitDelay => View::Tag("delay"),
             Self::EnterIdleDelay => View::Tag("enter-idle-delay"),
+            Self::EnterIdleTail => View::Tag("enter-idle-tail"),
             Self::IdleDelay => View::Tag("idle-delay"),
             Self::IdleObserve => View::Tag("idle-observe"),
             Self::WorkloadResolve { schedule, delay } => View::Resolve(schedule, *delay),
@@ -348,12 +454,13 @@ impl ProductAction {
             return Err(ProductActionRefusal::Shape);
         };
         Ok(match (tag, members) {
-            ("reset", []) => Self::Reset,
             ("identity", [schedule]) => Self::Identity(Schedule::from_node(*schedule)?),
             ("post-state", [key]) => Self::PostState(product_key(*key)?),
+            ("reset", []) => Self::Reset,
             ("terminal-stutter", []) => Self::TerminalStutter,
             ("delay", []) => Self::UnitDelay,
             ("enter-idle-delay", []) => Self::EnterIdleDelay,
+            ("enter-idle-tail", []) => Self::EnterIdleTail,
             ("idle-delay", []) => Self::IdleDelay,
             ("idle-observe", []) => Self::IdleObserve,
             ("workload-resolve", [schedule, delay]) => Self::WorkloadResolve {
@@ -783,6 +890,7 @@ mod tests {
             r#"["terminal-stutter"]"#.to_owned(),
             r#"["delay"]"#.to_owned(),
             r#"["enter-idle-delay"]"#.to_owned(),
+            r#"["enter-idle-tail"]"#.to_owned(),
             r#"["idle-delay"]"#.to_owned(),
             r#"["idle-observe"]"#.to_owned(),
             format!(r#"["workload-resolve",{B},"0"]"#),

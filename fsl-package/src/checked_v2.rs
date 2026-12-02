@@ -7,6 +7,7 @@
 //! `NodeKey`, and constructs the import view and package source map. It
 //! returns staged refusals with IR's loci and the caller's exact limits.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -18,19 +19,21 @@ use filament_contract_model::{
 };
 
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{
     Code, JsonPointer, LimitExceeded, Locus, RefusalRecord, StageFailure, Staged,
 };
 use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_foundation::source::provenance::{
-    InvalidProvenance, OccurrenceKey, PackageSourceMap, RawSourceRef, SourceRegion,
+    InvalidProvenance, PackageSourceMap, RawSourceRef, SourceRegion,
 };
-use fsl_foundation::{Setting, SettingLimits};
+use fsl_foundation::{Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES};
 use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRefusal};
+use fsl_semantics::model::intake::PackageInput;
 
 use crate::checked::{CheckedPackage, EmitLimits};
-use crate::emit::{emit_checked, Emission, EmitRefusal};
+use crate::emit::{emit_checked, Emission, EmitRefusal, TemporalClockSelection};
 use filament_exact::{NodeKey, Origin, Role};
 
 mod clause_root;
@@ -44,13 +47,20 @@ mod terminal;
 pub(crate) mod tests;
 mod timed_model;
 
+pub(crate) use clause_root::emitted_identity as emitted_clause_identity;
 pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
+#[cfg(test)]
+pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
 pub(crate) use hybrid::{decimal_range_type, float_rounding_type};
 pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
+pub(crate) use hyper_root::{
+    emitted_identity as emitted_hyper_identity, emitted_wrapper as emitted_hyper_wrapper,
+};
 pub use hyper_root::{hyper_roots, resolve_hyper_root, HyperRoot, HyperRootUnresolved};
 pub use schedulability_root::{
     resolve_schedulability_root, schedulability_roots, SchedulabilityRoot,
 };
+pub(crate) use state_graph_root::emitted_identity as emitted_state_graph_identity;
 pub use state_graph_root::{
     resolve_state_graph_root, state_graph_roots, StateGraphKind, StateGraphRoot,
 };
@@ -131,8 +141,8 @@ pub(crate) fn read_v2(
 /// Every ceiling of one `read_checked_package_v2` call (see the module
 /// doc's "Ceilings" section). Each field is used exactly as the caller
 /// supplies it: an implementation ceiling is not a domain bound (NFR-001).
-/// There is no depth ceiling (FR-264). Each field except [`Self::storage`] is
-/// named by its `i2.*` setting (FR-255). The type has no `Default`: the
+/// There is no depth ceiling (FR-264). Every field is named by its `i2.*`
+/// setting (FR-255). The type has no `Default`: the
 /// native-join storage ceiling is the caller's to state (FR-531, FR-358), so
 /// [`Self::bounded`] takes it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -157,6 +167,10 @@ pub struct V2ReadLimits {
     /// bytes, not allocator bytes and not [`Self::artifact_bytes`]. It is
     /// required and raised by `i2.native_join_storage`.
     pub storage: u64,
+    /// Heap bytes requested by strict V2 reads (`i2.read_storage_bytes`).
+    /// Defaults to the published 16 MiB when an outer caller uses
+    /// [`Self::bounded`].
+    pub read_storage_bytes: u64,
 }
 
 /// The finite work and logical-storage ceilings of one pass of native
@@ -244,6 +258,7 @@ impl V2ReadLimits {
             diagnostics: ir.diagnostics,
             work: ir.work,
             storage,
+            read_storage_bytes: DEFAULT_I2_READ_STORAGE_BYTES,
         }
     }
 
@@ -264,17 +279,28 @@ impl V2ReadLimits {
         NativeJoinLimits::new(self.work, self.storage)
     }
 
-    /// The one finite native-join budget of a pass over a package read under
-    /// these limits; every join of the pass charges the same value.
+    /// The native-join and strict-read budget of a pass over a package read
+    /// under these limits; every join and read charge shares this value.
     #[must_use]
+    #[implements("FR-255-AC-51")]
     pub fn native_join_budget(&self) -> filament_contract_model::NativeJoinBudget {
-        self.native_join_limits().budget()
+        self.native_join_limits()
+            .budget()
+            .with_read_storage_limit(self.read_storage_bytes)
     }
 
     /// These limits with the native-join storage ceiling set to `bound`.
     #[must_use]
     pub const fn with_storage(mut self, bound: u64) -> Self {
         self.storage = bound;
+        self
+    }
+
+    /// These limits with `i2.read_storage_bytes` set to `bound`.
+    #[implements("FR-255-AC-51")]
+    #[must_use]
+    pub const fn with_read_storage_bytes(mut self, bound: u64) -> Self {
+        self.read_storage_bytes = bound;
         self
     }
 
@@ -506,6 +532,8 @@ fn occurrence(
 /// "Operand index segments"): every id the package holds resolves its index
 /// segments against this graph.
 pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireIdError> {
+    #[cfg(test)]
+    WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(count.get() + 1));
     let graph = package.resolved_graph();
     let ids: Vec<_> = graph
         .nodes
@@ -513,6 +541,33 @@ pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireId
         .map(|node| node.node_id.clone())
         .collect();
     WireGraph::with_operand_rows(&ids, &graph.operand_rows)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static STRICT_READ_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many strict I2 reads ([`read_checked_package_v2_at`]) this thread has
+/// started.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn strict_read_count() -> usize {
+    STRICT_READ_COUNT.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    static WIRE_GRAPH_BUILD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_wire_graph_build_count() {
+    WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn wire_graph_build_count() -> usize {
+    WIRE_GRAPH_BUILD_COUNT.with(std::cell::Cell::get)
 }
 
 /// Exact unit identity carried by one admitted compound-unit type node.
@@ -680,6 +735,7 @@ impl SettingLimits for V2ReadLimits {
             (Setting::I2Diagnostics, self.diagnostics),
             (Setting::I2WorkUnits, self.work),
             (Setting::I2NativeJoinStorage, self.storage),
+            (Setting::I2ReadStorageBytes, self.read_storage_bytes),
         ]
     }
 
@@ -694,6 +750,7 @@ impl SettingLimits for V2ReadLimits {
             Setting::I2Diagnostics => self.diagnostics = bound,
             Setting::I2WorkUnits => self.work = bound,
             Setting::I2NativeJoinStorage => self.storage = bound,
+            Setting::I2ReadStorageBytes => self.read_storage_bytes = bound,
             _ => return false,
         }
         true
@@ -702,7 +759,7 @@ impl SettingLimits for V2ReadLimits {
 
 /// The setting that raises each of IR's reader limits (FR-255's `i2.*`
 /// rows).
-const fn limit_setting(kind: CheckedPackageLimit) -> Setting {
+pub(crate) const fn limit_setting(kind: CheckedPackageLimit) -> Setting {
     match kind {
         CheckedPackageLimit::Bytes => Setting::I2InputBytes,
         CheckedPackageLimit::Nodes => Setting::I2Nodes,
@@ -827,6 +884,8 @@ pub(crate) fn read_checked_package_v2_at(
     limits: V2ReadLimits,
     evidence: &CheckedPackageEvidence,
 ) -> V2ReadOutcome {
+    #[cfg(any(test, feature = "test-support"))]
+    STRICT_READ_COUNT.with(|count| count.set(count.get() + 1));
     if bytes.len() > limits.artifact_bytes {
         // No locus: the byte ceiling refuses before the artifact is decoded.
         return Err(StageFailure::Limit(LimitExceeded::new(
@@ -903,10 +962,11 @@ pub(crate) fn read_checked_package_v2_at(
                 library: identity,
                 imports: Vec::new(),
                 exports,
+                model_correspondence,
             };
             match ImportView::of(&candidate) {
                 Ok(view) => Ok(Staged::new(V2Read {
-                    package: view.with_model_correspondence(model_correspondence),
+                    package: view,
                     source_map,
                     effective_limits: limits,
                     admitted: Arc::from(package),
@@ -1267,6 +1327,72 @@ pub fn read_evaluation_emission<'package>(
     })
 }
 
+/// A run's strict read of a source package's own emission, borrowed by a later
+/// lookup in place of emitting and reading that package a second time. Only
+/// [`Self::new`] makes one, from the read itself, so the admitted package is
+/// always paired with the package that emitted it; the caller states the
+/// domain packages and clock selections it was read with.
+#[derive(Clone, Copy)]
+pub struct SourceRead<'a> {
+    source: &'a CheckedPackage,
+    admitted: &'a CheckedPackageV2,
+    emitted_bytes: usize,
+    domain_packages: &'a PackageInput,
+    selections: &'a [TemporalClockSelection],
+    limits: V2ReadLimits,
+}
+
+impl<'a> SourceRead<'a> {
+    /// The borrow of `read`, which was read against `domain_packages` and
+    /// whose bytes were emitted under `selections`.
+    pub fn new(
+        read: &'a AdmittedPackageRead<'_>,
+        domain_packages: &'a PackageInput,
+        selections: &'a [TemporalClockSelection],
+    ) -> Self {
+        Self {
+            source: read.source(),
+            admitted: read.admitted(),
+            emitted_bytes: read.canonical_bytes().len(),
+            domain_packages,
+            selections,
+            limits: read.effective_limits(),
+        }
+    }
+
+    /// The admitted package.
+    pub fn admitted(&self) -> &'a CheckedPackageV2 {
+        self.admitted
+    }
+
+    /// The admitted package, when emitting `package` under `selections` and
+    /// `emit` and reading those bytes back would repeat this read: the same
+    /// package, domain packages (by identity of the borrowed input) and clock
+    /// selections, bytes within `emit.output_bytes` and the same `i2.*`
+    /// limits. The native-join storage ceiling is not compared,
+    /// since a node lookup performs no native join. `None` otherwise, and the
+    /// caller reads its own, so each of its limits still applies.
+    pub fn admitted_for(
+        &self,
+        package: &CheckedPackage,
+        domain_packages: &PackageInput,
+        selections: &[TemporalClockSelection],
+        emit: EmitLimits,
+    ) -> Option<&'a CheckedPackageV2> {
+        let asked = V2ReadLimits {
+            storage: self.limits.storage,
+            ..emit.read_limits()
+        };
+        let fits = u64::try_from(self.emitted_bytes).is_ok_and(|bytes| bytes <= emit.output_bytes);
+        (std::ptr::eq(self.source, package)
+            && std::ptr::eq(self.domain_packages, domain_packages)
+            && self.selections == selections
+            && self.limits == asked
+            && fits)
+            .then_some(self.admitted)
+    }
+}
+
 /// A successful I2 read retained with the package that emitted its bytes.
 ///
 /// This is the only constructor path for a reader-backed evaluation view;
@@ -1426,9 +1552,9 @@ impl AdmittedPackageRead<'_> {
         hold_closure(self.source, &mut held);
         let dependencies = held
             .iter()
-            .map(|(identity, source)| {
+            .map(|(identity, (_, linked))| {
                 let admitted = self.dependencies.package(identity).ok_or_else(fault)?;
-                let emission = source.remembered_emission().ok_or_else(fault)?;
+                let emission = linked.ok_or_else(fault)?;
                 Ok((admitted, emission))
             })
             .collect::<Result<Vec<_>, ViewFailure>>()?;
@@ -1564,16 +1690,19 @@ pub fn supply_closure(
     .supply(package, evidence)
 }
 
-/// Every package of `package`'s dependency closure, by recomputed
-/// library name.
-fn hold_closure<'p>(
-    package: &'p CheckedPackage,
-    held: &mut BTreeMap<LibraryName, &'p CheckedPackage>,
-) {
-    let mut pending = vec![package];
+/// One library of a closure: its checked package, and the emission the
+/// closure's root linked it at.
+type HeldLibrary<'p> = (&'p CheckedPackage, Option<&'p Emission>);
+
+/// Every library of `root`'s dependency closure, by recomputed library name,
+/// as `root` linked it.
+#[implements("FR-640-AC-17")]
+fn hold_closure<'p>(root: &'p CheckedPackage, held: &mut BTreeMap<LibraryName, HeldLibrary<'p>>) {
+    let mut pending = vec![root];
     while let Some(package) = pending.pop() {
         for (id, dependency) in package.dependencies() {
-            if held.insert(id.clone(), dependency).is_none() {
+            let library = (&**dependency, root.dependency_emission(id));
+            if held.insert(id.clone(), library).is_none() {
                 pending.push(dependency);
             }
         }
@@ -1583,7 +1712,7 @@ fn hold_closure<'p>(
 /// One [`read_import_view`] call's reads: each package of the closure is
 /// admitted at most once.
 struct ClosureReader<'p> {
-    held: BTreeMap<LibraryName, &'p CheckedPackage>,
+    held: BTreeMap<LibraryName, HeldLibrary<'p>>,
     domain_packages: &'p fsl_semantics::model::intake::PackageInput,
     admitted: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
     limits: V2ReadLimits,
@@ -1591,15 +1720,17 @@ struct ClosureReader<'p> {
 }
 
 impl ClosureReader<'_> {
-    /// `package`, emitted and read under `identity`, with its closure's
-    /// admitted packages supplied first.
+    /// `package` read under `identity` from the emission it was linked at,
+    /// emitted when none was, with its closure's admitted packages supplied
+    /// first.
     fn read(
         &mut self,
         package: &CheckedPackage,
+        linked: Option<&Emission>,
         identity: LibraryName,
     ) -> Result<V2Read, ImportViewRefusal> {
         let fresh;
-        let emission = match package.remembered_emission() {
+        let emission = match linked {
             Some(emission) => emission,
             None => {
                 fresh = emit_checked(package, self.emit).map_err(|refusal| {
@@ -1691,7 +1822,7 @@ impl ClosureReader<'_> {
             if self.admitted.contains_key(&identity) {
                 continue;
             }
-            let held =
+            let (held, linked) =
                 *self
                     .held
                     .get(&identity)
@@ -1707,7 +1838,7 @@ impl ClosureReader<'_> {
                 }
                 continue;
             }
-            let read = self.read(held, identity.clone())?;
+            let read = self.read(held, linked, identity.clone())?;
             self.admitted.insert(identity, read.admitted);
         }
         Ok(())

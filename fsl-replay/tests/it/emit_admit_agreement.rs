@@ -6,6 +6,9 @@
 //! source through S1 to S4 lives in `fsl-replay`, which sits above `fsl-package`, so the
 //! suite lives here.
 //!
+//! Protocol-form generators exercise the cases that were previously outside the typed-value
+//! generator. Their shared spine uses the config-version model fixture, so the checked source,
+//! emitted bytes and strict reader all see the same selected model.
 //! Exclusions (generator forms the suite leaves out until the ticket fixing each lands):
 //! QSL-1142 (a FIFO channel with a value-type key, reader rule `equality_stable`) and
 //! QSL-1903 (a protocol capture initializer with a divisor that may be zero, FR-381).
@@ -15,10 +18,16 @@
 //! `value_key_fifo_agrees`, `unproved_divisor_in_capture_is_refused_by_both`,
 //! `whole_model_role_agrees`) need protocol and model unit generators that QSL-2054 does not
 //! provide and are not written here.
+
 use std::collections::BTreeMap;
 
+#[path = "../../../tests/support/catalog_bound_mutations.rs"]
+#[allow(dead_code)]
+mod catalog_bound_mutations;
+
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
+    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageV2,
 };
 use filament_exact::Cancel;
 use fsl_bench::prop::{self, near_miss, unit};
@@ -29,10 +38,26 @@ use fsl_replay::spine::{
 use ix_trace_rs::trace;
 use proptest::prelude::*;
 
+const CONFIG_MODEL: &[u8] =
+    include_bytes!("../../../examples/config-version/model.semantic-ir.json");
+
 fn emit(source: &str) -> Result<EmittedUnit, FrontEndFailure> {
+    emit_with_model_documents(source, &[])
+}
+
+fn emit_with_config_model(source: &str) -> Result<EmittedUnit, FrontEndFailure> {
+    emit_with_model_documents(source, &[CONFIG_MODEL])
+}
+
+fn emit_with_model_documents(
+    source: &str,
+    model_documents: &[&[u8]],
+) -> Result<EmittedUnit, FrontEndFailure> {
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("agent-ix", "emit-admit");
     let limits = SpineLimits::default();
+    let packages = fsl_semantics::model::intake::package_input(model_documents.iter().copied())
+        .expect("the supplied model documents admit");
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -43,7 +68,7 @@ fn emit(source: &str) -> Result<EmittedUnit, FrontEndFailure> {
         &cancel,
     )?
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)?.into_value();
+    let models = spine::select(&parsed, &packages, limits.model, &cancel)?.into_value();
     let checked = spine::check(
         &parsed,
         "emit-admit".into(),
@@ -56,12 +81,75 @@ fn emit(source: &str) -> Result<EmittedUnit, FrontEndFailure> {
     Ok(spine::package(&checked, PackageLimits::default(), &cancel)?.into_value())
 }
 
+fn protocol_source(members: &str) -> String {
+    format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile p = \"filament.protocol.finite-global/v1\";\n\
+         model M = \"example/config-version\";\n\
+         protocol Flow using p over (input: M::ConfigVersion) on origin {{\n\
+             role Buyer on M::ConfigVersion;\n\
+             role Seller on M::ConfigVersion;\n\
+             {members}\n\
+             run sequence Main {{ }}\n\
+             finish End as (outcome: Boolean) {{ true }};\n\
+         }}\n"
+    )
+}
+
+fn protocol_capture_source(capture: &str) -> String {
+    format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile p = \"filament.protocol.finite-global/v1\";\n\
+         model M = \"example/config-version\";\n\
+         protocol Flow using p over (input: M::ConfigVersion) on each (x: M::VersionNumber) when (true) {{\n\
+             {capture}\n\
+             role Buyer on M::ConfigVersion;\n\
+             role Seller on M::ConfigVersion;\n\
+             run sequence Main {{ }}\n\
+             finish End as (outcome: Boolean) {{ true }};\n\
+         }}\n"
+    )
+}
+
+fn admit_with_catalog(
+    bytes: &[u8],
+    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+    limits: fsl_package::V2ReadLimits,
+) -> Result<CheckedPackageV2, fsl_package::PackageAdmissionRefusal> {
+    let evidence = fsl_package::checked_package_evidence(
+        &fsl_semantics::model::intake::PackageInput::new(),
+        &BTreeMap::new(),
+    )
+    .expect("empty evidence admits");
+    let mut budget = limits
+        .native_join_limits()
+        .budget()
+        .with_read_storage_limit(u64::MAX);
+    fsl_package::admit_checked_package_with_catalog(bytes, &evidence, catalog, limits, &mut budget)
+}
+
 fn read(emitted: &EmittedUnit) -> CheckedPackageDispatchResult {
+    let mut evidence = emitted.evidence().clone();
+    evidence
+        .insert_domain_package_document("example/config-version", CONFIG_MODEL)
+        .expect("the selected model is supplied to the strict reader");
     read_checked_package(
         emitted.package().bytes(),
         CheckedPackageReadLimits::bounded(),
-        emitted.evidence(),
+        &evidence,
     )
+}
+
+fn catalog_free_evidence(bytes: &[u8]) -> CheckedPackageEvidence {
+    let package: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+    let mut evidence = CheckedPackageEvidence::new();
+    for feature in package["lock"]["required_features"]
+        .as_array()
+        .expect("required features")
+    {
+        evidence.support_feature(feature.as_str().expect("feature identity"));
+    }
+    evidence
 }
 
 /// Provenance: QSL-2062 P1. A unit the checker accepts is emitted and the strict reader admits it.
@@ -80,6 +168,164 @@ fn checker_accepted_units_are_emitted_and_admitted() {
                 CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
                 other => Err(TestCaseError::fail(format!("reader: {other:?}\n{source}"))),
             }
+        },
+    )
+    .unwrap();
+}
+
+/// FR-880-AC-10: generated bounded channel payloads survive checking, emission and strict read.
+#[test]
+#[trace("TC-2503", "FR-880-AC-10", "FSpec-FR-726-AC-1")]
+fn bounded_channel_payloads_agree() {
+    prop::run(
+        "bounded_channel_payloads_agree",
+        prop::config(256),
+        &unit::bounded_channel_payloads(),
+        |payload| {
+            let source = protocol_source(&format!(
+                "channel Channel from Buyer to Seller carries {payload} ordering unordered \
+                 delivery unknown capacity 4 overflow block;"
+            ));
+            let emitted = emit_with_config_model(&source).map_err(|error| {
+                TestCaseError::fail(format!("checker or emitter: {error:?}\n{source}"))
+            })?;
+            match read(&emitted) {
+                CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
+                other => Err(TestCaseError::fail(format!(
+                    "strict reader: {other:?}\n{source}"
+                ))),
+            }
+        },
+    )
+    .unwrap();
+}
+
+/// FR-881-AC-2: a model-owned value type used as a FIFO key is admitted on both sides.
+#[test]
+#[trace("TC-2504", "FR-881-AC-2", "FSpec-FR-726-AC-2")]
+fn value_key_fifo_agrees() {
+    prop::run(
+        "value_key_fifo_agrees",
+        prop::config(256),
+        &unit::fifo_value_key_names(),
+        |channel| {
+            let source = protocol_source(&format!(
+                "channel {channel} from Buyer to Seller carries M::VersionNumber \
+                 ordering fifo by (key: M::VersionNumber) {{ key }} \
+                 delivery unknown capacity 4 overflow block;"
+            ));
+            let emitted = emit_with_config_model(&source).map_err(|error| {
+                TestCaseError::fail(format!("checker or emitter: {error:?}\n{source}"))
+            })?;
+            match read(&emitted) {
+                CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
+                other => Err(TestCaseError::fail(format!(
+                    "strict reader: {other:?}\n{source}"
+                ))),
+            }
+        },
+    )
+    .unwrap();
+}
+
+/// FR-381-AC-3 / TC-1057: an unproved divisor in a protocol capture is refused
+/// by the checker before emission, so no bytes reach the strict reader. The
+/// shared missing-import case below checks a refusal code at both boundaries.
+#[test]
+#[trace("FR-381-AC-3", "TC-1057")]
+fn unproved_divisor_in_capture_is_refused_before_emission() {
+    prop::run(
+        "unproved_divisor_in_capture_is_refused_before_emission",
+        prop::config(256),
+        &unit::unproved_capture_dividends(),
+        |dividend| {
+            let source = protocol_capture_source(&format!(
+                "capture remainder: Boolean = {dividend} mod (1 - 1) >= 0;"
+            ));
+            let failure = emit_with_config_model(&source).expect_err("capture must be refused");
+            let refusal = failure.into_refused().map_err(|stopped| {
+                TestCaseError::fail(format!(
+                    "not a typed checker refusal: {stopped:?}\n{source}"
+                ))
+            })?;
+            prop_assert_eq!(
+                refusal.code().as_str(),
+                "undefined_expression",
+                "{:?}\n{}",
+                refusal,
+                source
+            );
+            prop_assert_eq!(refusal.cause(), Some("unproved-nonzero"), "{}", source);
+            Ok(())
+        },
+    )
+    .unwrap();
+
+    let safe_divisor = protocol_capture_source("capture remainder: Boolean = 6 mod 2 >= 0;");
+    let failure = emit_with_config_model(&safe_divisor)
+        .expect_err("integer mod with a proved nonzero divisor remains profile-prohibited");
+    let refusal = failure
+        .into_refused()
+        .expect("the profile prohibition is a typed refusal");
+    assert_eq!(refusal.code().as_str(), "unsupported_construct");
+}
+
+/// FR-383-AC-68 / TC-2020: a static role on the selected whole model survives S4 and I2.
+#[test]
+#[trace("FR-383-AC-68", "TC-2020", "FSpec-FR-465-AC-13")]
+fn whole_model_role_agrees() {
+    prop::run(
+        "whole_model_role_agrees",
+        prop::config(256),
+        &unit::whole_model_role_names(),
+        |role| {
+            let source = protocol_source(&format!("role {role} on M;"));
+            let emitted = emit_with_config_model(&source).map_err(|error| {
+                TestCaseError::fail(format!("checker or emitter: {error:?}\n{source}"))
+            })?;
+            match read(&emitted) {
+                CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
+                other => Err(TestCaseError::fail(format!(
+                    "strict reader: {other:?}\n{source}"
+                ))),
+            }
+        },
+    )
+    .unwrap();
+}
+
+/// QSL-2062 P2: the same missing model import receives `missing_import` from
+/// checking and strict package reading.
+#[test]
+#[trace("FR-060-AC-7", "TC-908")]
+fn shared_form_refusal_codes_agree() {
+    prop::run(
+        "shared_form_refusal_codes_agree",
+        prop::config(256),
+        &unit::whole_model_role_names(),
+        |role| {
+            let source = protocol_source(&format!("role {role} on M;"));
+            let checker_refusal = emit(&source)
+                .expect_err("the source selects a missing model package")
+                .into_refused()
+                .map_err(|stopped| TestCaseError::fail(format!("not typed: {stopped:?}")))?;
+            let emitted = emit_with_config_model(&source).map_err(|failure| {
+                TestCaseError::fail(format!("fixture package did not emit: {failure:?}"))
+            })?;
+            let reader_refusal = match read_checked_package(
+                emitted.package().bytes(),
+                CheckedPackageReadLimits::bounded(),
+                emitted.evidence(),
+            ) {
+                CheckedPackageDispatchResult::Refused(refusal) => refusal,
+                other => return Err(TestCaseError::fail(format!("reader admitted: {other:?}"))),
+            };
+            prop_assert_eq!(checker_refusal.code(), fsl_foundation::Code::MissingImport);
+            prop_assert_eq!(
+                reader_refusal.code,
+                filament_contract_model::CheckedPackageRefusalCode::MissingImport
+            );
+            Ok(())
         },
     )
     .unwrap();
@@ -112,9 +358,14 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
     )
     .expect("parse unit")
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)
-        .expect("select models")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &cancel,
+    )
+    .expect("select models")
+    .into_value();
     let law = fsl_replay::admit_integer_division(
         &[fsl_replay::DefinitionRole::IntegerDivisionFloor.reference()],
         None,
@@ -135,7 +386,8 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
         .expect("emit package")
         .into_value();
     let floor_identity = fsl_replay::DefinitionRole::IntegerDivisionFloor.identity();
-    let ceiling_identity = "filament.value.integer-division.ceiling/v1";
+    let alternate_identity = fsl_replay::DefinitionRole::IntegerDivisionTruncating.identity();
+    let unlisted_identity = "filament.value.integer-division.ceiling/v1";
     let original: serde_json::Value =
         serde_json::from_slice(emitted.package().bytes()).expect("emitted JSON");
     let floor_row = original["lock"]["definition_selections"]
@@ -149,83 +401,90 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
         .expect("floor law authority")
         .to_owned();
 
-    fn replace_pair(
-        value: &mut serde_json::Value,
-        old_authority: &str,
-        old_identity: &str,
-        new_authority: &str,
-        new_identity: &str,
-    ) -> usize {
-        match value {
-            serde_json::Value::Object(object) => {
-                let matched = object.get("authority").and_then(serde_json::Value::as_str)
-                    == Some(old_authority)
-                    && object.get("identity").and_then(serde_json::Value::as_str)
-                        == Some(old_identity);
-                if matched {
-                    object.insert("authority".to_owned(), new_authority.into());
-                    object.insert("identity".to_owned(), new_identity.into());
-                }
-                usize::from(matched)
-                    + object
-                        .values_mut()
-                        .map(|child| {
-                            replace_pair(
-                                child,
-                                old_authority,
-                                old_identity,
-                                new_authority,
-                                new_identity,
-                            )
-                        })
-                        .sum::<usize>()
-            }
-            serde_json::Value::Array(values) => values
-                .iter_mut()
-                .map(|child| {
-                    replace_pair(
-                        child,
-                        old_authority,
-                        old_identity,
-                        new_authority,
-                        new_identity,
-                    )
-                })
-                .sum(),
-            _ => 0,
-        }
-    }
-
     let mut paired = original.clone();
     assert!(
-        replace_pair(
+        catalog_bound_mutations::replace_definition_pair(
             &mut paired,
             &floor_authority,
             floor_identity,
             &floor_authority,
-            ceiling_identity,
+            alternate_identity,
         ) >= 2,
         "lock selection and operation-law definition are changed together"
     );
     let bytes = serde_json::to_vec(&paired).expect("serialize paired mutation");
-    let admitted = match read_checked_package(
-        &bytes,
-        CheckedPackageReadLimits::bounded(),
-        emitted.evidence(),
-    ) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => package,
-        other => panic!("strict reader refused paired law mutation: {other:?}"),
-    };
+    let evidence = catalog_free_evidence(emitted.package().bytes());
+    assert!(matches!(
+        read_checked_package(
+            emitted.package().bytes(),
+            CheckedPackageReadLimits::bounded(),
+            &evidence,
+        ),
+        CheckedPackageDispatchResult::AdmittedV2(_)
+    ));
+    let admitted =
+        match read_checked_package(&bytes, CheckedPackageReadLimits::bounded(), &evidence) {
+            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            other => panic!("strict reader refused paired law mutation: {other:?}"),
+        };
     let retained = admitted
         .lock()
         .definition_selections
         .iter()
-        .find(|row| row.identity.as_ref() == ceiling_identity)
+        .find(|row| row.identity.as_ref() == alternate_identity)
         .expect("strict reader retains altered selection pair");
     assert_eq!(retained.authority.as_ref(), floor_authority);
-    assert_eq!(retained.identity.as_ref(), ceiling_identity);
+    assert_eq!(retained.identity.as_ref(), alternate_identity);
     let graph = serde_json::to_value(admitted.graph()).expect("admitted graph");
-    assert!(contains_pair(&graph, &floor_authority, ceiling_identity));
+    assert!(contains_pair(&graph, &floor_authority, alternate_identity));
+
+    let mut unlisted_pair = original.clone();
+    assert!(
+        catalog_bound_mutations::replace_definition_pair(
+            &mut unlisted_pair,
+            &floor_authority,
+            floor_identity,
+            &floor_authority,
+            unlisted_identity,
+        ) >= 2,
+        "the unlisted law is paired in the lock and operation"
+    );
+    let unlisted_bytes = serde_json::to_vec(&unlisted_pair).expect("serialize unlisted pair");
+    let refusal = match read_checked_package(
+        &unlisted_bytes,
+        CheckedPackageReadLimits::bounded(),
+        emitted.evidence(),
+    ) {
+        CheckedPackageDispatchResult::Refused(refusal) => refusal,
+        other => panic!("catalog-bound reader admitted unlisted law: {other:?}"),
+    };
+    assert_eq!(
+        refusal.code,
+        filament_contract_model::CheckedPackageRefusalCode::InvalidPackage
+    );
+    assert_eq!(
+        refusal.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::OperationLawMismatch)
+    );
+    let catalog_refusal = admit_with_catalog(
+        &unlisted_bytes,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        fsl_package::V2ReadLimits::bounded(u64::MAX),
+    )
+    .expect_err("paired uncatalogued law mutation must retain its operation-law refusal");
+    assert_eq!(catalog_refusal.code, fsl_foundation::Code::InvalidPackage);
+    assert_eq!(
+        catalog_refusal.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::OperationLawMismatch)
+    );
+    assert!(
+        catalog_refusal
+            .pointer
+            .as_deref()
+            .is_some_and(|path| path.ends_with("/operation/laws/0/definition")),
+        "{}",
+        catalog_refusal.pointer.as_deref().unwrap_or("<no pointer>")
+    );
 
     let mut lock_only = original;
     let row = lock_only["lock"]["definition_selections"]
@@ -234,13 +493,10 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
         .iter_mut()
         .find(|row| row["identity"] == floor_identity)
         .expect("floor law row");
-    row["identity"] = ceiling_identity.into();
+    row["identity"] = alternate_identity.into();
     let bytes = serde_json::to_vec(&lock_only).expect("serialize lock-only mutation");
-    let refusal = match read_checked_package(
-        &bytes,
-        CheckedPackageReadLimits::bounded(),
-        emitted.evidence(),
-    ) {
+    let refusal = match read_checked_package(&bytes, CheckedPackageReadLimits::bounded(), &evidence)
+    {
         CheckedPackageDispatchResult::Refused(refusal) => refusal,
         other => panic!("strict reader admitted lock-only mutation: {other:?}"),
     };
@@ -251,6 +507,113 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
     assert_eq!(
         refusal.cause,
         Some(filament_contract_model::CheckedPackageRefusalCause::OperationLawUnselected)
+    );
+}
+
+/// FR-110-AC-16: a catalog-bound package read locates an unknown law at its lock row.
+#[test]
+#[trace("FR-110-AC-16", "TC-3217")]
+fn catalog_bound_package_reader_rejects_unknown_law_at_lock_row() {
+    const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile d = \"filament.value.integer-division.floor/v1\";\nfunction q using v(a: Int[-7,7], b: Int[1,3]): Int[-7,7] pure { a div b }\n";
+    let emitted = emit(SOURCE).expect("emit floor law package");
+    admit_with_catalog(
+        emitted.package().bytes(),
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        fsl_package::V2ReadLimits::bounded(u64::MAX),
+    )
+    .expect("the unchanged floor package remains admitted");
+    let mut value: serde_json::Value =
+        serde_json::from_slice(emitted.package().bytes()).expect("package JSON");
+    let selections = value["lock"]["definition_selections"]
+        .as_array_mut()
+        .expect("definition selections");
+    let (index, row) = selections
+        .iter_mut()
+        .enumerate()
+        .find(|(_, row)| {
+            row["identity"] == fsl_replay::DefinitionRole::IntegerDivisionFloor.identity()
+        })
+        .expect("floor law row");
+    row["identity"] = "filament.value.integer-division.ceiling/v1".into();
+    let bytes = serde_json::to_vec(&value).expect("serialize lock-only mutation");
+    let refusal = admit_with_catalog(
+        &bytes,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        fsl_package::V2ReadLimits::bounded(u64::MAX),
+    )
+    .expect_err("unknown law must be refused by the catalog-bound reader");
+    assert_eq!(refusal.code, fsl_foundation::Code::UnknownProfile);
+    assert_eq!(
+        refusal.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::UnsupportedSelection)
+    );
+    assert_eq!(
+        refusal.pointer.as_deref(),
+        Some(format!("/lock/definition_selections/{index}").as_str())
+    );
+
+    let mut two_defects = value.clone();
+    assert_ne!(index, 0, "the floor law follows the header selections");
+    two_defects["lock"]["definition_selections"][0]["identity"] =
+        "test:uncatalogued-first-row".into();
+    two_defects["lock"]["definition_selections"][index]["authority"] = "another-authority".into();
+    let bytes = serde_json::to_vec(&two_defects).expect("serialize two defects");
+    let refusal = admit_with_catalog(
+        &bytes,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        fsl_package::V2ReadLimits::bounded(u64::MAX),
+    )
+    .expect_err("the first bad definition row must win");
+    assert_eq!(refusal.code, fsl_foundation::Code::UnknownProfile);
+    assert_eq!(
+        refusal.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::UnsupportedSelection)
+    );
+    assert_eq!(
+        refusal.pointer.as_deref(),
+        Some("/lock/definition_selections/0")
+    );
+
+    let mut wrong_authority = value.clone();
+    wrong_authority["lock"]["definition_selections"][index]["authority"] =
+        "another-authority".into();
+    let bytes = serde_json::to_vec(&wrong_authority).expect("serialize authority mutation");
+    let refusal = admit_with_catalog(
+        &bytes,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        fsl_package::V2ReadLimits::bounded(u64::MAX),
+    )
+    .expect_err("unknown law authority must be refused");
+    assert_eq!(refusal.code, fsl_foundation::Code::UnknownProfile);
+    assert_eq!(
+        refusal.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::UnsupportedSelection)
+    );
+    assert_eq!(
+        refusal.pointer.as_deref(),
+        Some(format!("/lock/definition_selections/{index}").as_str())
+    );
+
+    let mut wrong_role = value;
+    wrong_role["lock"]["definition_selections"][index]["identity"] =
+        fsl_semantics::value::layer::HeaderLayer::ValueComplete
+            .identity()
+            .into();
+    let bytes = serde_json::to_vec(&wrong_role).expect("serialize layer-role mutation");
+    let refusal = admit_with_catalog(
+        &bytes,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        fsl_package::V2ReadLimits::bounded(u64::MAX),
+    )
+    .expect_err("layer identity in a law row must be refused");
+    assert_eq!(refusal.code, fsl_foundation::Code::UnknownProfile);
+    assert_eq!(
+        refusal.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::WrongSelectionRole)
+    );
+    assert_eq!(
+        refusal.pointer.as_deref(),
+        Some(format!("/lock/definition_selections/{index}").as_str())
     );
 }
 
@@ -381,7 +744,14 @@ fn corrupted_package_is_refused() {
             CheckedPackageDispatchResult::AdmittedV2(package) => {
                 if format!("{package:?}") == original {
                     same += 1;
-                    eprintln!("admitted although corrupted, reads back equal, at {at}: {:?} -> {:?} in {:?}", bytes[at] as char, corrupt[at] as char, String::from_utf8_lossy(&bytes[at.saturating_sub(40)..(at + 40).min(bytes.len())]));
+                    eprintln!(
+                        "admitted although corrupted, reads back equal, at {at}: {:?} -> {:?} in {:?}",
+                        bytes[at] as char,
+                        corrupt[at] as char,
+                        String::from_utf8_lossy(
+                            &bytes[at.saturating_sub(40)..(at + 40).min(bytes.len())]
+                        )
+                    );
                 } else {
                     different.push((at, corrupt));
                 }

@@ -131,7 +131,7 @@ fn equality_package(
         let mut package_declarations = PackageDeclarations::new(
             source(),
             "fsl-bench",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         package_declarations.types =
             TypeEnvironment::new(declarations, []).expect("FR-143 admits the records");

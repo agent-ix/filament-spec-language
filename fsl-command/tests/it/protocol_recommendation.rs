@@ -6,6 +6,17 @@ use serde_json::{json, Value};
 
 use crate::cli_contract::{analyze, Case};
 
+/// FSpec closes a step's `State` to `key`, the unpadded base64url of the
+/// state's canonical bytes.
+fn decoded_state(post_state: &Value) -> Value {
+    use base64::Engine;
+    assert_eq!(post_state, &json!({"key": post_state["key"]}));
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(post_state["key"].as_str().expect("a state key"))
+        .expect("unpadded base64url");
+    serde_json::from_slice(&bytes).expect("canonical state bytes")
+}
+
 const SOURCE: &str = include_str!("../../../examples/protocol-recommendation/workflow.native");
 const REQUEST: &str = include_str!("../../../examples/protocol-recommendation/analyze.json");
 const SNAPSHOT: &[u8] = include_bytes!("../../../examples/protocol-recommendation/start.json");
@@ -119,7 +130,7 @@ fn a_recommendation_reaches_the_analyze_counterexample() {
         operation,
         json!({"package": "test/counter", "node": "ix://test/counter/Counter/inc"})
     );
-    assert_eq!(recommendation["receiver"]["identity"], "counter");
+    assert_eq!(recommendation["receiver"]["identity"], "636f756e746572");
     assert_eq!(recommendation["arguments"], json!([]));
     for forbidden in ["post_state", "result", "effect"] {
         assert!(recommendation.get(forbidden).is_none(), "{recommendation}");
@@ -133,13 +144,54 @@ fn a_recommendation_reaches_the_analyze_counterexample() {
         item["exploration"]["transitions"], "2",
         "one recommendation per application, regardless of possible post-states: {item}"
     );
-    let semantic = |index: usize| &prefix[index]["post_state"]["state"]["semantic"];
+    let semantic = |index: usize| decoded_state(&prefix[index]["post_state"])["semantic"].clone();
     let field = |index: usize| {
         semantic(index)["entries"][0]["value"]["entries"][0]["value"]["fields"][0]["value"]["value"]
             .clone()
     };
     assert_eq!(field(0), "0", "recommendation leaves the supplied value");
     assert_eq!(field(1), "1", "Seller's attempt writes the model value");
+}
+
+/// FSpec FR-181-AC-21: every object reference a protocol step writes, the
+/// recommendation's receiver and the attempt's receiver, is the typed
+/// reference with a lowercase hexadecimal identity.
+#[test]
+#[trace("TC-2066", "FR-741-AC-7")]
+fn every_protocol_step_reference_has_a_hex_identity() {
+    fn references<'v>(value: &'v Value, found: &mut Vec<&'v Value>) {
+        match value {
+            Value::Object(members) => {
+                if members.get("type") == Some(&json!("reference")) {
+                    found.push(value);
+                }
+                members
+                    .values()
+                    .for_each(|member| references(member, found));
+            }
+            Value::Array(elements) => elements.iter().for_each(|member| references(member, found)),
+            _ => {}
+        }
+    }
+    let outcome = run(SOURCE);
+    assert_eq!(outcome.exit, 10, "{}", outcome.document);
+    let prefix = &outcome.document["items"][0]["counterexample"]["prefix"];
+    let mut found = Vec::new();
+    references(prefix, &mut found);
+    assert!(
+        found.len() >= 2,
+        "a recommendation and an attempt receiver: {prefix}"
+    );
+    for reference in found {
+        let identity = reference["identity"].as_str().expect("an identity");
+        assert!(
+            identity.len() % 2 == 0
+                && identity
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+            "{reference}"
+        );
+    }
 }
 
 /// A selected postcondition that admits no post-state cannot disable advice.
@@ -214,7 +266,10 @@ fn a_replicated_auditor_recommendation_names_its_actor() {
         .find(|transition| transition["step"] == "recommend")
         .expect("replicated recommendation");
     assert_eq!(transition["recommendation"]["actor"]["type"], "reference");
-    assert_eq!(transition["recommendation"]["actor"]["identity"], "counter");
+    assert_eq!(
+        transition["recommendation"]["actor"]["identity"],
+        "636f756e746572"
+    );
     assert_eq!(transition["recommendation"]["actor"], transition["actor"]);
     assert_eq!(transition["recommendation"]["instance"], "0");
 }

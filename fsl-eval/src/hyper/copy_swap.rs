@@ -25,15 +25,18 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::hyper::{CopyGenerator, CopyGroup};
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::IdentityLimits;
-use fsl_semantics::check::{CheckedHyperClause, CopyGenerator, CopyGroup, FormulaNodeId};
+use filament_semantic_value::identity_limits::IdentityLimits;
 
 use crate::automaton::AutomatonError;
 use crate::hyper::product::{Halt, HyperKey, HyperProduct, HyperState, Property};
 use crate::simulation::{
     EncodingRefusal, ExpansionStop, Permutation, SymmetryClass, SymmetryGroup,
 };
+
+pub use fsl_semantics::evaluator::fairness_preserving_copy_group;
 
 /// The population whose "keys" are a clause's trace variables.
 pub fn copy_population() -> DeclarationKey {
@@ -43,46 +46,12 @@ pub fn copy_population() -> DeclarationKey {
     }
 }
 
-/// The compiler's copy group restricted to classes without fairness.
-/// A fair variable must retain its own slot throughout a concrete behaviour.
-pub fn fairness_preserving_copy_group(clause: &CheckedHyperClause) -> CopyGroup {
-    let group = clause.copy_group();
-    let quantifiers = clause.quantifiers();
-    let fair = |name: &str| {
-        quantifiers
-            .iter()
-            .any(|quantifier| quantifier.variable == name && !quantifier.fairness.is_empty())
-    };
-    let classes: Vec<Vec<String>> = group
-        .classes
-        .iter()
-        .filter(|class| !class.iter().any(|name| fair(name)))
-        .cloned()
-        .collect();
-    let kept = |position: usize| {
-        quantifiers.get(position).is_some_and(|quantifier| {
-            classes
-                .iter()
-                .any(|class| class.contains(&quantifier.variable))
-        })
-    };
-    CopyGroup {
-        generators: group
-            .generators
-            .iter()
-            .filter(|generator| kept(generator.first))
-            .cloned()
-            .collect(),
-        classes,
-    }
-}
-
 /// The symmetry group of `copy`: one class of trace variables for each class
 /// of swappable variables.
 pub fn copy_symmetry(copy: &CopyGroup) -> SymmetryGroup {
     SymmetryGroup {
         classes: copy
-            .classes
+            .classes()
             .iter()
             .map(|class| {
                 let mut keys = class.clone();
@@ -115,7 +84,7 @@ impl CopySwap {
     pub(super) fn new(inputs: &CopySwapInputs<'_>) -> Self {
         Self {
             variables: inputs.variables.iter().map(|v| (*v).to_owned()).collect(),
-            generators: inputs.group.generators.clone(),
+            generators: inputs.group.generators().to_vec(),
         }
     }
 }
@@ -134,7 +103,7 @@ impl OrbitMember {
     /// This member after `generator` exchanges its two variables.
     fn after_exchange(&self, generator: &CopyGenerator, state: HyperState, key: Vec<u8>) -> Self {
         let mut positions = self.positions.clone();
-        positions.swap(generator.first, generator.second);
+        positions.swap(generator.first(), generator.second());
         Self {
             state,
             key,
@@ -230,7 +199,8 @@ impl HyperProduct<'_, '_> {
             .collect::<Result<Vec<_>, _>>()?;
         let property_key = self.property_key(&member.state.property);
         let state = HyperState::new(components, member.state.property.clone())
-            .with_property_key(property_key);
+            .with_property_key(property_key)
+            .with_reading_of(&member.state);
         let key = self.key_bytes(&state)?;
         Ok(member.after_renaming(generator, state, key))
     }
@@ -244,7 +214,7 @@ impl HyperProduct<'_, '_> {
         generator: &CopyGenerator,
     ) -> Result<OrbitMember, ExpansionStop> {
         let mut components = member.state.components.clone();
-        components.swap(generator.first, generator.second);
+        components.swap(generator.first(), generator.second());
         let property = match &member.state.property {
             Property::After(at) => {
                 let exchanged = self.automaton.borrow_mut().exchange(*at, index);
@@ -265,7 +235,9 @@ impl HyperProduct<'_, '_> {
             }
         };
         let property_key = self.property_key(&property);
-        let state = HyperState::new(components, property).with_property_key(property_key);
+        let state = HyperState::new(components, property)
+            .with_property_key(property_key)
+            .with_reading_of(&member.state);
         let key = self.key_bytes(&state)?;
         Ok(member.after_exchange(generator, state, key))
     }
@@ -281,7 +253,7 @@ impl HyperProduct<'_, '_> {
         atoms
             .iter()
             .position(|known| *known == atom)
-            .and_then(|index| generator.atoms.get(index))
+            .and_then(|index| generator.atoms().get(index))
             .and_then(|image| atoms.get(*image))
             .copied()
             .ok_or_else(|| self.fault("an-undefined-atom-is-an-atom-of-the-body"))
@@ -314,9 +286,9 @@ impl HyperProduct<'_, '_> {
             }
             for generator in &swap.generators {
                 let mut moved = held.clone();
-                moved.swap(generator.first, generator.second);
+                moved.swap(generator.first(), generator.second());
                 if seen.insert(moved.clone()) {
-                    let read = generator.atoms.iter().map(|a| letters[*a]).collect();
+                    let read = generator.atoms().iter().map(|a| letters[*a]).collect();
                     elements.push((moved, read));
                 }
             }

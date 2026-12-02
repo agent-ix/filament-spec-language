@@ -6,8 +6,10 @@ use filament_semantic_value::catalog::Category;
 use std::collections::BTreeMap;
 
 use filament_exact::{Identifier, Integer, ScalarLimits};
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
-use fsl_foundation::{Code, SourceIdentity};
+use filament_semantic_value::bound::DomainKey;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
+use fsl_foundation::{Code, Setting, SettingLimits, SourceIdentity};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
@@ -17,7 +19,7 @@ use crate::proof_result::{InconclusiveCause, TerminalValue};
 use crate::request::StateEnvironment;
 use crate::result::{InputSettlement, WitnessSettlement};
 use crate::scalar::{ScalarOutcome, ValueIdentity};
-use crate::spine::{ComposedUnit, SpineLimits, SpineStage, compose};
+use crate::spine::{compose, ComposedUnit, SpineLimits, SpineStage};
 use crate::witness::{CanonicalAssignment, Witness, WitnessValue};
 
 #[path = "../../../tests/support/admitted_charge.rs"]
@@ -166,6 +168,8 @@ fn request(
     function: QualifiedName,
     source: ReplaySource,
 ) -> ReplayRequestWire {
+    let source_invocation = matches!(&source, ReplaySource::Witness(_) | ReplaySource::Input(_))
+        .then(crate::test_invocation_ref);
     ReplayRequestWire {
         certificate: None,
         profile_selections: vec![],
@@ -177,6 +181,8 @@ fn request(
             declaration_key(compiled, &function),
         ),
         source,
+        invocation: Some(crate::test_invocation_ref()),
+        source_invocation,
         obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
@@ -214,6 +220,162 @@ fn static_subject_after_recompile(wire: ReplayRequestWire) -> crate::spine::Stat
             .expect("emitted replay unit retains a static subject")
     );
     checked
+}
+
+/// TC-737: every S1/S3 setting is copied to its own compile limit, omitted
+/// settings retain literal defaults, and each accounting setting changes
+/// only its matching counter. This unit test is not allowed-path FR coverage.
+#[trace("TC-737")]
+#[test]
+fn tc_737_replay_limits_map_each_stage_and_accounting_setting_independently() {
+    let stage_cases = [
+        (Setting::S1InputBytes, "s1.input_bytes", 900_001, 1_048_576),
+        (Setting::S1Tokens, "s1.tokens", 90_002, 100_000),
+        (Setting::S1Nodes, "s1.nodes", 45_003, 50_000),
+        (Setting::S1WorkUnits, "s1.work_units", 28_000_004, 288),
+        (Setting::S1Diagnostics, "s1.diagnostics", 90_005, 100),
+        (Setting::S3Nodes, "s3.nodes", 90_006, 100_000),
+        (
+            Setting::S3InputBytes,
+            "s3.input_bytes",
+            15_000_007,
+            16_777_216,
+        ),
+        (
+            Setting::S3WorkUnits,
+            "s3.work_units",
+            14_000_008,
+            16_777_216,
+        ),
+        (Setting::S3RationalBits, "s3.rational_bits", 60_009, 65_536),
+        (Setting::S3DecimalScale, "s3.decimal_scale", 3_900, 4_096),
+        (
+            Setting::S3DecimalLiteralScale,
+            "s3.decimal_literal_scale",
+            64_011,
+            65_535,
+        ),
+        (
+            Setting::S3DecimalLiteralScaleTotal,
+            "s3.decimal_literal_scale_total",
+            1_000_012,
+            1_048_576,
+        ),
+    ];
+    let mut stages = crate::request::StageLimits::default();
+    for (_, name, supplied, _) in stage_cases {
+        stages = stages
+            .with_named(name, supplied)
+            .expect("known replay setting");
+    }
+    let stage_only = stages.clone();
+
+    let base = ScalarLimits {
+        integer_bits: 101,
+        decimal_digits: 102,
+        scale_expansion: 103,
+        text_input_bytes: 104,
+        text_scalars: 105,
+        normalized_scalars: 106,
+        unit_edges: 107,
+        value_occurrences: 108,
+        work_units: 109,
+        result_units: 110,
+    };
+    let accounting_cases = [
+        ("accounting.integer_bits", 201),
+        ("accounting.decimal_digits", 202),
+        ("accounting.scale_expansion", 203),
+        ("accounting.text_input_bytes", 204),
+        ("accounting.text_scalars", 205),
+        ("accounting.normalized_scalars", 206),
+        ("accounting.unit_edges", 207),
+        ("accounting.value_occurrences", 208),
+        ("accounting.work_units", 209),
+        ("accounting.result_units", 210),
+    ];
+    for (name, bound) in accounting_cases {
+        stages = stages
+            .with_named(name, bound)
+            .expect("known accounting setting");
+    }
+
+    let limits = request_limits(&stages, base, ReplayLimits::default()).expect("limits map");
+    let spine = limits
+        .spine
+        .bounds()
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    for (setting, _, supplied, _) in stage_cases {
+        assert_eq!(spine.get(&setting), Some(&supplied), "{}", setting.name());
+    }
+    assert_eq!(limits.accounting.0.integer_bits, 201);
+    assert_eq!(limits.accounting.0.decimal_digits, 202);
+    assert_eq!(limits.accounting.0.scale_expansion, 203);
+    assert_eq!(limits.accounting.0.text_input_bytes, 204);
+    assert_eq!(limits.accounting.0.text_scalars, 205);
+    assert_eq!(limits.accounting.0.normalized_scalars, 206);
+    assert_eq!(limits.accounting.0.unit_edges, 207);
+    assert_eq!(limits.accounting.0.value_occurrences, 208);
+    assert_eq!(limits.accounting.0.work_units, 209);
+    assert_eq!(limits.accounting.0.result_units, 210);
+
+    let stage_only = request_limits(&stage_only, base, ReplayLimits::default())
+        .expect("stage limits map without counter entries");
+    assert_eq!(
+        stage_only.accounting.0, base,
+        "stage settings do not alter counters"
+    );
+
+    let mut accounting_only = crate::request::StageLimits::default();
+    for (name, bound) in accounting_cases {
+        accounting_only = accounting_only
+            .with_named(name, bound)
+            .expect("known accounting setting");
+    }
+    let accounting_only = request_limits(&accounting_only, base, ReplayLimits::default())
+        .expect("counter limits map without stage entries");
+
+    let omitted = request_limits(
+        &crate::request::StageLimits::default(),
+        base,
+        ReplayLimits::default(),
+    )
+    .expect("default limits map");
+    let defaults = omitted
+        .spine
+        .bounds()
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    for (setting, name, _, default) in stage_cases {
+        assert_eq!(defaults.get(&setting), Some(&default), "{name}");
+    }
+    let accounting_only_defaults = accounting_only
+        .spine
+        .bounds()
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    for (setting, name, _, default) in stage_cases {
+        assert_eq!(
+            accounting_only_defaults.get(&setting),
+            Some(&default),
+            "accounting does not alter {name}"
+        );
+    }
+    assert_eq!(
+        omitted.accounting.0, base,
+        "omitted counter entries keep the request's values"
+    );
+    assert_eq!(accounting_only.accounting.0.integer_bits, 201);
+    assert_eq!(accounting_only.accounting.0.decimal_digits, 202);
+    assert_eq!(accounting_only.accounting.0.scale_expansion, 203);
+    assert_eq!(accounting_only.accounting.0.text_input_bytes, 204);
+    assert_eq!(accounting_only.accounting.0.text_scalars, 205);
+    assert_eq!(accounting_only.accounting.0.normalized_scalars, 206);
+    assert_eq!(accounting_only.accounting.0.unit_edges, 207);
+    assert_eq!(accounting_only.accounting.0.value_occurrences, 208);
+    assert_eq!(accounting_only.accounting.0.work_units, 209);
+    assert_eq!(accounting_only.accounting.0.result_units, 210);
 }
 
 /// FR-750-AC-12 (runtime-invariant rows): impossible checked-package faults
@@ -261,7 +423,7 @@ fn static_subject_is_stable_across_replay_runtime_variants() {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}function seq using v(xs: Sequence<Boolean>[0, 64]): Boolean pure {{ false }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let sequence = parameter(&compiled, "seq", 0);
     let make_wire = |length: usize, population_maximum: u64, window_maximum: u64, backend: &str| {
         let trace_value = WitnessValue::Sequence(vec![WitnessValue::Boolean(true); length]);
@@ -322,13 +484,74 @@ fn typed_input(parameter: NodeKey, value: WitnessValue) -> ReplaySource {
 /// A request replaying `small(x)` against the proved unit.
 fn small(x: i64) -> ReplayRequestWire {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     request(
         source.as_bytes(),
         &compiled,
         name(&["small"]),
         input(parameter(&compiled, "small", 0), x),
     )
+}
+
+/// FR-207-AC-13: the executor's parameter path uses the product-selected
+/// invocation reference, not a function or object-environment identity.
+#[trace("FSpec-TC-429", "FSpec-FR-207-AC-13", "FR-071-AC-33")]
+#[test]
+fn function_replay_parameter_path_uses_the_selected_invocation_document() {
+    let wire = small(7);
+    let expected = wire.invocation.clone().expect("function invocation ref");
+    let result = replay(wire, ReplayLimits::default()).expect("function replay succeeds");
+    let paths = result.function_parameter_paths();
+    assert_eq!(paths.len(), 1);
+    assert_eq!(
+        paths[0].observation,
+        fsl_eval::value::ObservationIdentity {
+            authority: expected.authority.clone(),
+            identity: expected.identity.clone(),
+        }
+    );
+    assert_eq!(
+        paths[0].subject,
+        ValuePathSubject::FunctionInvocation {
+            invocation: expected,
+            binding: InvocationBinding::Parameter("x".to_owned()),
+        }
+    );
+    assert!(paths[0].steps.is_empty());
+}
+
+fn assert_public_replay_uses_noop_counter(
+    replay: impl FnOnce() -> Result<ReplayResult, ReplayRefusal>,
+) {
+    reset_noop_parse_calls();
+    let result = replay();
+    assert!(result.is_ok(), "public replay succeeds: {result:?}");
+    assert!(
+        noop_parse_call_count() > 0,
+        "public replay records parser-boundary calls through NoopParseCallCounter"
+    );
+}
+
+#[trace("NFR-141-AC-22")]
+#[test]
+fn public_non_counter_replay_entries_use_the_zero_sized_noop_counter() {
+    let wire = small(1);
+    let limits = ReplayLimits::default();
+    assert_public_replay_uses_noop_counter(|| replay(wire.clone(), limits));
+    assert_public_replay_uses_noop_counter(|| {
+        replay_with_temporal_selections(wire.clone(), &[], limits)
+    });
+    assert_public_replay_uses_noop_counter(|| {
+        replay_with_cancel(wire.clone(), limits, &filament_exact::Cancel::new())
+    });
+    assert_public_replay_uses_noop_counter(|| {
+        replay_with_cancel_and_temporal_selections(
+            wire,
+            &[],
+            limits,
+            &filament_exact::Cancel::new(),
+        )
+    });
 }
 
 /// FR-640-AC-11 / FR-862-AC-2: a nullary entry replay with no input
@@ -341,7 +564,7 @@ fn a_claim_free_nullary_entry_reproduces_its_value() {
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
          function entry using v(): Boolean pure {{ true }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let wire = request(
         source.as_bytes(),
         &compiled,
@@ -370,7 +593,7 @@ fn an_empty_input_counterexample_keeps_its_violation_claim() {
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
          function entry using v(): Boolean pure {{ true }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let wire = request(
         source.as_bytes(),
         &compiled,
@@ -398,7 +621,7 @@ fn an_empty_input_counterexample_keeps_its_violation_claim() {
 /// `f`, a distinct declared function.
 fn p(x: i64) -> ReplayRequestWire {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     request(
         source.as_bytes(),
         &compiled,
@@ -472,7 +695,10 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
         let broken = b"this is not an FSL unit\n";
         let mut uncompilable = request(
             broken,
-            &spine(&proved(), &BTreeMap::new()),
+            &spine(
+                &proved(),
+                &fsl_semantics::model::intake::PackageInput::new(),
+            ),
             name(&["small"]),
             ReplaySource::Input(Vec::new()),
         );
@@ -509,7 +735,7 @@ fn tc_759_the_emitted_provision_replays_to_the_same_package() {
     let limits = SpineLimits::default();
     let cancel = filament_exact::Cancel::new();
     let identity = SourceIdentity::new(AUTHORITY, IDENTITY);
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let parsed = crate::spine::parse(
         &crate::spine::ParseRequest {
             source: &identity,
@@ -583,7 +809,7 @@ fn tc_759_the_emitted_provision_replays_to_the_same_package() {
 #[test]
 fn tc_444_a_witness_decodes_by_parameter_node_id() {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let x = parameter(&compiled, "small", 0);
     let witness = |values: String| {
         request(
@@ -817,7 +1043,7 @@ fn tc_166_case_variant_functions_each_replay_their_own_body() {
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n\
          function Small using v(x: Int[0, 9]): Boolean pure {{ x > 5 }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     for (function, holds) in [("small", false), ("Small", true)] {
         let wire = request(
             source.as_bytes(),
@@ -845,7 +1071,7 @@ fn tc_166_case_variant_functions_each_replay_their_own_body() {
 #[test]
 fn tc_444_an_arity_mismatch_refuses() {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let x = parameter(&compiled, "small", 0);
     let b = parameter(&compiled, "flag", 0);
     let with = |assignments: Vec<CanonicalAssignment>| {
@@ -905,7 +1131,7 @@ fn tc_444_an_arity_mismatch_refuses() {
 #[test]
 fn tc_444_a_type_or_domain_mismatch_refuses_as_wrong_value_kind() {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let with = |function: &str, value: WitnessValue| {
         replay(
             request(
@@ -940,7 +1166,7 @@ fn tc_444_a_type_or_domain_mismatch_refuses_as_wrong_value_kind() {
 #[test]
 fn tc_444_a_boolean_parameter_replays() {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let b = parameter(&compiled, "flag", 0);
     let flag = |source_of: ReplaySource| {
         replay(
@@ -986,7 +1212,7 @@ fn tc_444_a_boolean_parameter_replays() {
 #[test]
 fn tc_444_arguments_follow_declared_parameter_order() {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let ReplayResult::Input(result) = replay(
         request(
             source.as_bytes(),
@@ -1061,6 +1287,12 @@ fn tc_444_stage_limits_bound_the_recompile() {
     };
     assert_eq!(refusal.stage(), SpineStage::Check);
     assert_eq!(refusal.code(), Code::StageLimitExceeded);
+    let limit = refusal
+        .limit()
+        .expect("the stage refusal retains its limit");
+    assert_eq!(limit.setting().name(), "s3.work_units");
+    assert_eq!(limit.configured_bound(), 0);
+    assert_eq!(limit.actual(), 15);
     assert_eq!(refused.code(), Code::StageLimitExceeded);
 }
 
@@ -1124,7 +1356,7 @@ fn tc_444_the_package_reference_replays_multiple_sources() {
 #[test]
 fn tc_444_a_non_predicate_refuses() {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let mut starved = request(
         source.as_bytes(),
         &compiled,
@@ -1201,7 +1433,7 @@ impl Importing {
             SourceIdentity::new(AUTHORITY, IDENTITY),
             IDENTITY,
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &dependencies,
             SpineLimits::default(),
         )
@@ -1300,7 +1532,7 @@ fn transitive_only_library_source_reaches_replay() {
         SourceIdentity::new(AUTHORITY, IDENTITY),
         IDENTITY,
         a.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &supplied,
         SpineLimits::default(),
     )
@@ -1331,11 +1563,10 @@ fn transitive_only_library_source_reaches_replay() {
             .push((AUTHORITY.to_owned(), identity.to_owned(), bytes.to_vec()));
     }
     assert_eq!(wire.dependencies.len(), 2);
-    assert!(
-        wire.byte_provision
-            .iter()
-            .any(|(_, identity, _)| identity == "test:c")
-    );
+    assert!(wire
+        .byte_provision
+        .iter()
+        .any(|(_, identity, _)| identity == "test:c"));
     let ReplayResult::Input(result) =
         replay(wire, ReplayLimits::default()).expect("transitive C reaches the executor")
     else {
@@ -1359,6 +1590,7 @@ fn call_site_with_a_dependency_input_keys_a_request_replay_accepts() {
     let importing = Importing::new();
     let locate = |dependencies: &crate::DependencyInput| {
         crate::call_site(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new(AUTHORITY, IDENTITY),
             crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, importing.unit.as_bytes()),
             [],
@@ -1416,6 +1648,7 @@ fn locate_q_with_units(
     }])
     .expect("one library under one identity");
     crate::call_site(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, IDENTITY),
         crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, importing.unit.as_bytes()),
         [],
@@ -1485,8 +1718,12 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
     // AC-2's `UnknownFunction`: `missing_declaration`, as `replay` gives
     // a selection naming no function of the same package.
     let proved_source = proved();
-    let compiled = spine(&proved_source, &BTreeMap::new());
+    let compiled = spine(
+        &proved_source,
+        &fsl_semantics::model::intake::PackageInput::new(),
+    );
     let refusal = crate::call_site(
+        &fsl_cst::ParserContext::new(),
         unit_source.clone(),
         crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, proved_source.as_bytes()),
         [],
@@ -1509,6 +1746,7 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
     // A unit with a syntax error: `Compile` carries the recompile's code.
     let broken = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}function {{\n");
     let refusal = crate::call_site(
+        &fsl_cst::ParserContext::new(),
         unit_source.clone(),
         crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, broken.as_bytes()),
         [],
@@ -1545,6 +1783,7 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
 
     // AC-4's `Import`: no dependency input, and no `dependencies` entry.
     let refusal = crate::call_site(
+        &fsl_cst::ParserContext::new(),
         unit_source,
         crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, importing.unit.as_bytes()),
         [],
@@ -1778,7 +2017,10 @@ fn every_received_kernel_cause_survives_both_replay_fault_adapters() {
 #[trace("TC-136", "FR-049-AC-2")]
 fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_replay() {
     use filament_checked::key::DeclarationKey;
-    use filament_exact::{ChargePoint, FieldValue, Integer, IntegerInterval, Meter, Value, ValueType};
+    use filament_checked::model::domain_package::DomainPackageRef;
+    use filament_exact::{
+        ChargePoint, FieldValue, Integer, IntegerInterval, Meter, Value, ValueType,
+    };
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::{
         FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
@@ -1789,9 +2031,10 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
     use fsl_semantics::check::{AdmittedModel, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
+        DomainPackage, DomainPackageRecord, ObjectTypeRecord,
     };
-    use fsl_semantics::model::normalize::{NormalizeOutcome, normalize};
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
+    use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     let owner_key = DeclarationKey::fixture("model.A");
     let domain = DomainPackage::new(
@@ -1835,7 +2078,7 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types = types(ValueType::Int(
         IntegerInterval::new(Integer::zero(), Integer::from(9_i64)).unwrap(),
@@ -1931,6 +2174,7 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
 #[trace("TC-919", "FR-090-AC-13", "FR-096-AC-19")]
 fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_failure() {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::{ChargePoint, Meter, Value, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::{ObjectTypeDeclaration, TypeEnvironment};
@@ -1940,14 +2184,14 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, ObjectTypeRecord,
-        PopulationRecord,
+        DomainPackage, DomainPackageRecord, Extent, ObjectTypeRecord, PopulationRecord,
     };
-    use fsl_semantics::model::normalize::{NormalizeOutcome, normalize};
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
+    use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::model::population::{
-        AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
-        PopulationMember, admit_binding,
+        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
+        PopulationDocument, PopulationMember,
     };
     let object = DeclarationKey::fixture("model.A");
     let population = DeclarationKey::fixture("model.population");
@@ -2009,7 +2253,7 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types =
         TypeEnvironment::new([], [ObjectTypeDeclaration::new(owner, "M::A", vec![])]).unwrap();
@@ -2098,7 +2342,7 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
         AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
     };
     use fsl_semantics::value::{NodeOwner, OwnerSelection, OwnerSubject};
-    let limits = fsl_foundation::IdentityLimits::default();
+    let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
     let owner = NodeOwner::Definition(OwnerSubject {
         authority: "test".to_owned(),
         identity: "nested-cause".to_owned(),
@@ -2236,7 +2480,7 @@ fn parity_unit() -> String {
 /// from its parameter 0's node id.
 fn parity_request(function: &str, bind: impl FnOnce(NodeKey) -> ReplaySource) -> ReplayRequestWire {
     let source = parity_unit();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let mut wire = request(
         source.as_bytes(),
         &compiled,
@@ -2252,6 +2496,7 @@ fn parity_request(function: &str, bind: impl FnOnce(NodeKey) -> ReplaySource) ->
 /// replay refuses before the identity is read.
 fn minted_identity(source: &str, function: &str) -> crate::ObligationIdentity {
     let site = crate::call_site(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, IDENTITY),
         crate::CallSiteUnit::new("fixture".to_owned(), IDENTITY, source.as_bytes()),
         [],
@@ -2532,7 +2777,7 @@ fn tc_904_bindings_that_fail_admission_are_refused_input() {
 #[test]
 fn tc_904_only_the_declared_parameters_are_bound() {
     let source = parity_unit();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let other = parameter(&compiled, "inv", 0);
     let stray = replay_generated(
         parity_request("inc", |_| input(other.clone(), 3)),
@@ -2708,7 +2953,10 @@ mod operator_arm {
 
     /// The node of `parity_unit` whose operation identity is `identity`.
     fn node_of(identity: &str) -> NodeKey {
-        let compiled = spine(&parity_unit(), &BTreeMap::new());
+        let compiled = spine(
+            &parity_unit(),
+            &fsl_semantics::model::intake::PackageInput::new(),
+        );
         let node = compiled
             .package
             .graph()
@@ -2736,7 +2984,10 @@ mod operator_arm {
     /// The graph node each of `node`'s application arguments references, in
     /// order, `None` for an inline literal term.
     fn children_of(node: NodeKey) -> Vec<Option<NodeKey>> {
-        let compiled = spine(&parity_unit(), &BTreeMap::new());
+        let compiled = spine(
+            &parity_unit(),
+            &fsl_semantics::model::intake::PackageInput::new(),
+        );
         let graph = compiled.package.graph().semantic_graph();
         graph
             .node(node)
@@ -3070,7 +3321,7 @@ mod operator_arm {
             "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
              function two using v(x: Int[0, 9], y: Int[0, 9]): Integer pure {{ x + y }}\n"
         );
-        let compiled = spine(&source, &BTreeMap::new());
+        let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
         let graph = compiled.package.graph().semantic_graph();
         let application = graph
             .nodes()
@@ -3526,7 +3777,10 @@ mod operator_arm {
 
         let child = crate::fixture_node(0x22);
         let application = crate::fixture_node(0xaa);
-        let compiled = spine(&parity_unit(), &BTreeMap::new());
+        let compiled = spine(
+            &parity_unit(),
+            &fsl_semantics::model::intake::PackageInput::new(),
+        );
         let graph = compiled.package.graph().semantic_graph();
         let mut term = graph
             .node(node_of("filament.op.integer.add"))
@@ -3660,7 +3914,7 @@ fn tc_913_a_wide_integer_input_replays_to_its_package() {
     ];
     for (declared, body, value) in cases {
         let source = wide_source(declared, body);
-        let compiled = spine(&source, &BTreeMap::new());
+        let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
         let wire = request(
             source.as_bytes(),
             &compiled,
@@ -3701,7 +3955,7 @@ fn tc_913_a_u64_field_model_recompiles_to_its_package() {
          record Meter {{ reading: Int[0, 18446744073709551615]; }}\n\
          function meter_over using v(m: Meter): Boolean pure {{ m.reading <= 18446744073709551614 }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let wire = request(
         source.as_bytes(),
         &compiled,

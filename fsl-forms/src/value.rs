@@ -28,6 +28,7 @@ use super::syntax::{
 use filament_exact::{CollectionKind, Integer};
 use fsl_cst::{CstElement, CstNode, CstToken, LosslessCst, Production, TokenClass, TokenKind};
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 /// One significant child of a CST node: a token or a node.
 #[derive(Clone, Copy)]
@@ -707,6 +708,7 @@ fn type_arguments<'c>(cst: &'c LosslessCst, node: &'c CstNode) -> Vec<&'c CstNod
 }
 
 /// A type-form node's head and bounds, with no arguments yet.
+#[implements("FR-650-AC-10")]
 fn type_head(cst: &LosslessCst, node: &CstNode) -> Result<TypeForm, FormsRefusal> {
     let span = node.span();
     if node.production() == Production::UnitExpression {
@@ -788,7 +790,16 @@ fn type_head(cst: &LosslessCst, node: &CstNode) -> Result<TypeForm, FormsRefusal
             Item::Token(_) | Item::Node(_) => {}
         }
     }
-    Ok(TypeForm::new(head, span).with_bounds(bounds))
+    let quantity_bounds = match nodes_of(&items, Production::QuantityLiteral).as_slice() {
+        [] => None,
+        [minimum, maximum] => Some((quantity_form(cst, minimum)?, quantity_form(cst, maximum)?)),
+        _ => return Err(unexpected(node)),
+    };
+    let form = TypeForm::new(head, span).with_bounds(bounds);
+    Ok(match quantity_bounds {
+        Some(bounds) => form.with_quantity_bounds(bounds),
+        None => form,
+    })
 }
 
 /// One expression node before its children are built: its payload, its
@@ -1728,6 +1739,7 @@ impl<'c> Mapping<'c> {
     }
 
     /// `postfix @ trace`: the member read, indexed by its trace variable.
+    #[implements("FR-171-AC-1")]
     fn indexed_read(&mut self, task: Task<'c>, items: &[Item<'c>]) -> Result<(), FormsRefusal> {
         let node = task.node;
         let read = only(items, Production::HyperPostfix, node)?;
@@ -2551,6 +2563,7 @@ impl<'c> Mapping<'c> {
 
     /// `trace.step.op`, `trace.step.receiver` or
     /// `trace.step.Operation::name.parameter`.
+    #[implements("FR-171-AC-1")]
     fn step_label(
         &mut self,
         task: Task<'c>,

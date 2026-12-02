@@ -1,5 +1,7 @@
 # Contributor and session guidance
 
+TRIAGE ALL REQUESTS BEFORE ESCALATING TO USER: DO NOT ESCALATE TRIVIAL ITEMS YOU CAN SOLVE YOURSELF
+
 For unfinished issue references write `Remaining work: #N`; never put a GitHub closing keyword next to an issue number in a negated sentence, because GitHub may still close it.
 
 Read README.md and the owning issue before editing. This is a public prerelease repository, not a released implementation.
@@ -63,3 +65,4 @@ artifact. A tag that names a filament-specification requirement or test case
 carries the `FSpec-` prefix (`FSpec-TC-196`, `FSpec-FR-151-AC-2`), because
 the two repositories number their artifacts independently and the same id
 names different artifacts in each.
+ESCALATION TRIAGE IS REQUIRED: BEFORE ESCALATING ANY QUESTION TO A USER YOU MUST DETERMINE IF IT REALLY REQUIRES ESCALATION. DO NOT ESCALATE TRIVIAL MATTERS.

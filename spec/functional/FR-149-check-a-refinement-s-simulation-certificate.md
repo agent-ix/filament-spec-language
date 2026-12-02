@@ -21,6 +21,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-338
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-331
+    type: depends_on
 ---
 # FR-149: Check a refinement's simulation certificate in the qualified core
 
@@ -73,6 +75,13 @@ pub struct CertifiedEdge {
 }
 ```
 
+- The request: the concrete subject's model request (whose package, source
+  or admitted, declares the refinement and holds the abstract model; ADR-020
+  RM-1's dependency abstract package is not served), the name of the
+  refinement the claim being settled declares, and the abstract subject's
+  initial states. The checker reads the refinement and both subjects from the
+  checked package and takes no refinement or world object from the producer.
+
 - The byte provision of FR-145 (both packages' sources and the subjects'
   initial snapshots) and the request's model-check limits.
 
@@ -102,31 +111,42 @@ The checker uses FR-338's `CertificateRejection{rule, at}`. It uses FR-338's
 the certificate position, the edge when the rule concerns one, and the failing
 `check_step` verdict for `StepFails`.
 
-`FailedStep` is `check_step`'s verdict (FR-141) restricted to the three
-alternatives that judge the relation: `Fails(RefinementFailure)`,
-`Undefined(UndefinedEvaluation)` and `Undetermined`. It excludes `Passes`,
-`Stopped` and `Fault`, which are never a rejection. A step's `Undetermined`
-carries the evaluation outcome that caused it, which is either a refusal or an
-incomplete evaluation naming the limit reached (the work units of the
-evaluation meter, for a meter that ran out), together with FR-141's
-`MappingUndetermined` or `UndecidedSuccessor` cause. The checker classifies a
+`FailedStep` holds `check_step`'s verdict (FR-141) at an edge that did not
+pass, in four alternatives: `Fails(RefinementFailure)`,
+`NoAbstractMatch{position: u64, transition: ModelTransition}`,
+`Undefined(UndefinedEvaluation)` and `Undetermined`. For `check_step`'s
+`Fails(NoAbstractMatch{position})` the checker holds the `NoAbstractMatch`
+alternative, with that `position` (the failing edge's `post`, which the checker
+passes as the step's position) and the failing edge's concrete transition, the
+one left without an abstract match. It holds every other failure `check_step`
+returns as `Fails`. A `Fails` holding `NoAbstractMatch` does not serialize, so
+a written `NoAbstractMatch` verdict always names its transition. `FailedStep`
+excludes `Passes`, `Stopped` and `Fault`, which are never a rejection. A step's
+`Undetermined` carries the evaluation outcome that caused it, which is either a
+refusal or an incomplete evaluation naming the limit reached (the work units of
+the evaluation meter, for a meter that ran out), together with the
+`MappingUndetermined`, `UndecidedSuccessor` or
+`ProtocolAssumptionNotEstablished` cause. The checker classifies a
 read as meter-only exactly when that outcome is an incomplete evaluation whose
 limit is the evaluation meter.
 
 **Wire form.** The terminal record writes the locus as `{"position": "<n>",
 "edge": "<n>" or null, "verdict": <verdict> or null}`, with unsigned integers
 as decimal strings; `verdict` is `null` for every rule but `StepFails`. A
-verdict is an object whose `kind` is one of FSpec FR-379's `refinement_failure`
-names, plus `UndefinedEvaluation` and `Undetermined`, and whose other members are the verdict's own:
+verdict is an object whose `kind` is one of the step-verdict kinds in the table
+below, with the listed members and no others:
 
 | `kind` | Members |
 | --- | --- |
 | `InitialNotAbstract` | `initial` (decimal string, the concrete initial state's index) |
 | `StutterChanged` | `position` |
-| `AbstractStepRejected` | `position`, `transition` (the transition identity encoding of FSpec FR-364, from FR-181), `cause` |
-| `NoAbstractMatch` | `position` |
-| `UndefinedEvaluation` | `where` and `cause` (FR-127's `UndefinedEvaluation` encoding), the step verdict `Undefined`; FSpec FR-379's `Undefined{position, row}` is the same failure as the engine writes it, and `check_step` never returns that form |
-| `Undetermined` | `cause` (`MappingUndetermined` or `UndecidedSuccessor`) and `evaluation` (`{"outcome": "refused"}` or `{"outcome": "incomplete", "limit": <limit spelling>}`, where the limit spelling is `evaluation-meter` for the evaluation meter (the `ModelCheckLimit` wire spelling) and filament-exact's `LimitKind` name for another counter of the evaluation, in snake case such as `integer_bits`) |
+| `AbstractStepRejected` | `position`, `transition` (the transition identity encoding of FSpec FR-364, from FR-181, with `operation` written by FR-120's writer rule), `cause` |
+| `NoAbstractMatch` | `position`, `transition` (the failing edge's concrete transition, in the transition identity encoding of FSpec FR-364, from FR-181, with `operation` written by FR-120's writer rule); a position-only verdict is invalid |
+| `AbstractClockGuard` | `position`, `operation` (the mapped abstract operation whose clock guard has no satisfying valuation) |
+| `AbstractTimeInvariant` | `position`, `model` (the mapped abstract timed model whose invariant the concrete delay crosses) |
+| `Undefined`, `UndefinedContract` | `position`; these engine step verdicts are distinct from FSpec FR-379's `Undefined{position, row}` counterexample form |
+| `UndefinedEvaluation` | `where` and `cause` (FR-127's `UndefinedEvaluation` encoding), the step verdict `Undefined`; `where.locus` includes `capture` and `invariant` in addition to the loci named by FR-127 |
+| `Undetermined` | `cause` (`MappingUndetermined`, `UndecidedSuccessor` or `ProtocolAssumptionNotEstablished`) and `evaluation` (`{"outcome": "refused"}` or `{"outcome": "incomplete", "limit": <limit spelling>}`, where the limit spelling is `evaluation-meter` for the evaluation meter (the `ModelCheckLimit` wire spelling) and filament-exact's `LimitKind` name for another counter of the evaluation, in snake case such as `integer_bits`) |
 
 `position` inside a verdict is the refinement position FR-141 names and need
 not equal the locus `position`. A `cause` is `{"kind": "Precondition",
@@ -161,7 +181,9 @@ not equal the locus `position`. A `cause` is `{"kind": "Precondition",
 - **Steps.** For each edge, the checker SHALL run `check_step` (FR-141) from
   the position and SHALL reject with rule `StepFails`, carrying the verdict,
   when it returns `Fails`, `Undefined`, or an `Undetermined` that Meter stops
-  does not cover.
+  does not cover. For `Fails(NoAbstractMatch)` the carried verdict is the
+  `NoAbstractMatch` alternative (Outputs); if that edge's `transition` is
+  `None`, the checker SHALL report an internal failure.
 - **Post.** For each edge whose step passes, the checker SHALL reject with rule
   `PostDiffers`, at that position and edge, unless the step's post position and
   `Taken` equal the edge's.
@@ -231,11 +253,12 @@ not equal the locus `position`. A `cause` is `{"kind": "Precondition",
 | FR-149-AC-4 | The AC-1 certificate checked with `max_transitions` 1 returns `Stopped(LimitReached{MaxTransitions, 1})`. Checking the AC-1 certificate twice gives equal results. | Test (TC-556) |
 | FR-149-AC-5 | A valid certificate is never rejected for a meter it ran out of, in each of four places, each returning `Stopped(LimitReached{EvaluationMeter, B})`, not `Rejected`: (a) the unmetered certificate of the light ring fixture (`RingIsQueue`) checked under a meter B that runs out in the initial states' mapping rows; (b) the same certificate under a larger B that runs out in a step's mapping row; (c) a certificate of a model whose concrete contract costs more than B, which stops the position's successor expansion; (d) a `HeavyEnq` certificate (FR-141-AC-9), built under a larger meter, checked under B, where the abstract side runs out. | Test (TC-556) |
 | FR-149-AC-6 | In a certificate for a model whose chain of enabled operations ends in a terminal state (`CasRefinesCounter` without its `ensure` row, with `peek` and the second thread's `begin` given preconditions that are never enabled, so the states form a chain that ends in a terminal state), the terminal state's position lists one edge whose `transition` is `None` and which returns to the position; the checker accepts it, and the same certificate with that edge removed returns `Rejected` with rule `SuccessorsDiffer` at the position. | Test (TC-556) |
-| FR-149-AC-7 | A certificate whose `successors` list is one shorter than `positions` is rejected `Malformed` at the shorter length; one whose `initial` omits a concrete initial state, at `len(initial)`; one with a position that only an edge listed at a higher-indexed position reaches, at that position; each before any recomputation. A position at which a concrete contract is undefined or refused (not out of meter) returns `Rejected` with rule `BadState`; the fixture is a concrete model with a precondition `6 mod (2 - self.value) >= 0`, which is undefined at value 2. | Test (TC-556) |
+| FR-149-AC-7 | A certificate whose `successors` list is one shorter than `positions` is rejected `Malformed` at the shorter length; one whose `initial` omits a concrete initial state, at `len(initial)`; one with a position that only an edge listed at a higher-indexed position reaches, at that position; each before any recomputation. A position at which a concrete contract is undefined or refused (not out of meter) returns `Rejected` with rule `BadState`; the fixture is a concrete model with the precondition `peek_defined(self.value)`, where `function peek_defined using v(n: Int[0, 2]): Boolean pure { 6 mod (2 - n) >= 0 }` has its body checked under `CheckMode::Kernel` and the Linked precondition calls it (FR-495-AC-3, FR-952), which is undefined at value 2. | Test (TC-556) |
 | FR-149-AC-8 | The terminal record of AC-3's rejection writes the locus `{"position": "<n>", "edge": "<n>", "verdict": {"kind": "AbstractStepRejected", "position": "<n>", "transition": <ModelTransition encoding of inc(c)>, "cause": {"kind": "Postcondition"}}}`, writes `"verdict": null` for AC-2's `PostDiffers`, and writes each other kind's members as the wire-form table lists them. | Test (TC-556) |
 | FR-149-AC-9 | **RETIRED (staleness check withdrawn).** The certificate `concrete_package`, `abstract_package` and `obligation` check is deleted. | Test (TC-556), retired |
 | FR-149-AC-10 | A check cancelled between positions returns `Stopped(Cancelled{source})`, and an FR-120 expansion stop that names no limit, produced by a concrete model whose state constraint has a family that evaluation refuses, returns `Stopped(ResourceExhausted)`; FR-144 settles each V-7. | Test (TC-556) |
 | FR-149-AC-11 | Over `RegisterHistory` with a history field that makes two stored product states differ only in history, the engine's certificate carries the history key in each position and the checker returns `Accepted`; the same certificate with the second state's position given the first state's history key returns `Rejected` with rule `PostDiffers` (or `InitialMismatch` when the position is an initial one), and never `Malformed`. | Test (TC-556) |
+| FR-149-AC-12 | A certificate that names another refinement than the claim's (the request's refinement name) is refused `stale_dependency`/`content-mismatch` naming the certificate's refinement and the claim's one, and is never accepted, on the source route and the package route: with two refinements declared in one package, the valid certificate of one is refused for the claim of the other. A certificate of a refinement whose same-named declaration in the checked package has another body is not accepted. | Test (TC-556) |
 
 ## Dependencies
 

@@ -23,6 +23,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use arch_lint::walk::{self, Kind};
+use ix_trace_rs::implements;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
@@ -136,17 +138,13 @@ pub fn scan_source(source: &str) -> std::result::Result<Vec<Finding>, syn::Error
 }
 
 /// Every `.rs` file under `dir`, recursively, sorted. A missing `dir` is
-/// an error, not an empty scan.
-#[ix_trace_rs::string_edge]
+/// an error, not an empty scan. A symbolic link to a directory is not
+/// followed.
+#[implements("FR-356-AC-10")]
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in fs::read_dir(dir).map_err(|source| Error::io(dir, source))? {
-        let path = entry.map_err(|source| Error::io(dir, source))?.path();
-        if path.is_dir() {
-            rust_files(&path, out)?;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            out.push(path);
-        }
-    }
+    let files = walk::rs_files(dir, |path, kind| kind == Kind::Dir || walk::is_rs(path))
+        .map_err(|error| Error::io(error.path, error.source))?;
+    out.extend(files);
     out.sort();
     Ok(())
 }

@@ -765,14 +765,32 @@ fn a_bounded_population_is_an_unimplemented_capability() {
 fn an_operation_contract_in_the_model_is_an_unimplemented_capability() {
     let mut document: Value = serde_json::from_slice(&spec_doc()).unwrap();
     for node in document["types"].as_array_mut().unwrap() {
+        let owner = node["identity"].as_str().unwrap().to_owned();
+        let mut clauses = node["clauses"].as_array().cloned().unwrap_or_default();
         for operation in node
             .get_mut("operations")
             .and_then(Value::as_array_mut)
             .into_iter()
             .flatten()
         {
-            let origin = operation["origin"].clone();
-            operation["pre"] = json!([{"language": "ix:native", "text": "true", "origin": origin}]);
+            let position = clauses.len();
+            let clause_id = format!("ExportPre{position}");
+            let identity = format!("{owner}/{clause_id}");
+            clauses.push(json!({
+                "identity": identity.clone(),
+                "language": "ix:native",
+                "clauseId": clause_id,
+                "text": "true",
+                "origin": {"generated": {
+                    "generatorIdentity": identity,
+                    "generatorVersion": "1.0.0",
+                    "inputIdentities": [owner],
+                }},
+            }));
+            operation["pre"] = json!([clause_id]);
+        }
+        if !clauses.is_empty() {
+            node["clauses"] = json!(clauses);
         }
     }
     let models = vec![(

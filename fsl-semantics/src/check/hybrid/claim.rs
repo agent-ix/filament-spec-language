@@ -8,28 +8,29 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Identifier, Integer, Rational};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::temporal::{TemporalNodeId, TemporalOperator};
 use fsl_forms::{
     ActivationForm, ExprNode, ExpressionForm, FairnessConstraintForm, OperatorInterval,
-    QuantityForm, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm, TemporalNodeId,
-    TemporalOperator, TimedUpper, TypeFormHead,
+    QuantityForm, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm, TimedUpper,
+    TypeFormHead,
 };
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
-use fsl_foundation::selection::ProfileSelection;
 
-use super::callee::{Callees, kind_of};
+use super::callee::{kind_of, Callees};
 use super::cause::MalformedReason;
 use super::model::into_refusal;
-use super::term::{ClaimNames, Env, Kind, Meter, Stop, lower};
+use super::term::{lower, ClaimNames, Env, Kind, Meter, Stop};
 use super::{
     CheckedHybridClaim, CheckedHybridModel, HybridActivation, HybridCapture, HybridCause,
     HybridClock, HybridFairness, HybridFormula, HybridHorizon, HybridInterval, HybridModelIndex,
     HybridTerm, LogicOp, ModeIndex, TransitionIndex, VariableIndex,
 };
-use crate::check::Scope;
-use crate::check::probabilistic::{ExactFault, exact_value};
+use crate::check::probabilistic::{exact_value, ExactFault};
 use crate::check::profile::TemporalProfile;
-use crate::check::refusal::{CheckRefusal, CheckingLimitKind};
+use crate::check::refusal::{CheckingLimitKind, SemanticCheckRefusal};
 use crate::check::time_units::TimeUnits;
+use crate::check::Scope;
 
 /// A hybrid claim as the assembler hands it to the check: the `temporal`
 /// clause S2 built, its whole-declaration span, and the profile selection its
@@ -41,7 +42,7 @@ pub struct HybridClaimDeclaration {
     /// The span of the whole declaration.
     pub span: Span,
     /// The unit's profile selection the `using` alias names.
-    pub selection: ProfileSelection,
+    pub selection: AuthoredProfileSelection,
 }
 
 /// What the claims are checked against.
@@ -67,7 +68,7 @@ pub(in crate::check) struct ClaimsChecked {
     /// The claims that checked clean, in source order.
     pub(in crate::check) claims: Vec<CheckedHybridClaim>,
     /// Every refusal, in source order.
-    pub(in crate::check) refusals: Vec<CheckRefusal>,
+    pub(in crate::check) refusals: Vec<SemanticCheckRefusal>,
 }
 
 /// Check each claim. A claim over a model that did not check clean is
@@ -166,7 +167,7 @@ fn check_claim(
     let model_index = *inputs.index.get(&model_name.name)?;
     let model = inputs.models.get(model_index.get())?;
 
-    let profile = match TemporalProfile::from_identity(&declaration.selection.identity) {
+    let profile = match TemporalProfile::from_identity(&declaration.selection.selection.identity) {
         Some(profile) => profile,
         None => {
             stops.push(cause(HybridCause::NotTemporalProfile {
@@ -460,14 +461,8 @@ fn fairness(
             continue;
         };
         let checked_constraint = HybridFairness {
-            kind: match constraint.kind {
-                Some(fsl_forms::FairnessKind::Strong) => FairnessKind::Strong,
-                Some(fsl_forms::FairnessKind::Weak) | None => FairnessKind::Weak,
-            },
-            granularity: match constraint.granularity {
-                Some(fsl_forms::FairnessGranularity::Each) => FairnessGranularity::Each,
-                Some(fsl_forms::FairnessGranularity::Whole) | None => FairnessGranularity::Whole,
-            },
+            kind: constraint.kind.unwrap_or(FairnessKind::Weak),
+            granularity: constraint.granularity.unwrap_or(FairnessGranularity::Whole),
             named_target,
             transitions,
         };
@@ -675,7 +670,11 @@ fn formula(
         }
     }
     let root = take(&mut built, form.root());
-    if ok { root } else { None }
+    if ok {
+        root
+    } else {
+        None
+    }
 }
 
 fn zero() -> Rational {

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Postorder typed conversion with the caller's actual depth policy.
 
-use super::{json::DeepJson, ReferenceCodec, ReferenceCodecError, ReferenceFailure, Scope};
+use super::{
+    json::DeepJson, ReferenceCodec, ReferenceCodecError, ReferenceFailure, ReferencePurpose, Scope,
+};
 use serde_json::Value;
 
 enum Task<'v> {
@@ -38,10 +40,31 @@ pub(super) fn push<T>(
 }
 
 impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
+    #[ix_trace_rs::string_edge]
     pub(super) fn value(
         &self,
         value: &Value,
         restore: bool,
+        depth: usize,
+        scope: &mut Scope<'_, 'm>,
+    ) -> Result<Value, ReferenceCodecError> {
+        self.value_for(
+            value,
+            if restore {
+                ReferencePurpose::Restore
+            } else {
+                ReferencePurpose::Encode
+            },
+            depth,
+            scope,
+        )
+    }
+
+    #[ix_trace_rs::string_edge]
+    pub(super) fn value_for(
+        &self,
+        value: &Value,
+        purpose: ReferencePurpose,
         depth: usize,
         scope: &mut Scope<'_, 'm>,
     ) -> Result<Value, ReferenceCodecError> {
@@ -143,7 +166,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                         .rev()
                         .map(|mut value| value.0.take().expect("converted value"));
                     let output =
-                        self.value_with_children(input, restore, depth, scope, &mut children)?;
+                        self.value_with_children(input, purpose, depth, scope, &mut children)?;
                     push(scope, &mut built, DeepJson(Some(output)))?;
                 }
             }

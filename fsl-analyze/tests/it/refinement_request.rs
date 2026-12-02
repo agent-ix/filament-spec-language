@@ -4,10 +4,10 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::fairness::PropertyForm;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest, SubjectContext};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     open_systems, replay_refinement_trace, settle_refinement_safety, ModelCheckLimits,
     RefinementFailure, SafetyOutcome, SimulationCertificateRequest, SubjectIdentity, TerminalValue,
@@ -20,7 +20,7 @@ use fsl_semantics::check::{Capability, RequirementRecord};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
-use crate::derived_request::derived_items;
+use crate::derived_request_support::derived_items;
 use crate::refinement_fixture::{cas_refines_counter, mutated, World, UNLIMITED};
 
 const ENSURE: &str = "ensure fair weak each Spec::Counter::inc;\n";
@@ -281,6 +281,8 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
     let concrete = world.concrete_request(UNLIMITED);
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: subject(world),
             abstract_package: world.package(),
@@ -288,6 +290,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
             abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
+            retained: None,
         },
         &Cancel::new(),
     )
@@ -310,13 +313,20 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         &outcome.safety,
         &ModelCheckLimits::default(),
         &SimulationCertificateRequest {
-            refinement: world.refinement(),
-            concrete: concrete.clone(),
-            abstract_package: world.package(),
+            concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
+                .expect("the concrete input names its package"),
+            refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
             abstract_initial: vec![initial.clone()].into(),
         },
         &Cancel::new(),
-        |payload| replay_refinement_trace(world.refinement(), &systems, payload),
+        |payload| {
+            replay_refinement_trace(
+                world.refinement(),
+                &systems,
+                payload,
+                &fsl_replay::ModelCheckLimits::default(),
+            )
+        },
     )
     .value
 }

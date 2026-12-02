@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use ix_trace_rs::implements;
 use syn::visit::Visit;
 
 use crate::error::{Error, Result};
@@ -46,20 +47,37 @@ pub struct Definition {
 fn line_of<T: syn::spanned::Spanned>(node: &T) -> u32 {
     node.span().start().line as u32
 }
-
+#[implements("FR-356-AC-10")]
+#[implements("FR-068-AC-6")]
+#[implements("FR-272-AC-6")]
 pub(crate) fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
         if !attr.path().is_ident("cfg") {
             return false;
         }
-        let mut found = false;
-        let _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("test") {
-                found = true;
+        fn is_test_only(meta: &syn::Meta) -> bool {
+            match meta {
+                syn::Meta::Path(path) => path.is_ident("test"),
+                syn::Meta::List(list) => {
+                    let Ok(nested) = list.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                    ) else {
+                        return false;
+                    };
+                    if list.path.is_ident("cfg") {
+                        nested.len() == 1 && nested.first().is_some_and(is_test_only)
+                    } else if list.path.is_ident("all") {
+                        nested.iter().any(is_test_only)
+                    } else if list.path.is_ident("any") {
+                        !nested.is_empty() && nested.iter().all(is_test_only)
+                    } else {
+                        false
+                    }
+                }
+                syn::Meta::NameValue(_) => false,
             }
-            Ok(())
-        });
-        found
+        }
+        is_test_only(&attr.meta)
     })
 }
 
@@ -417,15 +435,12 @@ mod tests {
     /// rather than crate-wide). The checking limits and `CheckMode` live in
     /// the layer-SV leaf `filament-semantic-value` and are defined in no scanned
     /// tree ([`assert_not_defined_in_fsl`]).
-    /// `CheckRefusal` and `CheckedGraph` are canonical types, which
+    /// `SemanticCheckRefusal` and `FslCheckedGraph` are canonical types, which
     /// `cargo xtask canonical-types` holds to one definition.
     ///
-    /// **Updated.** `check`'s S3 output type was renamed
-    /// `CheckedPackage` -> `CheckedGraph` (ADR-013 T-1): the checking
-    /// methods this test pins moved with it, and `CheckedPackage` itself is
-    /// now `package`'s own, different, S4 in-process type
-    /// (`fsl-package/src/checked.rs`), so it no longer belongs in this check-scoped assertion
-    /// at all -- it is covered instead by `package`'s own TC-243 inspection.
+    /// **Updated.** The S3 output is FslCheckedGraph, which owns the checking methods.
+    /// CheckedPackage is the separate S4 type owned by fsl-package, so it is
+    /// outside this check-scoped assertion and covered by its own TC-243 test.
     /// This test does not itself verify FR-087-AC-9 (TC-256, the
     /// `graph()` delegation point, does), so it no longer cites that AC.
     #[trace("TC-170", "FR-068-CON-3")]
@@ -434,9 +449,9 @@ mod tests {
         let definitions = scan_crate(&workspace_root()).expect("scan runs");
         let methods = [
             ("PackageDeclarations", "check"),
-            ("CheckedGraph", "check_expression"),
-            ("CheckedGraph", "check_postcondition_expression"),
-            ("CheckedGraph", "check_clause_expression"),
+            ("FslCheckedGraph", "check_expression"),
+            ("FslCheckedGraph", "check_postcondition_expression"),
+            ("FslCheckedGraph", "check_clause_expression"),
         ];
         for (self_ty, method) in methods {
             let key = (self_ty.to_owned(), method.to_owned());
@@ -483,7 +498,7 @@ mod tests {
     /// TC-173 step 1: the check-cause types are each defined once under
     /// `check`, none under `value::expression` (see
     /// [`assert_defined_exactly_once_under_check`] for why this is scoped
-    /// rather than crate-wide). `CheckRefusal` is a canonical type, which
+    /// rather than crate-wide). `SemanticCheckRefusal` is a canonical type, which
     /// `cargo xtask canonical-types` holds to one definition.
     #[trace("TC-173", "FR-068-AC-4")]
     #[test]

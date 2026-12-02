@@ -5,7 +5,8 @@ use fsl_eval::simulation::model::ModelCheckInput;
 use fsl_eval::simulation::protocol::{PackageProtocolProgram, ResolvedMemory};
 use fsl_eval::value::ProtocolSlot;
 use fsl_package::protocol_view::{self, ControlBody, ControlOperation};
-use fsl_semantics::check::{self, CheckedBody, CheckedControl, CheckedControlTree, ProtocolNodeId};
+use fsl_semantics::check::{self, CheckedControl, CheckedControlTree, ProtocolNodeId};
+use fsl_semantics::CheckedBody;
 
 pub(super) enum Body<'a> {
     Source(&'a CheckedBody),
@@ -58,9 +59,9 @@ pub(super) enum Ordering<'a> {
 pub(super) struct Channel<'a> {
     pub name: String,
     pub ordering: Ordering<'a>,
-    pub delivery: check::ChannelDelivery,
-    pub capacity: check::ChannelCapacity,
-    pub overflow: check::ChannelOverflow,
+    pub delivery: filament_semantic_value::protocol::ChannelDelivery,
+    pub capacity: filament_semantic_value::protocol::ChannelCapacity,
+    pub overflow: filament_semantic_value::protocol::ChannelOverflow,
 }
 
 pub(super) struct Role {
@@ -222,7 +223,7 @@ impl<'a> Protocol<'a> {
                 let case_id = ProtocolNodeId(controls.len());
                 controls.push(CheckedControl {
                     node: case_id,
-                    kind: fsl_forms::ProtocolNodeKind::Case,
+                    kind: filament_semantic_value::protocol::ProtocolNodeKind::Case,
                     name: path.last()?.clone(),
                     path,
                     children: vec![ProtocolNodeId(controls.len() + 1)],
@@ -232,11 +233,19 @@ impl<'a> Protocol<'a> {
             let node = ProtocolNodeId(controls.len());
             ids.insert(id, node);
             let kind = match control.operation {
-                ControlOperation::Sequence => fsl_forms::ProtocolNodeKind::Sequence,
-                ControlOperation::Choice => fsl_forms::ProtocolNodeKind::Choice,
-                ControlOperation::Send => fsl_forms::ProtocolNodeKind::Send,
-                ControlOperation::Receive => fsl_forms::ProtocolNodeKind::Receive,
-                ControlOperation::Check => fsl_forms::ProtocolNodeKind::Check,
+                ControlOperation::Sequence => {
+                    filament_semantic_value::protocol::ProtocolNodeKind::Sequence
+                }
+                ControlOperation::Choice => {
+                    filament_semantic_value::protocol::ProtocolNodeKind::Choice
+                }
+                ControlOperation::Send => filament_semantic_value::protocol::ProtocolNodeKind::Send,
+                ControlOperation::Receive => {
+                    filament_semantic_value::protocol::ProtocolNodeKind::Receive
+                }
+                ControlOperation::Check => {
+                    filament_semantic_value::protocol::ProtocolNodeKind::Check
+                }
                 _ => return None,
             };
             controls.push(CheckedControl {
@@ -320,7 +329,7 @@ impl<'a> Protocol<'a> {
         let children = controls
             .iter()
             .map(|control| {
-                if control.kind == fsl_forms::ProtocolNodeKind::Case {
+                if control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Case {
                     return Some(control.children.clone());
                 }
                 let candidate = program
@@ -367,7 +376,8 @@ impl<'a> Protocol<'a> {
             ranged: true,
         });
         let mut vias = Vec::new();
-        let mut edges = Vec::new();
+        let mut edges = structural_edges(&controls);
+        let mut messages = Vec::new();
         for control in &program.form.controls {
             let node = *ids.get(&control.id)?;
             match &control.body {
@@ -397,7 +407,7 @@ impl<'a> Protocol<'a> {
                             .controls
                             .iter()
                             .find(|candidate| &candidate.node.node_id == *of)?;
-                        edges.push(check::CausalEdge {
+                        messages.push(check::CausalEdge {
                             kind: check::EdgeKind::Message,
                             from: check::PortRef {
                                 node: *ids.get(&source.id)?,
@@ -413,7 +423,8 @@ impl<'a> Protocol<'a> {
                 _ => {}
             }
         }
-        edges.sort_by_key(|edge| edge.to.node);
+        messages.sort_by_key(|edge| edge.to.node);
+        edges.extend(messages);
         let mut channels = Vec::new();
         for channel in &program.form.channels {
             if protocol_view::channel_ordering(channel).ok()?
@@ -431,26 +442,36 @@ impl<'a> Protocol<'a> {
                 return None;
             };
             let delivery = match protocol_view::delivery(channel).ok()? {
-                protocol_view::Delivery::Unknown => check::ChannelDelivery::Unknown,
-                protocol_view::Delivery::AtMostOnce => check::ChannelDelivery::AtMostOnce,
-                protocol_view::Delivery::AtLeastOnce => check::ChannelDelivery::AtLeastOnce,
+                protocol_view::Delivery::Unknown => {
+                    filament_semantic_value::protocol::ChannelDelivery::Unknown
+                }
+                protocol_view::Delivery::AtMostOnce => {
+                    filament_semantic_value::protocol::ChannelDelivery::AtMostOnce
+                }
+                protocol_view::Delivery::AtLeastOnce => {
+                    filament_semantic_value::protocol::ChannelDelivery::AtLeastOnce
+                }
                 protocol_view::Delivery::ExactlyOncePremise => {
-                    check::ChannelDelivery::ExactlyOncePremise
+                    filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
                 }
                 protocol_view::Delivery::Between { lower, upper } => {
-                    check::ChannelDelivery::Between { lower, upper }
+                    filament_semantic_value::protocol::ChannelDelivery::Between { lower, upper }
                 }
             };
             let overflow = match protocol_view::queue_overflow(queue).ok()? {
-                protocol_view::Overflow::Reject => check::ChannelOverflow::Reject,
-                protocol_view::Overflow::Block => check::ChannelOverflow::Block,
+                protocol_view::Overflow::Reject => {
+                    filament_semantic_value::protocol::ChannelOverflow::Reject
+                }
+                protocol_view::Overflow::Block => {
+                    filament_semantic_value::protocol::ChannelOverflow::Block
+                }
                 _ => return None,
             };
             channels.push(Channel {
                 name: channel_name(channel)?,
                 ordering: Ordering::Unordered,
                 delivery,
-                capacity: check::ChannelCapacity::Literal(capacity),
+                capacity: filament_semantic_value::protocol::ChannelCapacity::Literal(capacity),
                 overflow,
             });
         }
@@ -530,4 +551,83 @@ impl Input<'_> {
             Self::Package(input) => input.types,
         }
     }
+}
+
+/// The structural causal edges of the control tree, in node order as the
+/// source route's compiled relation lists them (FSpec FR-464 "Derived causal
+/// relation"): a sequence enters its first child, steps child to child and
+/// exits with its last; a choice enters and exits through each case's body.
+///
+/// This is the third derivation of the FR-464 table, kept on purpose and not
+/// shared: `fsl-package` `protocol_view::relation_over` derives it over
+/// `CheckedNodeId`s of a checked package graph, and `fsl-semantics`
+/// `protocol_clause/graph.rs` over the source clause graph. Both need the
+/// checked graph this builder does not have (it holds only the local
+/// `CheckedControl` slice with `ProtocolNodeId`s), so reusing one would mean
+/// building that graph and mapping every id back. `Protocol::package` returns
+/// `None` for any other control operation, so Sequence and Choice are all that
+/// can occur; a grown slice must extend this function or switch to
+/// `relation_over`.
+fn structural_edges(controls: &[CheckedControl]) -> Vec<check::CausalEdge> {
+    let port = |node: ProtocolNodeId, port| check::PortRef { node, port };
+    let edge = |kind, from, to| check::CausalEdge { kind, from, to };
+    let mut edges = Vec::new();
+    for control in controls {
+        match control.kind {
+            filament_semantic_value::protocol::ProtocolNodeKind::Sequence => {
+                let node = control.node;
+                if let (Some(&first), Some(&last)) =
+                    (control.children.first(), control.children.last())
+                {
+                    let sequence = check::EdgeKind::Sequence;
+                    edges.push(edge(
+                        sequence,
+                        port(node, check::Port::Enter),
+                        port(first, check::Port::Enter),
+                    ));
+                    for pair in control.children.windows(2) {
+                        edges.push(edge(
+                            sequence,
+                            port(pair[0], check::Port::Exit),
+                            port(pair[1], check::Port::Enter),
+                        ));
+                    }
+                    edges.push(edge(
+                        sequence,
+                        port(last, check::Port::Exit),
+                        port(node, check::Port::Exit),
+                    ));
+                } else {
+                    edges.push(edge(
+                        check::EdgeKind::Sequence,
+                        port(node, check::Port::Enter),
+                        port(node, check::Port::Exit),
+                    ));
+                }
+            }
+            filament_semantic_value::protocol::ProtocolNodeKind::Choice => {
+                for case in &control.children {
+                    let body = controls
+                        .iter()
+                        .find(|candidate| candidate.node == *case)
+                        .and_then(|case| case.children.first().copied());
+                    if let Some(body) = body {
+                        let branch = check::EdgeKind::Branch;
+                        edges.push(edge(
+                            branch,
+                            port(control.node, check::Port::Enter),
+                            port(body, check::Port::Enter),
+                        ));
+                        edges.push(edge(
+                            branch,
+                            port(body, check::Port::Exit),
+                            port(control.node, check::Port::Exit),
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    edges
 }

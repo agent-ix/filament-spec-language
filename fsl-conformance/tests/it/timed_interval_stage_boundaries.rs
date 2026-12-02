@@ -43,7 +43,9 @@ fn source(formula: &str) -> String {
 }
 
 fn forms(text: &str) -> fsl_forms::ParsedUnit {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "test:qsl-2094-fr393-ac4"),
         "unit.native",
         text.as_bytes(),
@@ -136,6 +138,7 @@ fn source_span(text: &str, span: Span) -> &str {
 #[trace("TC-1078", "FR-393-AC-4")]
 #[test]
 fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let positive = source("eventually[0 s, 0.003 s] holds(true)");
     let operator = interval(&positive);
     let Some(OperatorInterval::Timed(timed)) = operator.interval else {
@@ -175,11 +178,11 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
     for (formula, expected_reason) in [
         (
             "eventually(2 ms, 2 ms] holds(true)",
-            fsl_foundation::bound::InvalidTimedInterval::EmptyOpenEnd,
+            filament_semantic_value::bound::InvalidTimedInterval::EmptyOpenEnd,
         ),
         (
             "eventually[3 ms, 2 ms] holds(true)",
-            fsl_foundation::bound::InvalidTimedInterval::Inverted,
+            filament_semantic_value::bound::InvalidTimedInterval::Inverted,
         ),
     ] {
         let text = source(formula);
@@ -240,6 +243,7 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
 
     let malformed = source("eventually[0 ms, x] holds(true)");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "test:qsl-2094-fr393-ac4"),
         "unit.native",
         malformed.as_bytes(),

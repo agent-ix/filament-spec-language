@@ -10,12 +10,13 @@ relationships:
 
 ## Description
 
-Verify FR-403. The `no_std` evaluator lives in `filament-eval` with FR-401's
+Verify FR-403 and FR-279-AC-6. The `no_std` evaluator lives in `filament-eval` with FR-401's
 dependency set and reads checked terms without building them. It admits
-arguments itself and reads the environment only through its contract. It
-returns the std reference's results, refusal records, charges and orders,
+arguments itself and reads the environment only through its contract. Its
+expression entry is exposed through FSL's prepared execution seam. It returns
+the std reference's results, refusal records, charges and orders,
 including FR-262-AC-1 to AC-8, AC-10 and AC-11. Each moved item has one definition. Scope:
-FR-403-AC-1 to FR-403-AC-14.
+FR-403-AC-1 to FR-403-AC-14 and FR-279-AC-6.
 
 ## Test Procedure
 
@@ -117,9 +118,18 @@ FR-403-AC-1 to FR-403-AC-14.
     charges; at `2` it is `Incomplete` naming `work_units` at the third
     `function.call`, with two calls in the counter and the log. Both
     evaluators agree on every item.
-13. The first is `CallFailure::Fault` with stage `filament-eval` and invariant
-    `outside-value-family`, with no charge. Each of the other two gives
-    equal results from both evaluators.
+13. The `pre(allInstances<T>(p))` postcondition returns
+    `CallFailure::Fault` with stage `filament-eval` and invariant
+    `outside-value-family`, with no charge and no body invocation. Each of the
+    other two expressions gives equal results from both evaluators over the
+    recorded three-member environment.
 14. Both return `FamilyResult::Refused` with
     `unknown_required_feature`/`unsupported-feature`, `construct` =
     `protocol`, located at the reference, with equal records and charges.
+15. `ExecuteSelection::Expression` prepares an `EntrySelection::Expression`
+    for the checked root when present and reaches
+    `PreparedEntries::evaluate_expression`. The interpreter result equals
+    `CheckedPackageEvaluation::evaluate_with_session_limits`; a supplied
+    backend handles the expression through that prepared-entry method, and an
+    unsupported selected expression returns its typed unsupported result
+    without evaluation.

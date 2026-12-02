@@ -21,13 +21,15 @@
 
 use std::collections::BTreeMap;
 
+use crate::reader_protocol_projection::{integer_range_type, rational_range_type};
+
 use filament_contract_model::{
     BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedSemanticNodeV2,
     CheckedTerm, HybridForm, LiteralKind, ScalarTypeForm, TemporalForm, ValueForm,
 };
 use filament_exact::{
-    DecimalType, FloatType, Identifier, IeeeWidth, Integer, IntegerInterval, NodeKey, Rational,
-    RationalDomain, RoundingMode, ValueType,
+    DecimalType, FloatType, Identifier, IeeeWidth, Integer, NodeKey, Rational, RoundingMode,
+    ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -94,6 +96,15 @@ pub enum HybridReadError {
 /// A broken invariant between IR's admission and this read.
 const SHAPE: InternalFault = InternalFault::new("I2", "admitted-hybrid-shape");
 
+/// A type node the shared type readers refuse: a shape this read does not
+/// expect, or the fault they name.
+fn type_refusal(error: crate::reader_protocol_projection::TypeError) -> HybridReadError {
+    match error {
+        crate::reader_protocol_projection::TypeError::Unsupported => HybridReadError::Fault(SHAPE),
+        crate::reader_protocol_projection::TypeError::Fault(fault) => HybridReadError::Fault(fault),
+    }
+}
+
 fn shape<T>(found: Option<T>) -> Result<T, HybridReadError> {
     found.ok_or(HybridReadError::Fault(SHAPE))
 }
@@ -105,26 +116,9 @@ fn shape<T>(found: Option<T>) -> Result<T, HybridReadError> {
 ///
 /// [`HybridReadError`].
 pub fn read_hybrids(package: &CheckedPackageV2, limit: u64) -> Result<HybridRead, HybridReadError> {
+    let reader = Reader::new(package, limit)?;
     let nodes = &package.resolved_graph().nodes;
     let kinds = package.node_kinds();
-    let positions: BTreeMap<&CheckedNodeId, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(position, node)| (&node.node_id, position))
-        .collect();
-    let reader = Reader {
-        package,
-        graph: super::wire_graph(package).map_err(|_| HybridReadError::Fault(SHAPE))?,
-        positions,
-        functions: nodes
-            .iter()
-            .zip(kinds)
-            .filter(|(_, kind)| matches!(kind, CheckedNodeKind::Function(_)))
-            .map(|(node, _)| &node.node_id)
-            .collect(),
-        limit,
-        used: std::cell::Cell::new(0),
-    };
     let mut models = Vec::new();
     let mut facts = Vec::new();
     for (node, kind) in nodes.iter().zip(kinds) {
@@ -207,6 +201,41 @@ struct Reader<'p> {
     functions: Vec<&'p CheckedNodeId>,
     limit: u64,
     used: std::cell::Cell<u64>,
+}
+
+impl<'p> Reader<'p> {
+    fn new(package: &'p CheckedPackageV2, limit: u64) -> Result<Self, HybridReadError> {
+        let nodes = &package.resolved_graph().nodes;
+        let kinds = package.node_kinds();
+        let positions: BTreeMap<&CheckedNodeId, usize> = nodes
+            .iter()
+            .enumerate()
+            .map(|(position, node)| (&node.node_id, position))
+            .collect();
+        Ok(Reader {
+            package,
+            graph: super::wire_graph(package).map_err(|_| HybridReadError::Fault(SHAPE))?,
+            positions,
+            functions: nodes
+                .iter()
+                .zip(kinds)
+                .filter(|(_, kind)| matches!(kind, CheckedNodeKind::Function(_)))
+                .map(|(node, _)| &node.node_id)
+                .collect(),
+            limit,
+            used: std::cell::Cell::new(0),
+        })
+    }
+}
+
+/// The hybrid route's reading of the type node `id` of `package`, for tests
+/// that hold it against the other route's.
+#[cfg(test)]
+pub(crate) fn value_type_of(
+    package: &CheckedPackageV2,
+    id: &CheckedNodeId,
+) -> Result<ValueType, HybridReadError> {
+    Reader::new(package, 100_000)?.value_type(id)
 }
 
 /// A term operation by its identity.
@@ -821,27 +850,15 @@ impl Reader<'_> {
     fn value_type(&self, id: &CheckedNodeId) -> Result<ValueType, HybridReadError> {
         let node = self.node(id)?;
         let kind = self.kind(id)?;
-        let literal = |name: &str| -> Result<Integer, HybridReadError> {
-            shape(text(bound(self.body(node)?, name)?)?.parse().ok())
-        };
         match kind {
             CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean) => Ok(ValueType::Boolean),
             CheckedNodeKind::ScalarType(ScalarTypeForm::Integer) => Ok(ValueType::Integer),
+            // The bounds are the reader's own: one reading of a range node.
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange) => {
-                let interval = shape(IntegerInterval::new(literal("min")?, literal("max")?).ok())?;
-                Ok(ValueType::Int(interval))
+                integer_range_type(node).map_err(type_refusal)
             }
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::RationalRange) => {
-                let numerator = shape(
-                    IntegerInterval::new(literal("numerator_min")?, literal("numerator_max")?).ok(),
-                )?;
-                let denominator = shape(
-                    IntegerInterval::new(literal("denominator_min")?, literal("denominator_max")?)
-                        .ok(),
-                )?;
-                Ok(ValueType::Rational(shape(
-                    RationalDomain::new(numerator, denominator).ok(),
-                )?))
+                rational_range_type(node).map_err(type_refusal)
             }
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::DecimalRange) => {
                 decimal_range_type(self.package, id).map_err(HybridReadError::Fault)
@@ -1156,5 +1173,27 @@ impl Reader<'_> {
             },
             upper_open: end("upper_end")?,
         }))
+    }
+}
+
+#[cfg(test)]
+mod type_form_tests {
+    use super::{type_refusal, HybridReadError, SHAPE};
+    use crate::reader_protocol_projection::TypeError;
+
+    /// The shared type readers' refusal set, as the hybrid route reports it:
+    /// a shape the readers do not read is the hybrid shape fault, and a fault
+    /// they name stays that fault.
+    #[test]
+    fn the_shared_type_readers_refuse_as_the_hybrid_shape_fault() {
+        assert_eq!(
+            type_refusal(TypeError::Unsupported),
+            HybridReadError::Fault(SHAPE)
+        );
+        let named = || filament_semantic_value::catalog::InternalFault::new("I2", "named");
+        assert_eq!(
+            type_refusal(TypeError::Fault(named())),
+            HybridReadError::Fault(named())
+        );
     }
 }

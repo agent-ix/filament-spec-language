@@ -11,8 +11,8 @@
 //! looped update is taken, the other is enabled throughout and never taken.
 
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     replay_model_trace, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
     ModelTraceValue, ReplayLimits, ReplayRefusal, TemporalCounterexample,
@@ -20,7 +20,7 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use crate::example_units::{config, decide, receiver, violated, Versions, EACH, WHOLE};
-use crate::model_settle::{envelope_at, request};
+use crate::model_settle_support::{envelope_at, request};
 use crate::units::World;
 
 fn is_two(version: i64) -> Option<bool> {

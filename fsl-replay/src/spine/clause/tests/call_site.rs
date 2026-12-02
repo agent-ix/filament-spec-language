@@ -15,11 +15,11 @@
 
 use super::frame::identifier;
 use super::*;
-use crate::FrameOperation;
 use crate::spine::OperationName;
+use crate::FrameOperation;
 use crate::{
-    CallSite, CallSiteRefusal, ClauseName, ClauseSite, NodeKey, OccurrenceKey, OperationSite,
-    Origin, QualifiedName, Role, call_site,
+    call_site, CallSite, CallSiteRefusal, ClauseName, ClauseSite, NodeKey, OccurrenceKey,
+    OperationSite, Origin, QualifiedName, Role,
 };
 
 fn wire(node: NodeKey) -> NodeKey {
@@ -51,6 +51,7 @@ fn operation_site(
     let (unit, _) = config_version_unit_and_packages();
     let document = config_version_domain_document();
     call_site(
+        &fsl_cst::ParserContext::new(),
         source(),
         crate::CallSiteUnit::new(
             "fixture".to_owned(),
@@ -138,6 +139,7 @@ fn locate<S: crate::CallSiteSelection>(
     selection: &S,
 ) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
     call_site(
+        &fsl_cst::ParserContext::new(),
         source(),
         crate::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
         [document],
@@ -148,7 +150,7 @@ fn locate<S: crate::CallSiteSelection>(
 }
 
 /// The node keys of `graph`'s state clauses of `kind`, in graph order.
-fn clause_nodes_of(graph: &fsl_semantics::check::CheckedGraph, kind: &str) -> Vec<NodeKey> {
+fn clause_nodes_of(graph: &fsl_semantics::CheckedGraph, kind: &str) -> Vec<NodeKey> {
     state_clause_nodes(graph)
         .into_iter()
         .filter(|(_, found)| *found == kind)
@@ -394,10 +396,7 @@ fn call_site_locates_a_state_clause_by_name() {
 /// The node keys of `graph`'s `function` nodes whose `declaration` is
 /// `name`, read by scanning the graph rather than through `callable`, the
 /// lookup `call_site` itself uses.
-fn function_nodes_declaring(
-    graph: &fsl_semantics::check::CheckedGraph,
-    name: &str,
-) -> Vec<NodeKey> {
+fn function_nodes_declaring(graph: &fsl_semantics::CheckedGraph, name: &str) -> Vec<NodeKey> {
     graph
         .semantic_graph()
         .nodes()
@@ -425,6 +424,7 @@ fn function_site_names_its_function_node_and_declaration_occurrence() {
         function q using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
     let site = |unit: &str, name: &str| {
         call_site(
+            &fsl_cst::ParserContext::new(),
             source(),
             crate::CallSiteUnit::new("fixture".to_owned(), "pq.native", unit.as_bytes()),
             [],
@@ -527,6 +527,7 @@ fn function_site_names_its_function_node_and_declaration_occurrence() {
 fn call_site_refuses_an_unsupplied_domain_package_as_model_intake() {
     let (unit, _) = two_operation_unit(true);
     let refusal = call_site(
+        &fsl_cst::ParserContext::new(),
         source(),
         crate::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
         [],
@@ -565,6 +566,7 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
     assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
 
     let refusal = call_site(
+        &fsl_cst::ParserContext::new(),
         source(),
         crate::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
         [],
@@ -583,7 +585,7 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
         &[],
         crate::ReplayTarget::function(
             crate::QualifiedName::new(vec![
-                filament_exact::Identifier::new("attemptUpdate").unwrap(),
+                filament_exact::Identifier::new("attemptUpdate").unwrap()
             ])
             .unwrap(),
             Some(crate::target::test_key()),

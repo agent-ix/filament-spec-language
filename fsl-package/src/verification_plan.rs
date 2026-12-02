@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! S4 emission and strict reading for FSL verification plans (FR-753).
 
-use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeSet, string::String, vec, vec::Vec};
+use core::{convert::Infallible, fmt, marker::PhantomData};
 use filament_contract_model::CheckedOccurrence;
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use serde::{Deserialize, Serialize};
 
-use crate::CheckedPackage;
+use crate::{CheckedPackage, EmitRefusal};
+use fsl_semantics::check::CheckedProbabilisticClaim;
+use ix_trace_rs::implements;
 
 /// The wire format identifier for an emitted verification plan.
 pub const VERIFICATION_PLAN_FORMAT: &str = "filament.verification-plan/v1";
@@ -92,7 +96,12 @@ pub struct VerificationPlanClaim {
 /// Recursive structural node identity emitted by S4 before package graph
 /// indexing. Its shape is deliberately distinct from the indexed checked
 /// package node ID consumed by the package reader.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+///
+/// `Clone`, `PartialEq`, `Debug` and `Drop` walk a nested identity from a heap
+/// stack, so an identity nested to any depth uses constant native stack for
+/// them. `Debug` always writes the compact `{:?}` form: it ignores `{:#?}` and the
+/// debug-hex flags, so it equals the derived output only for plain `{:?}`.
+#[derive(Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VerificationPlanNodeIdentity {
     /// Owning checked package identity.
@@ -101,6 +110,164 @@ pub struct VerificationPlanNodeIdentity {
     pub path: Vec<VerificationPlanPathSegment>,
     /// Position among nodes sharing the package and path.
     pub ordinal: u64,
+}
+
+impl Drop for VerificationPlanNodeIdentity {
+    /// Moves every nested identity onto one heap stack and drops each with its
+    /// path already taken, so dropping a deep identity never recurses.
+    fn drop(&mut self) {
+        fsl_foundation::walk::drop_children(self, |identity, out| {
+            for segment in identity.path.drain(..) {
+                if let VerificationPlanPathSegment::Node(nested) = segment {
+                    out.push(*nested);
+                }
+            }
+        });
+    }
+}
+
+/// Clones an identity bottom-up: an exit rebuilds its path from the clones
+/// its nested identities left.
+struct CloneIdentities<'i>(PhantomData<&'i VerificationPlanNodeIdentity>);
+
+impl<'i> Fold for CloneIdentities<'i> {
+    type Node = &'i VerificationPlanNodeIdentity;
+    type Frame = &'i VerificationPlanNodeIdentity;
+    type Out = VerificationPlanNodeIdentity;
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        identity: &'i VerificationPlanNodeIdentity,
+        kids: &mut Kids<'_, '_, &'i VerificationPlanNodeIdentity>,
+    ) -> Result<Entered<&'i VerificationPlanNodeIdentity, VerificationPlanNodeIdentity>, Infallible>
+    {
+        kids.extend(identity.path.iter().filter_map(|segment| match segment {
+            VerificationPlanPathSegment::Node(nested) => Some(&**nested),
+            VerificationPlanPathSegment::Name(_) => None,
+        }));
+        Ok(Entered::Open(identity))
+    }
+
+    fn exit(
+        &mut self,
+        identity: &'i VerificationPlanNodeIdentity,
+        built: &mut [VerificationPlanNodeIdentity],
+    ) -> Result<VerificationPlanNodeIdentity, Infallible> {
+        let mut built = built.iter_mut().map(|nested| {
+            core::mem::replace(
+                nested,
+                VerificationPlanNodeIdentity {
+                    package: String::new(),
+                    path: Vec::new(),
+                    ordinal: 0,
+                },
+            )
+        });
+        let path = identity
+            .path
+            .iter()
+            .filter_map(|segment| match segment {
+                VerificationPlanPathSegment::Name(name) => {
+                    Some(VerificationPlanPathSegment::Name(name.clone()))
+                }
+                VerificationPlanPathSegment::Node(_) => built
+                    .next()
+                    .map(|nested| VerificationPlanPathSegment::Node(Box::new(nested))),
+            })
+            .collect();
+        Ok(VerificationPlanNodeIdentity {
+            package: identity.package.clone(),
+            path,
+            ordinal: identity.ordinal,
+        })
+    }
+}
+
+impl Clone for VerificationPlanNodeIdentity {
+    fn clone(&self) -> Self {
+        match fold(&mut CloneIdentities(PhantomData), self) {
+            Ok(identity) => identity,
+            Err(never) => match never {},
+        }
+    }
+}
+
+impl PartialEq for VerificationPlanNodeIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending = vec![(self, other)];
+        while let Some((left, right)) = pending.pop() {
+            if left.package != right.package
+                || left.ordinal != right.ordinal
+                || left.path.len() != right.path.len()
+            {
+                return false;
+            }
+            for pair in left.path.iter().zip(&right.path) {
+                match pair {
+                    (
+                        VerificationPlanPathSegment::Name(left),
+                        VerificationPlanPathSegment::Name(right),
+                    ) if left == right => {}
+                    (
+                        VerificationPlanPathSegment::Node(left),
+                        VerificationPlanPathSegment::Node(right),
+                    ) => pending.push((left, right)),
+                    _ => return false,
+                }
+            }
+        }
+        true
+    }
+}
+
+/// What [`VerificationPlanNodeIdentity`]'s `Debug` still has to write.
+enum DebugStep<'i> {
+    Identity(&'i VerificationPlanNodeIdentity),
+    Text(&'static str),
+    /// A `Debug`-formatted leaf: a name or the package.
+    Name(&'i str),
+    Ordinal(u64),
+}
+
+impl fmt::Debug for VerificationPlanNodeIdentity {
+    /// Writes the shape `#[derive(Debug)]` gives the identity, from a heap
+    /// stack.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut pending = vec![DebugStep::Identity(self)];
+        while let Some(step) = pending.pop() {
+            match step {
+                DebugStep::Text(text) => out.write_str(text)?,
+                DebugStep::Name(name) => write!(out, "{name:?}")?,
+                DebugStep::Ordinal(ordinal) => write!(out, "{ordinal:?}")?,
+                DebugStep::Identity(identity) => {
+                    out.write_str("VerificationPlanNodeIdentity { package: ")?;
+                    write!(out, "{:?}, path: [", identity.package)?;
+                    pending.push(DebugStep::Text(" }"));
+                    pending.push(DebugStep::Ordinal(identity.ordinal));
+                    pending.push(DebugStep::Text("], ordinal: "));
+                    for (index, segment) in identity.path.iter().enumerate().rev() {
+                        match segment {
+                            VerificationPlanPathSegment::Name(name) => {
+                                pending.push(DebugStep::Text(")"));
+                                pending.push(DebugStep::Name(name));
+                                pending.push(DebugStep::Text("Name("));
+                            }
+                            VerificationPlanPathSegment::Node(nested) => {
+                                pending.push(DebugStep::Text(")"));
+                                pending.push(DebugStep::Identity(nested));
+                                pending.push(DebugStep::Text("Node("));
+                            }
+                        }
+                        if index > 0 {
+                            pending.push(DebugStep::Text(", "));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One structural path segment of a plan-bound checked node.
@@ -171,8 +338,30 @@ pub enum VerificationPlanRefusal {
 
 /// Emit each checked plan as its own `filament.verification-plan/v1`
 /// document, retaining all package and declaration bindings from S3.
-pub fn emit_verification_plans(package: &CheckedPackage) -> Vec<VerificationPlan> {
-    package
+///
+/// # Errors
+///
+/// [`clock_claim_unnamed`] when a step names a clock-reading probability
+/// claim: no plan is written.
+#[implements("FR-254-AC-17")]
+pub fn emit_verification_plans(
+    package: &CheckedPackage,
+) -> Result<Vec<VerificationPlan>, EmitRefusal> {
+    let graph = package.graph();
+    if graph
+        .verification_plans()
+        .iter()
+        .flat_map(|plan| &plan.steps)
+        .any(|step| {
+            graph
+                .probabilistic_model()
+                .claim(&step.claim.name)
+                .is_some_and(CheckedProbabilisticClaim::reads_clock)
+        })
+    {
+        return Err(clock_claim_unnamed());
+    }
+    Ok(package
         .graph()
         .verification_plans()
         .iter()
@@ -203,8 +392,14 @@ pub fn emit_verification_plans(package: &CheckedPackage) -> Vec<VerificationPlan
                     .iter()
                     .enumerate()
                     .map(|(step_index, step)| {
-                        let (node, origin) = claim_site(package, &step.claim.name)
-                            .expect("S3 accepted this plan claim");
+                        let (node, origin) = claim_site(
+                            package,
+                            &step.claim.name,
+                            &step.claim.segments,
+                            &step.method.name,
+                            source,
+                        )
+                        .expect("S3 accepted this plan claim");
                         let key = package
                             .graph()
                             .verification_plan_domain_key(plan_index, step_index)
@@ -249,18 +444,55 @@ pub fn emit_verification_plans(package: &CheckedPackage) -> Vec<VerificationPlan
                     .collect(),
             }
         })
-        .collect()
+        .collect())
+}
+
+/// The refusal of an output that would name a clock-reading probability
+/// claim by the key its source was checked at. The package writer rekeys the
+/// claim's timed-model nodes and with them the claim, so the package holds no
+/// node of that key.
+#[implements("FR-254-AC-17")]
+pub fn clock_claim_unnamed() -> EmitRefusal {
+    EmitRefusal::RequirementNotEmitted {
+        kind: "probabilistic-satisfaction",
+        shape: "clock-reading claim named outside its package",
+    }
 }
 
 /// The checked node and claim occurrence of the claim S3 resolved by `name`
 /// (FSpec FR-192 "Source form"): a temporal clause, a state clause, a
 /// state-graph, hybrid, hyper, refinement or probabilistic claim.
+#[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
 fn claim_site(
     package: &CheckedPackage,
-    name: &str,
+    claim_name: &str,
+    claim_segments: &[String],
+    method: &str,
+    source: &fsl_foundation::source::provenance::RawSourceRef,
 ) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
     let graph = package.graph();
-    let split = |key: &fsl_foundation::source::provenance::OccurrenceKey| {
+    if let [qualifier, imported_name] = claim_segments {
+        let imported = graph.imported_graph_for_source(source, qualifier)?;
+        return claim_site_in_graph(imported, imported_name);
+    }
+    if method == "model_based_test" {
+        if let [model, object, operation] = claim_segments {
+            let model = filament_exact::Identifier::new(model.clone()).ok()?;
+            let object = filament_exact::Identifier::new(object.clone()).ok()?;
+            let operation = filament_exact::Identifier::new(operation.clone()).ok()?;
+            let selection = graph.resolve_operation(&model, &object, &operation)?;
+            let (_, frame) = graph.operation_frame(&selection)?;
+            return Some((frame.frame(), frame.frame_origin().clone()));
+        }
+    }
+    claim_site_in_graph(graph, claim_name)
+}
+
+fn claim_site_in_graph(
+    graph: &fsl_semantics::check::FslCheckedGraph,
+    name: &str,
+) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
+    let split = |key: &filament_semantic_value::provenance::OccurrenceKey| {
         (key.node().clone(), key.origin().clone())
     };
     if let Some(clause) = graph
@@ -279,6 +511,12 @@ fn claim_site(
         .find(|site| site.name == name)
     {
         return Some((site.identity.clone(), site.claim.clone()));
+    }
+    if let Some(callable) = graph.callable(name) {
+        return graph
+            .occurrences()
+            .find(|(node, _, _)| *node == callable.identity)
+            .map(|(node, origin, _)| (node, origin));
     }
     graph
         .state_graph_claims()
@@ -310,6 +548,7 @@ fn claim_site(
         .map(split)
 }
 
+#[ix_trace_rs::string_edge]
 fn method_semantics(name: &str, bounded: bool) -> VerificationPlanMethod {
     let (kind, evidence_kind) = match name {
         "model_check" => ("temporal-satisfaction", vec!["proof", "refutation"]),
@@ -335,6 +574,7 @@ fn method_semantics(name: &str, bounded: bool) -> VerificationPlanMethod {
 /// Read and validate a plan document before any coordinator can execute it.
 /// Unknown fields, an unsupported format, malformed graph edges and a package
 /// identity mismatch are refused.
+#[ix_trace_rs::string_edge]
 pub fn read_verification_plan(
     package: &CheckedPackage,
     document: &[u8],
@@ -360,6 +600,7 @@ pub fn read_verification_plan(
     Ok(plan)
 }
 
+#[ix_trace_rs::string_edge]
 fn validate_graph(plan: &VerificationPlan) -> Result<(), VerificationPlanRefusal> {
     let mut names = BTreeSet::new();
     for node in &plan.nodes {
@@ -383,4 +624,152 @@ fn validate_graph(plan: &VerificationPlan) -> Result<(), VerificationPlanRefusal
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod stack_safety {
+    use super::*;
+    use crate::term_scan::deep::{on_small_stack, DEPTH};
+    use alloc::format;
+    use ix_trace_rs::trace;
+
+    /// The derived-trait form the identity had before its walks became
+    /// iterative; the names match so `Debug` prints the same text.
+    mod derived {
+        #[derive(Clone, Debug, Eq, PartialEq)]
+        pub(super) struct VerificationPlanNodeIdentity {
+            pub package: String,
+            pub path: Vec<VerificationPlanPathSegment>,
+            pub ordinal: u64,
+        }
+
+        #[derive(Clone, Debug, Eq, PartialEq)]
+        pub(super) enum VerificationPlanPathSegment {
+            Name(String),
+            Node(Box<VerificationPlanNodeIdentity>),
+        }
+    }
+
+    fn mirror(identity: &VerificationPlanNodeIdentity) -> derived::VerificationPlanNodeIdentity {
+        derived::VerificationPlanNodeIdentity {
+            package: identity.package.clone(),
+            path: identity
+                .path
+                .iter()
+                .map(|segment| match segment {
+                    VerificationPlanPathSegment::Name(name) => {
+                        derived::VerificationPlanPathSegment::Name(name.clone())
+                    }
+                    VerificationPlanPathSegment::Node(nested) => {
+                        derived::VerificationPlanPathSegment::Node(Box::new(mirror(nested)))
+                    }
+                })
+                .collect(),
+            ordinal: identity.ordinal,
+        }
+    }
+
+    fn leaf(package: &str, ordinal: u64) -> VerificationPlanNodeIdentity {
+        VerificationPlanNodeIdentity {
+            package: package.to_owned(),
+            path: vec![VerificationPlanPathSegment::Name("n\"x".to_owned())],
+            ordinal,
+        }
+    }
+
+    fn sample() -> VerificationPlanNodeIdentity {
+        VerificationPlanNodeIdentity {
+            package: "p".to_owned(),
+            path: vec![
+                VerificationPlanPathSegment::Name("a".to_owned()),
+                VerificationPlanPathSegment::Node(Box::new(VerificationPlanNodeIdentity {
+                    package: "q".to_owned(),
+                    path: vec![
+                        VerificationPlanPathSegment::Node(Box::new(leaf("r", 3))),
+                        VerificationPlanPathSegment::Name("b".to_owned()),
+                    ],
+                    ordinal: 2,
+                })),
+                VerificationPlanPathSegment::Node(Box::new(leaf("s", 4))),
+            ],
+            ordinal: 1,
+        }
+    }
+
+    /// An ordinary identity clones, compares and formats as the derives did.
+    #[test]
+    fn identity_traits_match_the_derived_forms() {
+        let identity = sample();
+        let copy = identity.clone();
+        assert_eq!(copy, identity);
+        assert_eq!(format!("{identity:?}"), format!("{:?}", mirror(&identity)));
+        let mut changed = sample();
+        if let VerificationPlanPathSegment::Node(nested) = &mut changed.path[2] {
+            nested.ordinal = 5;
+        }
+        let empty = VerificationPlanNodeIdentity {
+            package: String::new(),
+            path: Vec::new(),
+            ordinal: 0,
+        };
+        for other in [changed, empty, leaf("p", 1)] {
+            assert_eq!(identity == other, mirror(&identity) == mirror(&other));
+            assert_ne!(identity, other);
+            assert_eq!(format!("{other:?}"), format!("{:?}", mirror(&other)));
+        }
+        assert_eq!(
+            VerificationPlanPathSegment::Node(Box::new(leaf("r", 3))),
+            VerificationPlanPathSegment::Node(Box::new(leaf("r", 3)))
+        );
+    }
+
+    fn deep_identity(depth: usize) -> VerificationPlanNodeIdentity {
+        (0..depth).fold(leaf("p", 0), |inner, level| VerificationPlanNodeIdentity {
+            package: "p".to_owned(),
+            path: vec![
+                VerificationPlanPathSegment::Name("a".to_owned()),
+                VerificationPlanPathSegment::Node(Box::new(inner)),
+            ],
+            ordinal: level as u64,
+        })
+    }
+
+    /// FR-356-AC-8: a 1,000,000-deep identity drops on a 512 KiB stack.
+    #[trace("FR-356-AC-8")]
+    #[test]
+    fn identity_drops_a_deep_nest_on_a_small_stack() {
+        on_small_stack(|| drop(deep_identity(1_000_000)));
+    }
+
+    /// Clone, compare and format take a 100,000-deep identity on a 512 KiB
+    /// stack.
+    #[test]
+    fn identity_clones_compares_and_formats_a_deep_nest_on_a_small_stack() {
+        on_small_stack(|| {
+            let identity = deep_identity(DEPTH);
+            let copy = identity.clone();
+            assert_eq!(copy, identity);
+            assert_ne!(deep_identity(DEPTH + 1), identity);
+            let text = format!("{identity:?}");
+            assert!(text.starts_with(
+                "VerificationPlanNodeIdentity { package: \"p\", path: [Name(\"a\"), Node("
+            ));
+            assert_eq!(
+                text.matches("VerificationPlanNodeIdentity {").count(),
+                DEPTH + 1
+            );
+        });
+    }
+
+    /// A document nested past serde_json's own recursion limit is refused
+    /// with an error, not read recursively, on a 512 KiB stack.
+    #[test]
+    fn identity_deserialize_refuses_depth_past_the_parser_limit() {
+        on_small_stack(|| {
+            let open = r#"{"package":"p","path":["#;
+            let close = r#"],"ordinal":0}"#;
+            let text = format!("{}{}", open.repeat(DEPTH), close.repeat(DEPTH));
+            assert!(serde_json::from_str::<VerificationPlanNodeIdentity>(&text).is_err());
+        });
+    }
 }

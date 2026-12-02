@@ -1,0 +1,94 @@
+manifest_version: 1.0.0
+version: 0.1.0
+name: filament-spec-language-traceability
+description: Repository traceability for the FSL compiler and evaluator
+# Discovered under .ix/modules alongside the installed artifact modules.
+# Documents live in spec/; source and tests are read from the repository.
+# Run `quire trace --id <criterion>` and `quire matrix` from this root.
+# Use Quoin 0.38.2 or newer for `quoin matrix --repo . --json`.
+# Artifact schemas remain owned by the installed catalog; this module only
+# supplies repository traceability declarations.
+traceability:
+  trace_targets:
+    - name: acceptance-criterion
+      archetype: FR
+      section: Acceptance Criteria
+      id_column: ID
+    - name: nfr-acceptance-criterion
+      archetype: NFR
+      section: Acceptance Criteria
+      id_column: ID
+    # Standalone TC documents mint their frontmatter id without a table.
+    - name: test-case-document
+      archetype: TC
+      section: Test Case Summary
+      id_column: Test ID
+      required: false
+    - name: test-case
+      archetype: TestMatrix
+      section: Test Case Summary
+      id_column: Test ID
+  document_references:
+    - name: verification
+      archetype: FR
+      section: Acceptance Criteria
+      column: Verification
+      row_id_column: ID
+      pattern: '\b((?:TC|IT)(?:-[A-Za-z0-9]+)*-\d+[A-Za-z0-9]*)\b'
+      targets: [test-case, test-case-document]
+      expand_ranges: true
+    - name: nfr-verification
+      archetype: NFR
+      section: Acceptance Criteria
+      column: Verification
+      row_id_column: ID
+      pattern: '\b((?:TC|IT)(?:-[A-Za-z0-9]+)*-\d+[A-Za-z0-9]*)\b'
+      targets: [test-case, test-case-document]
+      expand_ranges: true
+    - name: traces-to
+      archetype: TestMatrix
+      section: Test Case Summary
+      column: Traces To
+      row_id_column: Test ID
+      pattern: '\b((?:FR|NFR)-\d+(?:-AC-\d+)?)\b'
+      targets: [acceptance-criterion, nfr-acceptance-criterion]
+      expand_ranges: true
+  trace_tags:
+    markers:
+      - name: rust-trace-attribute
+        language: rust
+        pattern: '#\[trace\(((?:\s*"[^"]*"\s*,?)+)\)\]'
+        template: '#[trace({ids})]'
+      - name: rust-trace-line
+        language: rust
+        pattern: 'Trace:\s*((?:[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*-\d+)(?:\s*,\s*[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*-\d+)*)'
+        template: '/// Trace: {ids}'
+    implements:
+      - name: rust-implements-attribute
+        language: rust
+        syntax: rust_attribute
+        pattern: '#\[implements\(((?:\s*"[^"]*"\s*,?)+)\)\]'
+        template: '#[implements({ids})]'
+      - name: rust-implements-line
+        language: rust
+        pattern: '(?m)Implements:\s*((?:FR|NFR)-\d+(?:-AC-\d+)?(?:\s*,\s*(?:FR|NFR)-\d+(?:-AC-\d+)?)*)'
+        template: '/// Implements: {ids}'
+  status:
+    column: Status
+    complete: ["✅"]
+    pending: ["🚧"]
+    failed: ["❌"]
+    retired: ["⛔"]
+  obligations:
+    - name: acceptance-criterion
+      target: acceptance-criterion
+      statement_column: Criteria
+      method_column: Verification
+    - name: nfr-acceptance-criterion
+      target: nfr-acceptance-criterion
+      statement_column: Criteria
+      method_column: Verification
+  vocabularies:
+    test_type: [Unit, Integration, E2E, Property, Fuzz, Benchmark, Static, Compile, Snapshot, Manual, Eval, Inspection, Analysis, Demonstration]
+    test_type_column: Type
+    no_source_symbol: [Eval, Manual, Inspection, Analysis]

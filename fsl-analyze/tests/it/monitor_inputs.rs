@@ -105,9 +105,9 @@ fn selections(parsed: &fsl_cst::ParsedSource) -> Vec<TemporalClockSelection> {
             };
             let selected = profiles
                 .iter()
-                .find(|profile| profile.alias == clause.profile.alias)
+                .find(|profile| profile.selection.alias == clause.profile.alias)
                 .expect("the temporal profile is selected");
-            let clock = match selected.identity.as_str() {
+            let clock = match selected.selection.identity.as_str() {
                 "filament.temporal.event-position.false-extension/v1" => {
                     ClockConfiguration::EventPosition {
                         sequence_authority: "counter-event-sequence".into(),
@@ -135,6 +135,7 @@ fn compile(documents: &Documents, text: String) -> Compiled {
 }
 
 fn compile_with(documents: &Documents, text: String, dependencies: &DependencyInput) -> Compiled {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let identity = identity();
@@ -152,8 +153,14 @@ fn compile_with(documents: &Documents, text: String, dependencies: &DependencyIn
     let models = spine::select(&parsed, &documents.packages, limits.model, &cancel)
         .expect("the model selects")
         .into_value();
-    let cst = fsl_cst::parse(identity, PATH, text.as_bytes(), fsl_cst::Limits::default())
-        .expect("the unit parses");
+    let cst = fsl_cst::parse(
+        &qsl3309_parser_context,
+        identity,
+        PATH,
+        text.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("the unit parses");
     let selections = selections(&cst);
     let checked = spine::check_with_execution_points_and_source_inputs(
         &parsed,
@@ -1222,12 +1229,15 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     // `dependency_selections` is empty, so `Closure` has no input here.
     let missing = fsl_semantics::model::intake::PackageInput::default();
     let mut truncated = world.documents.packages.clone();
-    truncated
-        .get_mut(&identity)
+    let mut truncated_document = truncated
+        .get(&identity)
         .expect("the package is supplied")
-        .truncate(1);
+        .as_ref()
+        .clone();
+    truncated_document.truncate(1);
+    truncated.insert(identity.clone(), truncated_document.into());
     let mut another = world.documents.packages.clone();
-    another.insert(identity, document(true));
+    another.insert(identity, document(true).into());
     for (name, packages) in [
         ("missing", missing),
         ("truncated", truncated),

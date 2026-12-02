@@ -8,10 +8,10 @@
 //! package (FR-515 `formula()`, where equal terms share one node, FR-337)
 //! builds its [`NodeShape`]s and calls [`ClauseWork::of_shapes`].
 
-use fsl_foundation::bound::TemporalUpper;
-use fsl_semantics::check::{
+use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, UnaryTemporal,
 };
+use filament_semantic_value::bound::TemporalUpper;
 
 /// Why a formula's reach cannot be measured in ticks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -165,8 +165,8 @@ pub(in crate::temporal) fn shape(node: &FormulaNode) -> Result<NodeShape, ReachF
     ];
     let (interval, is_future) = match node {
         FormulaNode::Constant(_)
-        | FormulaNode::Holds { .. }
-        | FormulaNode::Aggregate { .. }
+        | FormulaNode::Holds
+        | FormulaNode::Aggregate
         | FormulaNode::Not(_)
         | FormulaNode::And(..)
         | FormulaNode::Or(..)

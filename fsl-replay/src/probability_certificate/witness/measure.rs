@@ -5,6 +5,7 @@ use super::super::document::measure::{measure_probability_product_key, replay_co
 use super::*;
 use filament_exact::OrderingOperator as Order;
 use fsl_eval::probabilistic::{Accumulator, MeasureError, MonitorState};
+use ix_trace_rs::implements;
 
 fn limits_of(system: &ModelSystem<'_>, limits: &ExactProbLimits) -> ProbabilityDocumentLimits {
     ProbabilityDocumentLimits::for_exact(limits, system.meter_limits())
@@ -56,7 +57,7 @@ fn key(
         system
             .state_key_bytes_with_budget(
                 state,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
                 cancel,
             )
@@ -109,7 +110,7 @@ fn residual_choice(
     let actions = system
         .actions_with_budget(
             state,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut admission,
             cancel,
         )
@@ -133,7 +134,7 @@ fn residual_choice(
     let raw = system
         .state_key_bytes_with_budget(
             state,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut admission,
             cancel,
         )
@@ -142,7 +143,7 @@ fn residual_choice(
         .pending_key_bytes_with_budget(
             identity,
             draw,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut admission,
             cancel,
         )
@@ -185,12 +186,14 @@ fn residual_choice(
     Ok(step::ActionRefusal::CheckedResidual)
 }
 
+#[implements("FR-203-AC-32")]
 pub(super) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let kind = match &claim.form {
         ProbForm::Probability { .. } => MeasurePayoffKind::Event,
@@ -198,7 +201,12 @@ pub(super) fn replay(
         _ => return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into()),
     };
     let document_limits = limits_of(system, limits);
-    let mut meter = filament_exact::Meter::new(system.meter_limits()).with_cancel(cancel.clone());
+    let mut meter = work
+        .map_or_else(
+            || filament_exact::Meter::new(system.meter_limits()),
+            |scope| scope.meter(),
+        )
+        .with_cancel(cancel.clone());
     let mut storage = 0;
     let selected = replay_control(
         system,
@@ -531,7 +539,7 @@ pub(super) fn replay(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: witness.clone(),
-            mass,
+            mass: Some(mass),
             undefined: None,
         },
     )))
@@ -574,18 +582,20 @@ fn finish_undefined(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: evidence.clone(),
-            mass,
+            mass: Some(mass),
             undefined: Some(Box::new(witness.clone())),
         },
     )))
 }
 
+#[implements("FR-203-AC-32")]
 pub(super) fn replay_undefined(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     witness: &ProbabilityUndefinedWitness,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let evidence = &witness.path;
     let [path] = evidence.paths.as_slice() else {
@@ -598,7 +608,12 @@ pub(super) fn replay_undefined(
         });
     }
     let document_limits = limits_of(system, limits);
-    let mut meter = filament_exact::Meter::new(system.meter_limits()).with_cancel(cancel.clone());
+    let mut meter = work
+        .map_or_else(
+            || filament_exact::Meter::new(system.meter_limits()),
+            |scope| scope.meter(),
+        )
+        .with_cancel(cancel.clone());
     let mut storage = 0;
     let kind = match &claim.form {
         ProbForm::Quantile { .. } => MeasurePayoffKind::Satisfied,
@@ -688,7 +703,10 @@ pub(super) fn replay_undefined(
             cancel,
         )?;
         let (_, state_key) = system
-            .state_key(&state)
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         if position > 0 && !selected.control.reads_post(Some(control)) {
             match selected.control.step(
@@ -904,22 +922,36 @@ pub(super) fn replay_undefined(
     Ok(ProbabilityWitnessReplay::Parity)
 }
 
+#[implements("FR-203-AC-32")]
 pub(super) fn replay_subsystem(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     if !matches!(claim.form, ProbForm::MeanOfFraction { .. }) || !witness.paths.is_empty() {
         return Err(ProbabilityWitnessError::Refused);
+    }
+    // A time-window fraction over a timed subject is certified on the timed
+    // product (FR-204 "Time-window measures").
+    if super::super::document::is_timed_witness_claim(system, claim) {
+        return super::super::document::replay_window_subsystem(
+            system, claim, witness, limits, cancel, work,
+        );
     }
     let subsystem = witness
         .subsystem
         .as_ref()
         .ok_or(ProbabilityWitnessError::Refused)?;
     let document_limits = limits_of(system, limits);
-    let mut meter = filament_exact::Meter::new(system.meter_limits()).with_cancel(cancel.clone());
+    let mut meter = work
+        .map_or_else(
+            || filament_exact::Meter::new(system.meter_limits()),
+            |scope| scope.meter(),
+        )
+        .with_cancel(cancel.clone());
     let mut storage = 0;
     let binding = claim_binding(system, claim)?;
     let reference = binding.as_ref().map(|binding| &binding.reference);
@@ -987,6 +1019,7 @@ pub(super) fn replay_subsystem(
         &deterministic,
         document_limits,
         cancel,
+        work,
     )
     .map_err(|error| match error {
         ProbabilityDocumentError::MalformedMember(member)
@@ -1019,7 +1052,7 @@ pub(super) fn replay_subsystem(
             Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
                 ReproducedProbabilityWitness {
                     evidence,
-                    mass: rational(1),
+                    mass: Some(rational(1)),
                     undefined: None,
                 },
             )))

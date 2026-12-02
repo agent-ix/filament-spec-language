@@ -1,0 +1,751 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FSpec FR-190, FSL FR-752: the one declared type of the
+//! `native-model-based-test-result/1` document (ADR-037).
+//!
+//! The record is FR-190 "Result record": the writer builds these types and
+//! the strict reader decodes the same types. A member present in every
+//! record is required, a member defined only for some records is omitted
+//! elsewhere and never `null`, and a nullable member is required and may be
+//! `null`. A state-model trace counterexample is FR-364's form, and an
+//! operation contract clause's is FR-485's document.
+
+use std::collections::BTreeMap;
+
+use fsl_eval::simulation::model::{
+    ModelBasedCoverage, ModelBasedPartitionCoverage, ModelBasedTestDiscardCount,
+    ModelBasedTestDiscardReason, ModelBasedTestEvidence, ModelBoundaryKind,
+    ModelOperationCoverageEntry,
+};
+pub use fsl_foundation::node_wire::NodeId;
+use fsl_foundation::serde_object::{omitted_not_null, required_nullable as nullable};
+use fsl_foundation::wire_format::WireFormat;
+use fsl_replay::contract_check::{ContractCounterexampleDocument, DocumentLocus};
+use fsl_replay::spine::{
+    read_route_result, FormatMarker, Label, Labelled, NativeRunLimits, NativeRunReadError,
+    RouteResult,
+};
+use ix_trace_rs::implements;
+use serde::{Deserialize, Serialize};
+
+/// The marker of [`WireFormat::ModelBasedTestResult`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModelBasedTestMarker;
+
+impl FormatMarker for ModelBasedTestMarker {
+    const FORMAT: WireFormat = WireFormat::ModelBasedTestResult;
+}
+
+/// The `native-model-based-test-result/1` document.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelBasedTestDocument {
+    /// The document's catalog label.
+    pub format: Label<ModelBasedTestMarker>,
+    /// The result record of the selected clause.
+    pub model_based_test: ModelBasedTestResultRecord,
+}
+
+impl Labelled for ModelBasedTestDocument {
+    const FORMAT: WireFormat = WireFormat::ModelBasedTestResult;
+}
+
+/// A canonical unsigned decimal string: no sign, no leading zero.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct UnsignedDecimal(String);
+
+impl UnsignedDecimal {
+    /// The decimal spelling of `value`.
+    pub fn of(value: u64) -> Self {
+        Self(value.to_string())
+    }
+
+    /// The spelled number.
+    pub fn get(&self) -> u64 {
+        self.0.parse().unwrap_or(u64::MAX)
+    }
+}
+
+impl TryFrom<String> for UnsignedDecimal {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        let canonical = !text.is_empty()
+            && text.bytes().all(|byte| byte.is_ascii_digit())
+            && (text.len() == 1 || !text.starts_with('0'))
+            && text.parse::<u64>().is_ok();
+        if canonical {
+            Ok(Self(text))
+        } else {
+            Err(format!(
+                "`{text}` is not a canonical unsigned decimal string"
+            ))
+        }
+    }
+}
+
+impl From<UnsignedDecimal> for String {
+    fn from(value: UnsignedDecimal) -> Self {
+        value.0
+    }
+}
+
+/// An FR-331 `Count`: an integer from 0 to 2^53 - 1.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "u64", into = "u64")]
+pub struct Count(u64);
+
+impl TryFrom<u64> for Count {
+    type Error = String;
+
+    fn try_from(value: u64) -> Result<Self, String> {
+        if value <= fsl_eval::simulation::model::MAX_CASES_COUNT {
+            Ok(Self(value))
+        } else {
+            Err("a count is at most 2^53 - 1".to_owned())
+        }
+    }
+}
+
+impl From<Count> for u64 {
+    fn from(value: Count) -> Self {
+        value.0
+    }
+}
+
+impl Count {
+    /// The count's value.
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// The generator profile's FR-322 `DefinitionRef`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    /// Publishing authority.
+    pub authority: String,
+    /// Definition identity.
+    pub identity: String,
+}
+
+/// A cause: an FR-331 cause object discriminated by `type`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Cause {
+    /// No generated case reached an evaluated check point.
+    NoEvaluatedCase,
+    /// A limit stopped the run.
+    LimitReached {
+        /// The limit's name.
+        limit: String,
+        /// The configured limit.
+        value: u64,
+        /// The setting that raises the limit.
+        setting: String,
+    },
+    /// The generator or shrinker disagreed with native admission or replay.
+    ToolFailure {
+        /// The failed consistency check.
+        defect: Defect,
+    },
+    /// The retained case of a value clause has no value.
+    UndefinedEvaluation {
+        /// Where it has none.
+        #[serde(rename = "where")]
+        at: UndefinedWhere,
+        /// The catalogued reason.
+        cause: String,
+    },
+}
+
+/// The `where` of a value clause's `undefined-evaluation` cause. The state
+/// model form (`position`, `state_key`, `locus`) is not written here, and the
+/// reader refuses that disposition over a state model (QSL-3670).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UndefinedWhere {
+    /// The innermost undefined expression.
+    pub locus: DocumentLocus,
+}
+
+/// A native-oracle consistency failure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Defect {
+    /// Native admission accepted a value the generator classified as refused.
+    OracleDisagreement,
+    /// A retained shrink left its domain or changed the failing clause.
+    InvalidShrink,
+}
+
+/// The diagnostic of an `unsupported` record (FR-272).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Diagnostic {
+    /// The diagnostic code.
+    pub code: String,
+    /// The diagnostic cause.
+    pub cause: String,
+    /// The diagnostic detail.
+    pub detail: DiagnosticDetail,
+}
+
+/// The detail of the diagnostic.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiagnosticDetail {
+    /// The item kind.
+    pub kind: String,
+    /// The contract form.
+    pub form: String,
+    /// The reason the form is unsupported.
+    pub reason: String,
+}
+
+impl Diagnostic {
+    /// FR-485 "Frame": the diagnostic of a frame item with no implementation
+    /// binding.
+    pub fn no_contract_level_reading() -> Self {
+        Self::operation_contract("frame", "no-contract-level-reading")
+    }
+
+    /// FR-485 "Clause": the diagnostic of a bound clause item whose
+    /// implementation cannot be run.
+    pub fn no_implementation_engine() -> Self {
+        Self::operation_contract("clause", "no-implementation-engine")
+    }
+
+    fn operation_contract(form: &str, reason: &str) -> Self {
+        Self {
+            code: "unsupported_projection".to_owned(),
+            cause: "unsupported-requested-capability".to_owned(),
+            detail: DiagnosticDetail {
+                kind: "operation-contract".to_owned(),
+                form: form.to_owned(),
+                reason: reason.to_owned(),
+            },
+        }
+    }
+}
+
+/// The case counts, with the discards by reason.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cases {
+    /// Cases drawn.
+    pub generated: u64,
+    /// Cases that passed.
+    pub passed: u64,
+    /// Cases that failed.
+    pub failed: u64,
+    /// Cases discarded.
+    pub discarded: u64,
+    /// Discarded cases by reason.
+    pub discarded_by: BTreeMap<ModelBasedTestDiscardReason, ModelBasedTestDiscardCount>,
+}
+
+/// The check points skipped, by the premise that was false.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Skipped {
+    /// Points skipped because a precondition was false.
+    #[serde(rename = "precondition-false")]
+    pub precondition_false: u64,
+    /// Points skipped because an invariant was false.
+    #[serde(rename = "invariant-false")]
+    pub invariant_false: u64,
+}
+
+/// The check points evaluated and skipped.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checks {
+    /// Check points evaluated.
+    pub evaluated: u64,
+    /// Check points skipped.
+    pub skipped: Skipped,
+}
+
+/// The run's limits.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunLimits {
+    /// The requested number of cases.
+    pub max_cases: Count,
+    /// The requested trace length, for a clause over a state model.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "omitted_not_null"
+    )]
+    pub max_trace_length: Option<UnsignedDecimal>,
+}
+
+/// A partition or size-bounded root.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Root {
+    /// The declaration node the root is under.
+    pub node: NodeId,
+    /// The root's path.
+    pub path: Vec<u32>,
+}
+
+/// One root admitted from a size-bounded domain.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SizeBounded {
+    /// The root.
+    pub root: Root,
+    /// The root type's measures.
+    pub measures: Vec<String>,
+    /// The number of values in the domain.
+    pub values: String,
+}
+
+/// The first value-bound cut.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirstCut {
+    /// The index of the prefix's initial state.
+    pub initial_state: u64,
+    /// The FR-181 transition identities of the prefix.
+    pub prefix: Vec<serde_json::Value>,
+    /// The cut application's FR-181 transition identity.
+    pub transition: serde_json::Value,
+}
+
+/// The value-bound cuts observed.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValueBoundCuts {
+    /// The number of cuts.
+    pub count: u64,
+    /// The first cut, `null` when `count` is 0.
+    #[serde(deserialize_with = "nullable")]
+    pub first: Option<FirstCut>,
+}
+
+/// Sampling provenance of the run.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provenance {
+    /// The generator seed.
+    pub seed: UnsignedDecimal,
+    /// The value-size bound, `null` when none.
+    #[serde(deserialize_with = "nullable")]
+    pub max_value_bits: Option<u64>,
+    /// The size-bounded roots.
+    pub size_bounded: Vec<SizeBounded>,
+    /// The value-bound cuts, for a clause over a state model.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "omitted_not_null"
+    )]
+    pub value_bound_cuts: Option<ValueBoundCuts>,
+}
+
+/// An FR-181 typed value a partition holds.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum TypedValue {
+    /// An integer, as its decimal spelling.
+    Integer {
+        /// The decimal spelling.
+        value: String,
+    },
+    /// A text value.
+    Text {
+        /// The text.
+        value: String,
+    },
+}
+
+/// The FR-331 incomplete cause that stopped a coverage exploration: the one
+/// type the operation entries share.
+pub use fsl_eval::simulation::model::ModelStoppedBy as StoppedBy;
+
+/// Why a partition has no covering case.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UncoveredReason {
+    /// No state enables the operation argument.
+    PreconditionFalse,
+    /// No state holds the value.
+    Unreachable,
+    /// No state within the bound holds the value.
+    UnreachableWithinBound,
+    /// No case was generated for it.
+    NotGenerated,
+    /// The exploration stopped first.
+    Undetermined,
+}
+
+/// One generated boundary partition, `status` choosing the members beside it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Partition {
+    /// A case held the value at the root.
+    Covered {
+        /// The root the value is at.
+        root: Root,
+        /// The boundary the value represents.
+        kind: ModelBoundaryKind,
+        /// The generated value.
+        value: TypedValue,
+        /// The first covering case.
+        first_case: u64,
+    },
+    /// Native admission refused the value as required.
+    Refused {
+        /// The root the value is at.
+        root: Root,
+        /// The boundary the value represents.
+        kind: ModelBoundaryKind,
+        /// The generated value.
+        value: TypedValue,
+        /// The refusing case.
+        first_case: u64,
+    },
+    /// No case established coverage.
+    Uncovered {
+        /// The root the value is at.
+        root: Root,
+        /// The boundary the value represents.
+        kind: ModelBoundaryKind,
+        /// The generated value.
+        value: TypedValue,
+        /// Why no case covers it.
+        reason: UncoveredReason,
+        /// The limits that bounded the claim.
+        bounds: Vec<String>,
+        /// The exploration stop of an `undetermined` entry.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "omitted_not_null"
+        )]
+        stopped_by: Option<StoppedBy>,
+    },
+}
+
+/// The only `minimality` of a counterexample.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Minimality {
+    /// Removing any step removes the failure.
+    #[serde(rename = "1-minimal")]
+    OneMinimal,
+}
+
+/// The only `replay` of a counterexample.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Replay {
+    /// The failure reproduced.
+    Reproduced,
+}
+
+/// The failing disposition every accepted shrink step preserved.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Disposition {
+    /// A value clause or pure Boolean predicate is false.
+    PredicateFalse,
+    /// A state clause is false at a state of the trace.
+    InvariantViolated,
+    /// The failing case evaluated undefined.
+    UndefinedEvaluation,
+    /// A temporal clause fails on the trace or a contract clause fails.
+    ModelCheckFailed,
+}
+
+/// What the shrinking guarantee established for the counterexample.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Retained {
+    /// Always `1-minimal`.
+    pub minimality: Minimality,
+    /// Always `reproduced`.
+    pub replay: Replay,
+    /// The preserved failing disposition.
+    pub disposition: Disposition,
+}
+
+/// An FSpec FR-364 `TemporalCounterexample` of a test trace, the shared
+/// document replay writes and reads: the reader refuses it exactly where
+/// replay's strict model-alphabet reader does.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct TraceCounterexample(pub serde_json::Value);
+
+impl<'de> Deserialize<'de> for TraceCounterexample {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let document = serde_json::Value::deserialize(deserializer)?;
+        // The model-trace reader reads no `over` binding, which a state
+        // clause's test trace names by its typed reference: that is read
+        // here by the shared binding reader.
+        let mut unbound = document.clone();
+        if let Some(over) = unbound.get_mut("over_binding") {
+            if !over.is_null() {
+                fsl_replay::spine::ModelBindingRead::deserialize(&*over).map_err(|error| {
+                    serde::de::Error::custom(format!("counterexample over_binding: {error}"))
+                })?;
+                *over = serde_json::Value::Null;
+            }
+        }
+        fsl_replay::replay_model_trace_document(
+            &unbound,
+            fsl_replay::TraceAlphabet::Model,
+            &fsl_replay::OperationIdentities::default(),
+            |_| Ok(true),
+        )
+        .map_err(|refusal| serde::de::Error::custom(format!("counterexample: {refusal:?}")))?;
+        Ok(Self(document))
+    }
+}
+
+/// The only `type` of an assignments counterexample.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AssignmentsTag {
+    /// FR-331 canonical assignments.
+    Assignments,
+}
+
+/// One `{parameter, value}` of an assignments counterexample.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssignedValue {
+    /// The parameter's node.
+    pub parameter: NodeId,
+    /// The value in FR-181 typed form.
+    pub value: serde_json::Value,
+}
+
+/// FR-331 canonical assignments.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssignmentsCounterexample {
+    /// Always `assignments`.
+    #[serde(rename = "type")]
+    pub kind: AssignmentsTag,
+    /// One entry per parameter, in declaration order.
+    pub values: Vec<AssignedValue>,
+}
+
+/// The retained counterexample.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Counterexample {
+    /// FR-331 assignments of a value clause.
+    Assignments(AssignmentsCounterexample),
+    /// A trace over a model.
+    Trace(TraceCounterexample),
+    /// An FR-485 contract counterexample of an operation contract clause.
+    Contract(ContractCounterexampleDocument),
+}
+
+/// A member that is `null` when the exploration did not run and omitted for a
+/// clause with no state model.
+mod operations_member {
+    use serde::{Deserialize, Deserializer};
+
+    pub fn deserialize<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: Deserialize<'de>,
+    {
+        Option::<T>::deserialize(deserializer).map(Some)
+    }
+}
+
+/// The result record of a model-based test run.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct ModelBasedTestResultRecord {
+    /// The package the run is over.
+    pub package: String,
+    /// The selected clause.
+    pub clause: NodeId,
+    /// The generator profile.
+    pub profile: Profile,
+    /// The FR-331 result value.
+    pub result: ModelBasedTestEvidence,
+    /// The settlement cause, by result.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "omitted_not_null"
+    )]
+    pub cause: Option<Cause>,
+    /// The FR-272 diagnostic of an `unsupported` record.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "omitted_not_null"
+    )]
+    pub diagnostic: Option<Diagnostic>,
+    /// The retained counterexample of a `refuted` record.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "omitted_not_null"
+    )]
+    pub counterexample: Option<Counterexample>,
+    /// What the shrink established, with `counterexample`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "omitted_not_null"
+    )]
+    pub retained: Option<Retained>,
+    /// The case counts.
+    pub cases: Cases,
+    /// The check points.
+    pub checks: Checks,
+    /// The run's limits.
+    pub limits: RunLimits,
+    /// The sampling provenance.
+    pub provenance: Provenance,
+    /// The boundary partitions.
+    pub partitions: Vec<Partition>,
+    /// The coverage of the partitions.
+    pub partition_coverage: ModelBasedPartitionCoverage,
+    /// One entry per declared operation; `null` when the record settled
+    /// before the coverage exploration, absent for a value clause.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "operations_member::deserialize"
+    )]
+    pub operations: Option<Option<Vec<ModelOperationCoverageEntry>>>,
+    /// The coverage summary, `null` exactly when `operations` is.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "operations_member::deserialize"
+    )]
+    pub coverage: Option<Option<ModelBasedCoverage>>,
+}
+
+impl Serialize for ModelBasedTestResultRecord {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ModelBasedTestResultRecord {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let record = Self::deserialize(deserializer)?;
+        record.check_presence().map_err(serde::de::Error::custom)?;
+        Ok(record)
+    }
+}
+
+impl ModelBasedTestResultRecord {
+    /// FSpec FR-190 "Result record" presence rules that span members: the
+    /// state-model members come together, `counterexample` and `retained`
+    /// come with `refuted`, and `cause` and `diagnostic` follow the result.
+    /// The refusal names the member.
+    fn check_presence(&self) -> Result<(), String> {
+        let state_model = self.limits.max_trace_length.is_some();
+        let present = |member: &'static str, found: bool, wanted: bool| {
+            if found == wanted {
+                Ok(())
+            } else if wanted {
+                Err(format!("missing member `{member}`"))
+            } else {
+                Err(format!("unexpected member `{member}`"))
+            }
+        };
+        let beside = if state_model {
+            "`limits.max_trace_length` is present"
+        } else {
+            "`limits.max_trace_length` is absent"
+        };
+        let state_member = |member: &'static str, found: bool| {
+            present(member, found, state_model).map_err(|error| format!("{error}: {beside}"))
+        };
+        state_member("operations", self.operations.is_some())?;
+        state_member("coverage", self.coverage.is_some())?;
+        state_member(
+            "provenance.value_bound_cuts",
+            self.provenance.value_bound_cuts.is_some(),
+        )?;
+        let operations_null = matches!(self.operations, Some(None));
+        let coverage_null = matches!(self.coverage, Some(None));
+        if operations_null != coverage_null {
+            return Err("`operations` and `coverage` are `null` together".to_owned());
+        }
+        let refuted = self.result == ModelBasedTestEvidence::Refuted;
+        present("counterexample", self.counterexample.is_some(), refuted)?;
+        present("retained", self.retained.is_some(), refuted)?;
+        if let Some(counterexample) = &self.counterexample {
+            let over_a_model = !matches!(counterexample, Counterexample::Assignments(_));
+            if over_a_model != state_model {
+                return Err(format!(
+                    "unexpected member `counterexample` of this form: {beside}"
+                ));
+            }
+        }
+        if self.cases.discarded_by.len() != 4 {
+            return Err("`cases.discarded_by` holds each of its four reasons".to_owned());
+        }
+        if self.limits.max_cases.get() == 0 {
+            return Err("`limits.max_cases` is at least 1".to_owned());
+        }
+        let unsupported = self.result == ModelBasedTestEvidence::Unsupported;
+        present("diagnostic", self.diagnostic.is_some(), unsupported)?;
+        let cause_result = match self.cause {
+            None => None,
+            Some(Cause::NoEvaluatedCase) => Some(ModelBasedTestEvidence::Inconclusive),
+            Some(Cause::LimitReached { .. }) => Some(ModelBasedTestEvidence::Incomplete),
+            Some(Cause::ToolFailure { .. }) => Some(ModelBasedTestEvidence::Failed),
+            Some(Cause::UndefinedEvaluation { .. }) => Some(ModelBasedTestEvidence::Refuted),
+        };
+        let undefined = self
+            .retained
+            .is_some_and(|retained| retained.disposition == Disposition::UndefinedEvaluation);
+        if undefined && state_model {
+            return Err(format!(
+                "`retained.disposition` `undefined-evaluation` is not read: {beside}"
+            ));
+        }
+        present(
+            "cause",
+            self.cause.is_some(),
+            undefined
+                || matches!(
+                    self.result,
+                    ModelBasedTestEvidence::Inconclusive
+                        | ModelBasedTestEvidence::Incomplete
+                        | ModelBasedTestEvidence::Failed
+                ),
+        )?;
+        if cause_result.is_some_and(|result| result != self.result) {
+            return Err("unexpected member `cause` for this `result`".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// Read the result of a direct model-based test run: its own document, or the
+/// `native-run-result/2` command error of a refused request.
+///
+/// # Errors
+///
+/// [`NativeRunReadError`] for another label, a refused bound, or an unknown,
+/// missing or mistyped member, naming that member.
+#[implements("FR-752-AC-21", "FSpec-FR-190-AC-24", "FSpec-FR-190-AC-36")]
+pub fn read_model_based_test_result(
+    bytes: &[u8],
+    limits: NativeRunLimits,
+) -> Result<RouteResult<ModelBasedTestDocument>, NativeRunReadError> {
+    read_route_result(bytes, limits)
+}

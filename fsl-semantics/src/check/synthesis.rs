@@ -5,11 +5,12 @@ use filament_checked::node::NodeKind;
 use filament_exact::{IllTypedCause, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use ix_trace_rs::implements;
 
 use super::check::NamedScope;
 use super::ir::CheckedBody;
 pub use super::plan_value::{CheckedPlan, PlanOperation, PlanPopulation, PlanShape};
-use super::{CheckCause, CheckRefusal, Scope, Signatures, Typer};
+use super::{CheckCause, Scope, SemanticCheckRefusal, Signatures, Typer};
 use crate::family::{CheckContext, DiagnosticSink, ScopeStack, StageLimits};
 
 /// The checked source identity needed to name an emitted synthesis claim.
@@ -87,6 +88,52 @@ impl CheckedSynthesis {
         self.plan.as_ref()
     }
 
+    /// Whether the plan grammar is a hybrid declaration (FSpec FR-819).
+    #[implements("FR-1021-AC-3")]
+    pub fn is_hybrid_plan(&self) -> bool {
+        self.plan.as_ref().is_some_and(|plan| plan.shape.hybrid)
+    }
+
+    /// The terminal mode named by a hybrid plan's checked goal, when the
+    /// goal contains a qualified `Model::Mode::Case` member.
+    #[implements("FR-1021-AC-3")]
+    pub fn hybrid_goal_mode(&self) -> Option<&str> {
+        if !self.is_hybrid_plan() {
+            return None;
+        }
+        let expression = &self.form.satisfies.expression;
+        let fsl_forms::ExprNode::Binary {
+            operator: fsl_forms::BinaryOperator::Equal,
+            left,
+            right,
+        } = expression.root().node()
+        else {
+            return None;
+        };
+        let fsl_forms::ExprNode::Field { operand, field, .. } = expression.at(*left).node() else {
+            return None;
+        };
+        if field != "mode" {
+            return None;
+        }
+        let fsl_forms::ExprNode::Field { field, .. } = expression.at(*operand).node() else {
+            return None;
+        };
+        if field != "final" {
+            return None;
+        }
+        let fsl_forms::ExprNode::Name(name) = expression.at(*right).node() else {
+            return None;
+        };
+        (name.segments.len() >= 3
+            && name
+                .segments
+                .get(name.segments.len() - 2)
+                .is_some_and(|part| part == "Mode"))
+        .then(|| name.segments.last().map(String::as_str))
+        .flatten()
+    }
+
     /// The checked finite domain type.
     pub fn domain(&self) -> &ValueType {
         &self.domain
@@ -99,6 +146,11 @@ impl CheckedSynthesis {
             .name
             .rsplit_once("::")
             .map(|(alias, _)| alias)
+    }
+
+    /// The authored grammar name of this synthesis.
+    pub fn grammar_name(&self) -> &str {
+        &self.form.grammar.name
     }
 
     /// The checked grammar type.
@@ -148,87 +200,149 @@ impl CheckedSynthesis {
 pub(crate) struct SynthesisCheckContext<'a> {
     pub(crate) scope: &'a Scope,
     pub(crate) signatures: &'a Signatures,
-    pub(crate) named: &'a NamedScope,
     pub(crate) source: &'a fsl_foundation::source::provenance::RawSourceRef,
     pub(crate) source_owners:
         &'a std::collections::BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
     pub(crate) package_name: &'a str,
     pub(crate) models: &'a [super::lowering::AdmittedModel],
+    pub(crate) probabilistic: &'a [super::ProbabilisticDeclaration],
+    pub(crate) time_sources: &'a [super::temporal_clause::ModelTimeSource],
+    pub(crate) hybrids: &'a [super::HybridDeclaration],
     pub(crate) dispatch_tables: &'a [super::DispatchTable],
     pub(crate) sealing_meter: &'a mut filament_exact::Meter,
+    /// The check's own `s3.*` limits, which each synthesis body is typed
+    /// under (FR-255 "Behavior" 13).
+    pub(crate) limits: super::CheckingLimits,
 }
 
+/// The checked syntheses and the `s3.nodes` units their claim bodies used,
+/// which the package's running total starts from (NFR-011: the bound is per
+/// checked package).
+pub(crate) type CheckedForms = (Vec<CheckedSynthesis>, u64);
+
+#[implements("FR-255-AC-54")]
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+#[implements("FR-1021-AC-3")]
 pub(crate) fn check_forms(
     forms: &[fsl_forms::SynthesisForm],
     context: SynthesisCheckContext<'_>,
-) -> Result<Vec<CheckedSynthesis>, Vec<CheckRefusal>> {
+) -> Result<CheckedForms, Vec<SemanticCheckRefusal>> {
     let SynthesisCheckContext {
         scope,
         signatures,
-        named,
         source,
         source_owners,
         package_name,
         models,
+        probabilistic,
+        time_sources,
+        hybrids,
         dispatch_tables,
         sealing_meter,
+        limits,
     } = context;
     let mut checked = Vec::with_capacity(forms.len());
+    let mut nodes_used = 0_u64;
     for (index, form) in forms.iter().enumerate() {
         let location = super::lowering::synthesis_location(index, &form.name.name);
         let satisfies_location =
             super::lowering::synthesis_satisfies_location(index, &form.name.name);
         let objective_location =
             super::lowering::synthesis_objective_location(index, &form.name.name);
-        let Some(domain) = named_type(scope, &form.domain.name) else {
-            return Err(vec![CheckRefusal {
+        // A synthesis reads the populations of the packages its own unit binds
+        // its aliases to, as every other form of that unit does (FR-480-AC-21).
+        let named = NamedScope::of(models, scope, source_owners.get(&form.name.name));
+        let random_parameters =
+            random_parameter_positions(scope, source_owners.get(&form.name.name), probabilistic);
+        let Some(domain) = named_type(scope, source_owners.get(&form.name.name), &form.domain.name)
+        else {
+            return Err(vec![SemanticCheckRefusal {
                 location,
                 cause: Box::new(CheckCause::MissingQualifiedName(form.domain.clone())),
             }]);
         };
-        let Some(grammar) = named_type(scope, &form.grammar.name) else {
-            return Err(vec![CheckRefusal {
-                location,
-                cause: Box::new(CheckCause::MissingQualifiedName(form.grammar.clone())),
-            }]);
+        let hybrid = hybrids.iter().find(|hybrid| {
+            hybrid.form.name.name == form.grammar.name
+                || hybrid.form.name.name
+                    == form
+                        .grammar
+                        .name
+                        .rsplit("::")
+                        .next()
+                        .unwrap_or(&form.grammar.name)
+        });
+        let grammar = if hybrid.is_some() {
+            ValueType::String
+        } else {
+            let Some(grammar) = named_type(
+                scope,
+                source_owners.get(&form.name.name),
+                &form.grammar.name,
+            ) else {
+                return Err(vec![SemanticCheckRefusal {
+                    location,
+                    cause: Box::new(CheckCause::MissingQualifiedName(form.grammar.clone())),
+                }]);
+            };
+            grammar
         };
+        let model_name = form.grammar.name.rsplit_once("::").map(|(model, _)| model);
+        let time_source =
+            model_name.and_then(|model| time_sources.iter().find(|source| source.model == model));
 
         // FSpec FR-800: a grammar that is a model object type selects plan
         // synthesis, whose candidate is the plan and whose domain is the
         // plan lengths, never negative.
-        let mut plan = match &grammar {
-            ValueType::Reference(object) => {
-                if let Some(component) = first_unbounded_component(scope.types(), &domain) {
-                    return Err(vec![CheckRefusal {
-                        location: location.clone(),
-                        cause: Box::new(CheckCause::SynthesisUnboundedDomain {
-                            component,
-                            span: form.domain.span,
-                        }),
-                    }]);
-                }
-                let lengths =
-                    matches!(&domain, ValueType::Int(lengths) if !lengths.lower().is_negative());
-                if !lengths {
-                    return Err(vec![CheckRefusal::ill_typed(
-                        &location,
-                        IllTypedCause::TypeMismatch,
-                    )]);
-                }
-                Some(
-                    super::plan_value::declare(
-                        scope,
-                        named,
-                        form,
-                        object,
-                        source_owners.get(&form.name.name).unwrap_or(source),
-                        package_name,
-                        &location,
-                    )
-                    .map_err(|refusal| vec![refusal])?,
+        let mut plan = if let Some(hybrid) = hybrid {
+            Some(
+                super::plan_value::declare_hybrid(
+                    scope,
+                    form,
+                    &hybrid.form,
+                    source_owners.get(&form.name.name).unwrap_or(source),
+                    package_name,
+                    &location,
                 )
+                .map_err(|refusal| vec![refusal])?,
+            )
+        } else {
+            match &grammar {
+                ValueType::Reference(object) => {
+                    if let Some(component) = first_unbounded_component(scope.types(), &domain) {
+                        return Err(vec![SemanticCheckRefusal {
+                            location: location.clone(),
+                            cause: Box::new(CheckCause::SynthesisUnboundedDomain {
+                                component,
+                                span: form.domain.span,
+                            }),
+                        }]);
+                    }
+                    let lengths = matches!(&domain, ValueType::Int(lengths) if !lengths.lower().is_negative());
+                    if !lengths {
+                        return Err(vec![SemanticCheckRefusal::ill_typed(
+                            &location,
+                            IllTypedCause::TypeMismatch,
+                        )]);
+                    }
+                    Some(
+                        super::plan_value::declare(
+                            scope,
+                            super::plan_value::PlanValueContext {
+                                named: &named,
+                                form,
+                                grammar: object,
+                                random_parameters: &random_parameters,
+                                time_source,
+                                source: source_owners.get(&form.name.name).unwrap_or(source),
+                                package_name,
+                                location: &location,
+                            },
+                        )
+                        .map_err(|refusal| vec![refusal])?,
+                    )
+                }
+                _ => None,
             }
-            _ => None,
         };
         if let Some(plan) = &mut plan {
             if let Some(handle) = plan.shape.receiver_union.clone() {
@@ -262,7 +376,7 @@ pub(crate) fn check_forms(
                     .map_err(|refusal| vec![refusal])?;
                 drop(sealing);
                 plan.scope.seal_plan_union(handle, settled).ok_or_else(|| {
-                    vec![CheckRefusal {
+                    vec![SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(CheckCause::InternalFault(Box::new(
                             super::refusal::KeyFault::StageFault(
@@ -282,9 +396,14 @@ pub(crate) fn check_forms(
         };
         let scope = plan.as_ref().map_or(scope, |plan| &plan.scope);
         let parameters = vec![(form.name.name.clone(), candidate_type)];
-        let (satisfies, slot_names) = check_expression(
+        let mut expression_context = ExpressionCheckContext {
             scope,
             signatures,
+            limits,
+            nodes: &mut nodes_used,
+        };
+        let (satisfies, slot_names) = check_expression(
+            &mut expression_context,
             &form.satisfies.expression,
             &parameters,
             Some(&ValueType::Boolean),
@@ -293,8 +412,7 @@ pub(crate) fn check_forms(
         .map_err(|refusal| vec![refusal])?;
         let (objective, objective_slot_names) = if let Some(objective) = &form.objective {
             let (body, objective_slot_names) = check_expression(
-                scope,
-                signatures,
+                &mut expression_context,
                 &objective.expression.expression,
                 &parameters,
                 None,
@@ -302,7 +420,7 @@ pub(crate) fn check_forms(
             )
             .map_err(|refusal| vec![refusal])?;
             if !is_numeric(body.root().value_type()) {
-                return Err(vec![CheckRefusal::ill_typed(
+                return Err(vec![SemanticCheckRefusal::ill_typed(
                     &objective_location,
                     IllTypedCause::TypeMismatch,
                 )]);
@@ -322,11 +440,68 @@ pub(crate) fn check_forms(
             plan,
         });
     }
-    Ok(checked)
+    Ok((checked, nodes_used))
 }
 
-fn named_type(scope: &Scope, name: &str) -> Option<ValueType> {
-    let [value_type] = scope.named_types(None, name) else {
+/// Resolve source random declarations to operation parameter positions before
+/// the plan-value schema is declared. The probabilistic checker validates the
+/// same source declarations later in the package pass.
+#[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+fn random_parameter_positions(
+    scope: &Scope,
+    source: Option<&fsl_foundation::source::provenance::RawSourceRef>,
+    declarations: &[super::ProbabilisticDeclaration],
+) -> std::collections::BTreeMap<(filament_exact::EffectiveId, String), Vec<usize>> {
+    let mut positions = std::collections::BTreeMap::new();
+    for declaration in declarations {
+        let super::ProbabilisticDeclaration::Random(random) = declaration else {
+            continue;
+        };
+        let Some((operation_name, owner_segments)) = random.operation.segments.split_last() else {
+            continue;
+        };
+        if owner_segments.is_empty() {
+            continue;
+        }
+        let owner_name = owner_segments.join("::");
+        let Some(owner) = scope.object_type_named(source, &owner_name) else {
+            continue;
+        };
+        let Some(operation) = scope
+            .operations()
+            .declared_by(owner.clone())
+            .iter()
+            .find(|operation| operation.name() == operation_name)
+        else {
+            continue;
+        };
+        let Some(position) = operation
+            .parameters()
+            .iter()
+            .position(|(name, _)| name == &random.parameter.name)
+        else {
+            continue;
+        };
+        positions
+            .entry((owner, operation_name.clone()))
+            .or_insert_with(Vec::new)
+            .push(position);
+    }
+    for positions in positions.values_mut() {
+        positions.sort_unstable();
+        positions.dedup();
+    }
+    positions
+}
+
+/// The type `name` names in `unit`, which reads the package its own `model N`
+/// binds (FR-480-AC-21).
+fn named_type(
+    scope: &Scope,
+    unit: Option<&fsl_foundation::source::provenance::RawSourceRef>,
+    name: &str,
+) -> Option<ValueType> {
+    let [value_type] = scope.named_types(unit, name) else {
         return None;
     };
     Some(value_type.clone())
@@ -347,31 +522,36 @@ fn is_numeric(value_type: &ValueType) -> bool {
     )
 }
 
+struct ExpressionCheckContext<'a> {
+    scope: &'a Scope,
+    signatures: &'a Signatures,
+    limits: super::CheckingLimits,
+    nodes: &'a mut u64,
+}
+
+#[implements("FR-255-AC-41", "FR-255-AC-54")]
 fn check_expression(
-    scope: &Scope,
-    signatures: &Signatures,
+    context: &mut ExpressionCheckContext<'_>,
     expression: &fsl_forms::Expression,
     parameters: &[(String, ValueType)],
     expected: Option<&ValueType>,
     location: &Location,
-) -> Result<(CheckedBody, Vec<String>), CheckRefusal> {
-    let limits = super::CheckingLimits::default();
-    let mut nodes = 0;
+) -> Result<(CheckedBody, Vec<String>), SemanticCheckRefusal> {
     let typer = Typer::new(
-        scope,
-        signatures,
-        limits,
-        &mut nodes,
+        context.scope,
+        context.signatures,
+        context.limits,
+        context.nodes,
         fsl_forms::ClauseKind::Body,
     );
     let mut meter = filament_exact::Meter::new(super::family::SCALAR_LIMITS_UNLIMITED);
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut typer = typer.with_context(CheckContext::new(
-        scope,
+        context.scope,
         StageLimits {
-            input_bytes: limits.input_bytes(),
-            node_count: limits.nodes(),
+            input_bytes: context.limits.input_bytes(),
+            node_count: context.limits.nodes(),
         },
         &mut meter,
         &mut diagnostics,
@@ -380,7 +560,7 @@ fn check_expression(
     super::bind_parameters(&mut typer, parameters, location)?;
     let body = typer.infer(expression, expected, location)?;
     if expected == Some(&ValueType::Boolean) && body.root().value_type() != &ValueType::Boolean {
-        return Err(CheckRefusal {
+        return Err(SemanticCheckRefusal {
             location: location.clone(),
             cause: Box::new(CheckCause::NonBooleanRoot),
         });
@@ -402,7 +582,7 @@ pub(crate) fn first_unbounded_component(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::first_unbounded_component;
     use filament_exact::{Identifier, NodeKey, PathSegment, Presence, ValueType};

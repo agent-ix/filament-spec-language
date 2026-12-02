@@ -19,18 +19,18 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_forms::{
     BuiltinType, ClauseKind, ExprNode, ExpressionForm, ExtensionClauseForm, ExtensionForm,
-    TypeFormHead, parse_type_text,
+    TypeFormHead,
 };
-use fsl_foundation::Span;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::DefinitionRef;
+use fsl_foundation::Span;
 use ix_trace_rs::string_edge;
 
 use super::check::{Scope, Signatures, Typer};
 use super::ir::CheckedBody;
-use super::refusal::{CheckCause, CheckRefusal};
+use super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::type_form::resolve_type_form;
 use crate::family::CheckContext;
 use crate::library::extension::{HeldExtensions, Production};
@@ -206,6 +206,7 @@ pub(crate) struct CheckedExtensionForm {
 
 /// What the check reads besides the forms.
 pub(crate) struct ExtensionInput<'a> {
+    pub(crate) parser: &'a fsl_forms::cst::ParserContext,
     pub(crate) scope: &'a Scope,
     pub(crate) signatures: &'a Signatures,
     pub(crate) held: &'a HeldExtensions,
@@ -221,7 +222,7 @@ type Declared = std::collections::BTreeMap<String, (usize, String, Span)>;
 /// (`None` where the form was refused), and the refusals in builder order.
 pub(crate) struct Checked {
     pub(crate) forms: Vec<Option<CheckedExtensionForm>>,
-    pub(crate) refusals: Vec<CheckRefusal>,
+    pub(crate) refusals: Vec<SemanticCheckRefusal>,
 }
 
 /// Check each of `forms`, charging `nodes`. The declared names of every form
@@ -356,8 +357,8 @@ fn production<'h>(
     })
 }
 
-fn refusal(index: usize, cause: ExtensionCause) -> CheckRefusal {
-    CheckRefusal {
+fn refusal(index: usize, cause: ExtensionCause) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
         location: extension_location(index),
         cause: Box::new(CheckCause::Extension(Box::new(cause))),
     }
@@ -381,7 +382,7 @@ struct Builder<'a, 'c, 'x> {
     cx: &'c mut CheckContext<'x, Scope>,
     nodes: &'c mut u64,
     checked: Vec<CheckedClause>,
-    refusals: Vec<CheckRefusal>,
+    refusals: Vec<SemanticCheckRefusal>,
 }
 
 impl Builder<'_, '_, '_> {
@@ -466,7 +467,7 @@ impl Builder<'_, '_, '_> {
         at: usize,
         written: usize,
         clause: &ExtensionClauseForm,
-    ) -> Result<CheckedClause, CheckRefusal> {
+    ) -> Result<CheckedClause, SemanticCheckRefusal> {
         let production_clause = self
             .production
             .clauses
@@ -519,7 +520,7 @@ impl Builder<'_, '_, '_> {
         // obligation; a literal's range is known, so a literal outside the
         // declared range is a type mismatch here.
         let checked = checked.and_then(|body| match literal_outside(&body, &expected) {
-            Some(actual) => Err(CheckRefusal::ill_typed(
+            Some(actual) => Err(SemanticCheckRefusal::ill_typed(
                 &location,
                 filament_exact::IllTypedCause::TypeMismatch,
             ))
@@ -539,7 +540,7 @@ impl Builder<'_, '_, '_> {
                     })),
                 })
             }
-            Err(CheckRefusal { cause, .. })
+            Err(SemanticCheckRefusal { cause, .. })
                 if matches!(
                     cause.as_ref(),
                     CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch)
@@ -590,7 +591,10 @@ impl Builder<'_, '_, '_> {
             _ => None,
         };
         if let Some(spelling) = hint {
-            return parse_type_text(&spelling)
+            return self
+                .input
+                .parser
+                .parse_type_text(&spelling)
                 .ok()
                 .and_then(|form| {
                     resolve_type_form(&self.input.scope.in_source(None), &form, location).ok()
@@ -643,7 +647,7 @@ impl Builder<'_, '_, '_> {
             "Decimal" => return ClauseType::Unbounded("Decimal", "decimal"),
             _ => {}
         }
-        let Ok(form) = parse_type_text(type_ref) else {
+        let Ok(form) = self.input.parser.parse_type_text(type_ref) else {
             return ClauseType::Unsupported;
         };
         let supported = match &form.head {
@@ -681,7 +685,7 @@ impl Builder<'_, '_, '_> {
         node_kind: &str,
         location: &Location,
         span: Span,
-    ) -> Result<CheckedClause, CheckRefusal> {
+    ) -> Result<CheckedClause, SemanticCheckRefusal> {
         let name = match clause.value.expression.root().node() {
             ExprNode::Name(name) if !name.is_qualified() => name,
             _ => {
@@ -698,7 +702,7 @@ impl Builder<'_, '_, '_> {
             }
         };
         match self.declared.get(&name.name) {
-            None => Err(CheckRefusal {
+            None => Err(SemanticCheckRefusal {
                 location: location.clone(),
                 cause: Box::new(CheckCause::MissingName(name.name.clone())),
             }),
@@ -720,7 +724,7 @@ impl Builder<'_, '_, '_> {
 
     /// The refusal for a production clause position the schema lacks, which
     /// the held definition's validation rules out.
-    fn order_fault(&self, clause: &ExtensionClauseForm) -> CheckRefusal {
+    fn order_fault(&self, clause: &ExtensionClauseForm) -> SemanticCheckRefusal {
         refusal(
             self.index,
             ExtensionCause::ClauseOrder {
@@ -742,6 +746,29 @@ fn root_span(value: &ExpressionForm) -> Span {
 
 /// A checked value type in the core's `type-ref` spelling.
 fn spelling(value_type: &ValueType) -> String {
+    // The `Option` layers are counted down the chain and written once around
+    // the leaf, so the native stack does not grow with them and the text is
+    // built in one pass (FR-356 Behavior 5).
+    let mut layers = 0_usize;
+    let mut leaf = value_type;
+    while let ValueType::Option(payload) = leaf {
+        layers += 1;
+        leaf = payload;
+    }
+    let leaf = leaf_spelling(leaf);
+    let mut text = String::with_capacity(layers * "Option<>".len() + leaf.len());
+    for _ in 0..layers {
+        text.push_str("Option<");
+    }
+    text.push_str(&leaf);
+    for _ in 0..layers {
+        text.push('>');
+    }
+    text
+}
+
+/// The spelling of a checked value type that is not an `Option`.
+fn leaf_spelling(value_type: &ValueType) -> String {
     match value_type {
         ValueType::Boolean => "Boolean".to_owned(),
         ValueType::Integer => "Integer".to_owned(),
@@ -760,7 +787,7 @@ fn spelling(value_type: &ValueType) -> String {
         ValueType::JsonObject => "JsonObject".to_owned(),
         ValueType::Map(_) => "Map".to_owned(),
         ValueType::Enum(_) => "Enum".to_owned(),
-        ValueType::Option(payload) => format!("Option<{}>", spelling(payload)),
+        ValueType::Option(_) => unreachable!("the caller strips every `Option` layer"),
         ValueType::Composite(_) => "Composite".to_owned(),
         ValueType::Collection(_) => "Collection".to_owned(),
         ValueType::Reference(_) | ValueType::ClockReference => "Reference".to_owned(),
@@ -828,7 +855,7 @@ fn check_form(
     declared: &Declared,
     cx: &mut CheckContext<'_, Scope>,
     nodes: &mut u64,
-) -> Result<CheckedExtensionForm, Vec<CheckRefusal>> {
+) -> Result<CheckedExtensionForm, Vec<SemanticCheckRefusal>> {
     let Some((definition, production)) = production(input.held, &form.keyword.name) else {
         return Err(vec![refusal(
             index,
@@ -890,4 +917,87 @@ fn check_form(
         name: form.name.name.clone(),
         clauses: builder.checked,
     })
+}
+
+#[cfg(test)]
+mod stack_safe_extension_spelling_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::Integer;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeSet;
+
+    /// The old recursive `spelling`, one `format!` per `Option` layer.
+    fn spelling_recursive(value_type: &ValueType) -> String {
+        match value_type {
+            ValueType::Boolean => "Boolean".to_owned(),
+            ValueType::Integer => "Integer".to_owned(),
+            ValueType::Int(interval) => integer_spelling(interval),
+            ValueType::Rational(_) => "Rational".to_owned(),
+            ValueType::Decimal(_) => "Decimal".to_owned(),
+            ValueType::Float(_) => "Float".to_owned(),
+            ValueType::Quantity(_)
+            | ValueType::CarriedQuantity(_)
+            | ValueType::BoundedQuantity(_) => "Quantity".to_owned(),
+            ValueType::Text(_) => "Text".to_owned(),
+            ValueType::String => "Text".to_owned(),
+            ValueType::Uuid => "UUID".to_owned(),
+            ValueType::Timestamp => "Timestamp".to_owned(),
+            ValueType::Bytes => "Bytes".to_owned(),
+            ValueType::JsonObject => "JsonObject".to_owned(),
+            ValueType::Map(_) => "Map".to_owned(),
+            ValueType::Enum(_) => "Enum".to_owned(),
+            ValueType::Option(payload) => format!("Option<{}>", spelling_recursive(payload)),
+            ValueType::Composite(_) => "Composite".to_owned(),
+            ValueType::Collection(_) => "Collection".to_owned(),
+            ValueType::Reference(_) | ValueType::ClockReference => "Reference".to_owned(),
+            ValueType::Population(_) => "Population".to_owned(),
+        }
+    }
+
+    fn options(leaf: ValueType, layers: usize) -> ValueType {
+        (0..layers).fold(leaf, |inner, _| ValueType::option(inner))
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_extension_spelling_matches_recursive() {
+        let interval =
+            IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).expect("ordered");
+        let mut seen = BTreeSet::new();
+        for leaf in [
+            ValueType::Boolean,
+            ValueType::Integer,
+            ValueType::Int(interval),
+            ValueType::String,
+            ValueType::Uuid,
+            ValueType::Timestamp,
+            ValueType::Bytes,
+            ValueType::JsonObject,
+            ValueType::ClockReference,
+        ] {
+            for layers in 0..8 {
+                let value_type = options(leaf.clone(), layers);
+                let new = spelling(&value_type);
+                assert_eq!(new, spelling_recursive(&value_type), "{value_type:?}");
+                seen.insert(new);
+            }
+        }
+        assert_eq!(seen.len(), 9 * 8);
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_extension_spelling_deep() {
+        on_small_stack(|| {
+            const DEPTH: usize = 100_000;
+            let text = spelling(&options(ValueType::Boolean, DEPTH));
+            assert_eq!(text.len(), DEPTH * "Option<>".len() + "Boolean".len());
+            assert!(
+                text.starts_with("Option<Option<")
+                    && text.contains("Boolean>>")
+                    && text.ends_with(">>")
+            );
+        });
+    }
 }

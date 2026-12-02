@@ -20,15 +20,17 @@ use std::sync::Arc;
 
 use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 pub use fsl_foundation::witness::{
     InvocationBinding, ObservationIdentity, RuntimeValuePath, SeparationStep, ValuePathStep,
     ValuePathSubject,
 };
-use fsl_semantics::check::{ApplicationTerm, BodyTerm, CheckedGraph, Operator};
 use fsl_semantics::model::observation::DocumentRef;
+use fsl_semantics::source::{ApplicationTerm, BodyTerm, Operator};
+use fsl_semantics::CheckedGraph;
 
 use filament_eval::Evaluation;
+use ix_trace_rs::implements;
 
 /// FSpec FR-207's selected observation identity of `document`.
 pub(crate) fn observation_identity(document: &DocumentRef) -> ObservationIdentity {
@@ -89,16 +91,45 @@ pub struct ClauseEvaluation {
 }
 
 impl ClauseEvaluation {
+    /// The actual completed native Boolean, before any public outcome mapping.
+    /// Undefined, refused and incomplete evaluations have no Boolean here.
+    #[implements("FR-107-AC-23", "FR-109-AC-17")]
+    pub fn completed_boolean(&self) -> Option<bool> {
+        match &self.evaluation.outcome {
+            filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+                Value::Boolean(value),
+            )) => Some(*value),
+            _ => None,
+        }
+    }
+    /// The requested native consequent observation; absent for ordinary runs.
+    #[implements("FR-107-AC-21", "FR-107-AC-22")]
+    pub fn consequent_observation(&self) -> Option<&super::super::ConsequentObservation> {
+        self.trail.consequents.as_ref()
+    }
+
+    /// Transfer the optional observation to its output adapter.
+    #[implements("FR-107-AC-23")]
+    pub fn take_consequent_observation(&mut self) -> Option<super::super::ConsequentObservation> {
+        self.trail.consequents.take()
+    }
+    #[implements("FR-107-AC-23")]
     pub(crate) fn new(
         evaluation: Evaluation,
         trail: Trail,
         receiver_path: Option<RuntimeValuePath>,
     ) -> Self {
-        Self {
+        let mut evaluated = Self {
             evaluation,
             trail,
             receiver_path,
+        };
+        if evaluated.completed_boolean().is_none() {
+            if let Some(observation) = evaluated.trail.consequents.as_mut() {
+                observation.fail(super::super::ConsequentObservationRefusal::Decision);
+            }
         }
+        evaluated
     }
 
     /// FR-107 "The receiver path": the path of `self` under the clause's
@@ -120,6 +151,14 @@ impl ClauseEvaluation {
     /// its condition. `None` when that node was not evaluated.
     pub fn decision(&self, at: &Location) -> Option<bool> {
         self.trail.decisions.get(at).copied()
+    }
+
+    /// The decision at an actual projected operand position. This coordinate
+    /// is independent of admitted source locations and is never serialized
+    /// as one.
+    #[implements("FR-531-AC-71")]
+    pub fn runtime_decision(&self, position: usize) -> Option<bool> {
+        self.trail.runtime_decisions.get(&position).copied()
     }
 
     /// The stop report of the quantifier node at `at`, on the claim's own
@@ -287,6 +326,7 @@ impl Provenance {
 /// What the S6a evaluator records while it evaluates a state clause.
 #[derive(Debug)]
 pub(crate) struct Trail {
+    pub(crate) consequents: Option<super::super::ConsequentObservation>,
     /// The clause's own observation: `current` for an invariant, `post`
     /// for a postcondition, `pre` for a precondition.
     pub(crate) observation: ObservationIdentity,
@@ -308,6 +348,7 @@ pub(crate) struct Trail {
     selection_paths: BTreeMap<Location, Option<RuntimeValuePath>>,
     reads: Vec<ClauseRead>,
     decisions: BTreeMap<Location, bool>,
+    runtime_decisions: BTreeMap<usize, bool>,
     stops: BTreeMap<Location, StopReport>,
     comparisons: BTreeMap<Location, ComparisonReport>,
     /// Each recorded collection or record beside its provenance; looked up
@@ -320,8 +361,10 @@ pub(crate) struct Trail {
 }
 
 impl Trail {
+    #[implements("FR-107-AC-23", "FR-531-AC-71")]
     pub(crate) fn new(observation: ObservationIdentity, pre: Option<ObservationIdentity>) -> Self {
         Self {
+            consequents: None,
             observation,
             pre,
             receiver: None,
@@ -333,6 +376,7 @@ impl Trail {
             selection_paths: BTreeMap::new(),
             reads: Vec::new(),
             decisions: BTreeMap::new(),
+            runtime_decisions: BTreeMap::new(),
             stops: BTreeMap::new(),
             comparisons: BTreeMap::new(),
             located: Vec::new(),
@@ -367,6 +411,11 @@ impl Trail {
 
     pub(crate) fn decide(&mut self, at: &Location, value: bool) {
         self.decisions.insert(at.clone(), value);
+    }
+
+    #[implements("FR-531-AC-71")]
+    pub(crate) fn decide_runtime(&mut self, position: usize, value: bool) {
+        self.runtime_decisions.insert(position, value);
     }
 
     /// The decision recorded at `at`, for the evaluator's own tests.
@@ -427,6 +476,16 @@ pub(crate) fn occurrence_at(
     location: &Location,
     operator: Option<Operator>,
 ) -> Option<OccurrenceKey> {
+    occurrence_at_ref(graph, location, operator)
+        .map(|(key, origin)| OccurrenceKey::new(key.clone(), origin.clone()))
+}
+
+#[implements("FR-107-AC-23")]
+pub(crate) fn occurrence_at_ref<'a>(
+    graph: &'a CheckedGraph,
+    location: &Location,
+    operator: Option<Operator>,
+) -> Option<(&'a filament_exact::NodeKey, &'a filament_exact::Origin)> {
     let semantic = graph.semantic_graph();
     let applies = |key: filament_exact::NodeKey, wanted: Option<Operator>| {
         matches!(
@@ -439,5 +498,5 @@ pub(crate) fn occurrence_at(
     at.iter()
         .find(|(key, _)| applies(key.clone(), operator))
         .or_else(|| operator.is_none().then(|| at.first()).flatten())
-        .map(|(key, origin)| OccurrenceKey::new(key.clone(), origin.clone()))
+        .map(|(key, origin)| (key, origin))
 }

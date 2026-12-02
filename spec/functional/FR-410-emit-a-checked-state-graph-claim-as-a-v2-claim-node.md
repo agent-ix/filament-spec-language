@@ -67,6 +67,13 @@ identity the request named.
 
 ## Behavior
 
+FR-621's retained-emission identity table MAY supply a source-analysis
+claim's exact triple and `over` reference when an unrelated temporal clock
+selection is absent. The table SHALL come from the actual final emitted
+nodes through the same root parser; it supplies no predicate or evaluation
+view. Unknown, wrong-kind and unavailable roots retain their typed refusals.
+The I2 reader and all byte-package lookup rules below remain strict.
+
 - The emitter SHALL write `kind` as `possible` for `Possible`,
   `always-possible` for `AlwaysPossible` and `unique-path` for
   `UniquePath`.
@@ -108,9 +115,9 @@ identity the request named.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-410-AC-1 | Compiling ADR-022 §7's units emits `ReachesTwo` as a `claim`/`state_graph` node with `kind` `possible`, `over` a reference to `c`'s parameter node, `from` the empty aggregate and `target` a reference to the `expression` node of `c.versionNumber = 2`; `CanStillWin` with `from (x.phase != G::Phase::Lost)` with `kind` `always-possible` and `from` that predicate's node; `InOneWay` with `kind` `unique-path`. Each node's occurrences have role `claim`, and the I2 reader admits each and returns its form, predicates and `over` node. No checked claim is refused as not emitted. | Test (TC-1140) |
-| FR-410-AC-2 | `possible P` and `always possible P` over one `P` emit different node ids and different `package_id`s; `CanStillWin` without `from` and with `from (true)` emit one node id; `possible Anything using v { true }` emits `over` as the empty aggregate and `target` a reference to the `true` literal node; one unit that declares `ReachesTwo` twice under two names emits one node with two `claim` occurrences, ordinals 0 and 1, and no `declaration`. | Test (TC-1140) |
+| FR-410-AC-2 | `possible P` and `always possible P` over one `P` emit different node ids and different checked-package values while retaining the same package identity and version; `CanStillWin` without `from` and with `from (true)` emit one node id; `possible Anything using v { true }` emits `over` as the empty aggregate and `target` a reference to the `true` literal node; one unit that declares `ReachesTwo` twice under two names emits one node with two `claim` occurrences, ordinals 0 and 1, and no `declaration`. | Test (TC-1140) |
 | FR-410-AC-3 | The I2 reader returns for `ReachesTwo` the triple `[node, "claim", ordinal]` with `node` the emitted NodeId, and resolving it in the recompiled package finds the claim; a triple with an unknown NodeId, with a `temporal`/`temporal_clause` node's NodeId, or with another ordinal returns `clause-root-unresolved` at that triple from the state-graph lookup, and `ReachesTwo`'s triple given to FR-337's temporal lookup returns `clause-root-unresolved`; a request whose claim triple is unresolved calls no `check_state_graph` and settles the item `Failed`. | Test (TC-1140) |
-| FR-410-AC-4 | Fed to FSL's I2 reader, AC-1's `ReachesTwo` node with `kind` `eventually-possible` refuses `invalid_package`/`invalid-value`, and with `target` a reference to `c`'s parameter node and `dependencies` rewritten to the body's targets refuses `ill_typed`/`operator-ineligible`, each at FR-475's locus, with the node key and `package_id` recomputed after each edit. | Test (TC-1140) |
+| FR-410-AC-4 | Fed to FSL's I2 reader, AC-1's `ReachesTwo` node with `kind` `eventually-possible` refuses `invalid_package`/`invalid-value`, and with `target` a reference to `c`'s parameter node and `dependencies` rewritten to the body's targets refuses `ill_typed`/`operator-ineligible`, each at FR-475's locus, with the node key recomputed after each edit and the package identity and version retained. | Test (TC-1140) |
 
 ## Dependencies
 

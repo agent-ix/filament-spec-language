@@ -7,6 +7,11 @@ rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 description = "ADR-011 §6.1 layer 5: the S6a evaluator (value::expression) over the layer-4 checked package, and the finite exploration engine (simulation)."
 
+# Verus resolves its prelude from the pinned verifier distribution rather than
+# Cargo. The dependency inventory accepts this import only under its Verus cfg.
+[package.metadata.ix-dependency-inventory.verifier-only]
+vstd = "verus_keep_ghost"
+
 # ADR-011 §6.1 layer 5 depends on "4, 3, F, K". The root crate's
 # `tests/it/family_outcome_layering.rs` (TC-390) asserts this table exactly:
 # the four layer crates, plus the third-party crates the shipped code calls.
@@ -51,8 +56,11 @@ thiserror = "2.0.20"
 # (FR-217-AC-5, FR-217-AC-6). Only a dev-dependency enables it; no shipped
 # build has the methods.
 test-support = []
+engine-probe = []
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
+tempfile = "3.27.0"
 # Parsed forms are constructed only by tests; shipped evaluation reads the
 # declaration discriminants through layer 3 (FR-062-AC-6, ADR-011 section 6.1).
 fsl-forms = { path = "../fsl-forms" }
@@ -91,6 +99,9 @@ filament-semantic-value = { workspace = true, features = ["test-support"] }
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+# The protocol restoration assertion reads ProtocolSystem's test-support
+# construction counter; compile this target only when that feature is enabled.
+required-features = ["test-support"]
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -98,7 +109,7 @@ missing_docs = "warn"
 # FR-063: `seam_probe` is the `RUSTFLAGS`-set `--cfg` `xtask seam-probe`
 # builds this crate under; `seam_probe_downstream` gives `fsl-semantics`' own
 # seams their probe arm, so this crate's probe build reaches its own seams.
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(seam_probe_eval_downstream)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(seam_probe_eval_downstream)", "cfg(kani)", "cfg(verus_keep_ghost)"] }
 
 [lints.clippy]
 all = "deny"

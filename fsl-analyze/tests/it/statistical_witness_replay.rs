@@ -4,6 +4,7 @@
 //! `replay_sampled_witness`, over the admitted subject and the claim's
 //! reader, and converts to the ADR-018 counterexample it is.
 
+use crate::statistical_witness_support::{replay, sampler};
 use filament_exact::{Cancel, Integer, Value};
 use filament_semantic_value::catalog::{CatalogCode, UndefinedReason};
 use fsl_analyze::statistical::{
@@ -13,21 +14,16 @@ use fsl_eval::simulation::model::{ModelSystem, TransitionId};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::{sample_probabilistic, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::statistical::{
     replay_sampled_witness, SampledParity, SampledWitness, SampledWitnessRefusal,
     SampledWitnessReplay, StatisticalLimits, StatisticalMethod, StatisticalOutcome,
-    StatisticalProvenance, StatisticalVerdict, WitnessReplay, WitnessValue,
+    StatisticalVerdict, WitnessReplay, WitnessValue,
 };
 use fsl_replay::{CounterexampleKind, UndefinedLocus};
 use fsl_semantics::check::ProbScheduler;
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};
-
-fn sampler() -> DefinitionRef {
-    DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1").expect("a valid DefinitionRef")
-}
 
 /// `claim` of `world` decided with `method` at seed 7.
 fn decide(
@@ -56,40 +52,6 @@ fn decide(
         StatisticalOutcome::Completed(verdict) => *verdict,
         other => panic!("expected a completed run, got {other:?}"),
     }
-}
-
-/// `witness` replayed over `world` under `provenance`, reading `claim`.
-pub(crate) fn replay(
-    world: &World,
-    claim: &str,
-    provenance: &StatisticalProvenance,
-    witness: &SampledWitness,
-) -> Result<SampledWitnessReplay, SampledWitnessRefusal> {
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
-    let cancel = Cancel::new();
-    let checked = world.claim(claim);
-    let ProbScheduler::Workload(name) = &checked.scheduler else {
-        panic!("a workload claim");
-    };
-    let workload = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .workload(name)
-        .expect("the workload is declared");
-    let mut reader = witness_reader(&system, &world.package, checked, &sampler(), &cancel)
-        .expect("the claim is read");
-    replay_sampled_witness(
-        &WitnessReplay {
-            system: &system,
-            timed: None,
-            workload,
-            provenance,
-            cancel: &cancel,
-        },
-        witness,
-        &mut reader,
-    )
 }
 
 fn p95(name: &str, threshold: u32) -> String {
@@ -135,7 +97,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
     outside.steps[attempt].random[0] = Value::Integer(Integer::from(2_i64));
     let refusal = replay(&world, "Two", &verdict.provenance, &outside)
         .expect_err("2 ms is outside the support");
-    assert_eq!(refusal.catalog_code(), invalid_value());
+    assert_eq!(refusal.catalog_code(), Some(invalid_value()));
 
     // A seed under which the recomputed attempt step draws `d = 1 ms`, where
     // the record has another `d`.
@@ -143,10 +105,9 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
     let ProbScheduler::Workload(name) = &world.claim("Two").scheduler else {
         panic!("a workload claim");
     };
-    let workload = world
-        .package
-        .graph()
-        .probabilistic_model()
+    let evaluator_model =
+        fsl_semantics::evaluator::probabilistic_model(world.package.graph().probabilistic_model());
+    let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");
     let start = system.initial().remove(0);
@@ -155,7 +116,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
         let mut provenance = verdict.provenance.clone();
         provenance.seed = seed;
         let Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
-            SampledDisagreement::Step { step },
+            SampledDisagreement::Draw { step, .. },
         ))) = replay(&world, "Two", &provenance, witness)
         else {
             return None;
@@ -226,12 +187,14 @@ fn a_witness_with_another_value_or_length_is_inconclusive() {
             .expect("one"),
         |product, step| product.mul(&step.probability),
     );
-    assert!(matches!(
+    // The claim is read on the replayed record, not on a regenerated sample:
+    // the reading needs the step the short record lacks.
+    assert_eq!(
         replay(&world, "Two", &verdict.provenance, &short),
-        Ok(SampledWitnessReplay::Inconclusive(
-            SampledParity::Length { .. }
-        ))
-    ));
+        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+            SampledDisagreement::End
+        )))
+    );
 }
 
 /// Checks FR-193-AC-4 (TC-640 step 3): FR-189-AC-6's undefined sample is
@@ -265,14 +228,17 @@ fn an_undefined_witness_replays_and_a_changed_cause_is_inconclusive() {
     let UndefinedCause::Family(record) = &mut evaluation.cause else {
         panic!("a family cause: {:?}", evaluation.cause);
     };
+    // By hand: the claim reads the coin a `drop` with `b = 0` deleted.
+    assert_eq!(record.reason, UndefinedReason::AbsentKey);
     record.reason = UndefinedReason::PreconditionFalse;
     changed.value = WitnessValue::Undefined(evaluation);
-    assert!(matches!(
+    assert_eq!(
         replay(&world, "Kept", &verdict.provenance, &changed),
-        Ok(SampledWitnessReplay::Inconclusive(
-            SampledParity::Value { .. }
-        ))
-    ));
+        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Value {
+            recorded: Box::new(changed.value.clone()),
+            replayed: Some(Box::new(witness.value.clone())),
+        }))
+    );
 }
 
 /// Checks FR-193 "The qualitative claim" (FR-193-AC-3's conversion): a
@@ -388,7 +354,7 @@ fn a_witness_the_subject_does_not_place_is_refused_with_a_catalog_code() {
     };
     let refusal = replay(&world, "Two", &verdict.provenance, &stray).expect_err("no test 9");
     assert_eq!(refusal, SampledWitnessRefusal::UnknownTest { test: 9 });
-    assert_eq!(refusal.catalog_code(), invalid_value());
+    assert_eq!(refusal.catalog_code(), Some(invalid_value()));
 
     let mut provenance = verdict.provenance.clone();
     provenance.tests[0].initial = 5;
@@ -397,7 +363,7 @@ fn a_witness_the_subject_does_not_place_is_refused_with_a_catalog_code() {
         refusal,
         SampledWitnessRefusal::UnknownInitial { initial: 5, .. }
     ));
-    assert_eq!(refusal.catalog_code(), invalid_value());
+    assert_eq!(refusal.catalog_code(), Some(invalid_value()));
 }
 
 /// Checks FR-193-AC-3's first clause: a `Measure` witness of the `2 ms`
@@ -439,10 +405,9 @@ fn a_cancelled_replay_is_refused_as_cancelled() {
     let ProbScheduler::Workload(name) = &checked.scheduler else {
         panic!("a workload claim");
     };
-    let workload = world
-        .package
-        .graph()
-        .probabilistic_model()
+    let evaluator_model =
+        fsl_semantics::evaluator::probabilistic_model(world.package.graph().probabilistic_model());
+    let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");
     let mut reader = witness_reader(&system, &world.package, checked, &sampler(), &cancel)
@@ -461,31 +426,20 @@ fn a_cancelled_replay_is_refused_as_cancelled() {
     .expect_err("a cancelled replay is refused");
     assert_eq!(
         refusal.catalog_code(),
-        CatalogCode::new("cancelled", "caller-cancelled")
+        Some(CatalogCode::new("cancelled", "caller-cancelled"))
     );
 }
 
 /// Checks TC-628 step 4 and FR-193-AC-5: supplement `Service` and `Health`
-/// with the independent `test/mixed-workload` selection and `Both` workload,
-/// which S4 refuses `unsupported_construct`/`not-yet-implemented`. The `2 ms`
-/// and fault-claim witnesses still replay `Reproduced` over the checked
-/// stochastic subjects; ordinary `Service` remains emittable.
+/// with the independent `test/mixed-workload` selection and `Both` workload.
+/// S4 emits the mixed workload while the `2 ms` and fault-claim witnesses
+/// still replay `Reproduced` over the checked stochastic subjects.
 #[trace("TC-628", "FR-193-AC-5")]
 #[test]
-fn witnesses_replay_over_a_subject_whose_package_s4_refuses() {
-    let refused = |world: &World| {
-        let refusal = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-            .expect_err("S4 refuses");
-        prob_world::assert_unemittable_workload(&refusal);
-        (refusal.code(), refusal.cause())
-    };
-    let not_yet = (
-        fsl_foundation::Code::UnsupportedConstruct,
-        Some("not-yet-implemented"),
-    );
-
-    let service = World::with_unemittable_workload(&prob_world::service(&p95("Two", 2)));
-    assert_eq!(refused(&service), not_yet);
+fn witnesses_replay_when_the_package_also_emits_a_mixed_workload() {
+    let service = World::with_mixed_workload(&prob_world::service(&p95("Two", 2)));
+    fsl_package::emit_checked(&service.package, fsl_package::EmitLimits::fixture())
+        .expect("the package with Both emits");
     let verdict = decide(&service, "Two", StatisticalMethod::Okamoto, 3);
     assert_eq!(verdict.witnesses.len(), 3);
     for witness in &verdict.witnesses {
@@ -498,13 +452,14 @@ fn witnesses_replay_over_a_subject_whose_package_s4_refuses() {
     let claim = "probabilistic Fault using ev on M over (n: M::Node) under Steady on origin \
          with alpha 0.01, beta 0.01, indifference 0.005 \
          { probability <= 0.01 [ eventually[0,1000] holds(not n.healthy) ] }";
-    let health = World::with_unemittable_workload(&prob_world::health(
+    let health = World::with_mixed_workload(&prob_world::health(
         "self.healthy = (pre(self.healthy) and not fault)",
         "true: 1, false: 99",
         false,
         claim,
     ));
-    assert_eq!(refused(&health), not_yet);
+    fsl_package::emit_checked(&health.package, fsl_package::EmitLimits::fixture())
+        .expect("the package with Both emits");
     let verdict = decide(&health, "Fault", StatisticalMethod::Sprt, 1);
     assert_eq!(verdict.witnesses.len(), 1);
     assert_eq!(
@@ -520,36 +475,22 @@ fn witnesses_replay_over_a_subject_whose_package_s4_refuses() {
     .expect("ordinary Service remains emittable");
 }
 
-/// TC-761 step 4, the part of FR-280-AC-5 that holds without `analyze`: `Service`'s
-/// checked unit, supplemented with the S4-refused `Both` workload, is served
-/// by EN-4's entry.
-/// The `2 ms` claim (Okamoto, seed 7, `max_witnesses` 3) settles one
-/// `measured`, rejected record naming EN-4 whose three witnesses each replay
-/// `Reproduced`; no `EmittedPackage` exists, and `emit_checked` refuses
-/// before and after. The record is the same on a second run.
+/// TC-761 step 4 and FR-280-AC-5: `Service`'s checked unit, supplemented with
+/// the emitted `Both` workload, is served by EN-4's entry. The `2 ms` claim
+/// (Okamoto, seed 7, `max_witnesses` 3) settles one `measured`, rejected record
+/// naming EN-4 whose three witnesses each replay `Reproduced`; repeated runs
+/// return the same record.
 #[trace("TC-761")]
 #[test]
-fn the_provider_entry_serves_a_package_s4_refuses_to_emit() {
+fn the_provider_entry_serves_a_package_with_a_mixed_workload() {
     use fsl_analyze::statistical::manifest::BACKEND_ID;
     use fsl_analyze::statistical::provider::{serve_items, RoutedItem};
     use fsl_foundation::RequestIndex;
     use fsl_replay::TerminalValue;
 
-    let world = World::with_unemittable_workload(&prob_world::service(&p95("Two", 2)));
-    let refused = |world: &World| {
-        let refusal = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-            .expect_err("S4 refuses the independent Both workload");
-        prob_world::assert_unemittable_workload(&refusal);
-        (refusal.code(), refusal.cause())
-    };
-    let before = refused(&world);
-    assert_eq!(
-        before,
-        (
-            fsl_foundation::Code::UnsupportedConstruct,
-            Some("not-yet-implemented")
-        )
-    );
+    let world = World::with_mixed_workload(&prob_world::service(&p95("Two", 2)));
+    let before = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
+        .expect("the supplemented unit emits");
 
     let serve = || {
         let mut records = serve_items(
@@ -591,7 +532,9 @@ fn the_provider_entry_serves_a_package_s4_refuses_to_emit() {
         );
     }
     assert_eq!(serve(), record);
-    assert_eq!(refused(&world), before);
+    let after = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
+        .expect("the supplemented unit still emits");
+    assert_eq!(before.package().bytes(), after.package().bytes());
 }
 
 /// The item at `index` deciding `P95` (threshold 2) with `method` under

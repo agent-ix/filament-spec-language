@@ -233,7 +233,13 @@ impl Environment for Double {
 fn written(kind: &str, corpus: Corpus, double: &Double) -> (tempfile::TempDir, PathBuf) {
     let holder = tempfile::tempdir().expect("temporary directory");
     let out = holder.path().join("handoff");
-    write_with(&request(kind, corpus), &out, double).expect("the handoff is written");
+    write_with(
+        &fsl_cst::ParserContext::new(),
+        &request(kind, corpus),
+        &out,
+        double,
+    )
+    .expect("the handoff is written");
     (holder, out)
 }
 
@@ -1245,7 +1251,13 @@ fn an_existing_directory_is_untouched_and_a_failure_leaves_nothing() {
         fail_write_at: Some(2),
         ..Double::default()
     };
-    let error = write_with(&request("event_position", Corpus::None), &target, &double).unwrap_err();
+    let error = write_with(
+        &fsl_cst::ParserContext::new(),
+        &request("event_position", Corpus::None),
+        &target,
+        &double,
+    )
+    .unwrap_err();
     assert_eq!(error.code(), ErrorCode::Io);
     assert_eq!(entries(fresh.path()), Vec::<String>::new());
 }
@@ -1270,8 +1282,13 @@ fn a_refusal_or_difference_writes_nothing() {
         refuse_reads: true,
         ..Double::default()
     };
-    let error =
-        write_with(&request("event_position", Corpus::None), &target, &refuses).unwrap_err();
+    let error = write_with(
+        &fsl_cst::ParserContext::new(),
+        &request("event_position", Corpus::None),
+        &target,
+        &refuses,
+    )
+    .unwrap_err();
     assert_eq!(error.code(), ErrorCode::Reader);
     // The read-back comparison fails for real: the reader admits a package
     // whose sequence authority is not the one the unit compiled to.
@@ -1281,8 +1298,13 @@ fn a_refusal_or_difference_writes_nothing() {
         substitute_first_read: Some(other),
         ..Double::default()
     };
-    let error =
-        write_with(&request("event_position", Corpus::None), &target, &differs).unwrap_err();
+    let error = write_with(
+        &fsl_cst::ParserContext::new(),
+        &request("event_position", Corpus::None),
+        &target,
+        &differs,
+    )
+    .unwrap_err();
     assert!(
         matches!(&error, Error::ReadBackDiffers { detail } if detail.contains("clock.sequence_authority")),
         "{error:?}"
@@ -1794,10 +1816,7 @@ fn protocol_package_is_independently_admitted_and_identity_mutations_refuse() {
         "{lock_refusal:?}"
     );
     assert_eq!(
-        lock_refusal.loci[0]
-            .path
-            .as_ref()
-            .map(|path| path.as_str()),
+        lock_refusal.loci[0].path.as_ref().map(|path| path.as_str()),
         Some("/temporal_bindings/2/source_unit"),
         "{lock_refusal:?}"
     );
@@ -1918,6 +1937,7 @@ fn a_wrong_refusal_is_a_mismatch() {
         ..Double::default()
     };
     let error = write_with(
+        &fsl_cst::ParserContext::new(),
         &request("event_position", Corpus::Standard),
         &target,
         &wrong,
@@ -2058,7 +2078,13 @@ fn each_sidecar_compensation_row_names_its_own_templates_node() {
     let mut handoff = request("event_position", Corpus::None);
     handoff.emit.source = source;
     let out = holder.path().join("handoff");
-    write_with(&handoff, &out, &Double::default()).expect("the handoff is written");
+    write_with(
+        &fsl_cst::ParserContext::new(),
+        &handoff,
+        &out,
+        &Double::default(),
+    )
+    .expect("the handoff is written");
     let sidecar: Value =
         serde_json::from_slice(&std::fs::read(out.join("selection.json")).unwrap()).unwrap();
     let package = admitted(
@@ -2310,7 +2336,13 @@ fn crash_residue_does_not_block_a_write_and_leaves_no_claim() {
         fail_write_at: Some(1),
         ..Double::default()
     };
-    write_with(&request("event_position", Corpus::None), &other, &double).unwrap_err();
+    write_with(
+        &fsl_cst::ParserContext::new(),
+        &request("event_position", Corpus::None),
+        &other,
+        &double,
+    )
+    .unwrap_err();
     assert!(!other.exists());
     write(&request("event_position", Corpus::None), &other).expect("a later write is not refused");
 }

@@ -28,12 +28,18 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
 };
 
 fn source_declarations(body: &str) -> PackageDeclarations {
+    source_declarations_for("enum-row", body)
+}
+
+fn source_declarations_for(source_name: &str, body: &str) -> PackageDeclarations {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{body}\n"
     );
     let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("qualification", "enum-row"),
+        &qsl3309_parser_context,
+        fsl_foundation::SourceIdentity::new("qualification", source_name),
         "enum-row.native",
         source.as_bytes(),
         fsl_cst::Limits::default(),
@@ -47,7 +53,7 @@ fn source_declarations(body: &str) -> PackageDeclarations {
     let unit = fsl_forms::build_unit(&parsed).expect("admitted source builds forms");
     let declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
-        "qualification-enum-rows".to_owned(),
+        format!("qualification-enum-rows-{source_name}"),
         unit,
         Vec::new(),
         Vec::new(),
@@ -56,7 +62,9 @@ fn source_declarations(body: &str) -> PackageDeclarations {
     declarations
 }
 
-fn source_package(body: &str) -> Result<CheckedPackage, Vec<fsl_semantics::check::CheckRefusal>> {
+fn source_package(
+    body: &str,
+) -> Result<CheckedPackage, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     source_declarations(body)
         .check(
             CheckMode::Linked,
@@ -68,6 +76,12 @@ fn source_package(body: &str) -> Result<CheckedPackage, Vec<fsl_semantics::check
 
 fn enum_members(body: &str) -> Vec<EnumValue> {
     source_declarations(body).enums[0].members.clone()
+}
+
+fn enum_members_from(source_name: &str, body: &str) -> Vec<EnumValue> {
+    source_declarations_for(source_name, body).enums[0]
+        .members
+        .clone()
 }
 
 fn enum_member<'a>(members: &'a [EnumValue], case: &str) -> &'a EnumValue {
@@ -179,6 +193,30 @@ fn t07_t09_cross_declaration_members_are_ill_typed() {
             "{difference}: changed enum content is a distinct identity"
         );
     }
+}
+
+/// TC-186 T09: the same enum declaration under a different source owner is a
+/// distinct type and cannot be compared without an explicit mapping.
+#[trace("FSpec-FR-141-AC-5", "FSpec-TC-186")]
+#[test]
+fn t09_changed_enum_owner_is_a_distinct_identity() {
+    let vector = published_vector("T09");
+    assert!(vector.expected.contains("new enum identity"));
+    assert!(vector.expected.contains("refused"));
+
+    let original = enum_members_from("enum-owner-a", "enum State { READY, DONE }");
+    let changed_owner = enum_members_from("enum-owner-b", "enum State { READY, DONE }");
+    assert_eq!(
+        compare_enum(
+            ComparisonOperator::Equal,
+            enum_member(&original, "READY"),
+            enum_member(&changed_owner, "READY"),
+            &mut Meter::new(UNLIMITED),
+        ),
+        Err(IllTyped {
+            cause: IllTypedCause::DistinctEnumDeclarations
+        })
+    );
 }
 
 /// TC-186 T08: ordered comparison follows declared order; the same operation

@@ -15,7 +15,8 @@ use fsl_route::{
     BackendDescriptor, Candidate, CandidateOutcome, DynamicsKind, Mode, ProviderOrigin, Registry,
     SolverBounds,
 };
-use fsl_semantics::check::{Capability, CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::{Capability, PackageDeclarations};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// FR-447's `Braking` and `SlowEnough`, and `Reaches`, a temporal claim over
@@ -40,6 +41,7 @@ fn graph() -> CheckedGraph {
     let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
     let text = SOURCE.to_owned();
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:hybrid"),
         "program.native",
         text.as_bytes(),

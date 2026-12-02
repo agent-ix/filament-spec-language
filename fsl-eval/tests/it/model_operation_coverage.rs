@@ -29,19 +29,22 @@ fn accounting_stop_preserves_the_limit_setting_in_operation_evidence() {
     let reasons = vec![(
         "operation:inc".to_owned(),
         ModelOperationCoverageReason::Undetermined {
-            limit: fsl_eval::simulation::model::ModelOperationCoverageLimit::Accounting(
-                filament_exact::LimitKind::WorkUnits,
-            ),
-            value: 1_000_000,
+            stopped_by: fsl_eval::simulation::model::ModelStoppedBy::LimitReached {
+                limit: "work_units".to_owned(),
+                value: 1_000_000,
+                setting: "accounting.work_units".to_owned(),
+            },
         },
     )];
     let coverage =
         model_operation_coverage(&declared, &[], &reasons).expect("undecided reachability");
     let entry = serde_json::to_value(&coverage.operations[0]).expect("operation evidence");
     assert_eq!(entry["reason"], "undetermined");
-    assert_eq!(entry["limit"], "work_units");
-    assert_eq!(entry["setting"], "accounting.work_units");
-    assert_eq!(entry["value"], 1_000_000);
+    assert_eq!(
+        entry["stopped_by"],
+        serde_json::json!({"type": "limit-reached", "limit": "work_units",
+            "value": 1_000_000, "setting": "accounting.work_units"})
+    );
 }
 
 /// FR-752-AC-4 (FSpec FR-190-AC-11): operation coverage preserves declared
@@ -162,14 +165,17 @@ fn operation_coverage_is_deterministic_and_keeps_verdict_out_of_scope() {
         (
             "operation:reset".into(),
             ModelOperationCoverageReason::NotGenerated {
-                enabled_at: vec!["operation:inc".into(); 5],
+                enabled_at: fsl_eval::simulation::model::ModelEnabledAt {
+                    initial_state: 0,
+                    prefix: vec!["operation:inc".into(); 5],
+                },
             },
         ),
         (
             "operation:jam".into(),
             ModelOperationCoverageReason::Undetermined {
-                limit: fsl_eval::simulation::model::ModelOperationCoverageLimit::States,
-                value: 20,
+                stopped_by: fsl_eval::simulation::model::ModelOperationCoverageLimit::States
+                    .stopped_by(20),
             },
         ),
     ];
@@ -183,7 +189,10 @@ fn operation_coverage_is_deterministic_and_keeps_verdict_out_of_scope() {
         first.operations[1].status,
         ModelOperationCoverageStatus::NotCovered {
             reason: ModelOperationCoverageReason::NotGenerated {
-                enabled_at: vec!["operation:inc".into(); 5],
+                enabled_at: fsl_eval::simulation::model::ModelEnabledAt {
+                    initial_state: 0,
+                    prefix: vec!["operation:inc".into(); 5],
+                },
             },
         }
     );
@@ -191,8 +200,8 @@ fn operation_coverage_is_deterministic_and_keeps_verdict_out_of_scope() {
         first.operations[2].status,
         ModelOperationCoverageStatus::NotCovered {
             reason: ModelOperationCoverageReason::Undetermined {
-                limit: fsl_eval::simulation::model::ModelOperationCoverageLimit::States,
-                value: 20,
+                stopped_by: fsl_eval::simulation::model::ModelOperationCoverageLimit::States
+                    .stopped_by(20),
             },
         }
     );

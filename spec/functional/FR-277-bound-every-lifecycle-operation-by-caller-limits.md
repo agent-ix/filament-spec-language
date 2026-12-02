@@ -385,6 +385,67 @@ proof cannot establish it, main SHALL route the precise bounded-helper API
 gap to the existing owning IR plan (Decimal: IR-718/IR-719) and preserve the QSL-503 blocking edge. It SHALL NOT
 implement a copied helper or silently change event units.
 
+## Reference carrier resource scope
+
+The package-bound reference carrier operations for native source transitions,
+task-transition templates, task-product certificates and task-product zone
+certificates SHALL use the original caller's work/storage budget and Cancel
+throughout scalar processing, nested transitions and nested carrier members.
+This includes wire construction and restoration of scalar text, integer and
+rational members, state keys, DBM cells and closure, source clock names,
+containers, bounds and witness paths. An operation SHALL admit its work before
+performing it, and SHALL admit the full requested storage capacity before a
+fallible allocation or mutation that requires that capacity. Checked size
+arithmetic SHALL precede allocation. Delegation SHALL not reset the budget,
+charge a delegated operation twice or refund successful work/storage when a
+later operation fails. Cancellation SHALL be polled at the owning operation's
+admission points and after an invoked helper returns, before the next mutation.
+
+Every independently returned reference carrier wire value SHALL fit the
+canonical UTF-8 byte ceiling supplied to its `ReferenceScope`. The scope's
+current caller contract is the explicit `quire_canonical::Limits` argument and
+the existing `identity.input_bytes` setting/error mapping (FR-259); this
+amendment adds no setting, default or implementation ceiling. One complete
+outer carrier SHALL be encoded by the existing canonical writer before its
+wire value is returned. Its measured bytes SHALL include object/array syntax,
+member names, escaped text, scalar metadata, supplied identity and every nested
+transition, template and task-product member. A nested builder SHALL share the
+outer root's byte check; it SHALL not finalize or debit an independent output
+root. Scratch encodings remain actual work/storage but SHALL not count as
+additional emitted carrier roots. Independent top-level calls on a reused
+scope SHALL each apply the caller's given byte ceiling, while retaining the
+scope's cumulative work/storage spend.
+
+A denied work/storage operation, original cancellation cause, failed
+reservation, size overflow or canonical byte refusal SHALL preserve the
+existing typed reference/resource cause and the member's full nested pointer.
+A complete-root byte refusal SHALL retain the existing configured bound,
+attempted canonical byte count and `identity.input_bytes` setting. A failed
+conversion SHALL return no partial carrier or restored certificate. With
+sufficient resources, canonical bytes, native round trips and existing
+malformed-member refusal order/pointers SHALL remain unchanged.
+
+The nominated Exact dependency does not yet expose caller-reserved
+construction of a non-integer `Rational` (provider tracking QSL-3916).
+For this dependency cohort, reference-aware bounded restoration SHALL use the
+owner's caller-reserved integer parsing and canonicality checks before deciding
+whether rational construction is needed. A rational whose canonical denominator
+is one SHALL remain supported through the owner's allocation-free
+`Rational::from_integer` constructor, including a multi-limb numerator. A
+well-shaped, canonical rational with a positive denominator greater than one
+SHALL stop at its rational member with a distinct typed rational-construction
+helper-unavailable cause carrying QSL-3916 and the complete nested pointer.
+This cause SHALL remain within the existing reference/resource arm of the
+carrier error. Malformed members, a zero or negative denominator, and an
+unreduced rational SHALL retain their existing shape/canonicality refusals.
+The unavailable helper SHALL NOT be called through an unreserved constructor,
+an unlimited reservation or a copied reduction algorithm. This narrow
+restoration refusal SHALL NOT disable scalar integer processing, integer-valued
+rationals, other supported certificate members or encoding of any rational.
+The original caller work/storage budget and Cancel SHALL govern the preceding
+validation, and denial or cancellation of that next validation operation SHALL
+retain its original typed cause rather than becoming helper-unavailable.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -396,6 +457,15 @@ implement a copied helper or silently change event units.
 | FR-277-AC-5 | Across multiple arguments and nested helpers, TC-906 retains the same original Cancel and cumulative admission/conversion budgets. No helper event is debited twice or seeded into converted-node counts; cancellation at a later argument remains cancellation, and a failed reservation precedes mutation with no partial success. | Test (TC-830, TC-906) |
 | FR-277-AC-6 | For each claimed supported supplied-family path, qualification identifies every required indivisible helper and its authoritative operation, actual finite bounds for all operands/inputs, finite work and peak temporary-storage proof, original-Cancel response boundary, actual fallible failure route where storage is required and reviewed typed consumer mapping. Omitting any premise blocks implementation qualification, not a fabricated runtime result. Decimal's tiny [0,100], 1@0, scale-2 allocation falsifier remains blocked until reviewed IR-718/implemented IR-719 capability and typed integration satisfy these premises; once enabled, FR-098 AC-10's positive Decimal replay remains mandatory. TC-906 steps 8-9 inspect this prerequisite and its missing-premise negative control. | Analysis (TC-906) |
 | FR-277-AC-7 | The typed supplied limits (`SuppliedLimits`) list `admission_work_units`, `conversion_work_units` and `numeric_magnitude_bits`, with defaults 16777216, 16777216 and 4096. For a parameter of the Integer interval `[0, 2^4096 - 1]` (both endpoints at most 4096 bits), at the default B a supplied value of 4096 bits admits and the 4097-bit value `2^4096` stops on operand `value` with the `limit` cause for `supplied.numeric_magnitude_bits` (zero counted as one bit); omitting B and stating 4096 are the same request and stating 4095 is not. TC-906's positive fixtures (`Int[0, 9]` fields, `r(v: Rational)`) replay with the default B. Type-link operand coverage is a norm pending the IR follow-up and is not claimed. | Test (TC-906) |
+| FR-277-AC-8 | On the 1,000-nested-`not` TC-3242 source, `check`/lower succeeds with `s3.nodes` at the entered node count; one below returns `LimitExceeded` with kind node count, bound one below the count, that count as the refused count, and setting `s3.nodes`. No outcome names a depth (FR-277-AC-1/2). | Test (TC-3242) |
+| FR-277-AC-9 | On TC-3242's left-associated sum of exactly 10,000 integer terms, `check`/lower succeeds when the caller raises `s3.nodes` to the entered-node count; one below returns `LimitExceeded` naming `s3.nodes`, with the configured bound and refused count. | Test (TC-3242) |
+| FR-277-AC-10 | Checking/lowering TC-3242's fixture of exactly 1,000 real enum type declarations, each with two variants, admits `model.declaration_records=3000` (1,000 type rows plus 2,000 variant rows). At bound 2,999 it returns the model intake result `resource_exhausted`/`insufficient-next-charge`, naming `model.declaration_records`, bound 2,999 and denied count 3000, before S3. A separate `s3.nodes` stop uses `LimitExceeded{s3.nodes}` and does not use the model result. | Test (TC-3242) |
+| FR-277-AC-11 | Checking/lowering both TC-3242 link fixtures admits the 1,000-edge `extends` chain at `model.ancestor_steps=1000` and the 1,000-edge operation `redefines` chain across 1,001 types at `model.derivation_facts=1504502`; one below each bound returns that model counter's `resource_exhausted`/`insufficient-next-charge` refusal. A separate S3 node stop returns `LimitExceeded{s3.nodes}` (FR-083-AC-5). These check/lower outcomes are independent of FR-869-AC-8's compile-only `emit.output_bytes` refusal for the redefinition package. | Test (TC-3242) |
+| FR-277-AC-12 | For TC-3242's `Sequence<Integer>[0, 100000]` collection, default `model.sequence_maximum=10000` refuses model intake before S3 with `resource_exhausted`/`intake-limit-exceeded`, `kind=node-count-exceeded`, `bound=10000`, `actual=100000` and `setting=model.sequence_maximum` (FR-506-AC-2/7; FR-255 Behavior 1). With that setting raised to 100000, `check`/lower succeeds at its counted `s3.nodes`; one below returns `LimitExceeded{s3.nodes}` with the configured bound, refused count and setting. | Test (TC-3242) |
+| FR-277-AC-13 | Reference-aware task-product and zone-certificate wire construction and restoration, including a zone with no edges and a task product with no subtractions, use one original caller work/storage budget and Cancel for scalar operations and nested members. Fresh exact measured work/storage budgets succeed; work one short or storage one short denies before the next operation and returns no partial carrier. Two nested scalar groups that fit separately still deny when their combined spend exceeds the shared budget. Pre-cancellation and cancellation triggered by a later work/storage callback preserve the original cause and full member pointer. Checked dimension/size overflow and a denied scalar reservation cannot allocate or return partial success. Sufficient resources retain canonical bytes, native round trips and existing malformed-member pointers/order. | Test |
+| FR-277-AC-14 | For each standalone reference-aware transition, task template, task-product certificate and zone certificate writer, let N be the canonical UTF-8 byte length of its complete expected carrier. At the caller scope byte bound N the writer returns that carrier; at N−1 it returns the existing typed `identity.input_bytes` refusal carrying the configured bound and attempted count, with no carrier. Controls include scalar-only certificates, escaped/non-ASCII metadata, supplied identity and nested task-product/template/transition members whose individual encodings fit but whose complete carrier exceeds the bound. Nested builders share one outer-root byte check without resetting its allowance or separately charging nested roots; reusing the scope for another top-level carrier reapplies the same byte ceiling and preserves cumulative actual work/storage. | Test |
+| FR-277-AC-15 | With the nominated Exact cohort, reference-aware restoration of canonical `1/2` and a canonical non-integer rational with a multi-limb part returns the distinct rational-construction helper-unavailable cause citing QSL-3916 at the full scalar member pointer. Canonical `3/1` and a multi-limb integer over denominator `1` restore successfully. A missing/wrong-kind member, zero or negative denominator, and `2/4` preserve the existing malformed/noncanonical scalar refusal instead. A work/storage denial or original cancellation before the next reserved parse/canonicality operation retains that cause. Scalar integer and integer-rational certificate routes, unrelated members and rational encoding remain supported; no unreserved Rational construction, copied arithmetic or replacement numeric cap is used. | Test, Inspection |
+| FR-277-AC-16 | A genuine checked unit with a missing temporal clock selection reaches graph-only emission and builds its declaration/occurrence identity indexes on the same original emission metadata ledger. Observed work and storage increase during the index phase after producer work has already been charged. Fresh exact total work/storage ceilings retain the complete original canonical graph and the same available/unavailable identities; work one short, storage one short and zero deny before the next operation with the original typed setting, bound, attempted count and first unpaid locus, and publish no partial graph. The earlier missing-clock cause cannot replace this resource denial. Cancellation retains its original cause; adding further graph declarations increases accounted index work/storage rather than bypassing the original allowance. | Test |
 
 ## Dependencies
 

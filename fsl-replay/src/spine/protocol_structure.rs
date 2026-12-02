@@ -4,6 +4,7 @@
 //! It sits in `spine`, the checked route, because it takes a
 //! `CheckedPackageV2` (ADR-032 CK-3).
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_contract_model::{
@@ -103,21 +104,34 @@ impl<'p> Reader<'p> {
         }
     }
 
+    /// The first integer literal, in source order, that `term` holds at any
+    /// depth, read from an explicit stack.
     fn integer(term: &CheckedTerm) -> Option<u64> {
-        match term {
-            CheckedTerm::Literal {
-                value_kind: LiteralKind::Integer,
-                value,
-                ..
-            } => value.as_str()?.parse::<u64>().ok(),
-            CheckedTerm::Aggregate { members, .. } => {
-                members.iter().find_map(|member| match member {
-                    CheckedTerm::Binding { value, .. } => Self::integer(value),
-                    _ => Self::integer(member),
-                })
+        let mut pending = vec![term];
+        while let Some(term) = pending.pop() {
+            match term {
+                CheckedTerm::Literal {
+                    value_kind: LiteralKind::Integer,
+                    value,
+                    ..
+                } => {
+                    if let Some(parsed) = value.as_str().and_then(|text| text.parse::<u64>().ok()) {
+                        return Some(parsed);
+                    }
+                }
+                CheckedTerm::Aggregate { members, .. } => {
+                    for member in members.iter().rev() {
+                        let next: &CheckedTerm = match member {
+                            CheckedTerm::Binding { value, .. } => value,
+                            _ => member,
+                        };
+                        pending.push(next);
+                    }
+                }
+                _ => {}
             }
-            _ => None,
         }
+        None
     }
 
     fn text(term: &CheckedTerm) -> Option<String> {
@@ -168,30 +182,34 @@ impl<'p> Reader<'p> {
         }
     }
 
+    /// The owner of `node`, following an `effect`'s attempt or an `await`'s
+    /// event as a loop. A chain longer than the graph has nodes is a cycle,
+    /// and has no owner.
     fn owner_of(&self, node: &CheckedSemanticNodeV2) -> Option<CheckedNodeId> {
-        let operation = control_operation(node).ok()?;
-        match operation {
-            fsl_package::protocol_view::ControlOperation::Send
-            | fsl_package::protocol_view::ControlOperation::Receive => {
-                let channel = Self::reference_member(node, "channel")?;
-                let endpoints = channel_endpoints(self.node(&channel).ok()?).ok()?;
-                Some(match operation {
-                    fsl_package::protocol_view::ControlOperation::Send => endpoints.sender.clone(),
-                    _ => endpoints.receiver.clone(),
-                })
-            }
-            fsl_package::protocol_view::ControlOperation::Effect => {
-                let attempt = Self::reference_member(node, "of")?;
-                self.owner_of(self.node(&attempt).ok()?)
-            }
-            fsl_package::protocol_view::ControlOperation::Await => {
-                let event = Self::reference_member(node, "event")?;
-                self.owner_of(self.node(&event).ok()?)
-            }
-            _ => Self::reference_member(node, "owner")
-                .or_else(|| Self::reference_member(node, "by"))
-                .or_else(|| Self::reference_member(node, "role")),
+        use fsl_package::protocol_view::ControlOperation as Op;
+        let mut node = node;
+        for _ in 0..=self.package.resolved_graph().nodes.len() {
+            let operation = control_operation(node).ok()?;
+            let next = match operation {
+                Op::Send | Op::Receive => {
+                    let channel = Self::reference_member(node, "channel")?;
+                    let endpoints = channel_endpoints(self.node(&channel).ok()?).ok()?;
+                    return Some(match operation {
+                        Op::Send => endpoints.sender.clone(),
+                        _ => endpoints.receiver.clone(),
+                    });
+                }
+                Op::Effect => Self::reference_member(node, "of")?,
+                Op::Await => Self::reference_member(node, "event")?,
+                _ => {
+                    return Self::reference_member(node, "owner")
+                        .or_else(|| Self::reference_member(node, "by"))
+                        .or_else(|| Self::reference_member(node, "role"))
+                }
+            };
+            node = self.node(&next).ok()?;
         }
+        None
     }
 
     fn record_type(&self, node: &CheckedSemanticNodeV2) -> Option<CheckedNodeId> {
@@ -199,12 +217,26 @@ impl<'p> Reader<'p> {
         Some(self.node(&binder).ok()?.semantic_type.clone())
     }
 
+    /// Walk the protocol node `id` in pre-order, from an explicit heap stack,
+    /// so a protocol of any depth runs on a small native stack.
     fn walk(
         &mut self,
         id: &CheckedNodeId,
         within: &mut Vec<CheckedNodeId>,
     ) -> Result<(), StructureError> {
-        within.push(id.clone());
+        preorder(id, within, |id, within| self.visit(id, within))
+    }
+
+    /// Record the events of `id` (already pushed onto `within`) and name its
+    /// children, in the order they are walked.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-1048-AC-2")]
+    fn visit(
+        &mut self,
+        id: &CheckedNodeId,
+        within: &[CheckedNodeId],
+    ) -> Result<Vec<CheckedNodeId>, StructureError> {
+        let mut next: Vec<CheckedNodeId> = Vec::new();
         let enter = PortRef {
             node: id.clone(),
             port: Port::Enter,
@@ -216,9 +248,7 @@ impl<'p> Reader<'p> {
         let node = self.node(id)?;
         match control_body(node)? {
             ControlBody::Sequence { children } => {
-                for child in children {
-                    self.walk(child, within)?;
-                }
+                next = children.iter().map(|child| (*child).clone()).collect();
             }
             ControlBody::Choice { owner, cases } => {
                 let reads = decision_reads(self.package, node)?;
@@ -239,11 +269,9 @@ impl<'p> Reader<'p> {
                             .collect(),
                         carriers,
                     },
-                    within: within.clone(),
+                    within: within.to_vec(),
                 });
-                for (_, body) in cases {
-                    self.walk(body, within)?;
-                }
+                next = cases.iter().map(|(_, body)| (*body).clone()).collect();
             }
             ControlBody::Parallel { branches, join } => {
                 let bodies: Vec<CheckedNodeId> =
@@ -254,7 +282,7 @@ impl<'p> Reader<'p> {
                     kind: GlobalEventKind::Region {
                         branches: bodies.clone(),
                     },
-                    within: within.clone(),
+                    within: within.to_vec(),
                 });
                 self.input.events.push(GlobalEvent {
                     at: exit.clone(),
@@ -289,11 +317,9 @@ impl<'p> Reader<'p> {
                             _ => unreachable!("checked outstanding policy is cancel or continue"),
                         }),
                     },
-                    within: within.clone(),
+                    within: within.to_vec(),
                 });
-                for (_, body) in branches {
-                    self.walk(body, within)?;
-                }
+                next = branches.iter().map(|(_, body)| (*body).clone()).collect();
             }
             ControlBody::Send { channel, .. } => {
                 let comm = self.comm(channel)?;
@@ -301,7 +327,7 @@ impl<'p> Reader<'p> {
                     at: enter,
                     out: exit,
                     kind: GlobalEventKind::Send(comm),
-                    within: within.clone(),
+                    within: within.to_vec(),
                 });
             }
             ControlBody::Receive { channel, of, .. } => {
@@ -311,12 +337,13 @@ impl<'p> Reader<'p> {
                     at: enter,
                     out: exit,
                     kind: GlobalEventKind::Receive(comm),
-                    within: within.clone(),
+                    within: within.to_vec(),
                 });
             }
             ControlBody::Attempt { .. }
             | ControlBody::Recommend { .. }
             | ControlBody::Effect { .. }
+            | ControlBody::Event { .. }
             | ControlBody::Check { .. }
             | ControlBody::Fence { .. } => {
                 let operation = control_operation(node)?;
@@ -332,7 +359,7 @@ impl<'p> Reader<'p> {
                         record_type: self.record_type(node),
                         repeat: None,
                     },
-                    within: within.clone(),
+                    within: within.to_vec(),
                 });
             }
             ControlBody::Other(operation) => {
@@ -387,7 +414,7 @@ impl<'p> Reader<'p> {
                             record_type,
                             repeat,
                         },
-                        within: within.clone(),
+                        within: within.to_vec(),
                     });
                 }
                 let children = match operation {
@@ -408,14 +435,40 @@ impl<'p> Reader<'p> {
                     .collect(),
                     _ => Vec::new(),
                 };
-                for child in children {
-                    self.walk(&child, within)?;
-                }
+                next = children;
             }
         }
-        within.pop();
-        Ok(())
+        Ok(next)
     }
+}
+
+/// Visit `root` and then each node `visit` names, in pre-order, from an
+/// explicit heap stack. `within` holds the path of nodes being visited: a
+/// node is pushed before its visit and popped once its children are done.
+fn preorder<E>(
+    root: &CheckedNodeId,
+    within: &mut Vec<CheckedNodeId>,
+    mut visit: impl FnMut(&CheckedNodeId, &mut Vec<CheckedNodeId>) -> Result<Vec<CheckedNodeId>, E>,
+) -> Result<(), E> {
+    enum Task {
+        Enter(CheckedNodeId),
+        Leave,
+    }
+    let mut tasks = vec![Task::Enter(root.clone())];
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Enter(id) => {
+                within.push(id.clone());
+                let children = visit(&id, within)?;
+                tasks.push(Task::Leave);
+                tasks.extend(children.into_iter().rev().map(Task::Enter));
+            }
+            Task::Leave => {
+                within.pop();
+            }
+        }
+    }
+    Ok(())
 }
 
 impl GlobalStructure {
@@ -602,4 +655,74 @@ pub fn arena_names(
         view.clause().clone(),
         premises,
     ))
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn node(ordinal: u64) -> CheckedNodeId {
+        CheckedNodeId {
+            package: "p".into(),
+            path: Vec::new(),
+            ordinal,
+        }
+    }
+
+    /// FR-356-AC-5: `preorder`, the driver of `Reader::walk`, visits a
+    /// 100,000-deep chain of nodes on a 512 KiB stack, with the path of
+    /// open nodes growing to the full depth.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn preorder_walks_a_deep_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut within = Vec::new();
+                let mut deepest = 0;
+                let mut visited = 0_u64;
+                let result: Result<(), ()> = preorder(&node(0), &mut within, |id, within| {
+                    visited += 1;
+                    deepest = deepest.max(within.len());
+                    Ok(if id.ordinal < 100_000 {
+                        vec![node(id.ordinal + 1)]
+                    } else {
+                        Vec::new()
+                    })
+                });
+                assert_eq!(result, Ok(()));
+                assert_eq!((visited, deepest), (100_001, 100_001));
+                assert!(within.is_empty());
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
+    }
+
+    /// FR-356-AC-5: `Reader::integer` finds the literal at the bottom of a
+    /// 100,000-deep aggregate on a 512 KiB stack. The term is leaked:
+    /// dropping it is the contract model's derived recursion.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn integer_reads_through_a_deep_aggregate_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut term = CheckedTerm::Literal {
+                    type_id: node(0),
+                    value_kind: LiteralKind::Integer,
+                    value: filament_contract_model::CheckedJson::from_serializable(&"7")
+                        .expect("a checked json"),
+                };
+                for _ in 0..100_000 {
+                    term = CheckedTerm::aggregate(vec![term]);
+                }
+                assert_eq!(Reader::integer(&term), Some(7));
+                std::mem::forget(term);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the read does not overflow the stack");
+    }
 }

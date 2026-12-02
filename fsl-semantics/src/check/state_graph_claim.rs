@@ -16,31 +16,34 @@
 //! - records the claim's form ([`StateGraphForm`]) beside its requirement
 //!   record ([`StateGraphClaim::requirements`]).
 //!
-//! The checked claim is retained on the [`CheckedGraph`](super::CheckedGraph)
+//! The checked claim is retained on the [`FslCheckedGraph`](super::FslCheckedGraph)
 //! with its `claim` occurrence (FR-410): S4 writes it as one
 //! `claim`/`state_graph` node (`lowering::state_graph`), and its requirement
 //! record is keyed by that node.
 
+use crate::check::Edge;
 use std::collections::BTreeMap;
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::{
-    ExprNode, Expression, ExpressionBuilder, ExpressionForm, StateClauseKind, StateGraphClaimForm,
+    ExprNode, Expression, ExpressionBuilder, ExpressionForm, StateGraphClaimForm,
     StateGraphClaimKind, StateGraphPredicateForm,
 };
-use fsl_foundation::Span;
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
-use fsl_foundation::selection::ProfileSelection;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::selection::AuthoredProfileSelection;
+use fsl_foundation::Span;
 
-use super::Capability;
 use super::ir::{CheckedBody, CheckedNode};
-use super::refusal::{CheckCause, CheckRefusal, PredicateRole, StateGraphCause};
-use super::state_clause::{ClauseDeclarations, ClauseView, PopulationDomain, check_clause};
+use super::refusal::{CheckCause, PredicateRole, SemanticCheckRefusal, StateGraphCause};
+use super::state_clause::{check_clause, ClauseDeclarations, ClauseView};
+use super::Capability;
 use crate::family::{CheckContext, CheckOutcome, ClaimExtent, FamilyContract, Requirements};
 use crate::value::layer::HeaderLayer;
 
@@ -55,12 +58,10 @@ pub struct StateGraphDeclaration {
     /// The claim as S2 built it.
     pub form: StateGraphClaimForm,
     /// The profile selection the claim's `using` alias resolved to.
-    pub selection: ProfileSelection,
+    pub selection: AuthoredProfileSelection,
     /// The object type the `over` parameter ranges over; `None` for a claim
     /// with no `over` binding.
     pub context: Option<EffectiveId>,
-    /// The population the `over` type is a member of, when exactly one is.
-    pub context_population: Option<PopulationDomain>,
 }
 
 /// The `StateGraph` family's claim production (ADR-012 §15.2, FR-165).
@@ -80,18 +81,49 @@ pub enum CheckedStatePredicate {
     Package(PackagePredicate),
 }
 
-/// A written predicate of a package-route claim: the `expression` node that
-/// holds it and the number of evaluation slots its reader projection takes,
-/// the `over` parameter first. The package route evaluates it through the
-/// model-check evaluator port, keyed by the claim's occurrence and the
-/// predicate's role, never through a checked body.
+/// A predicate expression projected from an admitted package, its number of
+/// evaluation slots, and the package parameter nodes that bind those slots.
+/// The package route evaluates it through the model-check evaluator port,
+/// never through a source-checked body.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackagePredicate {
     node: NodeKey,
     slots: usize,
+    binders: Vec<NodeKey>,
+    state_clause_owner: Option<(String, usize)>,
+    type_declaration_owner: Option<String>,
 }
 
 impl PackagePredicate {
+    /// An admitted package expression and its evaluation-slot count.
+    pub fn new(node: NodeKey, slots: usize) -> Self {
+        Self {
+            node,
+            slots,
+            binders: Vec::new(),
+            state_clause_owner: None,
+            type_declaration_owner: None,
+        }
+    }
+
+    /// An admitted package expression with its ordered parameter nodes.
+    pub fn with_binders(mut self, binders: Vec<NodeKey>) -> Self {
+        self.binders = binders;
+        self
+    }
+
+    /// Use the admitted state-clause site when projecting this package body.
+    pub fn with_state_clause_owner(mut self, clause: String, index: usize) -> Self {
+        self.state_clause_owner = Some((clause, index));
+        self
+    }
+
+    /// Use a named type-declaration site when projecting this package body.
+    pub fn with_type_declaration_owner(mut self, name: String) -> Self {
+        self.type_declaration_owner = Some(name);
+        self
+    }
+
     /// The predicate's `expression` node.
     pub fn node(&self) -> &NodeKey {
         &self.node
@@ -100,6 +132,23 @@ impl PackagePredicate {
     /// The number of evaluation slots of the predicate's projection.
     pub fn slots(&self) -> usize {
         self.slots
+    }
+
+    /// The ordered package parameter nodes used by this expression.
+    pub fn binders(&self) -> &[NodeKey] {
+        &self.binders
+    }
+
+    /// The state-clause projection site, when this is an operation predicate.
+    pub fn state_clause_owner(&self) -> Option<(&str, usize)> {
+        self.state_clause_owner
+            .as_ref()
+            .map(|(clause, index)| (clause.as_str(), *index))
+    }
+
+    /// The type-declaration projection site, when this body belongs to one.
+    pub fn type_declaration_owner(&self) -> Option<&str> {
+        self.type_declaration_owner.as_deref()
     }
 }
 
@@ -154,6 +203,17 @@ pub trait StatePredicate {
     /// package. Such a predicate is evaluated by its admitted package node,
     /// never by a source-checked body.
     fn package_claim(&self) -> Option<&OccurrenceKey> {
+        None
+    }
+
+    /// The admitted package node for a package-backed probabilistic predicate.
+    fn package_predicate_node(&self) -> Option<&NodeKey> {
+        None
+    }
+
+    /// The package expression when this predicate is a timed-model predicate
+    /// projected from admitted package nodes.
+    fn package_expression(&self) -> Option<&PackagePredicate> {
         None
     }
 
@@ -414,14 +474,14 @@ impl PredicateRole {
 impl FamilyContract for StateGraphFamily {
     type Form = StateGraphDeclaration;
     type Checked = CheckedStateGraphClaim;
-    type Cause = CheckRefusal;
+    type Cause = SemanticCheckRefusal;
     type Declarations<'a> = ClauseDeclarations<'a>;
     type Claim = StateGraphClaim;
 
     fn check<'a>(
         form: &StateGraphDeclaration,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> CheckOutcome<CheckedStateGraphClaim, CheckRefusal> {
+    ) -> CheckOutcome<CheckedStateGraphClaim, SemanticCheckRefusal> {
         let declarations = cx.declarations();
         check_claim(form, declarations, cx).map(Staged::new)
     }
@@ -431,17 +491,17 @@ impl FamilyContract for StateGraphFamily {
     }
 }
 
-fn refuse(cause: StateGraphCause) -> StageFailure<CheckRefusal> {
+fn refuse(cause: StateGraphCause) -> StageFailure<SemanticCheckRefusal> {
     StageFailure::Refused(refusal(cause))
 }
 
-fn refusal(cause: StateGraphCause) -> CheckRefusal {
-    CheckRefusal {
+fn refusal(cause: StateGraphCause) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
         // The cause names its own span; `region::DeclarationRegions::
         // refusal_region` reads it directly, so this `Location` is never
         // resolved.
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::StateGraph(Box::new(cause))),
+        cause: Box::new(CheckCause::StateGraph(Edge::new(cause))),
     }
 }
 
@@ -544,7 +604,9 @@ fn view_of<'v>(declaration: &'v StateGraphDeclaration, body: &'v Expression) -> 
             .map(|(over, context)| (over.name.name.as_str(), ValueType::Reference(context))),
         operation: None,
         authored_operation: None,
-        context_population: declaration.context_population.clone(),
+        // The claim names no population domain: FR-125 instantiates it over
+        // every population that overlaps the `over` type.
+        context_population: None,
         frame_population: None,
         binders: &[],
         presence_places: &[],
@@ -653,7 +715,7 @@ fn check_predicate<'a>(
     declarations: &ClauseDeclarations<'a>,
     nodes_used: u64,
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-) -> Result<(CheckedStatePredicate, u64), StageFailure<CheckRefusal>> {
+) -> Result<(CheckedStatePredicate, u64), StageFailure<SemanticCheckRefusal>> {
     // The syntactic refusals ran first: what reaches here is one operand.
     let [operand] = predicate.operands.as_slice() else {
         return Err(StageFailure::Fault(
@@ -727,15 +789,15 @@ fn check_claim<'a>(
     declaration: &StateGraphDeclaration,
     declarations: &ClauseDeclarations<'a>,
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-) -> Result<CheckedStateGraphClaim, StageFailure<CheckRefusal>> {
+) -> Result<CheckedStateGraphClaim, StageFailure<SemanticCheckRefusal>> {
     let form = &declaration.form;
     // FR-165-AC-7: the alias precedes every predicate and constraint, so an
     // identity outside the state-bearing header layers is the claim's first
     // refusal.
-    if HeaderLayer::from_identity(&declaration.selection.identity).is_none() {
+    if HeaderLayer::from_identity(&declaration.selection.selection.identity).is_none() {
         return Err(refuse(StateGraphCause::NotStateLayer {
             alias: form.profile.alias.clone(),
-            identity: declaration.selection.identity.clone(),
+            identity: declaration.selection.selection.identity.clone(),
             span: form.profile.span,
         }));
     }
@@ -748,7 +810,7 @@ fn check_claim<'a>(
         let (checked, used) =
             check_predicate(role, predicate, declaration, declarations, nodes_used, cx)?;
         nodes_used = used;
-        Ok::<_, StageFailure<CheckRefusal>>(checked)
+        Ok::<_, StageFailure<SemanticCheckRefusal>>(checked)
     };
     let checked_form = match &form.kind {
         StateGraphClaimKind::Possible { target } => StateGraphForm::Possible {
@@ -810,6 +872,10 @@ pub enum PackageStatePredicate {
         node: NodeKey,
         /// The evaluation slots, the `over` parameter first.
         slots: usize,
+        /// The package parameter nodes binding those slots.
+        binders: Vec<NodeKey>,
+        /// The type-declaration site used to project the expression.
+        owner: String,
     },
     /// The Boolean `true` literal node: the constant predicate.
     ConstantTrue {
@@ -827,10 +893,17 @@ impl PackageStatePredicate {
 
     fn checked(&self) -> CheckedStatePredicate {
         match self {
-            Self::Written { node, slots, .. } => CheckedStatePredicate::Package(PackagePredicate {
-                node: node.clone(),
-                slots: *slots,
-            }),
+            Self::Written {
+                node,
+                slots,
+                binders,
+                owner,
+                ..
+            } => CheckedStatePredicate::Package(
+                PackagePredicate::new(node.clone(), *slots)
+                    .with_binders(binders.clone())
+                    .with_type_declaration_owner(owner.clone()),
+            ),
             Self::ConstantTrue { .. } => CheckedStatePredicate::ConstantTrue,
         }
     }

@@ -21,14 +21,25 @@ use super::causes::{
     NamedPopulationIncomplete, NavigationRefusal, ObjectFieldIllTyped, OnlyNotOneCause,
     ProtocolClauseSnapshot, UnsupportedConstruct,
 };
+use super::consequent::{
+    ConsequentObservation, ConsequentObservationRefusal, ConsequentState, ContextEntry,
+    OccurrenceParts,
+};
 use super::protocol_slot::charges::{BinderCharges, ChargeRouting, Owner, Owners};
 use super::s6a::separation::{
-    locatable, occurrence_at, ComparisonReport, InvocationBinding, Provenance, RuntimeValuePath,
-    Separation, SeparationStep, StopReport, Trail, ValuePathStep, ValuePathSubject, WitnessClaim,
+    locatable, occurrence_at, occurrence_at_ref, ComparisonReport, InvocationBinding, Provenance,
+    RuntimeValuePath, Separation, SeparationStep, StopReport, Trail, ValuePathStep,
+    ValuePathSubject, WitnessClaim,
 };
 use super::slot_admission;
 use crate::simulation::model::{ReferenceBinding, ReferenceBindings};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::model::function::FormedUnits;
+use filament_checked::model::scope::CheckedScopeView as Scope;
+#[cfg(test)]
+use filament_checked::node::CheckedNode;
+use filament_checked::node::Slot;
 use filament_eval::modulo as integer_modulo;
 use filament_eval::Evaluation;
 use filament_eval::FamilyOutcome;
@@ -38,6 +49,7 @@ use filament_eval::{
     SessionLimits, StateModelUndefined,
 };
 use filament_exact::NodeKey;
+use filament_exact::PathSegmentView;
 use filament_exact::{
     admit_quantity_result, compare_text, BoundedQuantityType, ComparisonOperator,
     QuantityResultInterval,
@@ -79,14 +91,59 @@ use filament_semantic_value::relationship_extent::Resolution;
 use filament_semantic_value::stop::{outcome_from_stop, outcome_into_stop, Stop};
 use fsl_foundation::diagnostic::{kernel_refusal_record, Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_semantics::check::{CheckedGraph, DispatchTable, FormedUnits, Operator, Scope, Slot};
-#[cfg(test)]
-use fsl_semantics::check::{CheckedNode, NodeId};
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ObservedRead};
 use fsl_semantics::model::observation::OutOfRange;
 use fsl_semantics::model::population::PopulationBinding;
+use fsl_semantics::source::Operator;
 use fsl_semantics::value::divide as integer_divide;
 use fsl_semantics::value::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
+use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
+
+/// Find an admitted object without invoking recursive ordering of its
+/// structural universe identity on the evaluator's bounded stack.
+#[implements("FR-106-AC-12")]
+fn admitted_reference<'a>(
+    environment: &'a ObjectEnvironment,
+    requested: &ObjectReference,
+) -> Option<&'a ObjectReference> {
+    environment
+        .references()
+        .iter()
+        .find(|candidate| same_object_reference(candidate, requested))
+}
+
+#[implements("FR-106-AC-12")]
+fn same_object_reference(left: &ObjectReference, right: &ObjectReference) -> bool {
+    left.object_type() == right.object_type()
+        && left.object().as_str() == right.object().as_str()
+        && same_node_key(left.universe().root_type(), right.universe().root_type())
+}
+
+#[implements("FR-106-AC-12")]
+fn same_node_key(left: &NodeKey, right: &NodeKey) -> bool {
+    let mut pending = vec![(left.view(), right.view())];
+    while let Some((left, right)) = pending.pop() {
+        if left.package() != right.package() || left.ordinal() != right.ordinal() {
+            return false;
+        }
+        let mut left_path = left.path();
+        let mut right_path = right.path();
+        loop {
+            match (left_path.next(), right_path.next()) {
+                (None, None) => break,
+                (Some(PathSegmentView::Text(left)), Some(PathSegmentView::Text(right)))
+                    if left == right => {}
+                (Some(PathSegmentView::Node(left)), Some(PathSegmentView::Node(right))) => {
+                    pending.push((left, right));
+                }
+                _ => return false,
+            }
+        }
+    }
+    true
+}
+
 use node_source::NodeSource;
 pub(crate) use world::World;
 
@@ -323,6 +380,7 @@ fn size_of(operand: Value) -> Result<Integer, Halt> {
         | Value::Timestamp(_)
         | Value::Enum(_)
         | Value::Population(_)
+        | Value::UnavailableSequenceOccurrence
         | Value::Option(_)
         | Value::Composite(_)
         | Value::Union(_)
@@ -473,20 +531,35 @@ fn charge_call(meter: &mut Meter) -> Result<(), Stop> {
     Ok(meter.charge(Charge::new(ChargePoint::FunctionCall))?)
 }
 
-/// The declaration identity of the concrete population a refinement row's
-/// `only` ranges over, for the undefined cause's payload: the population
-/// under any `where` filter of `source`.
-fn population_of<'a, N: NodeSource<'a>>(source: N) -> Result<String, Halt> {
-    let mut node = source;
+/// The declared population `node` reads directly: its objects, or all
+/// instances of a named population. Either way the elements are that
+/// population's members.
+fn declared_population<'a, N: NodeSource<'a>>(node: N) -> Option<&'a str> {
+    match node.kind() {
+        NodeKind::PopulationObjects { population } => Some(&population.node),
+        NodeKind::AllInstances { population }
+            if let NodeKind::NamedPopulation { population, .. } = node.at(*population).kind() =>
+        {
+            Some(&population.node)
+        }
+        _ => None,
+    }
+}
+
+/// The source named by an undefined `only`, through any `where` filter.
+fn only_source_name<'a, N: NodeSource<'a>>(mut node: N) -> Result<&'a str, Halt> {
     loop {
+        if let Some(name) = declared_population(node) {
+            return Ok(name);
+        }
         match node.kind() {
-            NodeKind::PopulationObjects { population } => return Ok(population.node.clone()),
             NodeKind::Query {
                 visit: Visit::Filter,
                 source,
                 ..
             } => node = node.at(*source),
-            _ => return Err(invariant("only-source-is-a-population")),
+            _ if matches!(node.value_type(), ValueType::Collection(_)) => return Ok("collection"),
+            _ => return Err(invariant("only-source-is-a-collection")),
         }
     }
 }
@@ -732,6 +805,8 @@ fn ordering_composition<'a, N: NodeSource<'a>>(node: N) -> bool {
 
 enum Task<'a, N> {
     Eval(N),
+    ObserveSkipped(N),
+    EndObservationContext(Option<usize>),
     Apply(N),
     /// Apply a division operator against the bounded consumer domain of a
     /// direct `Coerce` wrapper, so the kernel refuses before retaining it.
@@ -891,6 +966,10 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// `with_pre` (`s6a::protocol_clause` and this module's own tests)
     /// supplies a `reads` map.
     family: EvaluationFamily,
+    /// Plan objectives compare their integer literal goal against the full
+    /// mathematical integer domain. A model field may be bounded more
+    /// narrowly; that does not make an out-of-range target a conversion.
+    plan_objective_evaluation: bool,
     meter: &'m mut Meter,
     /// Completed operator occurrences and their values, when a caller needs
     /// expression-level evidence (FR-484 scalar-operation obligations).
@@ -1215,6 +1294,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             reads,
             enclosing_row: None,
             family,
+            plan_objective_evaluation: false,
             meter,
             observed_applications: None,
             operation_capture: None,
@@ -1265,6 +1345,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self
     }
 
+    #[implements("FR-230-AC-71")]
     fn clock_place_reference(
         &self,
         node: N,
@@ -1347,7 +1428,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
         let text = identity
             .encode(quire_canonical::Limits::new(
-                fsl_foundation::IdentityLimits::default().input_bytes,
+                filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
             ))
             .map_err(clock_identity_halt)?;
         ClockPlaceReference::new(owner.universe().clone(), &text)
@@ -1786,6 +1867,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             // one, never once per task.
             let located: N = match &task {
                 Task::Eval(node)
+                | Task::ObserveSkipped(node)
                 | Task::Apply(node)
                 | Task::ApplyDivisionInDomain(node, _)
                 | Task::Branch(node)
@@ -1799,9 +1881,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 Task::Iterate(iteration) => iteration.node,
                 Task::IterateSeq(iteration) => iteration.node,
                 Task::DispatchGuard(guard) => guard.node,
-                Task::Bind(_) | Task::Return | Task::RestoreAnchor(_) | Task::RestorePackage(_) => {
-                    root
-                }
+                Task::Bind(_)
+                | Task::Return
+                | Task::RestoreAnchor(_)
+                | Task::RestorePackage(_)
+                | Task::EndObservationContext(_) => root,
             };
             let applied = matches!(
                 &task,
@@ -2616,9 +2700,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Ok(())
     }
 
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
     fn step(&mut self, task: Task<'a, N>) -> Result<(), Halt> {
         match task {
             Task::Eval(node) => self.eval(node),
+            Task::ObserveSkipped(node) => {
+                self.observe_skipped(node);
+                Ok(())
+            }
+            Task::EndObservationContext(previous) => {
+                if let Some(observation) = self.consequent_observer() {
+                    observation.current = previous;
+                }
+                Ok(())
+            }
             Task::Apply(node) => self.apply(node),
             Task::ApplyDivisionInDomain(node, domain) => {
                 self.apply_division_in_domain(node, domain)
@@ -2634,6 +2729,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 let condition = self.pop_boolean()?;
                 self.decide(node, condition);
+                if condition {
+                    if self.observation_task() {
+                        self.tasks.push(Task::ObserveSkipped(node.at(*otherwise)));
+                    }
+                } else {
+                    self.observe_skipped(node.at(*then));
+                }
                 let taken = if condition { then } else { otherwise };
                 self.tasks.push(Task::Eval(node.at(*taken)));
                 Ok(())
@@ -2658,6 +2760,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 match skipped {
                     Some(result) => {
+                        self.observe_skipped(node.at(*right));
                         let result = retain_boolean(result, self.meter)?;
                         self.push_value(Value::Boolean(result), false);
                     }
@@ -2759,6 +2862,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 )?;
                 self.tasks.push(Task::ObserveApplication(node));
                 self.tasks.push(Task::Return);
+                let site = self.observation_site(node);
+                self.observe_body(site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
                 Ok(())
             }
@@ -2883,7 +2988,42 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self.apply_as(node, Application::OrderingPart, None)
     }
 
+    /// Mark the synthetic evaluator used by native plan objectives. This
+    /// leaves checked Value and protocol expression range rules unchanged.
+    #[implements("FR-755-AC-2")]
+    pub(crate) fn for_plan_objective(mut self) -> Self {
+        self.plan_objective_evaluation = true;
+        self
+    }
+
+    #[implements("FR-755-AC-2")]
+    fn plan_equality_literal(&self, operand: N) -> Option<N> {
+        if !self.plan_objective_evaluation {
+            return None;
+        }
+        let NodeKind::Coerce(inner, target) = operand.kind() else {
+            return None;
+        };
+        let literal = operand.at(*inner);
+        let NodeKind::Literal(value) = literal.kind() else {
+            return None;
+        };
+        match N::literal(value) {
+            Value::Integer(value) if !target.contains(value) => Some(literal),
+            _ => None,
+        }
+    }
+
+    #[implements("FR-1040-AC-10")]
+    #[implements("FR-755-AC-2")]
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
     fn eval(&mut self, node: N) -> Result<(), Halt> {
+        if matches!(node.kind(), NodeKind::Case { .. }) {
+            if let Some(observation) = self.consequent_observer() {
+                observation.fail(ConsequentObservationRefusal::Decision);
+            }
+        }
+        self.observe_implication(node, None);
         match node.kind() {
             NodeKind::Coerce(operand, domain)
                 if matches!(node.at(*operand).kind(), NodeKind::IntegerDivision { .. }) =>
@@ -2987,6 +3127,21 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.push_operand(node.at(*left), position.and_then(Position::left));
                 return Ok(());
             }
+            NodeKind::Equality(_, _, left, right)
+                if self.plan_objective_evaluation
+                    && (self.plan_equality_literal(node.at(*left)).is_some()
+                        || self.plan_equality_literal(node.at(*right)).is_some()) =>
+            {
+                self.tasks.push(Task::Apply(node));
+                let right = node.at(*right);
+                let left = node.at(*left);
+                self.tasks.push(Task::Eval(
+                    self.plan_equality_literal(right).unwrap_or(right),
+                ));
+                self.tasks
+                    .push(Task::Eval(self.plan_equality_literal(left).unwrap_or(left)));
+                return Ok(());
+            }
             NodeKind::Collection { elements, .. } => {
                 self.tasks.push(Task::Apply(node));
                 for element in elements.iter().rev() {
@@ -2995,6 +3150,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
                 return Ok(());
             }
+            NodeKind::Map { .. } => return Err(unsupported_construct("map construction")),
             NodeKind::Query { source, .. } => {
                 self.tasks.push(Task::Apply(node));
                 self.tasks.push(Task::Eval(node.at(*source)));
@@ -3067,6 +3223,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// `self.pop()?`, never `NodeKind`), each locally `#[allow]`-annotated
     /// (or expressed as a refutable `let ... else`, which this lint does not
     /// reach) rather than left to this `deny` -- see each site's own note.
+    #[implements("FR-063-AC-7")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_as(
         &mut self,
@@ -3082,6 +3239,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Let { .. }
             | NodeKind::If { .. }
             | NodeKind::Connective(..)
+            | NodeKind::Map { .. }
             | NodeKind::Pre(_) => return Err(invariant("evaluation-apply-node-invalid")),
             // FR-322: `eval` queues a `case` through `Task::Select`, never
             // `Task::Apply`.
@@ -3585,6 +3743,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     | Value::Timestamp(_)
                     | Value::Enum(_)
                     | Value::Population(_)
+                    | Value::UnavailableSequenceOccurrence
                     | Value::Option(_)
                     | Value::Composite(_)
                     | Value::Union(_)
@@ -3680,7 +3839,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     self.meter,
                 )
                 .map_err(|_| invariant("collection-removal-rejected"))?;
-                let value = outcome_into_stop(outcome)?;
+                let value = match outcome {
+                    filament_eval::collection::RemovalOutcome::Kernel(outcome) => {
+                        outcome_into_stop(outcome)?
+                    }
+                    filament_eval::collection::RemovalOutcome::Incomplete(cause) => {
+                        return Err(Halt::Family(FamilyResult::Incomplete(Box::new(cause))));
+                    }
+                };
                 self.note_built(node, &value);
                 value
             }
@@ -3707,7 +3873,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 let result = match (&left, &right) {
                     (Value::Integer(l), Value::Integer(r))
-                        if outside_declared_range(*left_node, &left)
+                        if self.plan_equality_literal(node.at(*left_node)).is_some()
+                            || self.plan_equality_literal(node.at(*right_node)).is_some()
+                            || outside_declared_range(*left_node, &left)
                             || outside_declared_range(*right_node, &right) =>
                     {
                         (l == r) == (*operator == EqualityOperator::Equal)
@@ -4010,6 +4178,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.tasks.push(Task::RestoreAnchor(self.anchor));
                 self.anchor = Anchor::Post;
                 self.tasks.push(Task::Return);
+                let site = self.observation_site(node);
+                self.observe_body(site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
                 return Ok(());
             }
@@ -4055,14 +4225,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     next_charge,
                     true,
                 )?;
+                let observed_site = self.observation_site(node);
                 let previous = self.enter(PackageContext {
                     world: World::Checked {
-                        scope: library.scope(),
+                        scope: library.evaluator_scope(),
                         graph: library,
                     },
-                    dispatch_tables: library.dispatch_tables(),
-                    units: UnitScope::new(library.scope().types().units()),
-                    enum_members: library.scope().enum_member_index(),
+                    dispatch_tables: library.evaluator_dispatch_tables(),
+                    units: UnitScope::new(library.evaluator_scope().types().units()),
+                    enum_members: library.evaluator_scope().enum_member_index(),
                 });
                 self.imported.push(node);
                 self.tasks.push(Task::ObserveApplication(node));
@@ -4070,6 +4241,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.tasks.push(Task::RestoreAnchor(self.anchor));
                 self.anchor = Anchor::Post;
                 self.tasks.push(Task::Return);
+                self.observe_body(observed_site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
                 return Ok(());
             }
@@ -4328,6 +4500,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     | Value::Timestamp(_)
                     | Value::Enum(_)
                     | Value::Population(_)
+                    | Value::UnavailableSequenceOccurrence
                     | Value::Option(_)
                     | Value::Composite(_)
                     | Value::ClockReference(_)
@@ -4471,13 +4644,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let mut full_arguments = Vec::with_capacity(arguments.len() + 1);
                 full_arguments.push(Value::Reference(reference.clone()));
                 full_arguments.extend(arguments);
-                match candidate.precondition {
+                match candidate.precondition() {
                     Some(precondition_function) => {
                         let callable = node
                             .callee(self.world.graph(), precondition_function)
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
                         let selected = node
-                            .callee(self.world.graph(), candidate.body)
+                            .callee(self.world.graph(), candidate.body())
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?
                             .name
                             .to_owned();
@@ -4495,7 +4668,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             true,
                         )?;
                         self.tasks.push(Task::DispatchGuard(Box::new(DispatchGuard {
-                            body_function: candidate.body,
+                            body_function: candidate.body(),
                             arguments: full_arguments,
                             failure: PreconditionFailure::new(
                                 operation.member.clone(),
@@ -4506,12 +4679,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             owners: full_owners,
                             reference_origins: full_origins,
                         })));
+                        let site = self.observation_site(node);
+                        self.observe_body(site, callable.body, None);
                         self.tasks.push(Task::Eval(callable.body));
                         return Ok(());
                     }
                     None => {
                         let callable = node
-                            .callee(self.world.graph(), candidate.body)
+                            .callee(self.world.graph(), candidate.body())
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
                         charge_call(self.meter)?;
                         let next_charge = frame_occurrences(&full_arguments);
@@ -4529,6 +4704,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         )?;
                         self.tasks.push(Task::ObserveApplication(node));
                         self.tasks.push(Task::Return);
+                        let site = self.observation_site(node);
+                        self.observe_body(site, callable.body, None);
                         self.tasks.push(Task::Eval(callable.body));
                         return Ok(());
                     }
@@ -4892,6 +5069,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// FR-139: bind the next integer and evaluate the element, charging one
     /// work unit per element; the sequence is empty when `high < low`.
+    #[implements("FR-107-AC-21")]
     fn iterate_seq(&mut self, mut iteration: Box<SeqIteration<N>>) -> Result<(), Halt> {
         let node = iteration.node;
         let NodeKind::Seq { slot, body, .. } = node.kind() else {
@@ -4915,7 +5093,18 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         *self.slot(*slot)? = Some(Value::Integer(bound));
         iteration.owner = self.step_owner();
         self.set_slot_owner(*slot, iteration.source_owner)?;
+        // `results` contains exactly the earlier body results after step().
+        let index = u64::try_from(iteration.state.results.len());
         self.tasks.push(Task::IterateSeq(iteration));
+        let site = self.observation_site(node);
+        match index {
+            Ok(index) => self.observe_body(site, node.at(*body), Some(index)),
+            Err(_) => {
+                if let Some(observation) = self.consequent_observer() {
+                    observation.fail(ConsequentObservationRefusal::Limit);
+                }
+            }
+        }
         self.tasks.push(Task::Eval(node.at(*body)));
         Ok(())
     }
@@ -5222,6 +5411,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// the evaluator without it. A missing or ill-typed slot is caller input
     /// that refuses `invalid_runtime_input`/`wrong-value-kind`, never a fault
     /// or a misread.
+    #[implements("FR-106-AC-12")]
     fn admitted_slot<'o>(
         &self,
         objects: &'o ObjectEnvironment,
@@ -5236,7 +5426,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         };
         // An admitted reference whose object is absent has no value to read;
         // the population correspondence distinguishes absence from a bad layout.
-        if !objects.objects().contains(reference) {
+        let admitted_reference = admitted_reference(objects, reference);
+        let is_admitted = admitted_reference.is_some()
+            || (objects.references().is_empty() && objects.objects().contains(reference));
+        if !is_admitted {
             let binding = objects
                 .population_completeness()
                 .keys()
@@ -5261,7 +5454,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     key: render_identity(reference.object().as_str().as_bytes()),
                 },
             ))));
-        }
+        };
+        let admitted_reference = admitted_reference.unwrap_or(reference);
         let declared = types
             .attributes(reference.object_type().clone())
             .ok_or_else(refuse)?;
@@ -5270,8 +5464,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .find(|attribute| attribute.stands_for(field))
             .ok_or_else(|| invariant("attribute-slot-unresolved"))?;
         let slot = objects
-            .objects()
-            .attribute(types, reference, field)
+            .attribute(types, admitted_reference, field)
             .ok_or_else(refuse)?;
         let witnesses: Vec<&OutOfRange> = objects.witnesses(types, reference, field).collect();
         match slot_admission::admits_slot(
@@ -5301,13 +5494,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Whether `operand` reads a slot FR-106 check 6.5 witnessed out of
     /// range: an `Attribute` node whose latest read was witnessed, seen
     /// through `value(..)`.
-    fn reads_witnessed(&self, operand: N) -> bool {
-        match operand.kind() {
-            NodeKind::Attribute { .. } => operand
-                .location()
-                .is_some_and(|location| self.witnessed_reads.contains(location)),
-            NodeKind::Value(inner) => self.reads_witnessed(operand.at(*inner)),
-            _ => false,
+    fn reads_witnessed(&self, mut operand: N) -> bool {
+        loop {
+            match operand.kind() {
+                NodeKind::Attribute { .. } => {
+                    return operand
+                        .location()
+                        .is_some_and(|location| self.witnessed_reads.contains(location));
+                }
+                NodeKind::Value(inner) => operand = operand.at(*inner),
+                _ => return false,
+            }
         }
     }
 
@@ -5401,22 +5598,21 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             _ => return Err(invariant("iteration-node-invalid")),
         };
         let population_origin = loop {
+            if let Some(declared) = declared_population(operand) {
+                let objects = self.objects_for(node)?;
+                break objects
+                    .population_node(declared)
+                    .filter(|key| objects.population_provenance(key).is_some())
+                    .map(|population| {
+                        ReferenceOrigins::from_occurrences(vec![
+                            fsl_semantics::model::object_environment::ReferenceOccurrence {
+                                path: Vec::new(),
+                                population: population.clone(),
+                            },
+                        ])
+                    });
+            }
             match operand.kind() {
-                NodeKind::PopulationObjects { population } => {
-                    let objects = self.objects_for(node)?;
-                    let origin = objects
-                        .population_node(&population.node)
-                        .filter(|key| objects.population_provenance(key).is_some())
-                        .map(|population| {
-                            ReferenceOrigins::from_occurrences(vec![
-                                fsl_semantics::model::object_environment::ReferenceOccurrence {
-                                    path: Vec::new(),
-                                    population: population.clone(),
-                                },
-                            ])
-                        });
-                    break origin;
-                }
                 NodeKind::Query {
                     visit: Visit::Filter,
                     source,
@@ -5440,7 +5636,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 return Err(Halt::Family(FamilyResult::Undefined(Box::new(
                     OnlyNotOneCause {
-                        population: population_of(node.at(*operand))?,
+                        population: only_source_name(node.at(*operand))?.to_owned(),
                         location: node.location().cloned(),
                         enclosing_row: self.enclosing_row.clone(),
                     },
@@ -5459,6 +5655,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }))
     }
 
+    #[implements("FR-107-AC-21")]
     fn iterate(&mut self, mut iteration: Box<Iteration<N>>) -> Result<(), Halt> {
         let node = iteration.node;
         let spec = match Self::iteration_spec(node) {
@@ -5560,19 +5757,147 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             _ => return Err(invariant("iteration-node-invalid")),
         };
         self.tasks.push(Task::Iterate(iteration));
+        let site = self.observation_site(node);
+        match u64::try_from(position) {
+            Ok(index) => self.observe_body(site, node.at(*body), Some(index)),
+            Err(_) => {
+                if let Some(observation) = self.consequent_observer() {
+                    observation.fail(ConsequentObservationRefusal::Limit);
+                }
+            }
+        }
         self.tasks.push(Task::Eval(node.at(*body)));
         Ok(())
     }
 
     /// FR-265: record `value` as the decision of the `and`, `or`,
     /// `implies` or `if` at `node`, on the claim's own level.
+    #[implements("FR-107-AC-21", "FR-265-AC-10", "FR-531-AC-71")]
     fn decide(&mut self, node: N, value: bool) {
+        if matches!(
+            node.kind(),
+            NodeKind::Connective(Connective::Implies, ConnectiveOrigin::Authored, ..)
+        ) {
+            if let Some(observation) = self.consequent_observer() {
+                observation.decide(value);
+            }
+        }
         if self.on_claim_level() {
             if let Some(trail) = self.trail.as_mut() {
                 if let Some(location) = node.location() {
                     trail.decide(location, value);
+                } else if let Some(position) = node.runtime_position() {
+                    trail.decide_runtime(position, value);
                 }
             }
+        }
+    }
+
+    #[implements("FR-107-AC-23")]
+    fn consequent_observer(&mut self) -> Option<&mut ConsequentObservation> {
+        self.trail.as_mut()?.consequents.as_mut()
+    }
+
+    #[implements("FR-107-AC-22", "FR-107-AC-23")]
+    fn observation_site(&self, node: N) -> Option<OccurrenceParts<'a>> {
+        if !self.trail.as_ref()?.consequents.as_ref()?.active() {
+            return None;
+        }
+        node.occurrence_ref()
+            .map(|key| (key.node(), key.origin()))
+            .or_else(|| occurrence_at_ref(self.world.graph()?, node.location()?, None))
+    }
+
+    #[implements("FR-107-AC-23")]
+    fn observation_task(&mut self) -> bool {
+        self.consequent_observer()
+            .is_some_and(|observation| observation.admit(std::mem::size_of::<Task<'a, N>>(), 1))
+    }
+
+    #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    fn observe_body(&mut self, site: Option<OccurrenceParts<'a>>, body: N, index: Option<u64>) {
+        if !self.observation_task() {
+            return;
+        }
+        let kind = match index {
+            Some(index) => Some(ContextEntry::Element(index)),
+            None => self.observation_site(body).map(ContextEntry::Call),
+        };
+        let Some(observation) = self.consequent_observer() else {
+            return;
+        };
+        let (Some(site), Some(kind)) = (site, kind) else {
+            observation.fail(ConsequentObservationRefusal::Attribution);
+            return;
+        };
+        let previous = observation.enter(site, kind);
+        if observation.active() {
+            self.tasks.push(Task::EndObservationContext(previous));
+        }
+    }
+
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
+    fn observe_implication(&mut self, node: N, state: Option<ConsequentState>) {
+        let NodeKind::Connective(Connective::Implies, ConnectiveOrigin::Authored, _, consequent) =
+            node.kind()
+        else {
+            return;
+        };
+        let implication = self.observation_site(node);
+        let consequent = self.observation_site(node.at(*consequent));
+        let Some(observation) = self.consequent_observer() else {
+            return;
+        };
+        if !observation.active() {
+            return;
+        }
+        match (implication, consequent) {
+            (Some(implication), Some(consequent)) => {
+                observation.implication(implication, consequent, state)
+            }
+            _ => observation.fail(ConsequentObservationRefusal::Attribution),
+        }
+    }
+
+    #[implements("FR-107-AC-21", "FR-107-AC-23")]
+    fn observe_skipped(&mut self, root: N) {
+        let Some(observation) = self.consequent_observer() else {
+            return;
+        };
+        if !observation.admit(0, 1) {
+            return;
+        }
+        let mut pending = Vec::new();
+        if observation.reserve_output(&mut pending).is_err() {
+            return;
+        }
+        pending.push(root);
+        while let Some(node) = pending.pop() {
+            if !self
+                .consequent_observer()
+                .is_some_and(|observation| observation.admit(0, 1))
+            {
+                return;
+            }
+            self.observe_implication(node, Some(ConsequentState::NotReached));
+            let start = pending.len();
+            let Some(observation) = self.consequent_observer() else {
+                return;
+            };
+            if node
+                .try_for_each_child(&mut |child| {
+                    if !observation.admit(0, 1) {
+                        return Err(());
+                    }
+                    observation.reserve_output(&mut pending).map_err(|_| ())?;
+                    pending.push(child);
+                    Ok(())
+                })
+                .is_err()
+            {
+                return;
+            }
+            pending[start..].reverse();
         }
     }
 
@@ -5720,13 +6045,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Whether `node` is a relationship navigation, possibly under `value`,
     /// `pre` or a coercion.
-    fn navigated(node: N) -> bool {
-        match node.kind() {
-            NodeKind::Navigate { .. } => true,
-            NodeKind::Value(operand) | NodeKind::Pre(operand) | NodeKind::Coerce(operand, _) => {
-                Self::navigated(node.at(*operand))
+    fn navigated(mut node: N) -> bool {
+        loop {
+            match node.kind() {
+                NodeKind::Navigate { .. } => return true,
+                NodeKind::Value(operand)
+                | NodeKind::Pre(operand)
+                | NodeKind::Coerce(operand, _) => node = node.at(*operand),
+                _ => return false,
             }
-            _ => false,
         }
     }
 
@@ -5741,31 +6068,42 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// The path of the value `node` evaluated to, when it has one: a clause
     /// binding, a quantifier element, a selection or the payload of an
     /// optional value read from one.
-    fn located(&self, node: N) -> Option<RuntimeValuePath> {
+    fn located(&self, mut node: N) -> Option<RuntimeValuePath> {
         let trail = self.trail.as_ref()?;
-        match node.kind() {
-            NodeKind::Local(slot) => trail.element_paths.get(slot).cloned().or_else(|| {
-                let subject = trail.bindings.get(*slot)?.clone()?;
-                Some(RuntimeValuePath {
-                    observation: trail.observation.clone(),
-                    subject,
-                    steps: Vec::new(),
-                })
-            }),
-            NodeKind::Attribute { .. } | NodeKind::Field { .. } => node
-                .location()
-                .and_then(|location| trail.selection_path(location))
-                .cloned(),
-            NodeKind::Value(operand) => {
-                let mut path = self.located(node.at(*operand))?;
-                path.steps.push(ValuePathStep::OptionValue);
-                Some(path)
+        // Each `value(..)` layer above the located node appends one
+        // `OptionValue` step once the inner path is known.
+        let mut option_layers = 0_usize;
+        let mut path = loop {
+            match node.kind() {
+                NodeKind::Local(slot) => {
+                    break trail.element_paths.get(slot).cloned().or_else(|| {
+                        let subject = trail.bindings.get(*slot)?.clone()?;
+                        Some(RuntimeValuePath {
+                            observation: trail.observation.clone(),
+                            subject,
+                            steps: Vec::new(),
+                        })
+                    })?;
+                }
+                NodeKind::Attribute { .. } | NodeKind::Field { .. } => {
+                    break node
+                        .location()
+                        .and_then(|location| trail.selection_path(location))
+                        .cloned()?;
+                }
+                NodeKind::Value(operand) => {
+                    option_layers += 1;
+                    node = node.at(*operand);
+                }
+                NodeKind::Pre(operand) | NodeKind::Coerce(operand, _) => node = node.at(*operand),
+                _ => return None,
             }
-            NodeKind::Pre(operand) | NodeKind::Coerce(operand, _) => {
-                self.located(node.at(*operand))
-            }
-            _ => None,
-        }
+        };
+        path.steps.extend(core::iter::repeat_n(
+            ValuePathStep::OptionValue,
+            option_layers,
+        ));
+        Some(path)
     }
 
     /// FR-107 "Read paths": the quantifier element at `position` of
@@ -6032,6 +6370,20 @@ mod carried_sum;
 mod invariants;
 mod text_conversion;
 
+/// Convert an admitted text value using the same bounded, metered adapter as
+/// checked expression evaluation.
+///
+/// Backends that execute checked `ConvertText` nodes use this adapter for the
+/// canonical parser, domain checks, accounting charges, and loss result.
+pub fn convert_text_value(
+    types: &TypeEnvironment,
+    target: &ValueType,
+    source: &Value,
+    meter: &mut Meter,
+) -> Result<(Value, Option<ValueLoss>), Stop> {
+    text_conversion::convert(types, &UnitScope::new(types.units()), target, source, meter)
+}
+
 pub(super) mod node_source;
 pub(super) mod reader_source;
 mod world;
@@ -6104,6 +6456,7 @@ mod tests {
     use super::super::s6a::ReferenceEvaluation;
     use super::*;
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_checked::node::CheckedLiteral;
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -6113,15 +6466,107 @@ mod tests {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, ObjectTypeRecord,
-        PopulationRecord,
+        DomainPackage, DomainPackageRecord, Extent, ObjectTypeRecord, PopulationRecord,
     };
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
     use fsl_semantics::model::population::{
         admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
     use ix_trace_rs::trace;
+
+    #[trace("FR-107-AC-23")]
+    #[test]
+    fn observed_unlocated_body_refuses_attribution_without_changing_native_evaluation() {
+        use super::super::ConsequentObservationLimits;
+        use fsl_semantics::CheckedBody;
+        let package = fsl_package::CheckedPackage::link(
+            {
+                let mut declarations = PackageDeclarations::new(
+                    fsl_semantics::check::fixture_source(),
+                    "fixture".to_owned(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                );
+                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
+                    [crate::test_ids::declared_type()],
+                    [],
+                )
+                .unwrap();
+                declarations
+            }
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &crate::value::S6aRewardEvaluator,
+            )
+            .unwrap(),
+        );
+        let body = CheckedBody::from_nodes(vec![
+            (
+                NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+                ValueType::Boolean,
+            ),
+            (
+                NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+                ValueType::Boolean,
+            ),
+            (
+                NodeKind::Connective(
+                    Connective::Implies,
+                    ConnectiveOrigin::Authored,
+                    CheckedBody::id_at(0),
+                    CheckedBody::id_at(1),
+                ),
+                ValueType::Boolean,
+            ),
+        ]);
+        let evaluator_body = body.evaluator_view();
+        let run = |limits: Option<ConsequentObservationLimits>| {
+            let objects = ObjectEnvironment::default();
+            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+            let mut trail = Trail::new(
+                super::super::s6a::separation::ObservationIdentity {
+                    authority: "test".to_owned(),
+                    identity: "current".to_owned(),
+                },
+                None,
+            );
+            trail.consequents = limits.map(ConsequentObservation::new);
+            let (evaluation, trail) = Machine::new(
+                package.graph().evaluator_scope(),
+                package.graph(),
+                &objects,
+                &mut meter,
+                &[],
+            )
+            .with_trail(trail)
+            .run_traced(evaluator_body.root(), 0, Vec::new())
+            .unwrap();
+            (evaluation, trail, meter)
+        };
+        let (ordinary, ordinary_trail, ordinary_meter) = run(None);
+        let (observed, observed_trail, observed_meter) = run(Some(ConsequentObservationLimits {
+            retained_bytes: 10_000,
+            work_units: 10_000,
+        }));
+        for evaluation in [ordinary, observed] {
+            assert!(matches!(
+                evaluation.outcome,
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+            ));
+        }
+        assert_eq!(
+            ordinary_meter.admitted_charges(),
+            observed_meter.admitted_charges()
+        );
+        assert_eq!(ordinary_trail.decision(body.root().location()), Some(true));
+        assert_eq!(observed_trail.decision(body.root().location()), Some(true));
+        assert_eq!(
+            observed_trail.consequents.as_ref().unwrap().events(),
+            Err(ConsequentObservationRefusal::Attribution)
+        );
+    }
 
     // `TypeForm`'s span carries no identity (ADR-011 §2.2 row E2).
     const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
@@ -6144,7 +6589,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = TypeEnvironment::new(
                 [crate::test_ids::declared_type()],
@@ -6190,6 +6635,7 @@ mod tests {
             checked.root().at(*left).location().clone(),
             fsl_semantics::model::clause_observation::Observation::Pre,
         )]);
+        let evaluator_checked = checked.evaluator_view();
         let reference = |universe| {
             ObjectReference::new(
                 crate::test_ids::universe_id([universe]),
@@ -6210,7 +6656,7 @@ mod tests {
         let objects = |reference, items: Value| {
             ObjectEnvironment::new(
                 ObjectClosure::new(
-                    package.graph().scope().types(),
+                    package.graph().evaluator_scope().types(),
                     [(reference, vec![("items", FieldValue::Present(items))])],
                     &[],
                 )
@@ -6230,7 +6676,7 @@ mod tests {
             trail.receiver_invocation = context.then(|| identity("i1"));
             let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
             let (result, trail) = Machine::with_pre(
-                package.graph().scope(),
+                package.graph().evaluator_scope(),
                 package.graph(),
                 &post,
                 Some(&pre),
@@ -6240,7 +6686,7 @@ mod tests {
             )
             .with_trail(trail)
             .run_traced(
-                checked.root(),
+                evaluator_checked.body().root(),
                 checked.slots(),
                 vec![Value::Reference(receiver.clone())],
             )
@@ -6372,7 +6818,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations.models = vec![model];
@@ -6506,16 +6952,21 @@ mod tests {
         > = std::collections::BTreeMap::new();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let arguments = vec![Value::Population(population_id)];
+        let evaluator_expression = expression.evaluator_view();
         let evaluation = Machine::with_pre(
-            graph.scope(),
+            graph.evaluator_scope(),
             graph,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.dispatch_tables(),
+            graph.evaluator_dispatch_tables(),
         )
-        .run(expression.root(), expression.slots(), arguments)
+        .run(
+            evaluator_expression.body().root(),
+            expression.slots(),
+            arguments,
+        )
         .expect("population evaluation completes without an internal fault");
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(values))) => {
@@ -6580,17 +7031,22 @@ mod tests {
                 filament_exact::ObjectId::new("a1".to_owned()).expect("non-empty key"),
             )),
         ];
+        let evaluator_expression = expression.evaluator_view();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let present = Machine::with_pre(
-            graph.scope(),
+            graph.evaluator_scope(),
             graph,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.dispatch_tables(),
+            graph.evaluator_dispatch_tables(),
         )
-        .run(expression.root(), expression.slots(), present_arguments)
+        .run(
+            evaluator_expression.body().root(),
+            expression.slots(),
+            present_arguments,
+        )
         .expect("a present lookup completes under the protocol context");
         match present.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Reference(reference))) => {
@@ -6609,15 +7065,19 @@ mod tests {
         ];
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let missing = Machine::with_pre(
-            graph.scope(),
+            graph.evaluator_scope(),
             graph,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.dispatch_tables(),
+            graph.evaluator_dispatch_tables(),
         )
-        .run(expression.root(), expression.slots(), missing_arguments)
+        .run(
+            evaluator_expression.body().root(),
+            expression.slots(),
+            missing_arguments,
+        )
         .expect("the absent lookup returns its family result, never an `Err`");
         match missing.outcome {
             FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => {
@@ -6651,18 +7111,19 @@ mod tests {
                 filament_exact::ObjectId::new("root".to_owned()).expect("non-empty key"),
             )),
         ];
+        let evaluator_undefined_expression = undefined_expression.evaluator_view();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let undefined = Machine::with_pre(
-            graph.scope(),
+            graph.evaluator_scope(),
             graph,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.dispatch_tables(),
+            graph.evaluator_dispatch_tables(),
         )
         .run(
-            undefined_expression.root(),
+            evaluator_undefined_expression.body().root(),
             undefined_expression.slots(),
             undefined_arguments,
         )
@@ -6687,7 +7148,9 @@ mod tests {
     #[test]
     fn a_pre_read_with_no_pre_observation_refuses_wrong_anchor() {
         let a_with_field = fsl_semantics::model::domain_package::DomainPackage::new(
-            fsl_semantics::model::domain_package::DomainPackageRef::fixture("bundle.qsl278-fnd013"),
+            filament_checked::model::domain_package::DomainPackageRef::fixture(
+                "bundle.qsl278-fnd013",
+            ),
             vec![
                 fsl_semantics::model::domain_package::DomainPackageRecord::ObjectType(
                     fsl_semantics::model::domain_package::ObjectTypeRecord {
@@ -6729,7 +7192,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations.models = vec![model];
@@ -6772,16 +7235,21 @@ mod tests {
             a,
             filament_exact::ObjectId::new("a1".to_owned()).expect("non-empty key"),
         ))];
+        let evaluator_expression = expression.evaluator_view();
         let evaluation = Machine::with_pre(
-            graph.scope(),
+            graph.evaluator_scope(),
             &graph,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.dispatch_tables(),
+            graph.evaluator_dispatch_tables(),
         )
-        .run(expression.root(), expression.slots(), arguments)
+        .run(
+            evaluator_expression.body().root(),
+            expression.slots(),
+            arguments,
+        )
         .expect("a family-owned refusal is `Ok(FamilyEvaluated)`, never an `Err`");
         match evaluation.outcome {
             FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => {
@@ -6804,7 +7272,9 @@ mod tests {
     #[test]
     fn a_protocol_clause_deref_charges_model_deref_then_model_navigate() {
         let a_with_field = fsl_semantics::model::domain_package::DomainPackage::new(
-            fsl_semantics::model::domain_package::DomainPackageRef::fixture("bundle.qsl278-fnd008"),
+            filament_checked::model::domain_package::DomainPackageRef::fixture(
+                "bundle.qsl278-fnd008",
+            ),
             vec![
                 fsl_semantics::model::domain_package::DomainPackageRecord::ObjectType(
                     fsl_semantics::model::domain_package::ObjectTypeRecord {
@@ -6846,7 +7316,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations.models = vec![model];
@@ -6888,7 +7358,7 @@ mod tests {
         );
         let objects = ObjectEnvironment::new(
             ObjectClosure::new(
-                graph.scope().types(),
+                graph.evaluator_scope().types(),
                 [(
                     reference.clone(),
                     vec![(
@@ -6902,16 +7372,21 @@ mod tests {
         );
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let arguments = vec![Value::Reference(reference)];
+        let evaluator_expression = expression.evaluator_view();
         let evaluation = Machine::with_pre(
-            graph.scope(),
+            graph.evaluator_scope(),
             &graph,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.dispatch_tables(),
+            graph.evaluator_dispatch_tables(),
         )
-        .run(expression.root(), expression.slots(), arguments)
+        .run(
+            evaluator_expression.body().root(),
+            expression.slots(),
+            arguments,
+        )
         .expect("deref(r).x over an admitted object completes");
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) => {
@@ -6964,7 +7439,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = TypeEnvironment::new([record], []).expect("one record admits");
             declarations
@@ -6983,7 +7458,7 @@ mod tests {
             identity: "current".to_owned(),
         };
         let mut machine = CheckedMachine::new(
-            package.graph().scope(),
+            package.graph().evaluator_scope(),
             package.graph(),
             &objects,
             &mut meter,
@@ -7121,17 +7596,18 @@ mod tests {
         > = std::collections::BTreeMap::new();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let outside = Value::Integer(Integer::from(-1_i64));
+        let evaluator_expression = expression.evaluator_view();
         let fault = Machine::with_pre(
-            graph.scope(),
+            graph.evaluator_scope(),
             graph,
             &objects,
             None,
             Some(&reads),
             &mut meter,
-            graph.dispatch_tables(),
+            graph.evaluator_dispatch_tables(),
         )
         .run(
-            expression.root(),
+            evaluator_expression.body().root(),
             expression.slots(),
             vec![outside.clone(), outside],
         )
@@ -7156,7 +7632,7 @@ mod tests {
                 let mut declarations = PackageDeclarations::new(
                     fsl_semantics::check::fixture_source(),
                     "fixture".to_owned(),
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
                 declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
                     [crate::test_ids::declared_type()],
@@ -7193,6 +7669,7 @@ mod tests {
                     CheckingLimits::default(),
                 )
                 .unwrap();
+            let evaluator_checked = checked.evaluator_view();
             let objects = ObjectEnvironment::default();
             let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
             let trail = Trail::new(
@@ -7203,7 +7680,7 @@ mod tests {
                 None,
             );
             let (evaluation, trail) = Machine::new(
-                package.graph().scope(),
+                package.graph().evaluator_scope(),
                 package.graph(),
                 &objects,
                 &mut meter,
@@ -7211,7 +7688,7 @@ mod tests {
             )
             .with_trail(trail)
             .run_traced(
-                checked.root(),
+                evaluator_checked.body().root(),
                 checked.slots(),
                 vec![
                     Value::Float(IeeeValue::binary64(0x3ff0_0000_0000_0000)),
@@ -7261,13 +7738,13 @@ mod tests {
     #[trace("TC-1091", "FR-397-AC-12")]
     #[test]
     fn a_connective_records_a_decision_by_its_origin_not_its_location() {
-        use fsl_semantics::check::CheckedBody;
+        use fsl_semantics::CheckedBody;
         let package = fsl_package::CheckedPackage::link(
             {
                 let mut declarations = PackageDeclarations::new(
                     fsl_semantics::check::fixture_source(),
                     "fixture".to_owned(),
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
                 declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
                     [crate::test_ids::declared_type()],
@@ -7303,6 +7780,7 @@ mod tests {
                     ValueType::Boolean,
                 ),
             ]);
+            let evaluator_body = body.evaluator_view();
             assert_eq!(
                 body.root().at(CheckedBody::id_at(0)).location(),
                 body.root().location()
@@ -7317,14 +7795,14 @@ mod tests {
                 None,
             );
             let (_, trail) = Machine::new(
-                package.graph().scope(),
+                package.graph().evaluator_scope(),
                 package.graph(),
                 &objects,
                 &mut meter,
                 &[],
             )
             .with_trail(trail)
-            .run_traced(body.root(), 0, Vec::new())
+            .run_traced(evaluator_body.root(), 0, Vec::new())
             .unwrap();
             trail.decision(body.root().location())
         };

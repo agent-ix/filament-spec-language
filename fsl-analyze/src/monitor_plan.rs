@@ -9,7 +9,7 @@ use num_traits::{One, ToPrimitive};
 use fsl_eval::temporal::{TickBound, TickShape};
 
 use crate::monitor_entries::spec_from_plan;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     plan_obligations, AtomId, ClockBindingKey, MonitorAtom, MonitorPlanRefusal, MonitorProgram,
@@ -18,14 +18,16 @@ use fsl_replay::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::node::NodeKind;
 
-use fsl_foundation::bound::TemporalUpper;
+use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::check::{
-    CheckedBody, CheckedGraph, CheckedInterval, CheckedOperator, CheckedTemporalClause,
-    FormulaNode, TemporalProfile,
+    CheckedInterval, CheckedOperator, CheckedTemporalClause, TemporalProfile,
 };
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::{CheckedBody, CheckedGraph};
+use ix_trace_rs::implements;
 
 /// The FR-251 default event rate, `one event / microsecond`, expressed per
 /// target unit whose exact duration is `unit_seconds`.
@@ -190,6 +192,7 @@ impl<'a> Ticks<'a> {
 /// (FR-251 "Non-timed clauses", FR-233): `step` for a `model-steps` clause,
 /// otherwise `event`, `sample` or `position` by its profile. `None` for a
 /// timestamped-event clause, whose ticks are time stamps.
+#[ix_trace_rs::string_edge]
 fn position_unit(clause: &CheckedTemporalClause) -> Option<&'static str> {
     if clause.clock() == "model-steps" {
         return Some("step");
@@ -269,7 +272,13 @@ pub fn produce(
         tick_bounds.insert(operator.node.index(), bound);
         intervals.push((id, tick_interval));
     }
-    let shape = TickShape::of(clause.formula(), &tick_bounds, &target.uncertainty);
+    let source_formula = clause.formula();
+    let evaluator_clause = clause.evaluator_view();
+    let shape = TickShape::of(
+        evaluator_clause.formula(),
+        &tick_bounds,
+        &target.uncertainty,
+    );
     // Every interval operator with an upper bound and every past operator
     // keeps a buffer (FR-251 "Buffers", "Unbounded past operators").
     for (index, node) in shape.nodes() {
@@ -281,13 +290,11 @@ pub fn produce(
         }
     }
 
-    let formula = clause.formula();
+    let formula = evaluator_clause.formula();
     let mut atoms = Vec::new();
     for (index, formula_node) in formula.nodes().iter().enumerate() {
-        if matches!(formula_node, FormulaNode::Holds { .. }) {
-            let id = formula
-                .node_id(index)
-                .expect("the iterated formula node has an arena id");
+        if matches!(formula_node, FormulaNode::Holds) {
+            let id = fsl_semantics::check::FormulaNodeId::from_arena_index(index);
             let (body, slots) = node
                 .condition(id)
                 .ok_or(MonitorPlanRefusal::MissingAtomBody { index })?;
@@ -310,8 +317,9 @@ pub fn produce(
     )?;
     let program = MonitorProgram::new(
         SubformulaId::new(formula.root().index()),
+        source_formula.clone(),
         formula.clone(),
-        clause.activation(),
+        evaluator_clause.activation(),
         atoms,
         guard,
     )
@@ -346,6 +354,7 @@ pub fn produce(
 /// one a receiver selects at run time; an imported call reaches the callee's
 /// body in the admitted dependency's own graph, whose calls and dispatch
 /// tables are then read from that graph (FR-251 "Build inputs and identity").
+#[implements("FR-251-AC-38")]
 fn call_closure<'b>(
     package: &CheckedPackage,
     roots: impl Iterator<Item = &'b CheckedBody>,

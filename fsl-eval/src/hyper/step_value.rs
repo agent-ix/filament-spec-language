@@ -4,8 +4,9 @@
 
 use std::str::FromStr;
 
+use filament_checked::model::hyper::StepRead;
 use filament_exact::{Integer, OptionValue, Value, ValueType};
-use fsl_semantics::check::{decodable_argument, operation_text, StepRead, STUTTER_TEXT};
+use fsl_semantics::evaluator::{decodable_argument, STUTTER_TEXT};
 
 use crate::hyper::StepLabel;
 use crate::simulation::model::encode::parse_reference;
@@ -40,16 +41,16 @@ pub(crate) fn slot_value(read: &StepRead, label: &StepLabel<'_>) -> Result<Value
             Ok(OptionValue::from_admitted(payload, present))
         }
         (StepRead::Argument(argument), label) => {
-            let payload = argument.parameter_type.clone();
+            let payload = argument.parameter_type().clone();
             let present = match label {
                 StepLabel::Stutter | StepLabel::Ended => None,
                 StepLabel::Operation(step)
-                    if step.operation() != operation_text(&argument.operation) =>
+                    if step.operation() != operation_text(argument.operation()) =>
                 {
                     None
                 }
                 StepLabel::Operation(step) => {
-                    let text = step.arguments().get(argument.index).ok_or(Undecodable)?;
+                    let text = step.arguments().get(argument.index()).ok_or(Undecodable)?;
                     Some(decode(text, &payload).ok_or(Undecodable)?)
                 }
             };
@@ -57,6 +58,17 @@ pub(crate) fn slot_value(read: &StepRead, label: &StepLabel<'_>) -> Result<Value
         }
         (StepRead::Stutter, _) => Err(Undecodable),
     }
+}
+
+fn operation_text(operation: &filament_checked::model::operation::OperationKey) -> String {
+    fsl_semantics::model::key::declaration_identity_text(&filament_checked::key::DeclarationKey {
+        package: operation.declaring.package.clone(),
+        node: format!(
+            "{}/{}",
+            operation.declaring.node,
+            operation.operation.as_str()
+        ),
+    })
 }
 
 /// The value of declared type `value_type` that `text` writes in FR-181's
@@ -68,6 +80,34 @@ pub(crate) fn decode(text: &str, value_type: &ValueType) -> Option<Value> {
     if !decodable_argument(value_type) {
         return None;
     }
+    // The payload type of every option layer, outermost first; the text
+    // of each is unwrapped on the way in and its value wrapped on the way out.
+    let mut payloads: Vec<&ValueType> = Vec::new();
+    let mut text = text;
+    let mut value_type = value_type;
+    let mut innermost = loop {
+        let ValueType::Option(payload) = value_type else {
+            break decode_scalar(text, value_type)?;
+        };
+        let inner = text
+            .strip_prefix(r#"{"type":"option","value":"#)?
+            .strip_suffix('}')?;
+        if inner == "null" {
+            break OptionValue::none((**payload).clone());
+        }
+        payloads.push(&**payload);
+        text = inner;
+        value_type = &**payload;
+    };
+    while let Some(payload) = payloads.pop() {
+        innermost = OptionValue::present(payload.clone(), innermost).ok()?;
+    }
+    Some(innermost)
+}
+
+/// The value of the non-option type `value_type` that `text` writes, for
+/// the scalar types [`decodable_argument`] admits.
+fn decode_scalar(text: &str, value_type: &ValueType) -> Option<Value> {
     let value = match value_type {
         ValueType::Boolean => match text {
             r#"{"type":"boolean","value":true}"# => Value::Boolean(true),
@@ -87,16 +127,6 @@ pub(crate) fn decode(text: &str, value_type: &ValueType) -> Option<Value> {
             Value::String(unquote(literal)?)
         }
         ValueType::Reference(_) => Value::Reference(parse_reference(text)?),
-        ValueType::Option(payload) => {
-            let inner = text
-                .strip_prefix(r#"{"type":"option","value":"#)?
-                .strip_suffix('}')?;
-            if inner == "null" {
-                return Some(OptionValue::none((**payload).clone()));
-            }
-            let value = decode(inner, payload)?;
-            return OptionValue::present((**payload).clone(), value).ok();
-        }
         _ => return None,
     };
     value_type.admits(&value).then_some(value)
@@ -131,4 +161,75 @@ fn unquote(literal: &str) -> Option<String> {
         }
     }
     Some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decodable_argument, decode, decode_scalar, OptionValue, Value, ValueType};
+    use ix_trace_rs::trace;
+
+    /// The recursive body [`decode`] replaces, kept as its oracle.
+    fn decode_recursive(text: &str, value_type: &ValueType) -> Option<Value> {
+        if !decodable_argument(value_type) {
+            return None;
+        }
+        if let ValueType::Option(payload) = value_type {
+            let inner = text
+                .strip_prefix(r#"{"type":"option","value":"#)?
+                .strip_suffix('}')?;
+            if inner == "null" {
+                return Some(OptionValue::none((**payload).clone()));
+            }
+            let value = decode_recursive(inner, payload)?;
+            return OptionValue::present((**payload).clone(), value).ok();
+        }
+        decode_scalar(text, value_type)
+    }
+
+    /// The option layers are peeled and rebuilt in a loop with the same
+    /// result as the recursive body, for present values, a none at any
+    /// layer, scalar leaves of each decodable type, and malformed texts.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn decoding_matches_the_recursive_body() {
+        let leaves = [
+            (ValueType::Boolean, r#"{"type":"boolean","value":true}"#),
+            (ValueType::Integer, r#"{"type":"integer","value":"-12"}"#),
+            (ValueType::String, r#"{"type":"text","value":"a\"b"}"#),
+            (ValueType::Boolean, r#"{"type":"integer","value":"1"}"#),
+        ];
+        let mut decoded = 0;
+        for depth in 0..40 {
+            for (leaf, leaf_text) in &leaves {
+                let mut value_type = leaf.clone();
+                for _ in 0..depth {
+                    value_type = ValueType::option(value_type);
+                }
+                // The leaf's text, or a none at each layer, under `depth`
+                // option wrappers; then the same text cut short.
+                let mut texts = vec![(*leaf_text).to_owned()];
+                texts.extend((0..depth).map(|_| "null".to_owned()));
+                for (at, inner) in texts.into_iter().enumerate() {
+                    let layers = if at == 0 { depth } else { at };
+                    let mut text = inner;
+                    for _ in 0..layers {
+                        text = format!(r#"{{"type":"option","value":{text}}}"#);
+                    }
+                    let expected = decode_recursive(&text, &value_type);
+                    decoded += usize::from(expected.is_some());
+                    assert_eq!(
+                        format!("{:?}", decode(&text, &value_type)),
+                        format!("{expected:?}"),
+                        "{text}"
+                    );
+                    let cut = &text[..text.len() - 1];
+                    assert_eq!(
+                        format!("{:?}", decode(cut, &value_type)),
+                        format!("{:?}", decode_recursive(cut, &value_type))
+                    );
+                }
+            }
+        }
+        assert!(decoded > 1000, "the cases decode: {decoded}");
+    }
 }

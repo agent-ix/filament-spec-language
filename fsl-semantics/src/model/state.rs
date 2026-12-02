@@ -10,8 +10,11 @@
 //! between two states is [`crate::model::population::decide_frame`], called
 //! directly over the model's [`StateModel::population_index`].
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
+use std::sync::{Arc, OnceLock};
+
+use ix_trace_rs::implements;
 
 use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
@@ -19,30 +22,53 @@ use filament_contract_model::{
 };
 
 use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
-use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::relationship_extent::RelationshipExtent;
 
 use crate::model::accounting::ModelNormalizationLimits;
-use crate::model::domain_package::DomainPackageRecord;
+use crate::model::domain_package::{DomainPackageRecord, FieldMemberRecord, ValueTypeRef};
 use crate::model::index::ModelIndex;
 use crate::model::intake::{NormalizedModel, PackageInput};
 use crate::model::normalize::EffectiveView;
 use crate::model::observation::{
-    admit_initial_state, model_views, observe_state, state_fields, state_reference,
-    AdmissionFailure, DocumentRef, ModelSelections, ModelView, Observation, ObservationLimits,
-    PathStep, SelectedAnchor,
+    admit_initial_state, model_views, observation_facts, observe_state, state_fields,
+    state_reference, AdmissionFailure, DocumentRef, ModelFacts, ModelSelections, ModelView,
+    Observation, ObservationLimits, PathStep, SelectedAnchor,
 };
 use filament_checked::key::DeclarationKey;
+use filament_checked::node::EndSide;
+use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 
 /// One complete, closed population state: for each population, its objects
 /// by declared key.
 #[derive(Clone, Debug)]
 pub struct ModelState {
     /// Each listed population's objects, by the object's declared key.
-    pub populations: BTreeMap<DeclarationKey, BTreeMap<String, StateObject>>,
+    pub populations: BTreeMap<DeclarationKey, Arc<StateObjects>>,
     /// The relationship extents the state lists, one per listed
     /// relationship.
     pub extents: Vec<RelationshipExtent<DeclarationKey>>,
+}
+
+/// The objects of one population, with immutable keys and objects shared
+/// between states until an object is written.
+pub type StateObjects = BTreeMap<Arc<str>, Arc<StateObject>>;
+
+impl ModelState {
+    /// The object to write, detaching this state's population and object
+    /// from the other states that share them. An absent object stays absent.
+    #[implements("FR-120-AC-11")]
+    pub fn object_mut(
+        &mut self,
+        population: &DeclarationKey,
+        key: &str,
+    ) -> Option<&mut StateObject> {
+        let objects = self.populations.get_mut(population)?;
+        if !objects.contains_key(key) {
+            return None;
+        }
+        Arc::make_mut(objects).get_mut(key).map(Arc::make_mut)
+    }
 }
 
 /// One object of a [`ModelState`].
@@ -111,17 +137,23 @@ impl MemberBound {
         }
     }
 
+    /// Whether a quantity of `magnitude` satisfies the bound, equality
+    /// satisfying.
+    pub(crate) fn admits_magnitude(&self, magnitude: &filament_exact::Rational) -> bool {
+        if self.upper {
+            magnitude <= &self.bound
+        } else {
+            magnitude >= &self.bound
+        }
+    }
+
     /// Whether the quantity `value` satisfies the bound, equality
     /// satisfying; `true` for any value that is no quantity.
     pub fn admits(&self, value: &Value) -> bool {
         let Value::Quantity(quantity) = value else {
             return true;
         };
-        if self.upper {
-            quantity.magnitude() <= &self.bound
-        } else {
-            quantity.magnitude() >= &self.bound
-        }
+        self.admits_magnitude(quantity.magnitude())
     }
 
     /// The first quantity the member's value `value` holds at [`Self::path`]
@@ -134,74 +166,159 @@ impl MemberBound {
 }
 
 /// [`MemberBound::violation`] with `rest` of the path still to walk.
+#[implements("FR-106-AC-89")]
 fn violation_at(
     bound: &MemberBound,
     value: &Value,
     rest: &[String],
     types: &TypeEnvironment,
 ) -> Option<Vec<PathStep>> {
-    let below = |step: PathStep, path: Option<Vec<PathStep>>| {
-        path.map(|mut path| {
-            path.insert(0, step);
-            path
-        })
+    let mut walk = ViolationWalk {
+        bound,
+        types,
+        steps: Vec::new(),
+        found: None,
     };
-    match value {
-        Value::Collection(collection) => {
-            collection
-                .elements()
-                .iter()
-                .enumerate()
-                .find_map(|(index, element)| {
-                    below(
-                        PathStep::Index(index),
-                        violation_at(bound, element, rest, types),
-                    )
-                })
+    let Ok(_) = fold(&mut walk, (value, rest, None));
+    walk.found
+}
+
+/// The walk of [`violation_at`] on the heap stack of [`fold`]: a node is a
+/// value, the path still to walk below it, and the step that reached it.
+/// `steps` is the path to the node being entered, pushed in `enter` and
+/// popped in `exit`; the path of the first violation is copied once, where
+/// it is found, so a deep value costs no quadratic prefixing.
+struct ViolationWalk<'a> {
+    bound: &'a MemberBound,
+    types: &'a TypeEnvironment,
+    steps: Vec<PathStep>,
+    found: Option<Vec<PathStep>>,
+}
+
+/// A value to read, the path still to walk below it, and the step that
+/// reached it (none for the root).
+type ViolationNode<'a> = (&'a Value, &'a [String], Option<PathStep>);
+
+impl<'a> Fold for ViolationWalk<'a> {
+    type Node = ViolationNode<'a>;
+    /// Whether the node's step is on `steps`, and whether it is the violation.
+    type Frame = (bool, bool);
+    type Out = bool;
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        (value, rest, step): ViolationNode<'a>,
+        kids: &mut Kids<'_, '_, ViolationNode<'a>>,
+    ) -> Result<Entered<(bool, bool), bool>, Infallible> {
+        let pushed = step.is_some();
+        if let Some(step) = step {
+            self.steps.push(step);
         }
-        Value::Option(option) => below(
-            PathStep::OptionValue,
-            violation_at(bound, option.payload()?, rest, types),
-        ),
-        Value::Composite(composite) => {
-            let (name, rest) = rest.split_first()?;
-            let filament_semantic_value::declaration::CompositeShape::Record(fields) =
-                types.composite(composite.declaration().clone())?.shape()
-            else {
-                return None;
-            };
-            let slot = fields.iter().position(|field| field.name() == name)?;
-            let filament_exact::FieldValue::Present(inner) = composite.slots().get(slot)? else {
-                return None;
-            };
-            below(
+        let mut hit = false;
+        match value {
+            Value::Collection(collection) => {
+                kids.extend(
+                    collection
+                        .elements()
+                        .iter()
+                        .enumerate()
+                        .map(|(index, element)| (element, rest, Some(PathStep::Index(index)))),
+                );
+            }
+            Value::Option(option) => {
+                if let Some(payload) = option.payload() {
+                    kids.push((payload, rest, Some(PathStep::OptionValue)));
+                }
+            }
+            Value::Map(map) => {
+                kids.extend(
+                    map.entries()
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (_, held))| (held, rest, Some(PathStep::Index(index)))),
+                );
+            }
+            Value::Composite(composite) => {
+                if let Some(field) = self.field(composite, rest) {
+                    kids.push(field);
+                }
+            }
+            value => {
+                hit = rest.is_empty() && !self.bound.admits(value);
+                if hit {
+                    self.found = Some(self.steps.clone());
+                }
+            }
+        }
+        Ok(Entered::Open((pushed, hit)))
+    }
+
+    fn after_child(&mut self, _: &mut (bool, bool), violated: &bool) -> Result<Flow, Infallible> {
+        Ok(if *violated {
+            Flow::Skip
+        } else {
+            Flow::Continue
+        })
+    }
+
+    fn exit(&mut self, (pushed, hit): (bool, bool), kids: &mut [bool]) -> Result<bool, Infallible> {
+        if pushed {
+            self.steps.pop();
+        }
+        Ok(hit || kids.iter().any(|violated| *violated))
+    }
+}
+
+impl<'a> ViolationWalk<'a> {
+    /// The field of `composite` that the path names: the node holding its
+    /// value, below the rest of the path, and the step that reaches it;
+    /// `None` when the path names no present field.
+    fn field(
+        &self,
+        composite: &'a filament_exact::CompositeValue,
+        rest: &'a [String],
+    ) -> Option<ViolationNode<'a>> {
+        let (name, rest) = rest.split_first()?;
+        let (slot, step) = match self
+            .types
+            .composite(composite.declaration().clone())?
+            .shape()
+        {
+            CompositeShape::Record(fields) => (
+                fields.iter().position(|field| field.name() == name)?,
                 PathStep::Field(name.clone()),
-                violation_at(bound, inner, rest, types),
-            )
-        }
-        value => (rest.is_empty() && !bound.admits(value)).then(Vec::new),
+            ),
+            CompositeShape::Tuple(_) => {
+                let slot = name.parse().ok()?;
+                (slot, PathStep::Index(slot))
+            }
+            CompositeShape::Union(_) => return None,
+        };
+        let filament_exact::FieldValue::Present(inner) = composite.slots().get(slot)? else {
+            return None;
+        };
+        Some((inner, rest, Some(step)))
     }
 }
 
 /// The bounds of every member of `views`' packages (FSpec FR-154 "Unit
-/// bounds"): for a quantity of the unit `u` an object field, an operation
-/// parameter or result holds, directly, through aliases, as a sequence's
-/// items or as a field of a record it holds, every bound on `u` itself and
-/// every bound on an alias the quantity's type passes. A bound on an alias
-/// bounds no other member of `u`.
+/// bounds"): for a quantity of the unit `u` an object or state-machine
+/// context field, an operation parameter or result holds, directly, through
+/// aliases, as a sequence's items, a map's values or a field of a record or
+/// event it holds, every bound on `u` itself and every bound on an alias the
+/// quantity's type passes. A bound on an alias bounds no other member of `u`.
+#[implements("FR-106-AC-85")]
+#[implements("FR-106-AC-87")]
+#[implements("FR-106-AC-89")]
 pub(crate) fn member_bounds(views: &[ModelView]) -> Vec<MemberBound> {
     let mut bounds = Vec::new();
     for view in views {
         let records = &view.view.domain_package().records;
-        let walk = Walk { records };
+        let walk = Walk::new(records, true);
         for record in records {
             match record {
-                DomainPackageRecord::FieldMember(field)
-                    if matches!(
-                        walk.record(&field.owner),
-                        Some(DomainPackageRecord::ObjectType(_))
-                    ) =>
-                {
+                DomainPackageRecord::FieldMember(field) => {
                     walk.member(&field.key, &field.value_type, &mut Vec::new(), &mut bounds);
                 }
                 DomainPackageRecord::OperationMember(operation) => {
@@ -229,14 +346,317 @@ pub(crate) fn member_bounds(views: &[ModelView]) -> Vec<MemberBound> {
     bounds
 }
 
-/// The walk of one package's records for [`member_bounds`].
-struct Walk<'r> {
-    records: &'r [DomainPackageRecord],
+/// The unit bounds on the slots of each model composite of some packages: a
+/// record's or event's fields and a tuple's positions, by the composite's node
+/// key. A bound's path is its one slot (the field name or the position's data
+/// slot); a composite the slot holds, as a variant's payload does, is bounded
+/// by its own entry, so a recursive type has a finite one.
+#[derive(Clone, Debug, Default)]
+pub struct CompositeBounds {
+    slots: BTreeMap<filament_exact::NodeKey, Vec<MemberBound>>,
+    /// The bounds a value typed by a model alias holds, by the alias's node
+    /// (`ix://<package>/<path>`): the alias is the bounded member. A source
+    /// position typed by the alias is checked against them (FSpec FR-154-AC-31).
+    aliases: BTreeMap<String, Vec<MemberBound>>,
+    /// The bounds on the quantities a field member holds directly, by the
+    /// field's node: the bounds of a postcondition assignment to the field
+    /// (FSpec FR-154-AC-31).
+    fields: BTreeMap<String, Vec<MemberBound>>,
+    /// The bounds on the quantities an operation parameter holds, by the
+    /// parameter's node: the bounds of an argument to the parameter
+    /// (FSpec FR-154-AC-31).
+    parameters: BTreeMap<String, Vec<MemberBound>>,
 }
 
-impl Walk<'_> {
-    fn record(&self, key: &DeclarationKey) -> Option<&DomainPackageRecord> {
-        self.records.iter().find(|record| record.key() == key)
+impl CompositeBounds {
+    /// The slot bounds of every composite the packages of `views` declare.
+    pub fn of<'v>(views: impl IntoIterator<Item = &'v EffectiveView>) -> Self {
+        Self::of_records(
+            views
+                .into_iter()
+                .map(|view| view.domain_package().records.as_slice()),
+        )
+    }
+
+    /// The slot bounds of every composite declared by `packages`, each one
+    /// package's records.
+    pub(crate) fn of_records<'r>(
+        packages: impl IntoIterator<Item = &'r [DomainPackageRecord]>,
+    ) -> Self {
+        let mut slots = BTreeMap::new();
+        let mut aliases = BTreeMap::new();
+        let mut fields = BTreeMap::new();
+        let mut parameters = BTreeMap::new();
+        for records in packages {
+            if !records
+                .iter()
+                .any(|record| matches!(record, DomainPackageRecord::ValueBound(_)))
+            {
+                continue;
+            }
+            let walk = Walk::new(records, false);
+            for record in records {
+                if let DomainPackageRecord::AliasType(alias) = record {
+                    let mut bounds = Vec::new();
+                    let held = ValueTypeRef::Package(alias.key.clone());
+                    walk.member(&alias.key, &held, &mut Vec::new(), &mut bounds);
+                    if !bounds.is_empty() {
+                        aliases.insert(alias.key.node.clone(), bounds);
+                    }
+                }
+                if let DomainPackageRecord::FieldMember(field) = record {
+                    let mut bounds = Vec::new();
+                    walk.member(&field.key, &field.value_type, &mut Vec::new(), &mut bounds);
+                    if !bounds.is_empty() {
+                        fields.insert(field.key.node.clone(), bounds);
+                    }
+                }
+                if let DomainPackageRecord::OperationMember(operation) = record {
+                    for parameter in &operation.parameters {
+                        let mut bounds = Vec::new();
+                        walk.member(
+                            &parameter.key,
+                            &parameter.value_type,
+                            &mut Vec::new(),
+                            &mut bounds,
+                        );
+                        if !bounds.is_empty() {
+                            parameters.insert(parameter.key.node.clone(), bounds);
+                        }
+                    }
+                }
+                let bounds = walk.slots(record);
+                if bounds.is_empty() {
+                    continue;
+                }
+                // A key that cannot be formed declares no composite a value
+                // could name.
+                if let Ok(Some(node)) = crate::check::record_node_key(record) {
+                    slots.insert(node, bounds);
+                }
+            }
+        }
+        Self {
+            slots,
+            aliases,
+            fields,
+            parameters,
+        }
+    }
+
+    /// The bounds on a quantity a source position typed by the model alias
+    /// `node` holds; empty for an alias no package bounds.
+    pub(crate) fn alias_bounds(&self, node: &str) -> &[MemberBound] {
+        self.aliases.get(node).map_or(&[], Vec::as_slice)
+    }
+
+    /// The bounds on the quantities the field member `node` holds; empty for
+    /// a field no package bounds.
+    pub(crate) fn field_bounds(&self, node: &str) -> &[MemberBound] {
+        self.fields.get(node).map_or(&[], Vec::as_slice)
+    }
+
+    /// The bounds on the quantities the operation parameter `node` holds;
+    /// empty for a parameter no package bounds.
+    pub(crate) fn parameter_bounds(&self, node: &str) -> &[MemberBound] {
+        self.parameters.get(node).map_or(&[], Vec::as_slice)
+    }
+
+    /// The bounds on the slots of the composite `node`, each path naming its
+    /// slot; empty for a composite no package bounds.
+    pub(crate) fn slot_bounds(&self, node: &filament_exact::NodeKey) -> &[MemberBound] {
+        self.slots.get(node).map_or(&[], Vec::as_slice)
+    }
+
+    /// The first bound a quantity held by a composite inside `value`
+    /// violates, with the steps from `value` down to the quantity. `value`
+    /// is walked on an explicit stack, in slot order, outermost composite
+    /// first.
+    #[implements("FR-650-AC-24")]
+    pub fn violation(
+        &self,
+        value: &Value,
+        types: &TypeEnvironment,
+    ) -> Option<(&MemberBound, Vec<PathStep>)> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        // Each visited value with the step that reached it and the visit that
+        // holds it, so a path is built only for a violation.
+        let mut visits: Vec<(&Value, Option<(usize, PathStep)>)> = vec![(value, None)];
+        let mut pending = vec![0_usize];
+        while let Some(current) = pending.pop() {
+            let value = visits[current].0;
+            let declared = match value {
+                Value::Composite(composite) => self.slots.get(composite.declaration()),
+                _ => None,
+            };
+            for bound in declared.into_iter().flatten() {
+                if let Some(below) = bound.violation(value, types) {
+                    let mut steps = Vec::new();
+                    let mut at = current;
+                    while let Some((holder, step)) = &visits[at].1 {
+                        steps.push(step.clone());
+                        at = *holder;
+                    }
+                    steps.reverse();
+                    steps.extend(below);
+                    return Some((bound, steps));
+                }
+            }
+            let first = visits.len();
+            let mut held = |step: PathStep, value| visits.push((value, Some((current, step))));
+            match value {
+                Value::Collection(collection) => {
+                    for (index, element) in collection.elements().iter().enumerate() {
+                        held(PathStep::Index(index), element);
+                    }
+                }
+                Value::Map(map) => {
+                    for (index, (_, value)) in map.entries().iter().enumerate() {
+                        held(PathStep::Index(index), value);
+                    }
+                }
+                Value::Option(option) => {
+                    if let Some(payload) = option.payload() {
+                        held(PathStep::OptionValue, payload);
+                    }
+                }
+                Value::Union(union) => {
+                    for (index, payload) in union.payload().iter().enumerate() {
+                        held(PathStep::Index(index), payload);
+                    }
+                }
+                Value::Composite(composite) => {
+                    let shape = types
+                        .composite(composite.declaration().clone())
+                        .map(filament_semantic_value::declaration::CompositeDeclaration::shape);
+                    for (slot, field) in composite.slots().iter().enumerate() {
+                        let filament_exact::FieldValue::Present(inner) = field else {
+                            continue;
+                        };
+                        let step = match shape {
+                            Some(CompositeShape::Record(fields)) => fields
+                                .get(slot)
+                                .map(|field| PathStep::Field(field.name().to_owned())),
+                            _ => Some(PathStep::Index(slot)),
+                        };
+                        if let Some(step) = step {
+                            held(step, inner);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            pending.extend((first..visits.len()).rev());
+        }
+        None
+    }
+}
+
+/// The walk of one package's records for [`member_bounds`] and
+/// [`CompositeBounds`].
+struct Walk<'r> {
+    records: &'r [DomainPackageRecord],
+    by_key: BTreeMap<&'r DeclarationKey, &'r DomainPackageRecord>,
+    fields: BTreeMap<&'r DeclarationKey, Vec<&'r FieldMemberRecord>>,
+    /// Whether a member's bounds reach into the records it holds.
+    into_records: bool,
+}
+
+impl<'r> Walk<'r> {
+    fn new(records: &'r [DomainPackageRecord], into_records: bool) -> Self {
+        let by_key = records
+            .iter()
+            .map(|record| (record.key(), record))
+            .collect();
+        let mut fields: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for record in records {
+            if let DomainPackageRecord::FieldMember(field) = record {
+                fields.entry(&field.owner).or_default().push(field);
+            }
+        }
+        Self {
+            records,
+            by_key,
+            fields,
+            into_records,
+        }
+    }
+
+    /// The fields the record or event `key` holds, its own and those it
+    /// inherits, each with its declared name.
+    #[implements("FR-106-AC-89")]
+    fn record_fields(&self, key: &'r DeclarationKey) -> Vec<(&'r str, &'r FieldMemberRecord)> {
+        let mut seen = BTreeSet::new();
+        let mut owners = vec![key];
+        let mut held = Vec::new();
+        while let Some(owner) = owners.pop() {
+            if !seen.insert(owner) {
+                continue;
+            }
+            match self.by_key.get(owner) {
+                Some(DomainPackageRecord::RecordValueType(record)) => {
+                    owners.extend(&record.supertypes);
+                }
+                Some(DomainPackageRecord::EventType(event)) => owners.extend(&event.supertypes),
+                _ => continue,
+            }
+            held.extend(
+                self.fields
+                    .get(owner)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|field| {
+                        crate::model::intake::member_identity_name(
+                            &field.owner.node,
+                            &field.key.node,
+                        )
+                        .map(|name| (name, *field))
+                    }),
+            );
+        }
+        held
+    }
+
+    /// The bounds on the quantities the slots of the composite `record`
+    /// declares; empty for a record that declares no composite.
+    fn slots(&self, record: &'r DomainPackageRecord) -> Vec<MemberBound> {
+        let mut bounds = Vec::new();
+        let mut slot = |member: &DeclarationKey, value_type: &ValueTypeRef, name: String| {
+            self.member(member, value_type, &mut vec![name], &mut bounds);
+        };
+        match record {
+            DomainPackageRecord::RecordValueType(_) | DomainPackageRecord::EventType(_) => {
+                for (name, field) in self.record_fields(record.key()) {
+                    slot(&field.key, &field.value_type, name.to_owned());
+                }
+            }
+            DomainPackageRecord::TupleValueType(tuple) => {
+                let mut positions: Vec<_> = self
+                    .records
+                    .iter()
+                    .filter_map(|record| match record {
+                        DomainPackageRecord::TuplePosition(position)
+                            if position.owner == tuple.key =>
+                        {
+                            Some(position)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                positions.sort_by_key(|position| position.ordinal);
+                let slots =
+                    crate::model::domain_package::tuple_data_projection(self.records, &tuple.key);
+                for (position, data) in positions.into_iter().zip(slots) {
+                    if let Some(data) = data {
+                        slot(&position.key, &position.value_type, data.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+        bounds
     }
 
     /// The bounds on the quantities a value of `value_type` holds at
@@ -244,46 +664,97 @@ impl Walk<'_> {
     fn member(
         &self,
         member: &DeclarationKey,
-        value_type: &crate::model::domain_package::ValueTypeRef,
+        value_type: &ValueTypeRef,
         path: &mut Vec<String>,
         bounds: &mut Vec<MemberBound>,
     ) {
-        use crate::model::domain_package::ValueTypeRef;
+        let mut walk = MemberWalk {
+            records: self,
+            member,
+            path,
+            bounds,
+        };
+        let Ok(()) = fold(&mut walk, (value_type, None));
+    }
+}
+
+/// The walk of [`Walk::member`] on the heap stack of [`fold`]: a node is a
+/// value type and the field name it was reached by (none for the root).
+/// `path` holds the field names down to the node being entered, pushed in
+/// `enter` and popped in `exit`, and `bounds` takes each unit's bounds in
+/// pre-order.
+struct MemberWalk<'w, 'r> {
+    records: &'w Walk<'r>,
+    member: &'w DeclarationKey,
+    path: &'w mut Vec<String>,
+    bounds: &'w mut Vec<MemberBound>,
+}
+
+impl<'w, 'r: 'w> Fold for MemberWalk<'w, 'r> {
+    type Node = (&'w ValueTypeRef, Option<&'w str>);
+    /// Whether the node's field name is on `path`.
+    type Frame = bool;
+    type Out = ();
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        (value_type, name): (&'w ValueTypeRef, Option<&'w str>),
+        kids: &mut Kids<'_, '_, (&'w ValueTypeRef, Option<&'w str>)>,
+    ) -> Result<Entered<bool, ()>, Infallible> {
+        if let Some(name) = name {
+            self.path.push(name.to_owned());
+        }
+        self.read(value_type, kids);
+        Ok(Entered::Open(name.is_some()))
+    }
+
+    fn exit(&mut self, named: bool, _: &mut [()]) -> Result<(), Infallible> {
+        if named {
+            self.path.pop();
+        }
+        Ok(())
+    }
+}
+
+impl<'w, 'r: 'w> MemberWalk<'w, 'r> {
+    /// Follow `value_type` through aliases, sequences, options and map
+    /// values: a record's fields become the node's children, and a unit
+    /// takes the bounds that apply to it.
+    fn read(
+        &mut self,
+        value_type: &'w ValueTypeRef,
+        kids: &mut Kids<'_, '_, (&'w ValueTypeRef, Option<&'w str>)>,
+    ) {
+        let records = self.records;
         let mut aliases = Vec::new();
         let mut value_type = value_type;
         let mut steps = 0_usize;
         while let ValueTypeRef::Package(key) = value_type {
             steps += 1;
-            if steps > self.records.len() {
+            if steps > records.records.len() {
                 return;
             }
-            value_type = match self.record(key) {
-                Some(DomainPackageRecord::AliasType(alias)) => {
+            let Some((&key, &record)) = records.by_key.get_key_value(key) else {
+                return;
+            };
+            value_type = match record {
+                DomainPackageRecord::AliasType(alias) => {
                     aliases.push(key);
                     &alias.target
                 }
-                Some(DomainPackageRecord::SequenceType(sequence)) => &sequence.items,
-                Some(DomainPackageRecord::OptionType(option)) => &option.inner,
-                Some(DomainPackageRecord::MapType(map)) => &map.values,
-                Some(DomainPackageRecord::RecordValueType(_))
-                    if path.len() < self.records.len() =>
+                DomainPackageRecord::SequenceType(sequence) => &sequence.items,
+                DomainPackageRecord::OptionType(option) => &option.inner,
+                DomainPackageRecord::MapType(map) => &map.values,
+                DomainPackageRecord::RecordValueType(_) | DomainPackageRecord::EventType(_)
+                    if records.into_records && self.path.len() < records.records.len() =>
                 {
-                    for field in self.records.iter().filter_map(|record| match record {
-                        DomainPackageRecord::FieldMember(field) if &field.owner == key => {
-                            Some(field)
-                        }
-                        _ => None,
-                    }) {
-                        let Some(name) = crate::model::intake::member_identity_name(
-                            &field.owner.node,
-                            &field.key.node,
-                        ) else {
-                            continue;
-                        };
-                        path.push(name.to_owned());
-                        self.member(member, &field.value_type, path, bounds);
-                        path.pop();
-                    }
+                    kids.extend(
+                        records
+                            .record_fields(key)
+                            .into_iter()
+                            .map(|(name, field)| (&field.value_type, Some(name))),
+                    );
                     return;
                 }
                 _ => return,
@@ -292,7 +763,7 @@ impl Walk<'_> {
         let ValueTypeRef::Unit(unit) = value_type else {
             return;
         };
-        for record in self.records {
+        for record in records.records {
             let DomainPackageRecord::ValueBound(bound) = record else {
                 continue;
             };
@@ -301,9 +772,9 @@ impl Walk<'_> {
                 None => bound.target == ValueTypeRef::Unit(unit.clone()),
             };
             if applies {
-                bounds.push(MemberBound {
-                    member: member.clone(),
-                    path: path.clone(),
+                self.bounds.push(MemberBound {
+                    member: self.member.clone(),
+                    path: self.path.clone(),
                     constraint: bound.key.clone(),
                     upper: bound.upper,
                     bound: bound.value.clone(),
@@ -324,12 +795,25 @@ pub struct StatePopulation {
     pub symmetric: bool,
 }
 
+/// The populations and relationships of one selected model.
+#[derive(Clone, Debug)]
+pub struct StateModelMembers {
+    /// The model's name: its package identity.
+    pub name: String,
+    /// Its populations, in ascending declaration key.
+    pub populations: Vec<StatePopulation>,
+    /// Its relationships' declaration keys, in ascending order.
+    pub relationships: Vec<DeclarationKey>,
+}
+
 /// FR-106's re-derived model views and the checked type environment.
 #[derive(Debug)]
 pub struct StateModel {
     pub(crate) views: Vec<ModelView>,
     pub(crate) types: StateTypes,
     pub(crate) limits: ModelNormalizationLimits,
+    observation_facts: OnceLock<Result<ModelFacts, AdmissionFailure>>,
+    normalized_models: Option<Arc<Vec<NormalizedModel>>>,
 }
 
 #[derive(Debug)]
@@ -453,12 +937,14 @@ impl StateModel {
                 crate::check::dense_model_data_environment(&view.view, source.span, &types, units)?;
         }
         self.types = StateTypes::Owned(Box::new(types));
+        self.observation_facts.take();
         Ok(&self.types)
     }
 
-    /// Reconstruct a clause-free dense timed model from the selected domain
-    /// package whose actual object node is `node`. Returns no model for an
-    /// ambiguous selection or a clock place outside required direct fields.
+    /// Reconstruct a dense timed model from the selected domain package whose
+    /// actual object node is `node`. Returns no model for an ambiguous
+    /// selection or a clock place inside a collection slot.
+    #[implements("FR-940-AC-29")]
     pub fn direct_dense_model(
         &self,
         node: &filament_exact::NodeKey,
@@ -499,6 +985,30 @@ impl StateModel {
         )
     }
 
+    /// The checked object type denoted by one selected dense timed model.
+    #[implements("FR-940-AC-39")]
+    pub fn direct_dense_model_context(
+        &self,
+        node: &filament_exact::NodeKey,
+    ) -> Option<filament_exact::EffectiveId> {
+        let mut matches = self
+            .views
+            .iter()
+            .filter(|view| !view.is_source())
+            .filter_map(|view| {
+                let model = crate::check::lowering::AdmittedModel::from_view(&view.view);
+                (model.object_type_model_node_keys().as_slice() == [node.clone()]).then_some(model)
+            });
+        let model = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        let mut object_types = model.object_types();
+        let (declaration, context) = object_types.next()?;
+        (object_types.next().is_none() && model.model_node_key(declaration).as_ref() == Some(node))
+            .then_some(context)
+    }
+
     /// Move the genuine owners into one shared invocation container, reserving
     /// its fixed control block before allocation on the caller's native ledger.
     /// The existing vector, payloads, maps and original meters are moved intact.
@@ -535,14 +1045,20 @@ impl StateModel {
     /// Refuses absent or repeated selections, incompatible original structural
     /// policies, original normalization denials, native wrapper denials, and
     /// failed vector reservation distinctly.
+    #[implements("FR-940-AC-61")]
     pub fn from_normalized_models(
-        selections: &[crate::model::domain_package::DomainPackageRef],
+        selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: TypeEnvironment,
         owners: &Arc<Vec<NormalizedModel>>,
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, RetainedModelFailure> {
         Self::reserve_retained_wrapper(budget)?;
-        Self::from_retained_parts(selections, StateTypes::Owned(Box::new(types)), owners, budget)
+        Self::from_retained_parts(
+            selections,
+            StateTypes::Owned(Box::new(types)),
+            owners,
+            Some(budget),
+        )
     }
 
     /// Construct a retained model sharing the immutable genuine type environment
@@ -551,8 +1067,9 @@ impl StateModel {
     ///
     /// # Errors
     /// The same typed refusals as [`Self::from_normalized_models`].
+    #[implements("FR-940-AC-61")]
     pub fn from_normalized_models_shared_types(
-        selections: &[crate::model::domain_package::DomainPackageRef],
+        selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: &Arc<TypeEnvironment>,
         owners: &Arc<Vec<NormalizedModel>>,
         budget: &mut NativeJoinBudget,
@@ -568,7 +1085,7 @@ impl StateModel {
             selections,
             StateTypes::Shared(types.clone()),
             owners,
-            budget,
+            Some(budget),
         )
     }
 
@@ -587,30 +1104,35 @@ impl StateModel {
         )
     }
 
+    #[implements("FR-940-AC-61")]
     fn from_retained_parts(
-        selections: &[crate::model::domain_package::DomainPackageRef],
+        selections: &[filament_checked::model::domain_package::DomainPackageRef],
         types: StateTypes,
         owners: &Arc<Vec<NormalizedModel>>,
-        budget: &mut NativeJoinBudget,
+        mut budget: Option<&mut NativeJoinBudget>,
     ) -> Result<Self, RetainedModelFailure> {
-        retain_charge(
-            budget,
-            NativeJoinChargeKind::Storage,
-            (selections.len() as u128) * (std::mem::size_of::<ModelView>() as u128),
-            NativeJoinLocusSource::Package,
-        )?;
+        if let Some(budget) = budget.as_deref_mut() {
+            retain_charge(
+                budget,
+                NativeJoinChargeKind::Storage,
+                (selections.len() as u128) * (std::mem::size_of::<ModelView>() as u128),
+                NativeJoinLocusSource::Package,
+            )?;
+        }
         let mut views: Vec<ModelView> = Vec::new();
         views
             .try_reserve_exact(selections.len())
             .map_err(|_| RetainedModelFailure::Allocation)?;
         let mut limits = None::<(usize, ModelNormalizationLimits)>;
         for (selection, requested) in selections.iter().enumerate() {
-            retain_charge(
-                budget,
-                NativeJoinChargeKind::Work,
-                1,
-                NativeJoinLocusSource::PreparationSelection(selection),
-            )?;
+            if let Some(budget) = budget.as_deref_mut() {
+                retain_charge(
+                    budget,
+                    NativeJoinChargeKind::Work,
+                    1,
+                    NativeJoinLocusSource::PreparationSelection(selection),
+                )?;
+            }
             let mut selected = None;
             for (index, owner) in owners.iter().enumerate() {
                 let actual = owner.view().model_selection();
@@ -646,12 +1168,14 @@ impl StateModel {
             }
             let index = selected.ok_or(RetainedModelFailure::Selection { selection })?;
             for previous in &views {
-                retain_charge(
-                    budget,
-                    NativeJoinChargeKind::Work,
-                    1,
-                    NativeJoinLocusSource::PreparationSelection(selection),
-                )?;
+                if let Some(budget) = budget.as_deref_mut() {
+                    retain_charge(
+                        budget,
+                        NativeJoinChargeKind::Work,
+                        1,
+                        NativeJoinLocusSource::PreparationSelection(selection),
+                    )?;
+                }
                 if std::ptr::eq::<EffectiveView>(&previous.view, owners[index].view()) {
                     return Err(RetainedModelFailure::Selection { selection });
                 }
@@ -677,7 +1201,162 @@ impl StateModel {
             views,
             types,
             limits: limits.map_or_else(ModelNormalizationLimits::default, |(_, limits)| limits),
+            observation_facts: OnceLock::new(),
+            normalized_models: Some(owners.clone()),
         })
+    }
+
+    /// Normalize once at runtime preparation and move the genuine views,
+    /// declaration rows and cumulative meters into a shared owner container.
+    /// No snapshot or independent native-join allowance is introduced.
+    ///
+    /// # Errors
+    /// Preserves ordinary model admission and original normalization denials.
+    #[implements("FR-940-AC-61")]
+    pub fn prepare_normalized_models<'a>(
+        selections: impl Into<ModelSelections<'a>>,
+        packages: &PackageInput,
+        limits: ModelNormalizationLimits,
+    ) -> Result<Arc<Vec<NormalizedModel>>, AdmissionFailure> {
+        let models =
+            crate::model::observation::normalized_model_owners(selections, packages, limits)?;
+        for owner in &models {
+            owner
+                .charge_reference_work(
+                    crate::model::accounting::NormalizationChargePoint::ReferenceCatalog,
+                    1,
+                )
+                .map_err(|incomplete| {
+                    AdmissionFailure::Refused(Box::new(
+                        crate::model::observation::normalization_limit_record(&incomplete),
+                    ))
+                })?;
+        }
+        Ok(Arc::new(models))
+    }
+
+    /// Construct the runtime model over already prepared owners. Explicit
+    /// selections and implicit source packages borrow their original payloads
+    /// and reverse indexes; inspection charges those owners' original meters.
+    ///
+    /// # Errors
+    /// Refuses missing or ambiguous selections, allocation failure and the
+    /// original owner's normalization denial without resetting its policy.
+    #[implements("FR-940-AC-61")]
+    pub fn from_prepared_models<'a>(
+        selections: impl Into<ModelSelections<'a>>,
+        types: &TypeEnvironment,
+        owners: &Arc<Vec<NormalizedModel>>,
+    ) -> Result<Self, AdmissionFailure> {
+        use crate::model::observation::{admission_record, AdmissionRecordExt};
+        let selections = selections.into();
+        let mut selected = Vec::new();
+        selected
+            .try_reserve_exact(selections.selections().len().saturating_add(owners.len()))
+            .map_err(|_| {
+                AdmissionFailure::Refused(Box::new(
+                    admission_record(fsl_foundation::Code::ResourceExhausted, "allocation-failed")
+                        .with(
+                            "requested",
+                            owners
+                                .len()
+                                .saturating_mul(size_of::<ModelView>())
+                                .to_string(),
+                        ),
+                ))
+            })?;
+        selected.extend_from_slice(selections.selections());
+        for owner in owners.iter().filter(|owner| owner.source) {
+            let actual = owner.view().model_selection();
+            let mut included = false;
+            for selection in &selected {
+                if crate::model::key::text_equal_with_work(
+                    &selection.identity,
+                    &actual.identity,
+                    &mut |units| {
+                        owner.charge_reference_work(
+                            crate::model::accounting::NormalizationChargePoint::ReferenceCatalog,
+                            units,
+                        )
+                    },
+                )
+                .map_err(|incomplete| {
+                    AdmissionFailure::Refused(Box::new(
+                        crate::model::observation::normalization_limit_record(&incomplete),
+                    ))
+                })? {
+                    included = true;
+                    break;
+                }
+            }
+            if !included {
+                selected.push(actual.clone());
+            }
+        }
+        Self::from_retained_parts(
+            &selected,
+            StateTypes::Owned(Box::new(types.clone())),
+            owners,
+            None,
+        )
+        .map_err(|failure| match failure {
+            RetainedModelFailure::Normalization { incomplete, .. } => {
+                AdmissionFailure::Refused(Box::new(
+                    crate::model::observation::normalization_limit_record(&incomplete),
+                ))
+            }
+            RetainedModelFailure::Allocation => AdmissionFailure::Refused(Box::new(
+                admission_record(fsl_foundation::Code::ResourceExhausted, "allocation-failed")
+                    .with(
+                        "requested",
+                        selected
+                            .len()
+                            .saturating_mul(size_of::<ModelView>())
+                            .to_string(),
+                    ),
+            )),
+            RetainedModelFailure::Selection { .. }
+            | RetainedModelFailure::IncompatiblePolicy { .. } => {
+                AdmissionFailure::Refused(Box::new(admission_record(
+                    fsl_foundation::Code::InvalidModelBinding,
+                    "wrong-model-selection",
+                )))
+            }
+            RetainedModelFailure::Native { .. } => {
+                AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                    "model-preparation",
+                    "native-denial-without-native-ledger",
+                ))
+            }
+        })
+    }
+
+    /// Prepare and retain owners at this model's original normalization.
+    ///
+    /// # Errors
+    /// The ordinary model-admission, allocation and original meter refusals.
+    #[implements("FR-940-AC-61")]
+    pub fn new_retaining<'a>(
+        selections: impl Into<ModelSelections<'a>>,
+        types: &TypeEnvironment,
+        packages: &PackageInput,
+        limits: ModelNormalizationLimits,
+    ) -> Result<Self, AdmissionFailure> {
+        let selections = selections.into();
+        let owners = Self::prepare_normalized_models(selections, packages, limits)?;
+        Self::from_prepared_models(selections, types, &owners)
+    }
+
+    /// Borrow the genuine owners retained by this runtime model.
+    #[implements("FR-940-AC-61")]
+    pub fn normalized_models(&self) -> Option<&[NormalizedModel]> {
+        self.normalized_models.as_deref().map(Vec::as_slice)
+    }
+
+    /// Share the existing owner container without cloning normalized payloads.
+    #[implements("FR-940-AC-61")]
+    pub fn shared_normalized_models(&self) -> Option<&Arc<Vec<NormalizedModel>>> {
+        self.normalized_models.as_ref()
     }
 
     /// Compare complete native type identities under the caller's work budget.
@@ -742,6 +1421,23 @@ impl StateModel {
         crate::check::state_clause::population_of(&models, object, &self.types)
     }
 
+    /// The canonical wire key of an admitted population domain.
+    #[implements("FR-940-AC-54")]
+    pub fn population_domain_key(
+        &self,
+        population: &crate::check::PopulationDomain,
+    ) -> Option<filament_semantic_value::bound::DomainKey> {
+        let member = self.type_key(population.object())?;
+        let member_type = self.views.iter().find_map(|view| {
+            crate::check::lowering::AdmittedModel::from_view(&view.view).model_node_key(member)
+        })?;
+        let ordinal = u32::try_from(population.ordinal).ok()?;
+        Some(filament_semantic_value::bound::DomainKey::Population {
+            member_type,
+            ordinal,
+        })
+    }
+
     /// FR-940: the population domains of the selected domain packages whose
     /// member types overlap `object`, as S3 reads them for a temporal
     /// clause's claim over `object` (FR-336), before the unit's authored
@@ -776,6 +1472,8 @@ impl StateModel {
             views: model_views(model_selections, packages, limits)?,
             types: StateTypes::Owned(Box::new(types.clone())),
             limits,
+            observation_facts: OnceLock::new(),
+            normalized_models: None,
         })
     }
 
@@ -791,6 +1489,8 @@ impl StateModel {
             views: views.into_iter().map(ModelView::new).collect(),
             types: StateTypes::Owned(Box::new(types.clone())),
             limits,
+            observation_facts: OnceLock::new(),
+            normalized_models: None,
         }
     }
 
@@ -978,7 +1678,16 @@ impl StateModel {
         state: &ModelState,
         identity: DocumentRef,
     ) -> Result<Observation, AdmissionFailure> {
-        observe_state(&self.views, &self.types, state, identity)
+        let facts = self
+            .observation_facts
+            .get_or_init(|| observation_facts(&self.views, &self.types));
+        observe_state(
+            &self.views,
+            &self.types,
+            state,
+            identity,
+            Some(facts.as_ref().map_err(Clone::clone)?),
+        )
     }
 
     /// Observe the complete simulated state with the population authority
@@ -1039,11 +1748,132 @@ impl StateModel {
         populations
     }
 
+    /// The populations and relationships of the selected model that declares
+    /// the object type `context` (FSpec FR-485 "State record"): populations in
+    /// population declaration order, which is the source order of the unit's
+    /// own source model and the ascending declaration key of a domain package,
+    /// then relationships in ascending declaration key. The model's name is its
+    /// package identity.
+    #[implements("FSpec-FR-485-AC-15")]
+    pub fn members_declaring(&self, context: &DeclarationKey) -> Option<StateModelMembers> {
+        let view = self.views.iter().find(|view| {
+            view.view.domain_package().records.iter().any(|record| {
+                matches!(record, DomainPackageRecord::ObjectType(object) if &object.key == context)
+            })
+        })?;
+        let mut populations = Vec::new();
+        let mut relationships = Vec::new();
+        for record in &view.view.domain_package().records {
+            match record {
+                DomainPackageRecord::Population(population) => populations.push(StatePopulation {
+                    key: population.key.clone(),
+                    member_types: population.member_types.clone(),
+                    symmetric: population.symmetric,
+                }),
+                DomainPackageRecord::Relationship(relationship) => {
+                    relationships.push(relationship.key.clone());
+                }
+                _ => {}
+            }
+        }
+        if !view.is_source() {
+            populations.sort_by(|left, right| left.key.cmp(&right.key));
+        }
+        relationships.sort();
+        Some(StateModelMembers {
+            name: view.view.domain_package().model_selection.identity.clone(),
+            populations,
+            relationships,
+        })
+    }
+
+    /// FSpec FR-485 "The context" of `simulation` ordinal 0: the first declared
+    /// member type of the first population, in population declaration order, of
+    /// the first selected model; with no population, the model's one root
+    /// object type.
+    #[implements("FSpec-FR-485-AC-16")]
+    pub fn initial_context(&self) -> Option<DeclarationKey> {
+        let view = self.views.first()?;
+        let records = &view.view.domain_package().records;
+        let mut populations: Vec<&DomainPackageRecord> = records
+            .iter()
+            .filter(|record| matches!(record, DomainPackageRecord::Population(_)))
+            .collect();
+        if !view.is_source() {
+            populations.sort_by(|left, right| left.key().cmp(right.key()));
+        }
+        if let Some(DomainPackageRecord::Population(first)) = populations.first() {
+            return first.member_types.first().cloned();
+        }
+        let mut objects = records.iter().filter_map(|record| match record {
+            DomainPackageRecord::ObjectType(object) => Some(object.key.clone()),
+            _ => None,
+        });
+        let root = objects.next()?;
+        objects.next().is_none().then_some(root)
+    }
+
+    /// The name of the selected model that declares the population or
+    /// relationship `key`.
+    pub fn model_name_declaring(&self, key: &DeclarationKey) -> Option<String> {
+        self.views
+            .iter()
+            .find(|view| {
+                view.view
+                    .domain_package()
+                    .records
+                    .iter()
+                    .any(|record| record.key() == key)
+            })
+            .map(|view| view.view.domain_package().model_selection.identity.clone())
+    }
+
     /// The effective identity of the declared type `key`.
     pub fn type_identity(&self, key: &DeclarationKey) -> Option<EffectiveId> {
         self.views
             .iter()
             .find_map(|view| view.view.type_identities().get(key).cloned())
+    }
+
+    /// The admitted object type identities of one selected domain package.
+    #[implements("FR-940-AC-54")]
+    pub fn object_type_identities_for_package(&self, package: &str) -> Option<Vec<EffectiveId>> {
+        let view = self
+            .views
+            .iter()
+            .find(|view| view.view.domain_package().model_selection.identity == package)?;
+        let mut identities = BTreeSet::new();
+        for record in &view.view.domain_package().records {
+            if let DomainPackageRecord::ObjectType(object_type) = record {
+                identities.insert(self.type_identity(&object_type.key)?);
+            }
+        }
+        Some(identities.into_iter().collect())
+    }
+
+    /// The object type at `side` of an admitted model relationship.
+    #[implements("FR-940-AC-54")]
+    pub fn relationship_end_object(
+        &self,
+        relationship: &DeclarationKey,
+        side: EndSide,
+    ) -> Option<EffectiveId> {
+        self.views.iter().find_map(|view| {
+            let record = view
+                .view
+                .domain_package()
+                .records
+                .iter()
+                .find(|record| record.key() == relationship)?;
+            let DomainPackageRecord::Relationship(record) = record else {
+                return None;
+            };
+            let end = match side {
+                EndSide::Source => &record.source,
+                EndSide::Target => &record.target,
+            };
+            self.type_identity(&end.type_identity)
+        })
     }
 
     /// Borrow an admitted type identity, charging each model-index visit and
@@ -1074,6 +1904,24 @@ impl StateModel {
         self.views
             .iter()
             .find_map(|view| view.declaration_key(identity.clone()))
+    }
+
+    /// The original operation member whose declaration key is `key`.
+    /// This borrows the retained normalized domain records; it creates no
+    /// declaration, type identity or operation binding.
+    pub fn operation_by_key(
+        &self,
+        key: &DeclarationKey,
+    ) -> Option<&crate::model::domain_package::OperationMemberRecord> {
+        self.views
+            .iter()
+            .flat_map(|view| &view.view.domain_package().records)
+            .find_map(|record| match record {
+                DomainPackageRecord::OperationMember(operation) if &operation.key == key => {
+                    Some(operation)
+                }
+                _ => None,
+            })
     }
 
     /// The original operation member declared by `owner` under `name`.
@@ -1215,13 +2063,13 @@ impl StateModel {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_owner_tests {
     use super::*;
     use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
-    use crate::model::domain_package::DomainPackageRef;
     use crate::model::intake::package_input;
     use crate::model::observation::admit_current_snapshot_with_provenance;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1273,6 +2121,103 @@ mod retained_owner_tests {
         .expect("real snapshot producer retains its model");
         assert_eq!(owners.len(), 1);
         owners.remove(0)
+    }
+
+    #[trace("FR-940-AC-61")]
+    #[test]
+    fn runtime_preparation_without_snapshot_retains_original_payload_indexes_and_meter() {
+        let document = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
+        let packages = package_input([document.as_slice()]).unwrap();
+        let (reference, document) = crate::model::intake::admit(
+            "example/config-version",
+            &packages,
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .unwrap();
+        let package = crate::model::intake::read_domain_package(reference, &document).unwrap();
+        let limits = ModelNormalizationLimits::default().with_ancestor_steps(7);
+        let crate::model::normalize::NormalizeOutcome::Completed(checked_view) =
+            crate::model::normalize::normalize(&package, limits)
+        else {
+            panic!("genuine fixture's compile-time view normalizes")
+        };
+        let types = crate::check::model_type_environment("M", &checked_view).unwrap();
+        let selected = [selection("example/config-version")];
+        let first = StateModel::new_retaining(&selected, &types, &packages, limits).unwrap();
+        let owners = first.shared_normalized_models().unwrap();
+        let original = &owners[0];
+        let rows = original.exact_declaration_rows().as_ptr();
+        let payload = original.view().domain_package().records.as_ptr();
+        let before = original.consumed(NormalizationLimitKind::WorkUnits);
+        let second = StateModel::from_prepared_models(&selected, &types, owners).unwrap();
+        assert!(Arc::ptr_eq(
+            owners,
+            second.shared_normalized_models().unwrap()
+        ));
+        assert_eq!(second.ancestor_steps(), 7);
+        assert!(std::ptr::eq(&*first.views[0], &original.data));
+        assert!(std::ptr::eq(&*second.views[0], &original.data));
+        assert_eq!(
+            second.views[0].view.domain_package().records.as_ptr(),
+            payload
+        );
+        assert_eq!(
+            second.normalized_models().unwrap()[0]
+                .exact_declaration_rows()
+                .as_ptr(),
+            rows
+        );
+        let (_, effective) = original.view().type_identities().iter().next().unwrap();
+        let mut work = |units| {
+            original.charge_reference_work(NormalizationChargePoint::ReferenceCatalog, units)
+        };
+        let first_key = first
+            .declaration_key_with_work(effective, &mut work)
+            .unwrap()
+            .unwrap();
+        let second_key = second
+            .declaration_key_with_work(effective, &mut work)
+            .unwrap()
+            .unwrap();
+        assert!(std::ptr::eq(first_key, second_key));
+        assert!(original.consumed(NormalizationLimitKind::WorkUnits) > before);
+        let consumed = original.consumed(NormalizationLimitKind::WorkUnits);
+        second.normalized_models().unwrap()[0]
+            .charge_reference_work(NormalizationChargePoint::ReferenceResult, 5)
+            .unwrap();
+        assert_eq!(
+            first.normalized_models().unwrap()[0].consumed(NormalizationLimitKind::WorkUnits),
+            consumed + 5
+        );
+        assert_eq!(original.normalization_limits(), limits);
+    }
+
+    #[trace("FR-940-AC-61")]
+    #[test]
+    fn runtime_scoping_keeps_selected_original_owner_without_reindexing_the_container() {
+        let models = vec![
+            owner("test/first", ModelNormalizationLimits::default()),
+            owner("test/second", ModelNormalizationLimits::default()),
+        ];
+        let types = crate::check::model_type_environment("M", models[1].view()).unwrap();
+        let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let owners = StateModel::retain_normalized_models(models, &mut budget).unwrap();
+        let selected = [selection("test/second")];
+        let scoped = StateModel::from_prepared_models(&selected, &types, &owners).unwrap();
+        assert_eq!(scoped.views.len(), 1);
+        assert!(Arc::ptr_eq(
+            &owners,
+            scoped.shared_normalized_models().unwrap()
+        ));
+        assert_eq!(scoped.normalized_models().unwrap().len(), 2);
+        assert!(std::ptr::eq(&*scoped.views[0], &owners[1].data));
+        assert!(scoped.views[0].view.model_selection().identity == "test/second");
+        assert!(scoped
+            .object_type_identities_for_package("test/first")
+            .is_none());
+        assert!(scoped
+            .object_type_identities_for_package("test/second")
+            .is_some());
     }
 
     #[trace("FR-940-AC-10")]
@@ -1557,5 +2502,661 @@ mod retained_owner_tests {
             owners[0].consumed(NormalizationLimitKind::WorkUnits),
             original.work_units
         );
+    }
+}
+
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod shared_state_tests {
+    use super::{ModelState, StateObject};
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::{Integer, Value};
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    fn declaration(node: &str) -> DeclarationKey {
+        DeclarationKey {
+            package: "test/shared-state".to_owned(),
+            node: node.to_owned(),
+        }
+    }
+
+    #[test]
+    #[trace("FR-120-AC-11")]
+    fn writing_one_object_preserves_parent_siblings_and_unchanged_storage() {
+        let first_population = declaration("first");
+        let second_population = declaration("second");
+        let field = declaration("Object/value");
+        let object = |value: i64| {
+            Arc::new(StateObject {
+                type_identity: declaration("Object"),
+                fields: BTreeMap::from([(field.clone(), Value::Integer(Integer::from(value)))]),
+            })
+        };
+        let parent = ModelState {
+            populations: BTreeMap::from([
+                (
+                    first_population.clone(),
+                    Arc::new(BTreeMap::from([
+                        (Arc::<str>::from("a"), object(0)),
+                        (Arc::<str>::from("b"), object(1)),
+                    ])),
+                ),
+                (
+                    second_population.clone(),
+                    Arc::new(BTreeMap::from([(Arc::<str>::from("c"), object(2))])),
+                ),
+            ]),
+            extents: Vec::new(),
+        };
+        let mut first = parent.clone();
+        let mut sibling = parent.clone();
+        first
+            .object_mut(&first_population, "a")
+            .expect("a exists")
+            .fields
+            .insert(field.clone(), Value::Integer(Integer::from(3_i64)));
+        sibling
+            .object_mut(&first_population, "a")
+            .expect("a exists")
+            .fields
+            .insert(field.clone(), Value::Integer(Integer::from(4_i64)));
+        let value =
+            |state: &ModelState| match &state.populations[&first_population]["a"].fields[&field] {
+                Value::Integer(value) => value.clone(),
+                other => panic!("integer field: {other:?}"),
+            };
+        assert_eq!(value(&parent), Integer::from(0_i64));
+        assert_eq!(value(&first), Integer::from(3_i64));
+        assert_eq!(value(&sibling), Integer::from(4_i64));
+        for child in [&first, &sibling] {
+            assert!(Arc::ptr_eq(
+                &parent.populations[&second_population],
+                &child.populations[&second_population]
+            ));
+            assert!(!Arc::ptr_eq(
+                &parent.populations[&first_population],
+                &child.populations[&first_population]
+            ));
+            assert!(Arc::ptr_eq(
+                &parent.populations[&first_population]["b"],
+                &child.populations[&first_population]["b"]
+            ));
+            let (parent_key, _) = parent.populations[&first_population]
+                .get_key_value("a")
+                .expect("parent a");
+            let (child_key, _) = child.populations[&first_population]
+                .get_key_value("a")
+                .expect("child a");
+            assert!(Arc::ptr_eq(parent_key, child_key));
+        }
+        assert!(!Arc::ptr_eq(
+            &first.populations[&first_population]["a"],
+            &sibling.populations[&first_population]["a"]
+        ));
+        let before = sibling.populations[&first_population].len();
+        assert!(sibling.object_mut(&first_population, "absent").is_none());
+        assert_eq!(sibling.populations[&first_population].len(), before);
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_tests {
+    use super::*;
+    use crate::model::domain_package::{
+        AliasTypeRecord, MapTypeRecord, Multiplicity, OptionTypeRecord, RecordValueTypeRecord,
+        ValueBoundRecord,
+    };
+    use crate::small_stack::on_small_stack;
+    use filament_exact::{Integer, Presence, Quantity, Rational, UnitId};
+    use ix_trace_rs::trace;
+
+    fn declared(label: &str) -> DeclarationKey {
+        DeclarationKey::fixture(label)
+    }
+
+    // ---- violation_at -------------------------------------------------
+
+    /// The old recursive body of [`violation_at`].
+    fn violation_at_recursive(
+        bound: &MemberBound,
+        value: &Value,
+        rest: &[String],
+        types: &TypeEnvironment,
+    ) -> Option<Vec<PathStep>> {
+        let below = |step: PathStep, path: Option<Vec<PathStep>>| {
+            path.map(|mut path| {
+                path.insert(0, step);
+                path
+            })
+        };
+        match value {
+            Value::Collection(collection) => {
+                collection
+                    .elements()
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, element)| {
+                        below(
+                            PathStep::Index(index),
+                            violation_at_recursive(bound, element, rest, types),
+                        )
+                    })
+            }
+            Value::Option(option) => below(
+                PathStep::OptionValue,
+                violation_at_recursive(bound, option.payload()?, rest, types),
+            ),
+            Value::Map(map) => map
+                .entries()
+                .iter()
+                .enumerate()
+                .find_map(|(index, (_, held))| {
+                    below(
+                        PathStep::Index(index),
+                        violation_at_recursive(bound, held, rest, types),
+                    )
+                }),
+            Value::Composite(composite) => {
+                let (name, rest) = rest.split_first()?;
+                let (slot, step) = match types.composite(composite.declaration().clone())?.shape() {
+                    CompositeShape::Record(fields) => (
+                        fields.iter().position(|field| field.name() == name)?,
+                        PathStep::Field(name.clone()),
+                    ),
+                    CompositeShape::Tuple(_) => {
+                        let slot = name.parse().ok()?;
+                        (slot, PathStep::Index(slot))
+                    }
+                    CompositeShape::Union(_) => return None,
+                };
+                let filament_exact::FieldValue::Present(inner) = composite.slots().get(slot)?
+                else {
+                    return None;
+                };
+                below(step, violation_at_recursive(bound, inner, rest, types))
+            }
+            value => (rest.is_empty() && !bound.admits(value)).then(Vec::new),
+        }
+    }
+
+    fn upper_bound() -> MemberBound {
+        MemberBound {
+            member: declared("member"),
+            path: Vec::new(),
+            constraint: declared("constraint"),
+            upper: true,
+            bound: Rational::from_integer(Integer::from(5_i64)),
+        }
+    }
+
+    fn quantity(magnitude: i64) -> Value {
+        Value::Quantity(Quantity::new(
+            Rational::from_integer(Integer::from(magnitude)),
+            UnitId::declared(
+                filament_exact::NodeKey::new(
+                    "fixture".to_owned(),
+                    vec![filament_exact::PathSegment::Text("unit".to_owned())],
+                    0,
+                )
+                .expect("a fixture key"),
+            ),
+        ))
+    }
+
+    fn option_of(value: Value) -> Value {
+        filament_exact::OptionValue::from_admitted(ValueType::Boolean, Some(value))
+    }
+
+    fn sequence_of(elements: Vec<Value>) -> Value {
+        filament_exact::from_admitted(
+            filament_exact::CollectionType::new(
+                filament_exact::CollectionKind::Sequence,
+                ValueType::Boolean,
+                None,
+            ),
+            elements,
+        )
+    }
+
+    /// A map of `false` to `first` and `true` to `second`.
+    fn map_of(first: Value, second: Value) -> Value {
+        filament_exact::from_admitted_map(
+            filament_exact::MapType::new(ValueType::Boolean, ValueType::Boolean, None)
+                .expect("a Boolean key does not nest"),
+            vec![
+                (Value::Boolean(false), first),
+                (Value::Boolean(true), second),
+            ],
+        )
+        .expect("the keys are distinct Booleans")
+    }
+
+    /// Every value of nesting up to `depth`: quantities within and over the
+    /// bound, an absent and a present option, and sequences of up to three
+    /// elements.
+    fn values(depth: usize) -> Vec<Value> {
+        let mut found = vec![
+            quantity(1),
+            quantity(9),
+            Value::Boolean(true),
+            filament_exact::OptionValue::from_admitted(ValueType::Boolean, None),
+        ];
+        if depth == 0 {
+            return found;
+        }
+        let inner = values(depth - 1);
+        for first in &inner {
+            found.push(option_of(first.clone()));
+            found.push(sequence_of(vec![first.clone()]));
+            for second in &inner {
+                found.push(map_of(first.clone(), second.clone()));
+                found.push(sequence_of(vec![first.clone(), second.clone()]));
+                for third in inner.iter().take(5) {
+                    found.push(sequence_of(vec![
+                        first.clone(),
+                        second.clone(),
+                        third.clone(),
+                    ]));
+                }
+            }
+        }
+        found
+    }
+
+    /// FR-356-AC-11: the walk of `violation_at` returns the first violation
+    /// and its path as the recursive body did, on every value of nesting two
+    /// (several violations where the second must not win, options with no
+    /// payload, a path left to walk below a quantity).
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_violation_at_matches_recursive() {
+        let (bound, types) = (upper_bound(), TypeEnvironment::default());
+        let (mut hits, mut misses) = (0_usize, 0_usize);
+        for value in values(2) {
+            for rest in [vec![], vec!["field".to_owned()]] {
+                let walked = violation_at(&bound, &value, &rest, &types);
+                assert_eq!(
+                    walked,
+                    violation_at_recursive(&bound, &value, &rest, &types)
+                );
+                if walked.is_some() {
+                    hits += 1;
+                } else {
+                    misses += 1;
+                }
+            }
+        }
+        assert!(hits > 1_000 && misses > 1_000, "{hits} {misses}");
+
+        // The Composite arm: a record `R` (fields `a`, `b`), a tuple `T`
+        // (two positions) and a composite `X` its environment does not
+        // declare, over slots absent, null or holding a quantity, a nested
+        // composite or an option of one, read along paths that name fields,
+        // positions, nothing, or what is not there.
+        let node = |label: &str| {
+            filament_exact::NodeKey::new(
+                "fixture".to_owned(),
+                vec![filament_exact::PathSegment::Text(label.to_owned())],
+                0,
+            )
+            .expect("a fixture key")
+        };
+        let field = |name: &str| {
+            filament_semantic_value::declaration::FieldDeclaration::new(
+                name,
+                ValueType::Boolean,
+                Presence::Required,
+            )
+        };
+        let types = TypeEnvironment::new(
+            [
+                filament_semantic_value::declaration::CompositeDeclaration::new(
+                    node("R"),
+                    "R",
+                    CompositeShape::Record(vec![field("a"), field("b")]),
+                ),
+                filament_semantic_value::declaration::CompositeDeclaration::new(
+                    node("T"),
+                    "T",
+                    CompositeShape::Tuple(vec![ValueType::Boolean, ValueType::Boolean]),
+                ),
+                filament_semantic_value::declaration::CompositeDeclaration::new(
+                    node("U"),
+                    "U",
+                    CompositeShape::Union(vec![
+                        filament_semantic_value::declaration::UnionMemberDeclaration::resolved(
+                            filament_exact::Identifier::new("m").expect("an identifier"),
+                            vec![ValueType::Boolean],
+                        ),
+                    ]),
+                ),
+            ],
+            [],
+        )
+        .expect("the environment admits");
+        let composite = |label: &str, first: filament_exact::FieldValue, second| {
+            filament_exact::from_admitted_slots(node(label), vec![first, second].into_boxed_slice())
+        };
+        let present = filament_exact::FieldValue::Present;
+        let below = vec![
+            quantity(1),
+            quantity(9),
+            composite("R", present(quantity(9)), present(quantity(1))),
+            option_of(composite("T", present(quantity(1)), present(quantity(9)))),
+        ];
+        let slots: Vec<filament_exact::FieldValue> = [
+            filament_exact::FieldValue::Absent,
+            filament_exact::FieldValue::Null,
+        ]
+        .into_iter()
+        .chain(below.into_iter().map(present))
+        .collect();
+        let paths: [&[&str]; 8] = [
+            &[],
+            &["a"],
+            &["b"],
+            &["0"],
+            &["1"],
+            &["a", "b"],
+            &["0", "a"],
+            &["c"],
+        ];
+        let (mut composite_hits, mut composite_misses) = (0_usize, 0_usize);
+        for label in ["R", "T", "U", "X"] {
+            for first in &slots {
+                for second in &slots {
+                    let value = composite(label, first.clone(), second.clone());
+                    for rest in paths {
+                        let rest: Vec<String> =
+                            rest.iter().map(|name| (*name).to_owned()).collect();
+                        let walked = violation_at(&bound, &value, &rest, &types);
+                        assert_eq!(
+                            walked,
+                            violation_at_recursive(&bound, &value, &rest, &types),
+                            "{label} {rest:?}"
+                        );
+                        if walked.is_some() {
+                            composite_hits += 1;
+                        } else {
+                            composite_misses += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            composite_hits > 20 && composite_misses > 100,
+            "{composite_hits} {composite_misses}"
+        );
+        // A union composite reads as no violation, below any path, in the
+        // old body and in the walk alike: its payload is never entered.
+        let union = composite("U", present(quantity(9)), present(quantity(9)));
+        for rest in [vec![], vec!["m".to_owned()], vec!["0".to_owned()]] {
+            assert_eq!(violation_at(&bound, &union, &rest, &types), None);
+            assert_eq!(violation_at_recursive(&bound, &union, &rest, &types), None);
+        }
+        // A map reports the position of the entry (entries ascend by key).
+        let map = map_of(quantity(1), quantity(9));
+        assert_eq!(
+            violation_at(&bound, &map, &[], &types),
+            Some(vec![PathStep::Index(1)])
+        );
+    }
+
+    /// FR-356-AC-11: the violation at the bottom of an option and sequence
+    /// nesting 100,000 levels deep is found on a 512 KiB stack, with its
+    /// whole path (the path is built once, at the hit).
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_violation_at_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let mut value = quantity(9);
+            for level in 0..DEPTH {
+                value = if level % 2 == 0 {
+                    option_of(value)
+                } else {
+                    sequence_of(vec![value])
+                };
+            }
+            let path = violation_at(&upper_bound(), &value, &[], &TypeEnvironment::default())
+                .expect("the quantity violates the bound");
+            assert_eq!(path.len(), DEPTH);
+            assert_eq!(path[0], PathStep::Index(0));
+            assert_eq!(path[DEPTH - 1], PathStep::OptionValue);
+        });
+    }
+
+    // ---- Walk::member -------------------------------------------------
+
+    /// The old recursive body of [`Walk::member`].
+    fn member_recursive<'r>(
+        walk: &Walk<'r>,
+        member: &DeclarationKey,
+        value_type: &ValueTypeRef,
+        path: &mut Vec<String>,
+        bounds: &mut Vec<MemberBound>,
+    ) {
+        let mut aliases = Vec::new();
+        let mut value_type = value_type;
+        let mut steps = 0_usize;
+        while let ValueTypeRef::Package(key) = value_type {
+            steps += 1;
+            if steps > walk.records.len() {
+                return;
+            }
+            let Some((&key, &record)) = walk.by_key.get_key_value(key) else {
+                return;
+            };
+            value_type = match record {
+                DomainPackageRecord::AliasType(alias) => {
+                    aliases.push(key);
+                    &alias.target
+                }
+                DomainPackageRecord::SequenceType(sequence) => &sequence.items,
+                DomainPackageRecord::OptionType(option) => &option.inner,
+                DomainPackageRecord::MapType(map) => &map.values,
+                DomainPackageRecord::RecordValueType(_) | DomainPackageRecord::EventType(_)
+                    if walk.into_records && path.len() < walk.records.len() =>
+                {
+                    for (name, field) in walk.record_fields(key) {
+                        path.push(name.to_owned());
+                        member_recursive(walk, member, &field.value_type, path, bounds);
+                        path.pop();
+                    }
+                    return;
+                }
+                _ => return,
+            };
+        }
+        let ValueTypeRef::Unit(unit) = value_type else {
+            return;
+        };
+        for record in walk.records {
+            let DomainPackageRecord::ValueBound(bound) = record else {
+                continue;
+            };
+            let applies = match &bound.alias {
+                Some(alias) => aliases.contains(&alias),
+                None => bound.target == ValueTypeRef::Unit(unit.clone()),
+            };
+            if applies {
+                bounds.push(MemberBound {
+                    member: member.clone(),
+                    path: path.clone(),
+                    constraint: bound.key.clone(),
+                    upper: bound.upper,
+                    bound: bound.value.clone(),
+                });
+            }
+        }
+    }
+
+    fn one() -> Multiplicity {
+        Multiplicity {
+            lower: 1,
+            upper: Some(1),
+            ordered: false,
+            unique: true,
+        }
+    }
+
+    fn field(
+        owner: &DeclarationKey,
+        index: usize,
+        value_type: ValueTypeRef,
+    ) -> DomainPackageRecord {
+        DomainPackageRecord::FieldMember(FieldMemberRecord {
+            key: declared(&format!("{}/f{index}", owner.node)),
+            owner: owner.clone(),
+            value_type,
+            multiplicity: one(),
+            presence: Presence::Required,
+            subsets: Vec::new(),
+            redefines: None,
+            position: index,
+        })
+    }
+
+    fn record(key: &DeclarationKey) -> DomainPackageRecord {
+        DomainPackageRecord::RecordValueType(RecordValueTypeRecord {
+            key: key.clone(),
+            identity_fields: Vec::new(),
+            supertypes: Vec::new(),
+        })
+    }
+
+    fn bounds_on_unit(alias: Option<DeclarationKey>) -> DomainPackageRecord {
+        DomainPackageRecord::ValueBound(ValueBoundRecord {
+            key: declared(if alias.is_some() {
+                "bound/alias"
+            } else {
+                "bound/unit"
+            }),
+            owner: declared("owner"),
+            alias,
+            target: ValueTypeRef::Unit("u".to_owned()),
+            upper: true,
+            value: Rational::from_integer(Integer::from(5_i64)),
+        })
+    }
+
+    /// The records one choice (0..16) declares for `key`, over the targets
+    /// `A`, `B`, `C` and the unit: an alias, an option, a map, or a record
+    /// with one field or with two fields (the second a unit).
+    fn declare(
+        key: &DeclarationKey,
+        choice: usize,
+        targets: &[ValueTypeRef],
+    ) -> Vec<DomainPackageRecord> {
+        let target = targets[choice % 4].clone();
+        match choice / 4 {
+            0 => vec![DomainPackageRecord::AliasType(AliasTypeRecord {
+                key: key.clone(),
+                target,
+            })],
+            1 => vec![DomainPackageRecord::OptionType(OptionTypeRecord {
+                key: key.clone(),
+                inner: target,
+            })],
+            2 => vec![DomainPackageRecord::MapType(MapTypeRecord {
+                key: key.clone(),
+                keys: ValueTypeRef::Unit("k".to_owned()),
+                values: target,
+                lower: 0,
+                upper: None,
+            })],
+            _ => vec![
+                record(key),
+                field(key, 0, target),
+                field(key, 1, ValueTypeRef::Unit("u".to_owned())),
+            ],
+        }
+    }
+
+    /// FR-356-AC-11: the walk of `Walk::member` collects the bounds the
+    /// recursive body collected, in the same order, and leaves `path` as it
+    /// found it, over every package of three types (each an alias, an
+    /// option, a map or a record, over any of the three and the unit,
+    /// cycles included), from each type and the unit, with and without
+    /// reaching into records.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_state_member_matches_recursive() {
+        let keys = [declared("A"), declared("B"), declared("C")];
+        let targets: Vec<ValueTypeRef> = keys
+            .iter()
+            .map(|key| ValueTypeRef::Package(key.clone()))
+            .chain([ValueTypeRef::Unit("u".to_owned())])
+            .collect();
+        let (mut with_bounds, mut without) = (0_usize, 0_usize);
+        for code in 0..16_usize.pow(3) {
+            let mut records = vec![bounds_on_unit(None), bounds_on_unit(Some(keys[0].clone()))];
+            for (index, key) in keys.iter().enumerate() {
+                records.extend(declare(key, (code >> (4 * index)) & 15, &targets));
+            }
+            for into_records in [true, false] {
+                let walk = Walk::new(&records, into_records);
+                for start in &targets {
+                    let (mut walked_path, mut recursed_path) =
+                        (vec!["root".to_owned()], vec!["root".to_owned()]);
+                    let (mut walked, mut recursed) = (Vec::new(), Vec::new());
+                    walk.member(&declared("m"), start, &mut walked_path, &mut walked);
+                    member_recursive(
+                        &walk,
+                        &declared("m"),
+                        start,
+                        &mut recursed_path,
+                        &mut recursed,
+                    );
+                    assert_eq!(walked, recursed, "{code} {into_records} {start:?}");
+                    assert_eq!(walked_path, recursed_path);
+                    if walked.is_empty() {
+                        without += 1;
+                    } else {
+                        with_bounds += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            with_bounds > 1_000 && without > 1_000,
+            "{with_bounds} {without}"
+        );
+    }
+
+    /// FR-356-AC-11: a record chain 100,000 types deep (each holding the
+    /// next in a field, the last a unit) is read to its unit on a 512 KiB
+    /// stack, with the bound at the full path.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_state_member_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let keys: Vec<DeclarationKey> =
+                (0..=DEPTH).map(|i| declared(&format!("R{i}"))).collect();
+            let mut records = vec![bounds_on_unit(None)];
+            for (index, key) in keys.iter().enumerate() {
+                records.push(record(key));
+                let held = if index == DEPTH {
+                    ValueTypeRef::Unit("u".to_owned())
+                } else {
+                    ValueTypeRef::Package(keys[index + 1].clone())
+                };
+                records.push(field(key, 0, held));
+            }
+            let walk = Walk::new(&records, true);
+            let (mut path, mut bounds) = (Vec::new(), Vec::new());
+            walk.member(
+                &declared("m"),
+                &ValueTypeRef::Package(keys[0].clone()),
+                &mut path,
+                &mut bounds,
+            );
+            assert!(path.is_empty());
+            assert_eq!(bounds.len(), 1);
+            assert_eq!(bounds[0].path.len(), DEPTH + 1);
+        });
     }
 }

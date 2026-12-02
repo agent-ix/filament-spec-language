@@ -42,8 +42,9 @@ pub struct ModelNormalizationLimits {
     /// `dispatch::link_dispatch` and the effective-precondition walks of
     /// `check::checked_dispatch_operation`, each distinct edge once. It
     /// counts edges, never a chain depth: a linear chain of `n`
-    /// redefinitions is admitted at `family_steps == n`. Reaching it
-    /// refuses `ModelRefusalCause::FamilySteps` naming this bound.
+    /// redefinitions is admitted at `family_steps == n`. A denied edge stops
+    /// the family enumeration `Incomplete`; an effective-precondition walk
+    /// refuses `ModelRefusalCause::FamilySteps`. Both name this bound.
     pub family_steps: u64,
     /// The byte limit one domain package document is read under
     /// (`intake.input_bytes`, FR-260): it rides here so every stage that
@@ -152,6 +153,7 @@ impl NormalizationLimitKind {
             Self::DispatchCandidates => Setting::ModelDispatchCandidates,
             Self::WorkUnits => Setting::ModelWorkUnits,
             Self::AncestorSteps => Setting::ModelAncestorSteps,
+            Self::FamilySteps => Setting::ModelFamilySteps,
         }
     }
 }
@@ -213,6 +215,8 @@ pub enum NormalizationLimitKind {
     WorkUnits,
     /// Per-walk `ancestor_steps`; this is not a retained meter counter.
     AncestorSteps,
+    /// Per-link `family_steps`; this is not a retained meter counter.
+    FamilySteps,
 }
 
 impl NormalizationLimitKind {
@@ -234,12 +238,14 @@ impl NormalizationLimitKind {
             Self::DispatchCandidates => "dispatch_candidates",
             Self::WorkUnits => "work_units",
             Self::AncestorSteps => "ancestor_steps",
+            Self::FamilySteps => "family_steps",
         }
     }
 
-    /// Whether this counter is cumulative rather than a high-water size.
+    /// Whether this counter is cumulative rather than a high-water size:
+    /// the one table, [`fsl_foundation::Setting::count_kind`], decides.
     pub fn is_cumulative(self) -> bool {
-        matches!(self, Self::WorkUnits)
+        self.setting().count_kind() == fsl_foundation::CountKind::Cumulative
     }
 
     fn index(self) -> Option<usize> {
@@ -250,6 +256,7 @@ impl NormalizationLimitKind {
             Self::DispatchCandidates => Some(3),
             Self::WorkUnits => Some(4),
             Self::AncestorSteps => None,
+            Self::FamilySteps => None,
         }
     }
 
@@ -261,6 +268,7 @@ impl NormalizationLimitKind {
             Self::DispatchCandidates => limits.dispatch_candidates,
             Self::WorkUnits => limits.work_units,
             Self::AncestorSteps => limits.ancestor_steps,
+            Self::FamilySteps => limits.family_steps,
         }
     }
 }
@@ -310,6 +318,8 @@ pub enum NormalizationChargePoint {
     DispatchSubtype,
     /// `dispatch.candidate`.
     DispatchCandidate,
+    /// One distinct `redefines` edge followed by a dispatch-family walk.
+    ModelFamilyEdge,
     /// `dispatch.dominance`.
     DispatchDominance,
     /// `systems.kind`.
@@ -328,7 +338,7 @@ pub enum NormalizationChargePoint {
 
 impl NormalizationChargePoint {
     /// Every named point this rung charges, in first-use order.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::ReferenceCatalog,
         Self::ReferenceResult,
         Self::NormalizeRecord,
@@ -341,6 +351,7 @@ impl NormalizationChargePoint {
         Self::ModelAncestorEdge,
         Self::DispatchSubtype,
         Self::DispatchCandidate,
+        Self::ModelFamilyEdge,
         Self::DispatchDominance,
         Self::SystemsKind,
         Self::SystemsConnectionCondition,
@@ -365,6 +376,7 @@ impl NormalizationChargePoint {
             Self::ModelAncestorEdge => "model.ancestor-edge",
             Self::DispatchSubtype => "dispatch.subtype",
             Self::DispatchCandidate => "dispatch.candidate",
+            Self::ModelFamilyEdge => "model.family-edge",
             Self::DispatchDominance => "dispatch.dominance",
             Self::SystemsKind => "systems.kind",
             Self::SystemsConnectionCondition => "systems.connection-condition",
@@ -600,7 +612,7 @@ impl NormalizationMeter {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use ix_trace_rs::trace;
 

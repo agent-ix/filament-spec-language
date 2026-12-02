@@ -24,7 +24,9 @@ use filament_contract_model::{
 use filament_exact::{
     EffectiveId, MemberId, MemberOwner, NodeKey, Origin, OriginalDeclarationKey, Role, UnitId,
 };
-use fsl_foundation::{source::provenance::OccurrenceKey, RequestIndex};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::RequestIndex;
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::checked_v2::wire_graph;
@@ -35,13 +37,16 @@ mod model_tuple;
 mod model_union;
 mod observation;
 mod source_enum;
+#[cfg(test)]
+mod world_agreement_tests;
 use crate::equality_file::OriginalValueType;
 use carried::{SourceRecordJson, SourceTupleJson, SourceUnionJson};
 use filament_exact::Presence;
 use source_enum::SourceEnumJson;
 
 /// The format of `identities.json` (FR-531 "The identity file").
-pub const IDENTITIES_FORMAT: &str = "filament.checked-handoff.identities/7";
+pub const IDENTITIES_FORMAT: &str =
+    fsl_foundation::wire_format::WireFormat::HandoffIdentities.as_str();
 
 /// A checked package as a bytes-only consumer holds it (FR-531).
 ///
@@ -96,6 +101,11 @@ pub struct BarePackage<'p> {
     /// The selected object declarations the bare environment declares, or
     /// the refusal of their projection, retained for admission (FR-533).
     objects: Result<Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>, ()>,
+    /// Authenticated model tuples projected once with the selected objects.
+    pub(crate) model_tuples: Vec<filament_contract_model::SelectedTypeTuple>,
+    /// The one selected model-owned Call declaration used by raw snapshot
+    /// admission and subsequent reads, when configured for a model input.
+    pub(crate) call_model: Option<filament_semantic_value::declaration::ObjectTypeDeclaration>,
     pub(crate) source_enums: Option<crate::SourceEnumCatalog>,
     /// The population catalog: the declaration and member types of each
     /// selected population node, or the refusal of the read.
@@ -117,6 +127,7 @@ pub struct BareSupply<'p> {
 
 impl<'p> BarePackage<'p> {
     /// The bare package over `package`, with no supply.
+    #[implements("FR-940-AC-30")]
     pub fn new(package: &'p CheckedPackageV2) -> Self {
         Self {
             dependency_views: Vec::new(),
@@ -130,6 +141,8 @@ impl<'p> BarePackage<'p> {
             units: crate::bare_units::UnitDefinitions::default(),
             owner: std::sync::Arc::new(()),
             objects: Ok(Vec::new()),
+            model_tuples: Vec::new(),
+            call_model: None,
             source_enums: None,
             populations: Ok(BTreeMap::new()),
         }
@@ -140,12 +153,30 @@ impl<'p> BarePackage<'p> {
     /// shares its one admitted artifact rather than copying subtrees.
     ///
     /// # Errors
-    /// Returns the original native join denial without a partially joined view.
+    /// [`crate::DependencyJoinRefusal::Name`] when an artifact's package name
+    /// is this package's or an attached library's, before anything is joined;
+    /// otherwise the original native join denial, without a partially joined
+    /// view.
+    #[implements("FR-531-AC-61")]
     pub fn with_dependency_artifacts(
         mut self,
         artifacts: &'p [crate::DependencyArtifact],
         budget: &mut NativeJoinBudget,
-    ) -> Result<Self, crate::NativeJoinFailure> {
+    ) -> Result<Self, crate::DependencyJoinRefusal> {
+        // A package's name keys its node ids, so two packages of one name
+        // would define the same keys.
+        let mut names: BTreeSet<&str> = std::iter::once(self.package)
+            .chain(self.dependency_views.iter().map(|view| view.package))
+            .map(CheckedPackageV2::name)
+            .collect();
+        if let Some(artifact) = artifacts
+            .iter()
+            .find(|artifact| !names.insert(artifact.package.name()))
+        {
+            return Err(crate::DependencyJoinRefusal::Name {
+                package: artifact.package.name().to_owned(),
+            });
+        }
         for artifact in artifacts {
             self.dependency_views
                 .push(Self::new(&artifact.package).with_supply(
@@ -200,6 +231,7 @@ impl<'p> BarePackage<'p> {
     /// A unit the package declares but `time_unit_scale` cannot read here has a
     /// real factor this route lacks, which a caller must not replace by a count.
     #[must_use]
+    #[ix_trace_rs::string_edge]
     pub fn declares_unit(&self, unit: &str) -> bool {
         self.package.resolved_graph().nodes.iter().any(|node| {
             node.node_tag.as_ref() == "scalar_type"
@@ -238,11 +270,13 @@ impl<'p> BarePackage<'p> {
     }
 
     /// The model identities the package selects, ascending (FR-533).
-    pub fn model_selections(&self) -> Vec<fsl_semantics::model::domain_package::DomainPackageRef> {
+    pub fn model_selections(
+        &self,
+    ) -> Vec<filament_checked::model::domain_package::DomainPackageRef> {
         self.package
             .selected_model_packages()
             .map(
-                |identity| fsl_semantics::model::domain_package::DomainPackageRef {
+                |identity| filament_checked::model::domain_package::DomainPackageRef {
                     identity: identity.to_owned(),
                 },
             )
@@ -458,6 +492,7 @@ impl<'p> BarePackage<'p> {
     /// The selected objects, projected once under `budget` (FR-533
     /// "Observation admission"). A budget denial is the caller's; any other
     /// refusal is retained for admission.
+    #[implements("FR-940-AC-30")]
     fn read_selected_objects(
         &mut self,
         budget: &mut NativeJoinBudget,
@@ -471,11 +506,35 @@ impl<'p> BarePackage<'p> {
             .and_then(|supply| supply.equality)
             .map(|equality| equality.source_units())
             .unwrap_or(&[]);
-        match self
-            .package
-            .project_selected_type_declarations(identities, &[], source_units, budget)
-        {
+        let tuple_rows = self
+            .supply
+            .as_ref()
+            .map(|supply| supply.identities.model_tuples())
+            .unwrap_or(&[]);
+        match self.package.project_selected_type_declarations(
+            identities,
+            tuple_rows,
+            source_units,
+            budget,
+        ) {
             Ok(declarations) => {
+                let copy_tuples = |budget: &mut NativeJoinBudget| {
+                    let locus = crate::native_row::start(budget, "model_tuple_world")?;
+                    crate::native_row::items(budget, locus, declarations.tuples().len())?;
+                    let mut tuples = Vec::new();
+                    for tuple in declarations.tuples() {
+                        crate::native_row::work(budget, locus, 1)?;
+                        crate::native_row::text(budget, locus, tuple.original_identity())?;
+                        crate::native_row::items(budget, locus, tuple.positions().len())?;
+                        for position in tuple.positions() {
+                            crate::native_row::value_type(budget, locus, position)?;
+                        }
+                        tuples.push(tuple.clone());
+                    }
+                    Ok::<_, crate::NativeRowError>(tuples)
+                };
+                self.model_tuples = copy_tuples(budget)
+                    .map_err(|error| crate::NativeJoinFailure::Rows(error).with_budget(budget))?;
                 self.objects = Ok(declarations
                     .objects()
                     .iter()
@@ -520,6 +579,7 @@ impl<'p> BarePackage<'p> {
                     return Err(crate::NativeJoinFailure::from(refusal).with_budget(budget));
                 }
                 self.objects = Err(());
+                self.model_tuples.clear();
                 Ok(())
             }
         }
@@ -643,11 +703,62 @@ impl<'p> BarePackage<'p> {
         wire_graph(self.package).ok()?.key(node).ok()
     }
 
+    /// The object declaration key the identity rows select for the node
+    /// `node` (FR-531); `None` when the rows hold no object identity for it.
+    #[must_use]
+    pub fn object_declaration_key(
+        &self,
+        node: &CheckedNodeId,
+    ) -> Option<filament_checked::key::DeclarationKey> {
+        let row = self
+            .identities()?
+            .declaration_rows()
+            .find(|row| row.structural_node == *node)?;
+        if !matches!(
+            &row.exact_identity,
+            filament_contract_model::SelectedExactIdentity::Object(_)
+        ) {
+            return None;
+        }
+        Some(filament_checked::key::DeclarationKey {
+            package: row.selected_document.to_string(),
+            node: row.original_identity.to_string(),
+        })
+    }
+
+    /// The context node and operation name stored in the
+    /// `operation_anchor` node `node`; `None` for any other stored shape.
+    #[must_use]
+    pub fn operation_anchor(&self, node: &CheckedNodeId) -> Option<(&CheckedNodeId, String)> {
+        use filament_contract_model::{CheckedLiteralValue, CheckedTerm};
+        let CheckedTerm::OperationAnchorBody(body) = self.package.term(node)? else {
+            return None;
+        };
+        let CheckedTerm::Binding { value: context, .. } = &body.members[0] else {
+            return None;
+        };
+        let CheckedTerm::Reference { target: context } = context.as_ref() else {
+            return None;
+        };
+        let CheckedTerm::Binding { value, .. } = &body.members[1] else {
+            return None;
+        };
+        let value = match value.as_ref() {
+            CheckedTerm::Reference { target } => self.package.term(target)?,
+            value => value,
+        };
+        let CheckedLiteralValue::Text(name) = value.literal_read()?.value else {
+            return None;
+        };
+        Some((context, name.to_string()))
+    }
+
     /// The requirement items owned by the unique function named `function`,
     /// in admitted package order, with each original request index (FR-531,
     /// FR-395). The rows and value-validity facts are projected from the
     /// admitted package; this does not reconstruct them from source.
     #[must_use]
+    #[ix_trace_rs::string_edge]
     pub fn call_requirements(&self, function: &str) -> Vec<BareCallRequirement> {
         let mut owners = self
             .package
@@ -1813,6 +1924,12 @@ impl ReadIdentityRows {
         &self.source_object_operations
     }
 
+    /// The exact member identities, presence and checked value types aligned
+    /// with [`Self::source_objects`] and each object's members.
+    pub(crate) fn source_object_member_facts(&self) -> &[Vec<crate::SourceObjectMemberFacts>] {
+        &self.source_object_member_facts
+    }
+
     /// Original source-operation rows, with final anchor references.
     pub fn source_operations(&self) -> &[SelectedSourceOperationRow] {
         &self.source_operations
@@ -2063,7 +2180,7 @@ impl ReadIdentityRows {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "read-source-operation-rows",
             },
-            u128::from(work_bound),
+            work_bound,
         )?;
         let work_limit = u64::try_from(work_bound).unwrap_or(0);
         rows.selected_source_operations(package, work_limit)?;

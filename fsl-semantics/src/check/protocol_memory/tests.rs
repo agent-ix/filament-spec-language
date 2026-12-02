@@ -1,32 +1,35 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-219 and FR-220 at S3: memory defaults, weak joins, fences.
 
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_forms::{AccessOrdering, build_unit};
-use fsl_foundation::MemoryModelName;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::AccessOrdering;
+use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::check::{
-    AccessClass, CheckCause, CheckRefusal, CheckedAccess, CheckedGraph, PackageDeclarations,
-    ProtocolAnchorCause,
+    AccessClass, CheckCause, CheckedAccess, FslCheckedGraph, PackageDeclarations,
+    ProtocolAnchorCause, SemanticCheckRefusal,
 };
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
-    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
-    OperationParameterRecord, PopulationRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
+    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
+    PopulationRecord, ValueTypeRef,
 };
 use crate::model::intake::SelectedModel;
-use crate::model::normalize::{NormalizeOutcome, normalize};
+use crate::model::normalize::{normalize, NormalizeOutcome};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 
 #[allow(dead_code)]
 mod attempt_fixture {
     use crate as semantics;
     include!("../../../tests/fixtures/protocol_attempt.rs");
 }
-use attempt_fixture::{HEADER, m_actor_model};
+use attempt_fixture::{m_actor_model, HEADER};
 
 fn attempt(name: &str) -> String {
     format!(
@@ -56,8 +59,10 @@ fn protocol(run: &str) -> String {
 }
 
 fn assemble(declarations: &str) -> (String, PackageDeclarations) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -77,7 +82,7 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
     (text, assembled)
 }
 
-fn checks(declarations: &str) -> CheckedGraph {
+fn checks(declarations: &str) -> FslCheckedGraph {
     let (_, assembled) = assemble(declarations);
     assembled
         .check(
@@ -92,7 +97,7 @@ fn checks(declarations: &str) -> CheckedGraph {
 /// and tag.
 fn only_refusal(declarations: &str) -> (String, ProtocolAnchorCause, &'static str, String) {
     let (text, assembled) = assemble(declarations);
-    let found: Vec<CheckRefusal> = match assembled.check(
+    let found: Vec<SemanticCheckRefusal> = match assembled.check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
@@ -119,7 +124,7 @@ fn located<'t>(text: &'t str, cause: &ProtocolAnchorCause) -> &'t str {
     &text[span.start..span.end]
 }
 
-fn models(graph: &CheckedGraph) -> Vec<MemoryModelName> {
+fn models(graph: &FslCheckedGraph) -> Vec<MemoryModelName> {
     graph
         .protocol("Flow")
         .expect("the checked protocol")
@@ -541,8 +546,10 @@ fn classes(source: &str) -> Vec<(String, Option<AccessClass>, Option<AccessOrder
 }
 
 fn assemble_model(declarations: &str, model: SelectedModel) -> (String, PackageDeclarations) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -683,10 +690,10 @@ fn two_relaxed_stores_of_one_cell_check() {
         );
         let found = classes(&source);
         assert_eq!(found.len(), 2, "{memory}");
-        assert!(
-            found.iter().all(|(_, class, ordering)| class.is_none()
-                && *ordering == Some(AccessOrdering::Relaxed))
-        );
+        assert!(found
+            .iter()
+            .all(|(_, class, ordering)| class.is_none()
+                && *ordering == Some(AccessOrdering::Relaxed)));
     }
 }
 
@@ -864,11 +871,9 @@ fn atomicity_follows_the_written_ordering() {
     let ordered = atomic(&sb("", "ordering release", "ordering acquire"));
     let names: Vec<_> = ordered.iter().map(|(name, ..)| name.as_str()).collect();
     assert_eq!(names, ["Sx", "Ly", "Sy", "Lx"]);
-    assert!(
-        ordered
-            .iter()
-            .all(|(_, atomic, class)| *atomic && class.is_none())
-    );
+    assert!(ordered
+        .iter()
+        .all(|(_, atomic, class)| *atomic && class.is_none()));
 
     let unordered = atomic(&sb("", "ordering release", ""));
     for (name, atomic, class) in &unordered {

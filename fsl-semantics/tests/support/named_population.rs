@@ -17,11 +17,11 @@ use filament_exact::{Integer, Meter, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::{
-    CheckRefusal, CheckedGraph, PackageDeclarations, Reward, RewardEvaluationFailure,
-    RewardEvaluator,
+    PackageDeclarations, Reward, RewardEvaluationFailure, RewardEvaluator, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 struct PopulationFixtureRewardEvaluator;
@@ -193,7 +193,7 @@ pub struct Refused {
     /// The text at its region.
     pub at: String,
     /// The refusal, when S3 made it.
-    pub refusal: Option<CheckRefusal>,
+    pub refusal: Option<SemanticCheckRefusal>,
 }
 
 /// The checked unit and the packages it was checked against.
@@ -216,6 +216,7 @@ pub fn check_with_profiles(
     profiles: &str,
     declarations: &str,
 ) -> Result<Checked, Vec<Refused>> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document(archive);
     let packages = package_input([document.as_slice()]).unwrap();
     let text = format!(
@@ -228,6 +229,7 @@ pub fn check_with_profiles(
          {declarations}\n",
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1076"),
         "tc-1076.native",
         text.as_bytes(),

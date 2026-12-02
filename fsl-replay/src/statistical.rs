@@ -10,26 +10,30 @@
 
 use filament_exact::{CancelCause, Integer, Rational};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
-use fsl_eval::simulation::{ExpansionStop, RequiresBound, SampledStep};
-use fsl_foundation::selection::DefinitionRef;
+use fsl_eval::simulation::{Draw, ExpansionStop, RequiresBound, SampleEnd, SampledStep};
 use fsl_semantics::model::observation::AdmissionFailure;
+use ix_trace_rs::implements;
 
 use crate::proof_result::SymmetryRefusal;
-use crate::UndefinedEvaluation;
+use crate::{ProbabilityDocumentError, UndefinedEvaluation};
 
 mod result_reader;
 mod settle;
 mod witness;
 
-pub use result_reader::{verify_statistical_result_bound, StatisticalBoundReadError};
+pub use result_reader::{
+    read_statistical_verdict, verify_statistical_result_bound, StatisticalBoundReadError,
+    StatisticalVerdictRead, StatisticalVerdictReadError,
+};
 pub use settle::{
     settle_statistical, settle_statistical_refusal, NotStatisticalRequest, StatisticalRecord,
     SubjectLimits, UnsettledRefusal,
 };
 pub use witness::{
-    replay_sampled_witness, replay_timed_sampled_witness, SampledParity, SampledWitnessRefusal,
+    replay_sampled_witness, RecordedReading, SampledParity, SampledWitnessRefusal,
     SampledWitnessReplay, WitnessReadStop, WitnessReader, WitnessReading, WitnessReplay,
 };
 
@@ -333,7 +337,8 @@ pub enum Decision {
 }
 
 /// Why a completed test is undecided (FR-189).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
 pub enum UndecidedCause {
     /// The interval straddles the threshold: the true value lies within the
     /// indifference region.
@@ -341,6 +346,16 @@ pub enum UndecidedCause {
     /// A contract conjunction evaluated undecided during a sampled step
     /// (ADR-024 ST-10).
     UndecidedSuccessor,
+}
+
+impl UndecidedCause {
+    /// The cause's wire name, the `type` of its serialized form.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::IndifferenceRegion => "indifference-region",
+            Self::UndecidedSuccessor => "undecided-successor",
+        }
+    }
 }
 
 /// The sample on which a claim evaluated undefined (ADR-024 SV-11): the
@@ -456,6 +471,9 @@ pub struct TestProvenance {
     pub binding: Option<ModelInstance>,
     /// The reference `binding` names, which the wire spells (FR-410).
     pub reference: Option<filament_exact::ObjectReference>,
+    /// `reference` as the verdict writes it, spelled where the subject's
+    /// declarations are held; `None` when nothing spelled it.
+    pub binding_wire: Option<serde_json::Value>,
     /// The trace indices the test used.
     pub traces: TraceRange,
 }
@@ -501,8 +519,26 @@ pub enum WitnessValue {
 pub enum MeasureValue {
     /// The measure's value, in the reward's own unit for an `accumulate`.
     Value(Rational),
-    /// Activated with no end position: exceeds every finite threshold.
-    Censored,
+    /// Activated with no end position: exceeds every finite threshold. The
+    /// claim's finite window, when the producer recorded it.
+    Censored {
+        /// The finite step or time horizon that censored this measure.
+        horizon: Option<MeasureHorizon>,
+    },
+}
+
+/// The finite window that bounds a censored measure (FSpec FR-410).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MeasureHorizon {
+    /// A horizon measured in model steps.
+    Steps(u64),
+    /// A horizon measured in the model's declared time unit.
+    Time {
+        /// The exact finite time horizon.
+        value: Rational,
+        /// The declared time unit.
+        unit: String,
+    },
 }
 
 /// One sampled witness (FR-193; ADR-024 SV-6): a sample on the violating
@@ -516,10 +552,18 @@ pub struct SampledWitness {
     pub trace: u64,
     /// The sample's steps (FR-188), one per position after the first.
     pub steps: Vec<SampledStep>,
+    /// How the timed run ended after its last position (FSpec FR-410
+    /// "Sampled witness"); `None` for an untimed sample.
+    pub end: Option<SampleEnd>,
     /// The product of the steps' probabilities.
     pub path_probability: Rational,
     /// What the claim evaluated to on the sample.
     pub value: WitnessValue,
+    /// The sample's FSpec FR-410 spelling, or the first member with none,
+    /// written by [`crate::sampled_witness_wire`] while the sampled
+    /// subject's declarations are at hand. `None` on a witness no run over
+    /// a model subject spelled.
+    pub wire: Option<Result<serde_json::Value, crate::UnspelledMember>>,
 }
 
 /// A completed run's verdict (FR-192 `StatisticalVerdict`).
@@ -545,16 +589,21 @@ pub struct StatisticalVerdict {
     /// The sampled witnesses kept (FR-193): every undefined one, and up to
     /// `max_witnesses` others, the first in trace-index order across tests.
     pub witnesses: Vec<SampledWitness>,
+    /// The number of violating witnesses sampled, including those dropped by
+    /// the `max_witnesses` limit.
+    pub witnesses_found: u64,
 }
 
 impl StatisticalVerdict {
     /// Bytes the verdict adds to an encoded record beyond its fixed size:
     /// its tests, its provenance's tests and each witness with its steps,
-    /// selections, drawn values and rewards (FR-069-AC-4).
+    /// draws, drawn values and rewards, and the spelled JSON each witness
+    /// and test binding holds (FR-069-AC-4).
+    #[implements("FR-069-AC-4")]
     pub(crate) fn measured_bytes(&self) -> usize {
         let step = |step: &SampledStep| {
             size_of::<SampledStep>()
-                .saturating_add(step.choices.len().saturating_mul(size_of::<u32>()))
+                .saturating_add(step.draws.len().saturating_mul(size_of::<Draw>()))
                 .saturating_add(
                     step.random
                         .len()
@@ -563,14 +612,32 @@ impl StatisticalVerdict {
                 )
         };
         let witnesses = self.witnesses.iter().fold(0_usize, |bytes, witness| {
+            // A crossing end holds one more step, drawn for its rewards.
+            let crossing = match &witness.end {
+                Some(SampleEnd::Crossing(crossing)) => Some(crossing.as_ref()),
+                _ => None,
+            };
             let steps = witness
                 .steps
                 .iter()
+                .chain(crossing)
                 .fold(0_usize, |sum, each| sum.saturating_add(step(each)));
+            let spelled = match &witness.wire {
+                Some(Ok(wire)) => encoded_bytes(wire),
+                Some(Err(unspelled)) => unspelled.at.len(),
+                None => 0,
+            };
             bytes
                 .saturating_add(size_of::<SampledWitness>())
                 .saturating_add(steps)
+                .saturating_add(spelled)
         });
+        let bindings = self
+            .provenance
+            .tests
+            .iter()
+            .filter_map(|test| test.binding_wire.as_ref())
+            .fold(0_usize, |sum, wire| sum.saturating_add(encoded_bytes(wire)));
         self.tests
             .len()
             .saturating_mul(size_of::<TestResult>())
@@ -581,13 +648,34 @@ impl StatisticalVerdict {
                     .saturating_mul(size_of::<TestProvenance>()),
             )
             .saturating_add(witnesses)
+            .saturating_add(bindings)
     }
+}
+
+/// The length of `value`'s JSON encoding, counted without building it.
+fn encoded_bytes(value: &serde_json::Value) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    // The sink admits every write and a `Value`'s keys are strings.
+    serde_json::to_writer(&mut count, value).map_or(usize::MAX, |()| count.0)
 }
 
 /// Why a run stopped before its method completed (FR-191; ADR-024 SV-4).
 /// A stopped run carries no decision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StatisticalStop {
+    /// A reading over a dense idle tail is not decided over every
+    /// completion (FR-254 "Undecided completions").
+    IdleTailUndecided(IdleTailUndecided),
     /// A test would exceed a budget: the budget and the value it was set
     /// to; [`StatisticalLimit::setting`] names the member that raises it.
     Limit {
@@ -611,6 +699,8 @@ pub enum StatisticalStop {
     /// A sample's expansion stopped (ADR-024 ST-10), for example on the
     /// clause meter.
     Expansion(ExpansionStop),
+    /// A semantic family stopped independently of the meter.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The caller's `Cancel` handle was cancelled (FR-276).
     Cancelled(CancelCause),
     /// The bounded event's automaton would exceed FR-126's
@@ -621,6 +711,41 @@ pub enum StatisticalStop {
         /// The limit's value in the run.
         value: u64,
     },
+}
+
+/// Why a dense idle tail's completions are not decided (FSpec FR-420
+/// "Undecided completions").
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum IdleTailReason {
+    /// A predicate or `when` guard of the form reads a clock.
+    ClockPredicate,
+    /// A timed formula.
+    TimedFormula,
+}
+
+/// The `idle-tail-undecided` stop (FR-254 "Undecided completions"): the one
+/// record the sampler writes and the run, settlement and wire carry.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct IdleTailUndecided {
+    /// The canonical timed-state key at the idle tail's first position.
+    pub state: fsl_eval::simulation::StateKey,
+    /// Which kind of reading is not decided.
+    pub reason: IdleTailReason,
+}
+
+impl IdleTailUndecided {
+    /// The wire cause's name, which its writer and its reader share.
+    pub const CAUSE: &'static str = "idle-tail-undecided";
+}
+
+impl IdleTailReason {
+    /// The wire spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ClockPredicate => "clock-predicate",
+            Self::TimedFormula => "timed-formula",
+        }
+    }
 }
 
 /// Why a run is unsupported once sampling began (FR-189).
@@ -642,9 +767,10 @@ pub enum StatisticalUnsupported {
         /// Scheduled identity with no law.
         identity: filament_semantic_value::model_transition::ModelTransition,
     },
-    /// A local time-lock was reached before the timed sample horizon.
-    TimeLockedSample {
-        /// The time-locked state.
+    /// Two completions of a dense idle tail give different readings
+    /// (FR-254; wire `not-stochastic` with `idle_tail`).
+    NotStochasticIdleTail {
+        /// The idle tail's first timed state.
         state: fsl_eval::simulation::StateKey,
     },
 }
@@ -673,6 +799,26 @@ pub enum StatisticalOutcome {
     },
 }
 
+/// FR-875 "Profile boundary": what reading an `on each` claim's instance set
+/// found when statistical evidence was requested. No sample is drawn.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OnEachRead {
+    /// The subject has no initial state: the item settles `no-initial-state`,
+    /// before `no-instance` (FR-125 "Instancing").
+    NoInitialState,
+    /// The instance set is empty: the item settles `no-instance`.
+    NoInstance,
+    /// The set is not empty. FR-875 admits only exact evidence, so the item is
+    /// not yet implemented.
+    Unimplemented,
+    /// The request was cancelled while the set was read.
+    Cancelled(CancelCause),
+    /// FR-120's admission of the subject failed.
+    Admission(Box<AdmissionFailure>),
+    /// The claim or its populations could not be read.
+    Document(ProbabilityDocumentError),
+}
+
 /// Why EN-4 refuses a request with no outcome (FR-189 `StatisticalRefusal`).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum StatisticalRefusal {
@@ -699,6 +845,10 @@ pub enum StatisticalRefusal {
     /// expected-reward form (ADR-028 XF-4, XF-5, XF-7).
     #[error("this claim form is decided by exact evidence only")]
     ExactOnlyForm,
+    /// An `on each` claim, which no sample decides (FR-875 "Profile
+    /// boundary"), with what reading its instance set found.
+    #[error("an `on each` claim is not sampled: {0:?}")]
+    OnEach(Box<OnEachRead>),
     /// A claim that states no confidence parameters is decided by exact
     /// evidence only (ADR-024 PF-10).
     #[error("a claim with no confidence parameters is decided by exact evidence only")]
@@ -724,6 +874,10 @@ pub enum StatisticalRefusal {
     /// binding) pair.
     #[error("the request has no test to run")]
     NoTest,
+    /// The subject has an initial state but the claim's `over` type has no
+    /// admitted instance (FR-125 `NoInstance`).
+    #[error("the claim has no admitted instance")]
+    NoInstance,
     /// More tests than a test index (`u32`) counts.
     #[error("{count} tests exceed the test-index range")]
     TooManyTests {

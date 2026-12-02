@@ -5,6 +5,16 @@
 //! checker", item 6) and reads nothing of them from the document.
 
 use super::*;
+use ix_trace_rs::implements;
+
+mod elapsed_region;
+pub(in crate::probability_certificate) use elapsed_region::long_run::{
+    check as check_general_long_run, replay as replay_general_long_run,
+};
+
+pub(super) use elapsed_region::eligible as symbolic_eligible;
+
+pub(super) use elapsed_region::replay_subsystem;
 
 /// The checked claim's elapsed-quantile query.
 pub(super) struct Query<'a> {
@@ -47,6 +57,25 @@ pub(super) fn threshold(bound: &Bound) -> &Rational {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-203-AC-32", "FR-204-AC-21")]
+#[implements(
+    "FR-877-AC-1",
+    "FR-877-AC-3",
+    "FR-877-AC-4",
+    "FR-877-AC-7",
+    "FR-877-AC-8",
+    "FR-877-AC-9",
+    "FR-877-AC-11",
+    "FR-877-AC-15",
+    "FR-877-AC-16"
+)]
+#[implements(
+    "FR-921-AC-16",
+    "FR-921-AC-17",
+    "FR-921-AC-18",
+    "FR-921-AC-19",
+    "FR-921-AC-20"
+)]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -63,25 +92,52 @@ pub(super) fn check(
     let Some(query) = query(claim) else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
-    // FR-877: `<= c` is decided by the transform's minimum on the digital
-    // route; `>= c` by its maximum on the region route (its `M < c` is
-    // strict), certified by an `upper` document.
-    let (at_least, expected_route, optimization) = match &query.bound {
-        Bound::AtMost(_) => (
-            false,
-            TimedProbabilityRoute::Digital,
-            ProbabilityObjective::Minimum,
-        ),
-        Bound::AtLeast(_) => (
-            true,
-            TimedProbabilityRoute::Region,
-            ProbabilityObjective::Maximum,
-        ),
+    if symbolic_eligible(system, timed, claim) {
+        if document.cyclic_dtmc
+            || document.event.is_some()
+            || !document.failures.is_empty()
+            || document.reward.is_some()
+        {
+            return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        }
+        return elapsed_region::check(
+            system, timed, claim, bytes, document, scale, route, limits, cancel, meter, storage,
+        );
+    }
+    if route == TimedProbabilityRoute::Region {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    // FR-877: `<= c` normally uses the digital minimum and `>= c` the strict
+    // region maximum. A value-free conditional document may use region
+    // enumeration for `<= c` when digital route admission is unavailable.
+    let (at_least, expected_route) = match &query.bound {
+        Bound::AtMost(_) => {
+            let value_free = document.values.is_empty()
+                && document.ranking.is_empty()
+                && document.targets.is_empty();
+            (
+                false,
+                if value_free {
+                    route
+                } else {
+                    TimedProbabilityRoute::Digital
+                },
+            )
+        }
+        Bound::AtLeast(_) => (true, TimedProbabilityRoute::Region),
     };
-    if route != expected_route
-        || !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
-        || !claim.fairness.is_empty()
-    {
+    let workload = matches!(
+        claim.scheduler,
+        fsl_semantics::check::ProbScheduler::Workload(_)
+    );
+    let optimization = if workload {
+        ProbabilityObjective::Workload
+    } else if at_least {
+        ProbabilityObjective::Maximum
+    } else {
+        ProbabilityObjective::Minimum
+    };
+    if route != expected_route || !claim.fairness.is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if document.optimization != optimization
@@ -94,8 +150,32 @@ pub(super) fn check(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let (graph, terminals, activated) = enumerate(
-        system, claim, &query, timed, scale, limits, cancel, meter, storage,
+        system, claim, &query, timed, route, scale, limits, cancel, meter, storage,
     )?;
+    if activated.is_empty() {
+        if document.values.is_empty() && document.ranking.is_empty() {
+            return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
+                ProbabilityValueFreeAcceptance {
+                    document: bytes.to_vec().into_boxed_slice(),
+                    side: if at_least {
+                        ProbabilityBoundSide::AtLeast
+                    } else {
+                        ProbabilityBoundSide::AtMost
+                    },
+                },
+            ));
+        }
+        return Ok(rejected(
+            ProbabilityCertificateRule::InequalityFails,
+            graph.initial,
+        ));
+    }
+    if document.values.is_empty() && document.ranking.is_empty() {
+        return Ok(rejected(
+            ProbabilityCertificateRule::InequalityFails,
+            graph.initial,
+        ));
+    }
     let mut targets = terminals
         .iter()
         .filter(|(_, (_, within))| *within)
@@ -105,7 +185,141 @@ pub(super) fn check(
     if targets != document.targets {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let rewards = terminals
+    let rewards: BTreeMap<_, _> = terminals
+        .into_iter()
+        .map(|(key, (reward, _))| (key, reward))
+        .collect();
+    let certificate = ExactProbabilityCertificate {
+        values: document.values,
+    };
+    let (certificate_bound, reading, side) = if workload {
+        if at_least {
+            (
+                Bound::AtMost(query.q.clone()),
+                super::super::super::RewardValues::StrictUpper,
+                ProbabilityBoundSide::AtMost,
+            )
+        } else {
+            (
+                Bound::AtLeast(query.q.clone()),
+                super::super::super::RewardValues::Exact,
+                ProbabilityBoundSide::AtLeast,
+            )
+        }
+    } else if at_least {
+        (
+            Bound::AtMost(zero()),
+            super::super::super::RewardValues::StrictUpper,
+            ProbabilityBoundSide::AtMost,
+        )
+    } else {
+        (
+            Bound::AtLeast(zero()),
+            super::super::super::RewardValues::Exact,
+            ProbabilityBoundSide::AtLeast,
+        )
+    };
+    let mut checked = super::super::super::check_exact_terminal_rewards(
+        &graph,
+        &rewards,
+        &certificate,
+        optimization,
+        &certificate_bound,
+        reading,
+        side,
+        &activated,
+        super::super::super::TerminalOrder::Topological,
+        cancel,
+        &mut super::super::super::GraphWork::default(),
+    )
+    .map_err(ProbabilityDocumentError::Graph)?;
+    if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
+        accepted.document = Some(bytes.into());
+    }
+    Ok(checked)
+}
+
+/// Check a bounded probability comparison over a timed Steps or Elapsed
+/// measure by reconstructing its monitor and pricing the terminal event.
+#[implements("FR-204-AC-21")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_event(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    bytes: &[u8],
+    document: ProbabilityCertificateDocument,
+    timed: &TimedSystem<'_, '_>,
+    route: TimedProbabilityRoute,
+    scale: u64,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    use fsl_semantics::check::{Event, ProbForm, ProbScheduler};
+    let ProbForm::Probability {
+        bound,
+        event: Event::Compare { .. },
+    } = &claim.form
+    else {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    };
+    let expected = match bound {
+        Bound::AtLeast(_) => ProbabilityObjective::Minimum,
+        Bound::AtMost(_) => ProbabilityObjective::Maximum,
+    };
+    let optimization_admitted = if matches!(claim.scheduler, ProbScheduler::Workload(_)) {
+        super::workload_objective(document.optimization)
+    } else {
+        document.optimization == expected
+    };
+    if route != TimedProbabilityRoute::Digital
+        || !claim.fairness.is_empty()
+        || !optimization_admitted
+        || !document.ranking.is_empty()
+        || document.cyclic_dtmc
+        || document.event.is_some()
+        || !document.failures.is_empty()
+        || document.reward.is_some()
+    {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    let Some((_, watch)) = super::bounded_event(claim, scale, super::window_subdivisions()) else {
+        return Err(ProbabilityDocumentError::Unsupported);
+    };
+    let binding = claim_binding(system, claim)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?
+        .map(|binding| binding.reference);
+    let window = super::time_bound(claim, scale)?;
+    let mut terminals = BTreeMap::new();
+    let mut activated = BTreeSet::new();
+    let graph = super::enumerate_digital_deadline(
+        system,
+        timed,
+        claim,
+        binding.as_ref(),
+        None,
+        &watch,
+        window,
+        scale,
+        limits,
+        cancel,
+        meter,
+        storage,
+        &mut terminals,
+        &mut activated,
+        None,
+    )?;
+    let mut targets = terminals
+        .iter()
+        .filter(|(_, (_, holds))| *holds)
+        .map(|(key, _)| key.clone())
+        .collect::<Vec<_>>();
+    targets.sort();
+    if targets != document.targets {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    let rewards: BTreeMap<_, _> = terminals
         .into_iter()
         .map(|(key, (reward, _))| (key, reward))
         .collect();
@@ -116,24 +330,17 @@ pub(super) fn check(
         &graph,
         &rewards,
         &certificate,
-        optimization,
-        &if at_least {
-            Bound::AtMost(zero())
-        } else {
-            Bound::AtLeast(zero())
-        },
-        if at_least {
-            super::super::super::RewardValues::StrictUpper
-        } else {
-            super::super::super::RewardValues::Exact
-        },
-        if at_least {
-            ProbabilityBoundSide::AtLeast
-        } else {
-            ProbabilityBoundSide::AtMost
+        document.optimization,
+        bound,
+        super::super::super::RewardValues::Exact,
+        match bound {
+            Bound::AtLeast(_) => super::super::super::ProbabilityBoundSide::AtLeast,
+            Bound::AtMost(_) => super::super::super::ProbabilityBoundSide::AtMost,
         },
         &activated,
+        super::super::super::TerminalOrder::Topological,
         cancel,
+        &mut super::super::super::GraphWork::default(),
     )
     .map_err(ProbabilityDocumentError::Graph)?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
@@ -147,11 +354,20 @@ pub(super) fn check(
 /// every activated state. `<= c` is enumerated over the digital route and
 /// `>= c` over the region route, whose `M < c` is strict.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[implements("FR-203-AC-32", "FR-204-AC-21")]
+#[implements(
+    "FR-921-AC-16",
+    "FR-921-AC-17",
+    "FR-921-AC-18",
+    "FR-921-AC-19",
+    "FR-921-AC-20"
+)]
 fn enumerate(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     query: &Query<'_>,
     timed: &TimedSystem<'_, '_>,
+    route: TimedProbabilityRoute,
     scale: u64,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -175,13 +391,21 @@ fn enumerate(
     let watch = Watch::Elapsed(ElapsedWatch {
         from: query.from,
         until: query.until,
-        q: query.q.clone(),
+        q: if matches!(
+            claim.scheduler,
+            fsl_semantics::check::ProbScheduler::Workload(_)
+        ) {
+            zero()
+        } else {
+            query.q.clone()
+        },
         threshold: threshold_units,
         strict: at_least,
+        event_at_least: None,
     });
     let mut terminals = BTreeMap::new();
     let mut activated = BTreeSet::new();
-    let graph = if at_least {
+    let graph = if route == TimedProbabilityRoute::Region {
         enumerate_region_deadline(
             system,
             timed,
@@ -197,6 +421,7 @@ fn enumerate(
             storage,
             &mut terminals,
             &mut activated,
+            false,
         )?
     } else {
         enumerate_digital_deadline(
@@ -204,6 +429,7 @@ fn enumerate(
             timed,
             claim,
             binding.as_ref(),
+            None,
             &watch,
             window,
             scale,
@@ -212,6 +438,8 @@ fn enumerate(
             meter,
             storage,
             &mut terminals,
+            &mut activated,
+            None,
         )?
     };
     Ok((graph, terminals, activated))
@@ -228,6 +456,14 @@ fn enumerate(
 /// `<= c` is refuted when the counted mass exceeds `(1 - q)` of the decided
 /// mass (the transform's minimum is negative); `>= c` when it is positive and
 /// reaches `q` of the decided mass (the transform's maximum is not negative).
+#[implements("FR-203-AC-32")]
+#[implements(
+    "FR-877-AC-2",
+    "FR-877-AC-4",
+    "FR-877-AC-8",
+    "FR-877-AC-9",
+    "FR-877-AC-13"
+)]
 pub(super) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -235,6 +471,7 @@ pub(super) fn replay(
     witness: &super::super::super::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
 ) -> Result<
     super::super::super::ProbabilityWitnessReplay,
     super::super::super::ProbabilityWitnessError,
@@ -255,21 +492,30 @@ pub(super) fn replay(
         _ => unsupported(),
     };
     let at_least = matches!(query.bound, Bound::AtLeast(_));
-    if !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
-        || !claim.fairness.is_empty()
-    {
+    if !claim.fairness.is_empty() {
         return Err(unsupported());
     }
-    let timed = TimedSystem::new(system, &claim.subject.alias).map_err(|_| unsupported())?;
-    let region = region_route(&timed, claim);
-    if region != at_least {
+    let timed = TimedSystem::for_subject(system, &claim.subject).map_err(|_| unsupported())?;
+    let route = super::admission::certificate_route(
+        system,
+        &timed,
+        claim,
+        ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+        cancel,
+    )
+    .map_err(from_document)?;
+    if symbolic_eligible(system, &timed, claim) {
+        return elapsed_region::replay_paths(system, &timed, claim, witness, limits, cancel, work);
+    }
+    if !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every) {
         return Err(unsupported());
     }
-    let route = if region {
-        TimedProbabilityRoute::Region
-    } else {
-        TimedProbabilityRoute::Digital
-    };
+    if route == TimedProbabilityRoute::Region {
+        return Err(unsupported());
+    }
+    if (route == TimedProbabilityRoute::Region) != at_least {
+        return Err(unsupported());
+    }
     let scale = certificate_scale(system, &timed, claim, route).map_err(from_document)?;
     let reference = claim_binding(system, claim)
         .map_err(|_| unsupported())?
@@ -278,14 +524,14 @@ pub(super) fn replay(
         return Err(Error::Refused);
     }
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let mut meter =
-        filament_exact::Meter::new(document_limits.accounting).with_cancel(cancel.clone());
+    let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
     let (graph, terminals, _) = enumerate(
         system,
         claim,
         query,
         &timed,
+        route,
         scale,
         document_limits,
         cancel,
@@ -323,12 +569,33 @@ pub(super) fn replay(
         &BTreeMap::new(),
         &payoff,
         &sequences,
+        // Every scheduler picks the tied identities, so no two runs of one
+        // policy share their keys.
+        &mut |_, _| Ok(false),
         limits.max_rational_bits,
         cancel,
     )?
     else {
         return Ok(Replay::Parity);
     };
+    // The graph prices the keys; the stated delays have to run them.
+    let subject = super::run::RunSubject {
+        system,
+        timed: &timed,
+        claim,
+        binding: reference.as_ref(),
+        activation_binding: None,
+        route,
+        grid: scale,
+        bound: time_units(&query.within, scale).ok_or_else(unsupported)?,
+        window_horizon: None,
+        steps: None,
+    };
+    if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)
+        .map_err(from_document)?
+    {
+        return Ok(Replay::Parity);
+    }
     let mut validated = witness.clone();
     validated.paths = kept
         .into_iter()

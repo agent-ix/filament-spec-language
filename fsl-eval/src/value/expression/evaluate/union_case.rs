@@ -14,7 +14,10 @@ use filament_exact::{CollectionType, IntegerInterval, ScalarLimits};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::union_fixture as fixture;
-use fsl_semantics::check::{scope_with, CheckedBody, PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::{
+    scope_with, NodeId as SourceNodeId, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
+};
+use fsl_semantics::CheckedBody;
 use ix_trace_rs::trace;
 
 /// The model object type `T` that `Holder` references; the kernel
@@ -33,7 +36,7 @@ fn world() -> World {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
             [crate::test_ids::declared_type()],
@@ -49,7 +52,7 @@ fn world() -> World {
     )
     .expect("the empty fixture package checks");
     World {
-        scope: scope_with(fixture::types(object_type()), Vec::new()),
+        scope: scope_with(fixture::types(object_type()), Vec::new()).evaluator_view(),
         graph,
     }
 }
@@ -61,39 +64,40 @@ fn int(number: i64) -> Value {
 /// The nodes of a body being built, operands before the nodes naming them
 /// and the root last.
 #[derive(Default)]
-struct Nodes(Vec<(NodeKind<fsl_semantics::check::NodeId>, ValueType)>);
+struct Nodes(Vec<(NodeKind<SourceNodeId>, ValueType)>);
 
 impl Nodes {
-    fn push(
-        &mut self,
-        kind: NodeKind<fsl_semantics::check::NodeId>,
-        value_type: ValueType,
-    ) -> NodeId {
+    fn push(&mut self, kind: NodeKind<SourceNodeId>, value_type: ValueType) -> SourceNodeId {
         self.0.push((kind, value_type));
         CheckedBody::id_at(self.0.len() - 1)
     }
 
-    fn literal(&mut self, value: Value, value_type: ValueType) -> NodeId {
+    fn literal(&mut self, value: Value, value_type: ValueType) -> SourceNodeId {
         self.push(NodeKind::Literal(CheckedLiteral(value)), value_type)
     }
 
-    fn int(&mut self, number: i64) -> NodeId {
+    fn int(&mut self, number: i64) -> SourceNodeId {
         self.literal(int(number), ValueType::Integer)
     }
 
-    fn boolean(&mut self, value: bool) -> NodeId {
+    fn boolean(&mut self, value: bool) -> SourceNodeId {
         self.literal(Value::Boolean(value), ValueType::Boolean)
     }
 
-    fn local(&mut self, slot: Slot, value_type: ValueType) -> NodeId {
+    fn local(&mut self, slot: Slot, value_type: ValueType) -> SourceNodeId {
         self.push(NodeKind::Local(slot), value_type)
     }
 
-    fn integer_local(&mut self, slot: Slot) -> NodeId {
+    fn integer_local(&mut self, slot: Slot) -> SourceNodeId {
         self.local(slot, ValueType::Integer)
     }
 
-    fn arithmetic(&mut self, operator: Arithmetic, left: NodeId, right: NodeId) -> NodeId {
+    fn arithmetic(
+        &mut self,
+        operator: Arithmetic,
+        left: SourceNodeId,
+        right: SourceNodeId,
+    ) -> SourceNodeId {
         self.push(
             NodeKind::Arithmetic(operator, left, right),
             ValueType::Integer,
@@ -101,7 +105,12 @@ impl Nodes {
     }
 
     /// `union::member(arguments)`, `member` the position in declared order.
-    fn construct(&mut self, union: &str, member: usize, arguments: Vec<NodeId>) -> NodeId {
+    fn construct(
+        &mut self,
+        union: &str,
+        member: usize,
+        arguments: Vec<SourceNodeId>,
+    ) -> SourceNodeId {
         self.push(
             NodeKind::UnionValue {
                 declaration: fixture::handle(union),
@@ -113,7 +122,7 @@ impl Nodes {
     }
 
     /// `Shape::Empty`, `Shape::Circle(r)` or `Shape::Rect(w, h)`.
-    fn shape(&mut self, member: &str, payload: &[i64]) -> NodeId {
+    fn shape(&mut self, member: &str, payload: &[i64]) -> SourceNodeId {
         let arguments = payload.iter().map(|number| self.int(*number)).collect();
         let position = ["Empty", "Circle", "Rect"]
             .iter()
@@ -125,10 +134,10 @@ impl Nodes {
     fn case(
         &mut self,
         union: &str,
-        scrutinee: NodeId,
-        arms: Vec<CaseArm<fsl_semantics::check::NodeId>>,
+        scrutinee: SourceNodeId,
+        arms: Vec<CaseArm<SourceNodeId>>,
         result: ValueType,
-    ) -> NodeId {
+    ) -> SourceNodeId {
         self.push(
             NodeKind::Case {
                 scrutinee,
@@ -144,8 +153,8 @@ impl Nodes {
     }
 }
 
-fn arm(member: usize, binders: Vec<Slot>, body: NodeId) -> CaseArm<fsl_semantics::check::NodeId> {
-    CaseArm::<fsl_semantics::check::NodeId> {
+fn arm(member: usize, binders: Vec<Slot>, body: SourceNodeId) -> CaseArm<SourceNodeId> {
+    CaseArm::<SourceNodeId> {
         member,
         names: binders.iter().map(|slot| format!("b{slot}")).collect(),
         binders,
@@ -155,7 +164,7 @@ fn arm(member: usize, binders: Vec<Slot>, body: NodeId) -> CaseArm<fsl_semantics
 
 /// `area`'s arms: `Empty` is 0, `Circle(r)` is `3 * (r * r)`, `Rect(w, h)`
 /// is `w * h`. The binders take slots 0, then 1 and 2.
-fn area_arms(nodes: &mut Nodes) -> Vec<CaseArm<fsl_semantics::check::NodeId>> {
+fn area_arms(nodes: &mut Nodes) -> Vec<CaseArm<SourceNodeId>> {
     let empty = nodes.int(0);
     let three = nodes.int(3);
     let (r, r_again) = (nodes.integer_local(0), nodes.integer_local(0));
@@ -171,7 +180,7 @@ fn area_arms(nodes: &mut Nodes) -> Vec<CaseArm<fsl_semantics::check::NodeId>> {
 }
 
 /// `area(<shape>)`: the case over the scrutinee `shape` builds.
-fn area(shape: impl FnOnce(&mut Nodes) -> NodeId) -> CheckedBody {
+fn area(shape: impl FnOnce(&mut Nodes) -> SourceNodeId) -> CheckedBody {
     let mut nodes = Nodes::default();
     let scrutinee = shape(&mut nodes);
     let arms = area_arms(&mut nodes);
@@ -187,14 +196,15 @@ fn run(
 ) -> (Result<Evaluation, InternalFault>, Meter) {
     let objects = ObjectEnvironment::default();
     let mut meter = Meter::new(limits);
+    let evaluator_body = body.evaluator_view();
     let result = Machine::new(
         &world.scope,
         &world.graph,
         &objects,
         &mut meter,
-        world.graph.dispatch_tables(),
+        world.graph.evaluator_dispatch_tables(),
     )
-    .run(body.root(), slots, Vec::new());
+    .run(evaluator_body.root(), slots, Vec::new());
     (result, meter)
 }
 
@@ -312,7 +322,7 @@ fn a_case_in_an_arm_body_evaluates_its_inner_arm() {
 
 /// The sum `sum<Small>(x in q: x)` over `q` holding `2, 2`, `Small` being
 /// `Integer[0, 3]`: a running total of 4 leaves the domain.
-fn small_sum(nodes: &mut Nodes) -> NodeId {
+fn small_sum(nodes: &mut Nodes) -> SourceNodeId {
     let elements = vec![nodes.int(2), nodes.int(2)];
     let sequence = CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None);
     let collection = nodes.push(
@@ -597,7 +607,7 @@ fn tree_sum(depth: usize, tree: Value) -> CheckedBody {
     let tree_type = fixture::union_type("Tree");
     let option = ValueType::option(tree_type.clone());
     let mut nodes = Nodes::default();
-    let mut below: Option<NodeId> = None;
+    let mut below: Option<SourceNodeId> = None;
     for level in (0..depth).rev() {
         let scrutinee = if level == 0 {
             nodes.literal(tree.clone(), tree_type.clone())
@@ -747,7 +757,7 @@ fn collections_of_unions_order_dedupe_and_count_by_the_union_key() {
 
 /// `isRect(s)`: `case s { Empty: false; Circle(r): false; Rect(w, h): true }`
 /// over the value in slot `subject`, whose binders take the slots after it.
-fn is_rect(nodes: &mut Nodes, subject: Slot) -> NodeId {
+fn is_rect(nodes: &mut Nodes, subject: Slot) -> SourceNodeId {
     let scrutinee = nodes.local(subject, fixture::union_type("Shape"));
     let (empty, circle, rect) = (
         nodes.boolean(false),
@@ -767,7 +777,7 @@ fn is_rect(nodes: &mut Nodes, subject: Slot) -> NodeId {
 }
 
 /// The `Sequence<Shape>` `[Empty, Rect(2, 3), Rect(2, 3)]`.
-fn shape_sequence(nodes: &mut Nodes) -> NodeId {
+fn shape_sequence(nodes: &mut Nodes) -> SourceNodeId {
     let elements = vec![
         nodes.shape("Empty", &[]),
         nodes.shape("Rect", &[2, 3]),

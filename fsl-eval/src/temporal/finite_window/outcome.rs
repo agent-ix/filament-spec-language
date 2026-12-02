@@ -2,8 +2,8 @@
 //! What the finite-window evaluator returns (FR-501 "Outputs", "Result
 //! report").
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Incomplete;
-use fsl_semantics::check::FormulaNodeId;
 
 use super::cover::ClockCover;
 use super::trace::LowerBoundary;
@@ -107,6 +107,8 @@ pub enum WindowVerdict {
     Undefined(UndefinedEvaluation),
     /// The work budget ran out; no truth value (FR-327 "Work").
     Incomplete(Incomplete),
+    /// A semantic family result was incomplete independently of the meter.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// An aggregate window exceeded `monitor.max_window_values`.
     WindowLimitReached(crate::temporal::window::WindowLimitReached),
     /// An `on each` guard cannot be established at `at`: an incomplete

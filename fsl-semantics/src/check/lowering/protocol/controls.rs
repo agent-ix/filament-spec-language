@@ -30,12 +30,14 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Integer, NodeKey};
-use fsl_forms::{AnchorSite, JoinPolicy, Outstanding, ProtocolNodeKind};
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use fsl_forms::{AnchorSite, JoinPolicy, Outstanding};
+use ix_trace_rs::implements;
 
-use super::super::{Binder, Binders, Lowering, NodeRef, fault};
+use super::super::{fault, Binder, Binders, Lowering, NodeRef};
 use super::{
-    ProtocolInput, ProtocolSite, RelatedSide, checked_slot_names, empty_group, identifier, member,
-    protocol_location, protocol_site, sorted,
+    checked_slot_names, empty_group, identifier, member, protocol_location, protocol_site, sorted,
+    ProtocolInput, ProtocolSite, RelatedSide,
 };
 use crate::check::family::OccurrenceRole;
 use crate::check::ir::CheckedBody;
@@ -46,7 +48,7 @@ use crate::check::node_key::{
 use crate::check::protocol_clause::{CheckedControl, CheckedControlTree, ProtocolNodeId};
 use crate::check::protocol_obligation::CheckedCommit;
 use crate::check::protocol_slots::CheckedNodeBody;
-use crate::check::refusal::{CheckRefusal, KeyFault};
+use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::value::member::Member;
 
 /// The nodes one protocol `attempt` names, which are keyed after the
@@ -127,11 +129,12 @@ impl Lowering<'_> {
     /// The control nodes of `protocol`'s `run` tree (FR-466 "Control
     /// layouts"), each declared at `P`, `run` and the names from the root
     /// down, with the root's key and the binders readable after it.
+    #[implements("FR-1048-AC-2")]
     pub(super) fn run_nodes(
         &mut self,
         protocol: &ProtocolInput<'_>,
         inputs: &RunInputs<'_>,
-    ) -> Result<Run, CheckRefusal> {
+    ) -> Result<Run, SemanticCheckRefusal> {
         let name = protocol.form.name.name.as_str();
         let checked = protocol.checked;
         let tree = &checked.controls;
@@ -163,15 +166,17 @@ impl Lowering<'_> {
             .zip(&checked.resolved_anchors)
         {
             match anchor.site {
-                AnchorSite::ReceiveOf | AnchorSite::EffectOf | AnchorSite::AwaitAfter => {
+                AnchorSite::ReceiveOf
+                | AnchorSite::EffectOf
+                | AnchorSite::AwaitAfter
+                | AnchorSite::EventFor => {
                     controls
                         .anchored
                         .insert(ProtocolNodeId(anchor.owner), *target);
                 }
                 // These anchors name a `compensate` template's own members,
                 // which the protocol clause carries.
-                AnchorSite::EventFor | AnchorSite::CompensateFor | AnchorSite::CompensateCommit => {
-                }
+                AnchorSite::CompensateFor | AnchorSite::CompensateCommit => {}
             }
         }
 
@@ -276,6 +281,7 @@ impl Lowering<'_> {
 
     /// The operator of the control `node` and its arguments, in the order of
     /// FR-466 "Control layouts". `keys` holds every control keyed so far.
+    #[implements("FR-1048-AC-2")]
     fn control_arguments(
         &mut self,
         controls: &Controls<'_, '_>,
@@ -283,7 +289,7 @@ impl Lowering<'_> {
         keys: &BTreeMap<ProtocolNodeId, NodeRef>,
         compensations: &BTreeMap<usize, NodeKey>,
         location: &filament_semantic_value::location::ExpressionLocation,
-    ) -> Result<(&'static str, Vec<MemberTerm>), CheckRefusal> {
+    ) -> Result<(&'static str, Vec<MemberTerm>), SemanticCheckRefusal> {
         let protocol = controls.protocol;
         let form = protocol.form;
         let checked = protocol.checked;
@@ -469,11 +475,18 @@ impl Lowering<'_> {
             }
             ProtocolNodeKind::Event => {
                 let constraint = self.control_body(controls, node, entry, true, location)?;
+                let compensation = match controls.template_of(node) {
+                    Some(index) => BindingValue::Group(GroupTerm::references([compensations
+                        .get(&index)
+                        .cloned()
+                        .ok_or_else(unchecked)?])),
+                    None => empty_group(),
+                };
                 (
                     "event",
                     vec![
                         role(declaration.role.as_ref().map(|role| role.name.as_str()))?,
-                        MemberTerm::binding("compensation", empty_group()),
+                        MemberTerm::binding("compensation", compensation),
                         binder()?,
                         related,
                         MemberTerm::bound("constraint", constraint),
@@ -577,7 +590,7 @@ impl Lowering<'_> {
         control: &CheckedControl,
         keys: &BTreeMap<ProtocolNodeId, NodeRef>,
         location: &filament_semantic_value::location::ExpressionLocation,
-    ) -> Result<Vec<MemberTerm>, CheckRefusal> {
+    ) -> Result<Vec<MemberTerm>, SemanticCheckRefusal> {
         let unchecked = || fault(location, KeyFault::UncheckedProtocolFact);
         let form = protocol
             .form
@@ -677,7 +690,7 @@ impl Lowering<'_> {
         entry: &BTreeSet<usize>,
         keys: &BTreeMap<ProtocolNodeId, NodeRef>,
         location: &filament_semantic_value::location::ExpressionLocation,
-    ) -> Result<Vec<MemberTerm>, CheckRefusal> {
+    ) -> Result<Vec<MemberTerm>, SemanticCheckRefusal> {
         let unchecked = || fault(location, KeyFault::UncheckedProtocolFact);
         let protocol = controls.protocol;
         let form = protocol
@@ -745,7 +758,7 @@ impl Lowering<'_> {
         entry: &BTreeSet<usize>,
         keys: &BTreeMap<ProtocolNodeId, NodeRef>,
         location: &filament_semantic_value::location::ExpressionLocation,
-    ) -> Result<Vec<MemberTerm>, CheckRefusal> {
+    ) -> Result<Vec<MemberTerm>, SemanticCheckRefusal> {
         let unchecked = || fault(location, KeyFault::UncheckedProtocolFact);
         let protocol = controls.protocol;
         let form = protocol
@@ -841,7 +854,7 @@ impl Lowering<'_> {
         visible: &[CheckedBody],
         entry: &BTreeSet<usize>,
         location: &filament_semantic_value::location::ExpressionLocation,
-    ) -> Result<BindingValue, CheckRefusal> {
+    ) -> Result<BindingValue, SemanticCheckRefusal> {
         let mut nodes = Vec::with_capacity(visible.len());
         for body in visible {
             match self.scoped_body(controls, body, entry, location)? {
@@ -898,7 +911,7 @@ impl Lowering<'_> {
         node: ProtocolNodeId,
         entry: &BTreeSet<usize>,
         location: &filament_semantic_value::location::ExpressionLocation,
-    ) -> Result<MemberTerm, CheckRefusal> {
+    ) -> Result<MemberTerm, SemanticCheckRefusal> {
         let unchecked = || fault(location, KeyFault::UncheckedProtocolFact);
         let mut readable = entry.clone();
         if let Some(own) = controls.own.get(&node) {
@@ -1015,7 +1028,7 @@ impl Lowering<'_> {
         body: &CheckedBody,
         entry: &BTreeSet<usize>,
         location: &filament_semantic_value::location::ExpressionLocation,
-    ) -> Result<LeafTerm, CheckRefusal> {
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
         let unchecked = || fault(location, KeyFault::UncheckedProtocolFact);
         let scope = entry
             .iter()
@@ -1035,7 +1048,7 @@ impl Lowering<'_> {
         entry: &BTreeSet<usize>,
         own: bool,
         location: &filament_semantic_value::location::ExpressionLocation,
-    ) -> Result<LeafTerm, CheckRefusal> {
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
         let unchecked = || fault(location, KeyFault::UncheckedProtocolFact);
         let body = controls.bodies.get(&node).ok_or_else(unchecked)?;
         let mut scope = entry
@@ -1150,8 +1163,9 @@ impl AwaitParts {
 }
 
 impl Controls<'_, '_> {
-    /// The index of the compensation template the `await` `node` is anchored
+    /// The index of the compensation template the event or `await` `node` is anchored
     /// at, if its anchor is a template rather than a control.
+    #[implements("FR-1048-AC-2")]
     fn template_of(&self, node: ProtocolNodeId) -> Option<usize> {
         let target = self.anchored.get(&node)?;
         let declaration = self.protocol.form.declarations.get(target.0)?;
@@ -1180,7 +1194,8 @@ impl Controls<'_, '_> {
     /// compensation anchor, the template's forward effect and commit
     /// control). A cycle is
     /// a fact S3 refused (FSpec FR-464 "Derived causal relation").
-    fn build_order(&self) -> Result<Vec<ProtocolNodeId>, CheckRefusal> {
+    #[implements("FR-1048-AC-2")]
+    fn build_order(&self) -> Result<Vec<ProtocolNodeId>, SemanticCheckRefusal> {
         let tree = &self.protocol.checked.controls;
         let unchecked = || fault(&self.protocol.location(), KeyFault::UncheckedProtocolFact);
         let root = tree.root().ok_or_else(unchecked)?;

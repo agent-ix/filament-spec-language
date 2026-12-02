@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{
-    Constraint, Edge, EdgeLabel, Graph, Identity, Obligation, Strength, Vertex,
+    Constraint, Edge, EdgeLabel, Graph, GraphView, Identity, Obligation, Strength, Vertex,
 };
 use fsl_eval::simulation::model::ModelSystem;
 
@@ -63,8 +63,8 @@ pub(crate) fn fairness_constraints(
 
 /// The breadth-first tree path to `at`: the initial state it starts from and
 /// the edges that first discovered each state on the way.
-pub(super) fn tree_path<S, T, F>(
-    graph: &RetainedGraph<S, T, F>,
+pub(super) fn tree_path<S, T, F, R>(
+    graph: &RetainedGraph<S, T, F, R>,
     at: ProductStateId,
 ) -> (ProductStateId, Vec<&RetainedEdge<T>>) {
     let mut discovered_by: BTreeMap<ProductStateId, &RetainedEdge<T>> = BTreeMap::new();
@@ -87,12 +87,93 @@ pub(super) fn tree_path<S, T, F>(
 /// One graph as the fairness kernels read it: vertices and edges of the
 /// retained states, the model states' enabled identities, the automaton's
 /// acceptance sets and the clause's constraints.
-pub(crate) struct FairModel {
-    pub(crate) graph: Graph,
+pub(crate) struct FairModel<G = Graph> {
+    pub(crate) graph: G,
     pub(crate) constraints: Vec<Constraint>,
 }
 
-impl FairModel {
+/// A fairness view over a retained product graph. Edge labels and per-state
+/// enabled identities are indexed separately; adjacency remains in the
+/// product graph instead of being copied into a second graph.
+pub(crate) struct RetainedFairGraph<'a, S, T, F, R> {
+    graph: &'a RetainedGraph<S, T, F, R>,
+    labels: Vec<EdgeLabel>,
+    enabled: Vec<BTreeSet<Identity>>,
+    acceptance: Vec<BTreeSet<Vertex>>,
+}
+
+impl<'a, S, T, F, R> RetainedFairGraph<'a, S, T, F, R> {
+    pub(crate) fn new(
+        graph: &'a RetainedGraph<S, T, F, R>,
+        labels: Vec<EdgeLabel>,
+        enabled: Vec<BTreeSet<Identity>>,
+        acceptance: Vec<BTreeSet<Vertex>>,
+    ) -> Self {
+        Self {
+            graph,
+            labels,
+            enabled,
+            acceptance,
+        }
+    }
+}
+
+#[doc(hidden)]
+pub struct RetainedFairEdges<'a, T> {
+    edges: &'a [RetainedEdge<T>],
+    indices: std::slice::Iter<'a, usize>,
+    labels: &'a [EdgeLabel],
+}
+
+impl<T> Iterator for RetainedFairEdges<'_, T> {
+    type Item = Edge;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let index = *self.indices.next()?;
+        let edge = self.edges.get(index)?;
+        Some(Edge {
+            target: Vertex::new(edge.target.index()),
+            label: *self.labels.get(edge.transition)?,
+        })
+    }
+}
+
+impl<S, T, F, R> GraphView for RetainedFairGraph<'_, S, T, F, R> {
+    type Edges<'a>
+        = RetainedFairEdges<'a, T>
+    where
+        Self: 'a;
+
+    fn vertex_count(&self) -> usize {
+        self.graph.states().len()
+    }
+
+    fn edges_from(&self, vertex: Vertex) -> Self::Edges<'_> {
+        RetainedFairEdges {
+            edges: self.graph.edges(),
+            indices: self
+                .graph
+                .outgoing_indices(ProductStateId(vertex.index()))
+                .iter(),
+            labels: &self.labels,
+        }
+    }
+
+    fn enabled(&self, vertex: Vertex) -> Option<&BTreeSet<Identity>> {
+        self.enabled.get(vertex.index())
+    }
+
+    fn acceptance_sets(&self) -> &[BTreeSet<Vertex>] {
+        &self.acceptance
+    }
+}
+
+impl<G: GraphView> FairModel<G> {
+    /// The graph's vertices in discovery order.
+    pub(crate) fn vertices(&self) -> impl Iterator<Item = Vertex> {
+        (0..self.graph.vertex_count()).map(Vertex::new)
+    }
+
     /// The retained edges of a walk over the graph, each as its source and
     /// its position among the source's edges (the graph's edges are added in
     /// the retained graph's canonical successor order). A parallel edge with
@@ -105,8 +186,7 @@ impl FairModel {
             .map(|(source, edge)| {
                 self.graph
                     .edges_from(*source)
-                    .iter()
-                    .position(|held| held == edge)
+                    .position(|held| held == *edge)
                     .map(|position| (ProductStateId(source.index()), position))
                     .ok_or_else(|| fault("a-walk-edge-is-a-graph-edge"))
             })
@@ -183,8 +263,8 @@ impl FairModel {
             if vertex != from && open.discharged_by_vertex(self, vertex) {
                 consider(reached, (vertex, None));
             }
-            for (position, edge) in self.graph.edges_from(vertex).iter().enumerate() {
-                if !inside.keeps(edge) {
+            for (position, edge) in self.graph.edges_from(vertex).enumerate() {
+                if !inside.keeps(&edge) {
                     continue;
                 }
                 if open.discharged_by_edge(self, edge.label) {
@@ -241,8 +321,8 @@ impl FairModel {
             .map(|(vertex, position)| {
                 self.graph
                     .edges_from(*vertex)
-                    .get(*position)
-                    .map(|edge| (*vertex, *edge))
+                    .nth(*position)
+                    .map(|edge| (*vertex, edge))
             })
             .collect()
     }
@@ -260,8 +340,8 @@ impl FairModel {
         let mut seen: BTreeSet<Vertex> = BTreeSet::from([from]);
         let mut queue = VecDeque::from([from]);
         while let Some(vertex) = queue.pop_front() {
-            for (position, edge) in self.graph.edges_from(vertex).iter().enumerate() {
-                if !inside.keeps(edge) {
+            for (position, edge) in self.graph.edges_from(vertex).enumerate() {
+                if !inside.keeps(&edge) {
                     continue;
                 }
                 if edge.target == entry {
@@ -312,7 +392,7 @@ impl Open {
     /// The obligations of the component `inside`: a strong constraint
     /// enabled at no state of it, and a visibility constraint whose loads no
     /// kept edge of it takes, have none.
-    fn of(model: &FairModel, inside: &Inside<'_>) -> Self {
+    fn of<G: GraphView>(model: &FairModel<G>, inside: &Inside<'_>) -> Self {
         let owed = |constraint: &Constraint| match constraint.obligation() {
             Obligation::Enablement(Strength::Weak) => true,
             Obligation::Enablement(Strength::Strong) => inside.component.iter().any(|vertex| {
@@ -326,8 +406,7 @@ impl Open {
                 model
                     .graph
                     .edges_from(*vertex)
-                    .iter()
-                    .any(|edge| inside.keeps(edge) && constraint.is_owed_by(edge.label))
+                    .any(|edge| inside.keeps(&edge) && constraint.is_owed_by(edge.label))
             }),
         };
         Self {
@@ -349,7 +428,7 @@ impl Open {
     /// Whether `vertex` discharges the obligation of `constraint`: a weak
     /// constraint is disabled there. A strong constraint is never discharged
     /// by a state.
-    fn disabled_at(model: &FairModel, constraint: usize, vertex: Vertex) -> bool {
+    fn disabled_at<G: GraphView>(model: &FairModel<G>, constraint: usize, vertex: Vertex) -> bool {
         match (
             model.constraints.get(constraint),
             model.graph.enabled(vertex),
@@ -363,7 +442,7 @@ impl Open {
         }
     }
 
-    fn discharged_by_vertex(&self, model: &FairModel, vertex: Vertex) -> bool {
+    fn discharged_by_vertex<G: GraphView>(&self, model: &FairModel<G>, vertex: Vertex) -> bool {
         self.sets.iter().any(|set| {
             model
                 .graph
@@ -376,7 +455,7 @@ impl Open {
             .any(|constraint| Self::disabled_at(model, *constraint, vertex))
     }
 
-    fn discharged_by_edge(&self, model: &FairModel, label: EdgeLabel) -> bool {
+    fn discharged_by_edge<G: GraphView>(&self, model: &FairModel<G>, label: EdgeLabel) -> bool {
         self.constraints.iter().any(|constraint| {
             model
                 .constraints
@@ -385,7 +464,7 @@ impl Open {
         })
     }
 
-    fn discharge_vertex(&mut self, model: &FairModel, vertex: Vertex) {
+    fn discharge_vertex<G: GraphView>(&mut self, model: &FairModel<G>, vertex: Vertex) {
         self.sets.retain(|set| {
             !model
                 .graph
@@ -397,7 +476,7 @@ impl Open {
             .retain(|constraint| !Self::disabled_at(model, *constraint, vertex));
     }
 
-    fn discharge_edge(&mut self, model: &FairModel, label: EdgeLabel) {
+    fn discharge_edge<G: GraphView>(&mut self, model: &FairModel<G>, label: EdgeLabel) {
         self.constraints.retain(|constraint| {
             !model
                 .constraints

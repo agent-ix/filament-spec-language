@@ -12,13 +12,7 @@ use fsl_semantics::model::intake::meaning;
 
 use super::*;
 
-#[path = "../../../../fsl-semantics/tests/support/tc235_k2.rs"]
-#[allow(dead_code, reason = "this fixture uses part of the shared K2 builder")]
-#[allow(
-    clippy::duplicate_mod,
-    reason = "a test binary also loads the K2 builder directly"
-)]
-mod base;
+use super::tc235_k2 as base;
 
 const NATIVE_BOOLEAN: &str = "ix://filament/native/Boolean";
 const NATIVE_INTEGER: &str = "ix://filament/native/Integer";
@@ -593,6 +587,85 @@ fn a_transition_carries_one_claim_occurrence_per_constraining_postcondition() {
     assert_eq!(claims, 2, "Q1 and Q2 each claim the transition");
 }
 
+/// FSpec FR-322-AC-548: a transition's path names every binding before the
+/// operation, selected profile, member operator, operator and result type;
+/// changing the postcondition changes the transition's structural key.
+#[trace("FSpec-FR-322-AC-548")]
+#[test]
+fn a_transition_path_names_its_bindings_and_result_type() {
+    let source = |post: &str| {
+        format!(
+            "pre P1 using v on M::Switch::set {{ flag or self.on }}\n\
+             post Q1 using v on M::Switch::set {{ {post} }}"
+        )
+    };
+    let positive = compile(&source("self.on"));
+    let negative = compile(&source("not self.on"));
+
+    let transition = positive.transitions()[0];
+    let nodes = positive.wire["semantic_graph"]["nodes"].as_array().unwrap();
+    let transition_index = nodes
+        .iter()
+        .position(|node| node["node_id"] == transition["node_id"])
+        .expect("the transition is in the local graph");
+    let raw = crate::emit::tests::raw_wire(&positive.emission);
+    let row = raw["semantic_graph"]["operand_rows"][transition_index]
+        .as_array()
+        .expect("the transition's wire operand row");
+    let target_index = |target: &Value| {
+        nodes
+            .iter()
+            .position(|node| node["node_id"] == *target)
+            .expect("every transition path operand is in the local graph")
+    };
+    let operand_slot = |target: &Value| {
+        let index = target_index(target);
+        let slot = row
+            .iter()
+            .position(|entry| entry.as_u64() == u64::try_from(index).ok())
+            .expect("the transition operand row names the referenced graph node");
+        assert_eq!(row[slot], json!(index));
+        json!({"operand": slot})
+    };
+    let bound_target = |name: &str| Compiled::bound(transition, name)["target"].clone();
+    let input = member_targets(Compiled::bound(transition, "inputs"))[0].clone();
+    let pre = member_targets(Compiled::bound(transition, "pre"))[0].clone();
+    let post = bound_target("post");
+    let anchor = bound_target("anchor");
+    let subject = bound_target("subject");
+    assert_eq!(
+        raw["semantic_graph"]["nodes"][transition_index]["node_id"]["path"],
+        json!([
+            "state",
+            "transition",
+            "anchor",
+            operand_slot(&anchor),
+            "subject",
+            operand_slot(&subject),
+            "inputs",
+            operand_slot(&input),
+            "pre",
+            operand_slot(&pre),
+            "post",
+            operand_slot(&post),
+            "filament.op.state.transition",
+            "filament.protocol.finite-global/v1",
+            "transition",
+            "state_transition",
+            operand_slot(&transition["semantic_type"]),
+        ])
+    );
+
+    let other_transition = negative.transitions()[0];
+    assert_ne!(
+        positive.key(&transition["node_id"]),
+        negative.key(&other_transition["node_id"]),
+        "different postconditions produce different transition keys"
+    );
+    positive.verified();
+    negative.verified();
+}
+
 /// FR-105-AC-17: two eligible subjects with the same preconditions share one
 /// derived precondition node and give two transitions with different `post`
 /// and `subject`; the bytes are identical across two compiles; each
@@ -804,6 +877,7 @@ fn the_emitted_nodes_have_the_published_vector_shape() {
 #[trace("TC-1271", "FR-105-AC-16")]
 #[test]
 fn an_execution_point_on_a_clause_of_the_operation_gives_no_transition() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_contract_model::{AnchorName, ExecutionPoint};
 
     let clauses = unit_13("");
@@ -844,6 +918,7 @@ fn an_execution_point_on_a_clause_of_the_operation_gives_no_transition() {
     ] {
         let (unit, packages) = unit(&clauses, true);
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("agent-ix", "test:tc-1271"),
             "program.native",
             unit.as_bytes(),

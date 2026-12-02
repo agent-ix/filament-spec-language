@@ -56,6 +56,7 @@ fn the_header_profile_catalog_admits_the_temporal_layer() {
     )
     .as_bytes();
     let parsed = complete::parse_with_catalog(
+        &complete::CompleteParser::new(),
         identity(),
         "temporal.native",
         source,
@@ -66,12 +67,41 @@ fn the_header_profile_catalog_admits_the_temporal_layer() {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
 }
 
+/// The complete-V1 entry object reuses its process-owned parser across inputs.
+#[trace("NFR-141-AC-10")]
+#[test]
+fn one_complete_parser_handles_repeated_profile_checked_inputs() {
+    let parser = complete::CompleteParser::new();
+    let catalog = complete::header_profile_catalog();
+    let source = concat!(
+        "language \"ix:native\" edition \"1-draft\";\n",
+        "profile Complete = \"filament.value.complete/v1\";\n",
+        "function f using Complete (): Integer pure { 1 }\n",
+    );
+    for identity in ["test:one", "test:two"] {
+        let parsed = parser
+            .parse_with_catalog(
+                SourceIdentity {
+                    authority: "test".into(),
+                    identity: identity.to_owned(),
+                },
+                "reused.native",
+                source.as_bytes(),
+                &catalog,
+                Limits::default(),
+            )
+            .expect("valid source parses");
+        assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    }
+}
+
 #[trace("FSpec-TC-223", "FSpec-FR-303-AC-1")]
 #[test]
 fn formatting_is_idempotent_and_preserves_semantic_tokens() {
     let (catalog, profile) = catalog();
     let source = ugly(&profile);
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -79,17 +109,36 @@ fn formatting_is_idempotent_and_preserves_semantic_tokens() {
     )
     .unwrap();
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let first = format_document(&parsed, binding(&profile), &catalog, Limits::default()).unwrap();
+    let first = format_document(
+        &complete::CompleteParser::new(),
+        &parsed,
+        binding(&profile),
+        &catalog,
+        Limits::default(),
+    )
+    .unwrap();
     assert_eq!(first.edits.len(), 1);
-    let formatted =
-        complete::apply_edits(&parsed, identity(), &first.edits, Limits::default()).unwrap();
+    let formatted = complete::apply_edits(
+        &complete::CompleteParser::new(),
+        &parsed,
+        identity(),
+        &first.edits,
+        Limits::default(),
+    )
+    .unwrap();
     assert!(formatted.is_admissible(), "{:?}", formatted.diagnostics());
     assert!(formatted.source().text().contains("nearest-even"));
     assert!(!formatted.source().text().contains("nearest - even"));
     assert!(formatted.source().text().contains("0x7fc00001"));
     assert!(!formatted.source().text().contains("0x 7"));
-    let second =
-        format_document(&formatted, binding(&profile), &catalog, Limits::default()).unwrap();
+    let second = format_document(
+        &complete::CompleteParser::new(),
+        &formatted,
+        binding(&profile),
+        &catalog,
+        Limits::default(),
+    )
+    .unwrap();
     assert!(second.edits.is_empty());
 }
 
@@ -99,13 +148,21 @@ fn lf_crlf_and_absent_final_newline_retain_format_correspondence() {
     let (catalog, profile) = catalog();
     let source = ugly(&profile);
     let ugly = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
         Limits::default(),
     )
     .unwrap();
-    let seed = format_document(&ugly, binding(&profile), &catalog, Limits::default()).unwrap();
+    let seed = format_document(
+        &complete::CompleteParser::new(),
+        &ugly,
+        binding(&profile),
+        &catalog,
+        Limits::default(),
+    )
+    .unwrap();
     let canonical = seed.edits[0].replacement.clone();
     let variants = [
         canonical.clone(),
@@ -114,6 +171,7 @@ fn lf_crlf_and_absent_final_newline_retain_format_correspondence() {
     ];
     for source in variants {
         let parsed = parse(
+            &fsl_cst::ParserContext::new(),
             identity(),
             "editor.native",
             source.as_bytes(),
@@ -121,10 +179,22 @@ fn lf_crlf_and_absent_final_newline_retain_format_correspondence() {
         )
         .unwrap();
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-        let response =
-            format_document(&parsed, binding(&profile), &catalog, Limits::default()).unwrap();
-        let formatted =
-            complete::apply_edits(&parsed, identity(), &response.edits, Limits::default()).unwrap();
+        let response = format_document(
+            &complete::CompleteParser::new(),
+            &parsed,
+            binding(&profile),
+            &catalog,
+            Limits::default(),
+        )
+        .unwrap();
+        let formatted = complete::apply_edits(
+            &complete::CompleteParser::new(),
+            &parsed,
+            identity(),
+            &response.edits,
+            Limits::default(),
+        )
+        .unwrap();
         for mapping in response.correspondence {
             assert_eq!(
                 parsed.source().slice(mapping.original),
@@ -140,6 +210,7 @@ fn incremental_and_full_reparse_publish_identical_language_outputs() {
     let (catalog, profile) = catalog();
     let source = ugly(&profile);
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -148,6 +219,7 @@ fn incremental_and_full_reparse_publish_identical_language_outputs() {
     .unwrap();
     let record = source.find("record Reading").unwrap();
     let incremental = complete::apply_edit(
+        &complete::CompleteParser::new(),
         &parsed,
         identity(),
         SourceEdit {
@@ -162,6 +234,7 @@ fn incremental_and_full_reparse_publish_identical_language_outputs() {
     .unwrap();
     assert!(incremental.is_incremental_result());
     let full = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         incremental.source().text().as_bytes(),
@@ -199,6 +272,7 @@ fn non_lexical_whitespace_falls_back_and_matches_full_reparse() {
     let (catalog, profile) = catalog();
     let source = ugly(&profile);
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -208,6 +282,7 @@ fn non_lexical_whitespace_falls_back_and_matches_full_reparse() {
     let record = source.find("record Reading").unwrap();
     for (_case, replacement) in [("nbsp", "\u{00a0}"), ("bare-cr", "\r")] {
         let edited = complete::apply_edit(
+            &complete::CompleteParser::new(),
             &parsed,
             identity(),
             SourceEdit {
@@ -222,6 +297,7 @@ fn non_lexical_whitespace_falls_back_and_matches_full_reparse() {
         .unwrap();
         assert!(!edited.is_incremental_result());
         let full = parse(
+            &fsl_cst::ParserContext::new(),
             identity(),
             "editor.native",
             edited.source().text().as_bytes(),
@@ -241,6 +317,7 @@ fn lowered_parse_limits_force_full_incremental_validation() {
     let (_, profile) = catalog();
     let source = ugly(&profile);
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -271,10 +348,24 @@ fn lowered_parse_limits_force_full_incremental_validation() {
             },
             replacement: " ".into(),
         };
-        let incremental = complete::apply_edit(&parsed, identity(), edit, limits).unwrap_err();
+        let incremental = complete::apply_edit(
+            &complete::CompleteParser::new(),
+            &parsed,
+            identity(),
+            edit,
+            limits,
+        )
+        .unwrap_err();
         let mut candidate = source.clone();
         candidate.insert(record - 1, ' ');
-        let full = parse(identity(), "editor.native", candidate.as_bytes(), limits).unwrap_err();
+        let full = parse(
+            &fsl_cst::ParserContext::new(),
+            identity(),
+            "editor.native",
+            candidate.as_bytes(),
+            limits,
+        )
+        .unwrap_err();
         assert_eq!(incremental.code, full.code);
         assert_eq!(incremental.region, full.region);
     }
@@ -286,6 +377,7 @@ fn stale_profile_and_cancelled_editor_requests_are_typed() {
     let (catalog, profile) = catalog();
     let source = ugly(&profile);
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -305,7 +397,14 @@ fn stale_profile_and_cancelled_editor_requests_are_typed() {
     assert_eq!(unbound.region, None);
     let mut wrong_profile = binding(&profile);
     wrong_profile.profile = "unknown".to_owned();
-    let unknown = format_document(&parsed, wrong_profile, &catalog, Limits::default()).unwrap_err();
+    let unknown = format_document(
+        &complete::CompleteParser::new(),
+        &parsed,
+        wrong_profile,
+        &catalog,
+        Limits::default(),
+    )
+    .unwrap_err();
     assert_eq!(
         (unknown.code, unknown.cause),
         (
@@ -325,6 +424,7 @@ fn formatter_reparse_uses_the_callers_explicit_limits() {
     let (catalog, profile) = catalog();
     let source = ugly(&profile);
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -333,6 +433,7 @@ fn formatter_reparse_uses_the_callers_explicit_limits() {
     .unwrap();
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let refusal = format_document(
+        &complete::CompleteParser::new(),
         &parsed,
         binding(&profile),
         &catalog,
@@ -369,6 +470,7 @@ fn every_catalog_aware_editor_path_refuses_the_exact_failing_profile_selection()
         1,
     );
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -399,9 +501,15 @@ fn every_catalog_aware_editor_path_refuses_the_exact_failing_profile_selection()
             .as_ref(),
     );
     assert_failure(
-        format_document(&parsed, binding(&profile), &catalog, Limits::default())
-            .unwrap_err()
-            .as_ref(),
+        format_document(
+            &complete::CompleteParser::new(),
+            &parsed,
+            binding(&profile),
+            &catalog,
+            Limits::default(),
+        )
+        .unwrap_err()
+        .as_ref(),
     );
 
     let record = source.find(" record Reading").unwrap() + 1;
@@ -414,6 +522,7 @@ fn every_catalog_aware_editor_path_refuses_the_exact_failing_profile_selection()
     };
     assert_failure(
         complete::apply_edit_with_catalog(
+            &complete::CompleteParser::new(),
             &parsed,
             identity(),
             edit.clone(),
@@ -424,9 +533,16 @@ fn every_catalog_aware_editor_path_refuses_the_exact_failing_profile_selection()
         .as_ref(),
     );
     assert_failure(
-        complete::apply_edit_with_catalog(&parsed, identity(), edit, &catalog, Limits::default())
-            .unwrap_err()
-            .as_ref(),
+        complete::apply_edit_with_catalog(
+            &complete::CompleteParser::new(),
+            &parsed,
+            identity(),
+            edit,
+            &catalog,
+            Limits::default(),
+        )
+        .unwrap_err()
+        .as_ref(),
     );
 }
 
@@ -442,6 +558,7 @@ fn formatter_checks_trailing_comment_and_newline_capacity_before_append() {
         ),
     ] {
         let parsed = parse(
+            &fsl_cst::ParserContext::new(),
             identity(),
             "editor.native",
             source.as_bytes(),
@@ -449,20 +566,34 @@ fn formatter_checks_trailing_comment_and_newline_capacity_before_append() {
         )
         .unwrap();
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-        let unrestricted =
-            format_document(&parsed, binding(&profile), &catalog, Limits::default()).unwrap();
+        let unrestricted = format_document(
+            &complete::CompleteParser::new(),
+            &parsed,
+            binding(&profile),
+            &catalog,
+            Limits::default(),
+        )
+        .unwrap();
         let formatted = &unrestricted.edits[0].replacement;
         let exact = Limits {
             source_bytes: formatted.len(),
             ..Limits::default()
         };
-        let exact_response = format_document(&parsed, binding(&profile), &catalog, exact).unwrap();
+        let exact_response = format_document(
+            &complete::CompleteParser::new(),
+            &parsed,
+            binding(&profile),
+            &catalog,
+            exact,
+        )
+        .unwrap();
         assert_eq!(
             exact_response.edits[0].replacement, *formatted,
             "{revision}"
         );
 
         let one_short = format_document(
+            &complete::CompleteParser::new(),
             &parsed,
             binding(&profile),
             &catalog,

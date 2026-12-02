@@ -2,15 +2,18 @@
 //! Public effective-declaration identity and derivation mutations.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{EffectiveId, OriginalDeclarationKey, Presence};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::{EffectiveDeclarationPreimage, Fact, RULE_QUALIFY};
-use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
+use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome, ViewEntry};
 use fsl_semantics::model::refusal::ModelRefusalCause;
+use ix_trace_rs::trace;
 
 const MULTIPLICITY_0_1: Multiplicity = Multiplicity {
     lower: 0,
@@ -76,12 +79,11 @@ fn complete(package: &DomainPackage) -> EffectiveView {
 }
 
 fn declaration<'a>(
-    view: &'a EffectiveView,
+    entries: &'a [ViewEntry],
     original: &str,
     owner: Option<&EffectiveId>,
 ) -> &'a EffectiveDeclarationPreimage {
-    &view
-        .declarations()
+    &entries
         .iter()
         .find(|entry| {
             entry.preimage.original.node == original
@@ -91,13 +93,15 @@ fn declaration<'a>(
         .preimage
 }
 
+#[trace("FR-400-AC-10", "FR-400-AC-17")]
 #[test]
 fn effective_declaration_identity_is_structural_and_derivation_refusals_are_typed() {
     let view = complete(&diamond_fixture());
-    let a = declaration(&view, "ix://test/orders/A", None);
-    let b = declaration(&view, "ix://test/orders/B", None);
-    let c = declaration(&view, "ix://test/orders/C", None);
-    let d = declaration(&view, "ix://test/orders/D", None);
+    let entries = view.declarations().to_vec();
+    let a = declaration(&entries, "ix://test/orders/A", None);
+    let b = declaration(&entries, "ix://test/orders/B", None);
+    let c = declaration(&entries, "ix://test/orders/C", None);
+    let d = declaration(&entries, "ix://test/orders/D", None);
     let type_entries = [
         (a, "ix://test/orders/A"),
         (b, "ix://test/orders/B"),
@@ -106,11 +110,14 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
     ];
     for (entry, original) in type_entries {
         assert_eq!(
-            entry.identity(),
+            fsl_semantics::model::key::EffectiveDeclarationPreimage::identity(entry),
             EffectiveId::new(None, OriginalDeclarationKey::new("test/orders", original)),
             "type identity {original} is the structural declaration key"
         );
-        assert_eq!(entry.validate_derivation(), Ok(()));
+        assert_eq!(
+            fsl_semantics::model::key::EffectiveDeclarationPreimage::validate_derivation(entry),
+            Ok(())
+        );
     }
     let member_entries = [
         (a, "ix://test/orders/A"),
@@ -120,23 +127,26 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
     ]
     .map(|(owner, owner_key)| {
         (
-            declaration(&view, "ix://test/orders/A/x", Some(&owner.identity())),
+            declaration(&entries, "ix://test/orders/A/x", Some(&owner.identity())),
             owner,
             owner_key,
         )
     });
     for (member, owner, owner_key) in member_entries {
         assert_eq!(
-            member.identity(),
+            fsl_semantics::model::key::EffectiveDeclarationPreimage::identity(member),
             EffectiveId::new(
                 Some(owner.identity()),
                 OriginalDeclarationKey::new("test/orders", "ix://test/orders/A/x"),
             ),
             "member identity under {owner_key} includes that effective owner"
         );
-        assert_eq!(member.validate_derivation(), Ok(()));
+        assert_eq!(
+            fsl_semantics::model::key::EffectiveDeclarationPreimage::validate_derivation(member),
+            Ok(())
+        );
     }
-    let d_x = declaration(&view, "ix://test/orders/A/x", Some(&d.identity()));
+    let d_x = declaration(&entries, "ix://test/orders/A/x", Some(&d.identity()));
 
     let mut unsorted = d_x.clone();
     unsorted.derivation.swap(0, 1);
@@ -180,4 +190,43 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
             ..
         }
     ));
+}
+
+/// The duplicate-path example is constructed in this consumer crate, so the
+/// validator call also exercises its public cross-crate API.
+#[trace("FR-400-AC-16")]
+#[test]
+fn exact_qualify_duplicate_path_is_rejected_from_another_crate() {
+    let original = declaration_key("ix://test/orders/A/x");
+    let inputs = vec![original.clone()];
+    let preimage = EffectiveDeclarationPreimage {
+        owner_effective_type: None,
+        original: original.clone(),
+        derivation: vec![
+            Fact {
+                ordinal: 0,
+                rule: RULE_QUALIFY,
+                inputs: inputs.clone(),
+                parent: None,
+            },
+            Fact {
+                ordinal: 1,
+                rule: RULE_QUALIFY,
+                inputs,
+                parent: None,
+            },
+        ],
+    };
+
+    let (cause, _) = preimage
+        .validate_derivation()
+        .expect_err("duplicate qualify path is refused");
+    assert_eq!(
+        cause,
+        ModelRefusalCause::DuplicatePath {
+            original,
+            earlier: 0,
+            later: 1,
+        }
+    );
 }

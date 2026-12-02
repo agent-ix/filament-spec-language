@@ -15,14 +15,19 @@ mod ample;
 mod check;
 mod concretise;
 pub mod digital;
+pub(crate) mod digitisable;
 pub(crate) mod fair_summary;
 pub(crate) mod fair_walk;
 pub(crate) mod false_extension;
+mod fingerprint;
 mod graph;
 mod hyper;
 mod initial;
+pub(crate) mod instance_end;
 mod liveness;
 pub mod manifest;
+#[cfg(feature = "engine-probe")]
+mod probe;
 mod product;
 mod quotient;
 mod reduce;
@@ -30,44 +35,62 @@ mod refine;
 mod relation;
 mod request;
 mod scc;
+#[cfg(test)]
+pub(crate) mod scripted;
 pub mod smt;
+mod spill;
 mod state_graph;
+mod state_key_index;
 
 pub use ample::{Atoms, Por};
-pub(crate) use check::check_model_with_stutter_closure;
+#[cfg(feature = "engine-probe")]
+pub use check::check_model_with_probe_counters;
 pub use check::{
+    check_model, check_protocol, check_protocol_constrained, protocol_certificate_request,
     ModelCheckRefusal, ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
-    check_model, check_protocol, check_protocol_constrained,
 };
+pub(crate) use check::{
+    check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining,
+};
+pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 pub use fsl_replay::SubjectIdentity;
 pub use graph::{
     retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,
-    RetainedEdge, RetainedGraph, RetainedState,
+    RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
 };
 pub use hyper::{
-    HyperCheckRequest, HyperRefusal, SingleExistentialRequest, SingleExistentialRun,
-    alias_provisions, alias_system, check_hyper, check_single_existential,
+    alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
+    HyperRefusal, SingleExistentialRequest, SingleExistentialRun,
 };
+pub(crate) use hyper::{claim_instance_tuples, parameter_instances, ParameterRequest};
+#[cfg(feature = "test-support")]
+pub use hyper::{read_closed_undefined, ClosedRead};
 #[cfg(feature = "test-support")]
 pub use initial::keyed_initial_states;
 pub use liveness::LivenessRefusal;
+#[cfg(feature = "engine-probe")]
+pub use probe::{ModelCheckProbe, ModelCheckProbeSnapshot};
 pub use product::{
-    Product, ProductFinding, ProductKey, ProductState, ProductTransition, PropertyComponent,
+    Product, ProductFinding, ProductKey, ProductReconstruction, ProductState, ProductTransition,
+    PropertyComponent,
 };
 pub(crate) use reduce::closure_under_limit;
 pub use reduce::{
-    ClosureRefusal, InstanceGroup, TableForm, admit, closure, generators, instance_groups,
-    not_preserving, preserves, unoffered,
+    admit, closure, generators, instance_groups, not_preserving, preserves, unoffered,
+    ClosureRefusal, InstanceGroup, TableForm,
 };
-pub use refine::{AbstractProtocolBinding, RefinementCheckRequest, check_refinement};
+pub use refine::{check_refinement, AbstractProtocolBinding, RefinementCheckRequest};
 pub use relation::{
-    ModelRelationCheckRequest, ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal,
-    ModelRelationStats, check_model_relation, check_model_relation_input,
+    check_model_relation, check_model_relation_input, ModelRelationCheckRequest,
+    ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
 };
 pub use request::{RequestRefusal, SubjectContext};
 pub use scc::Component;
+#[cfg(feature = "test-support")]
+pub use spill::inject_failure_once as inject_spill_failure_once;
+pub use spill::SpillStorageError;
 pub use state_graph::{
-    ExploredStateGraph, GraphEdge, GraphNode, GraphStats, NodeIndex, PredicateLabel,
-    SettledStateGraphRun, StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest,
-    StateGraphRun, check_and_settle_state_graph, check_state_graph,
+    check_and_settle_state_graph, check_state_graph, ExploredStateGraph, GraphEdge, GraphNode,
+    GraphStats, NodeIndex, PredicateLabel, SettledStateGraphRun, StateGraphItem,
+    StateGraphPipelineRefusal, StateGraphRequest, StateGraphRun,
 };

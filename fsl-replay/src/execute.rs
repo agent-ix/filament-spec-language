@@ -29,6 +29,7 @@ use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedRun, SuppliedStop, UnsupportedHelperStop,
 };
@@ -36,14 +37,14 @@ use fsl_eval::temporal::{evaluate_observed, TemporalPosition, TemporalRefusal, T
 use fsl_eval::value::{
     input_refusal_code, supplied_stop_cause, supplied_stop_code, CheckedPackageEvaluation,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::witness::{InvocationBinding, RuntimeValuePath, ValuePathSubject};
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{Capability, CheckedInterval};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::environment_stage::{membership_failure_cause, membership_failure_code};
+use ix_trace_rs::implements;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::hybrid_replay::{
@@ -71,7 +72,7 @@ use crate::witness::{
 use argument::Stopped;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::Category;
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::Setting;
 use fsl_package::ObligationIdentity;
 use fsl_semantics::model::observation::{
@@ -79,6 +80,7 @@ use fsl_semantics::model::observation::{
 };
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::mem::size_of;
 
 mod argument;
 mod object_environment;
@@ -152,6 +154,18 @@ pub enum PackageReadRefusal {
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayRefusal {
+    /// A replayed state constraint produced a semantic family incomplete cause.
+    #[error("semantic family evaluation incomplete: {0:?}")]
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    /// Exact consuming-use projection failed; preserve the native replay result
+    /// or original refusal without publishing it as a completed verdict.
+    #[error("consuming-use source projection refused: {failure}")]
+    ConsumingUse {
+        /// The original typed projection failure.
+        failure: Box<fsl_package::occurrence_source::UseSourceRefusal>,
+        /// Replay's original result, retained for diagnosis.
+        original: Result<Box<crate::ModelTraceReplayResult>, Box<ReplayRefusal>>,
+    },
     /// FR-071: the request did not decode -- an unknown version, an input
     /// absent from the byte provision, or an encoding above the reader
     /// bound.
@@ -198,6 +212,19 @@ pub enum ReplayRefusal {
     /// not allocate (`resource_exhausted`).
     #[error("the package bytes cannot be read: {0}")]
     PackageRead(PackageReadRefusal),
+    /// The catalog-bound package reader refused the package, a lock
+    /// selection or a dependency cycle among them, and its typed cause and
+    /// pointer must survive replay's package route.
+    #[error(
+        "catalog-bound package admission refused: {cause} at {pointer}",
+        cause = .0.catalog_cause(),
+        pointer = .0.pointer.as_deref().unwrap_or("/package")
+    )]
+    CatalogPackage(fsl_package::PackageAdmissionRefusal),
+    /// The operation catalog itself could not be read; the package was not
+    /// judged and the reader failure must remain an internal outcome.
+    #[error("operation-catalog-unavailable: {0}")]
+    CatalogUnavailable(filament_contract_model::CatalogReadError),
     /// A package reader admitted storage that the host allocator could not
     /// provide; the package was not judged.
     #[error(
@@ -470,6 +497,16 @@ pub enum ReplayRefusal {
         /// The mismatching envelope member.
         member: &'static str,
     },
+    /// FSpec FR-393 "Validation": the model-graph evidence document is not one
+    /// for the recompiled subject. Replay did not run.
+    #[error(
+        "invalid_runtime_input/invalid-value: model-graph evidence member `{pointer}` is not one of the subject"
+    )]
+    ModelGraphEvidence {
+        /// The JSON pointer of the member within the document, empty for the
+        /// document itself.
+        pointer: String,
+    },
     /// FR-170: the explicit state-graph replay entry received another arm.
     #[error(
         "invalid_runtime_input/invalid-value at /replay/source: state-graph replay requires a ModelGraph source"
@@ -627,6 +664,20 @@ pub enum ReplayRefusal {
         /// The universe the reference names.
         supplied: filament_exact::UniverseId,
     },
+    /// FSpec FR-154 "Unit bounds": a replayed recorded value holds a quantity
+    /// beyond a bound on the slot of a model record or tuple
+    /// (`invalid_runtime_input`/`invalid-value`), before the call.
+    #[error(
+        "invalid_runtime_input/{}: the argument at position {position} violates a unit bound at {}",
+        defect.cause,
+        defect.path
+    )]
+    UnitBound {
+        /// The parameter's zero-based declared position.
+        position: usize,
+        /// The violated bound and the path to the quantity.
+        defect: Box<crate::spine::ArgumentDefect>,
+    },
     /// FR-098 steps 3 and 4: FR-106 admission of the environment document, or
     /// FR-364's `resolve` of a reference argument, refused.
     #[error("the object environment is refused: {0}")]
@@ -657,8 +708,15 @@ impl ReplayRefusal {
     /// The catalog code of this refusal: the request's, the recompile
     /// stage's or S6a admission's own where one refused, and the executor's
     /// otherwise.
+    #[implements("FR-531-AC-69")]
     pub fn code(&self) -> Code {
         match self {
+            Self::FamilyIncomplete(cause) => {
+                Code::from_code(&cause.code).unwrap_or(Code::RuntimeInvariant)
+            }
+            Self::ConsumingUse { failure, .. } => {
+                Code::from_code(failure.catalog_code().code()).unwrap_or(Code::RuntimeInvariant)
+            }
             Self::Request(refusal) => refusal.code(),
             Self::Package(refusal) => refusal.code(),
             Self::PackageWithIdentity { refusal, .. } => refusal.code(),
@@ -668,6 +726,8 @@ impl ReplayRefusal {
             Self::PackageSources(_) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Malformed) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Allocation) => Code::ResourceExhausted,
+            Self::CatalogPackage(refusal) => refusal.code,
+            Self::CatalogUnavailable(_) => Code::RuntimeInvariant,
             Self::HostAllocationFailed(_) => Code::RuntimeInvariant,
             Self::DependencySources { .. } => Code::InvalidPackage,
             Self::InvalidPackageName(_) => Code::InvalidRequest,
@@ -686,6 +746,7 @@ impl ReplayRefusal {
             Self::MissingFairnessPremise { .. } => Code::UnsupportedProjection,
             Self::ObservedTemporalMismatch { .. } => Code::StaleDependency,
             Self::ModelGraphMismatch { .. } => Code::StaleDependency,
+            Self::ModelGraphEvidence { .. } => Code::InvalidRuntimeInput,
             Self::ObservedTemporalInput { .. } => Code::InvalidRuntimeInput,
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => Code::RuntimeInvariant,
             Self::ObservedTemporalRefusal(_) => Code::InvalidRuntimeInput,
@@ -707,6 +768,7 @@ impl ReplayRefusal {
                 Code::InvalidRuntimeInput
             }
             Self::ForeignReference { .. } => Code::ForeignReference,
+            Self::UnitBound { defect, .. } => defect.code,
             Self::ObjectEnvironment(failure) => failure.code(),
             Self::ParityBound(refusal) => refusal.code(),
             Self::WrongObservation { .. } => Code::WrongSnapshot,
@@ -758,8 +820,11 @@ impl ReplayRefusal {
 
     /// The catalog cause tag under [`Self::code`], where the refusing stage
     /// or request check names one.
+    #[implements("FR-531-AC-69")]
     pub fn cause(&self) -> Option<&str> {
         match self {
+            Self::FamilyIncomplete(cause) => Some(&cause.cause),
+            Self::ConsumingUse { failure, .. } => Some(failure.catalog_cause()),
             Self::Request(refusal) => refusal.cause(),
             Self::Package(refusal) | Self::PackageWithIdentity { refusal, .. } => {
                 if refusal.code() == Code::MissingImport {
@@ -776,6 +841,8 @@ impl ReplayRefusal {
             Self::DependencySelections(_) => Some("invalid-value"),
             Self::PackageSources(_) => Some("invalid-value"),
             Self::PackageRead(_) | Self::HostAllocationFailed(_) => None,
+            Self::CatalogUnavailable(_) => Some("operation-catalog-unavailable"),
+            Self::CatalogPackage(refusal) => refusal.reader_cause(),
             Self::DependencySources { .. } => Some("invalid-value"),
             Self::DependencyInput(refusal) => refusal.cause(),
             Self::UnknownFunction { .. }
@@ -788,6 +855,7 @@ impl ReplayRefusal {
             Self::MissingFairnessPremise { .. } => Some("missing-fairness-premise"),
             Self::ObservedTemporalMismatch { .. } => Some("content-mismatch"),
             Self::ModelGraphMismatch { .. } => Some("content-mismatch"),
+            Self::ModelGraphEvidence { .. } => Some("invalid-value"),
             Self::ObservedTemporalInput { .. } => Some("invalid-value"),
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => None,
             Self::ObservedTemporalRefusal(_) => Some("invalid-value"),
@@ -811,6 +879,7 @@ impl ReplayRefusal {
                 Some("unknown-member")
             }
             Self::ForeignReference { .. } => Some("foreign-universe"),
+            Self::UnitBound { defect, .. } => Some(defect.cause),
             Self::ObjectEnvironment(failure) => failure.cause(),
             Self::Input(refusal) => Some(refusal.cause()),
             Self::NativePayload { .. } | Self::UnfairLasso { .. } => Some("invalid-value"),
@@ -854,8 +923,10 @@ impl ReplayRefusal {
     /// counterexample member. The member names are the wire's, so this is a
     /// string edge.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-531-AC-69")]
     pub fn pointer(&self) -> Option<Cow<'static, str>> {
         match self {
+            Self::ConsumingUse { .. } => Some(Cow::Borrowed("/checked_term_data/use_locations")),
             Self::Recompile {
                 pointer: Some(pointer),
                 ..
@@ -910,8 +981,16 @@ impl ReplayRefusal {
                 }
                 _ => Cow::Borrowed("/replay/obligation_identity"),
             }),
+            Self::ModelGraphEvidence { pointer } => Some(Cow::Owned(format!(
+                "/replay/source/model_graph/evidence{pointer}"
+            ))),
             Self::ObservedTemporalInput { pointer, .. } => Some(Cow::Borrowed(pointer)),
             Self::PackageSources(_) => Some(Cow::Borrowed("/package/lock/sources")),
+            Self::CatalogPackage(refusal) => refusal
+                .pointer
+                .as_deref()
+                .map(|pointer| Cow::Owned(pointer.to_owned())),
+            Self::CatalogUnavailable(_) => None,
             Self::DependencySelections(_) => Some(Cow::Borrowed("/dependencies")),
             Self::DependencySources { index, .. } => {
                 Some(Cow::Owned(format!("/dependencies/{index}/sources")))
@@ -983,7 +1062,9 @@ pub enum DependencySelectionsCause {
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 /// # let small = QualifiedName::new(vec![Identifier::new("small").unwrap()]).unwrap();
+/// # let parser = fsl_cst::ParserContext::new();
 /// # let site = call_site(
+/// #     &parser,
 /// #     SourceIdentity::new("a", "u"),
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 /// #     [],
@@ -1039,7 +1120,9 @@ pub enum DependencySelectionsCause {
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 /// # let small = QualifiedName::new(vec![Identifier::new("small").unwrap()]).unwrap();
+/// # let parser = fsl_cst::ParserContext::new();
 /// # let site = call_site(
+/// #     &parser,
 /// #     SourceIdentity::new("a", "u"),
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 /// #     [],
@@ -1217,12 +1300,13 @@ fn replay_observed_temporal(
         }
         None => TemporalTrace::Finite { len },
     };
+    let evaluator_profile = clause.evaluator_view().profile();
     if matches!(trace, TemporalTrace::Lasso { .. })
-        && clause.profile() != fsl_semantics::check::TemporalProfile::InfiniteTrace
+        && evaluator_profile != filament_checked::model::temporal::TemporalProfile::InfiniteTrace
     {
         return Err(ReplayRefusal::ObservedTemporalRefusal(
             fsl_eval::temporal::TemporalRefusal::LassoUnderBoundedProfile {
-                profile: clause.profile(),
+                profile: evaluator_profile,
             },
         ));
     }
@@ -1297,7 +1381,9 @@ fn replay_observed_temporal(
             outcome,
             // FR-331-AC-9: an observed packet names an undefined atom only.
             evaluation.undefined.and_then(|first| match first.locus {
-                fsl_eval::temporal::ObservedLocus::Atom(atom) => Some(atom),
+                fsl_eval::temporal::ObservedLocus::Atom(atom) => Some(
+                    fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                ),
                 fsl_eval::temporal::ObservedLocus::Activation
                 | fsl_eval::temporal::ObservedLocus::Capture(_) => None,
             }),
@@ -1354,12 +1440,131 @@ pub fn replay_with_cancel(
 
 /// [`replay_with_cancel`] with explicit clock configurations for checked
 /// temporal clauses.
-#[deny(clippy::wildcard_enum_match_arm)]
 pub fn replay_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
     cancel: &Cancel,
+) -> Result<ReplayResult, ReplayRefusal> {
+    replay_with_cancel_temporal_selections_and_counter(
+        wire,
+        temporal_selections,
+        replay_limits,
+        cancel,
+        &mut NoopParseCallCounter,
+    )
+}
+
+/// Benchmark-only replay entry that counts source-document parse calls in a
+/// caller-owned counter, with no process-global instrumentation.
+#[cfg(feature = "bench-counters")]
+pub fn replay_with_parse_counter(
+    wire: ReplayRequestWire,
+    replay_limits: ReplayLimits,
+    parse_calls: &mut u64,
+) -> Result<ReplayResult, ReplayRefusal> {
+    replay_with_cancel_temporal_selections_and_counter(
+        wire,
+        &[],
+        replay_limits,
+        &Cancel::new(),
+        &mut CallerParseCallCounter(parse_calls),
+    )
+}
+
+/// Benchmark-only replay entry that counts source and package document
+/// parser calls in caller-owned counters.
+#[cfg(feature = "bench-counters")]
+pub fn replay_with_parse_counts(
+    wire: ReplayRequestWire,
+    replay_limits: ReplayLimits,
+    source_parse_calls: &mut u64,
+    package_parse_calls: &mut u64,
+) -> Result<ReplayResult, ReplayRefusal> {
+    replay_with_cancel_temporal_selections_and_counter(
+        wire,
+        &[],
+        replay_limits,
+        &Cancel::new(),
+        &mut CallerParseCounts {
+            source: source_parse_calls,
+            packages: package_parse_calls,
+        },
+    )
+}
+
+trait ParseCallCounter {
+    fn record_source_parse(&mut self);
+    fn record_package_parses(&mut self, count: usize);
+}
+
+struct NoopParseCallCounter;
+
+const _: () = assert!(size_of::<NoopParseCallCounter>() == 0);
+
+#[cfg(test)]
+thread_local! {
+    static NOOP_PARSE_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn reset_noop_parse_calls() {
+    NOOP_PARSE_CALLS.with(|calls| calls.set(0));
+}
+
+#[cfg(test)]
+fn noop_parse_call_count() -> u64 {
+    NOOP_PARSE_CALLS.with(std::cell::Cell::get)
+}
+
+impl ParseCallCounter for NoopParseCallCounter {
+    #[inline(always)]
+    fn record_source_parse(&mut self) {
+        #[cfg(test)]
+        NOOP_PARSE_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
+    }
+
+    fn record_package_parses(&mut self, _count: usize) {}
+}
+
+#[cfg(feature = "bench-counters")]
+struct CallerParseCallCounter<'a>(&'a mut u64);
+
+#[cfg(feature = "bench-counters")]
+impl ParseCallCounter for CallerParseCallCounter<'_> {
+    fn record_source_parse(&mut self) {
+        *self.0 = self.0.saturating_add(1);
+    }
+
+    fn record_package_parses(&mut self, _count: usize) {}
+}
+
+#[cfg(feature = "bench-counters")]
+struct CallerParseCounts<'a> {
+    source: &'a mut u64,
+    packages: &'a mut u64,
+}
+
+#[cfg(feature = "bench-counters")]
+impl ParseCallCounter for CallerParseCounts<'_> {
+    fn record_source_parse(&mut self) {
+        *self.source = self.source.saturating_add(1);
+    }
+
+    fn record_package_parses(&mut self, count: usize) {
+        let count = u64::try_from(count).unwrap_or(u64::MAX);
+        *self.packages = self.packages.saturating_add(count);
+    }
+}
+
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
+fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
+    wire: ReplayRequestWire,
+    temporal_selections: &[fsl_package::TemporalClockSelection],
+    replay_limits: ReplayLimits,
+    cancel: &Cancel,
+    parse_calls: &mut C,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let request = ReplayRequest::decode(wire, replay_limits)?;
     if matches!(request.source(), ReplaySource::ProtocolAnalysis(_)) {
@@ -1381,7 +1586,12 @@ pub fn replay_with_cancel_and_temporal_selections(
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = recompile_with_temporal_selections(&request, &caller, temporal_selections)?;
+    let compiled = recompile_with_temporal_selections_and_counter(
+        &request,
+        &caller,
+        temporal_selections,
+        parse_calls,
+    )?;
     if let ReplaySource::ObservedTemporal(_) = request.source() {
         return replay_observed_temporal(request, compiled, caller, cancel);
     }
@@ -1542,7 +1752,8 @@ pub fn replay_with_cancel_and_temporal_selections(
         regions,
         consumed(&meter),
         claim_free_plain_call,
-    );
+    )
+    .with_function_parameter_paths(function_parameter_paths(&request, &call.parameter_names));
     Ok(match limit {
         Some(incomplete) => settled.with_limit(incomplete),
         None => settled,
@@ -1724,7 +1935,7 @@ fn replay_hybrid(
 
 fn hybrid_counterexample_wire(
     compiled: &Recompiled,
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     claim: usize,
     model: &fsl_semantics::check::CheckedHybridModel,
     counterexample: &HybridCounterexample,
@@ -2138,6 +2349,22 @@ pub(crate) fn recompile_with_temporal_selections(
     limits: &CallerLimits,
     temporal_selections: &[fsl_package::TemporalClockSelection],
 ) -> Result<Recompiled, ReplayRefusal> {
+    recompile_with_temporal_selections_and_counter(
+        request,
+        limits,
+        temporal_selections,
+        &mut NoopParseCallCounter,
+    )
+}
+
+#[implements("NFR-141-AC-5")]
+#[implements("NFR-141-AC-30")]
+fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
+    request: &ReplayRequest,
+    limits: &CallerLimits,
+    temporal_selections: &[fsl_package::TemporalClockSelection],
+    parse_calls: &mut C,
+) -> Result<Recompiled, ReplayRefusal> {
     // Rule 1: strictly ascending identities, before anything is built.
     for (index, pair) in request.dependencies().windows(2).enumerate() {
         if let [before, entry] = pair {
@@ -2153,7 +2380,11 @@ pub(crate) fn recompile_with_temporal_selections(
     }
     // Rule 2: the proved package's and each dependency's sources name
     // non-empty sets of unique source units, independent of request order.
-    let definition_documents = DefinitionDocumentOwners::from_request(request);
+    // Parse package documents once for this request and reuse the same
+    // request-local input for owner checks and later admission.
+    let packages = domain_packages(request);
+    let definition_documents =
+        DefinitionDocumentOwners::from_request(request, packages.as_ref().ok());
     let sources = package_sources(request, &definition_documents)?;
     let library_sources = request
         .dependencies()
@@ -2223,7 +2454,8 @@ pub(crate) fn recompile_with_temporal_selections(
             .check_unit_owner(&labels(source))
             .map_err(ReplayRefusal::DependencyInput)?;
     }
-    let packages = domain_packages(request)?;
+    let packages = packages?;
+    parse_calls.record_package_parses(packages.parse_count());
     // Rule 4: the recompile.
     let package_name =
         LibraryName::new(request.package_name()).map_err(ReplayRefusal::InvalidPackageName)?;
@@ -2247,18 +2479,21 @@ pub(crate) fn recompile_with_temporal_selections(
     } else {
         RecompileClocks::Explicit(temporal_selections)
     };
-    let (compiled, evidence) = run_spine_units(SpineUnitRun {
-        units: &units,
-        package: &package_name,
-        packages: &packages,
-        dependencies: &dependencies,
-        clocks,
-        limits: limits.spine,
-        refinement_internals: request.refinement_internals(),
-        check_mode: request.package().check_mode(),
-        function_modes: &request.package().function_modes(),
-        external_package_bytes: request.external_package_allowance(),
-    })
+    let (compiled, evidence) = run_spine_units(
+        SpineUnitRun {
+            units: &units,
+            package: &package_name,
+            packages,
+            dependencies: &dependencies,
+            clocks,
+            limits: limits.spine,
+            refinement_internals: request.refinement_internals(),
+            check_mode: request.package().check_mode(),
+            function_modes: &request.package().function_modes(),
+            external_package_bytes: request.external_package_allowance(),
+        },
+        parse_calls,
+    )
     .map_err(|failure| {
         locate_dependency_clock_refusal(
             request.package(),
@@ -2440,7 +2675,7 @@ fn internals_value(
 fn domain_packages(
     request: &ReplayRequest,
 ) -> Result<fsl_semantics::model::intake::PackageInput, ReplayRefusal> {
-    package_input(request.byte_provision().package_documents())
+    fsl_semantics::model::intake::package_input_shared(request.byte_provision().package_documents())
         .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))
 }
 
@@ -2490,18 +2725,19 @@ struct DefinitionDocumentOwners {
     package_identities: BTreeSet<String>,
 }
 impl DefinitionDocumentOwners {
-    fn from_request(request: &ReplayRequest) -> Self {
+    fn from_request(
+        request: &ReplayRequest,
+        packages: Option<&fsl_semantics::model::intake::PackageInput>,
+    ) -> Self {
         let source_owners = request
             .byte_provision()
             .documents()
             .filter_map(fsl_semantics::model::observation::document_reference)
             .map(|document| (document.authority, document.identity))
             .collect();
-        let package_identities = fsl_semantics::model::intake::package_input(
-            request.byte_provision().package_documents(),
-        )
-        .map(|packages| packages.keys().cloned().collect())
-        .unwrap_or_default();
+        let package_identities = packages
+            .map(|packages| packages.keys().cloned().collect())
+            .unwrap_or_default();
         Self {
             source_owners,
             package_identities,
@@ -2538,7 +2774,7 @@ enum RecompileClocks<'a> {
 struct SpineUnitRun<'a> {
     units: &'a [(SourceIdentity, String, &'a [u8])],
     package: &'a LibraryName,
-    packages: &'a fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::PackageInput,
     dependencies: &'a DependencyInput,
     clocks: RecompileClocks<'a>,
     limits: SpineLimits,
@@ -2575,15 +2811,19 @@ fn external_package_bound(refusal: ReplayRefusal) -> ReplayRefusal {
 fn replay_input_limit(
     refusal: &CompileRefusal,
 ) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+    let mut refusal = refusal;
+    while let CompileRefusal::Dependency { refusal: inner, .. } = refusal {
+        refusal = inner.as_ref();
+    }
     match refusal {
         CompileRefusal::Limit(limit) if limit.setting() == Setting::ReplayInputBytes => Some(limit),
-        CompileRefusal::Dependency { refusal, .. } => replay_input_limit(refusal),
         _ => None,
     }
 }
 
-fn run_spine_units(
+fn run_spine_units<C: ParseCallCounter>(
     input: SpineUnitRun<'_>,
+    parse_calls: &mut C,
 ) -> Result<(Recompiled, filament_contract_model::CheckedPackageEvidence), ReplayRefusal> {
     let SpineUnitRun {
         units,
@@ -2644,6 +2884,7 @@ fn run_spine_units(
     let parsed = requests
         .iter()
         .map(|request| {
+            parse_calls.record_source_parse();
             spine::parse_for_continuation(request, limits.source, &cancel)
                 .map(|parsed| parsed.into_value())
                 .map_err(&refusal)
@@ -2655,7 +2896,7 @@ fn run_spine_units(
             pointer: None,
         }
     })?;
-    let models = spine::select_units(&admitted, packages, limits.model, limits.source, &cancel)
+    let models = spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
         .map_err(&refusal)?
         .into_value();
     let check_selections: Vec<_> = match clocks {
@@ -2733,7 +2974,7 @@ fn run_spine_units(
             checked,
             emitted,
             package: package.clone(),
-            packages: packages.clone(),
+            packages,
             model_limits: limits.model,
         },
         evidence,
@@ -2865,6 +3106,9 @@ struct Selected {
     /// The function's node.
     identity: NodeKey,
     parameters: Vec<NodeKey>,
+    /// The parameter names corresponding to `parameters`, in declaration
+    /// order, for FR-207 invocation-rooted value paths.
+    parameter_names: Vec<String>,
     types: Vec<ValueType>,
 }
 
@@ -3052,6 +3296,11 @@ fn select(
         .iter()
         .map(|(_, value_type)| value_type.clone())
         .collect();
+    let parameter_names = callable
+        .parameters
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
     let parameters = callable_parameter_keys(package, &callable).map_err(ReplayRefusal::Fault)?;
     let name = fsl_eval::value::QualifiedName::unqualified(segment.as_str()).map_err(|_| {
         ReplayRefusal::UnknownFunction {
@@ -3063,8 +3312,35 @@ fn select(
         name,
         identity: callable.identity,
         parameters,
+        parameter_names,
         types,
     })
+}
+
+/// The parameter roots the executor evaluated, identified only by the exact
+/// product request invocation selected by the caller (FSpec FR-207-AC-13).
+#[implements("FSpec-FR-207-AC-13")]
+fn function_parameter_paths(
+    request: &ReplayRequest,
+    parameter_names: &[String],
+) -> Vec<RuntimeValuePath> {
+    let Some(invocation) = request.invocation() else {
+        return Vec::new();
+    };
+    parameter_names
+        .iter()
+        .map(|parameter| RuntimeValuePath {
+            observation: fsl_eval::value::ObservationIdentity {
+                authority: invocation.authority.clone(),
+                identity: invocation.identity.clone(),
+            },
+            subject: ValuePathSubject::FunctionInvocation {
+                invocation: invocation.clone(),
+                binding: InvocationBinding::Parameter(parameter.clone()),
+            },
+            steps: Vec::new(),
+        })
+        .collect()
 }
 
 /// The call's arguments in declared parameter order (ADR-013 O-25, C-11):
@@ -3296,6 +3572,7 @@ fn charges(consumed: impl IntoIterator<Item = (LimitKind, u64)>) -> ScalarLimits
 /// read from its typed nodes (not its bytes) with each id spelled as the
 /// emitted bytes spell it, the form `function_records` reads from the
 /// proving package.
+#[implements("FR-098-AC-34")]
 fn check_recorded_modes(
     recorded: &[crate::request::FunctionRecord],
     recompiled: &fsl_package::Emission,
@@ -3318,6 +3595,7 @@ fn check_recorded_modes(
 /// under exactly the mode it records; a function whose recompile records
 /// another mode, or none, is refused at its node. `recompiled_modes` is the
 /// recompile's recorded mode by canonical node id.
+#[implements("FR-098-AC-34")]
 fn verify_recorded_modes(
     recorded: &[crate::request::FunctionRecord],
     recompiled_modes: &std::collections::BTreeMap<Vec<u8>, Option<String>>,
@@ -3415,7 +3693,7 @@ mod external_package_bound_tests {
         let nested = ReplayRefusal::Recompile {
             refusal: Box::new(CompileRefusal::Dependency {
                 path: vec![LibraryName::new("test/z").expect("a library name")],
-                refusal: Box::new(CompileRefusal::Limit(crossing())),
+                refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(crossing())),
             }),
             pointer: None,
         };
@@ -3446,5 +3724,38 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_parameter_has_no_witness_form() {
         assert!(witness_type(0, &ValueType::ClockReference).is_err());
+    }
+}
+
+#[cfg(test)]
+mod deep_dependency_tests {
+    use super::replay_input_limit;
+    use crate::spine::CompileRefusal;
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::setting::Setting;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: `replay_input_limit` sees through a 100,000-deep
+    /// dependency chain on a 512 KiB stack, and dropping the chain is
+    /// iterative too (FR-356-AC-8).
+    #[trace("FR-356-AC-5", "FR-356-AC-8")]
+    #[test]
+    fn replay_input_limit_walks_a_deep_dependency_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut refusal =
+                    CompileRefusal::Limit(LimitExceeded::new(Setting::ReplayInputBytes, 1, 2));
+                for _ in 0..100_000 {
+                    refusal = CompileRefusal::Dependency {
+                        path: Vec::new(),
+                        refusal: crate::spine::NestedRefusal::new(refusal),
+                    };
+                }
+                assert!(replay_input_limit(&refusal).is_some());
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
     }
 }

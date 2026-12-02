@@ -15,7 +15,7 @@ effective invariants of a type, and the parse and check of an invariant: the
 Boolean root, the `pre` refusal and the clause location. These are FSpec
 [TC-235](ix://agent-ix/filament-specification/TC-235) M06 run 4, M13 run 2 and
 M14 run 2, with M03 run 4, M17 run 1 and M19 runs 1 and 7 for the effective
-invariants. Scope: FR-366-AC-1, FR-366-AC-2, FR-366-AC-3 and FR-366-AC-10.
+invariants. Scope: FR-366-AC-1, FR-366-AC-2, FR-366-AC-3, FR-366-AC-10 and FR-366-AC-11.
 
 Catches a classification that calls a guard an invariant, one that drops an
 inherited invariant, a `pre` read in a type-level clause that is accepted, a
@@ -54,6 +54,9 @@ effective invariants. Tag the tests `#[trace("TC-1050", "FR-366-AC-n")]`.
     functions `total_of`, `checked`, `linked`, `same` and `wrap` of
     FR-366-AC-10, with `Peer` reading through each of them in turn; then, in
     the same unit, through the named predicate `positive` (FR-366-AC-10).
+11. K2 plus the clauses `CanPlace` (`not self.placed`) and `NowPlaced`
+    (`self.placed and not pre(self.placed)`) on `OrderLifecycle`, with `place`
+    naming `CanPlace` in `pre` and `NowPlaced` in `post` (FR-366-AC-11).
 
 ## Expected Results
 
@@ -82,3 +85,5 @@ effective invariants. Tag the tests `#[trace("TC-1050", "FR-366-AC-n")]`.
     `unsupported_construct`/`expression-form` naming
     `ix://test/orders/Pair/Peer` at `TypeDefinition.clauses[0]`; the
     `linked`, `same` and `wrap` compiles succeed.
+11. `CanPlace` and `NowPlaced` are `Contract`; `NotYetPlaced` is `Guard`;
+    `OrderLifecycle` has no effective invariant; the compile succeeds.

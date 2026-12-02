@@ -13,6 +13,7 @@ mod model_based_test;
 pub mod monitor;
 mod output;
 mod output_file;
+mod overrides;
 mod package_run;
 pub mod plan;
 mod relationships;
@@ -34,26 +35,40 @@ pub use analyze::{
     prepare_analyze, AnalyzeInput, PreparedAnalyze,
 };
 pub use flow::{analyze_flow_report, FlowAnalyzeError};
+pub use fsl_replay::spine::RouteResult;
 pub use limits::{
     CommandLimits, LimitedOperation, MonitorPreparationLimits, OperationMismatch, PreparationBound,
     PreparationRefusal, SettingUnavailable,
 };
 pub use monitor::{
-    monitor, monitor_with_target_preparer, MonitorEvent, MonitorProviders, MonitorSummary,
+    monitor, monitor_with_target_preparer, MonitorEvent, MonitorPreparation, MonitorProviders,
+    MonitorSummary, TargetPreparer,
 };
 pub use output::NativeResult;
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
 pub use tl::{record as tl_record, AtomMapping, TlRecord};
+pub use wire::{
+    model_based_test_result, read_model_based_test_result, read_refinement_transfer_result,
+    read_tl_lowering_result, refinement_transfer_result, tl_lowering_result,
+    ModelBasedTestDocument, ModelBasedTestResultRecord, RefinementTransferDocument,
+    RefinementTransferRecord, TlLoweringDocument, TlLoweringRecord,
+};
 
 use crate::formal_source::FormalSource;
 use filament_contract_model as ir;
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_foundation::serde_object::Object;
+use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{Code, Diagnostic, Source};
+
+/// The label of a model unit accepted by `fsl run`.
+const MODEL_UNIT_FORMAT: &str = WireFormat::ModelUnit.as_str();
 use fsl_replay::spine::SpineLimits;
+use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::domain_package::DOMAIN_PACKAGE_PROFILE;
+use ix_trace_rs::implements;
 use settle::Settle;
 use std::{
     fs::File,
@@ -76,6 +91,7 @@ fn request_integer_division(
 /// `"imported-function"`, `library` (a library identity) and `function` (a
 /// function identifier). Anything else, and a program that is an FR-480 array
 /// of units, refuses `invalid-request` naming `call_site`.
+#[ix_trace_rs::string_edge]
 fn request_call_site(
     value: Option<&serde_json::Value>,
     program_sources: usize,
@@ -267,11 +283,27 @@ pub struct RequirementResults {
 
 /// Successful compilation with the core's document and exact emitted bytes.
 pub struct CompileOutcome {
-    package_bytes: Vec<u8>,
+    artifact: CompileArtifact,
     document: fsl_replay::OutcomeDocument,
     handoff_compiled: Option<crate::emit_checked_v2::Compiled>,
     handoff_temporal_selections: Vec<crate::emit_checked_v2::ClockSelection>,
     sources: crate::Sources,
+}
+
+/// The compilation artifact is either an encoded checked package or a native
+/// model unit. Keeping the artifact lets callers share its owned bytes.
+enum CompileArtifact {
+    Package(fsl_package::EmittedPackage),
+    ModelUnit(fsl_semantics::model::intake::CompiledModelUnit),
+}
+
+impl CompileArtifact {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Package(package) => package.bytes(),
+            Self::ModelUnit(unit) => unit.bytes(),
+        }
+    }
 }
 
 /// Caller-selected model/library files and stage ceilings for `check` (FR-866).
@@ -407,7 +439,7 @@ fn check_outcome_inner(
             check_source_read_ceiling(inputs.limits.source.source_bytes),
         )?;
         if fsl_semantics::model::intake::is_model_unit_source(source.source().text().as_bytes()) {
-            compile_formal_model_unit(&source)?;
+            compile_formal_model_unit(intake.parser_context(), &source)?;
             return Ok(fsl_replay::OutcomeDocument::new(
                 fsl_replay::Operation::Check,
                 Some(fsl_replay::OutcomeStage::I1),
@@ -416,7 +448,7 @@ fn check_outcome_inner(
         }
         let extension_catalog = extension_catalog(&extensions, &mut intake)?;
         let cancel = filament_exact::Cancel::new();
-        let parsed = match fsl_replay::spine::parse_selecting_extensions(
+        let parsed = match fsl_replay::spine::parse_selecting_extensions_context(
             &fsl_replay::spine::ParseRequest {
                 source: source.source().identity(),
                 path: source.source().path(),
@@ -428,6 +460,7 @@ fn check_outcome_inner(
             },
             inputs.limits.source,
             &cancel,
+            intake.parser_context(),
         ) {
             Ok(parsed) => parsed.into_value(),
             Err(failure) => {
@@ -605,7 +638,7 @@ fn check_source_file(
 impl CompileOutcome {
     /// The completed package artifact, with no command wrapper.
     pub fn package_bytes(&self) -> &[u8] {
-        &self.package_bytes
+        self.artifact.bytes()
     }
 
     /// The outcome projected from the actual staged package result.
@@ -636,6 +669,10 @@ struct FunctionRunData {
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
     /// FR-960: the call's `requirements`; `None` settles no item.
     requirements: Option<requirements::Requirements>,
+    /// FR-1052: which of those items' proofs settle `proved`.
+    certification_override: Option<CertificationPolicy>,
+    /// The limits its requirement items settle under.
+    item_limits: fsl_analyze::analyze::AnalyzeLimits,
 }
 
 /// Owned inputs passed to the driver's existing execution pipeline.
@@ -658,6 +695,10 @@ pub struct FunctionRunInput {
 impl PreparedFunctionRun {
     pub(in crate::command) fn requirements(&self) -> Option<&requirements::Requirements> {
         self.data.requirements.as_ref()
+    }
+
+    pub(in crate::command) fn certification_override(&self) -> Option<CertificationPolicy> {
+        self.data.certification_override
     }
 
     /// Transfer the prepared typed values without executing a stage.
@@ -687,14 +728,14 @@ pub enum PreparedRun {
     /// package's own records without compiling source.
     Package(Box<package_run::PreparedPackageRun>),
     /// FSpec FR-190: the result of the direct model-based testing request.
-    ModelBasedTest(PreparedModelBasedTestRun),
+    ModelBasedTest(Box<PreparedModelBasedTestRun>),
     /// FR-1030: a refinement transfer, settled by the native run executor.
     RefinementTransfer(Box<transfer::PreparedTransfer>),
 }
 
 /// The direct model-based test record and sources admitted to produce it.
 pub struct PreparedModelBasedTestRun {
-    record: serde_json::Value,
+    record: wire::ModelBasedTestResultRecord,
     exit_code: u8,
     sources: crate::Sources,
 }
@@ -785,6 +826,16 @@ pub enum RunCause {
         "invalid request: output is given both in the request and as an output override (--output); give it once"
     )]
     OutputGivenTwice,
+    /// FR-255 Behavior 15: the run route cannot apply a caller override.
+    #[error(
+        "invalid request: the {member} override cannot be applied to a {route} run; remove it"
+    )]
+    OverrideUnapplied {
+        /// The run route.
+        route: overrides::RunRoute,
+        /// The override member or setting name.
+        member: &'static str,
+    },
     /// FR-810: a file or directory already exists at the output path.
     #[error("invalid request: output {path} already exists; FSL never overwrites an existing path", path = path.display())]
     OutputExists {
@@ -1056,6 +1107,14 @@ pub enum RunCause {
     /// Spine compile of a `1-draft` program refused at one stage.
     #[error("{}", .0.refusal)]
     Spine(Box<SpineFailure>),
+    /// A spine refusal with a position in an extension-definition input.
+    #[error("{}", .failure.refusal)]
+    SpineInputLocus {
+        /// The stage's typed refusal and program it concerns.
+        failure: Box<SpineFailure>,
+        /// The caller-input location of the malformed extension member.
+        locus: Box<fsl_replay::OutcomeLocus>,
+    },
     /// FR-100: a `1-draft` native-run/1 request carries a member the run
     /// command does not admit for it, or carries no `call`.
     #[error("a 1-draft program runs through the spine; the request selects {0}")]
@@ -1117,6 +1176,16 @@ pub enum RunCause {
         /// The refusal, naming the identity or pointer at fault.
         message: String,
     },
+    /// A strict checked-package read reached one of its named resource limits.
+    #[error("{message}")]
+    PackageReadLimit {
+        /// The reader's catalog fields for the refused charge.
+        limit: Box<fsl_foundation::diagnostic::LimitExceeded>,
+        /// The package pointer, when the reader supplied one.
+        pointer: Option<String>,
+        /// The refusal, including the package selection path.
+        message: String,
+    },
     /// FR-620: a request member FSL admits but does not implement yet
     /// (`unsupported_construct`/`not-yet-implemented`, FR-763), such as a
     /// checked-package selection (QSL-2271).
@@ -1131,6 +1200,29 @@ pub enum RunCause {
         detail: String,
         /// The package node the gap is at, in words, when the gap has one.
         locus: Option<String>,
+    },
+    /// A timed package operation joins one clock clause to more than one
+    /// matching state precondition. This is an explicit unsupported shape,
+    /// not a missing implementation cause.
+    #[error(
+        "unsupported_construct/ambiguous-timed-precondition: timed operation at {node:?} has {count} matching preconditions"
+    )]
+    AnalyzeAmbiguousTimedPrecondition {
+        /// The operation anchor whose precondition join was ambiguous.
+        node: fsl_package::CheckedNodeId,
+        /// Number of matching preconditions.
+        count: usize,
+    },
+    /// A timed package operation joins one reset to more than one matching
+    /// state postcondition. This is an explicit unsupported shape.
+    #[error(
+        "unsupported_construct/ambiguous-timed-postcondition: timed operation at {node:?} has {count} matching postconditions"
+    )]
+    AnalyzeAmbiguousTimedPostcondition {
+        /// The operation anchor whose postcondition join was ambiguous.
+        node: fsl_package::CheckedNodeId,
+        /// Number of matching postconditions.
+        count: usize,
     },
     /// FR-624: the shared subject binding or source provision of an
     /// analyze request was refused before any item ran.
@@ -1182,6 +1274,37 @@ pub enum RunCause {
     /// An item run violated an internal runtime invariant.
     #[error("an items run faulted")]
     ItemsFault,
+}
+
+pub(super) fn package_read_limit_details(
+    limit: &fsl_foundation::diagnostic::LimitExceeded,
+    pointer: Option<&str>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut details = serde_json::Map::from_iter([
+        (
+            "kind".to_owned(),
+            serde_json::Value::String(limit.kind().catalog_cause().to_owned()),
+        ),
+        (
+            "bound".to_owned(),
+            serde_json::Value::String(limit.configured_bound().to_string()),
+        ),
+        (
+            "actual".to_owned(),
+            serde_json::Value::String(limit.actual().to_string()),
+        ),
+        (
+            "setting".to_owned(),
+            serde_json::Value::String(limit.setting().name().to_owned()),
+        ),
+    ]);
+    if let Some(pointer) = pointer {
+        details.insert(
+            "path".to_owned(),
+            serde_json::Value::String(pointer.to_owned()),
+        );
+    }
+    details
 }
 
 #[cfg(feature = "quire-extraction")]
@@ -1247,6 +1370,7 @@ pub struct SpineFailure {
 }
 
 impl From<ir::Diagnostic> for RunCause {
+    #[ix_trace_rs::string_edge]
     fn from(value: ir::Diagnostic) -> Self {
         let message = if value.path.ends_with(".formal_revision") {
             value.message.clone()
@@ -1289,6 +1413,7 @@ impl RunCause {
             | Self::RequiresDirectory { .. }
             | Self::ClocksGivenTwice
             | Self::OutputGivenTwice
+            | Self::OverrideUnapplied { .. }
             | Self::OutputExists { .. }
             | Self::ExportProtocolRequest { .. } => Code::InvalidRequest,
             Self::ExportMapper { .. } => Code::RuntimeInvariant,
@@ -1322,6 +1447,7 @@ impl RunCause {
             #[cfg(feature = "quire-extraction")]
             Self::ExtractionFailure { code, .. } => *code,
             Self::Spine(failure) => failure.refusal.code(),
+            Self::SpineInputLocus { failure, .. } => failure.refusal.code(),
             Self::CallSite(refusal) => refusal.code(),
             Self::ExtensionCatalog(_) => Code::InvalidPackage,
             Self::UnknownExtensionCapability(_) => Code::UnknownRequiredFeature,
@@ -1331,7 +1457,10 @@ impl RunCause {
             Self::AnalyzeRequest { .. } => Code::InvalidRequest,
             Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
             Self::AnalyzePackage { code, .. } => *code,
+            Self::PackageReadLimit { .. } => Code::StageLimitExceeded,
             Self::AnalyzeNotYetImplemented { .. } => Code::UnsupportedConstruct,
+            Self::AnalyzeAmbiguousTimedPrecondition { .. }
+            | Self::AnalyzeAmbiguousTimedPostcondition { .. } => Code::UnsupportedConstruct,
             Self::TlCorrespondence { .. } | Self::IntegerDivisionLaw { .. } => Code::UnknownProfile,
             Self::TlClause { .. } => Code::MissingDeclaration,
             Self::SynthesisSnapshot { record, .. } | Self::TlSubject(record) => {
@@ -1390,12 +1519,6 @@ impl RunCause {
                 _ => self.code().category(),
             },
             Self::SpineRun(refusal) => refusal.category(),
-            // FR-663/TC-1746: an unbounded plan parameter is a check-time
-            // admission refusal. Other unsupported projections retain their
-            // existing catalog category.
-            Self::Spine(failure) if failure.refusal.unbounded_parameter_origin().is_some() => {
-                filament_semantic_value::catalog::Category::Refusal
-            }
             Self::AnalyzeRefused(refusal) => refusal.document().category(),
             Self::MonitorRefused(refusal) => refusal.document().category(),
             Self::AnalyzeFault => filament_semantic_value::catalog::Category::InternalFailure,
@@ -1435,6 +1558,15 @@ pub struct RunError {
     pub sources: crate::Sources,
 }
 
+/// The typed cause for native source-header selections rejected by command.
+#[implements("FR-027-AC-7", "FR-110-AC-2")]
+fn native_header_selection_cause(code: Code) -> Option<&'static str> {
+    match code {
+        Code::UnknownLanguage | Code::UnknownEdition => Some("unsupported-selection"),
+        _ => None,
+    }
+}
+
 impl RunError {
     /// Sources admitted while producing this failure (FR-865).
     pub fn sources(&self) -> &crate::Sources {
@@ -1456,6 +1588,14 @@ impl RunError {
             .with_empty_analyze_members()
     }
 
+    #[ix_trace_rs::string_edge]
+    #[implements(
+        "FR-621-AC-17",
+        "FR-254-AC-17",
+        "FR-660-AC-3",
+        "FR-286-AC-42",
+        "FR-255-AC-51"
+    )]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -1466,6 +1606,19 @@ impl RunError {
                 self.category(),
             )
             .with_diagnostics(failure.refusal.outcome_diagnostics()),
+            RunCause::SpineInputLocus { failure, locus } => OutcomeDocument::new(
+                operation,
+                Some(failure.refusal.stage().into()),
+                self.category(),
+            )
+            .with_diagnostics(
+                failure
+                    .refusal
+                    .outcome_diagnostics()
+                    .into_iter()
+                    .map(|diagnostic| diagnostic.with_locus(Some(locus.as_ref().clone())))
+                    .collect(),
+            ),
             RunCause::CallSite(refusal) => OutcomeDocument::new(
                 operation,
                 Some(fsl_replay::OutcomeStage::I1),
@@ -1501,6 +1654,17 @@ impl RunError {
             .with_selection(
                 fsl_replay::outcome::hint::MissingSelection::of_model_refusal(refusal),
             )]),
+            RunCause::PackageReadLimit { limit, pointer, .. } => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(limit.kind().catalog_cause()),
+                        Code::StageLimitExceeded.as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(package_read_limit_details(limit, pointer.as_deref()))),
+                ])
+            }
             RunCause::SynthesisSnapshot { file, record } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
@@ -1545,7 +1709,7 @@ impl RunError {
                     OutcomeDiagnostic::from_source_diagnostic(&source)
                 } else {
                     OutcomeDiagnostic::new(
-                        None,
+                        native_header_selection_cause(diagnostic.code),
                         diagnostic.code.as_str(),
                         Some(OutcomeLocus::Located {
                             file: diagnostic.path.clone(),
@@ -1669,6 +1833,7 @@ impl RunError {
             | RunCause::TlFault(_)
             | RunCause::ClocksGivenTwice
             | RunCause::OutputGivenTwice
+            | RunCause::OverrideUnapplied { .. }
             | RunCause::OutputExists { .. }
             | RunCause::Output(_)
             | RunCause::ClauseOutput(_)
@@ -1698,6 +1863,7 @@ impl RunError {
                     match &self.cause {
                         RunCause::IntegerDivisionLaw { .. } => Some("unsupported-selection"),
                         RunCause::UnknownExtensionCapability(_) => Some("unknown-feature"),
+                        RunCause::AnalyzeEmission(cause) => cause.cause(),
                         _ => None,
                     },
                     self.cause.code().as_str(),
@@ -1769,6 +1935,23 @@ impl RunError {
                         locus.as_ref().map(|occurrence| OutcomeLocus::Occurrence {
                             occurrence: occurrence.clone(),
                         }),
+                        self.outcome_message(),
+                    ),
+                ])
+            }
+            RunCause::AnalyzeAmbiguousTimedPrecondition { .. }
+            | RunCause::AnalyzeAmbiguousTimedPostcondition { .. } => {
+                let cause = match &self.cause {
+                    RunCause::AnalyzeAmbiguousTimedPrecondition { .. } => {
+                        "ambiguous-timed-precondition"
+                    }
+                    _ => "ambiguous-timed-postcondition",
+                };
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(cause),
+                        self.cause.code().as_str(),
+                        None,
                         self.outcome_message(),
                     ),
                 ])
@@ -1855,6 +2038,7 @@ fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
 
 struct Intake<'a> {
     directory: &'a Path,
+    parser: fsl_cst::ParserContext,
     remaining: usize,
     maximum: usize,
     dependent_limit: Option<DependentLimit>,
@@ -1870,6 +2054,10 @@ enum DependentLimit {
 }
 
 impl Intake<'_> {
+    fn parser_context(&self) -> &fsl_cst::ParserContext {
+        &self.parser
+    }
+
     fn additional_file(&mut self) -> Result<()> {
         if self.additional_files == 0 {
             return Err(RunCause::Limit(LimitKind::SelectedFiles {
@@ -1960,6 +2148,7 @@ impl Intake<'_> {
 /// FR-664: refuse a current-snapshot `parameters` member before reading the
 /// program or model sources. The selected snapshot is cached for the normal
 /// clause reader so it is still consumed once.
+#[ix_trace_rs::string_edge]
 fn reject_current_parameters_before_sources(
     intake: &mut Intake<'_>,
     clause: Option<&wire::ClauseRun>,
@@ -2048,6 +2237,32 @@ pub fn run_with_limits_and_overrides(
             providers: Vec::new(),
             options: &ProviderOptions::default(),
             cancel: &filament_exact::Cancel::new(),
+            #[cfg(feature = "test-support")]
+            plan_fault: None,
+        },
+    )
+}
+
+/// Run a `native-run/1` plan search with a test-only fault applied to its
+/// certificate or reported plan. The request and its wire format are
+/// unchanged; production builds do not expose this adapter.
+#[cfg(feature = "test-support")]
+#[implements("FR-755-AC-2", "FR-755-AC-4")]
+pub fn run_with_plan_fault(
+    path: &Path,
+    negotiate: &dyn Negotiate,
+    fault: &fsl_analyze::plan_search::PlanFault,
+) -> std::result::Result<RunResult, Box<RunError>> {
+    run_configured(
+        path,
+        RunLimits::default(),
+        &RequestOverrides::default(),
+        Settlement {
+            negotiate,
+            providers: Vec::new(),
+            options: &ProviderOptions::default(),
+            cancel: &filament_exact::Cancel::new(),
+            plan_fault: Some(fault),
         },
     )
 }
@@ -2077,7 +2292,7 @@ pub fn export_with_limits_and_overrides(
     with_checked_request(
         path,
         limits.request_bytes,
-        export::require_object_request,
+        |bytes| export::check_selected(bytes, selection),
         |directory, bytes| {
             export::run_selected_bytes(directory, bytes, selection, limits, overrides)
         },
@@ -2138,6 +2353,8 @@ pub fn run_with_providers_and_limits_and_overrides(
             providers,
             options,
             cancel,
+            #[cfg(feature = "test-support")]
+            plan_fault: None,
         },
     )
 }
@@ -2148,8 +2365,12 @@ struct Settlement<'a> {
     providers: Vec<fsl_analyze::analyze::Engine>,
     options: &'a ProviderOptions,
     cancel: &'a filament_exact::Cancel,
+    #[cfg(feature = "test-support")]
+    plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
 
+#[implements("FR-961-AC-7")]
+#[implements("FR-755-AC-2", "FR-755-AC-4")]
 fn run_configured(
     path: &Path,
     limits: RunLimits,
@@ -2161,68 +2382,79 @@ fn run_configured(
         providers,
         options,
         cancel,
+        #[cfg(feature = "test-support")]
+        plan_fault,
     } = settlement;
-    // FR-961 step 2: the registry is fixed before any stage runs, so a
-    // provider that cannot register refuses the request first.
-    let engines = analyze::engines_with(providers, options).map_err(|cause| {
-        Box::new(RunError {
-            cause,
-            sources: crate::Sources::default(),
-        })
-    })?;
-    let settle = Settle {
-        negotiate,
-        engines: &engines,
-        cancel,
-    };
     // FR-644: a `native-monitor/1` request runs its record file as the batch
-    // stream.
-    let special = with_request_limits(path, limits.request_bytes, |directory, bytes| {
-        request_shape::admit(request_shape::Family::Run, bytes)?;
-        if monitor::is_monitor_request(bytes) {
-            monitor::run_bytes(directory, bytes, limits.dependent_bytes, &settle).map(Some)
-        } else if replay::is_replay_request(bytes) {
-            // FR-862: a `native-replay/1` request replays its FR-336 request.
-            replay::run_bytes(
-                directory,
-                path.to_str(),
-                bytes,
-                limits.dependent_bytes,
-                &CommandLimits::replay(),
-            )
-            .map(Some)
-        } else {
-            // FR-1045 closes the relationship selection. Check duplicate
-            // names before special request readers (notably export's unique
-            // JSON admission) normalize the raw request and lose the later
-            // member's JSON Pointer.
-            if let Some(member) =
-                relationships::duplicate_selection_member(bytes).map_err(RunCause::Json)?
-            {
-                return Err(RunCause::ClauseRequest {
-                    member,
-                    reason: "member is repeated".to_owned(),
-                });
-            }
-            if let Some(result) = export::run_bytes(directory, bytes, limits, overrides)? {
-                return Ok(Some(result));
-            }
-            plan::check_member(bytes)?;
-            if let Some(result) = plan::run_bytes(directory, bytes, limits, overrides, &settle)? {
-                return Ok(Some(result));
-            }
-            if let Some(result) = version_argv(bytes)? {
-                Ok(Some(result))
-            } else if let Some(result) = check_argv(directory, bytes)? {
-                Ok(Some(result))
-            } else if let Some(result) = synthesis::run_bytes(directory, bytes, limits, overrides)?
-            {
-                Ok(Some(result))
+    // stream. FR-961 admits the request envelope before building the provider
+    // registry, then fixes the registry before any stage runs.
+    let (special, engines) =
+        with_request_limits(path, limits.request_bytes, |directory, bytes| {
+            request_shape::admit(request_shape::Family::Run, bytes)?;
+            let engines = analyze::engines_with(providers, options)?;
+            let settle = Settle {
+                negotiate,
+                engines: &engines,
+                cancel,
+            };
+            if monitor::is_monitor_request(bytes) {
+                monitor::run_bytes(directory, bytes, limits.dependent_bytes, overrides, &settle)
+                    .map(|result| (Some(result), engines))
+            } else if replay::is_replay_request(bytes) {
+                // FR-862: a `native-replay/1` request replays its FR-336 request.
+                let caller = overrides::command_limits(
+                    overrides::RunRoute::Replay,
+                    CommandLimits::replay(),
+                    overrides,
+                )?;
+                replay::run_bytes(
+                    directory,
+                    path.to_str(),
+                    bytes,
+                    limits.dependent_bytes,
+                    &caller,
+                )
+                .map(|result| (Some(result), engines))
             } else {
-                if let Some(result) =
+                // FR-1045 closes the relationship selection. Check duplicate
+                // names before special request readers (notably export's unique
+                // JSON admission) normalize the raw request and lose the later
+                // member's JSON Pointer.
+                if let Some(member) =
+                    relationships::duplicate_selection_member(bytes).map_err(RunCause::Json)?
+                {
+                    return Err(RunCause::ClauseRequest {
+                        member,
+                        reason: "member is repeated".to_owned(),
+                    });
+                }
+                if let Some(result) = export::run_bytes(directory, bytes, limits, overrides)? {
+                    return Ok((Some(result), engines));
+                }
+                plan::check_member(bytes)?;
+                if let Some(result) = plan::run_bytes(directory, bytes, limits, overrides, &settle)?
+                {
+                    return Ok((Some(result), engines));
+                }
+                if let Some(result) = version_argv(bytes, overrides)? {
+                    Ok((Some(result), engines))
+                } else if let Some(result) = check_argv(directory, bytes, overrides)? {
+                    Ok((Some(result), engines))
+                } else if let Some(result) = synthesis::run_bytes(
+                    directory,
+                    bytes,
+                    limits,
+                    overrides,
+                    &settle.engines,
+                    settle.cancel,
+                    #[cfg(feature = "test-support")]
+                    plan_fault,
+                )? {
+                    Ok((Some(result), engines))
+                } else if let Some(result) =
                     items::run_bytes(directory, bytes, limits, overrides, &settle)?
                 {
-                    Ok(Some(result))
+                    Ok((Some(result), engines))
                 } else {
                     #[cfg(feature = "quire-extraction")]
                     if let Some(result) = run_extracted_clause_bytes(
@@ -2231,16 +2463,20 @@ fn run_configured(
                         limits.dependent_bytes,
                         overrides,
                     )? {
-                        return Ok(Some(result));
+                        return Ok((Some(result), engines));
                     }
-                    Ok(None)
+                    Ok((None, engines))
                 }
             }
-        }
-    })?;
+        })?;
     if let Some(result) = special {
         return Ok(result);
     }
+    let settle = Settle {
+        negotiate,
+        engines: &engines,
+        cancel,
+    };
     let prepared = prepare_run_with_overrides(path, limits, overrides)?;
     let sources = prepared.admitted_sources();
     execute_prepared(prepared, &settle).map_err(|cause| Box::new(RunError { cause, sources }))
@@ -2262,7 +2498,7 @@ fn run_extracted_clause_bytes(
     }
     let request =
         read_clause_run_request_bytes(directory, bytes, Some(dependent_bytes), overrides)?;
-    let (extraction, map) = extraction_record(&request, &value)?;
+    let (extraction, map) = extraction_record(&request.source, &value)?;
     let selection = request.selection.clone();
     let report =
         fsl_replay::spine::run_clause(request).map_err(|error| RunCause::ClauseRequest {
@@ -2276,7 +2512,8 @@ fn run_extracted_clause_bytes(
 /// command harness. The binary driver owns argv parsing at its process
 /// boundary; this entry accepts the exact JSON adapter shape used by FSL's
 /// tests and returns the same inventory document.
-fn version_argv(bytes: &[u8]) -> Result<Option<RunResult>> {
+#[ix_trace_rs::string_edge]
+fn version_argv(bytes: &[u8], overrides: &RequestOverrides<'_>) -> Result<Option<RunResult>> {
     let value: serde_json::Value = match serde_json::from_slice(bytes) {
         Ok(value) => value,
         Err(_) => return Ok(None),
@@ -2301,6 +2538,7 @@ fn version_argv(bytes: &[u8]) -> Result<Option<RunResult>> {
     if arguments.first().copied() != Some("version") {
         return Ok(None);
     }
+    overrides::admit(overrides::RunRoute::Version, overrides)?;
 
     let lists = ["editions", "profiles", "families", "features", "consumers"];
     let mut format = None;
@@ -2371,7 +2609,23 @@ struct ExtensionSetFile {
 
 /// FR-562: route the in-process `check --extensions` command surface to the
 /// source-only check API used by FSL's integration harness.
-fn check_argv(directory: &Path, bytes: &[u8]) -> Result<Option<RunResult>> {
+#[ix_trace_rs::string_edge]
+#[implements(
+    "FR-355-AC-1",
+    "FR-355-AC-2",
+    "FR-355-AC-3",
+    "FR-355-AC-4",
+    "FR-355-AC-5",
+    "FR-355-AC-6",
+    "FR-355-AC-7",
+    "FR-355-AC-8",
+    "FR-355-AC-9"
+)]
+fn check_argv(
+    directory: &Path,
+    bytes: &[u8],
+    overrides: &RequestOverrides<'_>,
+) -> Result<Option<RunResult>> {
     let value: serde_json::Value = match serde_json::from_slice(bytes) {
         Ok(value) => value,
         Err(_) => return Ok(None),
@@ -2396,9 +2650,14 @@ fn check_argv(directory: &Path, bytes: &[u8]) -> Result<Option<RunResult>> {
     if arguments.first().copied() != Some("check") {
         return Ok(None);
     }
+    overrides::admit(overrides::RunRoute::Check, overrides)?;
     let mut markdown = false;
+    let mut fences = false;
     let mut format = None;
     let mut extensions_file = None;
+    let mut inventory_root = None;
+    let mut fence_alias = None;
+    let mut module_roots = Vec::new();
     let mut positionals = Vec::new();
     let mut index = 1;
     let mut options_enabled = true;
@@ -2423,6 +2682,37 @@ fn check_argv(directory: &Path, bytes: &[u8]) -> Result<Option<RunResult>> {
                 }
                 markdown = true;
                 index += 1;
+            }
+            "--fences" => {
+                if fences {
+                    return Err(check_option_refusal("--fences", "is given more than once"));
+                }
+                fences = true;
+                index += 1;
+            }
+            option @ ("--root" | "--alias" | "--module-root") => {
+                let slot = match option {
+                    "--root" => &mut inventory_root,
+                    "--alias" => &mut fence_alias,
+                    _ => {
+                        module_roots.push(
+                            arguments
+                                .get(index + 1)
+                                .copied()
+                                .ok_or_else(|| check_option_refusal(option, "expects a value"))?,
+                        );
+                        index += 2;
+                        continue;
+                    }
+                };
+                if slot.is_some() {
+                    return Err(check_option_refusal(option, "is given more than once"));
+                }
+                match arguments.get(index + 1) {
+                    Some(value) if !value.starts_with("--") => *slot = Some(*value),
+                    _ => return Err(check_option_refusal(option, "expects a value")),
+                }
+                index += 2;
             }
             option @ ("--format" | "--extensions") => {
                 let slot = if option == "--format" {
@@ -2453,6 +2743,38 @@ fn check_argv(directory: &Path, bytes: &[u8]) -> Result<Option<RunResult>> {
             member: "format".to_owned(),
             reason: "check supports only json".to_owned(),
         });
+    }
+    if fences {
+        if markdown
+            || extensions_file.is_some()
+            || inventory_root.is_none()
+            || fence_alias.is_none()
+        {
+            return Err(check_option_refusal(
+                "--fences",
+                "requires --root and --alias and cannot be combined with --markdown or --extensions",
+            ));
+        }
+        if positionals.is_empty() || module_roots.is_empty() {
+            return Err(check_option_refusal(
+                "--fences",
+                "requires at least one artifact path and one --module-root",
+            ));
+        }
+        return check_fences_argv(
+            directory,
+            inventory_root.expect("validated root"),
+            fence_alias.expect("validated alias"),
+            &module_roots,
+            &positionals,
+        )
+        .map(Some);
+    }
+    if inventory_root.is_some() || fence_alias.is_some() || !module_roots.is_empty() {
+        return Err(check_option_refusal(
+            "--root/--alias/--module-root",
+            "are valid only with --fences",
+        ));
     }
     let (identity, source) = match positionals.as_slice() {
         [source] if !markdown => (None, *source),
@@ -2515,6 +2837,117 @@ fn check_argv(directory: &Path, bytes: &[u8]) -> Result<Option<RunResult>> {
 }
 
 #[cfg(feature = "quire-extraction")]
+#[implements(
+    "FR-355-AC-1",
+    "FR-355-AC-2",
+    "FR-355-AC-3",
+    "FR-355-AC-4",
+    "FR-355-AC-5",
+    "FR-355-AC-6",
+    "FR-355-AC-7",
+    "FR-355-AC-8",
+    "FR-355-AC-9"
+)]
+fn check_fences_argv(
+    directory: &Path,
+    root: &str,
+    alias: &str,
+    module_roots: &[&str],
+    artifact_paths: &[&str],
+) -> Result<RunResult> {
+    struct LoadedArtifact {
+        path: String,
+        bytes: Vec<u8>,
+    }
+    let root = Path::new(root);
+    let root = if root.is_absolute() {
+        root.to_path_buf()
+    } else {
+        directory.join(root)
+    };
+    let mut loaded = Vec::with_capacity(artifact_paths.len());
+    for path in artifact_paths {
+        let relative = Path::new(path);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+        {
+            return Err(RunCause::ClauseRequest {
+                member: "artifacts".to_owned(),
+                reason: format!("artifact path {path:?} must stay under --root"),
+            });
+        }
+        let bytes = read_file(&root.join(relative), TOTAL_BYTES)?;
+        loaded.push(LoadedArtifact {
+            path: relative.to_string_lossy().into_owned(),
+            bytes,
+        });
+    }
+    let artifacts: Vec<_> = loaded
+        .iter()
+        .map(|artifact| fsl_replay::spine::FenceArtifact {
+            input: fsl_semantics::model::intake::ArtifactInput {
+                path: &artifact.path,
+                bytes: &artifact.bytes,
+            },
+            identity: fsl_foundation::SourceIdentity::new(
+                "file",
+                format!("{}#{}", root.display(), artifact.path),
+            ),
+        })
+        .collect();
+    let module_roots: Vec<_> = module_roots
+        .iter()
+        .map(|path| {
+            let path = Path::new(path);
+            if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                directory.join(path)
+            }
+        })
+        .collect();
+    let request = fsl_replay::spine::FenceCheckRequest {
+        root: &root,
+        inventory: &artifacts,
+        module_roots: &module_roots,
+        alias,
+    };
+    let outcome = match fsl_replay::spine::check_fences(
+        &request,
+        fsl_replay::spine::CheckLimits::default(),
+        &filament_exact::Cancel::new(),
+    ) {
+        Ok(report) => fsl_replay::OutcomeDocument::from_quire_fences(&report.into_value()),
+        Err(failure) => fsl_replay::OutcomeDocument::from_quire_fence_failure(&failure),
+    };
+    let exit_code = outcome.category().exit_code();
+    let document = serde_json::to_value(&outcome).map_err(RunCause::Output)?;
+    Ok(RunResult {
+        exit_code,
+        value: NativeResult::check_document(document),
+        outcome: None,
+        requirements: None,
+        sources: crate::Sources::default(),
+    })
+}
+
+#[cfg(not(feature = "quire-extraction"))]
+fn check_fences_argv(
+    _directory: &Path,
+    _root: &str,
+    _alias: &str,
+    _module_roots: &[&str],
+    _artifact_paths: &[&str],
+) -> Result<RunResult> {
+    Err(RunCause::ClauseRequest {
+        member: "--fences".to_owned(),
+        reason: "this build has no Quire extraction (feature quire-extraction)".to_owned(),
+    })
+}
+
+#[cfg(feature = "quire-extraction")]
 fn check_markdown_argv(
     directory: &Path,
     authority: &str,
@@ -2559,7 +2992,7 @@ fn check_option_refusal(option: &str, reason: &str) -> RunCause {
 fn check_argv_refusal() -> RunCause {
     RunCause::ClauseRequest {
         member: "argv".to_owned(),
-        reason: "check expects [--markdown] [--extensions <file>] [--format json] a source, or <authority> <name> <source> (--markdown requires the labels)"
+        reason: "check expects [--markdown] [--extensions <file>] [--format json] a source, or --fences --root <path> --module-root <path> --alias <name> <artifact>..."
             .to_owned(),
     }
 }
@@ -2710,6 +3143,7 @@ fn inspect_handoff_category(
     }
 }
 
+#[implements("FR-665-AC-5")]
 fn inspect_handoff_position(
     directory: &Path,
     error: &crate::checked_handoff::Error,
@@ -2804,9 +3238,22 @@ fn read_clause_run_request_bytes(
     dependent_bytes: Option<usize>,
     overrides: &RequestOverrides<'_>,
 ) -> Result<fsl_replay::spine::ClauseRunRequest> {
-    let observation_override = overrides.observation.copied();
+    let observation_override = overrides.observation_limits();
+    overrides::admit(overrides::RunRoute::Clause, overrides)?;
     let mut request: wire::Request = request_with_overrides(bytes, overrides)?;
     apply_accounting_override(&mut request, overrides);
+    // FR-1047: of the checks below, only a package's member refusals and the
+    // extraction clause count come before the no-run-member refusal.
+    if selects_no_run_member(&request) {
+        if request.package.is_some() {
+            package_run::validate_request(&request)?;
+        }
+        #[cfg(feature = "quire-extraction")]
+        if let Some(program) = &request.program {
+            check_extraction_clause_count(program)?;
+        }
+        return Err(request_shape::no_run_member());
+    }
     let program = required_program(&request)?;
     #[cfg(feature = "quire-extraction")]
     if program.extraction.is_some() && request.package.is_some() {
@@ -2817,11 +3264,7 @@ fn read_clause_run_request_bytes(
         return Err(RunCause::ExtractionRequiresRun);
     }
     #[cfg(feature = "quire-extraction")]
-    if program.extraction.is_some() && program.clauses.len() != 1 {
-        return Err(RunCause::ExtractionClauseCount {
-            actual: program.clauses.len(),
-        });
-    }
+    check_extraction_clause_count(program)?;
     let clause = request
         .clause
         .as_ref()
@@ -2879,7 +3322,7 @@ fn read_clause_run_request_bytes(
             clause,
             source,
             extracted,
-            overrides.limits.copied().unwrap_or_default(),
+            overrides.spine_limits(),
             observation_override,
         );
     } else {
@@ -2892,7 +3335,7 @@ fn read_clause_run_request_bytes(
         &request,
         clause,
         source,
-        overrides.limits.copied().unwrap_or_default(),
+        overrides.spine_limits(),
         observation_override,
     )
 }
@@ -2973,11 +3416,15 @@ fn extraction_failure(error: Box<fsl_source::Error>) -> Result<RunCause> {
 }
 
 #[cfg(feature = "quire-extraction")]
+#[implements("FR-267-AC-17")]
 fn extraction_record(
-    request: &fsl_replay::spine::ClauseRunRequest,
+    source: &fsl_replay::spine::ClauseRunSource,
     envelope: &serde_json::Value,
-) -> Result<(serde_json::Value, fsl_foundation::source_map::SourceMap)> {
-    let fsl_replay::spine::ClauseRunSource::Extracted(extracted) = &request.source else {
+) -> Result<(
+    fsl_replay::spine::ExtractionRecord,
+    fsl_foundation::source_map::SourceMap,
+)> {
+    let fsl_replay::spine::ClauseRunSource::Extracted(extracted) = source else {
         return Err(RunCause::ClauseRequest {
             member: "program.extraction".to_owned(),
             reason: "extraction request did not produce an extracted source".to_owned(),
@@ -3015,65 +3462,61 @@ fn extraction_record(
     let original = map.original();
     let body = map.body();
     let outcome = extracted.extraction();
-    let mut outcome_value = serde_json::Map::from_iter([
-        (
-            "availability".to_owned(),
-            serde_json::to_value(&outcome.availability).map_err(RunCause::Output)?,
-        ),
-        (
-            "clause_text".to_owned(),
-            serde_json::to_value(&outcome.clause_text).map_err(RunCause::Output)?,
-        ),
-        (
-            "diagnostics".to_owned(),
-            serde_json::to_value(&outcome.diagnostics).map_err(RunCause::Output)?,
-        ),
-    ]);
-    if let Some(clauses) = &outcome.clauses {
-        outcome_value.insert(
-            "clauses".to_owned(),
-            serde_json::to_value(clauses).map_err(RunCause::Output)?,
-        );
-    }
-    let segments: Vec<_> = map
+    let segments = map
         .segments()
         .iter()
-        .map(|segment| {
-            serde_json::json!({
-                "body_start": segment.body.start,
-                "body_end": segment.body.end,
-                "original_start": segment.original.start,
-                "original_end": segment.original.end,
-            })
+        .map(|segment| fsl_replay::spine::ExtractionSegment {
+            body_start: segment.body.start as u64,
+            body_end: segment.body.end as u64,
+            original_start: segment.original.start as u64,
+            original_end: segment.original.end as u64,
         })
-        .collect();
-    let record = serde_json::json!({
-        "original": {
-            "authority": original.identity().authority,
-            "identity": original.identity().identity,
-            "path": original.path(),
-            "bytes": original.text().as_bytes(),
-        },
-        "body": {
-            "authority": body.identity().authority,
-            "identity": body.identity().identity,
-            "document": body_document,
-            "bytes": body.text().as_bytes(),
-        },
-        "binding": {"clause": clause, "package": package},
-        "outcome": outcome_value,
-        "map": {
-            "region": {"start": map.region().start, "end": map.region().end},
-            "segments": segments,
+        .collect::<Vec<_>>();
+    let segments = fsl_replay::spine::ExtractionSegments::new(segments).ok_or_else(|| {
+        RunCause::ClauseRequest {
+            member: "extraction.map.segments".to_owned(),
+            reason: "an extraction map has at least one segment".to_owned(),
         }
-    });
+    })?;
+    let record = fsl_replay::spine::ExtractionRecord {
+        original: fsl_replay::spine::ExtractionOriginal {
+            authority: original.identity().authority.clone(),
+            identity: original.identity().identity.clone(),
+            path: original.path().to_owned(),
+            bytes: original.text().as_bytes().to_vec(),
+        },
+        body: fsl_replay::spine::ExtractionBody {
+            authority: body.identity().authority.clone(),
+            identity: body.identity().identity.clone(),
+            document: body_document.to_owned(),
+            bytes: body.text().as_bytes().to_vec(),
+        },
+        binding: fsl_replay::spine::ExtractionBinding {
+            clause: clause.to_owned(),
+            package: package.to_owned(),
+        },
+        outcome: fsl_replay::spine::ExtractionOutcome {
+            availability: outcome.availability.clone(),
+            clause_text: outcome.clause_text.clone(),
+            diagnostics: outcome.diagnostics.clone(),
+            clauses: outcome.clauses.clone(),
+        },
+        map: fsl_replay::spine::ExtractionMap {
+            region: fsl_replay::spine::ExtractionSpan {
+                start: map.region().start as u64,
+                end: map.region().end as u64,
+            },
+            segments,
+        },
+        original_regions: None,
+    };
     Ok((record, map.clone()))
 }
 
 /// Compile a `1-draft` source-only job through the spine (FR-027).
 /// Failures expose no partial artifact.
 pub fn compile(path: &Path) -> std::result::Result<Vec<u8>, Box<RunError>> {
-    compile_outcome(path).map(|outcome| outcome.package_bytes)
+    compile_outcome(path).map(|outcome| outcome.artifact.bytes().to_vec())
 }
 
 /// Compile once, retaining the actual core outcome document and package bytes.
@@ -3083,6 +3526,8 @@ pub fn compile_outcome(path: &Path) -> std::result::Result<CompileOutcome, Box<R
         RunLimits::default(),
         &RequestOverrides::default(),
         false,
+        #[cfg(feature = "test-support")]
+        None,
     )
 }
 
@@ -3091,7 +3536,7 @@ pub fn compile_with_overrides(
     path: &Path,
     overrides: &RequestOverrides<'_>,
 ) -> std::result::Result<Vec<u8>, Box<RunError>> {
-    compile_outcome_with_overrides(path, overrides).map(|outcome| outcome.package_bytes)
+    compile_outcome_with_overrides(path, overrides).map(|outcome| outcome.artifact.bytes().to_vec())
 }
 
 /// Compile once, taking request members supplied beside the request file
@@ -3100,7 +3545,14 @@ pub fn compile_outcome_with_overrides(
     path: &Path,
     overrides: &RequestOverrides<'_>,
 ) -> std::result::Result<CompileOutcome, Box<RunError>> {
-    compile_outcome_inner(path, RunLimits::default(), overrides, false)
+    compile_outcome_inner(
+        path,
+        RunLimits::default(),
+        overrides,
+        false,
+        #[cfg(feature = "test-support")]
+        None,
+    )
 }
 
 /// Compile with caller-configured request/dependent byte ceilings and request
@@ -3110,7 +3562,52 @@ pub fn compile_outcome_with_limits_and_overrides(
     run_limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> std::result::Result<CompileOutcome, Box<RunError>> {
-    compile_outcome_inner(path, run_limits, overrides, true)
+    compile_outcome_inner(
+        path,
+        run_limits,
+        overrides,
+        true,
+        #[cfg(feature = "test-support")]
+        None,
+    )
+}
+
+/// Compile with an explicit test observer passed through the complete emit route.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn compile_outcome_with_probe(
+    path: &Path,
+    run_limits: RunLimits,
+    overrides: &RequestOverrides<'_>,
+    probe: &mut dyn fsl_package::test_support::EmitProbe,
+) -> std::result::Result<CompileOutcome, Box<RunError>> {
+    compile_outcome_inner(path, run_limits, overrides, true, Some(probe))
+}
+
+#[implements("FR-660-AC-3")]
+fn extension_missing_member_locus(
+    refusal: &fsl_replay::spine::CompileRefusal,
+    request: &wire::CompileRequest,
+    request_operand: &str,
+) -> Option<fsl_replay::OutcomeLocus> {
+    use fsl_semantics::library::extension::ExtensionRefusal;
+
+    let (definition, input_pointer) = match refusal {
+        fsl_replay::spine::CompileRefusal::Extension(ExtensionRefusal::MissingMember {
+            definition,
+            input_pointer,
+            ..
+        }) => (definition, input_pointer),
+        _ => return None,
+    };
+    let source = request.extensions.iter().find(|extension| {
+        extension.authority == definition.authority() && extension.identity == definition.identity()
+    })?;
+    Some(fsl_replay::OutcomeLocus::Input {
+        operand: request_operand.to_owned(),
+        member: Some(source.file.clone()),
+        pointer: Some(input_pointer.clone()),
+    })
 }
 
 fn compile_outcome_inner(
@@ -3118,9 +3615,13 @@ fn compile_outcome_inner(
     run_limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     request_limit_is_configured: bool,
+    #[cfg(feature = "test-support")] mut probe: Option<
+        &mut dyn fsl_package::test_support::EmitProbe,
+    >,
 ) -> std::result::Result<CompileOutcome, Box<RunError>> {
-    let result = with_request_limits(path, run_limits.request_bytes, |directory, bytes| {
+    let result = with_request_limits(path, run_limits.request_bytes, move |directory, bytes| {
         request_shape::admit(request_shape::Family::Compile, bytes)?;
+        overrides::admit(overrides::RunRoute::Compile, overrides)?;
         let request: wire::CompileRequest = request_with_overrides(bytes, overrides)?;
         // FR-767: a malformed or unknown law refuses before any file is read.
         let integer_division = request_integer_division(request.integer_division.clone())?;
@@ -3207,6 +3708,7 @@ fn compile_outcome_inner(
                 sources[0].source().text().as_bytes(),
             )
         {
+            overrides::admit(overrides::RunRoute::ModelUnitCompile, overrides)?;
             for (member, present) in [
                 ("models", request.models.is_some()),
                 ("libraries", request.libraries.is_some()),
@@ -3226,14 +3728,14 @@ fn compile_outcome_inner(
                     });
                 }
             }
-            let compiled = compile_formal_model_unit(&sources[0])?;
+            let compiled = compile_formal_model_unit(intake.parser_context(), &sources[0])?;
             let document = fsl_replay::OutcomeDocument::new(
                 fsl_replay::Operation::Package,
                 Some(fsl_replay::OutcomeStage::I1),
                 filament_semantic_value::catalog::Category::Success,
             );
             let mut outcome = CompileOutcome {
-                package_bytes: compiled.bytes().to_vec(),
+                artifact: CompileArtifact::ModelUnit(compiled),
                 document,
                 handoff_compiled: None,
                 handoff_temporal_selections: Vec::new(),
@@ -3244,12 +3746,12 @@ fn compile_outcome_inner(
                 .as_deref()
                 .map(|output| output.to_string_lossy().into_owned());
             if let Some(output) = &output {
-                output_file::write_new_file(output, &outcome.package_bytes)?;
+                output_file::write_new_file(output, outcome.artifact.bytes())?;
             }
             outcome.document =
                 outcome
                     .document
-                    .with_packaged(outcome.package_bytes.len(), written, None);
+                    .with_packaged(outcome.artifact.bytes().len(), written, None);
             return Ok(outcome);
         }
         if request.models.is_none() {
@@ -3258,12 +3760,16 @@ fn compile_outcome_inner(
                 reason: "is required for a complete-V1 program".to_owned(),
             });
         }
+        let request_operand = path.to_string_lossy().into_owned();
         let mut outcome = complete(
             &request,
+            &request_operand,
             &mut intake,
             &sources,
-            overrides.limits,
+            overrides.limits.map(|_| overrides.spine_limits()).as_ref(),
             integer_division,
+            #[cfg(feature = "test-support")]
+            probe.take(),
         )?;
         outcome.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
         if let Some(handoff) = &request.handoff {
@@ -3279,7 +3785,7 @@ fn compile_outcome_inner(
                 directory,
                 &request,
                 handoff,
-                &outcome.package_bytes,
+                outcome.artifact.bytes(),
                 compiled,
                 std::mem::take(&mut outcome.handoff_temporal_selections),
             )?;
@@ -3288,7 +3794,7 @@ fn compile_outcome_inner(
             .as_deref()
             .map(|output| output.to_string_lossy().into_owned());
         if let Some(output) = &output {
-            output_file::write_new_file(output, &outcome.package_bytes)?;
+            output_file::write_new_file(output, outcome.artifact.bytes())?;
         }
         let handoff = request.handoff.as_ref().map(|handoff| {
             directory
@@ -3299,7 +3805,7 @@ fn compile_outcome_inner(
         outcome.document =
             outcome
                 .document
-                .with_packaged(outcome.package_bytes.len(), written, handoff);
+                .with_packaged(outcome.artifact.bytes().len(), written, handoff);
         Ok(outcome)
     });
     if request_limit_is_configured {
@@ -3483,7 +3989,7 @@ fn write_compile_handoff(
 fn is_model_input_format(model: &wire::Model) -> bool {
     matches!(
         model.format.as_str(),
-        DOMAIN_PACKAGE_PROFILE | "native-model-unit/1"
+        DOMAIN_PACKAGE_PROFILE | MODEL_UNIT_FORMAT
     )
 }
 
@@ -3549,9 +4055,7 @@ fn model_unit_outcome_diagnostic(
     diagnostic: &fsl_forms::cst::CompleteDiagnostic,
 ) -> fsl_replay::OutcomeDiagnostic {
     let locus = diagnostic.source_region().map(|region| {
-        fsl_replay::OutcomeLocus::from(&fsl_foundation::diagnostic::Locus::Region(
-            region.clone(),
-        ))
+        fsl_replay::OutcomeLocus::from(&fsl_foundation::diagnostic::Locus::Region(region.clone()))
     });
     fsl_replay::OutcomeDiagnostic::new(
         Some(diagnostic.cause().as_str()),
@@ -3563,11 +4067,15 @@ fn model_unit_outcome_diagnostic(
 }
 
 fn compile_formal_model_unit(
+    context: &fsl_cst::ParserContext,
     source: &FormalSource,
 ) -> std::result::Result<fsl_semantics::model::intake::CompiledModelUnit, RunCause> {
-    let parsed =
-        fsl_forms::cst::parse_source(source.source().clone(), fsl_forms::cst::Limits::default())
-            .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
+    let parsed = fsl_forms::cst::parse_source(
+        context,
+        source.source().clone(),
+        fsl_forms::cst::Limits::default(),
+    )
+    .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
     fsl_semantics::model::intake::compile_model_unit_with_causes(
         &parsed,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -3591,6 +4099,8 @@ fn malformed_model_unit_format(source: &Source) -> RunCause {
     )
 }
 
+#[implements("NFR-141-AC-5")]
+#[implements("NFR-141-AC-30")]
 fn package_input_from_formal_sources(
     selections: &[(String, PathBuf)],
     sources: &[FormalSource],
@@ -3632,19 +4142,19 @@ fn package_input_from_formal_sources(
                     reason: refusal.detail,
                 })?
         };
-        for (identity, document) in bytes {
-            if packages.insert(identity.clone(), document).is_some() {
-                return Err(RunCause::ClauseRequest {
-                    member: "models".to_owned(),
-                    reason: format!("two supplied model documents select {identity:?}"),
-                });
-            }
-        }
+        packages
+            .append(bytes)
+            .map_err(|identity| RunCause::ClauseRequest {
+                member: "models".to_owned(),
+                reason: format!("two supplied model documents select {identity:?}"),
+            })?;
     }
     Ok(packages)
 }
 
+#[ix_trace_rs::string_edge]
 fn package_input_from_selected_models(
+    context: &fsl_cst::ParserContext,
     models: &[wire::Model],
     sources: &[FormalSource],
 ) -> Result<fsl_semantics::model::intake::PackageInput> {
@@ -3654,14 +4164,15 @@ fn package_input_from_selected_models(
         .map(|(model, source)| {
             let bytes = source.source().text().as_bytes();
             match model.format.as_str() {
-                "native-model-unit/1" => {
+                MODEL_UNIT_FORMAT => {
                     if !fsl_semantics::model::intake::is_model_unit_source(bytes) {
                         return Err(model_unit_format_refusal(
                             source.source(),
                             "native-model-unit/1 requires a model unit with a domain identity",
                         ));
                     }
-                    compile_formal_model_unit(source).map(|compiled| compiled.bytes().to_vec())
+                    compile_formal_model_unit(context, source)
+                        .map(|compiled| compiled.bytes().to_vec())
                 }
                 DOMAIN_PACKAGE_PROFILE => {
                     if fsl_semantics::model::intake::is_model_unit_source(bytes) {
@@ -3706,44 +4217,81 @@ fn model_unit_format_refusal(source: &Source, message: &str) -> RunCause {
 /// bytes (FR-027 Outputs).
 fn complete(
     request: &wire::CompileRequest,
+    request_operand: &str,
     intake: &mut Intake<'_>,
     sources: &[FormalSource],
     supplied_limits: Option<&fsl_replay::spine::SpineLimits>,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    #[cfg(feature = "test-support")] probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> Result<CompileOutcome> {
     let limits = supplied_limits.copied().unwrap_or_default();
     if sources.len() == 1 {
-        return complete_single(request, intake, &sources[0], limits, integer_division);
+        return complete_single(
+            request,
+            request_operand,
+            intake,
+            &sources[0],
+            limits,
+            integer_division,
+            #[cfg(feature = "test-support")]
+            probe,
+        );
     }
-    complete_units(request, intake, sources, limits, integer_division)
+    complete_units(
+        request,
+        request_operand,
+        intake,
+        sources,
+        limits,
+        integer_division,
+        #[cfg(feature = "test-support")]
+        probe,
+    )
 }
 
 fn complete_single(
     request: &wire::CompileRequest,
+    request_operand: &str,
     intake: &mut Intake<'_>,
     source: &FormalSource,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    #[cfg(feature = "test-support")] probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> Result<CompileOutcome> {
     complete_sources(
         request,
+        request_operand,
         intake,
         std::slice::from_ref(source),
         false,
         limits,
         integer_division,
+        #[cfg(feature = "test-support")]
+        probe,
     )
 }
 
 /// Compile FR-480's ordered program-unit list as one checked package.
 fn complete_units(
     request: &wire::CompileRequest,
+    request_operand: &str,
     intake: &mut Intake<'_>,
     sources: &[FormalSource],
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    #[cfg(feature = "test-support")] probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> Result<CompileOutcome> {
-    complete_sources(request, intake, sources, true, limits, integer_division)
+    complete_sources(
+        request,
+        request_operand,
+        intake,
+        sources,
+        true,
+        limits,
+        integer_division,
+        #[cfg(feature = "test-support")]
+        probe,
+    )
 }
 
 /// Shared request, dependency, parsing, and emission pipeline for one source
@@ -3751,20 +4299,26 @@ fn complete_units(
 /// multi-unit entry points vary by `unit_list`.
 fn complete_sources(
     request: &wire::CompileRequest,
+    request_operand: &str,
     intake: &mut Intake<'_>,
     sources: &[FormalSource],
     unit_list: bool,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    #[cfg(feature = "test-support")] mut probe: Option<
+        &mut dyn fsl_package::test_support::EmitProbe,
+    >,
 ) -> Result<CompileOutcome> {
     check_sources(
         request,
+        Some(request_operand),
         intake,
         sources,
         unit_list,
         limits,
         integer_division,
         None,
+        SourceClockSelections::Complete,
         |_intake,
          checked,
          selections,
@@ -3774,8 +4328,27 @@ fn complete_sources(
          libraries,
          models,
          inventory,
+         _extension_catalog,
          failure| {
             let cancel = filament_exact::Cancel::new();
+            #[cfg(feature = "test-support")]
+            let result = if let Some(probe) = probe.as_mut() {
+                fsl_replay::spine::package_with_temporal_selections_and_probe(
+                    &checked,
+                    selections,
+                    limits.package,
+                    &cancel,
+                    *probe,
+                )
+            } else {
+                fsl_replay::spine::package_with_temporal_selections(
+                    &checked,
+                    selections,
+                    limits.package,
+                    &cancel,
+                )
+            };
+            #[cfg(not(feature = "test-support"))]
             let result = fsl_replay::spine::package_with_temporal_selections(
                 &checked,
                 selections,
@@ -3789,7 +4362,7 @@ fn complete_sources(
                 fsl_replay::locate_in_checked(&checked, &program_identity, &selection)
                     .map_err(RunCause::CallSite)?;
             }
-            let package_bytes = emitted.package().bytes().to_vec();
+            let artifact = CompileArtifact::Package(emitted.package().clone());
             let handoff_temporal_selections = if request.handoff.is_some() {
                 handoff_clock_selections(&checked, selections)
             } else {
@@ -3812,7 +4385,7 @@ fn complete_sources(
                         emitted,
                     });
             Ok(CompileOutcome {
-                package_bytes,
+                artifact,
                 document,
                 handoff_compiled,
                 handoff_temporal_selections,
@@ -3897,6 +4470,12 @@ fn handoff_clock_selections(
     named
 }
 
+#[derive(Clone, Copy)]
+enum SourceClockSelections {
+    Complete,
+    Available,
+}
+
 /// The pipeline of [`complete_sources`] through S4: the checked unit is
 /// handed to `finish` with the admitted domain packages, the library
 /// sources and the map from a spine failure to its located cause.
@@ -3904,14 +4483,17 @@ fn handoff_clock_selections(
     clippy::too_many_arguments,
     reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
 )]
+#[implements("FR-621-AC-31", "FR-640-AC-3")]
 fn check_sources<T>(
     request: &wire::CompileRequest,
+    request_operand: Option<&str>,
     intake: &mut Intake<'_>,
     sources: &[FormalSource],
     unit_list: bool,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
     extension_catalog_override: Option<fsl_semantics::library::bundle::DefinitionCatalog>,
+    clock_selections: SourceClockSelections,
     finish: impl FnOnce(
         &mut Intake<'_>,
         fsl_replay::spine::CheckedUnit,
@@ -3927,6 +4509,7 @@ fn check_sources<T>(
                 String,
             >,
         >,
+        &fsl_semantics::library::bundle::DefinitionCatalog,
         &dyn Fn(fsl_replay::spine::FrontEndFailure) -> RunCause,
     ) -> Result<T>,
 ) -> Result<T> {
@@ -3942,7 +4525,8 @@ fn check_sources<T>(
         .enumerate()
         .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
         .collect::<Result<Vec<_>>>()?;
-    let packages = package_input_from_selected_models(selected_models, &documents)?;
+    let packages =
+        package_input_from_selected_models(intake.parser_context(), selected_models, &documents)?;
     let libraries = library_sources(request, intake)?;
     // FR-660: read definitions after the program and library sources, under
     // the same aggregate dependent-file ceiling.
@@ -3988,12 +4572,21 @@ fn check_sources<T>(
                     .find(|candidate| candidate.reference() == region.source())
             })
             .unwrap_or(first_source);
-        RunCause::Spine(Box::new(SpineFailure {
+        let failure = Box::new(SpineFailure {
             source: located.identity().clone(),
             path: located.path().to_owned(),
             span: refusal.region().and_then(|region| located.render(region)),
             refusal,
-        }))
+        });
+        match request_operand
+            .and_then(|operand| extension_missing_member_locus(&failure.refusal, request, operand))
+        {
+            Some(locus) => RunCause::SpineInputLocus {
+                failure,
+                locus: Box::new(locus),
+            },
+            None => RunCause::Spine(failure),
+        }
     };
     let dependencies =
         fsl_replay::spine::DependencyInput::new(libraries.iter().map(|(library, read)| {
@@ -4035,7 +4628,7 @@ fn check_sources<T>(
     let parsed = parse_requests
         .iter()
         .map(|parse_request| {
-            fsl_replay::spine::parse_selecting_extensions(
+            fsl_replay::spine::parse_selecting_extensions_context(
                 parse_request,
                 fsl_replay::spine::ProfileCatalogInput {
                     catalog: &extension_catalog,
@@ -4043,6 +4636,7 @@ fn check_sources<T>(
                 },
                 limits.source,
                 &cancel,
+                intake.parser_context(),
             )
             .map(|stage| stage.into_value())
             .map_err(failure)
@@ -4089,9 +4683,13 @@ fn check_sources<T>(
             .next()
             .ok_or(RunCause::EmptyCompileProgram)?;
         let units: Vec<_> = admitted.units().iter().collect();
-        let selections = clocks
-            .package_selections(&checked, &units)
-            .map_err(|refusal| spine_failure(*refusal))?;
+        let selections = match clock_selections {
+            SourceClockSelections::Complete => clocks.package_selections(&checked, &units),
+            SourceClockSelections::Available => {
+                clocks.available_package_selections(&checked, &units)
+            }
+        }
+        .map_err(|refusal| spine_failure(*refusal))?;
         (checked, selections)
     } else {
         let parsed = parsed
@@ -4133,9 +4731,13 @@ fn check_sources<T>(
         let checked = checked_result.map_err(failure)?.into_value();
         // An absent `clocks` member selects like an empty one: a clause whose
         // clock needs no configuration still binds its default selection.
-        let selections = clocks
-            .package_selections(&checked, &[&parsed])
-            .map_err(|refusal| spine_failure(*refusal))?;
+        let selections = match clock_selections {
+            SourceClockSelections::Complete => clocks.package_selections(&checked, &[&parsed]),
+            SourceClockSelections::Available => {
+                clocks.available_package_selections(&checked, &[&parsed])
+            }
+        }
+        .map_err(|refusal| spine_failure(*refusal))?;
         (checked, selections)
     };
     finish(
@@ -4148,6 +4750,7 @@ fn check_sources<T>(
         handoff_libraries,
         handoff_models,
         handoff_inventory,
+        &extension_catalog,
         &failure,
     )
 }
@@ -4183,7 +4786,7 @@ fn extension_catalog(
     extensions: &[wire::Extension],
     intake: &mut Intake<'_>,
 ) -> Result<fsl_semantics::library::bundle::DefinitionCatalog> {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{CapabilityId, ExtensionDefinitionSource};
 
     validate_extension_entries(extensions)?;
@@ -4353,10 +4956,10 @@ fn with_checked_request<T>(
 /// FR-961).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RequestOverrides<'a> {
-    /// The caller's fully resolved scalar evaluation budget. When supplied,
-    /// this effective budget replaces request accounting for calls and clause
-    /// selections, and configures each verification-plan step.
-    pub accounting: Option<&'a filament_exact::ScalarLimits>,
+    /// The accounting counters the caller names. Each replaces the request's
+    /// value of that counter only; every other counter keeps the request's
+    /// value (FR-255 Behavior 15).
+    pub accounting: Option<&'a std::collections::BTreeMap<fsl_foundation::AccountingSetting, u64>>,
     /// The `clocks` object, as the driver's `--clocks` file carries it. A request
     /// that also carries `clocks` is refused `invalid-request` at stage `request`.
     pub clocks: Option<&'a serde_json::value::RawValue>,
@@ -4364,28 +4967,65 @@ pub struct RequestOverrides<'a> {
     /// names it (FR-810). Only a compile reads it; a request that also carries
     /// `output` is refused `invalid-request` at stage `request`.
     pub output: Option<&'a Path>,
-    /// Run or compile stage limits supplied by the caller (FR-869, FR-961).
-    /// `None` uses the published defaults.
-    pub limits: Option<&'a fsl_replay::spine::SpineLimits>,
-    /// Clause observation limits supplied by the caller (FR-312). A request
-    /// that also carries `clause.observation_limits` is refused at request
-    /// stage before any observation file is read.
-    pub observation: Option<&'a fsl_semantics::model::observation::ObservationLimits>,
+    /// The stage and observation settings the caller names (FR-312, FR-869,
+    /// FR-961), each with its value. A named setting replaces the published
+    /// default and the request's value, also when it equals the default; a
+    /// setting not named keeps the request's. A run that compiles refuses an
+    /// observation setting given beside `clause.observation_limits`.
+    pub limits: Option<&'a std::collections::BTreeMap<fsl_foundation::Setting, u64>>,
 }
 
-/// The caller's effective budget replaces request accounting on a call or a
-/// clause selection, never a fresh allowance.
-fn apply_accounting_override(request: &mut wire::Request, overrides: &RequestOverrides<'_>) {
-    if let Some(accounting) = overrides.accounting {
-        if let Some(call) = &mut request.call {
-            call.accounting = wire::Accounting::from_limits(*accounting);
+impl RequestOverrides<'_> {
+    /// The published stage limits with each stage setting the caller names.
+    fn spine_limits(&self) -> fsl_replay::spine::SpineLimits {
+        let mut limits = fsl_replay::spine::SpineLimits::default();
+        for (setting, bound) in self.limits.into_iter().flatten() {
+            fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, *bound);
         }
-        if let Some(clause) = &mut request.clause {
-            clause.accounting = wire::Accounting::from_limits(*accounting);
+        limits
+    }
+
+    /// The published observation limits with each setting the caller names, or
+    /// `None` when the caller names no observation setting.
+    fn observation_limits(&self) -> Option<fsl_semantics::model::observation::ObservationLimits> {
+        let mut limits = fsl_semantics::model::observation::ObservationLimits::default();
+        let mut named = false;
+        for (setting, bound) in self.limits.into_iter().flatten() {
+            named |= fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, *bound);
         }
+        named.then_some(limits)
+    }
+
+    /// `request`'s accounting limits with each counter the caller names
+    /// replaced.
+    fn accounting_over(
+        &self,
+        request: filament_exact::ScalarLimits,
+    ) -> filament_exact::ScalarLimits {
+        let mut limits = fsl_replay::AccountingLimits(request);
+        for (setting, bound) in self.accounting.into_iter().flatten() {
+            limits.set_bound(*setting, *bound);
+        }
+        limits.0
     }
 }
 
+/// The caller's counters replace the request's on a call or a clause
+/// selection, never a fresh allowance.
+fn apply_accounting_override(request: &mut wire::Request, overrides: &RequestOverrides<'_>) {
+    let apply = |accounting: &mut wire::Accounting| {
+        *accounting =
+            wire::Accounting::from_limits(overrides.accounting_over(call_accounting(accounting)));
+    };
+    if let Some(call) = &mut request.call {
+        apply(&mut call.accounting);
+    }
+    if let Some(clause) = &mut request.clause {
+        apply(&mut clause.accounting);
+    }
+}
+
+#[implements("FR-640-AC-14")]
 fn request_with_overrides<T: wire::ClocksRequest>(
     bytes: &[u8],
     overrides: &RequestOverrides<'_>,
@@ -4438,6 +5078,7 @@ fn intake(directory: &Path, counts: FileCounts) -> Result<Intake<'_>> {
     let additional_files =
         FILES - counts.programs - counts.models - counts.observations - counts.extensions;
     Ok(Intake {
+        parser: fsl_cst::ParserContext::new(),
         additional_files,
         directory,
         remaining: TOTAL_BYTES,
@@ -4453,6 +5094,7 @@ fn intake_with_bytes(directory: &Path, counts: FileCounts, maximum: usize) -> Re
     let additional_files =
         FILES - counts.programs - counts.models - counts.observations - counts.extensions;
     Ok(Intake {
+        parser: fsl_cst::ParserContext::new(),
         additional_files,
         directory,
         remaining: maximum,
@@ -4472,6 +5114,7 @@ fn intake_with_fixed_bytes(
     let additional_files =
         FILES - counts.programs - counts.models - counts.observations - counts.extensions;
     Ok(Intake {
+        parser: fsl_cst::ParserContext::new(),
         additional_files,
         directory,
         remaining: maximum,
@@ -4509,29 +5152,38 @@ fn prepare_run_bytes_with_sources(
     }
     let mut request: wire::Request = request_with_overrides(bytes, overrides)?;
     apply_accounting_override(&mut request, overrides);
+    // FR-255 Behavior 16: the run member and the source or package form decide
+    // which overrides apply; a request with no run member refuses below.
+    if let Some(route) = selected_route(&request) {
+        overrides::admit(route, overrides)?;
+    }
+    if request.package.is_none() && request.refinement_internals.is_some() {
+        return Err(RunCause::ClauseRequest {
+            member: "refinement_internals".to_owned(),
+            reason: "requires a selected package".to_owned(),
+        });
+    }
     // FR-1031: the first refusal in table order is the selection conflict.
     refuse_transfer_selection_conflict(&request)?;
+    // FR-1052: a `require_certified` that is not a boolean refuses before any
+    // selected file is opened.
+    analyze::read_certification(request.require_certified.clone())?;
     // FR-1045: reject malformed correlation selection before any selected
     // program, package, model or snapshot file is opened.
     relationships::validate_request(request.call.as_ref())?;
+    // FR-100-AC-25: a package selected with no run member refuses before the
+    // package or its models are opened.
+    if request.package.is_some() && selects_no_run_member(&request) {
+        // Package-owned selections still take precedence when restated by the
+        // request (FR-1039), including libraries and integer_division.
+        package_run::validate_request(&request)?;
+        return Err(request_shape::no_run_member());
+    }
     // FR-100, FR-1039: a selected checked package runs from its own records,
     // refusing every member that would restate them before any file is read.
     if let Some(package) = &request.package {
-        let progress_capacity = overrides.limits.map_or_else(
-            || {
-                fsl_replay::spine::SpineLimits::default()
-                    .progress
-                    .covered_positions
-            },
-            |limits| limits.progress.covered_positions,
-        );
-        let prepared = package_run::prepare(
-            directory,
-            &request,
-            package,
-            dependent_bytes,
-            progress_capacity,
-        );
+        let prepared =
+            package_run::prepare(directory, &request, package, dependent_bytes, overrides);
         if let Ok(prepared) = &prepared {
             *admitted_sources = prepared.sources();
         }
@@ -4563,6 +5215,7 @@ fn prepare_run_bytes_with_sources(
     }
     if let Some(member) = &request.model_based_test {
         model_based_test::decode(member)?;
+        overrides::refuse_request_clocks(overrides::RunRoute::ModelBasedTest, &request.clocks)?;
     }
     if request.tl_lowering.is_some() && request.model_based_test.is_some() {
         return Err(RunCause::ClauseRequest {
@@ -4572,6 +5225,23 @@ fn prepare_run_bytes_with_sources(
     }
     if let Some(transfer) = &request.refinement_transfer {
         validate_transfer_member(&request, transfer)?;
+        let observation = transfer
+            .observation_limits
+            .as_ref()
+            .map(|stated| fsl_replay::spine::ObservationLimitsWire::resolve(Some(stated)))
+            .transpose()
+            .map_err(|error| RunCause::ClauseRequest {
+                member: error.member,
+                reason: error.reason,
+            })?;
+        let effective = overrides::effective_limits(
+            overrides::RunRoute::RefinementTransfer,
+            overrides::RequestLimits {
+                observation,
+                ..Default::default()
+            },
+            overrides,
+        )?;
         let mut intake = intake_with_bytes(
             directory,
             FileCounts {
@@ -4595,6 +5265,7 @@ fn prepare_run_bytes_with_sources(
                 request,
                 source,
                 integer_division,
+                limits: Box::new(effective),
             },
         )));
     }
@@ -4641,6 +5312,12 @@ fn prepare_run_bytes_with_sources(
         },
         dependent_bytes,
     )?;
+    // FR-100-AC-25: a program selected with no run member refuses before any
+    // file is read. The `program.source` identity check comes first (FR-1047).
+    if selects_no_run_member(&request) {
+        program.source.identity.bind("program.source")?;
+        return Err(request_shape::no_run_member());
+    }
     let prepared = (|| {
         reject_current_parameters_before_sources(&mut intake, request.clause.as_ref())?;
         // The program source is read exactly once; its declared edition decides
@@ -4653,8 +5330,7 @@ fn prepare_run_bytes_with_sources(
             source,
             integer_division,
             library_integer_division,
-            overrides.limits.copied().unwrap_or_default(),
-            overrides.observation.copied(),
+            overrides,
         )
     })();
     *admitted_sources = crate::Sources::from_sources(intake.sources.iter().cloned());
@@ -4795,6 +5471,27 @@ fn validate_transfer_member(
     Ok(())
 }
 
+/// The route of a `native-run/1` request's run member over its source or
+/// package form, or `None` when it names no run member.
+fn selected_route(request: &wire::Request) -> Option<overrides::RunRoute> {
+    use overrides::RunRoute;
+    let package = request.package.is_some();
+    let form = |source, packaged| if package { packaged } else { source };
+    if request.model_based_test.is_some() {
+        Some(RunRoute::ModelBasedTest)
+    } else if request.refinement_transfer.is_some() {
+        Some(RunRoute::RefinementTransfer)
+    } else if request.tl_lowering.is_some() {
+        Some(form(RunRoute::TlLowering, RunRoute::PackageTlLowering))
+    } else if request.clause.is_some() {
+        Some(form(RunRoute::Clause, RunRoute::PackageClause))
+    } else if request.call.is_some() {
+        Some(form(RunRoute::Call, RunRoute::PackageCall))
+    } else {
+        None
+    }
+}
+
 /// FR-931: prepare a `tl_lowering` request. Its clause is read through
 /// FR-312's clause-run reader as a `temporal` selection over the trace to
 /// cross-evaluate (or an empty one), so the compile, the trace's admission
@@ -4806,6 +5503,7 @@ fn prepare_lowering(
     source: FormalSource,
     stage_limits: SpineLimits,
     observation_override: Option<fsl_semantics::model::observation::ObservationLimits>,
+    overrides: &RequestOverrides<'_>,
 ) -> Result<PreparedRun> {
     if request.call.is_some() || request.clause.is_some() {
         return Err(RunCause::ClauseRequest {
@@ -4814,7 +5512,10 @@ fn prepare_lowering(
         });
     }
     let lowering = tl::decode(member)?;
-    let clause: wire::ClauseRun = serde_json::from_value(tl::selection(&lowering))?;
+    let mut clause: wire::ClauseRun = serde_json::from_value(tl::selection(&lowering))?;
+    clause.accounting = wire::Accounting::from_limits(
+        overrides.accounting_over(call_accounting(&clause.accounting)),
+    );
     let text = source.source().text().to_owned();
     let run = clause::read(
         intake,
@@ -4876,6 +5577,7 @@ fn initial_subject(
 
 /// Prepare FR-100's function or clause selection without executing a stage.
 /// `source` is the program source, already read by bounded intake.
+#[ix_trace_rs::string_edge]
 fn read_integer_division(
     value: Option<&serde_json::Value>,
     member: &str,
@@ -4906,15 +5608,17 @@ fn read_integer_division(
         })
 }
 
+#[implements("FR-960-AC-3", "FR-1052-AC-17")]
 fn prepare_complete_run(
     intake: &mut Intake<'_>,
     request: &wire::Request,
     source: FormalSource,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
     library_integer_division: Vec<(String, fsl_replay::AdmittedIntegerDivision)>,
-    stage_limits: SpineLimits,
-    observation_override: Option<fsl_semantics::model::observation::ObservationLimits>,
+    overrides: &RequestOverrides<'_>,
 ) -> Result<PreparedRun> {
+    let stage_limits = overrides.spine_limits();
+    let observation_override = overrides.observation_limits();
     if let Some(member) = &request.tl_lowering {
         return prepare_lowering(
             intake,
@@ -4923,6 +5627,7 @@ fn prepare_complete_run(
             source,
             stage_limits,
             observation_override,
+            overrides,
         );
     }
     if let Some(member) = &request.model_based_test {
@@ -4934,8 +5639,7 @@ fn prepare_complete_run(
                 source,
                 integer_division,
                 library_integer_division,
-                limits: stage_limits,
-                observation_override,
+                overrides,
             },
         );
     }
@@ -4985,7 +5689,8 @@ fn prepare_complete_run(
         .enumerate()
         .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
         .collect::<Result<Vec<_>>>()?;
-    let packages = package_input_from_selected_models(&request.models, &documents)?;
+    let packages =
+        package_input_from_selected_models(intake.parser_context(), &request.models, &documents)?;
     let libraries = request
         .libraries
         .iter()
@@ -5031,7 +5736,7 @@ fn prepare_complete_run(
             bytes: source.source().text().as_bytes(),
         };
         let cancel = filament_exact::Cancel::new();
-        let parsed = fsl_replay::spine::parse_selecting_extensions(
+        let parsed = fsl_replay::spine::parse_selecting_extensions_context(
             &parse_request,
             fsl_replay::spine::ProfileCatalogInput {
                 catalog: &extension_catalog,
@@ -5039,6 +5744,7 @@ fn prepare_complete_run(
             },
             stage_limits.source,
             &cancel,
+            intake.parser_context(),
         )
         .map(|stage| stage.into_value())
         .map_err(
@@ -5068,12 +5774,7 @@ fn prepare_complete_run(
     };
     let mut spine_call = read_call(call, request)?;
     if let Some(file) = &call.snapshot {
-        let limits = fsl_replay::spine::ObservationLimitsWire::resolve(None).map_err(|error| {
-            RunCause::ClauseRequest {
-                member: error.member,
-                reason: error.reason,
-            }
-        })?;
+        let limits = observation_override.unwrap_or_default();
         let bytes = intake.file(file, intake.remaining)?;
         let (snapshot_bytes, relationship_extents) =
             relationships::snapshot_document(&bytes, call.relationships.as_ref())?;
@@ -5104,6 +5805,10 @@ fn prepare_complete_run(
             call: spine_call,
             integer_division,
             requirements,
+            certification_override: analyze::read_certification_override(
+                request.require_certified.clone(),
+            )?,
+            item_limits: overrides::item_limits(overrides),
         }),
     }))
 }
@@ -5182,7 +5887,8 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
     let record = tl::lower(valuation, &source, &lowering)?;
     Ok(RunResult {
         exit_code: record.exit_code,
-        value: NativeResult::lowering_document(tl::document(record.record)),
+        value: NativeResult::lowering_document(&tl::document(record.record))
+            .map_err(RunCause::Output)?,
         outcome: None,
         requirements: None,
         sources,
@@ -5194,12 +5900,16 @@ fn execute_prepared(prepared: PreparedRun, settle: &settle::Settle<'_>) -> Resul
         PreparedRun::Function(prepared) => prepared,
         PreparedRun::TlLowering(prepared) => return execute_lowering(*prepared),
         PreparedRun::Package(prepared) => {
-            return package_run::execute_with_settle(*prepared, settle)
+            return package_run::execute_with_settle(*prepared, settle);
         }
         PreparedRun::ModelBasedTest(prepared) => {
             return Ok(RunResult {
                 exit_code: prepared.exit_code,
-                value: NativeResult::model_based_test_document(prepared.record),
+                value: NativeResult::model_based_test_document(&wire::ModelBasedTestDocument {
+                    format: fsl_replay::spine::Label::new(),
+                    model_based_test: prepared.record,
+                })
+                .map_err(RunCause::Output)?,
                 outcome: None,
                 requirements: None,
                 sources: prepared.sources,
@@ -5330,7 +6040,18 @@ fn execute_prepared(prepared: PreparedRun, settle: &settle::Settle<'_>) -> Resul
             }),
             prepared.integer_division,
             |checked, members| {
-                settle::settle_call(checked, members, selection, &prepared.packages, settle)
+                settle::settle_call(
+                    checked,
+                    members,
+                    selection,
+                    &prepared.packages,
+                    prepared.item_limits,
+                    settle,
+                    analyze::certification_for_profile(
+                        prepared.certification_override,
+                        checked.package().graph().assurance_profile_selected(),
+                    ),
+                )
             },
         )
         .map_err(compile_failure)?;
@@ -5383,6 +6104,32 @@ fn read_call(call: &wire::Call, request: &wire::Request) -> Result<fsl_replay::s
     spine_call.canonical_values = true;
     spine_call.live_occurrences = call.evaluation.live_occurrences();
     Ok(spine_call)
+}
+
+/// FR-1047 "A selected source with no run member": the request selects
+/// exactly one of `program` and `package`, and carries no member that selects
+/// a run. `export_evidence` is not one at a run-reader entry.
+fn selects_no_run_member(request: &wire::Request) -> bool {
+    request.program.is_some() != request.package.is_some()
+        && request.call.is_none()
+        && request.clause.is_none()
+        && request.items.is_none()
+        && request.tl_lowering.is_none()
+        && request.synthesis.is_none()
+        && request.verification_plan.is_none()
+        && request.model_based_test.is_none()
+        && request.refinement_transfer.is_none()
+}
+
+/// FR-031-AC-6: an extracted program carries exactly one clause binding.
+#[cfg(feature = "quire-extraction")]
+fn check_extraction_clause_count(program: &wire::Program) -> Result<()> {
+    if program.extraction.is_some() && program.clauses.len() != 1 {
+        return Err(RunCause::ExtractionClauseCount {
+            actual: program.clauses.len(),
+        });
+    }
+    Ok(())
 }
 
 /// FR-100: the request's `program`; a request selecting neither `program`
@@ -5480,6 +6227,75 @@ mod tests {
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
 
+    #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
+    #[test]
+    fn command_package_inputs_parse_each_formal_document_once() {
+        let bytes = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
+        let native = fsl_foundation::SourceIdentity::new("agent-ix", "ix://acme/orders");
+        let source = Source::read(native, "orders.json", bytes, bytes.len())
+            .expect("the package source reads");
+        let document = filament_contract_model::SourceDocumentId::new("orders.json")
+            .expect("the formal document identity is valid");
+        let revision = filament_contract_model::SourceRevision::new(1)
+            .expect("the formal revision is positive");
+        let formal = filament_contract_model::SourceIdentity::new(document, revision);
+        let sources = [FormalSource::new(source, formal)];
+        let selections = [("acme/orders".to_owned(), PathBuf::from("orders.json"))];
+
+        let packages = package_input_from_formal_sources(&selections, &sources)
+            .expect("command package inputs are assembled");
+        let (_, _) = fsl_semantics::model::intake::admit(
+            "acme/orders",
+            &packages,
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .expect("the request package admits");
+        assert_eq!(packages.parse_count(), 1);
+    }
+
+    /// FR-267-AC-17, FSpec FR-352-AC-13: an extraction whose source map has
+    /// no segments is refused naming `extraction.map.segments`, an invalid
+    /// request at exit 20, and writes no extraction record.
+    #[cfg(feature = "quire-extraction")]
+    #[trace("FR-267-AC-17")]
+    #[test]
+    fn an_extraction_with_no_map_segments_is_refused_at_the_member() {
+        let text = "# Doc\n\n## Invariants\n\n### empty\n```ix:native\n```\n";
+        let identity = fsl_foundation::SourceIdentity::new("agent-ix", "ix://example/empty");
+        let original =
+            fsl_foundation::Source::read(identity, "empty.md", text.as_bytes(), text.len())
+                .expect("the fixture document reads");
+        let context = fsl_source::clause_context("example/empty", &original)
+            .expect("the clause-only context validates");
+        let extracted = fsl_source::extract(
+            original,
+            &context,
+            fsl_source::Selection {
+                clause_id: "empty".to_owned(),
+                package: "example/empty".to_owned(),
+                body: fsl_foundation::SourceIdentity::new("agent-ix", "empty-body"),
+            },
+            fsl_source::Limits::default(),
+        )
+        .expect("an empty fence extracts");
+        let envelope = serde_json::json!({"request": {"program": {
+            "extraction": {"body": {"document": "Body"}},
+            "clauses": [{"clause": "empty", "package": "example/empty"}],
+        }}});
+        let source = fsl_replay::spine::ClauseRunSource::Extracted(extracted);
+        let Err(cause) = extraction_record(&source, &envelope) else {
+            panic!("a map with no segments must be refused");
+        };
+        assert!(
+            matches!(
+                &cause,
+                RunCause::ClauseRequest { member, .. } if member == "extraction.map.segments"
+            ),
+            "{cause:?}"
+        );
+        assert_eq!(cause.category().exit_code(), 20);
+    }
+
     /// FR-286-AC-15: the command's forms wrapper preserves a blank source
     /// label without inventing a region, and retains the exact region for a
     /// located model-unit source diagnostic.
@@ -5500,6 +6316,7 @@ mod tests {
         assert!(blank_json["locus"].is_null(), "{blank_json}");
 
         let parsed = fsl_forms::cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("agent-ix", "test:model"),
             "model.fsl",
             b"@",
@@ -5522,7 +6339,7 @@ mod tests {
     /// the run with the emission cause and a category that is no internal
     /// failure; an id with no held form stays an analyze fault.
     #[test]
-    #[trace("TC-3154", "FR-621-AC-17")]
+    #[trace("TC-3154", "FR-621-AC-17", "FR-254-AC-17")]
     fn a_package_without_a_graph_ends_the_run_with_the_typed_emission_cause() {
         use fsl_analyze::analyze::document::HeldIdentityError;
         use fsl_analyze::analyze::GraphUnavailable;
@@ -5540,6 +6357,23 @@ mod tests {
             RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(_))
         ));
         assert_eq!(cause.code(), Code::StageLimitExceeded);
+        let clock = RunError {
+            cause: identity_cause(HeldIdentityError::NoGraph(GraphUnavailable::EmitRefused(
+                Box::new(fsl_package::clock_claim_unnamed()),
+            ))),
+            sources: crate::Sources::default(),
+        };
+        let outcome: serde_json::Value = serde_json::from_slice(
+            &clock
+                .outcome_document(fsl_replay::Operation::Analyze)
+                .to_bytes()
+                .expect("the typed clock refusal serializes"),
+        )
+        .expect("the refusal is an outcome document");
+        assert_eq!(outcome["diagnostics"][0]["code"], "unsupported_construct");
+        assert_eq!(outcome["diagnostics"][0]["cause"], "not-yet-implemented");
+        assert_eq!(outcome["items"], serde_json::json!([]));
+        assert!(outcome["result"].is_null());
         assert_ne!(
             cause.category(),
             filament_semantic_value::catalog::Category::InternalFailure
@@ -5618,10 +6452,12 @@ mod tests {
                     fsl_package::PackageAdmissionRefusal {
                         limit: None,
                         code: Code::InvalidPackage,
-                        cause: Some("invalid-value".to_owned()),
+                        cause: Some(
+                            filament_contract_model::CheckedPackageRefusalCause::InvalidValue,
+                        ),
                         pointer: Some("/claim_names/2".to_owned()),
                         identity: None,
-                        host_allocation_failure: None,
+                        reader_failure: None,
                     },
                 ),
             )),
@@ -5798,5 +6634,73 @@ mod host_allocation_tests {
         assert_eq!(diagnostic.code(), "runtime_invariant");
         assert!(diagnostic.message().contains("Envelope"));
         assert!(diagnostic.message().contains("32 bytes"));
+    }
+}
+
+#[cfg(all(test, feature = "quire-extraction"))]
+mod quire_fence_route_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::fs;
+
+    const MODULE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/fixtures/quire-fences/modules/fixture-domain"
+    );
+
+    #[test]
+    #[trace("TC-901", "FR-355-AC-5")]
+    fn check_fences_reads_only_named_artifacts_and_is_distinct_from_markdown_check() {
+        let directory = tempfile::tempdir().expect("temporary CLI bundle");
+        let root = directory.path();
+        fs::create_dir_all(root.join("spec/functional")).expect("bundle folders");
+        fs::write(
+            root.join("spec/spec.md"),
+            "---\norg: fixture\nname: domain\ntitle: Account test bundle\n---\n# Account test bundle\n",
+        )
+        .expect("bundle metadata");
+        fs::write(
+            root.join("spec/functional/account.md"),
+            "---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n\n## Invariants\n\n### display\n\n```text\nnot a quire expression\n```\n",
+        )
+        .expect("named artifact");
+        fs::write(
+            root.join("ignored.md"),
+            "malformed frontmatter : [\n```quire\n(",
+        )
+        .expect("unlisted artifact");
+        let root_arg = root.to_string_lossy().into_owned();
+        let request = serde_json::json!({
+            "argv": [
+                "check", "--fences", "--root", root_arg.clone(),
+                "--module-root", MODULE, "--alias", "Accounts",
+                "spec/spec.md", "spec/functional/account.md"
+            ]
+        });
+        let result = check_argv(
+            root,
+            request.to_string().as_bytes(),
+            &RequestOverrides::default(),
+        )
+        .expect("fence command parses")
+        .expect("check route matches");
+        let document = serde_json::to_value(result.value).expect("outcome JSON");
+        assert_eq!(document["operation"], "check_fences");
+        assert_eq!(document["items"], serde_json::json!([]));
+
+        let mixed = serde_json::json!({
+            "argv": [
+                "check", "--markdown", "--fences", "--root", root_arg,
+                "--module-root", MODULE, "--alias", "Accounts",
+                "spec/spec.md", "spec/functional/account.md"
+            ]
+        });
+        let refusal = check_argv(
+            root,
+            mixed.to_string().as_bytes(),
+            &RequestOverrides::default(),
+        )
+        .expect_err("--markdown and --fences are distinct routes");
+        assert!(matches!(refusal, RunCause::ClauseRequest { member, .. } if member == "--fences"));
     }
 }

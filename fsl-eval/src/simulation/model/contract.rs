@@ -21,12 +21,14 @@
 //!   every argument vector.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::observation::{AnchorKind, SelectedAnchor};
 use fsl_semantics::model::state::{ModelState, StateObject};
+use ix_trace_rs::implements;
 
 use super::application::OperationRef;
 use super::domain::{Domain, Odometer};
@@ -114,7 +116,7 @@ impl Dimension {
 
 /// The field assignments of one membership choice.
 struct Fields {
-    objects: BTreeMap<DeclarationKey, BTreeMap<String, StateObject>>,
+    objects: BTreeMap<DeclarationKey, Arc<fsl_semantics::model::state::StateObjects>>,
     dimensions: Vec<Dimension>,
     values: Odometer,
 }
@@ -154,7 +156,8 @@ impl DeclaredStates<'_, '_> {
     /// The objects and field dimensions of one membership choice.
     fn fields_of(&self, membership: &[u128]) -> Result<Fields, ExpansionStop> {
         let system = self.system;
-        let mut objects: BTreeMap<DeclarationKey, BTreeMap<String, StateObject>> = BTreeMap::new();
+        let mut objects: BTreeMap<DeclarationKey, Arc<fsl_semantics::model::state::StateObjects>> =
+            BTreeMap::new();
         let mut present = Vec::new();
         for (slot, choice) in self.slots.iter().zip(membership) {
             let Some(position) = choice.checked_sub(1) else {
@@ -169,12 +172,12 @@ impl DeclaredStates<'_, '_> {
                 .model
                 .object_reference(&type_key, &slot.key)
                 .map_err(|_| broken())?;
-            objects.entry(slot.population.clone()).or_default().insert(
-                slot.key.clone(),
-                StateObject {
+            Arc::make_mut(objects.entry(slot.population.clone()).or_default()).insert(
+                Arc::<str>::from(slot.key.as_str()),
+                Arc::new(StateObject {
                     type_identity: type_key.clone(),
                     fields: BTreeMap::new(),
-                },
+                }),
             );
             present.push((slot, type_key, reference));
         }
@@ -214,7 +217,8 @@ impl DeclaredStates<'_, '_> {
             let value = dimension.value(*digit).ok_or_else(broken)?;
             let object = populations
                 .get_mut(&dimension.population)
-                .and_then(|objects| objects.get_mut(&dimension.key))
+                .and_then(|objects| Arc::make_mut(objects).get_mut(dimension.key.as_str()))
+                .map(Arc::make_mut)
                 .ok_or_else(broken)?;
             if let Some(value) = value {
                 object.fields.insert(dimension.field.clone(), value);
@@ -278,6 +282,27 @@ pub struct UndecidedContract {
     /// For a postcondition, the candidate post-state and result it was
     /// evaluated at; `None` for a precondition.
     pub post: Option<(ModelState, Option<Value>)>,
+}
+
+/// The one application a received counterexample records (FSpec FR-485
+/// "Replay"): its receiver, when it names one, and its argument vector in
+/// parameter order.
+#[derive(Clone, Debug)]
+pub struct BoundApplication {
+    /// The receiver `context_object` names; `None` binds the one object a
+    /// model with no population holds.
+    pub receiver: Option<ObjectReference>,
+    /// The recorded arguments, in parameter order.
+    pub arguments: Vec<Value>,
+}
+
+impl BoundApplication {
+    /// Whether the application is at the object `reference`.
+    fn binds(&self, reference: &ObjectReference) -> bool {
+        self.receiver
+            .as_ref()
+            .is_none_or(|receiver| receiver == reference)
+    }
 }
 
 /// What applying one operation at a pre-state gave.
@@ -398,7 +423,7 @@ impl<'a> ModelSystem<'a> {
         if self
             .initial_base
             .iter()
-            .any(|initial| !initial.state.extents.is_empty())
+            .any(|initial| !initial.state().extents.is_empty())
         {
             return Err(DeclaredStatesRefusal::Relationship);
         }
@@ -505,6 +530,39 @@ impl<'a> ModelSystem<'a> {
         receiver: EffectiveId,
         select: &dyn Fn(NodeKey) -> bool,
     ) -> Result<OperationCases, ExpansionStop> {
+        self.operation_cases_of(state, declaring, name, receiver, None, select)
+    }
+
+    /// FSpec FR-485 "Replay": [`Self::operation_cases`] of the one recorded
+    /// application `bound` alone, its receiver and argument vector, with no
+    /// walk over the other receivers or argument vectors.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExpansionStop`] when the candidate bound runs out or an
+    /// evaluation stops.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn operation_cases_bound(
+        &self,
+        state: &ModelSimState,
+        declaring: EffectiveId,
+        name: &str,
+        receiver: EffectiveId,
+        bound: &BoundApplication,
+        select: &dyn Fn(NodeKey) -> bool,
+    ) -> Result<OperationCases, ExpansionStop> {
+        self.operation_cases_of(state, declaring, name, receiver, Some(bound), select)
+    }
+
+    fn operation_cases_of(
+        &self,
+        state: &ModelSimState,
+        declaring: EffectiveId,
+        name: &str,
+        receiver: EffectiveId,
+        bound: Option<&BoundApplication>,
+        select: &dyn Fn(NodeKey) -> bool,
+    ) -> Result<OperationCases, ExpansionStop> {
         let operation = OperationRef {
             declaring,
             name,
@@ -516,26 +574,34 @@ impl<'a> ModelSystem<'a> {
         let mut successors = Vec::new();
         let mut enabled = Vec::new();
         for row in &walk.rows {
+            if bound.is_some_and(|bound| !bound.binds(&row.reference)) {
+                continue;
+            }
             let Some(application) = self.application_at(row, &operation) else {
                 continue;
             };
             let clauses = walk.selected(row, application, select);
-            frames::apply(
-                &walk,
-                row,
-                application,
-                &clauses,
-                &mut budget,
-                frames::Outputs {
-                    recommendations: None,
-                    contract: &mut contract,
-                    successors: &mut successors,
-                    enabled: Some(&mut enabled),
-                    enabled_transitions: None,
-                    selected_transitions: None,
-                    charged: None,
-                },
-            )?;
+            let outputs = frames::Outputs {
+                recommendations: None,
+                contract: &mut contract,
+                successors: &mut successors,
+                enabled: Some(&mut enabled),
+                enabled_transitions: None,
+                selected_transitions: None,
+                charged: None,
+            };
+            match bound {
+                Some(bound) => frames::apply_bound(
+                    &walk,
+                    row,
+                    application,
+                    &clauses,
+                    &bound.arguments,
+                    &mut budget,
+                    outputs,
+                )?,
+                None => frames::apply(&walk, row, application, &clauses, &mut budget, outputs)?,
+            }
         }
         let undecided = contract
             .into_iter()
@@ -580,6 +646,31 @@ impl<'a> ModelSystem<'a> {
         state: &ModelSimState,
         clause: NodeKey,
     ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
+        self.precondition_cases_of(state, clause, None)
+    }
+
+    /// FSpec FR-485 "Replay": [`Self::precondition_cases`] at the one
+    /// recorded application `bound` alone.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExpansionStop`] when an evaluation stops.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn precondition_cases_bound(
+        &self,
+        state: &ModelSimState,
+        clause: NodeKey,
+        bound: &BoundApplication,
+    ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
+        self.precondition_cases_of(state, clause, Some(bound))
+    }
+
+    fn precondition_cases_of(
+        &self,
+        state: &ModelSimState,
+        clause: NodeKey,
+        bound: Option<&BoundApplication>,
+    ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
         let Some(info) = self
             .clauses
             .preconditions
@@ -600,16 +691,31 @@ impl<'a> ModelSystem<'a> {
         let mut budget = self.budget();
         let mut cases = Vec::new();
         for row in &walk.rows {
+            if bound.is_some_and(|bound| !bound.binds(&row.reference)) {
+                continue;
+            }
             let Some(application) = self.application_at(row, &operation) else {
                 continue;
             };
             if walk
-                .applicable(std::slice::from_ref(info), row, declaring.clone(), name)
+                .selected(row, application, |identity| identity == info.identity)
+                .preconditions
                 .is_empty()
             {
                 continue;
             }
-            for case in frames::precondition_cases(&walk, row, application, info, &mut budget)? {
+            let found = match bound {
+                Some(bound) => frames::precondition_case_bound(
+                    &walk,
+                    row,
+                    application,
+                    info,
+                    &bound.arguments,
+                    &mut budget,
+                )?,
+                None => frames::precondition_cases(&walk, row, application, info, &mut budget)?,
+            };
+            for case in found {
                 cases.push(PreconditionCase {
                     transition: case.transition,
                     receiver: row.reference.clone(),
@@ -628,7 +734,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// An [`ExpansionStop`] when an object is not one of this model's.
     pub fn objects_of(&self, state: &ModelSimState) -> Result<Vec<ObjectReference>, ExpansionStop> {
-        Ok(rows_of(self, &state.state)?
+        Ok(rows_of(self, state.state())?
             .into_iter()
             .map(|row| row.reference)
             .collect())

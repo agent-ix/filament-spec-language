@@ -90,9 +90,11 @@ Tag tests `#[trace("TC-3008", "FR-249-AC-7")]` to
   Work 4 has fixed-priority `Miss` for `t3`, job 0, iterates `4, 7, 10`
   exceeding deadline 8, and EDF `Schedulable` at utilization 1. EN-6 refutes
   work-4 fixed priority, equals that EN-7 label, and its replay is reproduced.
-  The other three `BReduced` EN-6 agreements are not asserted: the default
-  checker work budget is 100000000 and there is no default wall-time deadline.
-  No EN-6 verdict or typed limit stop is claimed for those three cases.
+  Each of the other three ordinary-default `BReduced` EN-6 requests returns
+  an independently accepted proof agreeing with EN-7, or typed `incomplete`
+  / `limit-reached` naming `max_check_work`, value 100000 and setting
+  `zone_check.max_check_work`, with no accepted certificate. A work stop
+  asserts no EN-6 proof agreement. There is no default wall-time deadline.
   The original work-4 fixed-priority refutation in step 3 remains a valid
   early concrete refutation.
 - Step 3: `prefix[trace_position]` is the earliest miss of the product:

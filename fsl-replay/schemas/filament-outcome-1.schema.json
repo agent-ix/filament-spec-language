@@ -38,6 +38,7 @@
       "oneOf": [
         {"type": "object", "required": ["kind", "source", "start", "end"], "properties": {"kind": {"const": "region"}, "source": {"$ref": "#/$defs/identity"}, "start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 0}}, "unevaluatedProperties": false},
         {"type": "object", "required": ["kind", "file", "span"], "properties": {"kind": {"const": "located"}, "file": {"type": "string"}, "span": {"$ref": "#/$defs/span"}}, "unevaluatedProperties": false},
+        {"type": "object", "required": ["kind", "file", "sourceIdentity", "span"], "properties": {"kind": {"const": "located"}, "file": {"type": "string"}, "sourceIdentity": {"type": "string"}, "span": {"type": "object", "required": ["start", "end"], "properties": {"start": {"$ref": "#/$defs/sourceCoordinate"}, "end": {"$ref": "#/$defs/sourceCoordinate"}}, "unevaluatedProperties": false}}, "unevaluatedProperties": false},
         {"type": "object", "required": ["kind", "occurrence"], "properties": {"kind": {"const": "occurrence"}, "occurrence": {"type": "string"}}, "unevaluatedProperties": false},
         {"type": "object", "required": ["kind", "identity", "pointer"], "properties": {"kind": {"const": "artifact"}, "identity": {"$ref": "#/$defs/identity"}, "pointer": {"type": "string", "pattern": "^(|/([^~/]|~[01])*)+$"}}, "unevaluatedProperties": false},
         {"type": "object", "required": ["kind", "operand", "member", "pointer"], "properties": {"kind": {"const": "input"}, "operand": {"type": "string"}, "member": {"type": ["string", "null"]}, "pointer": {"type": ["string", "null"], "pattern": "^(|/([^~/]|~[01])*)+$"}}, "unevaluatedProperties": false},
@@ -45,12 +46,13 @@
       ]
     },
     "documentObject": {"type": "object", "required": ["population", "key"], "properties": {"population": {"type": "string"}, "key": {"type": "string"}}, "unevaluatedProperties": false},
+    "sourceCoordinate": {"type": "object", "required": ["line", "column"], "properties": {"line": {"type": "integer", "minimum": 1}, "column": {"type": "integer", "minimum": 1}}, "unevaluatedProperties": false},
     "diagnostic": {
       "type": "object", "required": ["cause", "code", "details", "locus", "message"],
       "properties": {
         "cause": {"type": ["string", "null"]}, "code": {"type": "string"},
         "construct": {"type": "string"}, "declaration": {"type": "string"},
-        "details": {"oneOf": [{"type": "null"}, {"type": "object", "minProperties": 1, "properties": {"function": {"type": "string"}, "position": {"type": "integer", "minimum": 0}, "path": {"type": "string"}, "parameter": {"type": "string"}, "model_identity": {"type": "string"}, "population": {"type": "object"}, "expected": {"type": "object"}, "member": {"type": "string"}, "type": {"type": "object"}, "required": {"type": "object"}, "supplied": {"type": "object"}, "stage": {"type": "string"}, "invariant": {"type": "string"}, "capability": {"type": "string"}, "missing": {"type": "array", "items": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}}, "accepted": {"type": "array", "items": {"type": "string"}}}, "unevaluatedProperties": false}]},
+        "details": {"oneOf": [{"type": "null"}, {"type": "object", "minProperties": 1, "properties": {"function": {"type": "string"}, "position": {"type": "integer", "minimum": 0}, "path": {"type": "string"}, "parameter": {"type": "string"}, "model_identity": {"type": "string"}, "population": {"type": "object"}, "expected": {"type": "object"}, "member": {"type": "string"}, "type": {"type": "object"}, "required": {"type": "object"}, "supplied": {"type": "object"}, "stage": {"type": "string"}, "invariant": {"type": "string"}, "capability": {"type": "string"}, "kind": {"type": "string"}, "bound": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "actual": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "setting": {"type": "string"}, "missing": {"type": "array", "items": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}}, "accepted": {"type": "array", "items": {"type": "string"}}}, "unevaluatedProperties": false}]},
         "selection": {"enum": ["model", "library", "sibling-unit", "unimported-library", "function-owner", "byte-provision", "extension-definition", "source", "package-reference"]},
         "hint": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*\\.$"},
         "label": {"enum": ["authority", "identity"]},
@@ -67,7 +69,24 @@
       },
       "unevaluatedProperties": false
     },
-    "item": {"type": "object", "required": ["request_index", "category"], "properties": {"request_index": {"type": "integer", "minimum": 0}, "result": {"type": "string"}, "category": {"type": "string"}, "diagnostics": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/itemDiagnostic"}}}, "additionalProperties": true},
+    "notDigitisable": {
+      "type": "object", "required": ["rule", "span"],
+      "properties": {
+        "rule": {"enum": ["clock-atom", "second-bounded-operator", "two-sided-interval", "nested-bounded-operator", "fairness-over-clock-constraint", "always-possible", "unique-path"]},
+        "span": {"type": "object", "required": ["start", "end"], "properties": {"start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 0}}, "unevaluatedProperties": false}
+      },
+      "unevaluatedProperties": false
+    },
+    "dispositionDiagnostic": {
+      "type": "object",
+      "properties": {"detail": {"type": "object", "properties": {"not_digitisable": {"$ref": "#/$defs/notDigitisable"}}}},
+      "if": {"required": ["detail"], "properties": {"detail": {"required": ["not_digitisable"]}}},
+      "then": {"required": ["code", "cause"], "properties": {"code": {"const": "invalid_runtime_input"}, "cause": {"const": "invalid-value"}}}
+    },
+    "item": {"type": "object", "required": ["request_index", "category"], "properties": {"diagnostic": {"$ref": "#/$defs/dispositionDiagnostic"}, "record": {"type": "object", "properties": {"diagnostic": {"$ref": "#/$defs/dispositionDiagnostic"}}}, "request_index": {"type": "integer", "minimum": 0}, "result": {"type": "string"}, "category": {"type": "string"}, "diagnostics": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/itemDiagnostic"}}, "notes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/itemNote"}}}, "additionalProperties": true},
+    "itemNote": {"oneOf": [{"$ref": "#/$defs/witnessOmittedNote"}, {"$ref": "#/$defs/smtDisagreementNote"}]},
+    "witnessOmittedNote": {"type": "object", "required": ["code", "details"], "properties": {"code": {"const": "witness-omitted"}, "details": {"type": "object", "required": ["test", "trace", "at"], "properties": {"test": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "trace": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "at": {"type": "string"}}, "additionalProperties": false}}, "additionalProperties": false},
+    "smtDisagreementNote": {"type": "object", "required": ["code", "details"], "properties": {"code": {"const": "smt-cross-check-disagreement"}, "details": {"type": "object", "required": ["tool", "primary", "cross_check"], "properties": {"tool": {"type": "string", "minLength": 1}, "primary": {"const": "proved"}, "cross_check": {"enum": ["refuted", "inconclusive"]}}, "additionalProperties": false}}, "additionalProperties": false},
     "aggregate": {"type": "object", "required": ["status", "gaps"], "properties": {"status": {"type": "string"}, "gaps": {"type": "array", "items": {"type": "object", "required": ["request_index", "reason", "result"], "properties": {"request_index": {"type": "integer"}, "reason": {"type": "string"}, "result": {"type": "string"}}, "unevaluatedProperties": false}}}, "unevaluatedProperties": false}
   }
 }

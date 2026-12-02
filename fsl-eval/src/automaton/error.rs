@@ -2,7 +2,7 @@
 //! The one refusal type of the automaton kernels and of the property-automaton
 //! translation built on them.
 
-use fsl_semantics::check::TemporalProfile;
+use filament_checked::model::temporal::TemporalProfile;
 use thiserror::Error;
 
 use crate::automaton::state::StateId;

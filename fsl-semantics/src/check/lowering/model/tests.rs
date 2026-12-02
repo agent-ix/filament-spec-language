@@ -13,26 +13,27 @@ use fsl_forms::{
     TypeFormHead,
 };
 use ix_trace_rs::trace;
-use serde_json::{Value as Json, json};
+use serde_json::{json, Value as Json};
 
-use super::super::tests::view::{node_ref, preimage};
-use super::super::{Lowering, SemanticGraph, SemanticNode, generated_location, type_declaration};
+use super::super::test_support::view::{node_ref, preimage};
+use super::super::{generated_location, type_declaration, Lowering, SemanticGraph, SemanticNode};
 use super::*;
-use crate::check::checked_dispatch::{DispatchRoot, OperationClauses, checked_dispatch_operation};
+use crate::check::checked_dispatch::{checked_dispatch_operation, DispatchRoot, OperationClauses};
 use crate::check::family::fixtures::{empty_scope, fixture_source};
 use crate::check::family::{OccurrenceMap, OccurrenceRole};
-use crate::check::{CheckCause, CheckedGraph, PackageDeclarations, Scope};
+use crate::check::{CheckCause, FslCheckedGraph, PackageDeclarations, Scope};
 use crate::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use crate::model::dispatch::GeneralizationClosure;
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, EnumRecord, FieldMemberRecord,
-    Multiplicity, NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
+    DomainPackage, DomainPackageRecord, EnumRecord, FieldMemberRecord, Multiplicity,
+    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
     OperationParameterRecord, OperationResult, PersistenceInterfaceRecord, RecordValueTypeRecord,
     RelationshipDirection, RelationshipEnd, RelationshipRecord, SequenceTypeRecord,
     StateMachineRecord, StateMachineStateRecord, StateMachineTransitionRecord, ValueTypeRef,
     VariantRecord,
 };
-use crate::model::normalize::{NormalizeOutcome, normalize};
+use crate::model::normalize::{normalize, NormalizeOutcome};
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
@@ -333,7 +334,7 @@ fn function(
     )
 }
 
-fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> CheckedGraph {
+fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> FslCheckedGraph {
     PackageDeclarations {
         types: types(acme),
         models: vec![acme.model.clone()],
@@ -341,7 +342,7 @@ fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> CheckedGraph {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(
@@ -442,14 +443,14 @@ fn dispatch_with(acme: &Acme, root: &str, clauses: &OperationClauses) -> Package
         fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("{root} links and checks: {refusal:?}"));
     declarations.types = types(acme);
     declarations
 }
 
-fn check_declarations(declarations: PackageDeclarations) -> CheckedGraph {
+fn check_declarations(declarations: PackageDeclarations) -> FslCheckedGraph {
     declarations
         .check(
             CheckMode::Linked,
@@ -983,8 +984,8 @@ fn unmappable_model_inputs_are_internal_faults() {
                 lowering.model_node(&key("Order/total"), &location),
             )
         });
-    let fault = |result: Result<NodeKey, CheckRefusal>| match result {
-        Err(CheckRefusal { cause, .. }) => match *cause {
+    let fault = |result: Result<NodeKey, SemanticCheckRefusal>| match result {
+        Err(SemanticCheckRefusal { cause, .. }) => match *cause {
             CheckCause::InternalFault(fault) => *fault,
             cause => panic!("expected an internal fault cause, got {cause:?}"),
         },
@@ -1033,7 +1034,7 @@ fn keying_a_second_declaration_onto_a_recorded_node_refuses() {
         let keyed = lowering.model_node(&d2, &location);
         (keyed, lowering.correspondence.resolve(n.clone()).cloned())
     });
-    let Err(CheckRefusal { ref cause, .. }) = keyed else {
+    let Err(SemanticCheckRefusal { ref cause, .. }) = keyed else {
         panic!("expected an internal fault, got {keyed:?}");
     };
     let CheckCause::InternalFault(fault) = cause.as_ref() else {
@@ -1252,7 +1253,7 @@ mod quantities {
     mod bounded;
     use crate::value::nominal_payload::NominalPayload;
     use crate::value::semantic_node::{NodeOwner, OwnerSelection, OwnerSubject};
-    use crate::value::unit::{DimensionPreimage, UnitPreimage, admit_unit_graph};
+    use crate::value::unit::{admit_unit_graph, DimensionPreimage, UnitPreimage};
     use filament_semantic_value::quantity::UnitTable;
 
     fn owner() -> NodeOwner {
@@ -1446,7 +1447,7 @@ mod quantities {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         };
         let plain = check_declarations(package(Expression::boolean(true)));
@@ -1455,11 +1456,9 @@ mod quantities {
             parameter(graph, "a", 0).semantic_type(),
             Some(node_key(METRE))
         );
-        assert!(
-            graph
-                .nodes()
-                .all(|node| node.semantic_form() != "compound_unit")
-        );
+        assert!(graph
+            .nodes()
+            .all(|node| node.semantic_form() != "compound_unit"));
         // The type node is the unit's nominal node, typed by its dimension's
         // nominal node, which the graph holds too.
         let metre = graph.node(node_key(METRE)).expect("the metre unit node");
@@ -1497,7 +1496,7 @@ mod quantities {
         );
         assert_ne!(u1, node_key(METRE));
 
-        use filament_semantic_value::quantity::{UnitOperation, result_unit};
+        use filament_semantic_value::quantity::{result_unit, UnitOperation};
         let table = units();
         let unit = |hex: &str| {
             table
@@ -1620,7 +1619,7 @@ mod quantities {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         });
         let lowered = checked.semantic_graph();
@@ -1662,7 +1661,7 @@ mod quantities {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         });
         let graph = checked.semantic_graph();
@@ -1743,7 +1742,7 @@ mod quantities {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         });
         let convert = applications(checked.semantic_graph(), "filament.op.quantity.convert");
@@ -1793,7 +1792,7 @@ mod quantities {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         });
         let convert = applications(checked.semantic_graph(), "filament.op.quantity.convert");
@@ -1859,7 +1858,7 @@ mod quantities {
                 ..PackageDeclarations::new(
                     fixture_source(),
                     "fixture",
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
             });
             let convert = applications(checked.semantic_graph(), "filament.op.quantity.convert");
@@ -1963,11 +1962,9 @@ mod quantities {
         assert_ne!(keys[0], keys[2]);
         assert_ne!(keys[0], keys[3]);
         assert_eq!(keys[4], keys[5], "equal Rational carriers share one node");
-        assert!(
-            graph
-                .nodes()
-                .any(|node| node.semantic_form() == "rational_range")
-        );
+        assert!(graph
+            .nodes()
+            .any(|node| node.semantic_form() == "rational_range"));
         for key in [&keys[0], &keys[2], &keys[3], &keys[4]] {
             let node = graph.node((*key).clone()).expect("the carried type node");
             assert_eq!(node.node_tag(), NodeTag::ScalarType);
@@ -2085,7 +2082,7 @@ mod quantities {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         });
         let convert = applications(checked.semantic_graph(), "filament.op.quantity.convert");
@@ -2103,13 +2100,13 @@ mod quantities {
     #[test]
     fn an_unheld_compound_unit_is_an_internal_fault() {
         let unheld = UnitId::compound(vec![(
-            super::super::super::tests::fixture_key("unheld"),
+            super::super::super::test_support::fixture_key("unheld"),
             Integer::from(2_i64),
         )]);
         let (result, graph) = lower(&[], units(), |lowering| {
             lowering.type_node(&ValueType::Quantity(unheld.clone()), &generated_location())
         });
-        assert!(matches!(result, Err(CheckRefusal { cause, .. })
+        assert!(matches!(result, Err(SemanticCheckRefusal { cause, .. })
             if matches!(cause.as_ref(), CheckCause::InternalFault(fault) if **fault == KeyFault::UnheldUnit(unheld))));
         assert_eq!(graph.nodes().count(), 0);
     }
@@ -2132,7 +2129,7 @@ mod quantities {
         let (result, graph) = lower(&[], table, |lowering| {
             lowering.type_node(&quantity(METRE), &generated_location())
         });
-        assert!(matches!(result, Err(CheckRefusal { cause, .. })
+        assert!(matches!(result, Err(SemanticCheckRefusal { cause, .. })
             if matches!(cause.as_ref(), CheckCause::InternalFault(fault) if **fault == KeyFault::UnheldNominal(node_key(METRE)))));
         assert_eq!(graph.nodes().count(), 0);
     }

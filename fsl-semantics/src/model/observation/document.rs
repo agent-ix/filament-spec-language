@@ -7,10 +7,11 @@ use super::{admission_record, AdmissionRecordExt};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_exact::{
-    CollectionKind, FieldValue, Integer, ObjectId, ObjectReference, UniverseId, Value,
+    CollectionKind, FieldValue, Integer, ObjectId, ObjectReference, UniverseId, Value, ValueType,
 };
 
 use fsl_foundation::diagnostic::Code;
+use ix_trace_rs::implements;
 
 use super::helpers::object_reference;
 use super::tree::{read_raw_value, Json, Object};
@@ -201,6 +202,7 @@ impl InvocationLabels {
 
 /// FR-106 check 5: a snapshot that names an invocation names the selected
 /// invocation's own identity. A snapshot that names none is unbound.
+#[implements("FR-106-AC-3")]
 pub(super) fn check_snapshot_invocation(
     snapshot: &SnapshotDocument,
     snapshot_identity: &DocumentRef,
@@ -1127,7 +1129,7 @@ fn field_kind_matches(raw: &SnapshotValue, value_type: &filament_exact::ValueTyp
                 filament_exact::ValueType::Collection(_)
             )
             | (
-                RawForm::Record(_) | RawForm::Variant(_),
+                RawForm::Record(_) | RawForm::Tuple(_) | RawForm::Variant(_),
                 filament_exact::ValueType::Composite(_)
             )
             | (RawForm::Variant(_), filament_exact::ValueType::Enum(_))
@@ -1178,7 +1180,7 @@ fn object_field_kind_matches(
                 filament_exact::ValueType::Collection(_)
             )
             | (
-                RawForm::Record(_) | RawForm::Variant(_),
+                RawForm::Record(_) | RawForm::Tuple(_) | RawForm::Variant(_),
                 filament_exact::ValueType::Composite(_)
             )
             | (RawForm::Variant(_), filament_exact::ValueType::Enum(_))
@@ -1365,7 +1367,7 @@ impl<'a> References<'a> {
     /// to object fields (SR-750 FND-019). Object fields get this check from
     /// [`check_population_closure`]; this is the same rule for the values
     /// check 10 admits (SR-771 FND-001).
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     fn check_closure(&self, raw: &SnapshotValue) -> Result<(), AdmissionRecord> {
         let mut refs = Vec::new();
         collect_references(raw, &mut refs);
@@ -1476,7 +1478,7 @@ impl<'a> References<'a> {
                     .with("reason", "missing-route-neutral-place-identity"),
             );
         };
-        let limits = fsl_foundation::IdentityLimits::default();
+        let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
         let identity = super::decode_clock_identity(&reference.key, limits)?;
         let (Some(node), Some(declaration)) = (
             self.population_nodes.get(&reference.population),
@@ -1669,18 +1671,25 @@ fn admit_leaf(
                 .resolve(reference, type_identity.clone())
                 .map(Value::Reference)
         }
-        // FR-106-AC-83: an unseeded refinement row has no route-neutral
-        // identity with which to admit raw Clock-place data. Preserve the
-        // supplied place identity and the snapshot's literal identity.
+        // FR-106-AC-72/73: a raw Clock-place value is admitted only when the
+        // selected route supplies the authenticated declaration table that
+        // resolves its population, owner and template.
         (RawForm::Reference(reference), filament_exact::ValueType::ClockReference) => {
-            let record = admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
-                .with("reason", "missing-route-neutral-place-identity");
-            Err(match &references.document {
-                Some(document) => record
-                    .with("document", document.clone())
-                    .with("target", reference.key.clone()),
-                None => record,
-            })
+            let admitted =
+                references.resolve_clock(reference).map_err(|record| {
+                    match &references.document {
+                        Some(document) => record
+                            .with("document", document.clone())
+                            .with("target", reference.key.clone()),
+                        None => record,
+                    }
+                })?;
+            let place = filament_exact::ClockPlaceReference::new(
+                admitted.universe().clone(),
+                admitted.object().as_str(),
+            )
+            .map_err(|_| admission_record(Code::InvalidRuntimeInput, "invalid-value"))?;
+            Ok(Value::ClockReference(place))
         }
         (RawForm::Variant(variant), filament_exact::ValueType::Enum(slot)) => {
             admit_variant(references, variant, slot)
@@ -1835,6 +1844,7 @@ fn collection_envelope_refusal(form: RawForm<'_>, kind: CollectionKind) -> Optio
         | RawForm::Present(_)
         | RawForm::Reference(_)
         | RawForm::Record(_)
+        | RawForm::Tuple(_)
         | RawForm::Variant(_) => Some(refuse("missing-member").with("member", tag)),
     }
 }
@@ -1887,6 +1897,13 @@ pub(crate) fn unit_name(types: &TypeEnvironment, unit: filament_exact::UnitId) -
 /// ([`quantity_magnitude`]). A String has every Unicode scalar sequence as a
 /// value, so it has no payload refusal.
 #[ix_trace_rs::string_edge]
+#[implements("FR-106-AC-18")]
+#[implements("FR-106-AC-19")]
+#[implements("FR-106-AC-20")]
+#[implements("FR-106-AC-21")]
+#[implements("FR-106-AC-29")]
+#[implements("FR-106-AC-30")]
+#[implements("FR-106-AC-35")]
 fn admit_native(
     native: RawNative<'_>,
     value_type: &filament_exact::ValueType,
@@ -2291,6 +2308,16 @@ enum Admit<'w, 'v> {
         own: filament_exact::NodeKey,
         count: usize,
     },
+    /// Build the tuple declaration `own` from its admitted data positions.
+    Tuple {
+        own: filament_exact::NodeKey,
+        count: usize,
+    },
+    /// Build the selected union member from its admitted data payload.
+    Union {
+        member: filament_exact::UnionMember,
+        count: usize,
+    },
     /// Wrap the admitted payload as a present value of the option type
     /// whose payload type is `payload`.
     SomeOf {
@@ -2315,6 +2342,7 @@ enum Admit<'w, 'v> {
 /// order, a sequence's elements by ascending index. A refusal names the
 /// typed path of steps (record field, option value, sequence index) from the
 /// checked field down to the value.
+#[implements("FR-106-AC-84")]
 fn admit_value<'a: 'w, 'w>(
     references: &mut References<'a>,
     form: RawForm<'_>,
@@ -2376,6 +2404,32 @@ fn admit_value<'a: 'w, 'w>(
                     own,
                     slots.into_boxed_slice(),
                 )));
+            }
+            Admit::Tuple { own, count } => {
+                let Some(start) = done.len().checked_sub(count) else {
+                    return Err(refuse_at("wrong-value-kind", &path));
+                };
+                let slots = done.split_off(start);
+                done.push(FieldValue::Present(filament_exact::from_admitted_slots(
+                    own,
+                    slots.into_boxed_slice(),
+                )));
+            }
+            Admit::Union { member, count } => {
+                let Some(start) = done.len().checked_sub(count) else {
+                    return Err(refuse_at("wrong-value-kind", &path));
+                };
+                let values = done
+                    .split_off(start)
+                    .into_iter()
+                    .filter_map(|slot| match slot {
+                        FieldValue::Present(value) => Some(value),
+                        FieldValue::Absent | FieldValue::Null => None,
+                    })
+                    .collect();
+                done.push(FieldValue::Present(
+                    filament_exact::UnionValue::from_admitted(member, values),
+                ));
             }
             Admit::SomeOf { payload } => {
                 let Some(FieldValue::Present(value)) = done.pop() else {
@@ -2519,7 +2573,194 @@ fn admit_value<'a: 'w, 'w>(
                             work.push(Admit::Enter(PathStep::Index(index)));
                         }
                     }
+                    (RawForm::Variant(variant), filament_exact::ValueType::Composite(handle)) => {
+                        let refuse = |cause| refuse_at(cause, &path);
+                        if variant.type_identity().is_none() && !variant.has_invalid_type() {
+                            return Err(admission_record(
+                                Code::InvalidRuntimeInput,
+                                "missing-member",
+                            )
+                            .with("member", "type")
+                            .at(path.clone()));
+                        }
+                        if variant.case().is_none() && !variant.has_invalid_case() {
+                            return Err(admission_record(
+                                Code::InvalidRuntimeInput,
+                                "missing-member",
+                            )
+                            .with("member", "case")
+                            .at(path.clone()));
+                        }
+                        if variant.has_extra_member() {
+                            return Err(refuse("unknown-member"));
+                        }
+                        if variant.has_invalid_identity() {
+                            return Err(refuse("wrong-value-kind"));
+                        }
+                        let (Some(type_identity), Some(case)) =
+                            (variant.type_identity(), variant.case())
+                        else {
+                            return Err(refuse("wrong-value-kind"));
+                        };
+                        let names = references.views.iter().any(|view| {
+                            view.view.domain_package().records.iter().any(|record| {
+                                matches!(
+                                    record,
+                                    crate::model::domain_package::DomainPackageRecord::Enum(_)
+                                ) && record.key().node == type_identity
+                                    && crate::check::record_node_key(record)
+                                        .is_ok_and(|key| key == Some(handle.clone()))
+                            })
+                        });
+                        let Some(CompositeShape::Union(members)) = names
+                            .then(|| types.composite(handle.clone()))
+                            .flatten()
+                            .map(|declared| declared.shape())
+                        else {
+                            return Err(refuse("wrong-value-kind"));
+                        };
+                        let Some(member) =
+                            members.iter().find(|member| member.identifier() == case)
+                        else {
+                            return Err(refuse("invalid-value"));
+                        };
+                        let data_positions: Vec<_> = member
+                            .positions()
+                            .iter()
+                            .filter(|position| value_type_has_data(position, types))
+                            .collect();
+                        let components = variant.components();
+                        if data_positions.is_empty() {
+                            if components.is_some() || variant.has_invalid_components() {
+                                return Err(refuse("unknown-member"));
+                            }
+                        } else if components.is_none() && !variant.has_invalid_components() {
+                            return Err(admission_record(
+                                Code::InvalidRuntimeInput,
+                                "missing-member",
+                            )
+                            .with("member", "components")
+                            .at(path.clone()));
+                        }
+                        if variant.has_invalid_components() {
+                            return Err(refuse("wrong-value-kind"));
+                        }
+                        let items: Vec<_> =
+                            components.map_or_else(Vec::new, |items| items.iter().collect());
+                        if items.len() != data_positions.len() {
+                            return Err(refuse("invalid-value"));
+                        }
+                        let binding = member
+                            .member()
+                            .cloned()
+                            .or_else(|| {
+                                let identity = types
+                                    .union_key(handle.clone())
+                                    .unwrap_or_else(|| handle.clone());
+                                filament_exact::UnionMember::from_admitted(
+                                    identity,
+                                    member.identifier(),
+                                )
+                                .ok()
+                            })
+                            .ok_or_else(|| refuse("wrong-value-kind"))?;
+                        work.push(Admit::Union {
+                            member: binding,
+                            count: items.len(),
+                        });
+                        for (index, (item, value_type)) in
+                            items.into_iter().zip(data_positions).enumerate().rev()
+                        {
+                            work.push(Admit::Leave);
+                            work.push(Admit::Value {
+                                form: item.form(),
+                                value_type,
+                                presence: filament_exact::Presence::Required,
+                                field: false,
+                                canonical,
+                                origin_boundary,
+                            });
+                            work.push(Admit::Enter(PathStep::Index(index)));
+                        }
+                    }
+                    (RawForm::Tuple(tuple), filament_exact::ValueType::Composite(slot)) => {
+                        if tuple.type_identity().is_none() && !tuple.has_invalid_type() {
+                            return Err(admission_record(
+                                Code::InvalidRuntimeInput,
+                                "missing-member",
+                            )
+                            .with("member", "type")
+                            .at(path.clone()));
+                        }
+                        if tuple.type_identity().is_some()
+                            && tuple.components().is_none()
+                            && !tuple.has_invalid_components()
+                        {
+                            return Err(admission_record(
+                                Code::InvalidRuntimeInput,
+                                "missing-member",
+                            )
+                            .with("member", "components")
+                            .at(path.clone()));
+                        }
+                        if tuple.has_extra_member() {
+                            return Err(refuse_at("unknown-member", &path));
+                        }
+                        if tuple.has_invalid_type() {
+                            return Err(refuse_at("wrong-value-kind", &path));
+                        }
+                        let Some(type_identity) = tuple.type_identity() else {
+                            return Err(refuse_at("wrong-value-kind", &path));
+                        };
+                        let Some(own) = references.record_type(type_identity) else {
+                            return Err(refuse_at("wrong-value-kind", &path));
+                        };
+                        if !types.composite_conforms(own.clone(), slot.clone()) {
+                            return Err(refuse_at("wrong-value-kind", &path));
+                        }
+                        let Some(CompositeShape::Tuple(positions)) = types
+                            .composite(own.clone())
+                            .map(|declaration| declaration.shape())
+                        else {
+                            return Err(refuse_at("wrong-value-kind", &path));
+                        };
+                        let Some(components) = tuple.components() else {
+                            return Err(refuse_at("wrong-value-kind", &path));
+                        };
+                        if tuple.has_invalid_components() {
+                            return Err(refuse_at("wrong-value-kind", &path));
+                        }
+                        let data_positions: Vec<_> = positions
+                            .iter()
+                            .filter(|position| value_type_has_data(position, types))
+                            .collect();
+                        let items: Vec<_> = components.iter().collect();
+                        if items.len() != data_positions.len() {
+                            return Err(refuse_at("invalid-value", &path));
+                        }
+                        work.push(Admit::Tuple {
+                            own,
+                            count: items.len(),
+                        });
+                        for (index, (item, value_type)) in
+                            items.into_iter().zip(data_positions).enumerate().rev()
+                        {
+                            work.push(Admit::Leave);
+                            work.push(Admit::Value {
+                                form: item.form(),
+                                value_type,
+                                presence: filament_exact::Presence::Required,
+                                field: false,
+                                canonical,
+                                origin_boundary,
+                            });
+                            work.push(Admit::Enter(PathStep::Index(index)));
+                        }
+                    }
                     (RawForm::Record(record), filament_exact::ValueType::Composite(slot)) => {
+                        if record.has_extra_member() {
+                            return Err(refuse_at("unknown-member", &path));
+                        }
                         let Some(own) = references.record_type(record.type_identity()) else {
                             return Err(refuse_at("wrong-value-kind", &path));
                         };
@@ -2587,11 +2828,26 @@ fn admit_value<'a: 'w, 'w>(
                         let mut value =
                             admit_leaf(references, form, value_type, witness.as_deref_mut())
                                 .map_err(|record| {
-                                    // A refusal inside a payload object (a
-                                    // Quantity's magnitude) names its own
-                                    // steps below the value.
+                                    // For a malformed native member inside a
+                                    // collection element, the typed path ends
+                                    // at the element; `fields.member` names
+                                    // the payload key. Keep any parent path
+                                    // below the element (for example
+                                    // Quantity's `magnitude`) and let
+                                    // `refusal_steps` add the member to the
+                                    // document pointer.
+                                    let mut nested = record.path.clone();
+                                    let collection_element =
+                                        path.iter().any(|step| matches!(step, PathStep::Index(_)));
+                                    let names_member =
+                                        record.fields.get("member").is_some_and(|member| {
+                                            nested.last() == Some(&PathStep::Field(member.clone()))
+                                        });
+                                    if collection_element && names_member {
+                                        nested.pop();
+                                    }
                                     let mut full = path.clone();
-                                    full.extend(record.path.iter().cloned());
+                                    full.extend(nested);
                                     record.at(full)
                                 })?;
                         if let Some(reference) = raw_reference {
@@ -2754,7 +3010,10 @@ pub(super) fn untyped_member_record(
 
 /// FR-056-AC-43 over an invocation's parameters: a parameter of `operation`
 /// declared with no checked type refuses `ill_typed`/`operator-ineligible`
-/// when supplied (its value unread) and `missing-member` when omitted.
+/// when supplied (its value unread) and `missing-member` when a `required`
+/// one is omitted. An omitted `optional` one is absent, as FR-106 check 10
+/// admits it, and nothing is bound for it.
+#[implements("FR-056-AC-43")]
 pub(super) fn check_untyped_parameters(
     views: &[ModelView],
     context_name: &str,
@@ -2784,15 +3043,24 @@ pub(super) fn check_untyped_parameters(
                 continue;
             }
             if raw_field(parameters, name).is_none() {
+                if parameter.presence == filament_exact::Presence::Optional {
+                    continue;
+                }
                 return Err(refuse(
                     admission_record(Code::InvalidRuntimeInput, "missing-member")
-                        .with("field", name.to_owned()),
+                        .with("member", name.to_owned())
+                        .with("field", name.to_owned())
+                        .with("path", parameter_path(name)),
                 ));
             }
             if let Some(record) =
                 untyped_member_record(package, &owner, operation, UntypedSlot::Parameter(name))
             {
-                return Err(refuse(record.with("field", name.to_owned())));
+                return Err(refuse(
+                    record
+                        .with("field", name.to_owned())
+                        .with("path", parameter_path(name)),
+                ));
             }
         }
     }
@@ -2802,6 +3070,7 @@ pub(super) fn check_untyped_parameters(
 /// FR-056-AC-43 over an invocation's result: a non-null `result` of an
 /// operation whose result has no checked type refuses `ill_typed`/
 /// `operator-ineligible`, its value unread.
+#[implements("FR-056-AC-43")]
 pub(super) fn check_untyped_result(
     views: &[ModelView],
     context_name: &str,
@@ -2820,7 +3089,7 @@ pub(super) fn check_untyped_result(
         operation,
         UntypedSlot::Result,
     ) {
-        Some(record) => Err(refuse(record.with("field", "result"))),
+        Some(record) => Err(refuse_result(record, "")),
         None => Ok(()),
     }
 }
@@ -3081,13 +3350,17 @@ pub(super) fn record_keys(views: &[ModelView]) -> BTreeMap<String, filament_exac
     let mut keys = BTreeMap::new();
     for view in views {
         for record in &view.view.domain_package().records {
-            let crate::model::domain_package::DomainPackageRecord::RecordValueType(declared) =
-                record
-            else {
-                continue;
+            let identity = match record {
+                crate::model::domain_package::DomainPackageRecord::RecordValueType(declared) => {
+                    declared.key.node.clone()
+                }
+                crate::model::domain_package::DomainPackageRecord::TupleValueType(declared) => {
+                    declared.key.node.clone()
+                }
+                _ => continue,
             };
             if let Ok(Some(key)) = crate::check::record_node_key(record) {
-                keys.entry(declared.key.node.clone()).or_insert(key);
+                keys.entry(identity).or_insert(key);
             }
         }
     }
@@ -3129,6 +3402,11 @@ fn collect_references(raw: &SnapshotValue, into: &mut Vec<(String, String)>) {
             RawForm::Collection(_, items) => {
                 pending.extend(items.iter().rev().map(RawValue::form));
             }
+            RawForm::Tuple(tuple) => {
+                if let Some(items) = tuple.components() {
+                    pending.extend(items.iter().rev().map(RawValue::form));
+                }
+            }
             RawForm::Record(record) => {
                 pending.extend(record.fields().rev().map(|(_, value)| value.form()));
             }
@@ -3137,8 +3415,12 @@ fn collect_references(raw: &SnapshotValue, into: &mut Vec<(String, String)>) {
             | RawForm::Boolean(_)
             | RawForm::Integer(_)
             | RawForm::Native(_)
-            | RawForm::Absent
-            | RawForm::Variant(_) => {}
+            | RawForm::Absent => {}
+            RawForm::Variant(variant) => {
+                if let Some(items) = variant.components() {
+                    pending.extend(items.iter().rev().map(RawValue::form));
+                }
+            }
         }
     }
 }
@@ -3194,6 +3476,61 @@ fn collect_object_references(
                         pending.push((value.form(), field.value_type().clone()));
                     }
                 }
+            }
+            (RawForm::Tuple(tuple), ValueType::Composite(_)) => {
+                let Some(identity) = tuple.type_identity() else {
+                    continue;
+                };
+                let keys = records.get_or_insert_with(|| record_keys(views));
+                let Some(declared) = keys
+                    .get(identity)
+                    .and_then(|key| types.composite(key.clone()))
+                else {
+                    continue;
+                };
+                let CompositeShape::Tuple(positions) = declared.shape() else {
+                    continue;
+                };
+                let Some(items) = tuple.components() else {
+                    continue;
+                };
+                let data_positions: Vec<_> = positions
+                    .iter()
+                    .filter(|ty| value_type_has_data(ty, types))
+                    .collect();
+                pending.extend(
+                    items
+                        .iter()
+                        .zip(data_positions)
+                        .rev()
+                        .map(|(item, ty)| (item.form(), ty.clone())),
+                );
+            }
+            (RawForm::Variant(variant), ValueType::Composite(handle)) => {
+                let (Some(case), Some(items)) = (variant.case(), variant.components()) else {
+                    continue;
+                };
+                let Some(CompositeShape::Union(members)) = types
+                    .composite(handle.clone())
+                    .map(|declared| declared.shape())
+                else {
+                    continue;
+                };
+                let Some(member) = members.iter().find(|member| member.identifier() == case) else {
+                    continue;
+                };
+                let data_positions: Vec<_> = member
+                    .positions()
+                    .iter()
+                    .filter(|ty| value_type_has_data(ty, types))
+                    .collect();
+                pending.extend(
+                    items
+                        .iter()
+                        .zip(data_positions)
+                        .rev()
+                        .map(|(item, ty)| (item.form(), ty.clone())),
+                );
             }
             _ => {}
         }
@@ -3454,6 +3791,24 @@ fn document_spelling(mut form: RawForm<'_>, steps: &[PathStep]) -> Vec<PathStep>
                     .nth(*index)
                     .map_or(RawForm::NonObject, RawValue::form);
             }
+            (RawForm::Tuple(tuple), PathStep::Index(index)) => {
+                spelled.push(PathStep::Field("tuple".to_owned()));
+                spelled.push(PathStep::Field("components".to_owned()));
+                spelled.push(PathStep::Index(*index));
+                form = tuple
+                    .components()
+                    .and_then(|items| items.iter().nth(*index))
+                    .map_or(RawForm::NonObject, RawValue::form);
+            }
+            (RawForm::Variant(variant), PathStep::Index(index)) => {
+                spelled.push(PathStep::Field("variant".to_owned()));
+                spelled.push(PathStep::Field("components".to_owned()));
+                spelled.push(PathStep::Index(*index));
+                form = variant
+                    .components()
+                    .and_then(|items| items.iter().nth(*index))
+                    .map_or(RawForm::NonObject, RawValue::form);
+            }
             (RawForm::Record(record), PathStep::Field(name)) => {
                 spelled.push(PathStep::Field("record".to_owned()));
                 spelled.push(PathStep::Field("fields".to_owned()));
@@ -3478,6 +3833,7 @@ fn document_spelling(mut form: RawForm<'_>, steps: &[PathStep]) -> Vec<PathStep>
 /// the document spells them and ending at the failing member (FR-663). A
 /// missing member is absent from the document, so its pointer stays at the
 /// containing object.
+#[ix_trace_rs::string_edge]
 fn refusal_steps(form: RawForm<'_>, record: &AdmissionRecord) -> Vec<PathStep> {
     let mut steps = document_spelling(form, &record.path);
     let missing = record.catalog.cause() == "missing-member";
@@ -3550,6 +3906,176 @@ fn snapshot_field_path(population: usize, object: usize, field: &str) -> String 
     )
 }
 
+#[implements("FR-125-AC-13")]
+fn object_field_values_match(
+    types: &TypeEnvironment,
+    record_keys: &BTreeMap<String, filament_exact::NodeKey>,
+    effective_type: &filament_exact::EffectiveId,
+    left: &RawObject,
+    right: &RawObject,
+) -> bool {
+    let Some(attributes) = types.attributes(effective_type.clone()) else {
+        return false;
+    };
+    attributes.into_iter().all(|attribute| {
+        let name = attribute.field().name();
+        let (Some(left), Some(right)) = (
+            raw_field(&left.fields, name),
+            raw_field(&right.fields, name),
+        ) else {
+            return false;
+        };
+        left.equals_by(
+            right,
+            Some(attribute.field().value_type()),
+            &|identity, field| record_field_type(types, record_keys, identity, field),
+        )
+    })
+}
+
+/// Whether an admitted value type contains a Clock reference, including a
+/// reference nested in a composite, option, collection, or map value.
+fn value_type_contains_clock(value_type: &ValueType, types: &TypeEnvironment) -> bool {
+    let mut pending = vec![value_type];
+    let mut visited_composites = BTreeSet::new();
+    while let Some(value_type) = pending.pop() {
+        match value_type {
+            ValueType::ClockReference => return true,
+            ValueType::Option(inner) => pending.push(inner),
+            ValueType::Collection(collection) => pending.push(collection.element()),
+            ValueType::Map(map) => {
+                pending.push(map.key());
+                pending.push(map.values());
+            }
+            ValueType::Composite(key) if visited_composites.insert(key.clone()) => {
+                let Some(composite) = types.composite(key.clone()) else {
+                    continue;
+                };
+                match composite.shape() {
+                    CompositeShape::Record(fields) => {
+                        pending.extend(fields.iter().map(FieldDeclaration::value_type));
+                    }
+                    CompositeShape::Tuple(positions) => pending.extend(positions),
+                    CompositeShape::Union(members) => {
+                        pending.extend(members.iter().flat_map(|member| member.positions()));
+                    }
+                }
+            }
+            ValueType::Reference(target)
+                if crate::model::clock_reference::is_clock_type(target) =>
+            {
+                return true;
+            }
+            ValueType::Boolean
+            | ValueType::Integer
+            | ValueType::Int(_)
+            | ValueType::Rational(_)
+            | ValueType::Decimal(_)
+            | ValueType::Float(_)
+            | ValueType::Quantity(_)
+            | ValueType::CarriedQuantity(_)
+            | ValueType::Text(_)
+            | ValueType::String
+            | ValueType::Bytes
+            | ValueType::JsonObject
+            | ValueType::Uuid
+            | ValueType::Timestamp
+            | ValueType::Enum(_)
+            | ValueType::BoundedQuantity(_)
+            | ValueType::Reference(_)
+            | ValueType::Population(_)
+            | ValueType::Composite(_) => {}
+        }
+    }
+    false
+}
+
+/// Whether a value type contributes data to tuple/union `components`.
+/// Clock places and wrappers containing only clock places have no wire value;
+/// a composite with any data position does.
+fn value_type_has_data(value_type: &ValueType, types: &TypeEnvironment) -> bool {
+    let mut pending = vec![value_type];
+    let mut visited = BTreeSet::new();
+    while let Some(value_type) = pending.pop() {
+        match value_type {
+            ValueType::ClockReference => {}
+            ValueType::Reference(target)
+                if crate::model::clock_reference::is_clock_type(target) => {}
+            ValueType::Option(inner) => pending.push(inner),
+            ValueType::Collection(collection) => pending.push(collection.element()),
+            ValueType::Map(map) => {
+                pending.push(map.key());
+                pending.push(map.values());
+            }
+            ValueType::Composite(key) if visited.insert(key.clone()) => {
+                let Some(composite) = types.composite(key.clone()) else {
+                    continue;
+                };
+                match composite.shape() {
+                    CompositeShape::Record(fields) => {
+                        pending.extend(fields.iter().map(FieldDeclaration::value_type));
+                    }
+                    CompositeShape::Tuple(positions) => pending.extend(positions),
+                    // The active case name is data even when it has no payload.
+                    CompositeShape::Union(_) => return true,
+                }
+            }
+            _ => return true,
+        }
+    }
+    false
+}
+
+/// A type owns a Clock when it has a declared clock place or one of its
+/// effective fields can carry a Clock reference.
+fn object_type_owns_clock(
+    views: &[ModelView],
+    types: &TypeEnvironment,
+    effective_type: &filament_exact::EffectiveId,
+) -> bool {
+    if views.iter().any(|view| {
+        view.clock_declarations
+            .as_ref()
+            .is_some_and(|declarations| {
+                declarations
+                    .run_places()
+                    .any(|(_, place)| types.conforms(effective_type.clone(), place.owner.clone()))
+            })
+    }) {
+        return true;
+    }
+
+    types
+        .attributes(effective_type.clone())
+        .is_some_and(|attributes| {
+            attributes
+                .into_iter()
+                .any(|attribute| value_type_contains_clock(attribute.field().value_type(), types))
+        })
+}
+
+fn population_qualified_identity_refusal(
+    population: &str,
+    other_population: &str,
+    object: &str,
+    population_index: usize,
+) -> AdmissionFailure {
+    refuse(
+        admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
+            .with("reason", "population-qualified-object-identity")
+            .with("population", population.to_owned())
+            .with("other_population", other_population.to_owned())
+            .with("object", object.to_owned())
+            .with("path", format!("/populations/{population_index}"))
+            .at(vec![
+                filament_semantic_value::admission::PathStep::Field("populations".to_owned()),
+                filament_semantic_value::admission::PathStep::Index(population_index),
+            ]),
+    )
+}
+
+#[implements("FR-663-AC-5")]
+#[implements("FR-106-AC-3")]
 pub(super) fn admit_population_values<'t>(
     views: &[ModelView],
     types: &'t TypeEnvironment,
@@ -3566,6 +4092,9 @@ pub(super) fn admit_population_values<'t>(
     let mut listed = super::relationships::Listed::new();
     let mut completeness = BTreeMap::new();
     let mut keys_by_population: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut object_owners: BTreeMap<(filament_exact::EffectiveId, String), (String, usize, usize)> =
+        BTreeMap::new();
+    let record_keys = record_keys(views);
     let mut references = References::over(views, types, populations)?;
     references.document = Some(document.identity.clone());
     let mut out_of_range: Vec<OutOfRange> = Vec::new();
@@ -3667,22 +4196,49 @@ pub(super) fn admit_population_values<'t>(
                         .with("field", field),
                 ));
             }
-            // 6.3: duplicate key. `seen.insert` still runs first (its
-            // result feeds `keys_by_population`, check 8's own input,
-            // whichever way this object's own admission ends), but the
-            // refusal is raised only after 6.1 has already passed for this
-            // object.
+            // 6.3: every repeated object identity has the standard's
+            // duplicate-object refusal, independent of the later object's
+            // type or field contents. Check 6.1 has already admitted its
+            // population/type mapping.
             let is_duplicate = !seen.insert(object.key.clone());
             if is_duplicate {
                 return Err(refuse(
-                    admission_record(Code::InvalidRuntimeInput, "conflicting-identity")
+                    admission_record(Code::DuplicateObject, "duplicate-identity")
                         .with("object", object.key.clone())
+                        .with("population", entry.population.clone())
                         .with("field", "key")
                         .with(
                             "path",
                             snapshot_member_path(population_index, object_index, "key"),
                         ),
                 ));
+            }
+            // The shared object closure is keyed by declared type and local
+            // key. Retain the first row's position so a same-key occurrence
+            // can be compared after its field values have been admitted.
+            let mut duplicate_owner = None;
+            if ObjectId::new(&object.key).is_ok() {
+                let owner_identity = (effective_type.clone(), object.key.clone());
+                if let Some((other_population, owner_population_index, owner_object_index)) =
+                    object_owners.get(&owner_identity)
+                {
+                    if other_population != &entry.population {
+                        if object_type_owns_clock(views, types, &effective_type) {
+                            return Err(population_qualified_identity_refusal(
+                                &entry.population,
+                                other_population,
+                                &object.key,
+                                population_index,
+                            ));
+                        }
+                        duplicate_owner = Some((*owner_population_index, *owner_object_index));
+                    }
+                } else {
+                    object_owners.insert(
+                        owner_identity,
+                        (entry.population.clone(), population_index, object_index),
+                    );
+                }
             }
             // 6.4: a declared field missing (`missing-member`), then an
             // undeclared field present (`unknown-member`), in the order
@@ -3737,6 +4293,7 @@ pub(super) fn admit_population_values<'t>(
                         return Err(refuse(
                             record
                                 .with("object", object.key.clone())
+                                .with("population", entry.population.clone())
                                 .with("field", name.clone())
                                 .with(
                                     "path",
@@ -3788,6 +4345,7 @@ pub(super) fn admit_population_values<'t>(
                     return Err(refuse(
                         admission_record(Code::InvalidRuntimeInput, "wrong-value-kind")
                             .with("object", object.key.clone())
+                            .with("population", entry.population.clone())
                             .with("field", name.to_owned())
                             .with(
                                 "path",
@@ -3841,6 +4399,7 @@ pub(super) fn admit_population_values<'t>(
                         return Err(refuse(
                             record
                                 .with("object", object.key.clone())
+                                .with("population", entry.population.clone())
                                 .with("field", name.to_owned())
                                 .with(
                                     "path",
@@ -3856,6 +4415,34 @@ pub(super) fn admit_population_values<'t>(
                         .map(|breach| (attribute.identity(), breach)),
                 );
                 attributes.push((name, field_value));
+            }
+
+            if let Some((owner_population_index, owner_object_index)) = duplicate_owner {
+                let Some(owner_object) = populations
+                    .get(owner_population_index)
+                    .and_then(|population| population.objects.get(owner_object_index))
+                else {
+                    return Err(fault("population-identity-owner-already-admitted"));
+                };
+                if !object_field_values_match(
+                    types,
+                    &record_keys,
+                    &effective_type,
+                    owner_object,
+                    object,
+                ) {
+                    let Some((other_population, _, _)) =
+                        object_owners.get(&(effective_type.clone(), object.key.clone()))
+                    else {
+                        return Err(fault("population-identity-owner-retained"));
+                    };
+                    return Err(population_qualified_identity_refusal(
+                        &entry.population,
+                        other_population,
+                        &object.key,
+                        population_index,
+                    ));
+                }
             }
 
             // `object_reference` already refuses an empty key with FR-106's
@@ -3933,6 +4520,9 @@ fn is_state_machine(view: &ModelView, key: &DeclarationKey) -> bool {
 /// document order. Every entry is validated, whichever machine it is of;
 /// those whose machine is `read_machine` or specializes it are the read
 /// contexts the clause evaluates over, and are returned.
+#[implements("FR-106-AC-87")]
+#[implements("FR-106-AC-44")]
+#[implements("FR-663-AC-6")]
 fn admit_contexts<'t>(
     views: &[ModelView],
     types: &'t TypeEnvironment,
@@ -3967,6 +4557,12 @@ fn admit_contexts<'t>(
             ));
         }
         RawContexts::Entries(entries) => entries,
+    };
+    // A unit bound on a context field is checked as on an object field; a post
+    // value under `PostStateRange::Witness` is the successor's.
+    let bounds = match range {
+        PostStateRange::Refuse => crate::model::state::member_bounds(views),
+        PostStateRange::Witness => Vec::new(),
     };
     let mut machines: Vec<&str> = Vec::new();
     let mut read = Vec::new();
@@ -4020,8 +4616,9 @@ fn admit_contexts<'t>(
                 return Err(named(
                     admission_record(Code::InvalidRuntimeInput, "missing-member")
                         .with("machine", machine.to_owned())
+                        .with("member", name.to_owned())
                         .with("field", name.to_owned())
-                        .with("path", context_field_path(entry, None)),
+                        .with("path", context_field_path(entry, name)),
                     entry,
                 ));
             }
@@ -4034,8 +4631,9 @@ fn admit_contexts<'t>(
                 return Err(named(
                     admission_record(Code::InvalidRuntimeInput, "unknown-member")
                         .with("machine", machine.to_owned())
+                        .with("member", name.clone())
                         .with("field", name.clone())
-                        .with("path", context_field_path(entry, Some(name))),
+                        .with("path", context_field_path(entry, name)),
                     entry,
                 ));
             }
@@ -4055,7 +4653,7 @@ fn admit_contexts<'t>(
                     admission_record(Code::InvalidRuntimeInput, "wrong-value-kind")
                         .with("machine", machine.to_owned())
                         .with("field", name.to_owned())
-                        .with("path", context_field_path(entry, Some(name))),
+                        .with("path", context_field_path(entry, name)),
                     entry,
                 ));
             }
@@ -4068,7 +4666,7 @@ fn admit_contexts<'t>(
                 .map_err(|record| {
                     let path = format!(
                         "{}{}",
-                        context_field_path(entry, Some(&*name)),
+                        context_field_path(entry, name),
                         pointer_of(&refusal_steps(raw.form(), &record))
                     );
                     named(
@@ -4079,6 +4677,18 @@ fn admit_contexts<'t>(
                         entry,
                     )
                 })?;
+            if let (false, FieldValue::Present(value)) = (bounds.is_empty(), &value) {
+                let key = super::initial::field_key(views, attribute)?;
+                if let Some(record) = unit_bound_refusal(&bounds, &key, value, types) {
+                    return Err(named(
+                        record
+                            .with("machine", machine.to_owned())
+                            .with("field", name.to_owned())
+                            .with("path", context_field_path(entry, name)),
+                        entry,
+                    ));
+                }
+            }
             let origins = references.take_origins();
             if !origins.is_empty() {
                 field_origins.push((attribute.identity(), origins));
@@ -4124,23 +4734,34 @@ fn admit_contexts<'t>(
     Ok(read)
 }
 
-/// The RFC 6901 pointer to a context entry's `fields` object, or to its field
-/// `field` (FR-663): the document spelling of the refusal's locus.
-fn context_field_path(entry: usize, field: Option<&str>) -> String {
-    match field {
-        Some(field) => format!("/contexts/{entry}/fields/{}", json_pointer_segment(field)),
-        None => format!("/contexts/{entry}/fields"),
-    }
+/// The RFC 6901 pointer to a context entry's field `field`, present or
+/// absent (FR-663): the document spelling of the refusal's locus.
+fn context_field_path(entry: usize, field: &str) -> String {
+    format!("/contexts/{entry}/fields/{}", json_pointer_segment(field))
 }
 
-/// The RFC 6901 pointer to an invocation's `parameters` object, or to its
-/// parameter `name`: a parameter's nested typed steps hang below it exactly as
-/// a snapshot field's do (FR-106-AC-15, FR-106-AC-21).
-fn parameter_path(name: Option<&str>) -> String {
-    match name {
-        Some(name) => format!("/parameters/{}", json_pointer_segment(name)),
-        None => "/parameters".to_owned(),
-    }
+/// The RFC 6901 pointer to an invocation's parameter `name`, present or
+/// absent: a parameter's nested typed steps hang below it exactly as a
+/// snapshot field's do (FR-106-AC-15, FR-106-AC-21), and a missing one is
+/// named as FR-106-AC-71 states.
+#[implements("FR-106-AC-15")]
+#[implements("FR-106-AC-21")]
+#[implements("FR-106-AC-71")]
+pub(super) fn parameter_path(name: &str) -> String {
+    format!("/parameters/{}", json_pointer_segment(name))
+}
+
+/// The RFC 6901 pointer to an invocation's `result`.
+pub(super) const RESULT_PATH: &str = "/result";
+
+/// `record` as a refusal located at the invocation's `result`, or at
+/// `below` it, a pointer within the result's value (FR-663).
+fn refuse_result(record: AdmissionRecord, below: &str) -> AdmissionFailure {
+    refuse(
+        record
+            .with("field", "result")
+            .with("path", format!("{RESULT_PATH}{below}")),
+    )
 }
 
 /// The read context of `snapshot` for a clause of the state machine `machine`
@@ -4615,47 +5236,49 @@ fn widen_ranges(types: &TypeEnvironment) -> Result<TypeEnvironment, AdmissionFai
 /// order are unchanged: an integer's canonical key does not depend on its
 /// declared range.
 fn widen_value(value: &Value) -> Value {
-    match value {
+    // `Value::fold` visits the value without native recursion (FR-356
+    // Behavior 5); only collections and options are rebuilt, every other
+    // value is kept as it is.
+    value.fold(|node, kids: &[Value]| match node {
         Value::Collection(collection) => {
             let widened = filament_exact::CollectionType::new(
                 collection.collection_type().kind(),
                 widen_range(collection.collection_type().element()),
                 collection.collection_type().bound(),
             );
-            filament_exact::from_admitted(
-                widened,
-                collection.elements().iter().map(widen_value).collect(),
-            )
+            filament_exact::from_admitted(widened, kids.to_vec())
         }
         Value::Option(option) => filament_exact::OptionValue::from_admitted(
             widen_range(option.payload_type()),
-            option.payload().map(widen_value),
+            kids.first().cloned(),
         ),
         other => other.clone(),
-    }
+    })
 }
 
 /// `value_type` with every `Int[lo, hi]` it is, or holds as the element of an
 /// option or a collection at any depth, widened to `Integer`.
 fn widen_range(value_type: &filament_exact::ValueType) -> filament_exact::ValueType {
-    match value_type {
+    // `ValueType::fold` visits the type without native recursion; a map's key
+    // is metadata of the map node and stays as it is.
+    value_type.fold(|node, kids: &[filament_exact::ValueType]| match node {
         filament_exact::ValueType::Int(_) => filament_exact::ValueType::Integer,
-        filament_exact::ValueType::Option(payload) => {
-            filament_exact::ValueType::Option(std::sync::Arc::new(widen_range(payload)))
+        filament_exact::ValueType::Option(_) => {
+            filament_exact::ValueType::Option(std::sync::Arc::new(kids[0].clone()))
         }
         filament_exact::ValueType::Collection(collection) => {
             filament_exact::ValueType::collection(filament_exact::CollectionType::new(
                 collection.kind(),
-                widen_range(collection.element()),
+                kids[0].clone(),
                 collection.bound(),
             ))
         }
         filament_exact::ValueType::Map(map) => filament_exact::ValueType::Map(std::sync::Arc::new(
-            filament_exact::MapType::new(map.key().clone(), widen_range(map.values()), map.bound())
+            filament_exact::MapType::new(map.key().clone(), kids[0].clone(), map.bound())
                 .expect("a built map key is a leaf"),
         )),
         other => other.clone(),
-    }
+    })
 }
 
 /// FR-106 checks 6 to 8 over one observation (a single document, not a
@@ -4916,6 +5539,7 @@ pub(super) fn resolve_self(
 /// operation's parameter bindings in declared order. A parameter resolves
 /// against the pre snapshot (`references`): the operation reads its
 /// arguments before it runs.
+#[implements("FR-106-AC-71")]
 pub(super) fn admit_parameters(
     references: &mut References<'_>,
     operation: &OperationDeclaration,
@@ -4936,28 +5560,35 @@ pub(super) fn admit_parameters(
             }
             return Err(refuse(
                 admission_record(Code::InvalidRuntimeInput, "missing-member")
+                    .with("member", name.clone())
                     .with("field", name.clone())
-                    .with("path", parameter_path(None)),
+                    .with("path", parameter_path(name)),
             ));
         };
         if !field_kind_matches(raw, value_type) {
             return Err(refuse(
                 admission_record(Code::InvalidRuntimeInput, "wrong-value-kind")
                     .with("field", name.clone())
-                    .with("path", parameter_path(Some(name))),
+                    .with("path", parameter_path(name)),
             ));
         }
         let value = admit_form(references, raw.form(), value_type, None).map_err(|record| {
             let path = format!(
                 "{}{}",
-                parameter_path(Some(&*name)),
+                parameter_path(name),
                 pointer_of(&refusal_steps(raw.form(), &record))
             );
             refuse(record.with("field", name.clone()).with("path", path))
         })?;
         references
             .check_typed_closure(raw, value_type)
-            .map_err(refuse)?;
+            .map_err(|record| {
+                refuse(
+                    record
+                        .with("field", name.clone())
+                        .with("path", parameter_path(name)),
+                )
+            })?;
         let origins = references
             .take_origins()
             .with_locus(ReferenceOriginLocus::Parameter(name.clone()));
@@ -4974,8 +5605,9 @@ pub(super) fn admit_parameters(
         {
             return Err(refuse(
                 admission_record(Code::InvalidRuntimeInput, "unknown-member")
+                    .with("member", name.clone())
                     .with("field", name.clone())
-                    .with("path", parameter_path(Some(name))),
+                    .with("path", parameter_path(name)),
             ));
         }
     }
@@ -4991,28 +5623,30 @@ pub(super) fn admit_result(
     operation: &OperationDeclaration,
     result: &ResultValue,
 ) -> Result<Option<Value>, AdmissionFailure> {
+    let member_refusal = |cause: &'static str| {
+        refuse_result(
+            admission_record(Code::InvalidRuntimeInput, cause).with("member", "result"),
+            "",
+        )
+    };
     match (operation.result(), result) {
         (None, ResultValue::Null) => Ok(None),
-        (None, ResultValue::Value(_)) => Err(refuse(admission_record(
-            Code::InvalidRuntimeInput,
-            "unknown-member",
-        ))),
-        (Some(_), ResultValue::Null) => Err(refuse(admission_record(
-            Code::InvalidRuntimeInput,
-            "missing-member",
-        ))),
+        (None, ResultValue::Value(_)) => Err(member_refusal("unknown-member")),
+        (Some(_), ResultValue::Null) => Err(member_refusal("missing-member")),
         (Some(value_type), ResultValue::Value(raw)) => {
             if !field_kind_matches(raw, value_type) {
-                return Err(refuse(admission_record(
-                    Code::InvalidRuntimeInput,
-                    "wrong-value-kind",
-                )));
+                return Err(refuse_result(
+                    admission_record(Code::InvalidRuntimeInput, "wrong-value-kind"),
+                    "",
+                ));
             }
-            let value = admit_form(references, raw.form(), value_type, None)
-                .map_err(|record| refuse(record.with("field", "result")))?;
+            let value = admit_form(references, raw.form(), value_type, None).map_err(|record| {
+                let below = pointer_of(&refusal_steps(raw.form(), &record));
+                refuse_result(record, &below)
+            })?;
             references
                 .check_typed_closure(raw, value_type)
-                .map_err(refuse)?;
+                .map_err(|record| refuse_result(record, ""))?;
             references.result_origins = references
                 .take_origins()
                 .with_locus(ReferenceOriginLocus::Result);
@@ -5094,11 +5728,20 @@ pub fn unit_id_named(
         .find(|unit| unit_name_of(types, own_package, unit).as_deref() == Some(name))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
-    use crate::model::domain_package::OperationEffect;
+    use crate::model::domain_package::{
+        DomainPackageRecord, EnumRecord, OperationEffect, TuplePositionRecord,
+        TupleValueTypeRecord, ValueTypeRef, VariantRecord,
+    };
+    use crate::model::observation::{normalize_view, ModelNormalizationLimits};
+    use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::ValueType;
+    use filament_semantic_value::declaration::{
+        CompositeDeclaration, CompositeShape, UnionMemberDeclaration,
+    };
     use ix_trace_rs::trace;
 
     mod collection_elements;
@@ -5110,6 +5753,140 @@ mod tests {
         read_raw_value(Json::of(document.root()), &mut || Ok::<(), ()>(()))
             .expect("an uncharged read does not fail")
             .expect("test fixture is a value form")
+    }
+
+    /// A fixture whose model view names a two-position tuple and a sealed
+    /// union with one nullary and one Integer-carrying case.
+    fn composite_fixture(
+        seal_union: bool,
+    ) -> (
+        Vec<ModelView>,
+        TypeEnvironment,
+        filament_exact::ValueType,
+        filament_exact::ValueType,
+    ) {
+        let tuple = DeclarationKey::fixture("Pair");
+        let holder = DeclarationKey::fixture("Holder");
+        let records = vec![
+            DomainPackageRecord::TupleValueType(TupleValueTypeRecord { key: tuple.clone() }),
+            DomainPackageRecord::TuplePosition(TuplePositionRecord {
+                key: DeclarationKey::fixture("Pair/p0"),
+                owner: tuple.clone(),
+                ordinal: 0,
+                value_type: ValueTypeRef::Native(
+                    crate::model::domain_package::NativeValueType::Integer,
+                ),
+            }),
+            DomainPackageRecord::TuplePosition(TuplePositionRecord {
+                key: DeclarationKey::fixture("Pair/p1"),
+                owner: tuple.clone(),
+                ordinal: 1,
+                value_type: ValueTypeRef::Native(
+                    crate::model::domain_package::NativeValueType::Boolean,
+                ),
+            }),
+            DomainPackageRecord::Enum(EnumRecord {
+                key: holder.clone(),
+                name: "Holder".to_owned(),
+                members: vec!["Empty".to_owned(), "Has".to_owned()],
+            }),
+            DomainPackageRecord::Variant(VariantRecord {
+                key: DeclarationKey::fixture("variant/Holder-Empty"),
+                owner: holder.clone(),
+                case: "Empty".to_owned(),
+                payload_type: None,
+                position: 0,
+            }),
+            DomainPackageRecord::Variant(VariantRecord {
+                key: DeclarationKey::fixture("variant/Holder-Has"),
+                owner: holder.clone(),
+                case: "Has".to_owned(),
+                payload_type: Some(ValueTypeRef::Native(
+                    crate::model::domain_package::NativeValueType::Integer,
+                )),
+                position: 1,
+            }),
+        ];
+        let package = crate::model::domain_package::DomainPackage::new(
+            DomainPackageRef {
+                identity: "test/orders".to_owned(),
+            },
+            records.clone(),
+        );
+        let view = ModelView::new(
+            normalize_view(&package, ModelNormalizationLimits::default())
+                .expect("fixture model normalizes"),
+        );
+        let tuple_key = crate::check::record_node_key(&records[0])
+            .expect("tuple key resolves")
+            .expect("tuple has a model node");
+        let holder_key = crate::check::record_node_key(&records[3])
+            .expect("union key resolves")
+            .expect("union has a model node");
+        let settled_holder = filament_exact::NodeKey::new(
+            "fixture",
+            vec![filament_exact::PathSegment::Text(
+                "Holder-settled".to_owned(),
+            )],
+            1,
+        )
+        .expect("settled union key");
+        let bindings = ["Empty", "Has"]
+            .into_iter()
+            .map(|name| {
+                filament_exact::UnionMember::from_admitted(settled_holder.clone(), name)
+                    .expect("member key")
+            })
+            .collect::<Vec<_>>();
+        let mut types = TypeEnvironment::new(
+            [
+                CompositeDeclaration::new(
+                    tuple_key.clone(),
+                    "Pair",
+                    CompositeShape::Tuple(vec![
+                        filament_exact::ValueType::Integer,
+                        filament_exact::ValueType::Boolean,
+                    ]),
+                ),
+                CompositeDeclaration::new(
+                    holder_key.clone(),
+                    "Holder",
+                    CompositeShape::Union(vec![
+                        UnionMemberDeclaration::resolved(
+                            filament_exact::Identifier::new("Empty").expect("identifier"),
+                            Vec::new(),
+                        ),
+                        UnionMemberDeclaration::resolved(
+                            filament_exact::Identifier::new("Has").expect("identifier"),
+                            vec![filament_exact::ValueType::Integer],
+                        ),
+                    ]),
+                ),
+            ],
+            [],
+        )
+        .expect("fixture types admit");
+        if seal_union {
+            types
+                .seal_union_verified(holder_key.clone(), settled_holder, bindings)
+                .expect("fixture union seals");
+        }
+        (
+            vec![view],
+            types,
+            filament_exact::ValueType::Composite(tuple_key),
+            filament_exact::ValueType::Composite(holder_key),
+        )
+    }
+
+    fn admit_composite(
+        text: &str,
+        slot: &filament_exact::ValueType,
+    ) -> Result<Value, AdmissionRecord> {
+        let (views, types, _, _) = composite_fixture(true);
+        let mut references =
+            References::over(&views, &types, &[]).expect("fixture references admit");
+        admit_form(&mut references, snapshot(text).form(), slot, None)
     }
 
     /// `collect_references` finds a reference nested under `present` and
@@ -5141,7 +5918,6 @@ mod tests {
         assert!(found.is_empty());
     }
 
-    #[trace("FSpec-FR-151-AC-21")]
     #[test]
     fn omitted_optional_parameter_is_the_same_value_as_explicit_absent() {
         let operation = OperationDeclaration::new(
@@ -5181,7 +5957,7 @@ mod tests {
         })
     }
 
-    #[trace("FR-106-AC-83", "FR-106", "TC-464")]
+    #[trace("TC-464")]
     #[test]
     fn raw_clock_data_refusal_keeps_its_typed_value_locus() {
         let types = TypeEnvironment::default();
@@ -5475,13 +6251,17 @@ mod tests {
         for malformed in [
             r#"{"record":{"type":"ix://p/T"}}"#,
             r#"{"record":{"fields":{}}}"#,
-            r#"{"record":{"type":"ix://p/T","fields":{},"extra":1}}"#,
             r#"{"record":{"type":7,"fields":{}}}"#,
             r#"{"record":{"type":"ix://p/T","fields":[]}}"#,
             r#"{"record":"ix://p/T"}"#,
         ] {
             assert!(read(malformed).is_none(), "{malformed}");
         }
+        let extra = snapshot(r#"{"record":{"type":"ix://p/T","fields":{},"extra":1}}"#);
+        let RawForm::Record(record) = extra.form() else {
+            panic!("record with extra member")
+        };
+        assert!(record.has_extra_member());
         // FR-106-AC-66 requires retaining an unknown object envelope so a
         // collection slot can name its missing declared tag. A record's
         // field retains that defect for the same typed admission check.
@@ -5549,13 +6329,199 @@ mod tests {
         };
         assert_eq!((variant.type_identity(), variant.case()), (None, None));
         assert!(variant.has_extra_member());
-        for malformed in [
-            r#"{"variant":"Gold"}"#,
-            r#"{"variant":{"type":7,"case":"Gold"}}"#,
-            r#"{"variant":{"type":"ix://p/Tier","case":null}}"#,
-        ] {
-            assert!(read(malformed).is_none(), "{malformed}");
+        let malformed = r#"{"variant":"Gold"}"#;
+        assert!(read(malformed).is_none(), "{malformed}");
+        let wrong_kind = snapshot(r#"{"variant":{"type":7,"case":"Gold"}}"#);
+        let RawForm::Variant(variant) = wrong_kind.form() else {
+            panic!("variant payload")
+        };
+        assert!(variant.has_invalid_identity());
+    }
+
+    /// FR-106-AC-84: tuple and union payload carriers retain their nominal
+    /// identity and ordered components; the obsolete `values` member is not
+    /// treated as a components array.
+    #[trace("FR-106-AC-84")]
+    #[test]
+    fn nominal_tuple_and_payload_union_values_read_components_in_order() {
+        let tuple = snapshot(
+            r#"{"tuple":{"type":"ix://p/Pair","components":[{"integer":"3"},{"boolean":true}]}}"#,
+        );
+        let RawForm::Tuple(tuple_form) = tuple.form() else {
+            panic!("tuple carrier")
+        };
+        assert_eq!(tuple_form.type_identity(), Some("ix://p/Pair"));
+        let values: Vec<_> = tuple_form
+            .components()
+            .expect("tuple components")
+            .iter()
+            .map(RawValue::form)
+            .collect();
+        assert!(matches!(values[0], RawForm::Integer("3")));
+        assert!(matches!(values[1], RawForm::Boolean(true)));
+        assert_eq!(
+            tuple,
+            SnapshotValue::tuple(
+                "ix://p/Pair",
+                vec![SnapshotValue::integer("3"), SnapshotValue::boolean(true)]
+            )
+        );
+
+        let union = snapshot(
+            r#"{"variant":{"type":"ix://p/Holder","case":"Has","components":[{"integer":"3"}]}}"#,
+        );
+        let RawForm::Variant(variant) = union.form() else {
+            panic!("union carrier")
+        };
+        assert_eq!(variant.case(), Some("Has"));
+        assert_eq!(
+            variant.components().expect("union components").iter().len(),
+            1
+        );
+        assert_eq!(
+            union,
+            SnapshotValue::variant_with_components(
+                "ix://p/Holder",
+                "Has",
+                vec![SnapshotValue::integer("3")]
+            )
+        );
+
+        let wrong_kind = snapshot(r#"{"tuple":{"type":"ix://p/Pair","components":{}}}"#);
+        let RawForm::Tuple(tuple) = wrong_kind.form() else {
+            panic!("tuple payload")
+        };
+        assert!(tuple.has_invalid_components());
+        let obsolete = read(r#"{"tuple":{"type":"ix://p/Pair","values":[{"integer":"3"}]}}"#)
+            .expect("tuple envelope remains available for a typed missing-member refusal");
+        let RawForm::Tuple(obsolete) = obsolete.form() else {
+            panic!("tuple envelope")
+        };
+        assert!(obsolete.components().is_none());
+        assert!(obsolete.has_extra_member());
+    }
+
+    /// FR-106-AC-84: typed tuple and union admission checks cardinality,
+    /// nominal identity and envelope defects in the specified order; the
+    /// nullary union case remains a valid value without `components`.
+    #[trace("FR-106-AC-84")]
+    #[test]
+    fn tuple_and_union_admission_preserves_refusal_order_and_nullary_cases() {
+        let (_, _, tuple_type, holder_type) = composite_fixture(true);
+        let refusals = [
+            (
+                r#"{"tuple":{"type":"Pair","components":[{"integer":"1"}]}}"#,
+                &tuple_type,
+                "invalid-value",
+            ),
+            (
+                r#"{"tuple":{"type":"Pair","components":[{"integer":"1"},{"boolean":true},{"integer":"3"}]}}"#,
+                &tuple_type,
+                "invalid-value",
+            ),
+            (
+                r#"{"tuple":{"type":"Holder","components":[{"integer":"1"},{"boolean":true}]}}"#,
+                &tuple_type,
+                "wrong-value-kind",
+            ),
+            (
+                r#"{"tuple":{"type":"Pair","values":[{"integer":"1"},{"boolean":true}]}}"#,
+                &tuple_type,
+                "missing-member",
+            ),
+            (
+                r#"{"tuple":{"type":"Pair","components":{},"x":1}}"#,
+                &tuple_type,
+                "unknown-member",
+            ),
+            (
+                r#"{"tuple":{"type":"Holder","components":{}}}"#,
+                &tuple_type,
+                "wrong-value-kind",
+            ),
+            (
+                r#"{"variant":{"type":"Holder","case":"Has"}}"#,
+                &holder_type,
+                "missing-member",
+            ),
+            (
+                r#"{"variant":{"type":"Holder","case":"Has","components":{}}}"#,
+                &holder_type,
+                "wrong-value-kind",
+            ),
+            (
+                r#"{"variant":{"type":"Holder","case":"Has","components":{},"x":1}}"#,
+                &holder_type,
+                "unknown-member",
+            ),
+            (
+                r#"{"variant":{"type":"Pair","case":"Has","components":{}}}"#,
+                &holder_type,
+                "wrong-value-kind",
+            ),
+            (
+                r#"{"variant":{"type":"Holder","case":"Has","components":[]}}"#,
+                &holder_type,
+                "invalid-value",
+            ),
+            (
+                r#"{"variant":{"type":"Holder","case":"Has","components":[{"integer":"1"},{"integer":"2"}]}}"#,
+                &holder_type,
+                "invalid-value",
+            ),
+            (
+                r#"{"variant":{"type":"Holder","case":"Missing","components":[]}}"#,
+                &holder_type,
+                "invalid-value",
+            ),
+            (
+                r#"{"variant":{"type":"Holder","case":"Has","components":[{"integer":"1"}],"x":1}}"#,
+                &holder_type,
+                "unknown-member",
+            ),
+            (
+                r#"{"variant":{"type":"Pair","case":"Has","components":[{"integer":"1"}]}}"#,
+                &holder_type,
+                "wrong-value-kind",
+            ),
+            (
+                r#"{"variant":{"type":"Holder","case":"Empty","components":{}}}"#,
+                &holder_type,
+                "unknown-member",
+            ),
+        ];
+        for (raw, value_type, cause) in refusals {
+            let record = admit_composite(raw, value_type)
+                .expect_err("the malformed composite value refuses");
+            assert_eq!(record.catalog.cause(), cause, "{raw}");
         }
+
+        let (views, types, _, unsealed_holder_type) = composite_fixture(false);
+        let filament_exact::ValueType::Composite(holder_handle) = &unsealed_holder_type else {
+            panic!("Holder is a composite type")
+        };
+        let Some(CompositeShape::Union(members)) = types
+            .composite(holder_handle.clone())
+            .map(|declared| declared.shape())
+        else {
+            panic!("Holder is a union")
+        };
+        assert!(members
+            .iter()
+            .find(|member| member.identifier() == "Empty")
+            .expect("Empty is declared")
+            .member()
+            .is_none());
+        let mut references =
+            References::over(&views, &types, &[]).expect("fixture references admit");
+        let empty = admit_form(
+            &mut references,
+            snapshot(r#"{"variant":{"type":"Holder","case":"Empty"}}"#).form(),
+            &unsealed_holder_type,
+            None,
+        )
+        .expect("the declared nullary union member admits without components");
+        assert!(matches!(empty, Value::Union(_)));
     }
 
     /// A reference inside a record is found by the closure walk.
@@ -6034,5 +7000,211 @@ mod tests {
             population()
         )));
         assert!(!is_population_collection(&population()));
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_widen_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::{CollectionKind, CollectionType, Integer, IntegerInterval, MapType};
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    /// The old recursive `widen_value` and `widen_range`.
+    fn widen_value_recursive(value: &Value) -> Value {
+        match value {
+            Value::Collection(collection) => {
+                let widened = filament_exact::CollectionType::new(
+                    collection.collection_type().kind(),
+                    widen_range_recursive(collection.collection_type().element()),
+                    collection.collection_type().bound(),
+                );
+                filament_exact::from_admitted(
+                    widened,
+                    collection
+                        .elements()
+                        .iter()
+                        .map(widen_value_recursive)
+                        .collect(),
+                )
+            }
+            Value::Option(option) => filament_exact::OptionValue::from_admitted(
+                widen_range_recursive(option.payload_type()),
+                option.payload().map(widen_value_recursive),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// `value_type` with every `Int[lo, hi]` it is, or holds as the element of an
+    /// option or a collection at any depth, widened to `Integer`.
+    fn widen_range_recursive(value_type: &filament_exact::ValueType) -> filament_exact::ValueType {
+        match value_type {
+            filament_exact::ValueType::Int(_) => filament_exact::ValueType::Integer,
+            filament_exact::ValueType::Option(payload) => filament_exact::ValueType::Option(
+                std::sync::Arc::new(widen_range_recursive(payload)),
+            ),
+            filament_exact::ValueType::Collection(collection) => {
+                filament_exact::ValueType::collection(filament_exact::CollectionType::new(
+                    collection.kind(),
+                    widen_range_recursive(collection.element()),
+                    collection.bound(),
+                ))
+            }
+            filament_exact::ValueType::Map(map) => {
+                filament_exact::ValueType::Map(std::sync::Arc::new(
+                    filament_exact::MapType::new(
+                        map.key().clone(),
+                        widen_range_recursive(map.values()),
+                        map.bound(),
+                    )
+                    .expect("a built map key is a leaf"),
+                ))
+            }
+            other => other.clone(),
+        }
+    }
+
+    fn int() -> filament_exact::ValueType {
+        filament_exact::ValueType::Int(
+            IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64))
+                .expect("ordered bounds"),
+        )
+    }
+
+    /// Every type of up to four option, collection and map levels over `Int`,
+    /// `Integer` and `Boolean`.
+    fn types() -> Vec<filament_exact::ValueType> {
+        use filament_exact::ValueType;
+        let mut all = vec![int(), ValueType::Integer, ValueType::Boolean];
+        let mut level = all.clone();
+        for _ in 0..4 {
+            let mut next = Vec::new();
+            for inner in &level {
+                next.push(ValueType::option(inner.clone()));
+                next.push(ValueType::collection(CollectionType::new(
+                    CollectionKind::Sequence,
+                    inner.clone(),
+                    None,
+                )));
+                next.push(ValueType::Map(Arc::new(
+                    MapType::new(ValueType::String, inner.clone(), None).expect("a String key"),
+                )));
+            }
+            all.extend(next.iter().cloned());
+            level = next;
+        }
+        all
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_widen_range_matches_recursive() {
+        let mut changed = 0;
+        for value_type in types() {
+            let new = widen_range(&value_type);
+            assert_eq!(new, widen_range_recursive(&value_type), "{value_type:?}");
+            changed += usize::from(new != value_type);
+        }
+        assert!(changed > 100, "{changed}");
+    }
+
+    /// A 100,000-deep chain of options, collections and maps over an `Int`
+    /// widens to the same chain over `Integer`, on 512 KiB.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_widen_range_deep() {
+        on_small_stack(|| {
+            use filament_exact::ValueType;
+            let deep = (0..100_000).fold(int(), |inner, level| match level % 3 {
+                0 => ValueType::option(inner),
+                1 => ValueType::collection(CollectionType::new(CollectionKind::Set, inner, None)),
+                _ => ValueType::Map(Arc::new(
+                    MapType::new(ValueType::String, inner, None).expect("a String key"),
+                )),
+            });
+            let widened = widen_range(&deep);
+            let (nodes, ints) = widened.fold(|node, kids: &[(usize, bool)]| {
+                (
+                    1 + kids.iter().map(|kid| kid.0).sum::<usize>(),
+                    matches!(node, ValueType::Int(_)) || kids.iter().any(|kid| kid.1),
+                )
+            });
+            assert_eq!(nodes, 100_001);
+            assert!(!ints, "an Int range survived");
+        });
+    }
+
+    /// Every value of up to three option and collection levels over an `Int`
+    /// and a `Boolean`, present and absent.
+    fn values() -> Vec<filament_exact::Value> {
+        use filament_exact::{from_admitted, OptionValue, Value, ValueType};
+        let mut all: Vec<(Value, ValueType)> = vec![
+            (Value::Integer(Integer::from(4_i64)), int()),
+            (Value::Boolean(true), ValueType::Boolean),
+        ];
+        let mut level = all.clone();
+        for _ in 0..3 {
+            let mut next = Vec::new();
+            for (value, value_type) in &level {
+                next.push((
+                    OptionValue::from_admitted(value_type.clone(), Some(value.clone())),
+                    ValueType::option(value_type.clone()),
+                ));
+                next.push((
+                    OptionValue::from_admitted(value_type.clone(), None),
+                    ValueType::option(value_type.clone()),
+                ));
+                let collection =
+                    CollectionType::new(CollectionKind::Sequence, value_type.clone(), None);
+                next.push((
+                    from_admitted(collection.clone(), vec![value.clone(), value.clone()]),
+                    ValueType::collection(collection),
+                ));
+            }
+            all.extend(next.iter().cloned());
+            level = next;
+        }
+        all.into_iter().map(|(value, _)| value).collect()
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_widen_value_matches_recursive() {
+        let mut changed = 0;
+        for value in values() {
+            let new = widen_value(&value);
+            assert_eq!(
+                format!("{new:?}"),
+                format!("{:?}", widen_value_recursive(&value)),
+                "{value:?}"
+            );
+            changed += usize::from(format!("{new:?}") != format!("{value:?}"));
+        }
+        assert!(changed > 20, "{changed}");
+    }
+
+    /// A 4,000-deep option value widens on 512 KiB (the old recursive body
+    /// overflows that stack at this depth). The depth is below
+    /// 100,000 because each level widens and keeps its own payload type, as
+    /// deep as the levels below it: the result is quadratic in the depth (20,000
+    /// levels ran the test host out of 14 GiB), a cost of
+    /// the per-level declared type the value carries.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_widen_value_deep() {
+        on_small_stack(|| {
+            use filament_exact::{OptionValue, Value, ValueType};
+            let mut value = Value::Integer(Integer::from(4_i64));
+            let mut value_type = int();
+            for _ in 0..4_000 {
+                value = OptionValue::from_admitted(value_type.clone(), Some(value));
+                value_type = ValueType::option(value_type);
+            }
+            let widened = widen_value(&value);
+            let nodes = widened.fold(|_, kids: &[usize]| 1 + kids.iter().sum::<usize>());
+            assert_eq!(nodes, 4_001);
+        });
     }
 }

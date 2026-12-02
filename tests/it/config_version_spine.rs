@@ -244,7 +244,7 @@ fn run_clause_file(path: &Path, request: &Value) -> Output {
 /// the same checked source and model owner as the command request.
 fn parent_order_decision_path(
     request: &ClauseRunRequest,
-) -> [fsl_foundation::source::provenance::OccurrenceKey; 2] {
+) -> [filament_semantic_value::provenance::OccurrenceKey; 2] {
     use fsl_replay::spine::{check, parse, select, ParseRequest};
     use fsl_semantics::check::{ApplicationTerm, BodyTerm, Operator};
 
@@ -296,12 +296,13 @@ fn parent_order_decision_path(
                     && matches!(
                         semantic.node(key.clone()).map(|node| node.body()),
                         Some(BodyTerm::Application(ApplicationTerm {
-                            operator: Operator::Binary, ..
+                            operator: Operator::Binary,
+                            ..
                         }))
                     )
             })
             .map(|(key, origin, _)| {
-                fsl_foundation::source::provenance::OccurrenceKey::new(key.clone(), origin)
+                filament_semantic_value::provenance::OccurrenceKey::new(key.clone(), origin)
             })
             .unwrap_or_else(|| panic!("ParentOrder has an authored binary node at {path:?}"))
     })
@@ -413,7 +414,10 @@ fn clause_run_command_uses_explicit_current_self_and_anchor() {
         assert_eq!(anchor.name, "validate");
         let report = run_clause(decoded).expect("the decoded command request reports");
         let witness = report.witness.as_ref().expect("a comparison witness");
-        assert_eq!(witness.deciding_comparison.as_ref(), Some(&expected_path[1]));
+        assert_eq!(
+            witness.deciding_comparison.as_ref(),
+            Some(&expected_path[1])
+        );
         assert_eq!(
             witness.decision_path.as_deref(),
             Some(expected_path.as_slice())
@@ -688,7 +692,7 @@ fn clause_run_reader_honors_raised_observation_byte_limit() {
 
 /// FR-255: the smallest binding ceiling owns the refusal and its reported
 /// maximum when an observation exceeds its document budget.
-#[trace("TC-891", "FR-312-AC-3")]
+#[trace("TC-891", "FR-312-AC-3", "NFR-009-M-4")]
 #[test]
 fn clause_run_observation_limit_reports_its_own_bound() {
     let directory = tempfile::tempdir().unwrap();
@@ -1542,11 +1546,8 @@ fn tc_469_boundary_locus_survives_result_two_round_trip() {
         assert_eq!(read.category(), "refusal", "{}", case.id());
         assert_eq!(read.code(), Some("invalid_runtime_input"), "{}", case.id());
         let fields = read.fields().expect("the admission refusal retains fields");
-        assert_eq!(
-            fields.get("field").map(String::as_str),
-            Some("versionNumber")
-        );
-        assert_eq!(fields.get("object").map(String::as_str), Some(object));
+        assert_eq!(fields.get("field").as_deref(), Some("versionNumber"));
+        assert_eq!(fields.get("object").as_deref(), Some(object));
     }
 }
 

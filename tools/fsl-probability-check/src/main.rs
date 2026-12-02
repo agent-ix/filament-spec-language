@@ -2,21 +2,29 @@
 //! A separate process boundary around the qualified source-backed checker.
 #![forbid(unsafe_code)]
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Cancel, CancelCause};
-use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
+use filament_exact::{Cancel, CancelCause, Rational};
+use fsl_cst::ParserContext;
+use fsl_eval::simulation::model::{
+    ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
+};
 use fsl_package::ObligationIdentity;
-use fsl_replay::spine::SourceComponent;
+use fsl_replay::shared_wire::{ProbabilisticBound, RationalObject};
+use fsl_replay::spine::{self, DependencyInput, ParseRequest, SourceComponent};
 use fsl_replay::{
     check_probability_certificate_package, check_probability_certificate_source, ByteProvision,
-    DefinitionSourceRef, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
-    ProbabilityDocumentLimits, ProbabilityPackageRequest, ProbabilitySourceError,
-    ProbabilitySourceLimits, ProbabilitySourceRequest,
+    CallerLimits, DefinitionSourceRef, ExactProbLimits, ExactProbabilityCertificateCheck,
+    OnEachOutcome, ProbabilityCheckSubject, ProbabilityDocumentError, ProbabilityDocumentLimits,
+    ProbabilityPackageRequest, ProbabilitySourceError, ProbabilitySourceLimits,
+    ProbabilitySourceRequest, ProbabilitySubjectInput,
 };
-use fsl_semantics::model::observation::DocumentRef;
+use fsl_semantics::check::{Bound, ProbForm};
+use fsl_semantics::model::intake::package_input;
+use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -79,6 +87,14 @@ struct Request {
     initial: Vec<Document>,
     universes: Vec<Universe>,
     certificate: String,
+    /// Rebuild an `on each` undefined-path witness and replay it in this
+    /// separate checker process instead of checking a certificate.
+    #[serde(default)]
+    undefined_witness: bool,
+    /// The analyzer's unchecked counterexample wire, admitted only after it
+    /// matches the checker process's independently rebuilt witness.
+    #[serde(default)]
+    expected_counterexample: Option<Value>,
     /// Whether `certificate` is the document the claim rests on, rather than
     /// the counterpart of a value-bounds proof (FR-1042).
     claim_side: bool,
@@ -86,6 +102,10 @@ struct Request {
 }
 
 fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
+    if request.undefined_witness {
+        return check_undefined(request, cancel);
+    }
+    let parser_context = ParserContext::new();
     let named = request.source.as_ref().map(|source| {
         DefinitionSourceRef::from_wire((source.authority.clone(), source.identity.clone()))
     });
@@ -110,7 +130,7 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
         .collect::<Vec<_>>();
     let caller = fsl_replay::CallerLimits::from_operands(operands.iter().map(String::as_str))
         .map_err(|error| error.to_string())?;
-    let initial = request
+    let initial: Vec<DocumentRef> = request
         .initial
         .into_iter()
         .map(|document| DocumentRef {
@@ -118,7 +138,7 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
             identity: document.identity,
         })
         .collect();
-    let universes = request
+    let universes: Vec<PopulationUniverse> = request
         .universes
         .into_iter()
         .map(|universe| PopulationUniverse {
@@ -161,6 +181,7 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
                 content: source.content,
             };
             check_probability_certificate_source(
+                &parser_context,
                 ProbabilitySourceRequest {
                     source: reference,
                     expected_source: &expected,
@@ -177,6 +198,7 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
             )
         }
         (None, Some(package), None) => check_probability_certificate_package(
+            &parser_context,
             ProbabilityPackageRequest {
                 package: &package,
                 package_name: request.package_name.as_deref(),
@@ -208,6 +230,11 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
         }
         ExactProbabilityCertificateCheck::AcceptedVacuous(accepted) => {
             json!({"status":"accepted","basis":"exhaustive","vacuous":true,"side":match accepted.side() { fsl_replay::ProbabilityBoundSide::AtLeast=>"at-least",fsl_replay::ProbabilityBoundSide::AtMost=>"at-most" }})
+        }
+        ExactProbabilityCertificateCheck::NoInitialState => json!({"status":"no-initial-state"}),
+        ExactProbabilityCertificateCheck::NoInstance => json!({"status":"no-instance"}),
+        ExactProbabilityCertificateCheck::AcceptedInfinite(accepted) => {
+            json!({"status":"accepted","basis":"exhaustive","infinite":true,"side":match accepted.side() { fsl_replay::ProbabilityBoundSide::AtLeast=>"at-least",fsl_replay::ProbabilityBoundSide::AtMost=>"at-most" }})
         }
         ExactProbabilityCertificateCheck::Rejected(rejection) => {
             let rule = match rejection.rule {
@@ -246,6 +273,281 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
     })
 }
 
+/// Rebuild and replay the first undefined `on each` read in an isolated
+/// checker process. This request deliberately accepts source, snapshots and
+/// identities as inputs; the producer's model graph and verdict are never
+/// trusted.
+#[implements("FR-875-AC-9", "FR-875-AC-10")]
+fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
+    let Some(source) = request.source else {
+        return Err("an undefined-witness request names source".to_owned());
+    };
+    if request.package.is_some() {
+        return Err("an undefined-witness request names source, not package".to_owned());
+    }
+    let source_ref =
+        DefinitionSourceRef::from_wire((source.authority.clone(), source.identity.clone()));
+    let document_bytes = request.documents.clone();
+    let provision = ByteProvision::admit(
+        request.byte_provision,
+        request.documents,
+        [("source".to_owned(), &source_ref)],
+    )
+    .map_err(|error| error.to_string())?;
+    let source_bytes = provision
+        .get(&source_ref)
+        .ok_or_else(|| "the source is absent from the byte provision".to_owned())?;
+    if source_bytes != source.content.as_bytes() {
+        return Err("conflicting_identity: probability source".to_owned());
+    }
+
+    let identity = fsl_foundation::SourceIdentity::new(source.authority, source.identity);
+    let stage_operands = request
+        .limits
+        .stages
+        .iter()
+        .map(|(name, bound)| format!("{name}={bound}"))
+        .collect::<Vec<_>>();
+    let caller = CallerLimits::from_operands(stage_operands.iter().map(String::as_str))
+        .map_err(|error| error.to_string())?;
+    let spine_limits = caller.spine;
+    let source_input = ParseRequest {
+        source: &identity,
+        path: "bounded.native",
+        bytes: source_bytes,
+    };
+    let parser_context = ParserContext::new();
+    let parsed =
+        spine::parse_with_context(&source_input, spine_limits.source, cancel, &parser_context)
+            .map_err(|error| format!("source parse refused: {error:?}"))?
+            .into_value();
+    let packages = package_input(document_bytes.iter().filter_map(|bytes| {
+        fsl_semantics::model::observation::document_reference(bytes)
+            .is_none()
+            .then_some(bytes.as_slice())
+    }))
+    .map_err(|error| format!("domain package refused: {error:?}"))?;
+    let models = spine::select(&parsed, &packages, spine_limits.model, cancel)
+        .map_err(|error| format!("model selection refused: {error:?}"))?
+        .into_value();
+    let checked = spine::check_with_execution_points_and_source_inputs(
+        &parsed,
+        request
+            .package_name
+            .ok_or_else(|| "a source request names package_name".to_owned())?,
+        &spine::StateClauseExecutionPoints::default(),
+        spine::SourceInputs {
+            check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
+            ..spine::SourceInputs::default()
+        },
+        &models,
+        &DependencyInput::default(),
+        spine_limits,
+        cancel,
+    )
+    .map_err(|error| format!("kernel checking refused: {error:?}"))?
+    .into_value();
+
+    let node = fsl_foundation::node_wire::node_key_from_text(request.item.node_id.get())
+        .map_err(|error| error.to_string())?;
+    let item = ObligationIdentity::new(
+        node,
+        request.item.model.map(fsl_package::ModelIdentity::new),
+        request.item.ordinal,
+    );
+    let initial: Vec<DocumentRef> = request
+        .initial
+        .into_iter()
+        .map(|document| DocumentRef {
+            authority: document.authority,
+            identity: document.identity,
+        })
+        .collect();
+    let universes: Vec<PopulationUniverse> = request
+        .universes
+        .into_iter()
+        .map(|universe| PopulationUniverse {
+            population: DeclarationKey {
+                package: universe.population.package,
+                node: universe.population.node,
+            },
+            keys: universe.keys,
+        })
+        .collect();
+    let snapshots = document_bytes
+        .iter()
+        .filter_map(|bytes| {
+            fsl_semantics::model::observation::document_reference(bytes)
+                .map(|reference| (reference, bytes.clone()))
+        })
+        .collect();
+    let scalar = caller.accounting.0;
+    let simulation = ModelSimulationRequest {
+        input: ModelCheckInput::source(checked.package()),
+        packages: &packages,
+        normalization: spine_limits.model,
+        snapshots: &snapshots,
+        initial: initial.clone(),
+        universes: universes.clone(),
+        observation: caller.observation,
+        expansion: ExpansionLimits {
+            max_candidates: request.limits.expansion,
+        },
+        meter: scalar,
+        emit: spine_limits.package.emit(),
+    };
+    let checker_input = ProbabilitySubjectInput {
+        packages: &packages,
+        normalization: spine_limits.model,
+        snapshots: &snapshots,
+        initial: initial.clone(),
+        universes: universes.clone(),
+        observation: caller.observation,
+        expansion: ExpansionLimits {
+            max_candidates: request.limits.expansion,
+        },
+        meter: scalar,
+        emit: spine_limits.package.emit(),
+    };
+    let checker = ProbabilityCheckSubject::from_checked(checked.package(), checker_input, cancel)
+        .map_err(|error| format!("probability checker subject refused: {error:?}"))?;
+    let system = ModelSystem::new_with_cancel(simulation, cancel)
+        .map_err(|error| format!("probability subject refused: {error:?}"))?;
+    let claims = checked.package().graph().probabilistic_model().claims();
+    let document_limits = ProbabilityDocumentLimits {
+        bytes: request.limits.bytes,
+        storage_bytes: request.limits.storage_bytes,
+        states: request.limits.states,
+        edges: request.limits.edges,
+        scalar_bits: request.limits.scalar_bits,
+        accounting: scalar,
+    };
+    let outcome = checker
+        .on_each_outcome(
+            claims,
+            &item,
+            document_limits,
+            ExactProbLimits::default().max_witness_paths,
+            cancel,
+        )
+        .map_err(|error| format!("undefined witness construction refused: {error:?}"))?;
+    let OnEachOutcome::Undefined { evidence } = outcome else {
+        return Err("the independently rebuilt subject has no undefined on-each read".to_owned());
+    };
+    let expected = request.expected_counterexample.as_ref().ok_or_else(|| {
+        "an undefined-witness request supplies expected_counterexample".to_owned()
+    })?;
+    let claim = claims
+        .iter()
+        .find(|claim| checker_claim_identity(claim).is_some_and(|identity| identity == item))
+        .ok_or_else(|| "claim identity refused".to_owned())?;
+    let bound = checker_claim_bound(&claim.form)
+        .ok_or_else(|| "the checked claim has no probabilistic bound".to_owned())?;
+    let occurrence = claim
+        .occurrence()
+        .ok_or_else(|| "the checked claim has no occurrence identity".to_owned())?;
+    let input = system.input();
+    let value_schema =
+        fsl_replay::ProbabilisticValueSchema::new(input.types, input.variant_types, input.enums);
+    let value_schema = match input.enum_members {
+        Some(enum_members) => value_schema.with_enum_members(enum_members),
+        None => value_schema,
+    };
+    let generated = fsl_replay::probabilistic_undefined_wire(
+        &evidence,
+        occurrence,
+        &bound,
+        &value_schema,
+        &|state| {
+            system
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .ok()
+                .map(|(_, key)| key)
+        },
+        &[],
+    )
+    .map_err(|error| format!("undefined witness wire refused: {error:?}"))?;
+    if &generated != expected {
+        return Ok(json!({"status":"rejected", "reason":"undefined witness mismatch"}));
+    }
+    match checker
+        .replay_undefined(&item, &evidence, &ExactProbLimits::default(), cancel)
+        .map_err(|error| format!("undefined witness replay refused: {error:?}"))?
+    {
+        fsl_replay::ProbabilityWitnessReplay::Reproduced(reproduced)
+            if reproduced.mass().is_none() =>
+        {
+            Ok(json!({
+                "status": "reproduced",
+                "evidence": "undefined-path",
+                "instance": evidence.path.instance.as_ref().map(|instance| instance.object().as_str()),
+                "position": evidence.evaluation.site.position,
+            }))
+        }
+        fsl_replay::ProbabilityWitnessReplay::Reproduced(_) => {
+            Err("an undefined-path reproduction has no path-set mass".to_owned())
+        }
+        fsl_replay::ProbabilityWitnessReplay::Parity => {
+            Err("the independently rebuilt undefined witness did not replay".to_owned())
+        }
+    }
+}
+
+/// Derive the claim occurrence identity independently in the checker process.
+#[implements("FR-201-AC-87")]
+fn checker_claim_identity(
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+) -> Option<ObligationIdentity> {
+    let occurrence = claim.occurrence()?;
+    let ordinal = u32::try_from(occurrence.origin().ordinal()).ok()?;
+    Some(ObligationIdentity::new(
+        occurrence.node().clone(),
+        None,
+        ordinal,
+    ))
+}
+
+/// Independently derive the exact claim-bound object expected by the checker.
+#[implements("FSpec-FR-413-AC-17")]
+fn checker_claim_bound(form: &ProbForm) -> Option<ProbabilisticBound> {
+    let (form, bound, level) = match form {
+        ProbForm::Reach { bound, .. } | ProbForm::Probability { bound, .. } => {
+            ("probability", bound, None)
+        }
+        ProbForm::Quantile { q, threshold, .. } => ("quantile", threshold, Some(q)),
+        ProbForm::MeanOfFraction { bound, .. } => ("mean-of-fraction", bound, None),
+        ProbForm::LongRunFraction { bound, .. } => ("long-run-fraction", bound, None),
+        ProbForm::ExpectedReward { bound, .. } => ("expected-total", bound, None),
+        ProbForm::MeanTime { bound, .. } => ("expected-elapsed", bound, None),
+    };
+    checker_bound_from_parts(form, bound, level)
+}
+
+/// Build the checker-side bound spelling from the claim's typed components.
+#[implements("FSpec-FR-413-AC-17")]
+fn checker_bound_from_parts(
+    form: &str,
+    bound: &Bound,
+    level: Option<&Rational>,
+) -> Option<ProbabilisticBound> {
+    let (comparison, threshold) = match bound {
+        Bound::AtLeast(threshold) => ("greater-or-equal", threshold),
+        Bound::AtMost(threshold) => ("less-or-equal", threshold),
+    };
+    let mut wire = json!({
+        "type": form,
+        "comparison": comparison,
+        "threshold": RationalObject::value(threshold),
+    });
+    if let Some(level) = level {
+        wire["level"] = RationalObject::value(level);
+    }
+    ProbabilisticBound::read(&wire).ok()
+}
+
 /// The checker-selected policy as `{state, action}` rows: the state's
 /// complete product key and the FR-196 action body selected there.
 fn policy_rows(
@@ -274,17 +576,45 @@ struct SourceFailure {
     at: Option<fsl_replay::CertificateLocus>,
 }
 
+#[implements("FR-201-AC-86")]
+#[implements("FR-201-AC-90")]
 fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
+    use fsl_replay::ExactProbabilityGraphError as Graph;
     use ProbabilityDocumentError as Document;
     let status = match &error {
-        ProbabilitySourceError::Document(Document::Build(issue))
-            if matches!(
-                issue.as_ref(),
-                fsl_replay::ExactProbBuildIssue::NotMarkov(_)
-                    | fsl_replay::ExactProbBuildIssue::Unsupported(_)
-            ) =>
+        ProbabilitySourceError::Document(Document::Subject(failure)) => match failure.as_ref() {
+            AdmissionFailure::Refused(_) => "refused",
+            AdmissionFailure::Incomplete(_) | AdmissionFailure::Fault(_) => "stopped",
+        },
+        // FR-201 "Instancing outcomes": refusals of the entry, not stops.
+        ProbabilitySourceError::Document(Document::Graph(
+            Graph::RequiresBound | Graph::ConflictingIdentity,
+        )) => "refused",
+        ProbabilitySourceError::Document(
+            Document::Build(issue) | Document::BuildOutput { issue, .. },
+        ) if matches!(
+            issue.as_ref(),
+            fsl_replay::ExactProbBuildIssue::NotMarkov(_)
+                | fsl_replay::ExactProbBuildIssue::Unsupported(_)
+        ) =>
         {
             "unsupported"
+        }
+        ProbabilitySourceError::Document(Document::ReferenceOutput(error)) => {
+            match fsl_foundation::Code::from_code(error.catalog_code().code()) {
+                Some(code) if code.is_unsupported() => "unsupported",
+                Some(code)
+                    if !code.is_incomplete()
+                        && !matches!(
+                            code,
+                            fsl_foundation::Code::RuntimeInvariant
+                                | fsl_foundation::Code::OutputFailure
+                        ) =>
+                {
+                    "refused"
+                }
+                _ => "stopped",
+            }
         }
         ProbabilitySourceError::Compile(compile)
             if matches!(
@@ -307,10 +637,13 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             | Document::MalformedMember(_)
             | Document::Malformed
             | Document::MissingMember(_)
+            | Document::MissingMemberAt { .. }
+            | Document::UnknownMember { .. }
             | Document::Noncanonical
             | Document::IdentityMismatch
             | Document::ObjectiveMismatch
-            | Document::OptimizationMismatch,
+            | Document::OptimizationMismatch
+            | Document::Chain(_),
         )
         | ProbabilitySourceError::SourceMismatch
         | ProbabilitySourceError::Source { .. }
@@ -332,7 +665,8 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             | Document::Accounting(_)
             | Document::IntegerText { .. }
             | Document::Graph(_)
-            | Document::Build(_),
+            | Document::Build(_)
+            | Document::BuildOutput { .. },
         )
         | ProbabilitySourceError::ProvisionLimit { .. }
         | ProbabilitySourceError::Compile(_)
@@ -390,9 +724,15 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
         ),
         _ => None,
     };
+    let reason = match &error {
+        ProbabilitySourceError::Document(Document::Graph(Graph::ConflictingIdentity)) => {
+            "invalid_runtime_input/conflicting-identity".to_owned()
+        }
+        _ => error.to_string(),
+    };
     serde_json::to_value(SourceFailure {
         status,
-        reason: error.to_string(),
+        reason,
         limit,
         at,
     })
@@ -440,7 +780,7 @@ fn main() {
     let (value, code) = match run() {
         Ok(value) => {
             let code = match value.get("status").and_then(Value::as_str) {
-                Some("accepted") => 0,
+                Some("accepted" | "reproduced") => 0,
                 Some("rejected") => 1,
                 _ => 2,
             };
@@ -453,4 +793,176 @@ fn main() {
         std::process::exit(3);
     }
     std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::Integer;
+    use fsl_replay::{ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-201-AC-86")]
+    fn reference_output_failures_keep_the_original_boundary_classification() {
+        use fsl_replay::{
+            ReferenceCodecError, ReferenceFailure, ReferenceHelper, ReferenceOutputError,
+        };
+        for (error, status, reason) in [
+            (
+                ReferenceOutputError::Codec(ReferenceCodecError::HelperUnavailable {
+                    helper: ReferenceHelper::RationalConstruction,
+                    tracking: "QSL-3916",
+                    pointer: "/certificate/rate".to_owned(),
+                }),
+                "unsupported",
+                "QSL-3916",
+            ),
+            (
+                ReferenceOutputError::Codec(ReferenceCodecError::Refused {
+                    reason: ReferenceFailure::MalformedWire,
+                    pointer: "/certificate/receiver".to_owned(),
+                }),
+                "refused",
+                "/certificate/receiver",
+            ),
+            (
+                ReferenceOutputError::BudgetUnavailable,
+                "stopped",
+                "invocation native-join ledger",
+            ),
+        ] {
+            let value = source_failure(ProbabilitySourceError::Document(
+                ProbabilityDocumentError::ReferenceOutput(Box::new(error)),
+            ))
+            .unwrap();
+            assert_eq!(value["status"], status, "{value}");
+            assert!(
+                value["reason"].as_str().unwrap().contains(reason),
+                "{value}"
+            );
+            assert!(value["limit"].is_null());
+            assert!(value.get("at").is_none());
+        }
+    }
+
+    #[trace("FR-201-AC-90")]
+    #[test]
+    fn original_subject_admission_preserves_native_outcomes() {
+        use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+        use fsl_semantics::model::observation::{AdmissionRecord, PathStep};
+
+        let record = |code, cause| AdmissionRecord {
+            catalog: CatalogCode::new(code, cause),
+            fields: BTreeMap::from([("document", "snapshot.native".to_owned())]),
+            path: vec![PathStep::Field("samples".to_owned()), PathStep::Index(2)],
+            kernel: None,
+        };
+        for (failure, status) in [
+            (
+                AdmissionFailure::Refused(Box::new(record(
+                    "invalid_runtime_input",
+                    "invalid-value",
+                ))),
+                "refused",
+            ),
+            (
+                AdmissionFailure::Incomplete(Box::new(record(
+                    "incomplete_population",
+                    "incomplete-scope",
+                ))),
+                "stopped",
+            ),
+            (
+                AdmissionFailure::Fault(InternalFault::new(
+                    "observation-admission",
+                    "missing-authority",
+                )),
+                "stopped",
+            ),
+        ] {
+            let error = ProbabilitySourceError::Document(ProbabilityDocumentError::Subject(
+                Box::new(failure),
+            ));
+            let reason = error.to_string();
+            let output = source_failure(error).expect("native admission diagnostics serialize");
+            assert_eq!(output["status"], status, "{output}");
+            assert_eq!(
+                output["reason"], reason,
+                "the original diagnostic is retained"
+            );
+            assert!(output["limit"].is_null(), "{output}");
+            assert!(output.get("at").is_none(), "{output}");
+        }
+    }
+
+    fn locus(member: &str) -> ProbabilityDocumentWireLocus {
+        ProbabilityDocumentWireLocus {
+            path: vec![ProbabilityDocumentPathSegment::Member(member.into())],
+        }
+    }
+
+    #[trace("FSpec-FR-413-AC-17")]
+    #[test]
+    fn checker_derives_the_written_quantile_bound_from_its_typed_parts() {
+        let threshold = Rational::new(Integer::from(3_i64), Integer::from(4_i64)).unwrap();
+        let level = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap();
+        let bound = checker_bound_from_parts("quantile", &Bound::AtMost(threshold), Some(&level))
+            .expect("typed quantile bound has a wire form");
+
+        assert_eq!(
+            serde_json::to_value(bound).expect("serializes"),
+            json!({
+                "type": "quantile",
+                "comparison": "less-or-equal",
+                "threshold": {"numerator": "3", "denominator": "4"},
+                "level": {"numerator": "1", "denominator": "2"}
+            })
+        );
+    }
+
+    /// A closed-profile wire defect refuses with no accepted evidence, like
+    /// `MissingMember`, and the reason carries the structured locus.
+    #[test]
+    fn a_missing_member_at_a_locus_is_refused_with_its_locus() {
+        let value = source_failure(ProbabilitySourceError::Document(
+            ProbabilityDocumentError::MissingMemberAt {
+                locus: locus("objective"),
+            },
+        ))
+        .unwrap();
+        assert_eq!(value["status"], "refused");
+        assert!(value["reason"].as_str().unwrap().contains("objective"));
+        assert!(value["reason"].as_str().unwrap().contains("missing"));
+        assert!(value["limit"].is_null());
+        assert!(value.get("at").is_none());
+    }
+
+    #[test]
+    fn an_unknown_member_at_a_locus_is_refused_with_its_locus() {
+        let value = source_failure(ProbabilitySourceError::Document(
+            ProbabilityDocumentError::UnknownMember {
+                locus: locus("unexpected"),
+            },
+        ))
+        .unwrap();
+        assert_eq!(value["status"], "refused");
+        assert!(value["reason"].as_str().unwrap().contains("unexpected"));
+        assert!(value["reason"].as_str().unwrap().contains("unknown"));
+        assert!(value["limit"].is_null());
+        assert!(value.get("at").is_none());
+    }
+
+    /// A refuting chain the checker refuses is a refused document, like
+    /// `ObjectiveMismatch`, with no limit and no locus.
+    #[test]
+    fn a_refused_chain_is_a_refused_document() {
+        let value = source_failure(ProbabilitySourceError::Document(
+            ProbabilityDocumentError::Chain(fsl_replay::ChainRefusal::DoesNotRefute),
+        ))
+        .unwrap();
+        assert_eq!(value["status"], "refused");
+        assert!(value["limit"].is_null());
+        assert!(value.get("at").is_none());
+    }
 }

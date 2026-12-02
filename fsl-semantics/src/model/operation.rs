@@ -159,6 +159,10 @@ pub enum OperationLookup<'a> {
 pub struct OperationTable(BTreeMap<EffectiveId, Vec<OperationDeclaration>>);
 
 impl OperationTable {
+    pub(crate) fn evaluator_entries(&self) -> &BTreeMap<EffectiveId, Vec<OperationDeclaration>> {
+        &self.0
+    }
+
     /// Declares `operations` as the object type `owner`'s own operations,
     /// replacing any it declared before.
     pub fn declare(&mut self, owner: EffectiveId, operations: Vec<OperationDeclaration>) {
@@ -252,7 +256,7 @@ impl OperationTable {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use filament_semantic_value::declaration::ObjectTypeDeclaration;

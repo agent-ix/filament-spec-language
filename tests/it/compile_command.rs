@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-027: `command::compile` in process over of `1-draft` sources through the spine.
 
-use crate::command_harness::{compile, run_file, Output};
+use crate::command_harness::{compile, compile_with_overrides, run_file, Output};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -66,7 +66,7 @@ fn a_complete_v1_program_compiles_through_the_spine() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine"),
         "program.native",
         &program,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .unwrap();
@@ -593,7 +593,7 @@ fn retired_and_unknown_editions_refuse_before_emitting_package_bytes() {
     "TC-785",
     "FR-027-AC-11"
 )]
-fn each_spine_stage_refusal_reports_its_stage_and_code() {
+fn each_spine_stage_failure_reports_its_stage_and_code() {
     // FR-763 builds every current source construct at S2. FR-027-AC-8
     // retains propagation of any real forms refusal without requiring a
     // source fixture for the unreachable UnrepresentedConstruct cause.
@@ -603,13 +603,12 @@ fn each_spine_stage_refusal_reports_its_stage_and_code() {
         "model M = {:?};\n{workload}\n",
         crate::support::probabilistic_model::PACKAGE
     );
-    let emit_model = serde_json::to_vec(&crate::support::probabilistic_model::document())
-        .expect("the unrelated-type workload model serializes");
-    for (body, stage, code, exit, located) in [
+    for (body, stage, code, status, exit, located) in [
         (
             "function f using v(): Int[0, 9] pure { 7\n",
             "source",
             "invalid_syntax",
+            "refused",
             20,
             None,
         ),
@@ -617,6 +616,7 @@ fn each_spine_stage_refusal_reports_its_stage_and_code() {
             "function f using v(p: Nope): Int[0, 9] pure { 1 }\n",
             "assembly",
             "missing_declaration",
+            "refused",
             20,
             Some("Nope"),
         ),
@@ -624,34 +624,56 @@ fn each_spine_stage_refusal_reports_its_stage_and_code() {
             "function f using v(): Int[0, 9] pure { true }\n",
             "check",
             "ill_typed",
+            "refused",
             20,
             Some("true"),
         ),
         (
             emit_body.as_str(),
             "emit",
-            "unsupported_construct",
-            21,
-            Some(workload),
+            "stage_limit_exceeded",
+            "incomplete",
+            22,
+            None,
         ),
     ] {
         let text = format!("{SPINE_HEADER}{body}");
         let directory = tempfile::tempdir().unwrap();
-        if stage == "emit" {
+        let output = if stage == "emit" {
+            let emit_model = serde_json::to_vec(&crate::support::probabilistic_model::document())
+                .expect("the selected model serializes");
             spine_model_request(directory.path(), text.as_bytes(), &emit_model);
+            let limits =
+                std::collections::BTreeMap::from([(fsl_foundation::Setting::EmitOutputBytes, 1)]);
+            compile_with_overrides(
+                directory.path(),
+                &fsl_command::command::RequestOverrides {
+                    limits: Some(&limits),
+                    ..Default::default()
+                },
+            )
         } else {
             spine_request(directory.path(), text.as_bytes());
-        }
-        let output = compile(directory.path());
-        assert_eq!(output.status.code(), Some(exit), "{stage}");
+            compile(directory.path())
+        };
+        assert_eq!(
+            output.status.code(),
+            Some(exit),
+            "{stage}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         assert!(output.stdout.is_empty(), "{stage}");
         let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(failure["stage"], stage, "{failure}");
         assert_eq!(failure["code"], code, "{failure}");
-        assert_eq!(failure["status"], "refused", "{failure}");
+        assert_eq!(failure["status"], status, "{failure}");
         assert_eq!(failure["details"]["path"], "program.native", "{failure}");
         let message = failure["message"].as_str().unwrap();
-        assert!(!message.contains('{'), "a Debug dump: {message}");
+        if stage == "emit" {
+            assert!(message.contains("emit.output_bytes"), "{message}");
+        } else {
+            assert!(!message.contains('{'), "a Debug dump: {message}");
+        }
         let span = &failure["details"]["span"];
         match located {
             Some(located) => {
@@ -720,7 +742,14 @@ fn a_complete_v1_request_with_a_domain_package_locks_its_model_selection() {
 /// type only), at `check`; and the `model` declaration, when the request
 /// supplies no domain package, at `intake`.
 #[test]
-#[trace("TC-442", "TC-136", "FR-027-AC-9", "FR-056-AC-9", "FR-049-AC-11")]
+#[trace(
+    "TC-442",
+    "TC-136",
+    "FR-027-AC-9",
+    "FR-056-AC-9",
+    "FR-363-AC-9",
+    "FR-049-AC-11"
+)]
 fn a_model_bearing_request_refuses_at_the_owning_stage() {
     let program = crate::support::spine_model::unit();
     let document = crate::support::spine_model::DOCUMENT.to_vec();
@@ -733,7 +762,7 @@ fn a_model_bearing_request_refuses_at_the_owning_stage() {
             program.replacen("deref(g).code", "deref(g).nope", 1),
             Some(document.clone()),
             "check",
-            "ill_typed",
+            "missing_declaration",
             "deref(g).nope".to_owned(),
         ),
         (
@@ -860,7 +889,7 @@ fn a_complete_v1_request_supplies_its_libraries_to_the_spine() {
         geometry_identity(),
         "geometry.native",
         &library,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .expect("the supplied library retains its formatted checked identity");
@@ -886,7 +915,7 @@ fn a_complete_v1_request_supplies_its_libraries_to_the_spine() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine"),
         "program.native",
         &program,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &dependencies,
     )
     .unwrap();
@@ -1260,8 +1289,10 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
     std::fs::write(directory.path().join("geometry.native"), padded_library).unwrap();
 
     let path = directory.path().join("compile.json");
-    let mut spine_limits = fsl_replay::spine::SpineLimits::default();
-    spine_limits.source.source_bytes = source_bytes - 1;
+    let mut spine_limits = std::collections::BTreeMap::from([(
+        fsl_foundation::Setting::S1InputBytes,
+        source_bytes as u64 - 1,
+    )]);
     let s1_error = fsl_command::command::compile_outcome_with_limits_and_overrides(
         &path,
         fsl_command::command::RunLimits {
@@ -1277,10 +1308,7 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
     .expect("raising the aggregate ceiling does not raise the per-source S1 ceiling");
     let s1_failure = s1_error.value().unwrap();
     assert_eq!(s1_failure["code"], "stage_limit_exceeded", "{s1_failure}");
-    assert_eq!(
-        s1_failure["cause"], "input-bytes-exceeded",
-        "{s1_failure}"
-    );
+    assert_eq!(s1_failure["cause"], "input-bytes-exceeded", "{s1_failure}");
     assert_eq!(s1_failure["stage"], "source", "{s1_failure}");
     assert!(
         s1_failure["message"]
@@ -1289,7 +1317,7 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
         "{s1_failure}"
     );
 
-    spine_limits.source.source_bytes = source_bytes;
+    spine_limits.insert(fsl_foundation::Setting::S1InputBytes, source_bytes as u64);
     let overrides = fsl_command::command::RequestOverrides {
         limits: Some(&spine_limits),
         ..Default::default()
@@ -1318,6 +1346,62 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
     )
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     assert!(!outcome.package_bytes().is_empty());
+}
+
+/// NFR-011-M-5: a rational literal one bit over the published default is
+/// refused by S3 at the literal, with the rational-bits setting and bound.
+#[test]
+#[trace("TC-620", "NFR-011-M-5")]
+fn rational_literal_over_the_default_bit_ceiling_refuses_at_its_literal() {
+    let numerator = filament_exact::Integer::one()
+        .shifted_left(65_536)
+        .to_string();
+    let program = format!(
+        "{SPINE_HEADER}function F using v(): Rational[0, 1; 1, 1] pure {{ rational({numerator}, {numerator}) }}\n"
+    );
+    let directory = tempfile::tempdir().expect("scratch compile directory");
+    spine_request(directory.path(), program.as_bytes());
+
+    assert_eq!(
+        fsl_replay::spine::SpineLimits::default()
+            .checking
+            .rational_bits(),
+        65_536
+    );
+    let limits =
+        std::collections::BTreeMap::from([(fsl_foundation::Setting::S3RationalBits, 65_536)]);
+    let overrides = fsl_command::command::RequestOverrides {
+        limits: Some(&limits),
+        ..Default::default()
+    };
+    let error = match fsl_command::command::compile_outcome_with_limits_and_overrides(
+        &directory.path().join("compile.json"),
+        fsl_command::command::RunLimits::default(),
+        &overrides,
+    ) {
+        Ok(_) => panic!("a 65,537-bit literal exceeds the 65,536-bit default"),
+        Err(error) => error,
+    };
+    let fsl_command::command::RunCause::Spine(spine) = error.cause else {
+        panic!("the refusal belongs to S3: {error}");
+    };
+    let fsl_replay::spine::CompileRefusal::Limit(limit) = spine.refusal else {
+        panic!(
+            "the front end returns a typed limit refusal: {:?}",
+            spine.refusal
+        );
+    };
+    assert_eq!(limit.setting().name(), "s3.rational_bits");
+    assert_eq!((limit.configured_bound(), limit.actual()), (65_536, 65_537));
+    assert!(
+        limit.locus().is_some(),
+        "the refused literal has a source locus"
+    );
+
+    let span = spine.span.expect("the refusal has a source locus");
+    let literal_start = program.find(&numerator).expect("the authored numerator");
+    assert!(span.start.byte <= literal_start, "{span:?}");
+    assert!(span.end.byte > literal_start, "{span:?}");
 }
 
 /// FR-480-AC-19 (TC-2179): a compile request whose `program` is `[]` is a

@@ -5,8 +5,9 @@
 //! A subject is FR-120's simulation request (the S4 package, its domain
 //! packages and snapshot provision, the initial states, the universes and
 //! the expansion limits and evaluation meter) together with any proof
-//! bounds, which qualify the item's identity and make no root finite
-//! (ADR-018 "EN-1 pre-check").
+//! bounds, which qualify the item's identity. EN-1 applies a matching
+//! integer range to a state-field root during admission and exploration
+//! (FR-281-AC-22); other simulation callers leave roots unbounded.
 //!
 //! A behaviour's position `i` is the state its `i`-th step reached, observed
 //! by FR-120's synthesized state observation. The `holds` atoms of a clause
@@ -17,11 +18,12 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::bound::ProofBound;
-use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::FormulaNodeId;
+use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
+use ix_trace_rs::implements;
 
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
 use crate::simulation::protocol::ResolvedMemory;
@@ -39,9 +41,10 @@ pub struct ModelSubject<'a> {
 
 /// FR-205 (ADR-027 PS-1): a protocol subject, a model subject together with
 /// one checked protocol clause of its package and the clause's bindings.
-pub struct ProtocolSubject<'a> {
+#[derive(Clone)]
+pub struct ProtocolSubjectData<Model> {
     /// The model subject the protocol's roles act on.
-    pub model: ModelSubject<'a>,
+    pub model: Model,
     /// The declared name of one protocol clause of the subject's package.
     pub protocol: String,
     /// The selected object for a reference-typed `over` parameter, by
@@ -58,6 +61,9 @@ pub struct ProtocolSubject<'a> {
     /// identity.
     pub memory: ResolvedMemory,
 }
+
+/// FR-205's protocol subject over the producer's model input.
+pub type ProtocolSubject<'a> = ProtocolSubjectData<ModelSubject<'a>>;
 
 /// One symbolic capacity's binding (FSpec FR-785): the name a queue's
 /// `symbolic(<name>)` capacity uses and its value.
@@ -80,10 +86,10 @@ pub struct RoleBinding {
 }
 
 /// FR-125 Instancing: one instance of a clause's `over` parameter, a key
-/// of a population that admits the parameter's type. The pair is the
-/// instance in the obligation identity and the name of a refuted binding;
-/// it carries no object type, since a key has no type until a state holds
-/// its object.
+/// of a population that admits the parameter's type. The key alone identifies
+/// the instance: the population is the one the key was first listed by, which
+/// reads and reductions use, and is part of no obligation identity, key
+/// context or written binding (`ModelSystem::written_reference` writes those).
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ModelInstance {
     /// The population's declaration key.
@@ -99,6 +105,9 @@ pub enum AtomStop {
     /// The evaluation meter ran out, in the state's observation or in the
     /// evaluation (ADR-014 TR-5).
     Incomplete(Incomplete),
+    /// The clause produced a semantic incomplete result rather than a meter
+    /// denial (FR-090-AC-27).
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// The `holds` evaluation was refused, or completed no Boolean, with
     /// none undefined: for example an authored population bound exceeded
     /// (FR-380) or a population a snapshot does not list complete.
@@ -118,6 +127,7 @@ impl From<Incomplete> for AtomStop {
 
 /// The invariant a refused `holds` atom breaks where the atom may not be
 /// refused, named by the kind of outcome so that the diagnostic keeps it.
+#[implements("FR-090-AC-27")]
 pub fn refused_invariant(outcome: &ClauseOutcome) -> &'static str {
     match outcome {
         ClauseOutcome::KernelRefused(_) => "a-holds-atom-is-not-kernel-refused",
@@ -127,15 +137,18 @@ pub fn refused_invariant(outcome: &ClauseOutcome) -> &'static str {
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::Incomplete(_) => "a-holds-atom-refusal-is-a-refusal",
+        ClauseOutcome::FamilyIncomplete(_) => "a-holds-atom-is-semantically-incomplete",
     }
 }
 
 impl From<AtomStop> for LetterStop {
     /// A trace letter has no refusal, so a refused or unobservable atom is a
     /// fault of the letter.
+    #[implements("FR-090-AC-27")]
     fn from(stop: AtomStop) -> Self {
         match stop {
             AtomStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
+            AtomStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             AtomStop::Fault(fault) => Self::Fault(fault),
             AtomStop::Refused(outcome) => Self::Fault(InternalFault::new(
                 "model-letters",

@@ -3,12 +3,13 @@
 use crate::prob_world::{self, Operation, World};
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_analyze::analyze::{claim_binding, claim_identity};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    replay_probabilistic_witness, ExactProbLimits, ModelCheckLimits, ProbabilisticCounterexample,
-    ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessReplay, TerminalValue,
+    ExactProbLimits, ModelCheckLimits, ProbabilisticCounterexample, ProbabilityWitnessError,
+    ProbabilityWitnessPath, ProbabilityWitnessReplay, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -50,6 +51,7 @@ fn evidence(world: &World) -> ProbabilisticCounterexample {
             world.request("Claim", ModelCheckLimits::default()),
         )],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     let record = records.remove(0);
     assert_eq!(
@@ -70,19 +72,14 @@ fn replay(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    replay_probabilistic_witness(
-        system.source_package().expect("a source-route system"),
-        &system,
-        &witness.item,
-        witness,
-        limits,
-        cancel,
-    )
+    let subject = world.checker();
+    subject.replay_witness(&witness.item, witness, limits, cancel)
 }
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
-        ProbabilityWitnessReplay::Reproduced(token) => token.mass().clone(),
+        ProbabilityWitnessReplay::Reproduced(token) => {
+            token.mass().expect("replayed path-set mass").clone()
+        }
         ProbabilityWitnessReplay::Parity => panic!("direct state event must reproduce"),
     }
 }
@@ -200,12 +197,18 @@ fn cancellation_and_caller_storage_arithmetic_limits_return_no_token() {
 
 fn empty(world: &World) -> ProbabilisticCounterexample {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let binding = fsl_replay::claim_binding(&system, world.claim("Claim")).unwrap();
+    let binding = claim_binding(&system, world.claim("Claim")).unwrap();
     let reference = binding.as_ref().map(|binding| binding.reference.clone());
     let initial = system.initial().remove(0);
-    let bytes = system.state_key(&initial).unwrap().0;
+    let bytes = system
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
     ProbabilisticCounterexample {
-        item: fsl_replay::probabilistic_claim_identity(world.claim("Claim")).unwrap(),
+        item: claim_identity(world.claim("Claim")).unwrap(),
         binding: reference.clone(),
         instance: None,
         initial_key: fsl_replay::ProbabilityProductKey::for_model_state(reference.as_ref(), &bytes)
@@ -233,7 +236,7 @@ fn terminal_stutter_is_evaluated_without_fabricating_a_model_step() {
         assert_eq!(mass(&world, &witness), ratio(1, 1));
         assert_eq!(mass(&world, &empty(&world)), ratio(1, 1));
         let mut changed = witness;
-        changed.item = fsl_replay::probabilistic_claim_identity(world.claim("Claim")).unwrap();
+        changed.item = claim_identity(world.claim("Claim")).unwrap();
         changed.initial_key = fsl_replay::ProbabilityProductKey::from_canonical_bytes(vec![]);
         no_token(&world, &changed);
     }
@@ -248,7 +251,7 @@ fn equality_source_identity_and_opposite_verdicts_do_not_reproduce() {
         let equal = world(event, "every scheduler", ">=", "0.25");
         no_token(&equal, &witness);
         let mut rebound = witness.clone();
-        rebound.item = fsl_replay::probabilistic_claim_identity(equal.claim("Claim")).unwrap();
+        rebound.item = claim_identity(equal.claim("Claim")).unwrap();
         assert!(matches!(
             replay(
                 &equal,
@@ -265,11 +268,10 @@ fn equality_source_identity_and_opposite_verdicts_do_not_reproduce() {
         };
         let changed_formula = world(changed_event, "every scheduler", ">=", "0.5");
         let mut wrong_formula = witness.clone();
-        wrong_formula.item =
-            fsl_replay::probabilistic_claim_identity(changed_formula.claim("Claim")).unwrap();
+        wrong_formula.item = claim_identity(changed_formula.claim("Claim")).unwrap();
         no_token(&changed_formula, &wrong_formula);
         let opposite = world(event, "every scheduler", "<=", "0.5");
-        rebound.item = fsl_replay::probabilistic_claim_identity(opposite.claim("Claim")).unwrap();
+        rebound.item = claim_identity(opposite.claim("Claim")).unwrap();
         no_token(&opposite, &rebound);
     }
 }
@@ -470,6 +472,7 @@ fn adapter_budget_exhaustion_keeps_incomplete_without_evidence() {
                 &Engines::fsl().unwrap(),
                 vec![exact_probabilistic_item(RequestIndex::new(0), request)],
                 &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
             )
             .remove(0);
             assert!(
@@ -498,11 +501,15 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
         request.subject.simulation.universes[0]
             .keys
             .retain(|key| key == "m");
-        let system = ModelSystem::new(request.subject.simulation.clone()).unwrap();
+        let subject = world.checker_with(fsl_replay::ProbabilitySubjectInput {
+            universes: request.subject.simulation.universes.clone(),
+            ..world.subject_input()
+        });
         let record = analyze_items(
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(RequestIndex::new(0), request)],
             &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
         )
         .remove(0);
         assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
@@ -518,9 +525,7 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             "the actual checked over node differs from the claim node"
         );
         assert!(matches!(
-            replay_probabilistic_witness(
-                system.source_package().expect("a source-route system"),
-                &system,
+            subject.replay_witness(
                 &witness.item,
                 witness,
                 &ExactProbLimits::default(),
@@ -528,13 +533,17 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             ),
             Ok(ProbabilityWitnessReplay::Reproduced(_))
         ));
-        let unrestricted = ModelSystem::new(world.subject().simulation).unwrap();
+        // FR-125: only a universe key an initial record admits is an instance,
+        // so the unrestricted subject holds both objects initially.
+        let model = model(event, "every scheduler", ">=", "0.5");
+        let both = World::with_object_initials(
+            &model,
+            &["m", "other"],
+            std::slice::from_ref(&model.initial),
+        );
+        let unrestricted_subject = both.checker();
         assert!(matches!(
-            replay_probabilistic_witness(
-                unrestricted
-                    .source_package()
-                    .expect("a source-route system"),
-                &unrestricted,
+            unrestricted_subject.replay_witness(
                 &witness.item,
                 witness,
                 &ExactProbLimits::default(),
@@ -554,7 +563,7 @@ fn maximum_mass_equal_to_the_authored_threshold_yields_parity() {
         let original = world(event, "every scheduler", "<=", "0.5");
         let mut witness = evidence(&original);
         let equal = world(event, "every scheduler", "<=", "0.75");
-        witness.item = fsl_replay::probabilistic_claim_identity(equal.claim("Claim")).unwrap();
+        witness.item = claim_identity(equal.claim("Claim")).unwrap();
         assert!(matches!(
             replay(
                 &equal,
@@ -571,12 +580,7 @@ fn maximum_mass_equal_to_the_authored_threshold_yields_parity() {
 #[test]
 fn cancellation_inside_qualified_expansion_step_and_predicate_returns_no_token() {
     use fsl_replay::{
-        replay_probabilistic_witness_observing, ExactProbabilityGraphError,
-        ProbabilityWitnessSemanticPhase as Phase,
-    };
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, OnceLock,
+        ExactProbabilityGraphError, PhaseProbe, ProbabilityWitnessSemanticPhase as Phase,
     };
     for event in [UNTIL, ALWAYS] {
         for scheduler in ["every scheduler", "Even"] {
@@ -590,63 +594,39 @@ fn cancellation_inside_qualified_expansion_step_and_predicate_returns_no_token()
             );
             let world = World::new(&fixture);
             let witness = evidence(&world);
-            let system = ModelSystem::new(world.subject().simulation).unwrap();
+            let subject = world.checker();
             for (entered, returned) in [
                 (Phase::ExpansionEntered, Phase::ExpansionReturned),
                 (Phase::PredicateEntered, Phase::PredicateReturned),
                 (Phase::StepEntered, Phase::StepReturned),
             ] {
-                let mut saw_entered = false;
-                let mut saw_returned = false;
-                let control = replay_probabilistic_witness_observing(
-                    system.source_package().expect("a source-route system"),
-                    &system,
-                    &witness.item,
-                    &witness,
-                    &ExactProbLimits::default(),
-                    &Cancel::new(),
-                    &mut |phase| {
-                        saw_entered |= phase == entered;
-                        saw_returned |= phase == returned;
-                    },
-                )
-                .unwrap();
+                let mut probe = PhaseProbe::watching();
+                let control = subject
+                    .replay_witness_observing(
+                        &witness.item,
+                        &witness,
+                        &ExactProbLimits::default(),
+                        &Cancel::new(),
+                        &mut probe,
+                    )
+                    .unwrap();
                 assert!(matches!(control, ProbabilityWitnessReplay::Reproduced(_)));
                 assert!(
-                    saw_entered && saw_returned,
+                    probe.has_reached(entered) && probe.has_reached(returned),
                     "uncancelled control traverses the same semantic call"
                 );
-                let armed = Arc::new(AtomicBool::new(false));
-                let observing = Arc::clone(&armed);
-                let slot = Arc::new(OnceLock::<Cancel>::new());
-                let weak = Arc::downgrade(&slot);
-                let cancel = Cancel::observing(move || {
-                    if observing.load(Ordering::Relaxed) {
-                        weak.upgrade()
-                            .unwrap()
-                            .get()
-                            .unwrap()
-                            .cancel(filament_exact::CancelCause::Deadline);
-                    }
-                });
-                slot.set(cancel.clone()).unwrap();
-                let mut completed = false;
-                let result = replay_probabilistic_witness_observing(
-                    system.source_package().expect("a source-route system"),
-                    &system,
+                let cancel = Cancel::new();
+                let mut probe =
+                    PhaseProbe::stopping_at(entered, filament_exact::CancelCause::Deadline);
+                let result = subject.replay_witness_observing(
                     &witness.item,
                     &witness,
                     &ExactProbLimits::default(),
                     &cancel,
-                    &mut |phase| {
-                        if phase == entered {
-                            armed.store(true, Ordering::Relaxed);
-                        }
-                        completed |= phase == returned;
-                    },
+                    &mut probe,
                 );
-                assert!(armed.load(Ordering::Relaxed));
-                assert!(!completed, "{scheduler} {entered:?}: cancellation must trip inside the qualified call, before it returns uncancelled");
+                assert!(probe.has_reached(entered));
+                assert!(!probe.has_reached(returned), "{scheduler} {entered:?}: cancellation must trip inside the qualified call, before it returns uncancelled");
                 assert!(matches!(
                     result,
                     Err(ProbabilityWitnessError::Graph(
@@ -681,7 +661,7 @@ fn an_undefined_predicate_in_counterexample_replay_keeps_its_graph_refusal() {
     );
     let undefined = World::new_with_mode(&undefined_model, CheckMode::Kernel);
     let mut offered = witness.clone();
-    offered.item = fsl_replay::probabilistic_claim_identity(undefined.claim("Claim")).unwrap();
+    offered.item = claim_identity(undefined.claim("Claim")).unwrap();
     let result = replay(
         &undefined,
         &offered,

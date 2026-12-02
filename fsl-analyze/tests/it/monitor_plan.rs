@@ -84,6 +84,7 @@ pub(crate) fn checked_clause_on(
     let source = SourceIdentity::new("agent-ix", "monitor-plan");
     let unit = unit_source(formula, extra, real_time, activation);
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         source.clone(),
         "monitor.native",
         unit.as_bytes(),
@@ -99,7 +100,11 @@ pub(crate) fn checked_clause_on(
     )
     .expect("model admission")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("operation clauses parse");
     let mut declarations = PackageDeclarations::assemble(
@@ -513,11 +518,11 @@ fn admission_refuses_a_plan_with_one_component_replaced() {
 #[trace("TC-1081", "FR-251-AC-5")]
 #[test]
 fn admission_refuses_each_component_replaced_alone() {
+    use filament_checked::model::temporal::Activation;
     use fsl_analyze::monitor_plan::{admit, PlanAdmissionRefusal};
     use fsl_replay::{
         ClockBindingKey, MonitorAtom, MonitorProgram, SubformulaId, TickInterval, TimedMonitorPlan,
     };
-    use fsl_semantics::check::Activation;
     let formula = "always (holds(c.versionNumber = 2) implies eventually[0 ms, 3 ms] holds(c.versionNumber = 3))";
     let (package, _) = checked_clause(formula);
     let clause = package.graph().temporal_clauses()[0].clause();
@@ -536,6 +541,7 @@ fn admission_refuses_each_component_replaced_alone() {
         MonitorProgram::new(
             root,
             program.formula().clone(),
+            program.evaluator_formula().clone(),
             activation,
             atoms,
             program.guard().map(|(body, slots)| (body.clone(), slots)),
@@ -751,7 +757,7 @@ fn a_swapped_atom_or_guard_body_changes_the_plan_id() {
     let other_guard = premise_plan_on(&formula(2), &guarded(7), &base_target());
     let program = plan.program();
     let (guard, guard_slots) = program.guard().expect("a guarded clause");
-    let rebuild = |atoms: Vec<MonitorAtom>, guard: &fsl_semantics::check::CheckedBody| {
+    let rebuild = |atoms: Vec<MonitorAtom>, guard: &fsl_semantics::CheckedBody| {
         TimedMonitorPlan::new(
             plan.subject().clone(),
             plan.binding().clone(),
@@ -760,6 +766,7 @@ fn a_swapped_atom_or_guard_body_changes_the_plan_id() {
             MonitorProgram::new(
                 program.root(),
                 program.formula().clone(),
+                program.evaluator_formula().clone(),
                 program.activation(),
                 atoms,
                 Some((guard.clone(), guard_slots)),
@@ -918,6 +925,7 @@ fn position_counted(profile: &str, formula: &str) -> CheckedPackage {
         .replace("filament.temporal.timed/v1", profile)
         .replace("clock \"model-time\"", "clock \"model-steps\"");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         source,
         "monitor.native",
         unit.as_bytes(),
@@ -932,7 +940,11 @@ fn position_counted(profile: &str, formula: &str) -> CheckedPackage {
     )
     .expect("model admission")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("operation clauses parse");
     let graph = PackageDeclarations::assemble(

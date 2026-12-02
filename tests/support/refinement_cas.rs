@@ -14,6 +14,8 @@
     reason = "each test binary uses the part of the fixture it needs"
 )]
 
+use std::sync::Arc;
+
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -25,11 +27,12 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedGraph, CheckedRefinement, PackageDeclarations};
+use fsl_semantics::check::{CheckedRefinement, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use fsl_semantics::model::state::{ModelState, StateObject};
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 pub const SPEC: &str = "example/counter-spec";
@@ -258,6 +261,10 @@ pub struct Variant {
     /// FR-315-AC-6's `CasRefinesCounterAdd`: `Spec::Counter` gains
     /// `add(n: Bit)` and `Impl::Counter` gains `bump()` with an empty frame.
     pub add: bool,
+    /// Add `visit(target: Counter)` and the concrete no-op `ping()` used to
+    /// verify open object arguments when the first concrete pre-state does
+    /// not map.
+    pub object_argument: bool,
     /// Whether the concrete model exposes its stuttering `peek` operation.
     pub peek: bool,
     /// Whether neither worker can begin a transaction.
@@ -283,6 +290,7 @@ impl Variant {
         sub_counter: false,
         concrete_value: 0,
         add: false,
+        object_argument: false,
         peek: true,
         disable_begin: false,
         intended_terminal: false,
@@ -301,11 +309,25 @@ impl Variant {
         add: true,
         ..Self::CAS
     };
+    /// The concrete `ping()` step takes an open object argument on the
+    /// abstract `visit(target: Counter)` operation.
+    pub const OBJECT_ARGUMENT: Self = Self {
+        object_argument: true,
+        lost_update: true,
+        peek: false,
+        ..Self::CAS
+    };
 }
 
 /// `Counter { value: Int[0, 2] }` with `inc()`, and `add(n: Bit)` when
 /// `add`, under the package identity `package`.
-fn spec_document(package: &str, add: bool, tick: bool, fairness_toggle: bool) -> Vec<u8> {
+fn spec_document(
+    package: &str,
+    add: bool,
+    object_argument: bool,
+    tick: bool,
+    fairness_toggle: bool,
+) -> Vec<u8> {
     let mut operations = vec![operation(package, "inc", &["value"])];
     let mut fields = vec![field(package, "value", &ident(package, "Level"))];
     if fairness_toggle {
@@ -327,6 +349,14 @@ fn spec_document(package: &str, add: bool, tick: bool, fairness_toggle: bool) ->
             &["value"],
         ));
     }
+    if object_argument {
+        operations.push(operation_with(
+            package,
+            "visit",
+            &[("target", &ident(package, "Counter"))],
+            &[],
+        ));
+    }
     document_with(package, fields, operations, false, add)
 }
 
@@ -334,7 +364,9 @@ fn spec_document(package: &str, add: bool, tick: bool, fairness_toggle: bool) ->
 fn cas_document(variant: Variant) -> Vec<u8> {
     let level = ident(CAS, "Level");
     let step = |name: &str, modifies: &[&str]| operation(CAS, name, modifies);
-    let mut operations = if variant.fairness_toggle {
+    let mut operations = if variant.object_argument {
+        vec![step("ping", &[])]
+    } else if variant.fairness_toggle {
         vec![
             step("tick0", &["value"]),
             step("tick1", &["value"]),
@@ -448,6 +480,68 @@ pub fn cas_refines_counter_add() -> String {
     )
 }
 
+/// A concrete model whose only enabled operation is the no-op `bump`, mapped
+/// to the abstract `add`, which keeps the value only by adding 0, of the
+/// protocol `Comp`, activated again and again (`on each`). Each instance
+/// applies `add`, then its compensation of `inc` fails and ends; every other
+/// step is internal, so no abstract step applies `inc`. The refinement
+/// requires strong fairness of `add` and of `inc`, in that order.
+///
+/// Three instances of at most seven phases live at once, so check one
+/// concrete step only: the closure grows with the square of the candidates.
+pub fn failing_compensation() -> World {
+    let source = "profile p = \"filament.protocol.finite-global/v1\";\n\
+         profile t0 = \"filament.temporal.timed/v1\";\n\
+         record Fwd { ok: Boolean; }\n\
+         record Try { ok: Boolean; }\n\
+         protocol Comp using p over (c: Spec::Counter) on each (opened: Boolean) when (opened) {\n\
+         role w on Spec::Counter;\n\
+         compensate Undo for Main::Paid as (fwd: Fwd) by w on Spec::Counter::inc \
+         using t0 clock \"c\" {\n\
+         activate first (trigger: Boolean) when { true } { }\n\
+         within [0,10]; attempts 1 of Try;\n\
+         retry (earlier: Try, later: Try) { false };\n\
+         commit never; recover (recovery: Boolean) { recovery }; }\n\
+         scheduling adversarial;\n\
+         run sequence Main {\n\
+         attempt a1 by w on Spec::Counter::add contracts [] as (r1: Boolean) { true };\n\
+         effect Paid of Main::a1 as (pd: Fwd) { pd.ok };\n\
+         event Fail by w as (failed: Boolean) { failed };\n\
+         }\n\
+         finish Done as (d: Boolean) { d };\n\
+         }\n\
+         refinement Repeats using inf abstract Spec::Comp concrete Impl {\n\
+         population Spec::counters from Impl::counters;\n\
+         object Spec::Counter from Impl::Counter { value = self.value; }\n\
+         step Impl::Counter::bump -> Spec::Counter::add(self, _);\n\
+         step Impl::Counter::commitA -> stutter;\n\
+         step Impl::Counter::commitB -> stutter;\n\
+         step Impl::Counter::beginA -> stutter;\n\
+         step Impl::Counter::beginB -> stutter;\n\
+         step Impl::Counter::retryA -> stutter;\n\
+         step Impl::Counter::retryB -> stutter;\n\
+         ensure fair strong Spec::Counter::add;\n\
+         ensure fair strong Spec::Counter::inc;\n\
+         }";
+    World::with_internals(
+        Variant {
+            add: true,
+            peek: false,
+            disable_begin: true,
+            ..Variant::CAS
+        },
+        source,
+        serde_json::json!([{"refinement": "Repeats", "internal": [
+            "activate Spec::Comp",
+            "Spec::Comp::Paid",
+            "Spec::Comp::Fail",
+            "cfail Spec::Comp::Undo",
+            "cend Spec::Comp::Undo",
+            "Spec::Comp::Done",
+        ]}]),
+    )
+}
+
 /// The divergence variant of `CasRefinesCounter` (ADR-020 §8): `assume` rows
 /// only for `commitA` and `commitB`.
 pub fn divergence_refinement() -> String {
@@ -491,7 +585,11 @@ pub fn unit_text(
             .sum::<usize>();
         refinement.split_at(split)
     };
-    let workers = if variant.tick || variant.fairness_toggle {
+    let workers = if variant.object_argument {
+        "pre PingReady using v on Impl::Counter::ping { true }\n\
+         post PingStays using v on Impl::Counter::ping { self.value = pre(self.value) }\n"
+            .to_owned()
+    } else if variant.tick || variant.fairness_toggle {
         String::new()
     } else {
         format!("{}{}", worker("A", variant), worker("B", variant))
@@ -554,9 +652,15 @@ pub fn unit_text(
 /// The selected abstract, concrete and unused third model documents.
 pub fn documents(variant: Variant) -> Vec<Vec<u8>> {
     vec![
-        spec_document(SPEC, variant.add, variant.tick, variant.fairness_toggle),
+        spec_document(
+            SPEC,
+            variant.add,
+            variant.object_argument,
+            variant.tick,
+            variant.fairness_toggle,
+        ),
         cas_document(variant),
-        spec_document(THIRD, false, false, false),
+        spec_document(THIRD, false, false, false, false),
     ]
 }
 
@@ -590,6 +694,7 @@ pub fn check_with_internals_mode(
     let documents = packages(variant);
     let text = unit_text(&documents, refinement, variant);
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "refinement"),
         "refinement.native",
         text.as_bytes(),
@@ -605,7 +710,11 @@ pub fn check_with_internals_mode(
     )
     .expect("the model selections admit")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("the operation clauses parse");
     let declarations = PackageDeclarations::assemble(
@@ -819,6 +928,17 @@ impl World {
         self.cas_initial.clone()
     }
 
+    /// A distinct concrete initial snapshot with the same mapped value and
+    /// `busyA` set, for checking aggregate initial-state accounting.
+    pub fn concrete_initial_busy_a(&mut self) -> DocumentRef {
+        let fields = json!({
+            "value": {"integer": "0"},
+            "tmpA": {"integer": "0"}, "busyA": {"boolean": true},
+            "tmpB": {"integer": "0"}, "busyB": {"boolean": false},
+        });
+        snapshot(CAS, (fields, &self.keys), &mut self.snapshots)
+    }
+
     /// The object keys each population holds.
     pub fn object_keys(&self) -> &[String] {
         &self.keys
@@ -929,13 +1049,13 @@ pub fn spec_state(value: i64) -> ModelState {
     ModelState {
         populations: BTreeMap::from([(
             key(SPEC, "counters"),
-            BTreeMap::from([(
-                "c".to_owned(),
-                StateObject {
+            Arc::new(BTreeMap::from([(
+                Arc::<str>::from("c"),
+                Arc::new(StateObject {
                     type_identity: key(SPEC, "Counter"),
                     fields: BTreeMap::from([(key(SPEC, "Counter/value"), integer(value))]),
-                },
-            )]),
+                }),
+            )])),
         )]),
         extents: Vec::new(),
     }
@@ -948,9 +1068,9 @@ pub fn cas_state(value: i64, tmp_a: i64, busy_a: bool, tmp_b: i64, busy_b: bool)
     ModelState {
         populations: BTreeMap::from([(
             key(CAS, "counters"),
-            BTreeMap::from([(
-                "c".to_owned(),
-                StateObject {
+            Arc::new(BTreeMap::from([(
+                Arc::<str>::from("c"),
+                Arc::new(StateObject {
                     type_identity: key(CAS, "Counter"),
                     fields: BTreeMap::from([
                         field("value", integer(value)),
@@ -959,8 +1079,8 @@ pub fn cas_state(value: i64, tmp_a: i64, busy_a: bool, tmp_b: i64, busy_b: bool)
                         field("tmpB", integer(tmp_b)),
                         field("busyB", Value::Boolean(busy_b)),
                     ]),
-                },
-            )]),
+                }),
+            )])),
         )]),
         extents: Vec::new(),
     }

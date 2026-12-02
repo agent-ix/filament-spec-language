@@ -13,7 +13,7 @@ use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation, Qualifi
 use fsl_package::emit_checked;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::footprint::{derive_footprint, SymbolicLocation};
-use fsl_semantics::check::{CheckedGraph, FormulaNode};
+use fsl_semantics::check::FormulaNode;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_observations, admit_trace_snapshot, AdmissionFailure, AdmittedObservations, ClauseFacts,
@@ -22,6 +22,7 @@ use fsl_semantics::model::observation::{
 };
 use fsl_semantics::model::operation::OperationLookup;
 use fsl_semantics::model::state::StateModel;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -662,7 +663,7 @@ fn holds_atom_metered(
         .nodes()
         .iter()
         .position(|node| matches!(node, FormulaNode::Holds { .. }))
-        .and_then(|index| clause.clause().formula().node_id(index))
+        .map(filament_checked::model::temporal::FormulaNodeId::from_arena_index)
         .expect("a holds atom");
     let watcher = objects
         .references()
@@ -991,21 +992,22 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         panic!("one larger clause")
     };
     let formula = clause.clause().formula();
-    let non_holds = formula.root();
+    let non_holds =
+        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula.root().index());
     assert!(!matches!(
         formula.nodes()[non_holds.index()],
         FormulaNode::Holds { .. }
     ));
     let larger_formula = larger_clause.clause().formula();
-    let beyond = larger_formula
-        .node_id(larger_formula.nodes().len() - 1)
-        .expect("the larger formula has a last node");
+    let beyond = filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+        larger_formula.nodes().len() - 1,
+    );
     assert!(beyond.index() >= formula.nodes().len());
     let valid = formula
         .nodes()
         .iter()
         .position(|node| matches!(node, FormulaNode::Holds { .. }))
-        .and_then(|index| formula.node_id(index))
+        .map(filament_checked::model::temporal::FormulaNodeId::from_arena_index)
         .expect("one holds atom");
     let (objects, _) = admit_trace_snapshot(
         unit.graph().model_selections(),

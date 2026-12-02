@@ -101,6 +101,7 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
     }])
     .unwrap();
     let located = call_site(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, PROGRAM_ID),
         fsl_replay::CallSiteUnit::new(name, "unit.native", PROGRAM.as_bytes()),
         std::iter::empty::<&[u8]>(),
@@ -128,6 +129,18 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
         }],
         replay_target: RequestTargetWire::function(selected, located.site.declaration.clone()),
         source: ReplaySource::Input(Vec::new()),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "fr-640-ac-11".to_owned(),
         state_environment: StateEnvironment::default(),

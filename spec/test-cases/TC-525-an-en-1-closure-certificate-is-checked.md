@@ -26,11 +26,20 @@ are prospective qualification procedures; this artifact claims no execution.
    deadlock-freedom item, with no `terminal` declaration; then the same states
    for `always holds(c.value <= 3)`.
 4. Check a certificate holding values 0 to 2 for `always holds(true)` over
-   the `Counter` subject with `pre CanInc { 6 mod (2 - self.value) >= 0 }`.
+   the `Counter` subject with `pre CanInc { odd_value(self.value) }`,
+   `odd_value` being FR-338-AC-3's `Kernel`-checked function.
 5. Derive each FR-338 canonical-vector context from its actual checked
    formula/profile/activation/binding; compare the full UTF-8 JCS key
    octets and the stated exact state-body octets. Construct equivalent
    subsets and window debts in reverse insertion/materialization order.
+   For a nested eventually/always probability formula, independently derive
+   each complete member `K_P` key under the property-automaton context,
+   distinct from the outer item context `C`; embed its UTF-8 text as a JSON
+   string, sort by complete member-key octets, and compare the complete outer
+   qualified-formula-state key under `C`. Also compare the exact
+   two-context encoding oracle in FR-338, then check the empty member set and
+   settled-true decision body. Changing one member key changes the outer
+   bytes; reversing member insertion order does not.
 6. Supply every listed malformed/context negative, including the unguarded
    `on each` TP-4 waiting/active `each-buchi` forms and a profile-appropriate
    rejection of a `buchi` key under the timed profile. For the waiting-window
@@ -149,8 +158,14 @@ Tag the tests `#[trace("TC-525", "FR-338-AC-n")]`.
 - Step 4: `BadState` at `t1`.
 - Step 5: exact authored octets, including distinct origin `buchi` and
   unguarded-`on each` `each-buchi` state forms; reversed materialization
-  yields equal keys. Different counters, paths, past memory and acceptance
-  membership yield different full keys. No local graph index is an identity.
+  yields equal keys. Qualified formula member keys use the distinct
+  property-automaton context `P`, are complete UTF-8 keys embedded as JSON
+  strings, and sort by their octets; the outer key uses item context `C`.
+  The empty member set and settled-true decision have their specified bodies.
+  Reversing member insertion order yields equal full keys and changing a
+  member changes them. Different counters, paths, past memory and acceptance
+  membership yield different full keys. No local graph or monitor index is
+  an identity.
 - Step 6: malformed, unsorted, duplicate, wrong-context, timed-profile and
   waiting-phase shift-window inputs refuse before certificate membership is
   used. The shift-window refusal reaches the waiting-phase rule after its

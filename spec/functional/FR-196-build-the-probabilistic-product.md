@@ -15,6 +15,12 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-195
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/ADR-038
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-204
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-920
+    type: references
 ---
 # FR-196: Build the probabilistic product
 
@@ -25,9 +31,12 @@ FSL's `exact_probabilistic` module in layer A, crate `fsl-analyze`
 claim, the finite product on which EN-5 computes (ADR-028 §2, SCH-2): the
 MDP over FR-187's actions and draws, or under a workload the DTMC over
 FR-187's step probabilities, in product with FR-126's deterministic monitor
-for a bounded event and with an accumulator for a bounded measure. It SHALL
-reuse `model_check`'s product `TransitionSystem`, monitor translations, edge
-retention and SCC decomposition, and SHALL retain every product edge with
+for a bounded event and with an accumulator for a bounded measure. Over a
+timed subject it SHALL run on the qualified core's one concrete timed run and
+SHALL write its own abstraction, product, claim monitors and component
+decomposition (ADR-038 RL-1, RL-2); over an untimed subject it SHALL reuse
+`model_check`'s product `TransitionSystem`, monitor translations, edge
+retention and SCC decomposition. It SHALL retain every product edge with
 its action, draw and exact probability.
 
 ## Use case
@@ -75,7 +84,11 @@ pub fn build_product(
     request: ProductRequest<'_>,                  // { subject: ModelSubject, claim: &CheckedProbabilisticClaim, limits: ModelCheckLimits }
     cancel: &Cancel,
 ) -> Result<ProbBuild, ProductRefusal>;
-pub enum ProbBuild { Built(ProbProduct), Undefined(UndefinedPath) }
+pub enum ProbBuild {
+    Built(ProbProduct),
+    Partial { product: ProbProduct, lower_product: ProbProduct }, // max_states denied a successor key
+    Undefined(UndefinedPath),
+}
 pub enum ProductRefusal {
     Admission(AdmissionFailure), NotSimulated(NotSimulated), Expansion(ExpansionStop),
     NotMarkov(Box<NotMarkov>), UndecidedSuccessor(UndecidedSuccessor), PredicateRefused(ClauseOutcome),
@@ -92,7 +105,9 @@ EN-1's `ModelCheckRefusal` does (FR-126). FR-203's table settles
 `PredicateRefused`, `Translation` and an `Expansion` that names a limit
 too. A build that finds an
 undefined read is no refusal but a result: `ProbBuild::Undefined` is the
-refutation's evidence (see "Behavior").
+refutation's evidence (see "Behavior"). A build whose successor `max_states`
+denied is no refusal either: it returns `ProbBuild::Partial` (see "Outputs"
+and "Behavior").
 
 The names `ProductStateId` and `Binding`, which FR-199, FR-200, FR-202 and
 FR-203 cite, are `ProbStateId` and `ModelInstance` below.
@@ -141,6 +156,12 @@ rebuilds and compares the complete edge label and destination at the source
 key; it does not accept a certificate for a prefix of the sequence. FR-202
 replay expands the ordered label to one trace position per firing identity,
 all at the edge's timestamp.
+
+An active `steps` measure SHALL add one for each identity in `fired`, even
+though the ordered tie is stored as one product edge. It SHALL NOT count one
+step per product edge or per elapsed timestamp. The intermediate measure
+value after each tied identity is represented in FR-202's replay positions;
+the destination product key carries the value after the entire sequence.
 
 Evidence of an undefined read:
 
@@ -192,7 +213,7 @@ without it replays to several model states. Every other step has
 `ProductAction` is the following new closed semantic action type, owned with
 ProductKey in fsl-replay. The untimed build uses its first three members,
 `Identity`, `PostState` and `TerminalStutter`; the six delay, observation
-and race members exist in a timed product only (FR-204). `Reset` is never an
+and race members and `EnterIdleTail` exist in a timed product only (FR-204). `Reset` is never an
 edge of the product: it names the action the reset process adds
 ("Conditioned readings") where a certificate policy chooses it. The enum below is the
 `fsl-replay` form, whose `PostState` holds the canonical `ProductKey`; the
@@ -208,6 +229,7 @@ pub enum ProductAction {
     EnterIdleDelay,             // positive delay committing to TS-5 idle tail
     IdleDelay,                  // positive delay already in idle tail
     IdleObserve,                // clock-valued observation, no additional elapsed time
+    EnterIdleTail,              // zero-time move to a bounded-window tail-entry state ("Idle tail of a timed window monitor")
     WorkloadResolve { identity: ScheduledIdentity, delay: u64 }, // all-free workload race choice (FR-204)
     FreeDelays(Vec<FreeDelayRow>), // mixed given/free workload race: post-draw free delays (FR-204, ADR-026 SD-3)
     Reset,                       // the reset process's step back to the instance's initial key ("Conditioned readings")
@@ -221,6 +243,7 @@ pub struct FreeDelayRow {
 Canonical semantic action bodies use exactly `["identity",schedule]`,
 `["post-state",product_key]`, `["terminal-stutter"]`, `["delay"]`,
 `["enter-idle-delay"]`, `["idle-delay"]`, `["idle-observe"]`,
+`["enter-idle-tail"]`,
 `["workload-resolve",schedule,delay]`,
 `["free-delays",[[given,free],...]]` and `["reset"]` respectively, where `delay` is the digital
 unit count as a canonical unsigned decimal string, and where schedule uses the full existing schedule form below and product_key
@@ -249,6 +272,11 @@ deadline one digital unit and commits to idle-delayed. IdleDelay is enabled
 in idle-ready or idle-delayed, advances one digital unit and yields
 idle-delayed. IdleObserve is enabled only in idle-delayed, emits its current
 clock-valued stutter letter, increments no clock/reward and yields idle-ready.
+EnterIdleTail is enabled only on the region route of a timed bounded-window
+formula, exactly at the states where EnterIdleDelay would otherwise be
+enabled, and never together with it; it emits no letter, advances no clock,
+has elapsed reward zero and leads with probability 1 to the tail-entry state
+of "Idle tail of a timed window monitor".
 Each delay has elapsed reward one digital unit (1/scale in the model unit);
 Observe has elapsed reward zero. All delay guards/invariants still rederive.
 Identity/PostState follow the actual discrete draw/reset relation and emit
@@ -477,7 +505,9 @@ non-resetting clock in `0..D+1`, initially zero. Its cap is derived D+1;
 it is not an ordinary object clock and cannot be placed in `clocks`.
 The time unit, scale, complete clock identities/values/caps and actual
 optional deadline and tail control all participate in full identity.
-`tail` is exactly `"running"`, `"idle-ready"` or `"idle-delayed"`.
+`tail` is exactly `"running"`, `"idle-ready"` or `"idle-delayed"`, or, on
+the region route of a timed bounded-window formula only, `"idle-entry"`
+(see "Idle tail of a timed window monitor" below).
 Initially it is running. The two idle tags record TS-5's irreversible choice
 to end discrete operations and whether a positive delay has occurred since
 the last observation stutter. They are control facts, not kernel clock Values,
@@ -495,6 +525,7 @@ For bounded forms its closed alternatives are:
 | --- | --- |
 | bounded event-position formula | `["formula",automaton_key]`, where `automaton_key` is the parsed complete FR-338 canonical key array, not its local u32 index or transport base64url string. Its context selects this checked formula, profile, the claim's activation and the actual binding and instance. |
 | timed deadline event | `["deadline",kind,phase]`, where kind is `"eventually"` or `"until"` and phase is `"pending"`, `"accept"` or `"reject"`; D and the exact elapsed clock are retained in the model member above, never inferred from a position horizon. |
+| timed bounded-window formula (FR-204 "Form shapes", region route) | `["window",residual]`, the residual defined under "Timed window monitor key" below. |
 | accumulate / steps comparison or quantile | `["measure",remaining,phase]`, with remaining future model positions in `0..h` and phase one of `"inactive"`, `"active"`, `"complete"`, `"censored"`, `"unactivated"`. The last three phases are decided and absorbing. |
 | fraction comparison or mean of fraction | `["fraction",remaining,phase]`, with phase `"collecting"` or `"complete"`; remaining is the number of included positions whose contribution is still unread, initially `h+1`, including position zero. Completion has remaining `"0"`. |
 
@@ -509,6 +540,251 @@ transforms; the checked claim selects the comparison. A model state's
 current predicate truth is re-evaluated, never copied from a provider
 index. The control phase is not inferred from a reward magnitude alone:
 a completed zero measure differs from an active zero measure.
+
+#### Timed window monitor key
+
+The `["window",residual]` member is a wire contract: EN-5 and FR-921's
+checker compute it separately and SHALL produce the same bytes for the same
+prefix. It states what is still owed after the positions read so far, as
+pending obligations with their elapsed clocks; it does not fix how a monitor
+computes it.
+Each side SHALL have its own monitor, normal form, order, encoder and
+reader of this member (FR-921 item 7). They may share at most a data type
+for the residual's shape, with no function, no method and no derived
+equality or ordering; each side sorts and removes duplicates on its own
+JCS bytes.
+
+- **Formula.** The claim's checked formula is put in negation normal form:
+  `not` is pushed to the atoms by `not eventually_I p = always_I not p`,
+  `not (p until_I q) = (not p) release_I (not q)`, their duals and
+  De Morgan's laws, and `p implies q` is `(not p) or q`. An atom (a state
+  predicate, possibly negated, with its clock atoms) is read at a position.
+  `o` is the zero-based pre-order index of an interval operator node among
+  the interval operator nodes of the checked formula; negation normal form
+  keeps that index and changes only the operator's kind.
+- **Obligation.** `[kind,o,integer,fraction]`, kind the JSON string
+  `"eventually"`, `"always"`, `"until"` or `"release"`, and `o`, `integer`
+  and `fraction` canonical nonnegative decimal integer strings as clock
+  `value` and `cap` are above (no leading zero or sign; `"0"` for zero): occurrence `o`, read with that kind,
+  started at an earlier position, whose elapsed time since that position is
+  given as a region clock entry (`integer` its integer part in scaled units,
+  `fraction` as FR-920 defines it; obligation clocks take part in the
+  state's order of fractional parts together with the model clocks).
+- **Residual.** `["accept"]`, `["reject"]`, an obligation, or
+  `["and",r1,…,rn]` / `["or",r1,…,rn]` with `n >= 2`. Every operand is
+  neither a constant nor of its parent's connective (nested `and` in `and`
+  and `or` in `or` are flattened), operands are distinct, and they are in
+  ascending RFC 8785 JCS byte order. A connective left with one operand is
+  replaced by it, and constants are folded (`and` with `["reject"]` is
+  `["reject"]`, `["accept"]` operands are dropped from an `and`, and dually
+  for `or`).
+- **Start at a position.** `S(atom)` is `["accept"]` or `["reject"]` by its
+  value at the position; `S(p and q)` and `S(p or q)` combine `S(p)` and
+  `S(q)`; `S` of an interval operator `o` of kind `k` is `R` of the
+  obligation `[k,o,0,"0"]` at the same position.
+- **Read a position** (`R`, applied once to each obligation present before
+  the read, the obligations `S` creates being already read;
+  `in` holds when the obligation's elapsed time lies in `o`'s interval,
+  decided on the region):
+  `eventually`: `(in ? S(p) : reject) or self`;
+  `always`: `(in ? S(p) : accept) and self`;
+  `p until q`: `(in ? S(q) : reject) or (S(p) and self)`;
+  `p release q`: `(in ? S(q) : accept) and (S(p) or self)`.
+- **Delay.** A delay move advances every obligation clock as a model clock;
+  an obligation whose elapsed time passes its interval's upper end becomes
+  `["reject"]` (`eventually`, `until`) or `["accept"]` (`always`,
+  `release`). Two obligations with equal kind, occurrence, integer and
+  fraction are equal and appear once.
+- **Initial.** At position zero of an `on origin` claim the residual is
+  `S(φ)` of the whole formula; it is normalized after every read and delay
+  as above.
+
+#### Idle tail of a timed window monitor
+
+Read as written, the `["window",residual]` key is exact but not finite: in
+an idle tail the scheduler may place any number of observation stutters
+inside an open window, and each stutter at a new fraction adds an
+obligation. Over `Retx`, `always[0 ms, 4 ms] eventually[2 ms, 2 ms]
+holds(m.delivered)` with the first attempt delivered at 1 ms has a new
+`eventually` obligation for every stutter in `(1 ms, 4 ms]`. EN-5 and FR-921's
+checker SHALL therefore both replace the idle tail of a bounded-window
+product by one decided state whose value is computed at tail entry, by the
+rule below. They implement it separately (FR-920, FR-921 item 7).
+
+Terms used in this rule:
+
+- `n` is the number of interval operator occurrences of the checked
+  formula. `H`, the horizon, is the largest sum, in scaled units, of the
+  upper ends of the interval operators along one root-to-leaf chain of the
+  formula. Every obligation starts at a time stamp at most `H` and expires
+  by `H`, so every residual is `["accept"]` or `["reject"]` once time has
+  passed `H`.
+- **Fragment F.** A formula, in negation normal form, is in F when it has no
+  clock atom and the left operand of every `until` and `release` is a
+  Boolean combination of state predicates (no interval operator in it). F
+  is closed under negation normal form duality. Every bounded-window
+  formula of FR-204-AC-21, FR-204-AC-26 and FR-498-AC-8 is in F.
+- **Decided.** A product state is decided when its residual is `["accept"]`
+  or `["reject"]`, or it is a tail-entry state (below), or it is a time-lock
+  (FR-204). Accept has value 1 and reject value 0; neither is expanded.
+
+The rule:
+
+1. **Tail entry.** At a quiescent product state `q` whose `tail` is
+   `"running"` and which admits TS-5's idle-tail alternative, the
+   EnterIdleDelay moves of the region route SHALL NOT be built. In their
+   place `q` has one action `ProductAction::EnterIdleTail` (canonical body
+   `["enter-idle-tail"]`), with one edge of probability 1 and elapsed reward
+   zero, to the tail-entry state `e(q)`. The key of `e(q)` is `q`'s complete
+   product key with `tail` set to `"idle-entry"` and every other member
+   byte for byte unchanged; in particular its residual is `q`'s residual,
+   not the folded residual of item 3, which exists only inside the search.
+   The position at `q`'s time stamp has already been read. `e(q)` is
+   decided and has no successor. No `"idle-ready"` or `"idle-delayed"`
+   state is part of a bounded-window region product. Every other move of
+   `q`, a running delay and every discrete move included, is built as
+   before.
+2. **Tail value.** The value of `e(q)` is computed from its key alone. For a
+   maximum (`maximum`, `workload-maximum`) it is 1 when some admitted idle
+   tail from `q` brings the residual to `["accept"]`, and 0 otherwise. For a
+   minimum (`minimum`, `workload-minimum`) it is 0 when some admitted idle
+   tail from `q` brings the residual to `["reject"]`, and 1 otherwise. An
+   admitted idle tail is FR-196's: positive delays and observation
+   stutters, a positive delay before each stutter, no discrete operation,
+   time diverging. After tail entry nothing is drawn and no operation runs,
+   so the tail is deterministic once its stutter times are fixed, and these
+   values are its extrema over every scheduler. The stutter times are the
+   scheduler's choice under a workload as well (FR-920's residual
+   time-passing choices). For FR-920's `optimization` spelling, every
+   tail-entry state counts as a state with more than one choice, whatever
+   its values, so a product that reaches a tail-entry state is never
+   spelled `workload`. Only the value for the item's own optimization (the
+   document's `optimization`) is computed, searched and counted; a value for
+   the other extremum is not part of the run.
+3. **Tail folding.** Before the search, a copy of the residual of `e(q)`
+   SHALL be folded on `q`'s discrete state; the key of `e(q)` keeps the
+   unfolded residual. Folding uses `q`'s discrete state, which no tail position changes. For each
+   subformula the tail truth is: an atom without clock atoms, its value at
+   `q`; `and` and `or`, their operands' tail truth where it decides them;
+   `eventually_I p` and `p until_I q'` are tail-false when `p`, resp. `q'`,
+   is tail-false; `always_I p` and `p release_I q'` are tail-true when `p`,
+   resp. `q'`, is tail-true; otherwise a subformula has no tail truth. A
+   pending `eventually` or `until` obligation whose body (for `until`, its
+   right operand) is tail-false becomes `["reject"]`; a pending `always` or
+   `release` obligation whose body (for `release`, its right operand) is
+   tail-true becomes `["accept"]`; the residual is then normalized as above.
+   Folding is exact: every tail position has the letter of `q`'s discrete
+   state, so such an obligation has that value on every tail. An atom with
+   a clock atom has no tail truth.
+4. **Tail search.** The search SHALL explore, from `q`'s key with `tail`
+   `"idle-ready"` and the folded residual, the states reached by the idle
+   tail moves of the region route: a positive delay to a time successor
+   region (FR-922's time successor relation over the model clocks and the
+   obligation clocks, a delay that stays inside an open region included),
+   which sets `idle-delayed`, then applies expiry; and, at an
+   `idle-delayed` state, one observation stutter, which reads the position
+   by `R` and `S` above with `q`'s discrete state and the current clock
+   region, and sets `idle-ready`. States are compared by their key bytes.
+   A state whose residual is `["accept"]` or `["reject"]` is not expanded.
+   Layer `L_0` is the set of states reachable from the start by delays
+   alone; layer `L_k` is the set of states first reachable with exactly `k`
+   stutters, that is, reachable with `k` stutters and in no `L_j` with
+   `j < k`. The target is `["accept"]` for a maximum and `["reject"]` for a
+   minimum. Layers are computed in order of `k`; each is a set, so its
+   contents do not depend on the order of exploration.
+5. **Termination and exactness.** The search SHALL stop at the first of:
+   - (a) a layer `L_k` holds a state whose residual is the target: the tail
+     value is the target's value (1 for a maximum, 0 for a minimum). This is
+     exact for every formula: a region path to the target is realised by a
+     concrete stutter set (time-abstract bisimulation of the region
+     product, with the obligation clocks as clocks), and a stutter after
+     `H` extends it to a time-divergent tail;
+   - (b) a layer `L_{k+1}` is empty: no admitted tail reaches the target,
+     and the tail value is the other value. Exact for every formula: every
+     admitted tail is a region path of the explored graph;
+   - (c) the formula is in F and layer `L_K` is complete without the
+     target, where `K = (m + 2) · Σ_{d=0..D} n^d`, `D = (n + 1)(⌊H⌋ + 1)`
+     and `m` the number of obligations in the folded residual: the tail
+     value is the other value. Exact for F by the tail witness bound
+     (Theorem 3.3 of [the bound argument](../../docs/timed-window-tail-bound.md)): when
+     some stutter set brings the residual to the target, one with at most
+     `K` stutters in `(T, H]` does, `T` being `q`'s time stamp; for a
+     minimum the bound is applied to the negation normal form dual, which
+     is in F. Outside F no such bound is known, and (c) SHALL NOT be
+     applied;
+   - (d) the request's limit is reached (item 6) before (a), (b) or (c).
+   `K` is a completeness bound, not a working budget: it is about
+   `4 · 2^22` for `always[0, 4] eventually[2, 2]` in milliseconds. In
+   practice a search that finds no target and whose layers stay nonempty
+   ends at (d), and that is the expected outcome; it is not a defect of an
+   implementation.
+6. **Limit stop.** The states of a tail search SHALL count towards
+   `exact_prob.max_states`, and towards no other limit: tail-search moves
+   are not product edges and spend no `exact_prob.max_transitions` capacity
+   (FR-203's transition check applies to the product's own edges,
+   `EnterIdleTail` included, only). The tail count of one tail-entry state
+   is the number of distinct keys in `L_0 ∪ … ∪ L_k`, where `k` is the layer
+   at which (a), (b) or (c) decides it, and the layer `L_k` is counted
+   complete even when (a) finds the target in it: an implementation that
+   meets the target part-way through `L_k` SHALL finish and count `L_k`
+   before it reports the value. A layer `L_{k+1}` found empty adds nothing.
+   The run's count is the number of reachable product states, tail-entry
+   states included, plus the tail count of every tail-entry state, each
+   tail search counted separately even when two of them share a key, and
+   only for the item's own optimization (item 2). The run SHALL stop with
+   FR-203's `Incomplete(LimitReached{MaxStates, value,
+   exact_prob.max_states})` exactly when that count exceeds the limit; an
+   undecided search or an infinite product has no finite count and always
+   stops. An implementation may stop as soon as the states it has counted
+   so far exceed the limit, because the run's count is at least that.
+   Because the product and every layer are sets fixed by this rule, EN-5 and
+   the checker reach the same count, and so the same stop, on the same
+   request, whatever order they build in. The
+   run SHALL NOT report a truncated or budgeted value, SHALL NOT settle
+   `unsupported`, and SHALL NOT settle a verdict it has not decided. The same
+   stop applies when the product before tail entry is itself not finite
+   within the limit: positions before an idle tail can need unboundedly many
+   pending target times (the `Try` model of the bound argument's §6), and outside F a
+   zero-delay cycle can grow the residual without a new clock, because the
+   normalization above has no absorption rule.
+7. **Time divergence.** Values over the product SHALL range over the
+   schedulers under which time diverges with probability 1. Time passing
+   `H` decides every residual, so a behaviour that stays forever in
+   undecided states never lets time pass `H` and is not time-divergent.
+   Every end component of a bounded-window product whose states are all
+   undecided SHALL therefore be checked as a non-progressive component of
+   FR-924, delay moves included: one value, its best exit for the
+   objective. This replaces FR-924's progress condition for these products.
+   Inside a tail search no end component arises: a search follows finite
+   paths only, and (a) to (c) read the target reached on a finite path.
+
+What this rule leaves unproved, stated so that no implementation reads it
+as settled:
+
+- (c) relies on a hand argument with one independent check, recorded with
+  its stated limits in
+  [docs/timed-window-tail-bound.md](../../docs/timed-window-tail-bound.md),
+  not a machine-checked proof.
+- No criterion exercises (c). A tail whose layers stay nonempty needs a
+  nested formula (`n >= 2`), and then `K` is at least `2 · 127` even for
+  `H = 1`, far beyond a testable search; (c) is checked by inspection of
+  the rule only.
+- Attainment: on a finite product the minimum and maximum are attained by
+  region-memoryless schedulers, realised concretely. That the concrete
+  realisation of a found tail path can be chosen as a measurable function
+  of the entry valuation (for example each new fraction placed at the
+  midpoint of its neighbours) is argued, not written out.
+- Outside F, a tail search that neither reaches the target nor exhausts its
+  graph has no completeness bound; whether one exists is open.
+- No finite exact abstraction is known for models that need unboundedly
+  many positions before an idle tail (`Try`); such runs stop under item 6.
+- That a zero-delay cycle in F leaves the residual bytes unchanged after one
+  read (re-reading at one time stamp with one letter is idempotent after
+  flattening and deduplication) is argued, not proved; a product in F that
+  grows anyway stops under item 6 rather than diverging.
+- Almost-sure divergence (item 7) is the reading FR-204-AC-4 uses; if FSpec
+  FR-416 is read as divergence on every path, some suprema (the `Try`
+  model's) are not attained. FSpec FR-416 owns that reading.
 
 A timed deadline SHALL be initialized by reading the initial discrete
 position at t=0. Eventually accepts iff P holds; otherwise it is pending.
@@ -689,10 +965,12 @@ Unweighted counts satisfy `0<=true_count<=position_count<=h+1`; weighted
 sums satisfy `0<=true_sum<=total_sum`. Imported violations refuse.
 
 `pending` is null at an ordinary model-position state, otherwise exactly
-`["drawn",schedule,random]` for a discrete draw at the current model state.
-A timed every-scheduler residual choice uses this same ordinary drawn
+`["drawn",schedule,random]` for a discrete draw at the current model state,
+or, at a timed every-scheduler tie decision state (FR-204 "Ties under every
+scheduler"), FR-920's `["tied",remaining]`. A timed every-scheduler residual choice uses this same ordinary drawn
 alternative at the **already delayed** digital source state. Under every
-scheduler, delay distributions are unsupported; the admitted digital route
+scheduler a `discrete` delay distribution applies as under a workload (FR-204
+Admission, FR-923), and a continuous one is unsupported; the digital product
 has separate unit-delay moves then enabled discrete draws. Under a workload,
 a given-delay race outcome is one edge with its exact probability, delay and
 discrete endpoint. When the winning delay ties multiple identities, the edge
@@ -753,6 +1031,37 @@ keys rederive from the checker-owned successor and terminal relation;
 syntactic admission alone supplies no model state or authority. Budgets
 stop explicitly under FR-203/FR-259 and produce no truncated key,
 default monitor, default accumulator or fabricated pending data.
+
+#### Idle tail of a plain deadline monitor
+
+A claim whose monitor is one deadline clock (`eventually[0, D] B`,
+`until[0, D](A, B)`, and `always[0, D] B` as the complement of `eventually[0,
+D] not B`) has no `["window",residual]` and no obligation list. Over the
+region route its quiescent state `q` takes the same single `EnterIdleTail`
+move (item 1 above, with the key `q`'s key at `tail` `"idle-entry"`), and the
+value of `e(q)` is a function of the key alone: the monitor state, the place of
+the deadline clock `z`, and the letter of `q`.
+
+The tail repeats `q`'s letter at stamps in any region reachable from `q`'s
+region by a positive delay, including a delay that stays inside an open region
+(time passes inside an open or unbounded region; that is not a region move).
+A quiescent state has no time invariant, so a scheduler may place no
+observation stutter in the window `[0, D]` (one jump past `D`), and may place
+one when the window is still reachable. Write "window reachable" for `z <= D`
+and "decided" for a monitor that has already accepted or violated from the
+positions read so far. The stutter letter is `q`'s letter, so a body that fails
+at `q` fails at every stutter.
+
+| Monitor | Maximum (the scheduler wants acceptance) | Minimum (the scheduler wants rejection) |
+| --- | --- | --- |
+| `eventually[0, D] B` | decided accepted: 1. Otherwise 1 when `B` holds at `q` and the window is reachable, else 0 | decided accepted: 1. Otherwise 0 |
+| `until[0, D](A, B)` | decided accepted: 1. Otherwise 1 when `B` holds at `q`, `A` holds at every earlier position and the window is reachable, else 0 | decided accepted: 1. Otherwise 0 |
+| `always[0, D] B` | decided violated: 0. Otherwise 1 | decided violated: 0. Otherwise 0 when `B` fails at `q` and the window is reachable, and 1 when `B` holds at `q` |
+
+The `until` row's "`A` holds at every earlier position" is carried by the monitor phase, not by an argument of the tail value: a pending `until` has read `A` true at every position so far, and a position where `A` fails has already moved the monitor to violated before the tail. The tail value therefore takes no `A` reading (FR-196-AC-22).
+
+The producer and the checker each compute the value from the key alone and do
+not share the function (FR-921).
 
 ### Worked canonical vectors
 
@@ -889,6 +1198,24 @@ Every component of the applicable canonical key form must be round-tripped
 by each consumer, including the conditional `root` component when present,
 with rejection loci and no model-only shortcut.
 
+### The partial product
+
+`ProbBuild::Partial` is the result of a build in which `max_states` denied a
+successor key; no other budget produces it, so the variant names that limit.
+Its `product` is the explored prefix: at most `max_states` states, each with
+its complete canonical key, and the edges between them. A denied successor has
+no state, key or edge in it. The other edges of its source keep their own
+probabilities, so a row of the prefix may sum to less than 1. `lower_product`
+is a completion of `product` for the solver alone, in which every omitted
+edge, with its choice, action, draw, probability and rewards, leads to one
+added absorbing state decided `Reject`; no row is renormalized. Over an
+exact-only form, whose keys carry no monitor, the added state is absorbing as
+a terminal state is (FSpec FR-406 "Behaviours and their measure"): its one
+edge is a terminal stutter to itself with probability 1 and zero reward. Over
+a monitored form its decided control absorbs it and it has no edge. The added
+state is no product state: its key enters no certificate document, path or
+result.
+
 ## Behavior
 
 - Under a workload, the product SHALL be a DTMC whose edges are FR-187's
@@ -939,9 +1266,191 @@ with rejection loci and no model-only shortcut.
   claim-initialized control.
 - Exploration SHALL use FR-101's canonical breadth-first order, so the
   product, its state numbering and its edge order are functions of the
-  subject, the claim and the limits. Reaching `max_states`,
-  `max_transitions` or `max_automaton_states` SHALL stop the build and name
-  the limit (FR-203).
+  subject, the claim and the limits.
+- When exploration reaches `max_transitions` or `max_automaton_states`, or
+  `max_states` denies an initial state's key, EN-5 SHALL stop the build and
+  name the limit (FR-203).
+- When `max_states` denies a successor's new key, the target's FR-203-AC-14
+  `MaxStates` stop, EN-5 SHALL construct no representation of that target and
+  keep no edge to it, SHALL continue to expand the admitted states in the same
+  order under the other rules of this requirement, and SHALL return
+  `ProbBuild::Partial` when that exploration ends. A key already admitted
+  reuses its slot. A later undefined read still returns
+  `ProbBuild::Undefined`, and a later `max_transitions` or
+  `max_automaton_states` limit still stops the build. Only partial evidence
+  reads a `Partial` product (FSpec FR-411 "Evidence on a partial product",
+  FR-1042); when it settles nothing, the item settles as FR-203 states for a
+  budget reached, `Incomplete(LimitReached)` naming `exact_prob.max_states`
+  and its value.
+
+## Reset-position long-run product
+
+For [FR-204](FR-204-check-probabilistic-timed-automata-through-digital-clocks.md)'s
+class R, the producer SHALL build the finite `reset-position/v1` projection
+at actual initial and post-operation positions whose live clocks are all zero.
+The complete root state includes nonclock values, object and collection shape,
+binding/initial scope and the predicate truth read at that position. The
+producer SHALL hold that truth through every delay and pending control, and
+SHALL read the predicate again only at the next actual post-position. An
+undefined actual-position read retains this requirement's existing canonical
+first-undefined path contract.
+
+For each root, scheduled identity and constant-law legal interval, the product
+SHALL retain each closure endpoint approached from that interval. A singleton
+is its own endpoint. Its expansion has exactly these three stages:
+
+1. `R -> B`: choose the interval/endpoint by `PostState(B)`, with denominator
+   the total endpoint delay and numerator that delay times the held truth;
+2. `B -> D`: the sole `Identity` action draws the complete current vector with
+   its original exact probability, creating a distinct D for every positive
+   vector even when it has one feasible post state;
+3. `D -> R'`: one `PostState(R')` choice per feasible complete post state of
+   that current draw, with all next live clocks zero. This is the actual
+   operation completion and the next predicate position.
+
+The last two stages have zero numerator and denominator. The producer SHALL
+retain every draw and every feasible post choice, not only a policy's selected
+branch. It SHALL use the interval's complete constant law at a closure endpoint,
+not evaluate an excluded endpoint as a literal enabled action. It SHALL retain
+an independently established operation-free flow-to-lock as a terminal choice
+of payoff 0. An already terminal quiescent root has payoff its held truth only
+when that truth is constant at every tail observation. Terminal observations
+are not stages subject to the recurrent positive-delay bound.
+
+The state key SHALL use the existing shared boundary-region key and its
+validator/encoder, with one typed monitor control in their qualified-core
+owner.
+
+This staged `on origin` family SHALL retain `instance = null` and
+`activation = null` in every complete key; the original `over` binding and
+initial-state scope remain intact. Nonnull instance/activation is malformed
+for this projection, not permission to discard an `on each` instance or its
+conditioned reading.
+
+The monitor alternatives are:
+
+| State | Monitor | Other key members |
+| --- | --- | --- |
+| R | `["delay-long-run","reset",b]` | Complete actual root; live clock places/corner zero; pending absent; running tail. |
+| B | `["delay-long-run","endpoint",b,source,a,I,side]` | Source discrete state; interval's one-sided endpoint region/corner; pending absent; running tail. |
+| D | The B monitor | B model/corner and existing pending identity/current-draw alternative. |
+| L | `["delay-long-run","stop",b,source,"lock"]` | Independently reached locked valuation/region/corner; pending absent; decided payoff 0. |
+
+Here `b` is a boolean, `source` is the existing URL-safe unpadded base64 of the
+complete canonical R key, `a` is the shared `Identity` action body, and `side`
+is `lower`, `upper` or `point`. I has exactly `lower`, `lower_closed`, `upper`,
+`upper_closed`: bounds are canonical natural strings in plain LCD-scaled ticks,
+flags are booleans, and equal bounds require both closed and `point`. Source,
+identity, I and side distinguish different approaches to a shared endpoint.
+The inherited clock cap/saturation rules apply; total delay is derived from
+the root and interval endpoint, never representative clock differences.
+
+The producer SHALL enumerate all reachable R/B/D/L states from all roots and
+actions. Raw no-change delays and subdivisions have no rows because this is
+the specified observation-preserving projection, not permission to omit
+reachable states from another construction. The checker independently
+reconstructs it under
+[FR-921](FR-921-check-a-timed-product-certificate-without-the-engine.md).
+
+### Observed reset-position keys
+
+For FR-204's observed reset-position reduction, the producer SHALL retain the
+same R/B/D/L stages and complete nonclock state, actual operations and laws.
+Only clock ages outside the canonical FSpec FR-725 least retained-field closure
+are omitted from region/corner entries; every possible live retained slot stays.
+The objective SHALL identify `observed-reset-position/v1`. Literal
+`reset-position/v1` continues to require every next live source clock to reset
+and encodes its original full source clock set. A quotient's omitted ages are
+reconstructible from the preserved timed source history, whose initial ages
+are all zero; no extra operation or predicate position is introduced.
+
+### Complete static reset constants
+
+When deriving a timed product's canonical LCD, the producer SHALL read every
+normalized static reset constant, including `Written::Fresh` values nested
+under collection literals, filters, flattening, conversions and both sides of
+maps. It SHALL read the checked provenance tree, without filtering by current
+liveness, reachability or a selected policy. Generic data literals no longer
+contain these clock components after checking and SHALL NOT replace this
+source. The checker independently reconstructs this set (FR-921).
+
+## General region-corner long-run keys
+
+For FSpec FR-725's `region-corner-envelope/v1` projection, the shared native
+region-key owner SHALL preserve the complete eight-slot probability product
+key, original instance and activation, authenticated `clock_place` identities,
+joint fraction ranks and canonical corner order. Existing reset-position and
+ordinary timed keys retain their existing encodings and admission rules.
+
+The shared typed monitor owner SHALL admit exactly these alternatives:
+
+| Stage | Monitor |
+| --- | --- |
+| Ready | `["delay-long-run","region-ready",b]` |
+| Free | `["delay-long-run","region-free",b,K_ready]` |
+| Given | `["delay-long-run","region-given",b,K_ready,G]` |
+| Fire | `["delay-long-run","region-fire",b,K_ready,G,T]` |
+| Wait | `["delay-long-run","region-wait",b,K_fire]` |
+| Tied | `["delay-long-run","region-tied",b,K_fire,R_remaining]` |
+| Operation | `["delay-long-run","region-operation",b,K_physical_pre,S]` |
+
+Here `b` is the held actual-position predicate bit; while waiting for activation
+it is the false inactive sentinel. Each `K` is the existing unpadded URL-safe
+base64 encoding of a complete canonical key, not a raw post-state action body.
+`S` is the existing canonical Schedule triple. `G` is Schedule-sorted pairs of
+Schedule and nonnegative LCD-scaled integer delay; `T` and `R_remaining` are
+nonempty, distinct, Schedule-sorted lists. The Fire reference retains the
+original tie set and conditioned given vector through every subsequent tied
+step. Operation retains the physical pre-state and existing current-draw
+pending form. None of these accounting stages creates a predicate position.
+
+### General automatic Given draw
+
+At a Ready/running source with at least one eligible Given racer, the single
+automatic public-vector choice SHALL use `Identity(S)`, where S is the first
+complete canonical Schedule in the shared owner order among the eligible
+conditioned Given racers. Every positive complete Given vector is an outcome
+of this one choice, with its original joint probability. The choice does not
+select a vector, fire S, read P or create an actual position. It SHALL NOT be
+represented as a post-state choice to the current Ready key.
+
+After that public draw, each `PostState(Fire)` choice identifies one complete
+strict lawful cell for all free proposals and the complete original tied law,
+with that exact Given vector retained. The scheduler may inspect this current
+public vector; it may not select a future argument draw or post-state to obtain
+a different law. With no eligible Given racer the original all-free/qualified
+idle relation remains applicable.
+
+### General free-source idle transitions
+
+The General Every/free source graph SHALL distinguish starting an idle wait
+plan from taking a positive physical delay. At a quiescent source with no
+eligible Given race, use the following canonical transitions. `Ready` at tail
+entry annotates the same last actual position; it does not reread P or create
+an observation. The original instance and activation phase are unchanged.
+
+| Source | Action | Target and effect |
+| --- | --- | --- |
+| Ready/running | EnterIdleTail | Ready/idle-ready; same physical frame and held P, no COMMIT, no observation |
+| Ready/idle-ready | PostState | Free/idle-ready referring to that complete Ready key; add COMMIT0 once, no observation |
+| Free/running | EnterIdleTail | Free/idle-delayed; preserve the original Ready reference, held P and existing COMMIT |
+| Free in either idle mode | PostState | The legal immediate actual-region successor at the shared corner; retain the plan and set idle-delayed |
+| Free in either idle mode | IdleDelay | The legal unit-corner primitive; retain the plan, charge its elapsed unit and set idle-delayed |
+| Free/idle-delayed with COMMIT strictly positive | IdleObserve | Ready/idle-ready; remove COMMIT and read actual-position P at the advanced clocks |
+
+An initial COMMIT0 cannot authorize IdleObserve. An idle tail takes no authored
+operation. Running unit primitives use UnitDelay. EnterIdleTail and plan-start
+PostState have no elapsed reward; neither is a positive-delay alias. No such
+transition may interrupt an eligible or committed Given race. The held letter
+is charged during delay and changes only at the actual observation edge.
+
+The native claim-clock owner SHALL distinguish `COMMIT` from both deadline
+and elapsed roles. It encodes `["commit",B,integer,fractionClass]` using
+canonical decimal strings, cap `B+1`, and the last corner coordinate. `B` is
+the least conditioned given delay, or zero for an all-free plan. It measures
+elapsed time since the one plan commitment; source reconstruction establishes
+its reset, evolution and removal. The shared codec checks shape and canonical
+identity, without treating these fields as evidence of source-law validity.
 
 ## Acceptance Criteria
 
@@ -965,6 +1474,19 @@ with rejection loci and no model-only shortcut.
 | FR-196-AC-16 | Over FSpec FR-407-AC-18's model with a further action `stay` at `s0` that loops at `s0` without activating, the reset process sends the state after `a` from which `g` is unreachable back to `s0` and gives the end component `{s0}` under `stay` a reset action; the conditioned minimum is `1/2` and the maximum 1, never 0 by a scheduler that stays forever, and over the model without `stay`, under the workload choosing `a` and `b` with `1/2` each, the value is `3/5`. | Test (TC-3060) |
 | FR-196-AC-17 | Under `filament.temporal.event-position.false-extension/v1`, EN-5 builds the bounded formula product with its FR-338 monitor for the reachability/v1 subset FR-201 admits: `eventually[0,2] holds(P)` over FR-201-AC-13's horizon-2 model settles with its exact value `3/4`, and `always[0,1] holds(P)` over FR-201-AC-16's model has minimum `1/4` and maximum `3/4`, accepted at those bounds. Each product reads a formula position once at its model state and applies the event-position false-extension closure at terminal model states; EN-5 does not substitute the timed-deadline monitor or refuse these admitted forms as `unsupported` or `not-yet-implemented`. | Test |
 | FR-196-AC-18 | For a conditional reading whose reset process is built from a model with more than one canonical initial root, every product key in that reset process has the ninth `root` member equal to that root's zero-based index in FR-101 canonical initial-root order, including states reached after convergence and reset edges. For a single-root model, and for any model without a reset process, the key is exactly the existing eight-member canonical array with its existing RFC 8785 bytes. | Test |
+| FR-196-AC-19 | Over `Retx` of FR-204-AC-1, for `always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(m.delivered)` on the region route, the behaviour whose first attempt at 1 ms is delivered reaches a quiescent running state `q` whose residual is `["and",["always","0","1","0"],["eventually","1","0","0"],["eventually","1","1","0"]]`. The product has no `"idle-ready"` or `"idle-delayed"` state; `q`'s idle-tail alternative is one move to the decided state with `q`'s key and `tail` `"idle-entry"`. Its tail value is `0` for the minimum, decided at layer `L_0` (a delay past 2 ms with no stutter rejects), and `1` for the maximum, decided at layer `L_5` (stutters at 2, 3, 4, 5 and 6 ms; no tail with fewer stutters accepts). EN-5 and FR-921's checker give these values for that key in the minimum's and the maximum's documents, and the overall values remain FR-204-AC-21's minimum `0` and maximum `99/100`. A document with that row's value changed is rejected `InequalityFails` at that key. For the maximum's item (`probability <= 0.99`), let `N` be the run's count of item 6 recorded by an instrumented run with the default limits; with `exact_prob.max_states` set to `N - 1` the item stops `Incomplete(LimitReached{MaxStates, N - 1, exact_prob.max_states})` with no truth value and no certificate, and with `N` it settles `proved` as FR-204-AC-21 states; the producer and the checker record the same `N`. Stop (c) is not exercised (see the rule's unproved list). | Test |
+| FR-196-AC-20 | Over a timed probabilistic subject where `go` fires at `y >= 5 ms`, `copy` writes `self.ts = pre(self.us)` and `work` is guarded by `forall(e in self.ts: e.x >= 5 ms)` (or `e.x > 4 ms`), the clock cap follows the carried clock to the constant 5: `probability >= 0.5 [ eventually[0 ms, 10 ms] holds(c.late) ]` under every scheduler settles with the value 1 and its certificate is accepted, and `probability <= 0.5` is refuted, over the digital product (closed guard) and the region product (strict guard). | Test |
+| FR-196-AC-21 | Over the `Cell` model whose `inc` precondition `undefined_remainder(1 - self.v) >= 0` (`6 mod x`) has no value at the reachable state `v = 1`, a claim decided before that state is expanded, `probability >= 0.99 [ eventually holds(c.v = 0) ]` under every scheduler or under a workload, is never `Proved` (ADR-018 UE-6, ADR-028 XV-8): the build expands a state of decided control once, adds no edge or successor, and the undefined contract conjunction ends the build with an `Undefined` path whose read is the `pre` clause, and the item settles `Refuted` with `UndefinedEvaluation{where: (position, the clause, the guarded transition), cause}` whose replay re-expands the last state and reproduces the same clause and cause. A conjunction that was refused, not undefined, settles `UndecidedSuccessor` where the build expands that state, which a workload does past decided control; every scheduler never expands a decided state and ignores a refused conjunction beyond it. A bounded event reads the positions below its horizon, so `eventually[0,2] holds(c.v = 0)` decided at position 0 still refutes at position 1. A claim whose form reads only positions before the state, `always[0,0] holds(c.v >= 0)`, stays `Proved`, and `always[0,0] holds(undefined_remainder(c.v) >= 0)` is `Refuted` at position 0. A bounded measure or fraction keeps `UndecidedSuccessor` until its undefined replay reads a contract site. | Test |
+| FR-196-AC-22 | For a plain deadline claim on the region route, the value of the tail-entry state of a quiescent state is the table's: for each of `eventually[0, D] B`, `until[0, D](A, B)` and `always[0, D] B`, each of maximum and minimum, each of the deadline clock at most `D` and above `D`, and `B` true and false at `q`, the value equals the table's entry (24 hand rows), and no `"idle-ready"` or `"idle-delayed"` state is built. | Test (TC-631) |
+| FR-196-AC-23 | The two-phase cycle of FR-204-AC-41 expands every operation as R/B/D/R; only R reads P, R/B carries the total elapsed numerator/denominator, and singleton draws still have a D key. Its exact extrema remain 1/2 and 3/4 when legal free waits are subdivided without adding an operation. | Test |
+| FR-196-AC-24 | A draw with two feasible complete post states creates both D-to-R choices; omitting an unselected post state changes the rebuilt key/edge coverage and is rejected by FR-921. A true-P flow-to-lock has payoff 0 while a true-P terminal idle root has payoff 1. | Test |
+| FR-196-AC-25 | Keys that differ in source root, complete scheduled identity, interval endpoint approach or current draw remain distinct; a D with no current draw, a B with a pending draw, or a supplied L that the dense lock classifier cannot reach is rejected as malformed. | Test |
+| FR-196-AC-26 | The observed reset-position two-phase product retains every actual operation, current draw and post choice while its R/B/D/L region keys contain exactly the canonical retained x field and no unread y or unrelated fully reset z. Its existing shared region/corner encoder and original source identity are preserved. | Test |
+| FR-196-AC-27 | In the reset two-phase ratio fixture with an initially empty Timer sequence, an unreachable operation assigning a fresh Timer clock 4500 us contributes 9/2 ms to the static constants. The canonical LCD is 2 although all guards, invariants and direct resets use whole milliseconds; the exact upper ratio remains 3/4 with independently accepted evidence. | Test |
+| FR-196-AC-28 | All seven General controls round trip through the shared typed owner, preserving original activation, complete key references, Schedule identities and conditioned delay/tie order. Wrong arity, role, noncanonical delay, duplicate or unordered schedule, foreign clock identity shape and invalid joint fraction/corner order reject; existing ordinary and reset-position key bytes are unchanged. | Test |
+| FR-196-AC-29 | The General planner first rejects an empty strict whole-law DBM cell, then takes closure using the existing matrix owner and retains the original immutable Fire label. The impossible simultaneous guard from 0<x<y<1 never becomes feasible by relaxing first. A free proposal strictly below Given1 may close at 1 while retaining the original free-only tie law. Cell reconstruction charges the caller's existing work/storage/scalar budget and cancellation before allocation or numerical admission. | Test |
+| FR-196-AC-30 | On a quiescent Every/free source, every running Free row retains its original idle continuation without resetting COMMIT or rereading P. Tail entry and plan start are zero-time non-observations; an initial COMMIT0 cannot observe, while a legal positive wait permits IdleObserve and samples advanced clock-P. A clock-reading no-op preserves physical clocks/data but can replace the held letter. Unit and region accounting edges preserve the held letter and are never observations. Producer and checker reconstruct the same canonical idle-stage relation independently. | Test |
+| FR-196-AC-31 | A Ready source with multiple conditioned Given racers has exactly one automatic Identity choice, named by the first complete canonical Schedule, and every positive complete Given vector is an outcome of that choice with its exact joint mass. Reordering the same eligible Schedule identities before canonical sorting preserves its bytes. The representative is not fired or observed on the draw, and no policy may select a Given vector through a PostState-to-Ready alias. The following scheduler cell preserves the whole current vector and complete original tied law. | Test |
 
 ## Dependencies
 

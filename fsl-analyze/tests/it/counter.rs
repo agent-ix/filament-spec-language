@@ -19,7 +19,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, PackageDeclarations};
+use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{
@@ -179,10 +179,16 @@ pub(crate) fn unit_text(body: &str) -> String {
 /// The native unit selecting `document`, the domain package `identity`, as
 /// `M`, with `body` after the header.
 pub(crate) fn unit_text_in(identity: &str, body: &str) -> String {
+    unit_text_with_profiles(identity, "", body)
+}
+
+/// [`unit_text_in`]'s unit with `profiles`, further header lines, declared
+/// after its own.
+pub(crate) fn unit_text_with_profiles(identity: &str, profiles: &str, body: &str) -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
-         profile t0 = \"filament.temporal.infinite-trace/v1\";\n\
+         profile t0 = \"filament.temporal.infinite-trace/v1\";\n{profiles}\
          model M = \"{identity}\";\n\
          function Noop using v(): Boolean pure {{ true }}\n{body}"
     )
@@ -212,8 +218,10 @@ pub(crate) fn declarations_with_model_profile(
 }
 
 fn declarations_from_text(document: &[u8], text: String) -> PackageDeclarations {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([document]).unwrap();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
         "counter.native",
         text.as_bytes(),
@@ -229,7 +237,7 @@ fn declarations_from_text(document: &[u8], text: String) -> PackageDeclarations 
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .expect("the operation clauses parse");
     PackageDeclarations::assemble(
@@ -308,6 +316,7 @@ pub(crate) fn mixed_package_with_clauses(
     bounded: &[(&str, &str, &str)],
     infinite: &[(&str, &str, &str)],
 ) -> (CheckedPackage, fsl_foundation::Source) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let mut text = unit_text("").replace(
         "profile t0 = \"filament.temporal.infinite-trace/v1\";",
         "profile t0 = \"filament.temporal.infinite-trace/v1\";\nprofile t1 = \"filament.temporal.event-position.false-extension/v1\";",
@@ -319,6 +328,7 @@ pub(crate) fn mixed_package_with_clauses(
         text += &clause_text(name, fairness, formula).replace(" using t0 ", " using t1 ");
     }
     let source = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
         "counter.native",
         text.as_bytes(),
@@ -572,15 +582,18 @@ pub(crate) struct Letters {
 }
 
 impl ModelLetters for Letters {
-    crate::units::unguarded!();
+    crate::letters::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
-        crate::units::unread()
+    fn reads(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+    ) -> crate::letters::Reads {
+        crate::letters::unread()
     }
 
     fn atom(
         &self,
-        _atom: FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         _meter: &mut Meter,
@@ -597,8 +610,10 @@ impl ModelLetters for Letters {
 /// The checked package of a full unit `text` over `document`, for a unit
 /// whose header differs from [`unit_text`]'s.
 pub(crate) fn package_from_text(document: &[u8], text: &str) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([document]).unwrap();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
         "counter.native",
         text.as_bytes(),
@@ -614,7 +629,7 @@ pub(crate) fn package_from_text(document: &[u8], text: &str) -> CheckedPackage {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .expect("the operation clauses parse");
     let graph = PackageDeclarations::assemble(

@@ -178,7 +178,7 @@ fn the_floor_is_decided_before_the_text_is_charged() {
     names(&value["export"], "below-fidelity-floor");
     let mut member = tla(json!(["SlowEnough"]));
     member["limits"] = json!({"export.nodes": 1});
-    let (exit, value) = export(BRAKING, false, member);
+    let (exit, value) = export(BRAKING, false, member.clone());
     assert_eq!(exit, 22, "{value}");
     names(&value["export"], "export.nodes");
 }
@@ -262,7 +262,6 @@ fn every_region_comment_has_the_one_spelling() {
 #[test]
 #[trace("TC-3003", "FR-1035-AC-1")]
 #[trace("FSpec-TC-2031", "FSpec-FR-812-AC-6")]
-#[ignore = "QSL-2873: population bounds from bound declarations are not exposed to the export yet"]
 fn a_bound_declaration_bounds_the_exported_population() {
     let low =
         "invariant Low using v on Config::ConfigVersion at current { self.versionNumber >= 0 }\n";
@@ -284,7 +283,6 @@ fn a_bound_declaration_bounds_the_exported_population() {
 #[test]
 #[trace("TC-3003", "FR-1035-AC-2")]
 #[trace("FSpec-TC-2031", "FSpec-FR-812-AC-7")]
-#[ignore = "QSL-2873: Init from declared initial constraints is not implemented yet"]
 fn init_states_the_declared_initial_constraints() {
     let unit = format!(
         "{SPINE_HEADER}invariant Low using v on Config::ConfigVersion at current {{ self.versionNumber >= 0 }}\n\
@@ -310,7 +308,6 @@ fn init_states_the_declared_initial_constraints() {
 #[test]
 #[trace("TC-3003", "FR-1035-AC-3")]
 #[trace("TC-3003", "FR-1035-AC-4")]
-#[ignore = "QSL-2873: CheckedGraph::population_bound and the bound's [N] region are not implemented yet"]
 fn the_type_ok_comment_names_the_bound_region() {
     let low =
         "invariant Low using v on Config::ConfigVersion at current { self.versionNumber >= 0 }\n";
@@ -357,7 +354,7 @@ fn the_type_ok_comment_names_the_bound_region() {
 /// The `test/float-export` package: object type `Gauge` (population
 /// `gauges`) with the `Float64` field `a` and the operation `flip()`
 /// (`modifies a`).
-fn float_model() -> Value {
+pub(crate) fn float_model() -> Value {
     let id = |suffix: &str| format!("ix://test/float-export/{suffix}");
     let origin = |identity: &str| {
         json!({"generated": {"generatorIdentity": identity, "generatorVersion": "1.0.0",
@@ -518,6 +515,52 @@ fn a_float_model_field_exports_its_exact_bits() {
         "exact AC-8 NaN bit-pattern string: {target}"
     );
     assert!(target.contains("F_float64_neg_nan bits"));
+}
+
+/// A temporal clause atom reads the clause's quantified key `o_g`, also under
+/// a `Float64` negation, in both targets.
+#[test]
+#[trace("FSpec-TC-1972", "FSpec-FR-813-AC-1")]
+fn a_temporal_atom_under_a_float_negation_reads_the_quantified_key() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("float-model.semantic-ir.json"),
+        serde_json::to_vec(&float_model()).unwrap(),
+    )
+    .unwrap();
+    let unit = "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         profile t = \"filament.temporal.infinite-trace/v1\";\n\
+         model Config = \"test/float-export\";\n\
+         temporal T using t over (g: Config::Gauge) clock \"model-steps\" on origin \
+         { always holds(-g.a = g.a) }\n";
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    let path = directory.path().join("request.json");
+    for (member, atom) in [
+        (
+            tla(json!(["T"])),
+            "F_float64_eq(F_float64_neg(v_Gauge[o_g].fld_a), v_Gauge[o_g].fld_a)",
+        ),
+        (
+            lean(json!(["T"])),
+            "F_float64_eq(F_float64_neg((F_get_Gauge o_g s.v_Gauge).fld_a), \
+             (F_get_Gauge o_g s.v_Gauge).fld_a)",
+        ),
+    ] {
+        let request = json!({"format": "native-run/1", "request": {
+            "models": [{"format": "semantic-ir/2.0.0",
+                "source": source("float-model.semantic-ir.json")}],
+            "program": {"source": source("unit.native")},
+            "export": member}});
+        std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let result = fsl_command::command::run(&path, &crate::negotiation::Fr290)
+            .unwrap_or_else(|error| panic!("the export runs: {error}"));
+        let value: Value = serde_json::from_str(&result.value.to_string()).expect("JSON document");
+        assert_eq!(result.exit_code, 0, "{value}");
+        let target = text(&value);
+        assert!(target.contains(atom), "the atom reads o_g: {target}");
+        assert!(!target.contains("p_g"), "no unbound parameter: {target}");
+    }
 }
 
 #[test]
@@ -694,24 +737,41 @@ fn a_cause_names_its_node_by_canonical_text() {
 
 #[test]
 #[trace("FSpec-TC-2040", "FSpec-FR-811-AC-7")]
-#[ignore = "QSL-2873: the mode and jump skeleton of an unrepresented hybrid claim is not lowered yet"]
 fn an_unrepresented_claim_still_exports_its_model() {
     let mut member = tla(json!(["SlowEnough"]));
     member["minimum_fidelity"] = json!("any");
-    let (exit, value) = export(BRAKING, false, member);
+    let (exit, value) = export(BRAKING, false, member.clone());
     assert_eq!(exit, 0, "{value}");
+    assert_eq!(
+        value["export"]["records"][0]["disposition"], "unrepresented",
+        "{value}"
+    );
     assert_eq!(
         value["export"]["records"][0]["regions"],
         json!([]),
         "{value}"
     );
     let module = text(&value);
-    let init = module
-        .split("\n\n")
-        .find(|definition| definition.contains("Init =="))
-        .expect("an Init definition");
-    assert!(init.contains("Moving"), "{init}");
+    assert!(
+        module.contains("Modes == {\"Moving\", \"Stopped\"}"),
+        "{module}"
+    );
     assert!(module.contains("Stopped"), "{module}");
+    for invented in ["Init ==", "Next ==", "Spec ==", "TypeOK =="] {
+        assert!(!module.contains(invented), "{invented}: {module}");
+    }
     let entries = value["export"]["name_map"].as_array().expect("a name map");
     assert!(entries.len() >= 2, "{value}");
+
+    let with_unrelated = format!(
+        "{BRAKING}hybrid Other using p {{ mode Hidden invariant {{ x >= 0 }} flow {{ x' = 0; }} }}\n"
+    );
+    let (exit, value) = export(&with_unrelated, false, member);
+    assert_eq!(exit, 0, "{value}");
+    let module = text(&value);
+    assert!(
+        module.contains("Modes == {\"Moving\", \"Stopped\"}"),
+        "{module}"
+    );
+    assert!(!module.contains("Hidden"), "{module}");
 }

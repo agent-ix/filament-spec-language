@@ -10,68 +10,60 @@
 //!
 //! Over every scheduler the scheduler chooses each delay and each scheduled
 //! identity. Under a workload, a `discrete` delay distribution turns the race
-//! of ADR-026 SD-3 into one probabilistic edge per outcome; a delay no
-//! distribution gives stays the scheduler's choice: between a unit delay and
-//! the workload's resolution of the identity where every racing delay is
-//! free, and as the post-draw `FreeDelays` action where given and free delays
-//! race together (FR-204).
+//! of ADR-026 SD-3 into one probabilistic edge per outcome. An identity
+//! without a distribution has a scheduler-chosen delay in its enabled window;
+//! when given and free delays race together, the scheduler chooses the free
+//! delays after the given draws (FR-204).
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::task::Workload;
 use filament_exact::{
     Cancel, Identifier, Integer, ObjectReference, Quantity, Rational, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::ModelInstance;
-use fsl_eval::probabilistic::TimedOperatorState;
-use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::model::{
-    Action, ClockValuation, GuardedStep, ModelSimState, ModelSystem, NotMarkov, PlaceConstraint,
-    PredicateReading, ScheduledIdentity, TimedStop, TimedSystem, same_rewards,
+    same_rewards, Action, ClockValuation, GuardedStep, ModelSimState, ModelSystem, NotMarkov,
+    PlaceConstraint, PredicateReading, ScheduledIdentity, TimedState, TimedStop, TimedSystem,
+    UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
-use fsl_eval::temporal::{
-    AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition, TimedTrace,
-};
+use fsl_eval::simulation::StateKey;
+use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
 use fsl_replay::{
-    DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ModelCheckLimit,
-    ProbabilityProductKey, RegionClockKey, RegionDeadlineKey, RegionKeyKind, RegionProductKeyInput,
-    digital_probability_product_key, region_probability_product_key,
+    ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput,
+    DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock, RegionKey,
+    TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
 use fsl_semantics::check::{
-    BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedPredicate, CheckedProbabilisticClaim,
-    ClockOp, ConvexPart, DelayDistribution, Event, FormulaNode, FormulaNodeId, ProbForm,
-    ProbScheduler, UnaryTemporal, Workload,
+    BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
+    CheckedProbabilisticClaim, ClaimActivation, ClockOp, ConvexPart, Event, FormulaNode, ProbForm,
+    ProbScheduler, UnaryTemporal,
 };
+use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive, Zero};
-use serde_json::{Value as JsonValue, json};
+use serde_json::{json, Value as JsonValue};
 
-fn push_timed_observation(history: &mut Vec<super::TimedObservation>, time: u64, values: &[bool]) {
-    // TimedTrace is admitted only for one atomic Eventually read. At a given
-    // timestamp its semantic summary is whether any observation was true.
-    if let Some(observation) = history.iter_mut().rev().find(|entry| entry.time == time) {
-        if observation.values.len() == values.len() {
-            for (summary, value) in observation.values.iter_mut().zip(values) {
-                *summary |= *value;
-            }
-            return;
-        }
-    }
-    history.push(super::TimedObservation {
-        time,
-        values: values.to_vec(),
-    });
-}
-
-use super::unbounded::{Choice, Graph, maximal_end_components_from, same_action};
+use super::region::Region;
+use super::residual::{self, Residual};
+use super::unbounded::{maximal_end_components_from, same_action, Choice, Graph};
+use super::window::{
+    FractionPhase, FractionRead, FractionWeight, IntervalPhase, Reading, WindowControl,
+    WindowMeasure, WindowPayoff, WindowState,
+};
 use super::{
     DeadlineKind, DeadlinePhase, ExactProbLimits, FreeDelayRow, MeasurePhase, MonitorState,
     MonitorVerdict, PathStep, Pending, ProbBuild, ProbEdge, ProbKey, ProbProduct, ProbStateId,
-    ProductAction, ProductKind, ProductRefusal, ProductStop, TimedObservation, UndefinedPath,
-    UndefinedRead,
+    ProductAction, ProductKind, ProductRefusal, ProductStop, UndefinedPath, UndefinedRead,
 };
+
+#[path = "elapsed_region.rs"]
+pub(crate) mod elapsed_region;
 
 pub(crate) const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 
@@ -82,53 +74,373 @@ pub(crate) const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 /// [`ProductRefusal`]: the admission causes of FR-204, a model that is not a
 /// Markov decision process or chain at some digital state, a budget or the
 /// cancellation.
+#[implements("FR-204-AC-1")]
+#[implements("FR-125-AC-9")]
+#[implements("FR-940-AC-39")]
+#[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14", "FR-877-AC-15")]
+#[implements("FR-498-AC-3")]
 pub(super) fn build<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: &CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    decided: Option<bool>,
 ) -> Result<ProbBuild, ProductRefusal> {
-    let package = system
-        .source_package()
-        .ok_or_else(|| fault("the-product-reads-source-forms"))?;
+    let built = build_with_starts(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        decided,
+        StartSeed::default(),
+    )?;
+    // EN-5 does not yet decide a long-run fraction over a timed subject. Its
+    // product is walked only so that an undefined read it reaches settles
+    // first (FR-196-AC-21); a walk that reaches none is the form's
+    // `TimedFormShape` refusal (FR-498-AC-3).
+    if matches!(claim.form, ProbForm::LongRunFraction { .. })
+        && matches!(built, ProbBuild::Built(_))
+    {
+        return Err(ProductRefusal::TimedFormShape {
+            span: claim.span,
+            claim: claim.occurrence().cloned(),
+            member: claim.timed_form_member_path(),
+        });
+    }
+    Ok(built)
+}
+
+/// The undefined read the lattice walk of an elapsed claim reaches, if any.
+/// The probe keeps the symbolic walk's work charge and working-bytes cap, and a
+/// stop it hits (cancellation or a limit) is the build's stop, not a miss.
+fn lattice_undefined(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    decided: Option<bool>,
+) -> Result<Option<ProbBuild>, ProductRefusal> {
+    let Ok(timed) = TimedSystem::for_subject(system, &claim.subject) else {
+        return Ok(None);
+    };
+    let Ok(mut builder) = configured(system, timed, claim, limits, cancel, decided) else {
+        return Ok(None);
+    };
+    builder.symbolic_elapsed = false;
+    builder.lattice_elapsed = false;
+    builder.lattice_probe = true;
+    match builder.run() {
+        Ok(undefined @ ProbBuild::Undefined(_)) => Ok(Some(undefined)),
+        Err(stop @ ProductRefusal::Stopped(_)) => Err(stop),
+        _ => Ok(None),
+    }
+}
+
+/// One `over` instance and its written reference.
+type InstanceBinding = (Option<ModelInstance>, Option<ObjectReference>);
+
+/// The caller-supplied roots of one digital product build: the timed states to
+/// start from, the instance binding that names the window, and whether the
+/// build stops at each first activation.
+#[derive(Default)]
+pub(super) struct StartSeed {
+    pub(super) states: Option<Vec<TimedState>>,
+    pub(super) binding: Option<(ModelInstance, ObjectReference)>,
+    pub(super) activation_frontier: bool,
+}
+
+/// Build the digital product from caller-supplied timed roots. The on-each
+/// route uses this only after its activation-prefix graph has identified a
+/// first activating timed state; the ordinary origin route always calls
+/// [`build`] and retains the source's complete initial set.
+#[implements("FR-204-AC-57")]
+pub(super) fn build_with_starts<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    timed: TimedSystem<'s, 'a>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    decided: Option<bool>,
+    seed: StartSeed,
+) -> Result<ProbBuild, ProductRefusal> {
+    let activation_frontier = seed.activation_frontier;
+    let builder = configured_with_starts(system, timed, claim, limits, cancel, decided, seed)?;
+    if activation_frontier {
+        return builder.run_activation_frontier();
+    }
+    if builder.symbolic_elapsed {
+        // The symbolic walk refuses a clock-carrying subject as a form shape,
+        // but an undefined read the lattice walk reaches settles first
+        // (FR-202-AC-24, FR-196-AC-13).
+        return match builder.run_symbolic().map(|(built, _)| built) {
+            Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
+                match lattice_undefined(system, claim, limits, cancel, decided)? {
+                    Some(undefined) => Ok(undefined),
+                    None => Err(shape),
+                }
+            }
+            other => other,
+        };
+    }
+    builder.run()
+}
+
+/// What [`probe_window_keys`] read: the two production key paths on one
+/// window state whose residual is `depth` levels deep.
+#[cfg(feature = "test-support")]
+#[derive(Debug)]
+pub struct WindowKeyProbe {
+    /// `Builder::check_window_key` on the state.
+    pub window_check: Result<(), ProductRefusal>,
+    /// `Builder::certificate_key` on the state: the key bytes.
+    pub key: Result<Vec<u8>, ProductRefusal>,
+    /// The bytes of the residual's `["window", residual]` monitor member,
+    /// written from `encode_bytes`; the key holds them when it is written.
+    pub member: Vec<u8>,
+}
+
+/// Key the first initial state of a window claim with a residual `depth`
+/// levels deep (`sorted`: in normal form; otherwise a refused member) through
+/// the builder's own `check_window_key` and `certificate_key`, so a test can
+/// run both on a small stack. The claim's formula must be
+/// `always[..] eventually[..]` (occurrences 0 and 1).
+#[cfg(feature = "test-support")]
+pub(super) fn probe_window_keys<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    timed: TimedSystem<'s, 'a>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &'s Cancel,
+    depth: usize,
+    sorted: bool,
+) -> Result<WindowKeyProbe, ProductRefusal> {
+    let builder = configured(system, timed, claim, limits, cancel, None)?;
+    let into_refusal = |halt: Halt| match halt {
+        Halt::Refusal(refusal) => refusal,
+        Halt::Undefined(_) => fault("a-key-probe-reads-no-undefined-atom"),
+    };
+    let initial = builder
+        .timed
+        .initial()
+        .into_iter()
+        .next()
+        .ok_or_else(|| fault("a-key-probe-has-an-initial-state"))?;
+    let residual = residual::pending_chain(depth, sorted);
+    let member = residual::monitor_key_bytes(&residual);
+    let state = DState {
+        model: initial.discrete().clone(),
+        clocks: builder.digital(initial.clocks()).map_err(into_refusal)?,
+        corner: None,
+        deadline: None,
+        tail: Tail::Running,
+        tied: Vec::new(),
+        residual: Some(residual),
+        window: None,
+    };
+    let window_check = builder.check_window_key(&state, &[]).map_err(into_refusal);
+    let key = builder
+        .certificate_key(&state, 0, None, None)
+        .map(|key| key.as_bytes().to_vec())
+        .map_err(into_refusal);
+    Ok(WindowKeyProbe {
+        window_check,
+        key,
+        member,
+    })
+}
+
+#[implements(
+    "FR-877-AC-7",
+    "FR-877-AC-8",
+    "FR-877-AC-10",
+    "FR-877-AC-14",
+    "FR-877-AC-15",
+    "FR-877-AC-16",
+    "FR-877-AC-17",
+    "FR-875-AC-11"
+)]
+fn configured<'s, 'a, 'c>(
+    system: &'s ModelSystem<'a>,
+    timed: TimedSystem<'s, 'a>,
+    claim: &'c CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &'s Cancel,
+    decided: Option<bool>,
+) -> Result<Builder<'s, 'a, 'c>, ProductRefusal> {
+    configured_with_starts(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        decided,
+        StartSeed::default(),
+    )
+}
+
+#[implements(
+    "FR-877-AC-7",
+    "FR-877-AC-8",
+    "FR-877-AC-10",
+    "FR-877-AC-14",
+    "FR-877-AC-15",
+    "FR-877-AC-16",
+    "FR-877-AC-17",
+    "FR-204-AC-57"
+)]
+fn configured_with_starts<'s, 'a, 'c>(
+    system: &'s ModelSystem<'a>,
+    timed: TimedSystem<'s, 'a>,
+    claim: &'c CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &'s Cancel,
+    decided: Option<bool>,
+    seed: StartSeed,
+) -> Result<Builder<'s, 'a, 'c>, ProductRefusal> {
+    let StartSeed {
+        states: start_states,
+        binding: binding_override,
+        activation_frontier,
+    } = seed;
+    let probabilistic = system.input().probabilistic;
     let workload = match &claim.scheduler {
         ProbScheduler::Workload(name) => Some(
-            package
-                .graph()
-                .probabilistic_model()
+            probabilistic
                 .workload(name)
                 .ok_or_else(|| fault("claim-workload-is-declared"))?,
         ),
         ProbScheduler::Every => None,
     };
     let form = Form::of(claim)?;
-    admit(system, package, claim)?;
-    let (base_scale, subdivisions) = scale_of(system, &timed, claim, &form)?;
+    admit(system, claim)?;
+    let window_reward = window_reward(system, claim, &form)?;
+    // The route the caller read once, with its one time-lock search (a stop of
+    // which is the caller's stop); a build with no such reading takes the
+    // strict reading and runs no search.
+    let region = decided.unwrap_or_else(|| region_route(&timed, claim));
+    let symbolic_elapsed = symbolic_elapsed_claim(system, claim);
+    if symbolic_elapsed && timed.carries_clocks() {
+        return Err(ProductRefusal::TimedFormShape {
+            span: claim.span,
+            claim: claim.occurrence().cloned(),
+            member: claim.timed_form_member_path(),
+        });
+    }
+    let lattice_elapsed = symbolic_elapsed && super::route::every_delay_given(system, claim);
+    let (base_scale, subdivisions) = scale_of(system, &timed, &form, region)?;
+    // A window form is read over clock regions only (FR-204 "Form shapes").
+    // Its grid holds a rank for every fraction a state can have: at most
+    // `exact_prob.max_clocks` model and obligation clocks, each state checked.
+    let (subdivisions, window) = match &form {
+        Form::WindowFormula { shape, .. } => {
+            let parts = limits
+                .max_clocks
+                .checked_add(1)
+                .ok_or_else(|| fault("window-grid-fits-u64"))?;
+            let source = shape
+                .source(base_scale)
+                .ok_or_else(|| fault("window-constants-scale"))?;
+            (parts, Some(residual::Formula::of(&source)))
+        }
+        _ => (subdivisions, None),
+    };
     let scale = base_scale
         .checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))?;
-    let caps = caps_of(&timed, &scale)?;
-    let bindings = match &claim.over {
-        None => vec![(None, None)],
-        Some(over) => {
-            let ValueType::Reference(object) = &over.value_type else {
-                return Err(fault("over-is-an-object-type"));
+    let caps = caps_of(&timed, &form, &scale)?;
+    if region || symbolic_elapsed || window.is_some() {
+        region_preflight(limits, &timed, &form, base_scale, subdivisions, &caps)?;
+    }
+    // One timed-window instance is built from a caller-supplied binding (the
+    // `on each` variable names it); the activation frontier reads every
+    // instance's prefix; any other claim reads its `over` instances.
+    let instance_bindings =
+        |value_type: &ValueType| -> Result<Vec<InstanceBinding>, ProductRefusal> {
+            let ValueType::Reference(object) = value_type else {
+                return Err(fault("on-each-window-instance-is-an-object-type"));
             };
             system
-                .instances(&over.value_type)
+                .claim_bindings(value_type)
                 .map_err(ProductRefusal::NotSimulated)?
+                .into_instances()
                 .into_iter()
                 .map(|instance| {
                     let reference = system
-                        .bound_reference(object.clone(), &instance)
+                        .written_reference(object.clone(), &instance)
                         .map_err(ProductRefusal::Internal)?;
                     Ok((Some(instance), Some(reference)))
                 })
-                .collect::<Result<Vec<_>, ProductRefusal>>()?
+                .collect::<Result<Vec<_>, ProductRefusal>>()
+        };
+    let window_instance = binding_override.is_some()
+        || (activation_frontier
+            && matches!(
+                (&claim.activation, &claim.over),
+                (ClaimActivation::Each { .. }, None)
+            ));
+    let over_bindings = if let Some((instance, reference)) = binding_override {
+        vec![(Some(instance), Some(reference))]
+    } else if let (ClaimActivation::Each { value_type, .. }, None, true) =
+        (&claim.activation, &claim.over, activation_frontier)
+    {
+        instance_bindings(value_type)?
+    } else {
+        match &claim.over {
+            None => vec![(None, None)],
+            Some(over) => {
+                // FR-125-AC-13: the empty claim (no initial state, no instance)
+                // is settled by the caller before this build reads a product,
+                // so only the instances of a non-empty claim are read here.
+                instance_bindings(&over.value_type)?
+            }
         }
     };
+    let each_bindings = match &claim.activation {
+        _ if window_instance => vec![None],
+        fsl_semantics::check::ClaimActivation::Each { value_type, .. } => {
+            let ValueType::Reference(object) = &**value_type else {
+                return Err(fault("on-each-activation-is-an-object-type"));
+            };
+            system
+                .claim_bindings(value_type)
+                .map_err(ProductRefusal::NotSimulated)?
+                .into_instances()
+                .into_iter()
+                .map(|instance| {
+                    let reference = system
+                        .written_reference(object.clone(), &instance)
+                        .map_err(ProductRefusal::Internal)?;
+                    Ok(Some((instance, reference)))
+                })
+                .collect::<Result<Vec<_>, ProductRefusal>>()?
+        }
+        fsl_semantics::check::ClaimActivation::Origin => vec![None],
+    };
+    let bindings = over_bindings
+        .into_iter()
+        .flat_map(|(instance, reference)| {
+            each_bindings
+                .iter()
+                .cloned()
+                .map(move |each| ProductBinding {
+                    instance: instance.clone(),
+                    reference: reference.clone(),
+                    each: each.as_ref().map(|(_, reference)| reference.clone()),
+                    activation_binding: each.map(|(instance, _)| instance),
+                })
+        })
+        .collect();
+    // A plain deadline form on the region route takes the symbolic tail
+    // (FR-196 item 1): one `EnterIdleTail` move to a decided entry state.
+    let plain_tail = subdivisions > 1 && plain_form(&form);
+    let maximise = matches!(
+        &claim.form,
+        ProbForm::Probability { bound, .. } if super::tail::maximises(bound)
+    );
     let builder = Builder {
+        claim,
         system,
         timed,
         workload,
@@ -138,6 +450,10 @@ pub(super) fn build<'s, 'a>(
         subdivisions,
         caps,
         bindings,
+        plain_tail,
+        maximise,
+        window_formula: window,
+        max_clocks: limits.max_clocks,
         max_states: limits.model.limits.max_states,
         max_transitions: limits.model.limits.max_transitions,
         cancel,
@@ -151,13 +467,26 @@ pub(super) fn build<'s, 'a>(
         queue: VecDeque::new(),
         decisions: false,
         time_locked: Vec::new(),
+        window_reward,
+        step_weights: None,
+        partial: false,
+        omitted: Vec::new(),
+        observed_goals: Vec::new(),
+        start_states,
+        activation_frontier,
+        symbolic_elapsed,
+        lattice_elapsed,
+        lattice_probe: false,
+        source_mode: false,
+        source_graph: None,
+        working_bytes: Rc::new(Cell::new(0)),
+        max_working_bytes: limits.document.storage_bytes,
+        largest_key_bytes: 0,
     };
-    builder.run()
+    Ok(builder)
 }
 
-/// At a state whose racing identities all have free delays, the scheduler's
-/// choice to let the workload resolve the identity after `delay` units
-/// (ADR-028 TA-1, FR-204).
+/// A free identity resolved immediately under the existing workload rule.
 fn resolve_choice(
     representative: Option<&ScheduledIdentity>,
     taken: &Enabled<'_>,
@@ -173,36 +502,6 @@ fn fault(invariant: &'static str) -> ProductRefusal {
     ProductRefusal::Internal(InternalFault::new("exact-probabilistic-digital", invariant))
 }
 
-fn advance_nested_deadline(
-    root: &mut TimedOperatorState,
-    nested: &mut TimedOperatorState,
-    truths: &[bool],
-    elapsed: u64,
-) {
-    use fsl_eval::probabilistic::DeadlinePhase;
-
-    let lower = root.lower.saturating_add(nested.lower);
-    let upper = root.upper.saturating_add(nested.upper);
-    if root.phase == DeadlinePhase::Pending && (lower..=upper).contains(&elapsed) {
-        nested.elapsed = elapsed.saturating_sub(root.lower);
-        nested.phase = if truths.first().copied().unwrap_or(false) {
-            root.phase = DeadlinePhase::Accept;
-            DeadlinePhase::Accept
-        } else {
-            DeadlinePhase::Reject
-        };
-    } else {
-        nested.elapsed = elapsed.saturating_sub(root.lower).min(nested.upper);
-        if root.phase == DeadlinePhase::Pending {
-            nested.phase = DeadlinePhase::Pending;
-        }
-    }
-    if root.phase == DeadlinePhase::Pending && elapsed > upper {
-        root.phase = DeadlinePhase::Reject;
-    }
-    root.elapsed = elapsed;
-}
-
 fn one() -> Rational {
     Rational::from_integer(Integer::one())
 }
@@ -211,15 +510,226 @@ fn zero() -> Rational {
     Rational::from_integer(Integer::zero())
 }
 
+/// A timed interval of a window formula in the model's time unit.
+#[derive(Clone)]
+struct Bounds {
+    lower: Rational,
+    lower_closed: bool,
+    upper: Rational,
+    upper_closed: bool,
+}
+
+/// A bounded-window formula as its checked nodes give it, its intervals in
+/// the model's time unit and its atoms indexed into the form's reads. It is
+/// read once the scale is known ([`WindowShape::source`]).
+enum WindowShape {
+    Constant(bool),
+    Atom(usize),
+    Not(Box<WindowShape>),
+    And(Box<WindowShape>, Box<WindowShape>),
+    Or(Box<WindowShape>, Box<WindowShape>),
+    Implies(Box<WindowShape>, Box<WindowShape>),
+    Eventually(Bounds, Box<WindowShape>),
+    Always(Bounds, Box<WindowShape>),
+    Until(Bounds, Box<WindowShape>, Box<WindowShape>),
+    /// `p release q`, read as `not ((not p) until (not q))` (FR-196
+    /// "Formula"): one operator node, so one occurrence.
+    Release(Bounds, Box<WindowShape>, Box<WindowShape>),
+}
+
+impl Drop for WindowShape {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, |shape, out| {
+            let mut take = |child: &mut Box<Self>| {
+                out.push(std::mem::replace(&mut **child, Self::Constant(false)));
+            };
+            match shape {
+                Self::Constant(_) | Self::Atom(_) => {}
+                Self::Not(operand) | Self::Eventually(_, operand) | Self::Always(_, operand) => {
+                    take(operand);
+                }
+                Self::And(left, right)
+                | Self::Or(left, right)
+                | Self::Implies(left, right)
+                | Self::Until(_, left, right)
+                | Self::Release(_, left, right) => {
+                    take(left);
+                    take(right);
+                }
+            }
+        });
+    }
+}
+
+impl WindowShape {
+    /// Every interval end, for the scale, in pre-order: an operator's ends,
+    /// then its left operand's, then its right one's. The operands wait on an
+    /// explicit stack, so a shape of any depth is read in constant native
+    /// stack.
+    fn constants<'s>(&'s self, found: &mut Vec<&'s Rational>) {
+        let mut pending = vec![self];
+        while let Some(shape) = pending.pop() {
+            match shape {
+                Self::Constant(_) | Self::Atom(_) => {}
+                Self::Not(operand) => pending.push(operand),
+                Self::And(left, right) | Self::Or(left, right) | Self::Implies(left, right) => {
+                    pending.extend([&**right, &**left]);
+                }
+                Self::Eventually(bounds, operand) | Self::Always(bounds, operand) => {
+                    found.extend([&bounds.lower, &bounds.upper]);
+                    pending.push(operand);
+                }
+                Self::Until(bounds, left, right) | Self::Release(bounds, left, right) => {
+                    found.extend([&bounds.lower, &bounds.upper]);
+                    pending.extend([&**right, &**left]);
+                }
+            }
+        }
+    }
+
+    /// The window monitor's source formula, each interval end in units of
+    /// `scale` (FR-196 "Timed window monitor key": scaled units); `None`
+    /// when an end is not a whole number of units.
+    #[implements("FR-204-AC-21")]
+    fn source(&self, scale: u64) -> Option<residual::Source> {
+        fold(
+            &mut ShapeSource {
+                scale,
+                shapes: std::marker::PhantomData,
+            },
+            self,
+        )
+        .ok()
+    }
+}
+
+/// [`WindowShape::source`] on an explicit heap stack, so a shape of any
+/// depth is written in constant native stack. An end that does not scale is
+/// the walk's error, as `None` was the recursive body's.
+struct ShapeSource<'s> {
+    scale: u64,
+    shapes: std::marker::PhantomData<&'s WindowShape>,
+}
+
+/// The operator [`ShapeSource`] builds over its operands' sources.
+enum SourceOp {
+    Not,
+    And,
+    Or,
+    Implies,
+    Eventually(residual::Window),
+    Always(residual::Window),
+    Until(residual::Window),
+    /// `p release q` as `not ((not p) until (not q))`.
+    Release(residual::Window),
+}
+
+impl ShapeSource<'_> {
+    fn window(&self, bounds: &Bounds) -> Result<residual::Window, ()> {
+        Ok(residual::Window {
+            lower: units(&bounds.lower, self.scale).ok_or(())?,
+            lower_closed: bounds.lower_closed,
+            upper: units(&bounds.upper, self.scale).ok_or(())?,
+            upper_closed: bounds.upper_closed,
+        })
+    }
+}
+
+impl<'s> Fold for ShapeSource<'s> {
+    type Node = &'s WindowShape;
+    type Frame = SourceOp;
+    type Out = residual::Source;
+    type Err = ();
+
+    fn enter(
+        &mut self,
+        shape: &'s WindowShape,
+        kids: &mut Kids<'_, '_, &'s WindowShape>,
+    ) -> Result<Entered<SourceOp, residual::Source>, ()> {
+        let op = match shape {
+            WindowShape::Constant(value) => {
+                return Ok(Entered::Done(residual::Source::Constant(*value)))
+            }
+            // The predicates EN-5 reads at a position read no clock.
+            WindowShape::Atom(atom) => {
+                return Ok(Entered::Done(residual::Source::Atom {
+                    atom: *atom,
+                    clocked: false,
+                }))
+            }
+            WindowShape::Not(operand) => {
+                kids.push(operand);
+                SourceOp::Not
+            }
+            WindowShape::And(left, right) => {
+                kids.extend([&**left, &**right]);
+                SourceOp::And
+            }
+            WindowShape::Or(left, right) => {
+                kids.extend([&**left, &**right]);
+                SourceOp::Or
+            }
+            WindowShape::Implies(left, right) => {
+                kids.extend([&**left, &**right]);
+                SourceOp::Implies
+            }
+            WindowShape::Eventually(bounds, operand) => {
+                let window = self.window(bounds)?;
+                kids.push(operand);
+                SourceOp::Eventually(window)
+            }
+            WindowShape::Always(bounds, operand) => {
+                let window = self.window(bounds)?;
+                kids.push(operand);
+                SourceOp::Always(window)
+            }
+            WindowShape::Until(bounds, left, right) => {
+                let window = self.window(bounds)?;
+                kids.extend([&**left, &**right]);
+                SourceOp::Until(window)
+            }
+            WindowShape::Release(bounds, left, right) => {
+                let window = self.window(bounds)?;
+                kids.extend([&**left, &**right]);
+                SourceOp::Release(window)
+            }
+        };
+        Ok(Entered::Open(op))
+    }
+
+    fn exit(
+        &mut self,
+        op: SourceOp,
+        kids: &mut [residual::Source],
+    ) -> Result<residual::Source, ()> {
+        let mut kids = kids
+            .iter_mut()
+            .map(|kid| Box::new(std::mem::replace(kid, residual::Source::Constant(false))));
+        let mut next = || kids.next().ok_or(());
+        Ok(match op {
+            SourceOp::Not => residual::Source::Not(next()?),
+            SourceOp::And => residual::Source::And(next()?, next()?),
+            SourceOp::Or => residual::Source::Or(next()?, next()?),
+            SourceOp::Implies => residual::Source::Implies(next()?, next()?),
+            SourceOp::Eventually(window) => residual::Source::Eventually(window, next()?),
+            SourceOp::Always(window) => residual::Source::Always(window, next()?),
+            SourceOp::Until(window) => residual::Source::Until(window, next()?, next()?),
+            SourceOp::Release(window) => {
+                let left = residual::Source::Not(next()?);
+                let right = residual::Source::Not(next()?);
+                residual::Source::Not(Box::new(residual::Source::Until(
+                    window,
+                    Box::new(left),
+                    Box::new(right),
+                )))
+            }
+        })
+    }
+}
+
 /// The claim forms the digital route admits (ADR-028 TA-4).
 enum Form<'c> {
-    /// Any checked timed bounded-window formula, retained as its complete
-    /// AST and evaluated over exact timestamped product observations.
-    TimedTrace {
-        formula: &'c fsl_semantics::check::CheckedTemporalFormula,
-        horizon: Rational,
-        reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
-    },
     /// `eventually[0, D] holds(P)` or `holds(A) until[0, D] holds(B)`.
     Deadline {
         kind: DeadlineKind,
@@ -229,14 +739,12 @@ enum Form<'c> {
         bound: Rational,
         reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
     },
-    /// One punctual nested Always occurrence under a bounded Eventually.
-    NestedDeadline {
-        outer_occurrence: u64,
-        outer_lower: Rational,
-        outer_upper: Rational,
-        inner_occurrence: u64,
-        inner_lower: Rational,
-        inner_upper: Rational,
+    /// Every other bounded-window formula rooted at an interval operator,
+    /// read by FR-196's `["window",residual]` monitor (FR-204 "Form
+    /// shapes"): a single window not opening at zero or with an open end,
+    /// and an interval operator nested under another.
+    WindowFormula {
+        shape: WindowShape,
         reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
     },
     /// Expected elapsed time until a checked state predicate holds.
@@ -253,15 +761,528 @@ enum Form<'c> {
         threshold: Rational,
         /// Whether the transform compares `M < c` (a `>=` claim).
         strict: bool,
+        /// An event comparison's direction; absent for the quantile transform.
+        event_at_least: Option<bool>,
         /// The window `W` in the model's time unit.
         window: Rational,
         reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
     },
     /// An unbounded reachability form: its predicates label the states.
     Labels(Vec<(UndefinedRead, &'c CheckedPredicate)>),
+    /// FR-204 "Time-window measures": a `steps` or `accumulate` measure
+    /// within a time horizon, or a reward-weighted fraction over `[0, h]`,
+    /// read `on origin` against the window clock in the deadline slot.
+    Window(Box<WindowForm<'c>>),
+}
+
+/// The measure, horizon, reads and reward of [`Form::Window`]: `A` then `B`
+/// of a `steps` or `accumulate` measure, or a fraction's `P`.
+struct WindowForm<'c> {
+    measure: WindowMeasure,
+    horizon: WindowHorizon,
+    reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
+    reward: Option<Identifier>,
+    /// Whether this window begins at an instance activation rather than the
+    /// source origin.
+    on_each: bool,
+    /// `mean of (fraction ...)`: terminal values, not an event.
+    mean: bool,
+    /// A timed measure quantile consumes the same amount and activation
+    /// control as its comparison form, but the caller pays its quantile
+    /// transform from the accumulator.
+    quantile: bool,
+}
+
+#[derive(Clone, Debug)]
+enum WindowHorizon {
+    Elapsed(Rational),
+    Positions(u64),
+}
+
+impl WindowHorizon {
+    fn units(&self, scale: u64) -> Option<u64> {
+        match self {
+            Self::Elapsed(horizon) => units(horizon, scale),
+            Self::Positions(horizon) => Some(*horizon),
+        }
+    }
+
+    fn elapsed(&self) -> Option<&Rational> {
+        match self {
+            Self::Elapsed(horizon) => Some(horizon),
+            Self::Positions(_) => None,
+        }
+    }
+
+    fn positions(&self) -> bool {
+        matches!(self, Self::Positions(_))
+    }
+}
+
+impl WindowForm<'_> {
+    fn remaining(&self, clock: u64) -> u64 {
+        if self.horizon.positions() {
+            let remaining = match &self.horizon {
+                WindowHorizon::Positions(horizon) => horizon.saturating_sub(clock),
+                WindowHorizon::Elapsed(_) => 0,
+            };
+            if matches!(self.measure, WindowMeasure::Fraction { .. })
+                && matches!(&self.horizon, WindowHorizon::Positions(horizon) if clock <= *horizon)
+            {
+                remaining.saturating_add(1)
+            } else {
+                remaining
+            }
+        } else {
+            0
+        }
+    }
+
+    /// The reading at a position from the form's truths.
+    fn reading(&self, truths: &[bool]) -> Reading {
+        let at = |index: usize| truths.get(index).copied().unwrap_or(false);
+        match self.measure {
+            WindowMeasure::Fraction { .. } => Reading {
+                holds: at(0),
+                ..Reading::default()
+            },
+            WindowMeasure::Steps { .. } | WindowMeasure::Accumulate { .. } => Reading {
+                from: at(0),
+                until: at(1),
+                holds: false,
+            },
+        }
+    }
+
+    /// The reward of one step for the measure; 0 for `steps` and for a
+    /// reward the step does not carry.
+    fn step_reward(&self, rewards: &[(Identifier, Value)]) -> Step<Rational> {
+        let Some(name) = &self.reward else {
+            return Ok(zero());
+        };
+        match rewards.iter().find(|(reward, _)| reward == name) {
+            None => Ok(zero()),
+            Some((_, Value::Integer(value))) => Ok(Rational::from_integer(value.clone())),
+            Some((_, Value::Quantity(value))) => Ok(value.magnitude().clone()),
+            Some(_) => Err(fault("a-reward-is-an-integer-or-a-quantity").into()),
+        }
+    }
+}
+
+/// The time-window measure `claim` states, `None` for any other claim.
+#[implements("FR-875-AC-11")]
+#[implements("FR-204-AC-55", "FR-204-AC-56")]
+fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c>> {
+    use fsl_semantics::check::{ClaimActivation, Weighting};
+    let timed_profile =
+        fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
+            == Some(fsl_semantics::check::TemporalProfile::Timed);
+    // Every activation is read: an `on each` window starts per instance at
+    // its first activating position (FR-875-AC-11).
+    let weighted = |fraction: &'_ fsl_semantics::check::FractionMeasure| match (
+        &fraction.weight,
+        &fraction.timed_window,
+    ) {
+        (Some(Weighting::Reward(name)), Some(h)) => Some((name.clone(), h.clone())),
+        _ => None,
+    };
+    let interval = |from: &'c CheckedPredicate, until: &'c CheckedPredicate| {
+        vec![
+            (UndefinedRead::Predicate(super::PredicateRole::From), from),
+            (UndefinedRead::Predicate(super::PredicateRole::Until), until),
+        ]
+    };
+    match &claim.form {
+        ProbForm::Probability {
+            event: Event::Compare { measure, bound },
+            ..
+        } => match measure {
+            BoundedMeasure::Steps {
+                from,
+                until,
+                within,
+                timed_within: None,
+            } if timed_profile => Some(WindowForm {
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                measure: WindowMeasure::Steps {
+                    bound: bound.clone(),
+                },
+                horizon: WindowHorizon::Positions(*within),
+                reads: interval(from.as_ref(), until.as_ref()),
+                reward: None,
+                mean: false,
+                quantile: false,
+            }),
+            BoundedMeasure::Accumulate {
+                reward,
+                from,
+                until,
+                within,
+                timed_within: None,
+            } if timed_profile => Some(WindowForm {
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                measure: WindowMeasure::Accumulate {
+                    bound: bound.clone(),
+                },
+                horizon: WindowHorizon::Positions(*within),
+                reads: interval(from.as_ref(), until.as_ref()),
+                reward: Some(reward.clone()),
+                mean: false,
+                quantile: false,
+            }),
+            BoundedMeasure::Steps {
+                from,
+                until,
+                timed_within: Some(h),
+                ..
+            } => Some(WindowForm {
+                measure: WindowMeasure::Steps {
+                    bound: bound.clone(),
+                },
+                horizon: WindowHorizon::Elapsed(h.clone()),
+                reads: interval(from.as_ref(), until.as_ref()),
+                reward: None,
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                mean: false,
+                quantile: false,
+            }),
+            BoundedMeasure::Accumulate {
+                reward,
+                from,
+                until,
+                timed_within: Some(h),
+                ..
+            } => Some(WindowForm {
+                measure: WindowMeasure::Accumulate {
+                    bound: bound.clone(),
+                },
+                horizon: WindowHorizon::Elapsed(h.clone()),
+                reads: interval(from.as_ref(), until.as_ref()),
+                reward: Some(reward.clone()),
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                mean: false,
+                quantile: false,
+            }),
+            BoundedMeasure::Fraction(fraction) => {
+                let (name, horizon) = match weighted(fraction) {
+                    Some((name, h)) => (name, WindowHorizon::Elapsed(h)),
+                    None if timed_profile && fraction.timed_window.is_none() => (
+                        fraction.weight.as_ref()?.reward()?.clone(),
+                        WindowHorizon::Positions(fraction.window),
+                    ),
+                    None => return None,
+                };
+                Some(WindowForm {
+                    measure: WindowMeasure::Fraction {
+                        weight: FractionWeight::Reward,
+                        read: FractionRead::Compare(bound.clone()),
+                    },
+                    horizon,
+                    reads: vec![(
+                        UndefinedRead::Predicate(super::PredicateRole::Target),
+                        &fraction.predicate,
+                    )],
+                    reward: Some(name),
+                    on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                    mean: false,
+                    quantile: false,
+                })
+            }
+            _ => None,
+        },
+        ProbForm::MeanOfFraction { fraction, .. } => {
+            let (name, horizon) = match weighted(fraction) {
+                Some((name, h)) => (name, WindowHorizon::Elapsed(h)),
+                None if timed_profile && fraction.timed_window.is_none() => (
+                    fraction.weight.as_ref()?.reward()?.clone(),
+                    WindowHorizon::Positions(fraction.window),
+                ),
+                None => return None,
+            };
+            Some(WindowForm {
+                measure: WindowMeasure::Fraction {
+                    weight: FractionWeight::Reward,
+                    read: FractionRead::Mean,
+                },
+                horizon,
+                reads: vec![(
+                    UndefinedRead::Predicate(super::PredicateRole::Target),
+                    &fraction.predicate,
+                )],
+                reward: Some(name),
+                on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+                mean: true,
+                quantile: false,
+            })
+        }
+        ProbForm::Quantile {
+            measure:
+                BoundedMeasure::Steps {
+                    from,
+                    until,
+                    within,
+                    timed_within: None,
+                },
+            threshold,
+            ..
+        } if timed_profile => Some(WindowForm {
+            on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+            measure: WindowMeasure::Steps {
+                bound: threshold.clone(),
+            },
+            horizon: WindowHorizon::Positions(*within),
+            reads: interval(from.as_ref(), until.as_ref()),
+            reward: None,
+            mean: false,
+            quantile: true,
+        }),
+        ProbForm::Quantile {
+            measure:
+                BoundedMeasure::Steps {
+                    from,
+                    until,
+                    timed_within: Some(h),
+                    ..
+                },
+            threshold: threshold @ (Bound::AtMost(_) | Bound::AtLeast(_)),
+            ..
+        } => Some(WindowForm {
+            on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+            measure: WindowMeasure::Steps {
+                bound: threshold.clone(),
+            },
+            horizon: WindowHorizon::Elapsed(h.clone()),
+            reads: interval(from.as_ref(), until.as_ref()),
+            reward: None,
+            mean: false,
+            quantile: true,
+        }),
+        ProbForm::Quantile {
+            measure:
+                BoundedMeasure::Accumulate {
+                    reward,
+                    from,
+                    until,
+                    within,
+                    timed_within: None,
+                },
+            threshold,
+            ..
+        } if timed_profile => Some(WindowForm {
+            on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+            measure: WindowMeasure::Accumulate {
+                bound: threshold.clone(),
+            },
+            horizon: WindowHorizon::Positions(*within),
+            reads: interval(from.as_ref(), until.as_ref()),
+            reward: Some(reward.clone()),
+            mean: false,
+            quantile: true,
+        }),
+        ProbForm::Quantile {
+            measure:
+                BoundedMeasure::Accumulate {
+                    reward,
+                    from,
+                    until,
+                    timed_within: Some(h),
+                    ..
+                },
+            threshold,
+            ..
+        } => Some(WindowForm {
+            on_each: matches!(claim.activation, ClaimActivation::Each { .. }),
+            measure: WindowMeasure::Accumulate {
+                bound: threshold.clone(),
+            },
+            horizon: WindowHorizon::Elapsed(h.clone()),
+            reads: interval(from.as_ref(), until.as_ref()),
+            reward: Some(reward.clone()),
+            mean: false,
+            quantile: true,
+        }),
+        _ => None,
+    }
+}
+
+/// Whether `claim` is a time-window measure this route decides.
+pub(crate) fn is_window_claim(claim: &CheckedProbabilisticClaim) -> bool {
+    window_form(claim).is_some_and(|form| !form.quantile)
+}
+
+/// Whether `claim` is a `mean of (fraction ...)` time-window measure.
+pub(crate) fn is_window_mean(claim: &CheckedProbabilisticClaim) -> bool {
+    window_form(claim).is_some_and(|form| form.mean)
+}
+
+/// Whether `claim` is an activation-conditioned quantile over a timed window.
+pub(crate) fn is_window_quantile(claim: &CheckedProbabilisticClaim) -> bool {
+    window_form(claim).is_some_and(|form| form.quantile)
+}
+
+/// The FR-196 monitor control of a window state.
+fn window_monitor(control: &WindowControl, remaining: u64) -> MonitorState {
+    match control {
+        WindowControl::Interval { phase, .. } => MonitorState::Measure {
+            remaining,
+            phase: match phase {
+                IntervalPhase::Inactive => MeasurePhase::Inactive,
+                IntervalPhase::Active => MeasurePhase::Active,
+                IntervalPhase::Complete => MeasurePhase::Complete,
+                IntervalPhase::Censored => MeasurePhase::Censored,
+                IntervalPhase::Unactivated => MeasurePhase::Unactivated,
+            },
+        },
+        WindowControl::Fraction { phase, .. } => MonitorState::Fraction {
+            remaining: remaining.max(u64::from(*phase == FractionPhase::Collecting)),
+        },
+    }
+}
+
+fn decimal(value: &Integer) -> String {
+    value.as_big().to_string()
+}
+
+fn rational_json(value: &Rational) -> JsonValue {
+    json!([decimal(value.numerator()), decimal(value.denominator())])
+}
+
+/// FR-920's monitor and accumulator members of a window state, `reward`
+/// being FR-196's `[model, name]` and unit of the measure's reward.
+fn window_members(
+    control: &WindowControl,
+    measure: &WindowMeasure,
+    reward: Option<&(JsonValue, JsonValue)>,
+    remaining: Option<u64>,
+) -> Result<(JsonValue, JsonValue), ProductRefusal> {
+    let above = || json!(["above-bound"]);
+    match control {
+        WindowControl::Fraction {
+            phase,
+            weighted,
+            total,
+            ..
+        } => {
+            let (reward, unit) = reward.ok_or_else(|| fault("window-fraction-has-a-reward"))?;
+            Ok((
+                json!([
+                    "fraction",
+                    remaining.map_or(JsonValue::Null, JsonValue::from),
+                    match phase {
+                        FractionPhase::Collecting => "collecting",
+                        FractionPhase::Complete => "complete",
+                    }
+                ]),
+                json!([
+                    "weighted-fraction",
+                    reward,
+                    unit,
+                    rational_json(weighted),
+                    rational_json(total)
+                ]),
+            ))
+        }
+        WindowControl::Interval { phase, amount } => {
+            let name = match phase {
+                IntervalPhase::Inactive => "inactive",
+                IntervalPhase::Active => "active",
+                IntervalPhase::Complete => "complete",
+                IntervalPhase::Censored => "censored",
+                IntervalPhase::Unactivated => "unactivated",
+            };
+            let activated = !matches!(phase, IntervalPhase::Inactive | IntervalPhase::Unactivated);
+            let accumulator = match measure {
+                WindowMeasure::Steps { .. } => json!([
+                    "steps",
+                    activated,
+                    match amount {
+                        super::window::Amount::Exact(value) => json!(decimal(value.numerator())),
+                        super::window::Amount::AboveBound => above(),
+                    }
+                ]),
+                WindowMeasure::Accumulate { .. } => {
+                    let (reward, unit) =
+                        reward.ok_or_else(|| fault("window-accumulate-has-a-reward"))?;
+                    json!([
+                        "reward",
+                        activated,
+                        reward,
+                        unit,
+                        match amount {
+                            super::window::Amount::Exact(value) => rational_json(value),
+                            super::window::Amount::AboveBound => above(),
+                        }
+                    ])
+                }
+                WindowMeasure::Fraction { .. } => {
+                    return Err(fault("window-interval-control-is-no-fraction"));
+                }
+            };
+            Ok((json!(["measure", null, name]), accumulator))
+        }
+    }
+}
+
+/// FR-196's reward descriptor of the window measure's reward, derived here
+/// from the checked subject: `[model, name]` and its unit.
+fn window_reward(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    form: &Form<'_>,
+) -> Result<Option<(JsonValue, JsonValue)>, ProductRefusal> {
+    let Form::Window(window) = form else {
+        return Ok(None);
+    };
+    let Some(name) = &window.reward else {
+        return Ok(None);
+    };
+    let declared = system
+        .input()
+        .probabilistic
+        .rewards()
+        .iter()
+        .find(|reward| {
+            reward.name() == name.as_str()
+                && claim
+                    .subject
+                    .owns_operation(reward.operation().model(), reward.operation().key())
+        })
+        .ok_or_else(|| fault("window-reward-is-declared"))?;
+    let unit = match declared.value_type() {
+        ValueType::Integer | ValueType::Int(_) => JsonValue::Null,
+        ValueType::Quantity(unit) => {
+            let node = unit
+                .declared_key()
+                .ok_or_else(|| ProductRefusal::TimedFormShape {
+                    span: claim.span,
+                    claim: claim.occurrence().cloned(),
+                    member: claim.timed_form_member_path(),
+                })?;
+            json!([
+                "declared",
+                fsl_foundation::node_wire::node_key_to_json(node)
+                    .map_err(|_| fault("window-reward-unit-encodes"))?
+            ])
+        }
+        _ => return Err(fault("a-reward-is-an-integer-or-a-quantity")),
+    };
+    let model = system
+        .source_package()
+        .ok_or_else(|| fault("window-subject-has-a-package"))?
+        .graph()
+        .model_roots()
+        .find(|(selection, _)| **selection == claim.subject.package)
+        .map(|(_, node)| node)
+        .ok_or_else(|| fault("window-model-is-a-root"))?;
+    let model = fsl_foundation::node_wire::node_key_to_json(&model)
+        .map_err(|_| fault("window-model-encodes"))?;
+    Ok(Some((json!([model, name.as_str()]), unit)))
 }
 
 impl<'c> Form<'c> {
+    #[implements("FR-204-AC-21")]
+    #[implements("FR-498-AC-3")]
+    #[implements("FR-204-AC-58")]
     fn of(claim: &'c CheckedProbabilisticClaim) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
             span: claim.span,
@@ -273,46 +1294,8 @@ impl<'c> Form<'c> {
             claim: claim.occurrence().cloned(),
             member: claim.formula_member_path(chain),
         };
-        if let ProbForm::Probability {
-            event:
-                Event::Formula {
-                    formula,
-                    timed_horizon: Some(horizon),
-                    ..
-                },
-            ..
-        } = &claim.form
-        {
-            let checked = formula.formula();
-            let root = checked
-                .nodes()
-                .get(checked.root().index())
-                .ok_or_else(shape)?;
-            if let FormulaNode::Unary {
-                operator: UnaryTemporal::Eventually,
-                interval: Some(CheckedInterval::Timed(interval)),
-                operand,
-            } = root
-            {
-                if interval.lower().is_zero()
-                    && interval.lower_closed()
-                    && interval.upper_closed()
-                    && matches!(
-                        checked.nodes().get(operand.index()),
-                        Some(FormulaNode::Holds { .. })
-                    )
-                {
-                    let predicate = formula.condition(operand.index()).ok_or_else(shape)?;
-                    return Ok(Self::TimedTrace {
-                        formula,
-                        horizon: horizon.clone(),
-                        reads: vec![(
-                            UndefinedRead::Atom(FormulaNodeId::from_arena_index(operand.index())),
-                            predicate,
-                        )],
-                    });
-                }
-            }
+        if let Some(window) = window_form(claim) {
+            return Ok(Self::Window(Box::new(window)));
         }
         match &claim.form {
             ProbForm::MeanTime { bound, until } => Ok(Self::MeanTime {
@@ -335,96 +1318,77 @@ impl<'c> Form<'c> {
                         .then(|| formula.condition(id.index()).map(|p| (id, p)))
                         .flatten()
                 };
-                let (kind, interval, atoms) = match root {
+                // A plain deadline: one closed `[0, D]` operator over `holds`
+                // operands (FR-196 "Idle tail of a plain deadline monitor").
+                let plain = |interval: &filament_semantic_value::bound::TimedInterval| {
+                    interval.lower().numerator().as_big().is_zero()
+                        && interval.lower_closed()
+                        && interval.upper_closed()
+                        && interval.upper().is_some()
+                };
+                let deadline = match root {
                     FormulaNode::Unary {
-                        operator: UnaryTemporal::Eventually,
+                        operator: operator @ (UnaryTemporal::Eventually | UnaryTemporal::Always),
                         interval: Some(CheckedInterval::Timed(interval)),
                         operand,
-                    } => match nodes.get(operand.index()) {
-                        Some(FormulaNode::Holds { .. }) => (
-                            DeadlineKind::Eventually,
-                            interval,
-                            vec![
-                                holds(*operand)
-                                    .ok_or_else(|| shape_at(&[root_at, operand.index()]))?,
-                            ],
-                        ),
-                        Some(FormulaNode::Unary {
-                            operator: UnaryTemporal::Always,
-                            interval: Some(CheckedInterval::Timed(inner)),
-                            operand: atom,
-                        }) => {
-                            let Some((id, predicate)) = holds(*atom) else {
-                                return Err(shape_at(&[root_at, operand.index(), atom.index()]));
-                            };
-                            let Some(inner_upper) = inner.upper() else {
-                                return Err(shape_at(&[root_at, operand.index()]));
-                            };
-                            if inner.lower() != inner_upper
-                                || !interval.lower_closed()
-                                || !interval.upper_closed()
-                                || !inner.lower_closed()
-                                || !inner.upper_closed()
-                            {
-                                return Err(shape_at(&[root_at]));
-                            }
-                            return Ok(Self::NestedDeadline {
-                                outer_occurrence: u64::try_from(root_at)
-                                    .map_err(|_| shape_at(&[root_at]))?,
-                                outer_lower: interval.lower().clone(),
-                                outer_upper: interval
-                                    .upper()
-                                    .ok_or_else(|| shape_at(&[root_at]))?
-                                    .clone(),
-                                inner_occurrence: u64::try_from(operand.index())
-                                    .map_err(|_| shape_at(&[root_at, operand.index()]))?,
-                                inner_lower: inner.lower().clone(),
-                                inner_upper: inner_upper.clone(),
-                                reads: vec![(UndefinedRead::Atom(id), predicate)],
-                            });
-                        }
-                        _ => return Err(shape_at(&[root_at, operand.index()])),
-                    },
-                    FormulaNode::Unary {
-                        operator: UnaryTemporal::Always,
-                        interval: Some(CheckedInterval::Timed(interval)),
-                        operand,
-                    } => (
-                        DeadlineKind::Always,
-                        interval,
-                        vec![holds(*operand).ok_or_else(|| shape_at(&[root_at, operand.index()]))?],
-                    ),
+                    } if plain(interval) => holds(*operand).map(|atom| {
+                        let kind = if *operator == UnaryTemporal::Eventually {
+                            DeadlineKind::Eventually
+                        } else {
+                            DeadlineKind::Always
+                        };
+                        (kind, interval, vec![atom])
+                    }),
                     FormulaNode::Binary {
                         operator: BinaryTemporal::Until,
                         interval: Some(CheckedInterval::Timed(interval)),
                         left,
                         right,
-                    } => (
-                        DeadlineKind::Until,
-                        interval,
-                        vec![
-                            holds(*left).ok_or_else(|| shape_at(&[root_at, left.index()]))?,
-                            holds(*right).ok_or_else(|| shape_at(&[root_at, right.index()]))?,
-                        ],
-                    ),
-                    _ => return Err(shape_at(&[root_at])),
+                    } if plain(interval) => holds(*left)
+                        .zip(holds(*right))
+                        .map(|(left, right)| (DeadlineKind::Until, interval, vec![left, right])),
+                    _ => None,
                 };
-                if !interval.lower_closed() || !interval.upper_closed() {
+                if let Some((kind, interval, atoms)) = deadline {
+                    let bound = interval.upper().ok_or_else(|| shape_at(&[root_at]))?;
+                    return Ok(Self::Deadline {
+                        kind,
+                        lower: interval.lower().clone(),
+                        bound: bound.clone(),
+                        reads: atoms
+                            .into_iter()
+                            .map(|(id, predicate)| (UndefinedRead::Atom(id), predicate))
+                            .collect(),
+                    });
+                }
+                // Every other form rooted at an interval operator, or at an
+                // `and`, `or`, `not` or `implies` that the route admitted as a
+                // combination of windows, is a window formula; a root that is not one has no
+                // timed reading here.
+                if !matches!(
+                    root,
+                    FormulaNode::And(..)
+                        | FormulaNode::Or(..)
+                        | FormulaNode::Not(..)
+                        | FormulaNode::Implies(..)
+                        | FormulaNode::Unary {
+                            operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                            interval: Some(CheckedInterval::Timed(_)),
+                            ..
+                        }
+                        | FormulaNode::Binary {
+                            operator: BinaryTemporal::Until | BinaryTemporal::Release,
+                            interval: Some(CheckedInterval::Timed(_)),
+                            ..
+                        }
+                ) {
                     return Err(shape_at(&[root_at]));
                 }
-                // A deadline needs an upper bound; `[0, *)` checks as no interval.
-                let Some(bound) = interval.upper() else {
-                    return Err(shape_at(&[root_at]));
-                };
-                Ok(Self::Deadline {
-                    kind,
-                    lower: interval.lower().clone(),
-                    bound: bound.clone(),
-                    reads: atoms
-                        .into_iter()
-                        .map(|(id, predicate)| (UndefinedRead::Atom(id), predicate))
-                        .collect(),
-                })
+                let mut reads = Vec::new();
+                let condition = |at: usize| formula.condition(at);
+                let shape = window_shape(nodes, condition, root_at, &mut reads)
+                    .map_err(|chain| shape_at(&chain))?;
+                Ok(Self::WindowFormula { shape, reads })
             }
             ProbForm::Quantile {
                 measure:
@@ -442,6 +1406,33 @@ impl<'c> Form<'c> {
                     | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
                 },
                 strict: matches!(threshold, fsl_semantics::check::Bound::AtLeast(_)),
+                event_at_least: None,
+                window: within.clone(),
+                reads: vec![
+                    (UndefinedRead::Predicate(super::PredicateRole::From), from),
+                    (UndefinedRead::Predicate(super::PredicateRole::Until), until),
+                ],
+            }),
+            ProbForm::Probability {
+                event:
+                    Event::Compare {
+                        measure:
+                            BoundedMeasure::Elapsed {
+                                from,
+                                until,
+                                within,
+                                ..
+                            },
+                        bound,
+                    },
+                ..
+            } => Ok(Self::Elapsed {
+                threshold: match bound {
+                    fsl_semantics::check::Bound::AtLeast(value)
+                    | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
+                },
+                strict: false,
+                event_at_least: Some(matches!(bound, fsl_semantics::check::Bound::AtLeast(_))),
                 window: within.clone(),
                 reads: vec![
                     (UndefinedRead::Predicate(super::PredicateRole::From), from),
@@ -453,32 +1444,210 @@ impl<'c> Form<'c> {
                 drop(plan);
                 Ok(Self::Labels(reads))
             }
+            ProbForm::LongRunFraction { predicate, .. } => Ok(Self::Labels(vec![(
+                UndefinedRead::Predicate(super::PredicateRole::Target),
+                predicate,
+            )])),
             _ => Err(shape()),
         }
     }
 
+    #[implements("FR-204-AC-21")]
     fn reads(&self) -> &[(UndefinedRead, &'c CheckedPredicate)] {
         match self {
-            Self::TimedTrace { reads, .. }
-            | Self::Deadline { reads, .. }
-            | Self::NestedDeadline { reads, .. }
+            Self::Deadline { reads, .. }
             | Self::MeanTime { reads, .. }
             | Self::Elapsed { reads, .. }
+            | Self::WindowFormula { reads, .. }
             | Self::Labels(reads) => reads,
+            Self::Window(window) => &window.reads,
         }
     }
 }
 
-/// Every atomic clock constraint of a convex part, families included.
+/// The window shape of formula node `root` of the arena `nodes`, its atoms
+/// appended to `reads` (each `holds` atom's predicate from `condition`);
+/// the chain of node indices from `root` to the node refused as the error.
+/// An operator needs a timed interval with an upper end; a past operator,
+/// an aggregate, an untimed interval and an unbounded one have no window
+/// reading. Operands are read left before right on an explicit heap stack,
+/// so a formula of any depth is read in constant native stack.
+#[implements("FR-204-AC-21")]
+fn window_shape<'c, P>(
+    nodes: &[FormulaNode],
+    condition: impl Fn(usize) -> Option<&'c P>,
+    root: usize,
+    reads: &mut Vec<(UndefinedRead, &'c P)>,
+) -> Result<WindowShape, Vec<usize>> {
+    fold(
+        &mut ShapeOf {
+            nodes,
+            condition,
+            reads,
+            chain: Vec::new(),
+        },
+        root,
+    )
+}
+
+/// The walk of [`window_shape`]: `chain` holds the indices from the root to
+/// the node being read.
+struct ShapeOf<'n, 'r, 'c, P, C> {
+    nodes: &'n [FormulaNode],
+    condition: C,
+    reads: &'r mut Vec<(UndefinedRead, &'c P)>,
+    chain: Vec<usize>,
+}
+
+/// The operator [`ShapeOf`] builds over its operands' shapes.
+enum ShapeOp {
+    Not,
+    And,
+    Or,
+    Implies,
+    Eventually(Bounds),
+    Always(Bounds),
+    Until(Bounds),
+    Release(Bounds),
+}
+
+/// A timed interval with an upper end as [`Bounds`]; `None` for any other.
+fn window_bounds(interval: &Option<CheckedInterval>) -> Option<Bounds> {
+    match interval {
+        Some(CheckedInterval::Timed(interval)) => interval.upper().map(|upper| Bounds {
+            lower: interval.lower().clone(),
+            lower_closed: interval.lower_closed(),
+            upper: upper.clone(),
+            upper_closed: interval.upper_closed(),
+        }),
+        _ => None,
+    }
+}
+
+impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
+    type Node = usize;
+    type Frame = ShapeOp;
+    type Out = WindowShape;
+    type Err = Vec<usize>;
+
+    fn enter(
+        &mut self,
+        at: usize,
+        kids: &mut Kids<'_, '_, usize>,
+    ) -> Result<Entered<ShapeOp, WindowShape>, Vec<usize>> {
+        self.chain.push(at);
+        let Some(node) = self.nodes.get(at) else {
+            return Err(self.chain.clone());
+        };
+        let op = match node {
+            FormulaNode::Constant(value) => {
+                self.chain.pop();
+                return Ok(Entered::Done(WindowShape::Constant(*value)));
+            }
+            FormulaNode::Holds { .. } => {
+                let Some(predicate) = (self.condition)(at) else {
+                    return Err(self.chain.clone());
+                };
+                self.reads.push((
+                    UndefinedRead::Atom(super::FormulaNodeId::from_arena_index(at)),
+                    predicate,
+                ));
+                self.chain.pop();
+                return Ok(Entered::Done(WindowShape::Atom(self.reads.len() - 1)));
+            }
+            FormulaNode::Aggregate { .. } => return Err(self.chain.clone()),
+            FormulaNode::Not(inner) => {
+                kids.push(inner.index());
+                ShapeOp::Not
+            }
+            FormulaNode::And(left, right) => {
+                kids.extend([left.index(), right.index()]);
+                ShapeOp::And
+            }
+            FormulaNode::Or(left, right) => {
+                kids.extend([left.index(), right.index()]);
+                ShapeOp::Or
+            }
+            FormulaNode::Implies(left, right) => {
+                kids.extend([left.index(), right.index()]);
+                ShapeOp::Implies
+            }
+            FormulaNode::Unary {
+                operator,
+                interval,
+                operand,
+            } => {
+                let Some(bounds) = window_bounds(interval) else {
+                    return Err(self.chain.clone());
+                };
+                let op = match operator {
+                    UnaryTemporal::Eventually => ShapeOp::Eventually(bounds),
+                    UnaryTemporal::Always => ShapeOp::Always(bounds),
+                    UnaryTemporal::Once | UnaryTemporal::Historically => {
+                        return Err(self.chain.clone())
+                    }
+                };
+                kids.push(operand.index());
+                op
+            }
+            FormulaNode::Binary {
+                operator,
+                interval,
+                left,
+                right,
+            } => {
+                let Some(bounds) = window_bounds(interval) else {
+                    return Err(self.chain.clone());
+                };
+                let op = match operator {
+                    BinaryTemporal::Until => ShapeOp::Until(bounds),
+                    BinaryTemporal::Release => ShapeOp::Release(bounds),
+                    BinaryTemporal::Since | BinaryTemporal::Triggered => {
+                        return Err(self.chain.clone())
+                    }
+                };
+                kids.extend([left.index(), right.index()]);
+                op
+            }
+        };
+        Ok(Entered::Open(op))
+    }
+
+    fn exit(&mut self, op: ShapeOp, kids: &mut [WindowShape]) -> Result<WindowShape, Vec<usize>> {
+        let chain = &self.chain;
+        let mut kids = kids
+            .iter_mut()
+            .map(|kid| Box::new(std::mem::replace(kid, WindowShape::Constant(false))));
+        let mut next = || kids.next().ok_or_else(|| chain.clone());
+        let shape = match op {
+            ShapeOp::Not => WindowShape::Not(next()?),
+            ShapeOp::And => WindowShape::And(next()?, next()?),
+            ShapeOp::Or => WindowShape::Or(next()?, next()?),
+            ShapeOp::Implies => WindowShape::Implies(next()?, next()?),
+            ShapeOp::Eventually(bounds) => WindowShape::Eventually(bounds, next()?),
+            ShapeOp::Always(bounds) => WindowShape::Always(bounds, next()?),
+            ShapeOp::Until(bounds) => WindowShape::Until(bounds, next()?, next()?),
+            ShapeOp::Release(bounds) => WindowShape::Release(bounds, next()?, next()?),
+        };
+        self.chain.pop();
+        Ok(shape)
+    }
+}
+
+/// Every atomic clock constraint of a convex part, families included, in
+/// pre-order: a part's own constraints, then each family's parts in turn.
+/// The nested parts wait on an explicit stack, so a part nested to any depth
+/// walks in constant native stack.
 fn constraints_of<'m>(
     part: &'m ConvexPart,
     found: &mut Vec<&'m fsl_semantics::check::ClockConstraint>,
 ) {
-    found.extend(part.clocks());
-    for family in part.families() {
-        for inner in family.parts() {
-            constraints_of(inner, found);
-        }
+    let mut pending = vec![part];
+    while let Some(part) = pending.pop() {
+        found.extend(part.clocks());
+        let first = pending.len();
+        pending.extend(part.families().iter().flat_map(|family| family.parts()));
+        pending[first..].reverse();
     }
 }
 
@@ -499,22 +1668,23 @@ pub(crate) fn model_constraints<'m>(
 }
 
 /// FR-204 "Admission": the delay distributions and the form shape.
+#[implements("FR-940-AC-39")]
 fn admit(
     system: &ModelSystem<'_>,
-    package: &fsl_package::CheckedPackage,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<(), ProductRefusal> {
-    let delays = package.graph().probabilistic_model().delays();
-    for delay in delays
-        .iter()
-        .filter(|delay| delay.operation().model() == claim.subject.alias.as_str())
-    {
+    let delays = system.input().probabilistic.delays();
+    for delay in delays.iter().filter(|delay| {
+        claim
+            .subject
+            .owns_operation(delay.operation().model(), delay.operation().key())
+    }) {
         let admitted = matches!(delay.distribution(), DelayDistribution::Discrete(_));
         if !admitted {
             let operation = delay.operation();
             return Err(ProductRefusal::DelayDistribution {
                 operation: system
-                    .operation_text(operation.declaring(), operation.name())
+                    .operation_text(operation.declaring().clone(), operation.name())
                     .unwrap_or_else(|| operation.name())
                     .to_owned(),
             });
@@ -562,18 +1732,85 @@ fn add_rewards(
         .collect()
 }
 
+/// Refuse a region subject over one of the three region limits before any
+/// state is built (FR-922, FR-255): the clock count (the model clocks plus the
+/// claim clock), the plain LCD scale and the largest constraint constant, each
+/// a stop naming its setting and bound, never a verdict.
+#[implements("FR-922-AC-8")]
+#[implements("FR-877-AC-10")]
+fn region_preflight(
+    limits: &ExactProbLimits,
+    timed: &TimedSystem<'_, '_>,
+    form: &Form<'_>,
+    base_scale: u64,
+    subdivisions: u64,
+    caps: &[u64],
+) -> Result<(), ProductRefusal> {
+    // A window form adds no static claim clock: its obligation clocks are
+    // counted at every product state it admits (FR-922).
+    let claim_clock = usize::from(matches!(
+        form,
+        Form::Deadline { .. } | Form::Elapsed { .. } | Form::Window(_)
+    ));
+    let clocks = u64::try_from(timed.places().len() + claim_clock).unwrap_or(u64::MAX);
+    // A cap is the largest compared constant, in refined ticks, plus one.
+    let mut largest = caps
+        .iter()
+        .map(|cap| cap.saturating_sub(1) / subdivisions)
+        .max()
+        .unwrap_or(0);
+    if let Form::Elapsed { window, .. } = form {
+        largest =
+            largest.max(units(window, base_scale).ok_or_else(|| fault("elapsed-window-scales"))?);
+    }
+    for (limit, value, bound) in [
+        (
+            ModelCheckLimit::ExactProbMaxClocks,
+            clocks,
+            limits.max_clocks,
+        ),
+        (
+            ModelCheckLimit::ExactProbMaxClockScale,
+            base_scale,
+            limits.max_clock_scale,
+        ),
+        (
+            ModelCheckLimit::ExactProbMaxClockCap,
+            largest,
+            limits.max_clock_cap,
+        ),
+    ] {
+        if value > bound {
+            return Err(ProductRefusal::Stopped(ProductStop::Limit {
+                limit,
+                value: bound,
+            }));
+        }
+    }
+    Ok(())
+}
+
 /// The least common denominator of every time constant of the model and the
 /// claim (ADR-028 TA-3), as one positive integer.
+#[implements("FR-204-AC-1")]
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn scale_of(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
     form: &Form<'_>,
+    region: bool,
 ) -> Result<(u64, u64), ProductRefusal> {
     let mut denominators: Vec<BigInt> = Vec::new();
     let mut note = |value: &Rational| denominators.push(value.denominator().as_big().clone());
     for constraint in model_constraints(timed) {
         note(constraint.bound());
+    }
+    for (_, predicate) in form.reads() {
+        for part in predicate.clock_parts().into_iter().flatten() {
+            for constraint in part.clocks() {
+                note(constraint.bound());
+            }
+        }
     }
     for resets in timed.model().resets() {
         for reset in resets.resets() {
@@ -585,40 +1822,12 @@ fn scale_of(
             note(lower);
             note(bound);
         }
-        Form::TimedTrace {
-            formula, horizon, ..
-        } => {
-            note(horizon);
-            for node in formula.formula().nodes() {
-                match node {
-                    FormulaNode::Unary {
-                        interval: Some(CheckedInterval::Timed(interval)),
-                        ..
-                    }
-                    | FormulaNode::Binary {
-                        interval: Some(CheckedInterval::Timed(interval)),
-                        ..
-                    } => {
-                        note(interval.lower());
-                        if let Some(upper) = interval.upper() {
-                            note(upper);
-                        }
-                    }
-                    _ => {}
-                }
+        Form::WindowFormula { shape, .. } => {
+            let mut constants = Vec::new();
+            shape.constants(&mut constants);
+            for constant in constants {
+                note(constant);
             }
-        }
-        Form::NestedDeadline {
-            outer_lower,
-            outer_upper,
-            inner_lower,
-            inner_upper,
-            ..
-        } => {
-            note(outer_lower);
-            note(outer_upper);
-            note(inner_lower);
-            note(inner_upper);
         }
         Form::MeanTime { bound, .. } => note(bound),
         Form::Elapsed {
@@ -626,6 +1835,11 @@ fn scale_of(
         } => {
             note(threshold);
             note(window);
+        }
+        Form::Window(window) => {
+            if let Some(horizon) = window.horizon.elapsed() {
+                note(horizon);
+            }
         }
         Form::Labels(_) => {}
     }
@@ -643,21 +1857,17 @@ fn scale_of(
         .to_u64()
         .filter(|scale| *scale > 0)
         .ok_or_else(|| fault("digital-scale-fits-u64"))?;
-    if region_route(timed, claim) {
+    if region {
         // For n model clocks plus the optional deadline clock, the standard
         // region partition has at most n+1 distinct fractional ranks. This
         // refinement gives each rank a representative on the integer grid,
         // while preserving every integral boundary exactly.
+        let has_claim_clock = matches!(form, Form::Deadline { .. } | Form::Elapsed { .. })
+            || matches!(form, Form::Window(window) if window.horizon.elapsed().is_some());
         let clocks = timed
             .places()
             .len()
-            .checked_add(usize::from(matches!(
-                form,
-                Form::Deadline { .. }
-                    | Form::NestedDeadline { .. }
-                    | Form::TimedTrace { .. }
-                    | Form::Elapsed { .. }
-            )))
+            .checked_add(usize::from(has_claim_clock))
             .and_then(|count| count.checked_add(1))
             .and_then(|count| u64::try_from(count).ok())
             .ok_or_else(|| fault("region-clock-rank-count-fits-u64"))?;
@@ -666,11 +1876,68 @@ fn scale_of(
     Ok((scale, 1))
 }
 
-/// Whether FR-922 requires a region graph for this subject and claim.
+/// The producer's timed context for finite measure evidence, derived by the
+/// same closed subject and digital scale admission as the product builder.
+pub(super) fn timed_measure_objective(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<(TimedProbabilityObjective, u64), ProductRefusal> {
+    let timed = TimedSystem::for_subject(system, &claim.subject)
+        .map_err(|_| fault("timed-subject-admitted"))?;
+    let form = Form::of(claim)?;
+    let Form::Window(window) = &form else {
+        return Err(fault("timed-measure-window-form"));
+    };
+    let region = region_route(&timed, claim);
+    let (base_scale, subdivisions) = scale_of(system, &timed, &form, region)?;
+    let scale = base_scale
+        .checked_mul(subdivisions)
+        .ok_or_else(|| fault("region-scale-fits-u64"))?;
+    let horizon = window
+        .horizon
+        .units(scale)
+        .ok_or_else(|| fault("timed-measure-horizon-scales"))?;
+    Ok((
+        TimedProbabilityObjective {
+            route: if region {
+                TimedProbabilityRoute::Region
+            } else {
+                TimedProbabilityRoute::Digital
+            },
+            unit: timed.source().unit_node.clone(),
+            scale,
+            form: TimedProbabilityForm::TimeWindowMeasure,
+            chain: None,
+        },
+        horizon,
+    ))
+}
+
+/// Whether a product built with no route already read takes the region
+/// successor: a strict reading, or a formula that is not a deadline event.
 pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: &CheckedProbabilisticClaim) -> bool {
+    strict_reading(timed, claim)
+        || matches!(
+            &claim.form,
+            ProbForm::Probability {
+                event: Event::Formula { formula, .. },
+                ..
+            } if super::route::requires_region(formula)
+        )
+}
+
+/// Whether a clock constraint or timed interval of the claim is strict, `M < c`
+/// included: the route admission table's `closed`, which no claim form changes.
+#[implements("FR-921-AC-5")]
+#[implements("FR-1042-AC-11")]
+pub(super) fn strict_reading(
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
     model_constraints(timed)
         .into_iter()
         .any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
+        || matches!(&claim.form, ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))))
         // FR-877: `M < c` is strict, so a `>=` quantile takes the region route.
         || matches!(
             &claim.form,
@@ -700,15 +1967,85 @@ pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: &CheckedProbabili
 }
 
 /// The lattice denominator written in an FR-920 product certificate.
+#[implements("FR-877-AC-7", "FR-877-AC-9")]
 pub(super) fn certificate_scale(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
+    region: bool,
 ) -> Result<u64, ProductRefusal> {
     let form = Form::of(claim)?;
-    let (base, subdivisions) = scale_of(system, timed, claim, &form)?;
+    let (base, subdivisions) = scale_of(system, timed, &form, region)?;
+    // A plain deadline form and a window form state the plain LCD (FR-920
+    // "Keys"); the grid the walk of the other forms refines is the producer's
+    // own representative.
+    if plain_form(&form)
+        || matches!(form, Form::WindowFormula { .. })
+        || region && symbolic_elapsed_claim(system, claim)
+    {
+        return Ok(base);
+    }
     base.checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))
+}
+
+/// The window monitor's formula of a window-form claim, its interval ends in
+/// units of the plain LCD scale its keys state (FR-920 "Keys"); `None` for any
+/// other claim.
+#[implements("FR-204-AC-21")]
+pub(super) fn residual_formula(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Option<residual::Formula> {
+    let form = Form::of(claim).ok()?;
+    let Form::WindowFormula { shape, .. } = &form else {
+        return None;
+    };
+    let (base, _) = scale_of(system, timed, &form, true).ok()?;
+    Some(residual::Formula::of(&shape.source(base)?))
+}
+
+/// Whether the claim is a window form, read by FR-196's window monitor.
+pub(super) fn bounded_window_form(claim: &CheckedProbabilisticClaim) -> bool {
+    matches!(Form::of(claim), Ok(Form::WindowFormula { .. }))
+}
+
+#[implements("FR-877-AC-7", "FR-877-AC-14", "FR-877-AC-15")]
+pub(crate) fn symbolic_elapsed_claim(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
+    free_elapsed_claim(system, claim)
+        || (matches!(
+            claim.form,
+            ProbForm::Quantile {
+                measure: BoundedMeasure::Elapsed { .. },
+                ..
+            }
+        ) && super::route::every_delay_given(system, claim))
+}
+
+#[implements("FR-877-AC-8", "FR-877-AC-15")]
+fn free_elapsed_claim(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool {
+    matches!(
+        claim.form,
+        ProbForm::Quantile {
+            measure: BoundedMeasure::Elapsed { .. },
+            ..
+        }
+    ) && system.input().probabilistic.delays().iter().all(|delay| {
+        !claim
+            .subject
+            .owns_operation(delay.operation().model(), delay.operation().key())
+    })
+}
+
+/// Whether the form is a plain deadline monitor: one `eventually`, `until` or
+/// `always` over a window opening at zero (FR-196 "Idle tail of a plain
+/// deadline monitor"). A window not opening at zero keeps the grid walk.
+fn plain_form(form: &Form<'_>) -> bool {
+    matches!(form, Form::Deadline { lower, .. } if lower.numerator().as_big().is_zero())
 }
 
 /// A rational time constant as a count of digital units.
@@ -718,21 +2055,42 @@ fn units(value: &Rational, scale: u64) -> Option<u64> {
     remainder.is_zero().then(|| quotient.to_u64()).flatten()
 }
 
-/// Each clock place's cap: one plus its clock's largest scaled compared
-/// constant (FR-196 "Canonical probability product key").
-fn caps_of(timed: &TimedSystem<'_, '_>, scale: &u64) -> Result<Vec<u64>, ProductRefusal> {
-    let mut largest: BTreeMap<fsl_semantics::check::ClockId, u64> = BTreeMap::new();
+/// Each clock place's cap: one plus the largest scaled constant its value is
+/// compared with, in its clock field or in one a collection write carries it
+/// into (FR-196 "Canonical probability product key").
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
+fn caps_of(
+    timed: &TimedSystem<'_, '_>,
+    form: &Form<'_>,
+    scale: &u64,
+) -> Result<Vec<u64>, ProductRefusal> {
+    let mut largest = vec![0_u64; timed.model().clocks().len()];
     for constraint in model_constraints(timed) {
         let constant = units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
-        let entry = largest.entry(constraint.clock()).or_insert(0);
+        let entry = largest
+            .get_mut(constraint.clock().index())
+            .ok_or_else(|| fault("clock-field-exists"))?;
         *entry = (*entry).max(constant);
     }
+    for (_, predicate) in form.reads() {
+        for part in predicate.clock_parts().into_iter().flatten() {
+            for constraint in part.clocks() {
+                let constant =
+                    units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
+                let entry = largest
+                    .get_mut(constraint.clock().index())
+                    .ok_or_else(|| fault("clock-field-exists"))?;
+                *entry = (*entry).max(constant);
+            }
+        }
+    }
+    timed.raise_by_carries(&mut largest);
     timed
         .places()
         .iter()
         .map(|place| {
             largest
-                .get(&place.clock())
+                .get(place.clock().index())
                 .copied()
                 .unwrap_or(0)
                 .checked_add(1)
@@ -747,6 +2105,21 @@ enum Tail {
     Running,
     IdleReady,
     IdleDelayed,
+    /// A region product's decided tail-entry state (FR-196 item 1).
+    IdleEntry,
+}
+
+/// Whether `monitor` has decided its claim, so that its state is terminal.
+fn monitor_decided(monitor: Option<&MonitorState>) -> bool {
+    match monitor {
+        Some(MonitorState::Deadline { phase, .. }) => *phase != DeadlinePhase::Pending,
+        Some(MonitorState::Measure { phase, .. }) => matches!(
+            phase,
+            MeasurePhase::Complete | MeasurePhase::Censored | MeasurePhase::Unactivated
+        ),
+        Some(MonitorState::Fraction { remaining }) => *remaining == 0,
+        _ => false,
+    }
 }
 
 /// A digital timed state.
@@ -754,52 +2127,25 @@ enum Tail {
 struct DState {
     model: ModelSimState,
     clocks: Vec<u64>,
+    /// A boundary-region corner for expected-elapsed claims. The model reads
+    /// `clocks` at its region representative; this vector records the closure
+    /// vertex carried by the boundary-region product key.
+    corner: Option<Vec<u64>>,
     deadline: Option<u64>,
     tail: Tail,
-    timed_history: Option<Vec<TimedObservation>>,
-}
-
-struct FormulaTraceLetters<'a> {
-    formula: &'a fsl_semantics::check::CheckedTemporalFormula,
-    history: &'a [TimedObservation],
-}
-
-impl TemporalLetters for FormulaTraceLetters<'_> {
-    fn activation(
-        &mut self,
-        _position: TemporalPosition,
-        _meter: &mut filament_exact::Meter,
-    ) -> Result<AtomReading, LetterStop> {
-        Ok(AtomReading::True)
-    }
-
-    fn atom(
-        &mut self,
-        atom: FormulaNodeId,
-        position: TemporalPosition,
-        _meter: &mut filament_exact::Meter,
-    ) -> Result<AtomReading, LetterStop> {
-        let values_before = self
-            .formula
-            .formula()
-            .nodes()
-            .iter()
-            .take(atom.index())
-            .filter(|node| matches!(node, FormulaNode::Holds { .. }))
-            .count();
-        let position = usize::try_from(position.index()).map_err(|_| LetterStop::Refused)?;
-        let value = self
-            .history
-            .get(position)
-            .and_then(|observation| observation.values.get(values_before))
-            .copied()
-            .ok_or(LetterStop::Refused)?;
-        Ok(if value {
-            AtomReading::True
-        } else {
-            AtomReading::False
-        })
-    }
+    /// At a tie decision state (FR-204 "Ties under every scheduler"), the
+    /// tied identities not yet applied that are still enabled; empty
+    /// elsewhere.
+    tied: Vec<ScheduledIdentity>,
+    /// A window form's residual (FR-196 "Timed window monitor key"); `None`
+    /// for every other form. In a product state its obligation clocks and
+    /// the model clocks are packed together: an open clock's grid value is
+    /// its integer part times the grid plus its fraction class, the rank of
+    /// its fraction among the model and obligation clocks.
+    residual: Option<Residual<()>>,
+    /// A time-window measure's phase and amount or sums; its window clock is
+    /// `deadline`. `None` for every other form.
+    window: Option<WindowControl>,
 }
 
 /// What a discrete model state offers, computed once per state.
@@ -817,7 +2163,15 @@ struct EnabledDraw<'local> {
     random: Vec<Value>,
     probability: Rational,
     rewards: Vec<(Identifier, Value)>,
-    posts: Vec<(ModelSimState, Vec<u64>)>,
+    posts: Vec<EnabledPost>,
+}
+
+/// One timed post-state and the checked clock effects that produced it.
+struct EnabledPost {
+    model: ModelSimState,
+    clocks: Vec<u64>,
+    resets: Vec<usize>,
+    carries: Vec<(usize, usize)>,
 }
 
 /// A scheduled identity enabled at a digital state.
@@ -828,6 +2182,9 @@ struct Enabled<'local> {
 
 struct Resolution {
     successors: Vec<DState>,
+    /// A window measure's weight of the resolved step, from the draw's
+    /// rewards.
+    step_weight: Option<Rational>,
 }
 
 struct Node {
@@ -844,6 +2201,7 @@ struct Target {
     state: DState,
     truths: Vec<bool>,
     resolution: Option<Resolution>,
+    trace_step: Option<TraceStep>,
 }
 
 #[derive(Clone)]
@@ -851,6 +2209,18 @@ struct TraceStep {
     action: Option<ScheduledIdentity>,
     draw: Option<Vec<Value>>,
     probability: Rational,
+    elapsed_ticks: u64,
+    chain: Vec<TraceHop>,
+}
+
+#[derive(Clone)]
+struct TraceHop {
+    action: ScheduledIdentity,
+    draw: Vec<Value>,
+    probability: Rational,
+    elapsed_ticks: u64,
+    reached: DState,
+    target: Option<ProbKey>,
 }
 
 struct Planned {
@@ -870,21 +2240,16 @@ struct DelayMove<'a> {
     state: &'a DState,
     choice: ProductAction,
     delayed: (Vec<u64>, Option<u64>),
+    corner: Option<Vec<u64>>,
     tail: Tail,
     elapsed_ticks: u64,
     planned: &'a [Planned],
     omit_unchanged: bool,
 }
 
-enum ClockKey {
-    Digital(DigitalClockKey),
-    Region(RegionClockKey),
-}
-
-enum DeadlineKey {
-    Digital(DigitalDeadlineKey),
-    Region(RegionDeadlineKey),
-}
+/// The size of [`Halt`], which the build's size test reads.
+#[cfg(test)]
+pub(super) const HALT_BYTES: usize = std::mem::size_of::<Halt>();
 
 enum Halt {
     Refusal(ProductRefusal),
@@ -958,65 +2323,168 @@ impl Iterator for Odometer {
     }
 }
 
+/// A visitor of one ordering: its probability, identities and choice factors.
+type OrderingVisit<'v> = dyn FnMut(Rational, &[ScheduledIdentity], &[Rational]) -> Step<()> + 'v;
+
+/// One ordering of tied identities with each choice's factor.
+struct TieOrder<'o> {
+    identities: &'o [ScheduledIdentity],
+    factors: &'o [Rational],
+}
+
 /// Visit every ordering of the tied identities (each with its operation's
 /// workload weight) with its probability times `probability`: drawing without
 /// replacement by the operations' weights, and uniformly within an operation
 /// (ADR-026 SD-3). One ordering is held at a time, so a visitor that checks
 /// the transition budget bounds the work done before it stops.
+///
+/// The draws are an odometer: one [`TiePosition`] per position of the
+/// current ordering drawn so far, each with its cursor over the operations
+/// and the identities still undrawn, so any number of tied identities
+/// enumerates in constant native stack. The orderings, their probabilities
+/// and factors, and the point where an error stops the enumeration are those
+/// of drawing each position in turn: operations by first appearance among the
+/// undrawn identities, then that operation's undrawn identities in tie order.
+#[implements("FR-204-AC-18", "FR-204-AC-19", "FR-204-AC-20")]
 fn each_ordering(
     tied: &[(ScheduledIdentity, Rational)],
     probability: Rational,
     prefix: &mut Vec<ScheduledIdentity>,
-    visit: &mut dyn FnMut(Rational, &[ScheduledIdentity]) -> Step<()>,
+    factors: &mut Vec<Rational>,
+    visit: &mut OrderingVisit<'_>,
 ) -> Step<()> {
     if tied.is_empty() {
-        return visit(probability, prefix);
+        return visit(probability, prefix, factors);
     }
-    let mut operations: Vec<(&str, &Rational, u64)> = Vec::new();
-    for (identity, weight) in tied {
-        match operations
-            .iter_mut()
-            .find(|(name, _, _)| *name == identity.operation)
-        {
-            Some((_, _, count)) => *count += 1,
-            None => operations.push((identity.operation.as_str(), weight, 1)),
+    let mut drawn = vec![false; tied.len()];
+    let mut positions = vec![TiePosition::open(tied, &drawn, probability)];
+    while let Some(position) = positions.last_mut() {
+        if let Some(index) = position.chosen.take() {
+            factors.pop();
+            prefix.pop();
+            drawn[index] = false;
         }
-    }
-    // FR-187: the draw weights are fsl-eval's, shared with `weighted_steps`.
-    let effective =
-        fsl_eval::simulation::model::draw_weights(operations.iter().map(|(_, weight, _)| *weight));
-    let total = effective
-        .iter()
-        .flatten()
-        .fold(zero(), |sum, weight| sum.add(weight));
-    for ((name, _, count), weight) in operations.iter().zip(effective) {
-        let Some(weight) = weight else {
+        let Some((index, each)) = position.next(tied, &drawn)? else {
+            positions.pop();
             continue;
         };
-        let each = weight
-            .div(&total)
-            .and_then(|share| {
-                share.div(&Rational::from_integer(Integer::from_big(BigInt::from(
-                    *count,
-                ))))
-            })
-            .ok_or_else(|| fault("workload-weights-sum"))?;
-        for (index, (identity, _)) in tied.iter().enumerate() {
-            if identity.operation != *name {
-                continue;
-            }
-            let rest: Vec<(ScheduledIdentity, Rational)> = tied
-                .iter()
-                .enumerate()
-                .filter(|(position, _)| *position != index)
-                .map(|(_, entry)| entry.clone())
-                .collect();
-            prefix.push(identity.clone());
-            each_ordering(&rest, probability.mul(&each), prefix, visit)?;
-            prefix.pop();
+        let probability = position.probability.mul(&each);
+        position.chosen = Some(index);
+        drawn[index] = true;
+        prefix.push(tied[index].0.clone());
+        factors.push(each);
+        if positions.len() == tied.len() {
+            visit(probability, prefix, factors)?;
+        } else {
+            positions.push(TiePosition::open(tied, &drawn, probability));
         }
     }
     Ok(())
+}
+
+/// One position of an ordering in [`each_ordering`]: the probability of the
+/// identities drawn before it, the operations among the identities still
+/// undrawn, and where the next draw of this position resumes.
+struct TiePosition<'t> {
+    probability: Rational,
+    /// Each operation by first appearance among the undrawn identities, with
+    /// its effective draw weight (`None` is never drawn) and its count.
+    operations: Vec<(&'t str, Option<Rational>, u64)>,
+    total: Rational,
+    /// The operation being drawn and its per-identity share, once computed.
+    operation: usize,
+    each: Option<Rational>,
+    /// The tie position from which the next identity of the operation is
+    /// sought.
+    from: usize,
+    /// The identity this position holds while the later positions are drawn.
+    chosen: Option<usize>,
+}
+
+impl<'t> TiePosition<'t> {
+    fn open(
+        tied: &'t [(ScheduledIdentity, Rational)],
+        drawn: &[bool],
+        probability: Rational,
+    ) -> Self {
+        let mut operations: Vec<(&str, &Rational, u64)> = Vec::new();
+        for ((identity, weight), _) in tied.iter().zip(drawn).filter(|(_, drawn)| !**drawn) {
+            match operations
+                .iter_mut()
+                .find(|(name, _, _)| *name == identity.operation)
+            {
+                Some((_, _, count)) => *count += 1,
+                None => operations.push((identity.operation.as_str(), weight, 1)),
+            }
+        }
+        // FR-187: the draw weights are fsl-eval's, shared with `weighted_steps`.
+        let effective = fsl_eval::simulation::model::draw_weights(
+            operations.iter().map(|(_, weight, _)| *weight),
+        );
+        let total = effective
+            .iter()
+            .flatten()
+            .fold(zero(), |sum, weight| sum.add(weight));
+        Self {
+            probability,
+            operations: operations
+                .into_iter()
+                .zip(effective)
+                .map(|((name, _, count), weight)| (name, weight, count))
+                .collect(),
+            total,
+            operation: 0,
+            each: None,
+            from: 0,
+            chosen: None,
+        }
+    }
+
+    /// The next identity this position draws and its factor, or `None` once
+    /// every operation's identities were drawn here.
+    ///
+    /// # Errors
+    ///
+    /// The `workload-weights-sum` fault, when an operation's share does not
+    /// divide; raised when that operation's turn comes, as drawing it would.
+    fn next(
+        &mut self,
+        tied: &[(ScheduledIdentity, Rational)],
+        drawn: &[bool],
+    ) -> Step<Option<(usize, Rational)>> {
+        while let Some((name, weight, count)) = self.operations.get(self.operation) {
+            let name: &'t str = name;
+            let each = match (weight, &self.each) {
+                (None, _) => {
+                    self.operation += 1;
+                    continue;
+                }
+                (Some(_), Some(each)) => each.clone(),
+                (Some(weight), None) => {
+                    let each = weight
+                        .div(&self.total)
+                        .and_then(|share| {
+                            share.div(&Rational::from_integer(Integer::from_big(BigInt::from(
+                                *count,
+                            ))))
+                        })
+                        .ok_or_else(|| fault("workload-weights-sum"))?;
+                    self.each = Some(each.clone());
+                    each
+                }
+            };
+            let found = (self.from..tied.len())
+                .find(|&index| !drawn[index] && tied[index].0.operation == name);
+            if let Some(index) = found {
+                self.from = index + 1;
+                return Ok(Some((index, each)));
+            }
+            self.operation += 1;
+            self.each = None;
+            self.from = 0;
+        }
+        Ok(None)
+    }
 }
 
 /// The digital states reached by successive unit delays from a state: index
@@ -1028,6 +2496,7 @@ struct Trajectory {
 }
 
 struct Builder<'r, 'a, 'c> {
+    claim: &'c CheckedProbabilisticClaim,
     system: &'r ModelSystem<'a>,
     timed: TimedSystem<'r, 'a>,
     workload: Option<&'r Workload>,
@@ -1036,7 +2505,16 @@ struct Builder<'r, 'a, 'c> {
     base_scale: u64,
     subdivisions: u64,
     caps: Vec<u64>,
-    bindings: Vec<(Option<ModelInstance>, Option<ObjectReference>)>,
+    bindings: Vec<ProductBinding>,
+    /// Whether quiescent states take `EnterIdleTail` (plain deadline, region).
+    plain_tail: bool,
+    /// Whether the claim's bound makes the scheduler maximise acceptance.
+    maximise: bool,
+    /// A window form's formula in negation normal form, its interval ends
+    /// in units of the plain LCD scale.
+    window_formula: Option<residual::Formula>,
+    /// `exact_prob.max_clocks`, checked at every state of a window form.
+    max_clocks: u64,
     max_states: usize,
     max_transitions: usize,
     cancel: &'r Cancel,
@@ -1044,12 +2522,44 @@ struct Builder<'r, 'a, 'c> {
     nodes: Vec<Node>,
     index: BTreeMap<ProbKey, usize>,
     pending_keys: BTreeSet<ProbKey>,
-    readings: BTreeMap<(usize, Vec<u8>), Vec<bool>>,
+    readings: BTreeMap<(usize, Vec<u8>), Vec<fsl_eval::simulation::model::TimedReading>>,
     edges: Vec<ProbEdge>,
     zero_delay: Vec<bool>,
     queue: VecDeque<usize>,
     decisions: bool,
     time_locked: Vec<usize>,
+    /// FR-196's reward descriptor of a window measure's reward.
+    window_reward: Option<(JsonValue, JsonValue)>,
+    /// The window reward of each step of the chain the next `arrive` reads,
+    /// one per landed model state (FR-204: each tied identity's own step).
+    step_weights: Option<Vec<Rational>>,
+    partial: bool,
+    omitted: Vec<(usize, super::build::OmittedEdge)>,
+    /// Kept observation edges that hit the MeanTime goal, including no-ops.
+    observed_goals: Vec<usize>,
+    /// Optional roots supplied by the on-each timed-window adapter.
+    start_states: Option<Vec<TimedState>>,
+    /// Stop at each first activation and return the reachable frontier.
+    activation_frontier: bool,
+    symbolic_elapsed: bool,
+    lattice_elapsed: bool,
+    /// The lattice walk probing for an undefined read after the symbolic walk
+    /// refused: it keeps the symbolic walk's work charge and byte cap.
+    lattice_probe: bool,
+    source_mode: bool,
+    source_graph: Option<Rc<elapsed_region::SourceGraph>>,
+    working_bytes: Rc<Cell<u64>>,
+    max_working_bytes: u64,
+    largest_key_bytes: u64,
+}
+
+/// One `over` binding and, for an `on each` claim, its activation object.
+#[derive(Clone)]
+pub(super) struct ProductBinding {
+    pub(super) instance: Option<ModelInstance>,
+    pub(super) reference: Option<ObjectReference>,
+    pub(super) each: Option<ObjectReference>,
+    pub(super) activation_binding: Option<ModelInstance>,
 }
 
 fn timed_refusal(stop: TimedStop) -> Halt {
@@ -1060,19 +2570,115 @@ fn timed_refusal(stop: TimedStop) -> Halt {
 }
 
 impl<'c> Builder<'_, '_, 'c> {
+    #[implements("FR-1042-AC-11", "FR-201-AC-88")]
     fn run(mut self) -> Result<ProbBuild, ProductRefusal> {
         match self.explore() {
-            Ok(initial) => self.finish(initial).map(ProbBuild::Built),
+            Ok(initial) => {
+                if self.partial {
+                    let omitted = std::mem::take(&mut self.omitted);
+                    let observed_goals = std::mem::take(&mut self.observed_goals);
+                    let product = match self.finish(initial) {
+                        Err(ProductRefusal::ZeroWeightWindow { path }) => {
+                            return Ok(ProbBuild::Undefined(*path));
+                        }
+                        other => other?,
+                    };
+                    let lower_product =
+                        super::build::lower_completion(&product, omitted, &observed_goals);
+                    Ok(ProbBuild::Partial {
+                        product,
+                        lower_product,
+                    })
+                } else {
+                    match self.finish(initial) {
+                        Ok(product) => Ok(ProbBuild::Built(product)),
+                        Err(ProductRefusal::ZeroWeightWindow { path }) => {
+                            Ok(ProbBuild::Undefined(*path))
+                        }
+                        Err(refusal) => Err(refusal),
+                    }
+                }
+            }
             Err(Halt::Refusal(refusal)) => Err(refusal),
             Err(Halt::Undefined(path)) => Ok(ProbBuild::Undefined(*path)),
         }
     }
 
+    #[implements("FR-204-AC-57")]
+    fn run_activation_frontier(mut self) -> Result<ProbBuild, ProductRefusal> {
+        let initial = match self.explore() {
+            Ok(initial) => initial,
+            Err(Halt::Refusal(refusal)) => return Err(refusal),
+            Err(Halt::Undefined(path)) => {
+                return Ok(ProbBuild::Undefined(*path));
+            }
+        };
+        let roots = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.state.window.is_some())
+            .map(|(index, node)| {
+                let binding = self.binding_of(index).map_err(|halt| match halt {
+                    Halt::Refusal(refusal) => refusal,
+                    Halt::Undefined(_) => fault("activation-root-binding-exists"),
+                })?;
+                let mut prefix_state = node.state.clone();
+                prefix_state.deadline = None;
+                prefix_state.window = None;
+                let key = self
+                    .certificate_key(&prefix_state, binding, None, None)
+                    .map_err(|halt| match halt {
+                        Halt::Refusal(refusal) => refusal,
+                        Halt::Undefined(_) => fault("activation-root-certificate-key-exists"),
+                    })?;
+                Ok(crate::exact_probabilistic::TimedActivationRoot {
+                    initial: node.initial,
+                    state: TimedState::new(
+                        node.state.model.clone(),
+                        self.valuation(&node.state.clocks)
+                            .map_err(|halt| match halt {
+                                Halt::Refusal(refusal) => refusal,
+                                Halt::Undefined(_) => {
+                                    fault("activation-root-clock-valuation-exists")
+                                }
+                            })?,
+                    ),
+                    key,
+                    id: ProbStateId(index),
+                })
+            })
+            .collect::<Result<Vec<_>, ProductRefusal>>()?;
+        let mut product = self.finish(initial)?;
+        for root in &roots {
+            product
+                .states
+                .get_mut(root.id.index())
+                .ok_or_else(|| fault("activation-root-state-exists"))?
+                .certificate_state = Some(root.key.clone());
+        }
+        Ok(ProbBuild::ActivationFrontier { product, roots })
+    }
+
+    #[implements("FR-877-AC-10")]
     fn poll(&self) -> Step<()> {
         if self.cancel.poll() {
             if let Some(cause) = self.cancel.cause() {
                 return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
             }
+        }
+        if self.symbolic_elapsed || self.lattice_probe {
+            self.system
+                .fresh_meter()
+                .charge(
+                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
+                        .work(Integer::one()),
+                )
+                .map_err(|error| {
+                    Halt::from(ProductRefusal::PredicateRefused(
+                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
+                    ))
+                })?;
         }
         Ok(())
     }
@@ -1082,6 +2688,31 @@ impl<'c> Builder<'_, '_, 'c> {
             limit,
             value: u64::try_from(value).unwrap_or(u64::MAX),
         }))
+    }
+
+    #[implements("FR-877-AC-10")]
+    fn check_working_bytes(&self, extra: u64) -> Step<()> {
+        if (self.symbolic_elapsed || self.lattice_probe)
+            && self
+                .working_bytes
+                .get()
+                .checked_add(extra)
+                .is_none_or(|bytes| bytes > self.max_working_bytes)
+        {
+            return Err(ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: self.max_working_bytes,
+            })
+            .into());
+        }
+        Ok(())
+    }
+
+    #[implements("FR-877-AC-10")]
+    fn edge_working_bytes(&self) -> u64 {
+        u64::try_from(std::mem::size_of::<ProbEdge>() + std::mem::size_of::<Planned>())
+            .unwrap_or(u64::MAX)
+            .saturating_add(self.largest_key_bytes.saturating_mul(2))
     }
 
     // -- digital arithmetic ------------------------------------------------
@@ -1114,32 +2745,180 @@ impl<'c> Builder<'_, '_, 'c> {
         units(bound, self.scale).ok_or_else(|| fault("constant-scales").into())
     }
 
+    #[implements("FR-204-AC-21")]
+    #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn deadline_bound(&self) -> Step<Option<u64>> {
+        if self.source_mode {
+            return Ok((!self.lattice_elapsed).then_some(self.subdivisions));
+        }
         match &self.form {
             Form::Deadline { bound, .. } => self.bound_units(bound).map(Some),
-            Form::TimedTrace { horizon, .. } => self.bound_units(horizon).map(Some),
-            Form::NestedDeadline {
-                outer_upper,
-                inner_upper,
-                ..
-            } => self.bound_units(&outer_upper.add(inner_upper)).map(Some),
             Form::Elapsed { window, .. } => self.bound_units(window).map(Some),
-            Form::MeanTime { .. } | Form::Labels(_) => Ok(None),
+            Form::Window(window) => window
+                .horizon
+                .elapsed()
+                .map(|horizon| self.bound_units(horizon).map(Some))
+                .unwrap_or(Ok(None)),
+            Form::WindowFormula { .. } | Form::MeanTime { .. } | Form::Labels(_) => Ok(None),
         }
     }
 
+    #[implements("FR-204-AC-21")]
     fn deadline_lower(&self) -> Step<Option<u64>> {
         match &self.form {
             Form::Deadline { lower, .. } => self.bound_units(lower).map(Some),
-            Form::TimedTrace { .. } => Ok(Some(0)),
             _ => Ok(None),
         }
     }
 
+    // -- the window monitor (FR-196 "Timed window monitor key") --------------
+
+    fn formula(&self) -> Step<&residual::Formula> {
+        self.window_formula
+            .as_ref()
+            .ok_or_else(|| fault("a-window-form-has-its-formula").into())
+    }
+
+    /// The model clocks at grid values `clocks` as region places whose open
+    /// class is the grid fraction, saturated from the cap on. The window
+    /// monitor's normal form ranks these fractions together with the
+    /// obligation clocks'.
+    fn tick_places(&self, clocks: &[u64]) -> Vec<ClockPlace> {
+        let parts = self.subdivisions;
+        clocks
+            .iter()
+            .zip(&self.caps)
+            .map(|(value, cap)| {
+                if value >= cap {
+                    ClockPlace::Saturated
+                } else if value % parts == 0 {
+                    ClockPlace::Integer(value / parts)
+                } else {
+                    ClockPlace::Open {
+                        integer: value / parts,
+                        class: u32::try_from(value % parts).unwrap_or(u32::MAX),
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// The grid values of `places`: an open clock at its integer part times
+    /// the grid plus its class; a saturated clock keeps its value in `clocks`.
+    fn place_ticks(&self, places: &[ClockPlace], clocks: &[u64]) -> Vec<u64> {
+        let parts = self.subdivisions;
+        places
+            .iter()
+            .zip(clocks)
+            .map(|(place, value)| match place {
+                ClockPlace::Integer(integer) => integer.saturating_mul(parts),
+                ClockPlace::Open { integer, class } => integer
+                    .saturating_mul(parts)
+                    .saturating_add(u64::from(*class)),
+                ClockPlace::Saturated => *value,
+            })
+            .collect()
+    }
+
+    /// FR-196 "Delay" then "Read a position": the residual `source` of the
+    /// state a move leaves, its obligation clocks moved by `elapsed` grid
+    /// ticks with expiry, then read at each position of `letters`, in normal
+    /// form. `reached` takes the residual, and its model clocks are packed
+    /// with the obligation clocks: each fraction moved to its rank among
+    /// them, so that grid and key agree on every class.
+    #[implements("FR-204-AC-21", "FR-196-AC-19")]
+    fn residual_after(
+        &self,
+        source: &Residual<()>,
+        reached: &mut DState,
+        letters: &[Vec<bool>],
+        elapsed: u64,
+    ) -> Step<()> {
+        let formula = self.formula()?;
+        let parts = self.subdivisions;
+        let mut places = self.tick_places(&reached.clocks);
+        let mut residual =
+            residual::advance(formula, &mut places, source.clone(), &mut |obligation| {
+                let ticks = obligation
+                    .place
+                    .integer
+                    .saturating_mul(parts)
+                    .saturating_add(u64::from(obligation.place.class))
+                    .saturating_add(elapsed);
+                residual::Place {
+                    integer: ticks / parts,
+                    class: u32::try_from(ticks % parts).unwrap_or(u32::MAX),
+                }
+            });
+        for truths in letters {
+            let letter = |atom: usize| truths.get(atom).copied().unwrap_or(false);
+            residual = residual::read(formula, &mut places, residual, &letter, &());
+        }
+        reached.clocks = self.place_ticks(&places, &reached.clocks);
+        self.admit_clocks(&residual)?;
+        reached.residual = Some(residual);
+        Ok(())
+    }
+
+    /// FR-922: a window form's state holds its model clocks and its
+    /// obligation clocks; more than `exact_prob.max_clocks` stops the build.
+    #[implements("FR-922-AC-8")]
+    fn admit_clocks(&self, residual: &Residual<()>) -> Step<()> {
+        let clocks = residual::clock_count(self.timed.places().len(), residual);
+        if u64::try_from(clocks).unwrap_or(u64::MAX) > self.max_clocks {
+            return Err(ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::ExactProbMaxClocks,
+                value: self.max_clocks,
+            })
+            .into());
+        }
+        Ok(())
+    }
+
+    /// The fraction classes of `state`'s obligation clocks.
+    fn obligation_fractions(&self, state: &DState) -> Vec<u64> {
+        let mut found = Vec::new();
+        if let Some(residual) = &state.residual {
+            residual.obligations(&mut found);
+        }
+        found
+            .into_iter()
+            .map(|obligation| u64::from(obligation.place.class))
+            .collect()
+    }
+
+    /// Read back the window member of a key the producer writes (FR-196
+    /// "Timed window monitor key"): the residual is in normal form, and the
+    /// fraction classes of the model clocks `clocks` and the obligation
+    /// clocks together are `1..=K` with no gap.
+    #[implements("FR-196-AC-19")]
+    fn check_window_key(&self, state: &DState, clocks: &[RegionClock]) -> Step<()> {
+        let Some(residual) = &state.residual else {
+            return Ok(());
+        };
+        let classes: Vec<u32> = clocks
+            .iter()
+            .map(|clock| match clock.place {
+                ClockPlace::Open { class, .. } => class,
+                ClockPlace::Integer(_) | ClockPlace::Saturated => 0,
+            })
+            .collect();
+        let formula = self.formula()?;
+        let member = residual::encode(residual);
+        let read = residual::read_key(formula, &member, &classes);
+        quire_canonical::drop_value(member);
+        read.map(|_| ())
+            .map_err(|_| fault("a-window-key-reads-back-in-normal-form").into())
+    }
+
+    #[implements("FR-196-AC-21")]
     fn local(&mut self, model: &ModelSimState) -> Step<Rc<Local>> {
         let (key, _) = self
             .system
-            .state_key(model)
+            .state_key(
+                model,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| fault("state-key-encodes"))?;
         if let Some(known) = self.locals.get(&key) {
             return Ok(Rc::clone(known));
@@ -1148,11 +2927,35 @@ impl<'c> Builder<'_, '_, 'c> {
         let actions = match self.system.actions(model) {
             Ok(Ok(actions)) => actions,
             Ok(Err(undecided)) => {
-                return Err(ProductRefusal::UndecidedSuccessor(undecided).into());
+                return Err(ProductRefusal::UndecidedSuccessor(Box::new(undecided)).into());
             }
             Err(stop) => return Err(ProductRefusal::Expansion(stop).into()),
         };
-        let steps = self.timed.guarded_steps(model).map_err(timed_refusal)?;
+        let steps = self.timed.guarded_steps(model).map_err(|stop| match stop {
+            // An undefined or refused step guard leaves the state's
+            // successors not exactly known (ADR-018 UE-6 / V-6); the exact
+            // route's refutation of an undefined guard is its own ticket's.
+            TimedStop::Undefined(_) => {
+                ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
+                    state: StateKey::from_canonical_bytes(key.clone()),
+                    undefined: None,
+                }))
+                .into()
+            }
+            TimedStop::Undecided(reading)
+                if matches!(
+                    reading.site,
+                    fsl_eval::simulation::model::TimedSite::Guard { .. }
+                ) =>
+            {
+                ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
+                    state: StateKey::from_canonical_bytes(key.clone()),
+                    undefined: None,
+                }))
+                .into()
+            }
+            stop => timed_refusal(stop),
+        })?;
         let invariants = self.timed.invariants(model).map_err(timed_refusal)?;
         let urgent = self.timed.is_urgent(model).map_err(timed_refusal)?;
         let local = Rc::new(Local {
@@ -1191,6 +2994,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// The scheduled identities enabled at `clocks` with their enabled
     /// post-states (ADR-026 TS-2 with integer clocks).
+    #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn enabled<'local>(
         &mut self,
         local: &'local Local,
@@ -1218,12 +3022,25 @@ impl<'c> Builder<'_, '_, 'c> {
                     {
                         continue;
                     }
+                    if self.symbolic_elapsed && !step.carries().is_empty() {
+                        return Err(ProductRefusal::TimedFormShape {
+                            span: self.claim.span,
+                            claim: self.claim.occurrence().cloned(),
+                            member: self.claim.timed_form_member_path(),
+                        }
+                        .into());
+                    }
                     let reset = step.reset(&valuation);
                     let after = self.local(post)?;
                     if !after.invariants.iter().all(|bound| bound.holds(&reset)) {
                         continue;
                     }
-                    posts.push((post.clone(), self.digital(&reset)?));
+                    posts.push(EnabledPost {
+                        model: post.clone(),
+                        clocks: self.digital(&reset)?,
+                        resets: step.resets().iter().map(|(place, _)| *place).collect(),
+                        carries: step.carries().to_vec(),
+                    });
                 }
                 draws.push(EnabledDraw {
                     transition: &draw.transition,
@@ -1239,16 +3056,23 @@ impl<'c> Builder<'_, '_, 'c> {
             if let Some(blocked) = draws.iter().find(|draw| draw.posts.is_empty()) {
                 let (_, state) = self
                     .system
-                    .state_key(model)
+                    .state_key(
+                        model,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map_err(|_| fault("state-key-encodes"))?;
-                return Err(ProductRefusal::NotMarkov(Box::new(NotMarkov {
-                    state,
-                    transition: action.identity.clone(),
-                    drawn_transition: blocked.transition.clone(),
-                    random: blocked.random.clone(),
-                    post_states: 0,
-                    post_state_examples: Vec::new(),
-                }))
+                return Err(crate::analyze::reference_output::not_markov(
+                    self.system,
+                    Box::new(NotMarkov {
+                        state,
+                        transition: action.identity.clone(),
+                        drawn_transition: blocked.transition.clone(),
+                        random: blocked.random.clone(),
+                        post_states: 0,
+                        post_state_examples: Vec::new(),
+                    }),
+                    self.cancel,
+                )
                 .into());
             }
             found.push(Enabled {
@@ -1261,13 +3085,16 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// Retain model-state evidence from the actual filtered draw. Filtering
     /// preserves the source draw's distinct canonical model-state order.
-    fn not_markov_post_keys(&self, posts: &[(ModelSimState, Vec<u64>)]) -> Step<Vec<StateKey>> {
+    fn not_markov_post_keys(&self, posts: &[EnabledPost]) -> Step<Vec<StateKey>> {
         let mut keys: Vec<StateKey> = Vec::with_capacity(posts.len().min(2));
-        for (model, _) in posts.iter().take(2) {
+        for post in posts.iter().take(2) {
             self.poll()?;
             let (_, key) = self
                 .system
-                .state_key(model)
+                .state_key(
+                    &post.model,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| fault("state-key-encodes"))?;
             if keys.last().is_some_and(|previous| previous >= &key) {
                 return Err(fault("filtered-post-model-keys-are-distinct-and-ordered").into());
@@ -1279,6 +3106,10 @@ impl<'c> Builder<'_, '_, 'c> {
 
     // -- keys and truths ---------------------------------------------------
 
+    #[implements("FR-196-AC-6", "FR-196-AC-10")]
+    #[implements("FR-201-AC-81")]
+    #[implements("FR-877-AC-9", "FR-877-AC-10")]
+    #[implements("FR-204-AC-55", "FR-204-AC-56")]
     fn key_of(
         &self,
         state: &DState,
@@ -1286,22 +3117,105 @@ impl<'c> Builder<'_, '_, 'c> {
         monitor: Option<MonitorState>,
         pending: Option<Pending>,
     ) -> Step<ProbKey> {
+        if self.symbolic_elapsed
+            && (self.timed.live_clocks(&state.model)
+                != u64::try_from(self.caps.len()).unwrap_or(u64::MAX)
+                || self
+                    .timed
+                    .places()
+                    .iter()
+                    .any(|place| !self.timed.live(place, &state.model)))
+        {
+            return Err(ProductRefusal::TimedFormShape {
+                span: self.claim.span,
+                claim: self.claim.occurrence().cloned(),
+                member: self.claim.timed_form_member_path(),
+            }
+            .into());
+        }
         let certificate_state = self.certificate_key(state, binding, monitor, pending.as_ref())?;
+        // A window fraction keeps its exact sums in the product key, read as
+        // its terminal value `t/T` (FR-920).
+        let accumulator = match (&self.form, &state.window) {
+            (Form::Window(window), Some(WindowControl::Interval { phase, amount })) => {
+                let activated =
+                    !matches!(phase, IntervalPhase::Inactive | IntervalPhase::Unactivated);
+                let amount = if *phase == IntervalPhase::Censored {
+                    fsl_eval::probabilistic::Amount::Censored
+                } else {
+                    match amount {
+                        super::window::Amount::Exact(value) => {
+                            fsl_eval::probabilistic::Amount::Exact(value.clone())
+                        }
+                        super::window::Amount::AboveBound => {
+                            fsl_eval::probabilistic::Amount::AboveBound
+                        }
+                    }
+                };
+                Some(match &window.measure {
+                    WindowMeasure::Steps { .. } => super::Accumulator::Steps { activated, amount },
+                    WindowMeasure::Accumulate { .. } => {
+                        super::Accumulator::Reward { activated, amount }
+                    }
+                    WindowMeasure::Fraction { .. } => {
+                        return Err(fault("window-interval-control-is-no-fraction").into());
+                    }
+                })
+            }
+            (
+                Form::Window(_),
+                Some(WindowControl::Fraction {
+                    weighted, total, ..
+                }),
+            ) => Some(super::Accumulator::WeightedFraction {
+                true_sum: weighted.clone(),
+                total_sum: total.clone(),
+            }),
+            _ => None,
+        };
         Ok(ProbKey {
-            binding: self.bindings[binding].0.clone(),
+            binding: self.bindings[binding].instance.clone(),
+            activation_binding: self.bindings[binding].activation_binding.clone(),
             model: certificate_state.as_bytes().to_vec(),
             monitor,
-            timed_history: state.timed_history.clone(),
-            accumulator: None,
+            accumulator,
             pending,
             certificate_state: Some(certificate_state),
         })
     }
 
+    /// FR-920's `pending` member of a tie decision state,
+    /// `["tied",remaining]`: each identity of `tied` as FR-196's `schedule`,
+    /// in FR-187's canonical order; `None` for any other state.
+    fn tied_pending(&self, tied: &[ScheduledIdentity]) -> Step<Option<JsonValue>> {
+        if tied.is_empty() {
+            return Ok(None);
+        }
+        let mut ordered = Vec::with_capacity(tied.len());
+        for identity in tied {
+            let schedule = self
+                .system
+                .schedule_value(identity)
+                .map_err(|_| fault("tied-schedule-encodes"))?;
+            ordered.push((self.schedule_key(identity)?, schedule));
+        }
+        ordered.sort_by(|left, right| left.0.cmp(&right.0));
+        if ordered.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(fault("tied-identities-are-distinct").into());
+        }
+        let remaining: Vec<JsonValue> = ordered.into_iter().map(|(_, schedule)| schedule).collect();
+        Ok(Some(json!(["tied", remaining])))
+    }
+
+    #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-922-AC-5")]
+    #[implements("FR-920-AC-1", "FR-920-AC-2")]
+    #[implements("FR-201-AC-81")]
+    #[implements("FR-877-AC-9", "FR-877-AC-10")]
+    #[implements("FR-204-AC-35")]
     fn certificate_key(
         &self,
         state: &DState,
-        binding: usize,
+        binding_index: usize,
         monitor: Option<MonitorState>,
         pending: Option<&Pending>,
     ) -> Step<ProbabilityProductKey> {
@@ -1310,12 +3224,15 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let (discrete, _) = self
             .system
-            .state_key(&state.model)
+            .state_key(
+                &state.model,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| fault("certificate-discrete-state-key-encodes"))?;
         let discrete: JsonValue = serde_json::from_slice(&discrete)
             .map_err(|_| fault("certificate-discrete-state-key-is-json"))?;
-        let binding = self.bindings[binding]
-            .1
+        let binding = self.bindings[binding_index]
+            .reference
             .as_ref()
             .map(|reference| {
                 let text = fsl_eval::simulation::model::reference_canonical_text(reference)
@@ -1323,6 +3240,18 @@ impl<'c> Builder<'_, '_, 'c> {
                 serde_json::from_str(&text).map_err(|_| fault("certificate-binding-is-json"))
             })
             .transpose()?;
+        // Only a window form's key names its activation object beside `over`;
+        // other `on each` forms keep the bare `over` binding.
+        let binding = match &self.bindings[binding_index].each {
+            Some(each) if matches!(self.form, Form::Window(_)) => {
+                let text = fsl_eval::simulation::model::reference_canonical_text(each)
+                    .map_err(|_| fault("certificate-activation-binding-encodes"))?;
+                let each: JsonValue = serde_json::from_str(&text)
+                    .map_err(|_| fault("certificate-activation-binding-is-json"))?;
+                Some(json!({"over": binding, "each": each}))
+            }
+            _ => binding,
+        };
         let unit = json!([
             "declared",
             fsl_foundation::node_wire::node_key_to_json(&self.timed.source().unit_node)
@@ -1357,241 +3286,294 @@ impl<'c> Builder<'_, '_, 'c> {
                 let receiver: JsonValue = serde_json::from_str(&receiver)
                     .map_err(|_| fault("certificate-clock-receiver-is-json"))?;
                 let identity = json!([declaring, field.name(), receiver]);
-                Ok(if self.subdivisions == 1 {
-                    ClockKey::Digital(DigitalClockKey {
-                        identity,
-                        value: *value,
-                        cap: *cap,
-                    })
-                } else {
-                    ClockKey::Region(RegionClockKey {
-                        identity,
-                        value: *value,
-                        cap: *cap,
-                    })
-                })
+                Ok((identity, *value, *cap))
             })
             .collect::<Result<Vec<_>, ProductRefusal>>()?;
         let measure = match (&self.form, self.deadline_bound()?) {
             (Form::Elapsed { .. }, Some(limit)) => Some((limit, state.deadline)),
             _ => None,
         };
-        let deadline = match state.deadline.filter(|_| measure.is_none()) {
+        // FR-920: a time-window measure keys its window clock in the claim
+        // clock slot, with its own monitor and accumulator members.
+        let window_key = match (&self.form, &state.window) {
+            (Form::Window(window), Some(control)) => {
+                if self.subdivisions != 1 {
+                    return Err(fault("a-window-key-is-digital").into());
+                }
+                let elapsed = window
+                    .horizon
+                    .elapsed()
+                    .map(|horizon| {
+                        self.bound_units(horizon)
+                            .map(|limit| (limit, state.deadline.unwrap_or(0)))
+                    })
+                    .transpose()?;
+                let remaining = window
+                    .horizon
+                    .positions()
+                    .then(|| window.remaining(state.deadline.unwrap_or(0)));
+                let (monitor, accumulator) = window_members(
+                    control,
+                    &window.measure,
+                    self.window_reward.as_ref(),
+                    remaining,
+                )?;
+                Some((monitor, accumulator, elapsed))
+            }
+            _ => None,
+        };
+        let deadline = match state
+            .deadline
+            .filter(|_| measure.is_none() && window_key.is_none())
+        {
             Some(elapsed) => {
                 let limit = self
                     .deadline_bound()?
                     .ok_or_else(|| fault("certificate-deadline-bound-exists"))?;
-                Some(if self.subdivisions == 1 {
-                    DeadlineKey::Digital(DigitalDeadlineKey { limit, elapsed })
-                } else {
-                    DeadlineKey::Region(RegionDeadlineKey { limit, elapsed })
-                })
+                Some((limit, elapsed))
             }
             None => None,
         };
-        let monitor = if matches!(self.form, Form::TimedTrace { .. }) {
-            let horizon = self
-                .deadline_bound()?
-                .ok_or_else(|| fault("timed-trace-horizon-exists"))?;
-            let observations = state
-                .timed_history
-                .as_ref()
-                .ok_or_else(|| fault("timed-trace-history-exists"))?
-                .iter()
-                .map(|observation| {
-                    json!([
-                        observation.time.to_string(),
-                        observation.values.iter().copied().collect::<Vec<_>>()
-                    ])
-                })
-                .collect::<Vec<_>>();
-            let phase = match monitor {
-                Some(MonitorState::Deadline { phase, .. }) => match phase {
+        let monitor = monitor.map(|monitor| match monitor {
+            MonitorState::Deadline { kind, phase } => json!([
+                "deadline",
+                match kind {
+                    DeadlineKind::Eventually => "eventually",
+                    DeadlineKind::Always => "always",
+                    DeadlineKind::Until => "until",
+                },
+                match phase {
                     DeadlinePhase::Pending => "pending",
                     DeadlinePhase::Accept => "accept",
                     DeadlinePhase::Reject => "reject",
-                },
-                _ => return Err(fault("timed-trace-monitor-has-verdict-phase").into()),
-            };
-            Some(json!([
-                "timed-formula-trace",
-                horizon.to_string(),
-                observations,
-                phase
-            ]))
-        } else {
-            monitor.map(|monitor| match monitor {
-                MonitorState::Deadline { kind, phase } => json!([
-                    "deadline",
-                    match kind {
-                        DeadlineKind::Eventually => "eventually",
-                        DeadlineKind::Always => "always",
-                        DeadlineKind::Until => "until",
-                    },
-                    match phase {
-                        DeadlinePhase::Pending => "pending",
-                        DeadlinePhase::Accept => "accept",
-                        DeadlinePhase::Reject => "reject",
-                    }
-                ]),
-                MonitorState::TimedFormula { root, nested } => {
-                    let encode = |operator: TimedOperatorState| {
-                        json!([
-                            operator.occurrence.to_string(),
-                            match operator.kind {
-                                DeadlineKind::Eventually => "eventually",
-                                DeadlineKind::Always => "always",
-                                DeadlineKind::Until => "until",
-                            },
-                            operator.lower.to_string(),
-                            operator.upper.to_string(),
-                            operator.elapsed.to_string(),
-                            match operator.phase {
-                                DeadlinePhase::Pending => "pending",
-                                DeadlinePhase::Accept => "accept",
-                                DeadlinePhase::Reject => "reject",
-                            }
-                        ])
-                    };
-                    json!(["timed-formula", encode(root), nested.map(encode)])
                 }
-                MonitorState::Measure { phase, .. } => json!([
-                    "measure",
-                    null,
-                    match phase {
-                        MeasurePhase::Inactive => "inactive",
-                        MeasurePhase::Active => "active",
-                        MeasurePhase::Complete => "complete",
-                        MeasurePhase::Censored => "censored",
-                        MeasurePhase::Unactivated => "unactivated",
-                    }
-                ]),
-                _ => JsonValue::Null,
-            })
+            ]),
+            MonitorState::Measure { phase, .. } => json!([
+                "measure",
+                null,
+                match phase {
+                    MeasurePhase::Inactive => "inactive",
+                    MeasurePhase::Active => "active",
+                    MeasurePhase::Complete => "complete",
+                    MeasurePhase::Censored => "censored",
+                    MeasurePhase::Unactivated => "unactivated",
+                }
+            ]),
+            _ => JsonValue::Null,
+        });
+        // The residual's monitor member is built last, after every step that can
+        // refuse, and handed to a consumer that drops it from a heap stack: a
+        // deep member is not stack-safe to drop (QSL-3996).
+        let with_residual = |monitor: Option<JsonValue>| match &state.residual {
+            Some(residual) => Some(residual::monitor_key(residual)),
+            None => monitor,
         };
         let tail = match state.tail {
             Tail::Running => DigitalTail::Running,
             Tail::IdleReady => DigitalTail::IdleReady,
             Tail::IdleDelayed => DigitalTail::IdleDelayed,
+            Tail::IdleEntry => DigitalTail::IdleEntry,
         };
+        if self.subdivisions != 1
+            && !self.lattice_elapsed
+            && !matches!(self.form, Form::WindowFormula { .. })
+            && !state.tied.is_empty()
+        {
+            return Err(fault("a-region-key-has-no-tie-decision-state").into());
+        }
         let key = if self.subdivisions == 1 {
-            digital_probability_product_key(DigitalProductKeyInput {
+            let pending = self.tied_pending(&state.tied)?;
+            super::product_key::digital(DigitalProductKeyInput {
                 binding,
                 discrete,
                 unit,
                 scale: self.base_scale,
                 clocks: clocks
                     .into_iter()
-                    .map(|clock| match clock {
-                        ClockKey::Digital(clock) => Ok(clock),
-                        ClockKey::Region(_) => Err(fault("digital-route-clock-key-is-digital")),
+                    .map(|(identity, value, cap)| DigitalClockKey {
+                        identity,
+                        value,
+                        cap,
                     })
-                    .collect::<Result<Vec<_>, ProductRefusal>>()?,
+                    .collect(),
                 deadline: deadline
-                    .map(|deadline| match deadline {
-                        DeadlineKey::Digital(deadline) => Ok(deadline),
-                        DeadlineKey::Region(_) => {
-                            Err(fault("digital-route-deadline-key-is-digital"))
-                        }
-                    })
-                    .transpose()?,
+                    .filter(|_| window_key.is_none())
+                    .map(|(limit, elapsed)| DigitalDeadlineKey { limit, elapsed }),
                 tail,
-                monitor,
-                accumulator: None,
-                pending: None,
+                monitor: match &window_key {
+                    Some((monitor, _, _)) => Some(monitor.clone().into()),
+                    None => with_residual(monitor).map(Into::into),
+                },
+                accumulator: window_key
+                    .as_ref()
+                    .map(|(_, accumulator, _)| accumulator.clone()),
+                pending,
                 elapsed: measure,
+                window: window_key.as_ref().and_then(|(_, _, clock)| *clock),
             })
         } else {
-            let region_clocks = clocks
-                .into_iter()
-                .map(|clock| match clock {
-                    ClockKey::Region(clock) => Some(clock),
-                    ClockKey::Digital(_) => None,
-                })
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| fault("region-clock-key-is-present"))?;
             let boundary_region = matches!(&self.form, Form::MeanTime { .. });
-            let corner = if boundary_region {
-                let mut coordinates = region_clocks
-                    .iter()
-                    .map(|clock| {
-                        quire_canonical::to_vec(
-                            &clock.identity,
-                            quire_canonical::Limits::new(u64::MAX),
-                        )
-                        .map(|identity| (identity, clock.value.to_string()))
-                        .map_err(|_| fault("boundary-region-corner-identity-encodes"))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                coordinates.sort_by(|left, right| left.0.cmp(&right.0));
-                Some(
-                    coordinates
-                        .into_iter()
-                        .map(|(_, coordinate)| coordinate)
-                        .collect(),
-                )
+            let obligations = self.obligation_fractions(state);
+            let (clocks, claim_clocks) =
+                self.region_places(clocks, deadline, measure, &obligations)?;
+            self.check_window_key(state, &clocks)?;
+            let pending = if self.lattice_elapsed || matches!(self.form, Form::WindowFormula { .. })
+            {
+                self.tied_pending(&state.tied)?
             } else {
                 None
             };
-            region_probability_product_key(RegionProductKeyInput {
+            super::product_key::region(RegionKey {
                 binding,
                 discrete,
                 unit,
                 scale: self.base_scale,
-                subdivisions: self.subdivisions,
-                clocks: region_clocks,
-                deadline: deadline
-                    .map(|deadline| match deadline {
-                        DeadlineKey::Region(deadline) => Ok(deadline),
-                        DeadlineKey::Digital(_) => {
-                            Err(fault("region-route-deadline-key-is-region"))
-                        }
-                    })
-                    .transpose()?,
+                corner: boundary_region.then(|| Corner {
+                    coordinates: state.corner.clone().unwrap_or_else(|| state.clocks.clone()),
+                    ticks_per_unit: self.subdivisions,
+                }),
+                clocks,
+                claim_clocks,
                 tail,
-                monitor,
+                monitor: with_residual(monitor).map(Into::into),
                 accumulator: None,
-                pending: None,
-                elapsed: measure,
-                kind: if boundary_region {
-                    RegionKeyKind::BoundaryRegion
-                } else {
-                    RegionKeyKind::Region
-                },
-                corner,
+                pending,
             })
         }
         .map_err(|_| fault("certificate-timed-product-key-encodes"))?;
         Ok(key)
     }
 
-    fn truths(&mut self, state: &ModelSimState, binding: usize) -> Step<Result<Vec<bool>, Hit>> {
+    /// The places of one refined-grid state, read by the producer's own
+    /// rule (FR-920 "Keys"): a clock above its largest constant is saturated;
+    /// among the others, the class of a nonzero fraction is its 1-based rank
+    /// among the distinct nonzero fractions of every unsaturated clock,
+    /// claim clocks included. Interim, until the symbolic region of QSL-3495
+    /// replaces the grid.
+    #[implements("FR-920-AC-1")]
+    fn region_places(
+        &self,
+        clocks: Vec<(JsonValue, u64, u64)>,
+        deadline: Option<(u64, u64)>,
+        measure: Option<(u64, Option<u64>)>,
+        obligations: &[u64],
+    ) -> Result<(Vec<RegionClock>, Vec<ClaimClock>), ProductRefusal> {
+        let parts = self.subdivisions;
+        let inside_claim = |limit: u64, value: u64| value <= limit;
+        let fractions: BTreeSet<u64> = clocks
+            .iter()
+            .filter(|(_, value, cap)| value < cap)
+            .map(|(_, value, _)| *value)
+            .chain(
+                deadline
+                    .filter(|(limit, value)| inside_claim(*limit, *value))
+                    .map(|(_, value)| value),
+            )
+            .chain(
+                measure
+                    .and_then(|(limit, value)| value.filter(|value| inside_claim(limit, *value))),
+            )
+            .map(|value| value % parts)
+            .chain(obligations.iter().copied())
+            .filter(|fraction| *fraction > 0)
+            .collect();
+        let place = |value: u64, saturated: bool| {
+            if saturated {
+                return ClockPlace::Saturated;
+            }
+            match value % parts {
+                0 => ClockPlace::Integer(value / parts),
+                fraction => ClockPlace::Open {
+                    integer: value / parts,
+                    class: u32::try_from(fractions.range(..=fraction).count()).unwrap_or(u32::MAX),
+                },
+            }
+        };
+        let region_clocks = clocks
+            .into_iter()
+            .map(|(identity, value, cap)| RegionClock {
+                identity,
+                cap: cap.div_ceil(parts),
+                place: place(value, value >= cap),
+            })
+            .collect();
+        let mut claim_clocks = Vec::new();
+        if let Some((limit, value)) = deadline {
+            claim_clocks.push(ClaimClock::Deadline {
+                limit: limit / parts,
+                place: place(value, value > limit),
+            });
+        }
+        if let Some((limit, value)) = measure {
+            claim_clocks.push(ClaimClock::Elapsed {
+                window: limit / parts,
+                place: value.map(|value| place(value, value > limit)),
+            });
+        }
+        Ok((region_clocks, claim_clocks))
+    }
+
+    #[implements("FR-1042-AC-11", "FR-201-AC-81")]
+    fn truths(
+        &mut self,
+        state: &ModelSimState,
+        clocks: &[u64],
+        binding: usize,
+    ) -> Step<Result<Vec<bool>, Hit>> {
         let (model, state_key) = self
             .system
-            .state_key(state)
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| fault("state-key-encodes"))?;
-        if let Some(known) = self.readings.get(&(binding, model.clone())) {
-            return Ok(Ok(known.clone()));
-        }
-        let over = self.bindings[binding].1.as_ref();
+        let valuation = self.valuation(clocks)?;
+        // An `on each` claim without `over` reads its measure at the activating
+        // instance: the trigger variable is the claim's only binding.
+        let over = self.bindings[binding]
+            .reference
+            .as_ref()
+            .or(self.bindings[binding].each.as_ref());
         let predicates: Vec<(&CheckedPredicate, Option<&ObjectReference>)> = self
             .form
             .reads()
             .iter()
             .map(|(_, predicate)| (*predicate, over))
             .collect();
-        let readings = self
-            .system
-            .state_predicates(state, &predicates)
-            .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
+        let readings = match self.readings.get(&(binding, model.clone())) {
+            Some(readings) => readings.clone(),
+            None => {
+                let readings = if matches!(self.form, Form::MeanTime { .. }) {
+                    self.timed.claim_readings(
+                        &fsl_eval::simulation::model::TimedState::new(
+                            state.clone(),
+                            valuation.clone(),
+                        ),
+                        &predicates,
+                    )
+                } else {
+                    self.system
+                        .state_predicates(state, &predicates)
+                        .map(|readings| {
+                            readings
+                                .into_iter()
+                                .map(fsl_eval::simulation::model::TimedReading::Discrete)
+                                .collect()
+                        })
+                }
+                .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
+                self.readings.insert((binding, model), readings.clone());
+                readings
+            }
+        };
         let mut truths = Vec::with_capacity(readings.len());
         for ((read, _), reading) in self.form.reads().iter().zip(readings) {
-            match reading {
+            match reading.at(&valuation) {
                 PredicateReading::True => truths.push(true),
                 PredicateReading::False => truths.push(false),
                 PredicateReading::Undefined { cause, .. } => {
                     return Ok(Err(Hit {
-                        read: *read,
+                        read: read.clone(),
                         cause,
                         state_key,
                     }));
@@ -1601,14 +3583,76 @@ impl<'c> Builder<'_, '_, 'c> {
                 }
             }
         }
-        self.readings.insert((binding, model), truths.clone());
         Ok(Ok(truths))
     }
 
+    /// Read claim predicates only after this instance has activated. Before
+    /// activation their undefined values are outside the claim's reading
+    /// scope (FR-875).
+    #[implements("FR-875-AC-11")]
+    fn truths_at(
+        &mut self,
+        state: &ModelSimState,
+        clocks: &[u64],
+        binding: usize,
+        active: bool,
+    ) -> Step<Result<Vec<bool>, Hit>> {
+        if !active
+            && self.bindings[binding].each.is_some()
+            && !self.activation_holds(state, binding)?
+        {
+            return Ok(Ok(vec![false; self.form.reads().len()]));
+        }
+        self.truths(state, clocks, binding)
+    }
+
+    /// Whether the activation object has triggered at this timed position.
+    #[implements("FR-875-AC-11")]
+    fn activation_holds(&self, state: &ModelSimState, binding: usize) -> Step<bool> {
+        // The activating instance is the binding's `each` object, or the
+        // instance a per-instance window build is bound to.
+        let (over, instance) = match (&self.bindings[binding].each, &self.form) {
+            (Some(each), _) => (self.bindings[binding].reference.as_ref(), each),
+            (None, Form::Window(window)) if window.on_each => {
+                let Some(reference) = self.bindings[binding].reference.as_ref() else {
+                    return Err(fault("on-each-activation-has-an-instance-binding").into());
+                };
+                (None, reference)
+            }
+            _ => return Ok(true),
+        };
+        let Some(guard) = self.claim.activation.guard() else {
+            return Ok(true);
+        };
+        let readings = self
+            .system
+            .state_predicates_bound_with_cancel(
+                state,
+                &[(&guard, over, vec![Value::Reference(instance.clone())])],
+                self.cancel,
+            )
+            .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
+        match readings.as_slice() {
+            [PredicateReading::True] => Ok(true),
+            [PredicateReading::False] => Ok(false),
+            [PredicateReading::Refused(outcome)] => {
+                Err(ProductRefusal::PredicateRefused(outcome.clone()).into())
+            }
+            [PredicateReading::Undefined { .. }] => {
+                Err(fault("on-each-activation-guard-is-defined").into())
+            }
+            _ => Err(fault("on-each-activation-guard-has-one-reading").into()),
+        }
+    }
+
+    #[implements("FR-875-AC-11")]
     fn binding_of(&self, at: usize) -> Step<usize> {
         self.bindings
             .iter()
-            .position(|(instance, _)| *instance == self.nodes[at].key.binding)
+            .position(|binding| {
+                binding.instance == self.nodes[at].key.binding
+                    && binding.activation_binding == self.nodes[at].key.activation_binding
+            })
             .ok_or_else(|| fault("node-binding-is-a-binding").into())
     }
 
@@ -1645,21 +3689,14 @@ impl<'c> Builder<'_, '_, 'c> {
         }
     }
 
-    fn deadline_start(&self, truths: &[bool], state: &mut DState) -> Step<Option<MonitorState>> {
+    #[implements("FR-204-AC-21", "FR-204-AC-39")]
+    fn deadline_start(
+        &self,
+        truths: &[bool],
+        state: &mut DState,
+        binding: usize,
+    ) -> Step<Option<MonitorState>> {
         match &self.form {
-            Form::TimedTrace { .. } => {
-                let mut history = Vec::new();
-                push_timed_observation(&mut history, state.deadline.unwrap_or(0), truths);
-                state.timed_history = Some(history);
-                Ok(Some(MonitorState::Deadline {
-                    kind: DeadlineKind::Eventually,
-                    phase: if truths.first().copied().unwrap_or(false) {
-                        DeadlinePhase::Accept
-                    } else {
-                        DeadlinePhase::Pending
-                    },
-                }))
-            }
             Form::Elapsed { .. } => {
                 let mut phase = MeasurePhase::Inactive;
                 if truths.first().copied().unwrap_or(false) {
@@ -1688,141 +3725,50 @@ impl<'c> Builder<'_, '_, 'c> {
                     ),
                 }))
             }
-            Form::NestedDeadline {
-                outer_occurrence,
-                outer_lower,
-                outer_upper,
-                inner_occurrence,
-                inner_lower,
-                inner_upper,
-                ..
-            } => {
-                let mut root = TimedOperatorState {
-                    occurrence: *outer_occurrence,
-                    kind: DeadlineKind::Eventually,
-                    lower: self.bound_units(outer_lower)?,
-                    upper: self.bound_units(outer_upper)?,
-                    elapsed: 0,
-                    phase: DeadlinePhase::Pending,
-                };
-                let mut child = TimedOperatorState {
-                    occurrence: *inner_occurrence,
-                    kind: DeadlineKind::Always,
-                    lower: self.bound_units(inner_lower)?,
-                    upper: self.bound_units(inner_upper)?,
-                    elapsed: 0,
-                    phase: DeadlinePhase::Pending,
-                };
-                let elapsed = state.deadline.unwrap_or(0);
-                advance_nested_deadline(&mut root, &mut child, truths, elapsed);
-                Ok(Some(MonitorState::TimedFormula {
-                    root,
-                    nested: Some(child),
-                }))
+            Form::WindowFormula { .. } => {
+                let formula = self.formula()?;
+                let mut places = self.tick_places(&state.clocks);
+                let letter = |atom: usize| truths.get(atom).copied().unwrap_or(false);
+                let residual = residual::initial(formula, &mut places, &letter, &());
+                state.clocks = self.place_ticks(&places, &state.clocks);
+                self.admit_clocks(&residual)?;
+                state.residual = Some(residual);
+                Ok(None)
+            }
+            Form::Window(window) => {
+                if window.on_each && !self.activation_holds(&state.model, binding)? {
+                    state.deadline = None;
+                    state.window = None;
+                    return Ok(None);
+                }
+                let horizon = window
+                    .horizon
+                    .units(self.scale)
+                    .ok_or_else(|| fault("window-horizon-scales"))?;
+                let state_window = window.measure.start(
+                    horizon,
+                    window.horizon.positions(),
+                    window.reading(truths),
+                );
+                state.deadline = Some(0);
+                let monitor =
+                    window_monitor(&state_window.control, window.remaining(state_window.clock));
+                state.window = Some(state_window.control);
+                Ok(Some(monitor))
             }
             Form::MeanTime { .. } | Form::Labels(_) => Ok(None),
         }
     }
 
-    /// The control after the source's delay and the letters of `posts` (the
-    /// discrete steps that follow the delay, none for a pure delay).
+    /// The control after the source's delay and then `letters`: the
+    /// predicate positions that follow the delay.
+    #[implements("FR-204-AC-21")]
     fn control_after(
         &mut self,
         source: Option<MonitorState>,
         reached: &mut DState,
         letters: &[Vec<bool>],
     ) -> Step<Option<MonitorState>> {
-        if let Form::TimedTrace {
-            formula, horizon, ..
-        } = &self.form
-        {
-            let Some(mut history) = reached.timed_history.take() else {
-                return Err(fault("timed-formula-history-started-at-origin").into());
-            };
-            let time = reached.deadline.unwrap_or(0);
-            if let Some(previous) = history.last().cloned() {
-                let mut at = previous.time.saturating_add(1);
-                while at < time {
-                    push_timed_observation(&mut history, at, &previous.values);
-                    at = at.saturating_add(1);
-                }
-                if letters
-                    .first()
-                    .map_or(true, |next| *next != previous.values)
-                {
-                    push_timed_observation(&mut history, time, &previous.values);
-                }
-            }
-            for truths in letters {
-                push_timed_observation(&mut history, time, truths);
-            }
-            reached.timed_history = Some(history);
-            let mut phase = match source {
-                Some(MonitorState::Deadline { phase, .. }) => phase,
-                _ => DeadlinePhase::Pending,
-            };
-            let horizon_units = self.bound_units(horizon)?;
-            if phase == DeadlinePhase::Pending
-                && time <= horizon_units
-                && reached.timed_history.as_ref().is_some_and(|history| {
-                    history.iter().any(|observation| {
-                        observation.time <= horizon_units
-                            && observation.values.first().copied().unwrap_or(false)
-                    })
-                })
-            {
-                phase = DeadlinePhase::Accept;
-            }
-            if phase == DeadlinePhase::Pending && time > horizon_units {
-                let limit = Rational::from_integer(Integer::from(horizon_units));
-                let scale = Rational::from_integer(Integer::from(self.scale));
-                let through = limit
-                    .div(&scale)
-                    .ok_or_else(|| fault("timed-trace-horizon-scales"))?;
-                let observations: Vec<_> = reached
-                    .timed_history
-                    .as_ref()
-                    .expect("history was set above")
-                    .iter()
-                    .filter(|observation| observation.time <= horizon_units)
-                    .collect();
-                let stamps = observations
-                    .iter()
-                    .map(|observation| {
-                        Rational::new(Integer::from(observation.time), Integer::from(self.scale))
-                            .map_err(|_| fault("timed-trace-stamp-scales"))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let trace = TimedTrace::through(stamps, through)
-                    .map_err(|_| fault("timed-trace-closes-at-formula-horizon"))?;
-                let values = observations
-                    .iter()
-                    .map(|observation| (*observation).clone())
-                    .collect::<Vec<_>>();
-                let mut letters = FormulaTraceLetters {
-                    formula,
-                    history: &values,
-                };
-                let mut meter = filament_exact::Meter::new(self.system.meter_limits());
-                phase = match fsl_eval::temporal::evaluate_timed_formula_at(
-                    formula.formula(),
-                    &trace,
-                    TemporalPosition::new(0),
-                    &mut letters,
-                    &mut meter,
-                )
-                .map_err(|_| fault("timed-formula-evaluator-accepts-checked-input"))?
-                {
-                    TemporalOutcome::Holds => DeadlinePhase::Accept,
-                    TemporalOutcome::Violated { .. } => DeadlinePhase::Reject,
-                    _ => return Err(fault("timed-formula-decides-at-closed-horizon").into()),
-                };
-            }
-            return Ok(Some(MonitorState::Deadline {
-                kind: DeadlineKind::Eventually,
-                phase,
-            }));
-        }
         if matches!(self.form, Form::Elapsed { .. }) {
             let Some(MonitorState::Measure { mut phase, .. }) = source else {
                 return Ok(None);
@@ -1856,21 +3802,6 @@ impl<'c> Builder<'_, '_, 'c> {
                 phase,
             }));
         }
-        if let Some(MonitorState::TimedFormula {
-            mut root,
-            mut nested,
-        }) = source
-        {
-            let Some(mut child) = nested else {
-                return Err(fault("nested-timed-formula-retains-inner-occurrence").into());
-            };
-            let elapsed = reached.deadline.unwrap_or(root.elapsed);
-            for truths in letters {
-                advance_nested_deadline(&mut root, &mut child, truths, elapsed);
-            }
-            nested = Some(child);
-            return Ok(Some(MonitorState::TimedFormula { root, nested }));
-        }
         let Some(MonitorState::Deadline { kind, phase }) = source else {
             return Ok(None);
         };
@@ -1894,54 +3825,188 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(Some(MonitorState::Deadline { kind, phase }))
     }
 
+    /// A window measure's control after the source's delay to `reached`,
+    /// then the steps whose post-states read `letters`, each weighed by its
+    /// own reward in `weights`, then entry into the idle tail where `reached`
+    /// enters it (FR-920's monitor rules). A pure delay reads no position.
+    #[implements("FR-204-AC-27", "FR-204-AC-39", "FR-204-AC-57", "FR-875-AC-11")]
+    fn window_after(
+        &self,
+        source: &DState,
+        reached: &mut DState,
+        landed: &[ModelSimState],
+        letters: &[Vec<bool>],
+        weights: Option<&[Rational]>,
+        binding: usize,
+    ) -> Step<Option<MonitorState>> {
+        let Form::Window(window) = &self.form else {
+            return Err(fault("window-after-reads-a-window-form").into());
+        };
+        let Some(control) = source.window.clone() else {
+            if !window.on_each {
+                return Err(fault("an-origin-window-state-has-a-control").into());
+            }
+            let mut activation = None;
+            for (index, state) in landed.iter().enumerate() {
+                if self.activation_holds(state, binding)? {
+                    activation = Some(index);
+                    break;
+                }
+            }
+            let Some(activation) = activation else {
+                reached.deadline = None;
+                reached.window = None;
+                return Ok(None);
+            };
+            let truths = letters
+                .get(activation)
+                .ok_or_else(|| fault("activation-position-has-window-readings"))?;
+            let horizon = window
+                .horizon
+                .units(self.scale)
+                .ok_or_else(|| fault("window-horizon-scales"))?;
+            let mut state =
+                window
+                    .measure
+                    .start(horizon, window.horizon.positions(), window.reading(truths));
+            let weights = weights.unwrap_or(&[]);
+            if letters.len() != weights.len() {
+                return Err(fault("each-window-step-has-its-reward").into());
+            }
+            for (truths, weight) in letters
+                .iter()
+                .zip(weights)
+                .skip(activation.saturating_add(1))
+            {
+                window
+                    .measure
+                    .step(&mut state, weight, window.reading(truths));
+            }
+            reached.deadline = Some(state.clock);
+            let monitor = window_monitor(&state.control, window.remaining(state.clock));
+            reached.window = Some(state.control);
+            return Ok(Some(monitor));
+        };
+        let mut state = WindowState {
+            horizon: window
+                .horizon
+                .units(self.scale)
+                .ok_or_else(|| fault("window-horizon-scales"))?,
+            clock: source.deadline.unwrap_or(0),
+            positions: window.horizon.positions(),
+            control,
+        };
+        let after = reached.deadline.unwrap_or(0);
+        let units = after.saturating_sub(state.clock);
+        window.measure.delay(&mut state, units);
+        // A pure delay reads no position; a step reads its post-state.
+        let steps = if letters.is_empty() || reached.tail != Tail::Running {
+            &[][..]
+        } else {
+            letters
+        };
+        if let Some(weights) = weights {
+            if steps.len() != weights.len() {
+                return Err(fault("each-window-step-has-its-reward").into());
+            }
+            for (truths, weight) in steps.iter().zip(weights) {
+                window
+                    .measure
+                    .step(&mut state, weight, window.reading(truths));
+            }
+        } else {
+            let no_reward = zero();
+            for truths in steps {
+                window
+                    .measure
+                    .step(&mut state, &no_reward, window.reading(truths));
+            }
+        }
+        if reached.tail == Tail::IdleDelayed && source.tail == Tail::Running {
+            window.measure.enter_tail(&mut state);
+        }
+        reached.deadline = Some(state.clock);
+        let monitor = window_monitor(&state.control, window.remaining(state.clock));
+        reached.window = Some(state.control);
+        Ok(Some(monitor))
+    }
+
     // -- exploration ---------------------------------------------------------
 
+    #[implements("FR-204-AC-1")]
+    #[implements("FR-1042-AC-11", "FR-201-AC-81")]
     fn explore(&mut self) -> Step<Vec<(u32, Option<ModelInstance>, ProbStateId)>> {
         self.poll()?;
         let deadline = if matches!(self.form, Form::Elapsed { .. }) {
             None
+        } else if matches!(
+            &self.form,
+            Form::Window(window) if window.horizon.positions()
+        ) {
+            Some(0)
         } else {
             self.deadline_bound()?.map(|_| 0)
         };
         let mut starts = Vec::new();
-        for (position, initial) in self.timed.initial().into_iter().enumerate() {
+        let initial_states = self
+            .start_states
+            .take()
+            .unwrap_or_else(|| self.timed.initial());
+        for (position, initial) in initial_states.into_iter().enumerate() {
             let at = u32::try_from(position).map_err(|_| fault("initial-states-count"))?;
-            let state = DState {
+            let mut state = DState {
                 model: initial.discrete().clone(),
                 clocks: self.digital(initial.clocks())?,
+                corner: None,
                 deadline,
                 tail: Tail::Running,
-                timed_history: None,
+                tied: Vec::new(),
+                residual: None,
+                window: None,
             };
+            if matches!(self.form, Form::MeanTime { .. }) {
+                state.corner = Some(state.clocks.clone());
+            }
             for binding in 0..self.bindings.len() {
-                let truths = match self.truths(&state.model, binding)? {
-                    Ok(truths) => truths,
-                    Err(hit) => {
-                        let monitor = match &self.form {
-                            Form::Deadline { kind, .. } => Some(MonitorState::Deadline {
-                                kind: *kind,
-                                phase: DeadlinePhase::Pending,
-                            }),
-                            Form::NestedDeadline { .. } => {
-                                let mut state = state.clone();
-                                self.deadline_start(&[], &mut state)?
-                            }
-                            Form::TimedTrace { .. } => {
-                                let mut state = state.clone();
-                                self.deadline_start(&[], &mut state)?
-                            }
-                            Form::Elapsed { .. } => Some(MonitorState::Measure {
-                                remaining: 0,
-                                phase: MeasurePhase::Inactive,
-                            }),
-                            Form::MeanTime { .. } | Form::Labels(_) => None,
-                        };
-                        let key = self.key_of(&state, binding, monitor, None)?;
-                        return Err(self.undefined(None, None, None, at, key, hit));
-                    }
-                };
+                let activated = self.activation_holds(&state.model, binding)?;
+                let truths =
+                    match self.truths_at(&state.model, &state.clocks, binding, activated)? {
+                        Ok(truths) => truths,
+                        Err(hit) => {
+                            let monitor = match &self.form {
+                                Form::Deadline { kind, .. } => Some(MonitorState::Deadline {
+                                    kind: *kind,
+                                    phase: DeadlinePhase::Pending,
+                                }),
+                                // The window key of an unread position: every
+                                // atom read false.
+                                Form::WindowFormula { .. } => {
+                                    let mut unread = state.clone();
+                                    self.deadline_start(&[], &mut unread, binding)?;
+                                    let key = self.key_of(&unread, binding, None, None)?;
+                                    return Err(self.undefined(None, None, None, at, key, hit));
+                                }
+                                Form::Elapsed { .. } => Some(MonitorState::Measure {
+                                    remaining: 0,
+                                    phase: MeasurePhase::Inactive,
+                                }),
+                                Form::Window(_) | Form::MeanTime { .. } | Form::Labels(_) => None,
+                            };
+                            let key = self.key_of(&state, binding, monitor, None)?;
+                            return Err(self.undefined(None, None, None, at, key, hit));
+                        }
+                    };
                 let mut state = state.clone();
-                let monitor = self.deadline_start(&truths, &mut state)?;
+                // An unactivated position keeps no window or deadline clock.
+                if !activated {
+                    state.deadline = None;
+                    state.window = None;
+                }
+                let monitor = if activated {
+                    self.deadline_start(&truths, &mut state, binding)?
+                } else {
+                    None
+                };
                 let key = self.key_of(&state, binding, monitor, None)?;
                 self.admit_state(&key)?;
                 super::observe_target_construction();
@@ -1950,9 +4015,10 @@ impl<'c> Builder<'_, '_, 'c> {
                     state,
                     truths,
                     resolution: None,
+                    trace_step: None,
                 };
                 let id = self.intern(target, None, None, at)?;
-                starts.push((at, self.bindings[binding].0.clone(), ProbStateId(id)));
+                starts.push((at, self.bindings[binding].instance.clone(), ProbStateId(id)));
             }
         }
         while let Some(at) = self.queue.pop_front() {
@@ -1982,7 +4048,13 @@ impl<'c> Builder<'_, '_, 'c> {
         let initial = parent
             .map(|parent| self.nodes[parent].initial)
             .unwrap_or(initial);
-        let decided = target.key.monitor.is_some_and(MonitorState::is_decided);
+        let decided = target.key.monitor.is_some_and(MonitorState::is_decided)
+            || target
+                .state
+                .residual
+                .as_ref()
+                .is_some_and(|residual| residual.decided().is_some())
+            || target.state.tail == Tail::IdleEntry;
         self.pending_keys.remove(&target.key);
         self.index.insert(target.key.clone(), id);
         self.nodes.push(Node {
@@ -2000,23 +4072,55 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// Reserve distinct target keys across the whole pending expansion.
+    #[implements("FR-1042-AC-11")]
+    #[implements("FR-877-AC-10")]
     fn admit_state(&mut self, key: &ProbKey) -> Step<()> {
         if self.index.contains_key(key) || self.pending_keys.contains(key) {
             return Ok(());
         }
         if self.nodes.len().saturating_add(self.pending_keys.len()) >= self.max_states {
+            if matches!(self.form, Form::MeanTime { .. }) && !self.nodes.is_empty() {
+                self.partial = true;
+                return Ok(());
+            }
             return Err(Self::stopped(
                 ModelCheckLimit::ExactProbMaxStates,
                 self.max_states,
             ));
         }
+        if self.symbolic_elapsed || self.lattice_probe {
+            let bytes = u64::try_from(key.model.len())
+                .unwrap_or(u64::MAX)
+                .saturating_add(key.certificate_state.as_ref().map_or(0, |key| {
+                    u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX)
+                }));
+            self.largest_key_bytes = self.largest_key_bytes.max(bytes);
+            // Canonical keys occur in the node, index and pending frontier.
+            let reserved = bytes
+                .saturating_mul(3)
+                .saturating_add(u64::try_from(std::mem::size_of::<Node>()).unwrap_or(u64::MAX));
+            self.check_working_bytes(reserved)?;
+            self.working_bytes
+                .set(self.working_bytes.get().saturating_add(reserved));
+        }
         self.pending_keys.insert(key.clone());
         Ok(())
     }
 
+    #[implements("FR-877-AC-10")]
     fn admit_edge(&self, pending: usize) -> Step<()> {
         self.poll()?;
-        if self.edges.len().saturating_add(pending) >= self.max_transitions {
+        self.check_working_bytes(
+            self.edge_working_bytes()
+                .saturating_mul(u64::try_from(pending).unwrap_or(u64::MAX).saturating_add(1)),
+        )?;
+        if self
+            .edges
+            .len()
+            .saturating_add(self.omitted.len())
+            .saturating_add(pending)
+            >= self.max_transitions
+        {
             return Err(Self::stopped(
                 ModelCheckLimit::ExactProbMaxTransitions,
                 self.max_transitions,
@@ -2035,48 +4139,38 @@ impl<'c> Builder<'_, '_, 'c> {
         hit: Hit,
     ) -> Halt {
         let mut steps: Vec<PathStep> = step
-            .map(|step| PathStep {
-                action: step.action.clone(),
-                draw: step.draw.clone(),
-                probability: step.probability.clone(),
-                target: Box::new(key.clone()),
-                resolved: None,
-            })
-            .into_iter()
-            .collect();
+            .map(|step| self.path_steps(step, &key))
+            .unwrap_or_default();
         let mut chosen = resolved;
         let mut cursor = parent;
         let mut initial = initial;
+        let mut initial_key = None;
         while let Some(at) = cursor {
             initial = self.nodes[at].initial;
             let Some((before, taken)) = &self.nodes[at].parent else {
+                initial_key = Some(self.nodes[at].key.clone());
                 break;
             };
             match taken {
                 Some(taken) => {
                     let resolution = chosen.take();
-                    steps.push(PathStep {
-                        action: taken.action.clone(),
-                        draw: taken.draw.clone(),
-                        probability: taken.probability.clone(),
-                        target: Box::new(
-                            resolution
-                                .clone()
-                                .unwrap_or_else(|| self.nodes[at].key.clone()),
-                        ),
-                        resolved: resolution.map(Box::new),
-                    });
+                    let target = resolution
+                        .clone()
+                        .unwrap_or_else(|| self.nodes[at].key.clone());
+                    steps.extend(self.path_steps(taken, &target));
                 }
                 None => chosen = Some(self.nodes[at].key.clone()),
             }
             cursor = Some(*before);
         }
         steps.reverse();
+        let initial_key = initial_key.unwrap_or_else(|| key.clone());
         let probability = steps
             .iter()
             .fold(one(), |total, step| total.mul(&step.probability));
         Halt::Undefined(Box::new(UndefinedPath {
             initial,
+            initial_key: Box::new(initial_key),
             binding: key.binding.clone(),
             position: u64::try_from(steps.len()).unwrap_or(u64::MAX),
             steps,
@@ -2088,24 +4182,172 @@ impl<'c> Builder<'_, '_, 'c> {
         }))
     }
 
-    /// The target reached from node `at` by `reached` after the letters of
-    /// the discrete steps listed in `landed` (model states, in order).
+    fn path_steps(&self, step: &TraceStep, final_target: &ProbKey) -> Vec<PathStep> {
+        if step.chain.is_empty() {
+            return vec![PathStep {
+                action: step.action.clone(),
+                draw: step.draw.clone(),
+                probability: step.probability.clone(),
+                elapsed: Rational::new(
+                    Integer::from(step.elapsed_ticks),
+                    Integer::from(self.scale),
+                )
+                .expect("the digital time scale is positive"),
+                target: Box::new(final_target.clone()),
+                resolved: None,
+            }];
+        }
+        step.chain
+            .iter()
+            .rev()
+            .map(|hop| PathStep {
+                action: Some(hop.action.clone()),
+                draw: Some(hop.draw.clone()),
+                probability: hop.probability.clone(),
+                elapsed: Rational::new(Integer::from(hop.elapsed_ticks), Integer::from(self.scale))
+                    .expect("the digital time scale is positive"),
+                target: Box::new(hop.target.clone().unwrap_or_else(|| final_target.clone())),
+                resolved: None,
+            })
+            .collect()
+    }
+
+    /// The target reached from node `at` by `reached`, `elapsed` grid ticks
+    /// after `at`, after the letters of the discrete steps listed in `landed`
+    /// (model states, in order).
+    #[implements("FR-204-AC-21", "FR-204-AC-28", "FR-204-AC-31", "FR-204-AC-40")]
+    #[implements("FR-877-AC-10", "FR-877-AC-12")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each caller states its own delay, letters and edge scope"
+    )]
+    #[implements("FR-1042-AC-11", "FR-201-AC-81")]
+    #[implements("FR-204-AC-57")]
     fn arrive(
         &mut self,
         at: usize,
         mut reached: DState,
+        elapsed: u64,
         landed: &[ModelSimState],
         taken: Option<&TraceStep>,
         planned: &[Planned],
         reuse: impl FnOnce(&ProbKey) -> bool,
     ) -> Step<Target> {
         let binding = self.binding_of(at)?;
+        if let Some(taken) = taken.filter(|taken| !taken.chain.is_empty()) {
+            let mut taken = taken.clone();
+            let mut source = self.nodes[at].key.monitor;
+            // A window measure's control lives in the state, and each step of
+            // the chain is weighed by its own reward (FR-204).
+            let weights = self.step_weights.take();
+            let mut previous = self.nodes[at].state.clone();
+            let mut letters = Vec::with_capacity(taken.chain.len());
+            let elapsed_measure = matches!(self.form, Form::Elapsed { .. });
+            let mut elapsed_clock = taken.chain.first().and_then(|hop| hop.reached.deadline);
+            if matches!(self.form, Form::Window(_))
+                && weights.as_ref().map(Vec::len) != Some(taken.chain.len())
+            {
+                return Err(fault("each-window-chain-step-has-its-reward").into());
+            }
+            for hop_index in 0..taken.chain.len() {
+                let truths = match self.truths_at(
+                    &taken.chain[hop_index].reached.model,
+                    &taken.chain[hop_index].reached.clocks,
+                    binding,
+                    source.is_some(),
+                )? {
+                    Ok(truths) => truths,
+                    Err(hit) => {
+                        let key =
+                            self.key_of(&taken.chain[hop_index].reached, binding, source, None)?;
+                        taken.chain[hop_index].target = Some(key.clone());
+                        taken.probability = taken
+                            .chain
+                            .iter()
+                            .take(hop_index + 1)
+                            .fold(one(), |mass, hop| mass.mul(&hop.probability));
+                        taken.chain.truncate(hop_index + 1);
+                        return Err(self.undefined(
+                            Some(at),
+                            Some(&taken),
+                            None,
+                            self.nodes[at].initial,
+                            key,
+                            hit,
+                        ));
+                    }
+                };
+                let mut state = taken.chain[hop_index].reached.clone();
+                if elapsed_measure {
+                    state.deadline = elapsed_clock;
+                }
+                let letter = std::slice::from_ref(&truths);
+                source = if matches!(self.form, Form::Window(_)) {
+                    let weight = weights
+                        .as_deref()
+                        .and_then(|weights| weights.get(hop_index))
+                        .ok_or_else(|| fault("each-window-step-has-its-reward"))?;
+                    let monitor = self.window_after(
+                        &previous,
+                        &mut state,
+                        std::slice::from_ref(&taken.chain[hop_index].reached.model),
+                        letter,
+                        Some(std::slice::from_ref(weight)),
+                        binding,
+                    )?;
+                    previous = state.clone();
+                    monitor
+                } else {
+                    self.control_after(source, &mut state, letter)?
+                };
+                elapsed_clock = state.deadline;
+                taken.chain[hop_index].target = Some(self.key_of(&state, binding, source, None)?);
+                taken.chain[hop_index].reached = state;
+                letters.push(truths);
+                if (self.activation_frontier && previous.window.is_some())
+                    || (elapsed_measure && source.is_some_and(MonitorState::is_decided))
+                {
+                    taken.chain.truncate(hop_index + 1);
+                    break;
+                }
+            }
+            reached = taken
+                .chain
+                .last()
+                .map(|hop| hop.reached.clone())
+                .ok_or_else(|| fault("chain-has-a-state"))?;
+            let truths = letters
+                .last()
+                .cloned()
+                .ok_or_else(|| fault("chain-has-a-letter"))?;
+            let key = self.key_of(&reached, binding, source, None)?;
+            if !reuse(&key) {
+                self.admit_edge(planned.len())?;
+            }
+            self.admit_state(&key)?;
+            super::observe_target_construction();
+            return Ok(Target {
+                key,
+                state: reached,
+                truths,
+                resolution: None,
+                trace_step: Some(taken),
+            });
+        }
         let mut letters = Vec::with_capacity(landed.len());
         for model in landed {
-            match self.truths(model, binding)? {
+            match self.truths_at(
+                model,
+                &reached.clocks,
+                binding,
+                self.nodes[at].key.monitor.is_some(),
+            )? {
                 Ok(truths) => letters.push(truths),
                 Err(hit) => {
                     let source = self.nodes[at].key.monitor;
+                    if let Some(residual) = self.nodes[at].state.residual.clone() {
+                        self.residual_after(&residual, &mut reached, &letters, elapsed)?;
+                    }
                     let key = self.key_of(&reached, binding, source, None)?;
                     let resolved = taken.is_none().then(|| key.clone());
                     return Err(self.undefined(
@@ -2121,16 +4363,46 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let truths = match letters.last() {
             Some(last) => last.clone(),
-            None => match self.truths(&reached.model, binding)? {
+            None if matches!(self.form, Form::MeanTime { .. }) => self.nodes[at].truths.clone(),
+            None => match self.truths_at(
+                &reached.model,
+                &reached.clocks,
+                binding,
+                self.nodes[at].key.monitor.is_some(),
+            )? {
                 Ok(truths) => truths,
                 Err(_) => return Err(fault("a-pure-delay-reads-what-the-parent-read").into()),
             },
         };
-        if letters.is_empty() {
-            letters.push(truths.clone());
-        }
+        let weights = self.step_weights.take();
         let source = self.nodes[at].key.monitor;
-        let monitor = self.control_after(source, &mut reached, &letters)?;
+        let monitor = match self.nodes[at].state.residual.clone() {
+            // A delay is no position: only the positions `landed` are read.
+            Some(residual) => {
+                self.residual_after(&residual, &mut reached, &letters, elapsed)?;
+                None
+            }
+            None if matches!(self.form, Form::Window(_)) => {
+                let source_state = self.nodes[at].state.clone();
+                self.window_after(
+                    &source_state,
+                    &mut reached,
+                    landed,
+                    &letters,
+                    weights.as_deref(),
+                    binding,
+                )?
+            }
+            None => self.control_after(source, &mut reached, &letters)?,
+        };
+        let window_decided = reached
+            .residual
+            .as_ref()
+            .is_some_and(|residual| residual.decided().is_some());
+        if window_decided || monitor_decided(monitor.as_ref()) {
+            // A decided state is terminal: no pick remains to be made there.
+            reached.tied.clear();
+        }
         let key = self.key_of(&reached, binding, monitor, None)?;
         if !reuse(&key) {
             self.admit_edge(planned.len())?;
@@ -2142,10 +4414,17 @@ impl<'c> Builder<'_, '_, 'c> {
             state: reached,
             truths,
             resolution: None,
+            trace_step: taken.cloned(),
         })
     }
 
+    #[implements("FR-924-AC-5")]
+    #[implements("FR-1042-AC-11", "FR-201-AC-88")]
+    #[implements("FR-877-AC-10", "FR-877-AC-12")]
     fn expand(&mut self, at: usize) -> Step<()> {
+        if self.activation_frontier && self.nodes[at].state.window.is_some() {
+            return Ok(());
+        }
         // Decided states never enter the queue. A queued state needs an edge
         // allowance before querying its successor relation.
         self.admit_edge(0)?;
@@ -2154,15 +4433,31 @@ impl<'c> Builder<'_, '_, 'c> {
             Some(resolution) => self.resolve(at, &resolution)?,
             None => self.moves(at)?,
         };
+        if planned.is_empty()
+            && matches!(
+                self.nodes[at].state.tail,
+                Tail::IdleReady | Tail::IdleDelayed
+            )
+        {
+            self.time_locked.push(at);
+        }
         for edge in planned {
-            if self.edges.len() >= self.max_transitions {
+            if self.edges.len().saturating_add(self.omitted.len()) >= self.max_transitions {
                 return Err(Self::stopped(
                     ModelCheckLimit::ExactProbMaxTransitions,
                     self.max_transitions,
                 ));
             }
+            if self.symbolic_elapsed || self.lattice_probe {
+                let reserved = self.edge_working_bytes();
+                self.check_working_bytes(reserved)?;
+                self.working_bytes
+                    .set(self.working_bytes.get().saturating_add(reserved));
+            }
             let zero_delay = edge.zero_delay;
-            let to = self.intern(edge.target, Some(at), edge.step, self.nodes[at].initial)?;
+            let elapsed =
+                Rational::new(Integer::from(edge.elapsed_ticks), Integer::from(self.scale))
+                    .map_err(|_| fault("elapsed-reward-scale-is-positive"))?;
             let mut rewards = edge.rewards;
             if matches!(self.form, Form::MeanTime { .. }) {
                 let name = Identifier::new(ELAPSED_REWARD)
@@ -2173,6 +4468,30 @@ impl<'c> Builder<'_, '_, 'c> {
                 let unit = filament_exact::UnitId::declared(self.timed.source().unit_node.clone());
                 rewards.push((name, Value::Quantity(Quantity::new(magnitude, unit))));
             }
+            if self.nodes.len() >= self.max_states && !self.index.contains_key(&edge.target.key) {
+                self.partial = true;
+                self.omitted.push((
+                    at,
+                    super::build::OmittedEdge {
+                        kept_before: self.edges.len(),
+                        choice: edge.choice,
+                        action: edge.action,
+                        draw: edge.draw,
+                        probability: edge.probability,
+                        rewards,
+                        elapsed,
+                    },
+                ));
+                continue;
+            }
+            let step = edge.target.trace_step.clone().or(edge.step);
+            if matches!(self.form, Form::MeanTime { .. })
+                && edge.target.truths.first() == Some(&true)
+                && (edge.action.is_some() || matches!(edge.choice, ProductAction::IdleObserve))
+            {
+                self.observed_goals.push(self.edges.len());
+            }
+            let to = self.intern(edge.target, Some(at), step, self.nodes[at].initial)?;
             self.edges.push(ProbEdge {
                 from: ProbStateId(at),
                 choice: edge.choice,
@@ -2180,11 +4499,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 draw: edge.draw,
                 to: ProbStateId(to),
                 probability: edge.probability,
-                elapsed: Rational::new(
-                    Integer::from(edge.elapsed_ticks),
-                    Integer::from(self.scale),
-                )
-                .map_err(|_| fault("elapsed-reward-scale-is-positive"))?,
+                elapsed,
                 rewards,
             });
             self.zero_delay.push(zero_delay);
@@ -2193,12 +4508,16 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    #[implements("FR-204-AC-31")]
     fn resolve(&mut self, at: usize, resolution: &Resolution) -> Step<Vec<Planned>> {
         let mut planned = Vec::new();
         for post in &resolution.successors {
             self.admit_edge(planned.len())?;
             let model = post.model.clone();
-            let target = self.arrive(at, post.clone(), &[model], None, &planned, |_| false)?;
+            if let Some(weight) = &resolution.step_weight {
+                self.step_weights = Some(vec![weight.clone()]);
+            }
+            let target = self.arrive(at, post.clone(), 0, &[model], None, &planned, |_| false)?;
             super::observe_edge_construction();
             planned.push(Planned {
                 choice: ProductAction::PostState(Box::new(target.key.clone())),
@@ -2215,25 +4534,55 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(planned)
     }
 
+    #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-877-AC-17")]
     fn moves(&mut self, at: usize) -> Step<Vec<Planned>> {
         let state = self.nodes[at].state.clone();
+        if self.source_mode && !self.lattice_elapsed && state.deadline == Some(self.subdivisions) {
+            return self.source_tick(at, &state);
+        }
         let local = self.local(&state.model)?;
-        match state.tail {
+        let mut planned = match state.tail {
             Tail::Running => match self.workload {
                 None => self.scheduler_moves(at, &state, &local),
                 Some(workload) => self.workload_moves(at, &state, &local, workload),
             },
             Tail::IdleReady | Tail::IdleDelayed => self.idle_moves(at, &state),
+            // A tail-entry state is decided and has no move.
+            Tail::IdleEntry => Ok(Vec::new()),
+        }?;
+        if self.source_mode && !self.lattice_elapsed {
+            self.source_restart(at, &state, &mut planned)?;
+        } else if self.symbolic_elapsed && state.tail == Tail::Running {
+            let locked = self
+                .source_graph
+                .as_ref()
+                .map(|source| source.is_locked(&self.nodes[at].key))
+                .transpose()?
+                .unwrap_or(false);
+            if locked
+                && !planned
+                    .iter()
+                    .any(|edge| matches!(edge.choice, ProductAction::EnterIdleTail))
+            {
+                let entry = self.enter_idle_tail(at, &state, &planned)?;
+                planned.push(entry);
+            }
+            if !planned.is_empty() {
+                self.time_locked.retain(|state| *state != at);
+            }
         }
+        Ok(planned)
     }
 
     /// A pure delay move to `clocks`/`deadline` with the tail `tail`.
+    #[implements("FR-204-AC-5")]
     fn delay_move(&mut self, movement: DelayMove<'_>) -> Step<Planned> {
         let DelayMove {
             at,
             state,
             choice,
             delayed,
+            corner,
             tail,
             elapsed_ticks,
             planned,
@@ -2241,20 +4590,35 @@ impl<'c> Builder<'_, '_, 'c> {
         } = movement;
         let reached = DState {
             model: state.model.clone(),
-            clocks: delayed.0,
+            clocks: delayed.0.clone(),
+            corner: if matches!(self.form, Form::MeanTime { .. }) {
+                Some(corner.unwrap_or_else(|| delayed.0.clone()))
+            } else {
+                None
+            },
             deadline: delayed.1,
             tail,
-            timed_history: state.timed_history.clone(),
+            tied: Vec::new(),
+            residual: state.residual.clone(),
+            window: state.window.clone(),
         };
         let taken = TraceStep {
             action: None,
             draw: None,
             probability: one(),
+            elapsed_ticks,
+            chain: Vec::new(),
         };
         let current = self.nodes[at].key.clone();
-        let target = self.arrive(at, reached, &[], Some(&taken), planned, |key| {
-            omit_unchanged && *key == current
-        })?;
+        let target = self.arrive(
+            at,
+            reached,
+            elapsed_ticks,
+            &[],
+            Some(&taken),
+            planned,
+            |key| omit_unchanged && *key == current,
+        )?;
         if !omit_unchanged || target.key != current {
             super::observe_edge_construction();
         }
@@ -2267,11 +4631,68 @@ impl<'c> Builder<'_, '_, 'c> {
             rewards: self.system.zero_rewards(),
             elapsed_ticks,
             step: Some(taken),
-            zero_delay: false,
+            zero_delay: elapsed_ticks == 0,
+        })
+    }
+
+    /// The representative of `state`'s region that the delay walk starts from:
+    /// the same integer parts and the same order of fractions, each nonzero
+    /// fraction moved down to its rank among them (FR-922). A representative
+    /// can leave a fraction one unit below the next integer while another
+    /// clock sits on one, and a single unit step then leaves both at once,
+    /// passing the region between. Packed at their ranks, the fractions leave
+    /// that unit free, since there are fewer of them than subdivisions.
+    ///
+    /// A mean-time claim keys a separate boundary corner, so its simulation
+    /// clocks can use the packed representative of the same region. A window
+    /// form's state is packed already, together with its obligation clocks,
+    /// by [`Self::window_after`].
+    #[implements("FR-922-AC-4")]
+    fn packed_representative(&self, state: &DState) -> Step<DState> {
+        let parts = self.subdivisions;
+        if parts == 1 || matches!(self.form, Form::WindowFormula { .. }) {
+            return Ok(state.clone());
+        }
+        // The deadline or measure clock has a fraction while it is inside the
+        // range its key ranks.
+        let deadline_end = self.deadline_bound()?;
+        let deadline = state
+            .deadline
+            .filter(|elapsed| deadline_end.is_some_and(|end| *elapsed <= end));
+        let fractions: BTreeSet<u64> = state
+            .clocks
+            .iter()
+            .zip(&self.caps)
+            .filter(|(value, cap)| value < cap)
+            .map(|(value, _)| *value)
+            .chain(deadline)
+            .map(|value| value % parts)
+            .filter(|fraction| *fraction > 0)
+            .collect();
+        let pack = |value: u64| match value % parts {
+            0 => value,
+            fraction => value - fraction + fractions.range(..=fraction).count() as u64,
+        };
+        Ok(DState {
+            clocks: state
+                .clocks
+                .iter()
+                .zip(&self.caps)
+                .map(|(value, cap)| if value < cap { pack(*value) } else { *value })
+                .collect(),
+            deadline: state.deadline.map(|elapsed| {
+                if deadline.is_some() {
+                    pack(elapsed)
+                } else {
+                    elapsed
+                }
+            }),
+            ..state.clone()
         })
     }
 
     /// The delay and observation moves every running state offers.
+    #[implements("FR-877-AC-10", "FR-877-AC-12", "FR-877-AC-15", "FR-877-AC-17")]
     fn running_delays(
         &mut self,
         at: usize,
@@ -2279,6 +4700,83 @@ impl<'c> Builder<'_, '_, 'c> {
         local: &Local,
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
+        if self.symbolic_elapsed {
+            let state = &self.packed_representative(state)?;
+            let unbounded = !local.urgent
+                && (local.quiescent
+                    || state
+                        .clocks
+                        .iter()
+                        .zip(&self.caps)
+                        .all(|(value, cap)| value >= cap));
+            if self.lattice_elapsed {
+                // No supported given draw races here. A bounded continuation
+                // is a source lock; a legal unbounded idle is a source summary.
+                if self.source_mode && unbounded && self.unit_delay(local, state)?.is_some() {
+                    planned.push(self.delay_move(DelayMove {
+                        at,
+                        state,
+                        choice: ProductAction::UnitDelay,
+                        delayed: (state.clocks.clone(), state.deadline),
+                        corner: None,
+                        tail: Tail::Running,
+                        elapsed_ticks: self.subdivisions,
+                        planned,
+                        omit_unchanged: false,
+                    })?);
+                }
+            } else if self.subdivisions == 1 {
+                if let Some(delayed) = self.unit_delay(local, state)? {
+                    planned.push(self.delay_move(DelayMove {
+                        at,
+                        state,
+                        choice: ProductAction::UnitDelay,
+                        delayed,
+                        corner: None,
+                        tail: Tail::Running,
+                        elapsed_ticks: 1,
+                        planned,
+                        omit_unchanged: false,
+                    })?);
+                }
+            } else {
+                self.region_delay(at, state, local, planned)?;
+            }
+            if unbounded && !self.source_mode {
+                let entry = self.enter_idle_tail(at, state, planned)?;
+                planned.push(entry);
+            }
+            return Ok(());
+        }
+        if self.plain_tail {
+            let state = &self.packed_representative(state)?;
+            self.region_delay(at, state, local, planned)?;
+            if local.quiescent {
+                let entry = self.enter_idle_tail(at, state, planned)?;
+                planned.push(entry);
+            }
+            return Ok(());
+        }
+        if self.window_formula.is_some() {
+            // FR-196 item 1: a window form's quiescent running state takes the
+            // tail-entry move in place of the idle tail's delays.
+            if self.unit_delay(local, state)?.is_some() {
+                self.successor_delay(
+                    at,
+                    state,
+                    local,
+                    ProductAction::UnitDelay,
+                    Tail::Running,
+                    planned,
+                )?;
+            }
+            if local.quiescent {
+                let entry = self.enter_idle_tail(at, state, planned)?;
+                planned.push(entry);
+            }
+            return Ok(());
+        }
+        let state = &self.packed_representative(state)?;
         if let Some(first_delay) = self.unit_delay(local, state)? {
             if self.subdivisions == 1 {
                 let unit = self.delay_move(DelayMove {
@@ -2286,6 +4784,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     state,
                     choice: ProductAction::UnitDelay,
                     delayed: first_delay.clone(),
+                    corner: None,
                     tail: Tail::Running,
                     elapsed_ticks: 1,
                     planned,
@@ -2295,33 +4794,14 @@ impl<'c> Builder<'_, '_, 'c> {
                     planned.push(unit);
                 }
             } else {
-                let current_key = self.nodes[at].key.clone();
-                let mut cursor = state.clone();
-                for elapsed_ticks in 1..=self.subdivisions {
-                    self.poll()?;
-                    let Some(delayed) = self.unit_delay(local, &cursor)? else {
-                        break;
-                    };
-                    let unit = self.delay_move(DelayMove {
-                        at,
-                        state: &cursor,
-                        choice: ProductAction::UnitDelay,
-                        delayed: delayed.clone(),
-                        tail: Tail::Running,
-                        elapsed_ticks,
-                        planned,
-                        omit_unchanged: true,
-                    })?;
-                    if unit.target.key != current_key {
-                        planned.push(unit);
-                        break;
-                    }
-                    if delayed.0 == cursor.clocks && delayed.1 == cursor.deadline {
-                        break;
-                    }
-                    cursor.clocks = delayed.0;
-                    cursor.deadline = delayed.1;
-                }
+                self.successor_delay(
+                    at,
+                    state,
+                    local,
+                    ProductAction::UnitDelay,
+                    Tail::Running,
+                    planned,
+                )?;
             }
             if local.quiescent {
                 planned.push(self.delay_move(DelayMove {
@@ -2329,6 +4809,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     state,
                     choice: ProductAction::EnterIdleDelay,
                     delayed: first_delay,
+                    corner: None,
                     tail: Tail::IdleDelayed,
                     elapsed_ticks: 1,
                     planned,
@@ -2339,23 +4820,343 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    /// The region of a packed grid state: the model clocks, then the deadline
+    /// clock. Packing leaves the fraction classes dense, so the grid value of
+    /// an open clock is its integer part times the grid plus its class.
+    fn region_of(&self, state: &DState) -> Step<Region> {
+        let parts = self.subdivisions;
+        let mut caps: Vec<u64> = self.caps.iter().map(|cap| (cap - 1) / parts + 1).collect();
+        let mut values = state.clocks.clone();
+        let mut grid_caps = self.caps.clone();
+        if let (Some(elapsed), Some(bound)) = (state.deadline, self.deadline_bound()?) {
+            caps.push(bound / parts + 1);
+            values.push(elapsed);
+            grid_caps.push(bound + 1);
+        }
+        let places: Vec<ClockPlace> = values
+            .iter()
+            .zip(&grid_caps)
+            .map(|(value, cap)| {
+                if value >= cap {
+                    ClockPlace::Saturated
+                } else if value % parts == 0 {
+                    ClockPlace::Integer(value / parts)
+                } else {
+                    ClockPlace::Open {
+                        integer: value / parts,
+                        class: u32::try_from(value % parts).unwrap_or(u32::MAX),
+                    }
+                }
+            })
+            .collect();
+        Region::of(&caps, &places).ok_or_else(|| fault("a-packed-grid-state-is-a-region").into())
+    }
+
+    /// The packed grid state of `region`, keeping `template`'s other members.
+    fn state_in(&self, region: &Region, template: &DState) -> DState {
+        let parts = self.subdivisions;
+        let mut grid_caps = self.caps.clone();
+        if let (Some(_), Ok(Some(bound))) = (template.deadline, self.deadline_bound()) {
+            grid_caps.push(bound + 1);
+        }
+        let mut values: Vec<u64> = region
+            .places()
+            .into_iter()
+            .zip(&grid_caps)
+            .map(|(place, cap)| match place {
+                ClockPlace::Integer(integer) => integer * parts,
+                ClockPlace::Open { integer, class } => integer * parts + u64::from(class),
+                ClockPlace::Saturated => *cap,
+            })
+            .collect();
+        let deadline = (template.deadline.is_some() && values.len() > self.caps.len())
+            .then(|| values.pop())
+            .flatten();
+        DState {
+            clocks: values,
+            deadline,
+            ..template.clone()
+        }
+    }
+
+    /// The plain deadline form's region delay (FR-922 "Behavior"): from the
+    /// state's region to its time successor, admissible when the state is not
+    /// urgent and the invariants hold on the successor. In an unbounded region
+    /// the successor is the region itself: a wait self-loop of one base unit.
+    #[implements("FR-922-AC-1")]
+    fn region_delay(
+        &mut self,
+        at: usize,
+        state: &DState,
+        local: &Local,
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
+        if local.urgent {
+            return Ok(());
+        }
+        let region = self.region_of(state)?;
+        let next = region.successor();
+        let unbounded = next == region;
+        let reached = self.state_in(&next, state);
+        let valuation = self.valuation(&reached.clocks)?;
+        if !local.invariants.iter().all(|bound| bound.holds(&valuation)) {
+            return Ok(());
+        }
+        let elapsed_ticks = if unbounded {
+            self.subdivisions
+        } else {
+            reached
+                .deadline
+                .zip(state.deadline)
+                .and_then(|(after, before)| after.checked_sub(before))
+                .filter(|ticks| *ticks > 0)
+                .unwrap_or(1)
+        };
+        let moved = self.delay_move(DelayMove {
+            at,
+            state,
+            choice: ProductAction::UnitDelay,
+            delayed: (reached.clocks, reached.deadline),
+            corner: None,
+            tail: Tail::Running,
+            elapsed_ticks,
+            planned,
+            omit_unchanged: !unbounded,
+        })?;
+        if unbounded || moved.target.key != self.nodes[at].key {
+            planned.push(moved);
+        }
+        Ok(())
+    }
+
+    /// FR-196 item 1: the quiescent state's one move to its decided
+    /// tail-entry state, probability 1, elapsed 0, the key of `state` with the
+    /// tail `idle-entry`.
+    #[implements("FR-196-AC-22")]
+    fn enter_idle_tail(&mut self, at: usize, state: &DState, planned: &[Planned]) -> Step<Planned> {
+        let reached = DState {
+            tail: Tail::IdleEntry,
+            ..state.clone()
+        };
+        let taken = TraceStep {
+            action: None,
+            draw: None,
+            probability: one(),
+            elapsed_ticks: 0,
+            chain: Vec::new(),
+        };
+        let target = self.arrive(at, reached, 0, &[], Some(&taken), planned, |_| false)?;
+        super::observe_edge_construction();
+        Ok(Planned {
+            choice: ProductAction::EnterIdleTail,
+            action: None,
+            draw: None,
+            target,
+            probability: one(),
+            rewards: self.system.zero_rewards(),
+            elapsed_ticks: 0,
+            step: Some(taken),
+            zero_delay: true,
+        })
+    }
+
+    /// The region route's delay, taken to the time successor (FR-922): the
+    /// first region the walk reaches that differs from the one `state` is in,
+    /// both read under the tail `tail`.
+    ///
+    /// Interim: a walk over a finer grid, not the symbolic region MDP of
+    /// ADR-038 RL-3 (QSL-3495), and no claim of exactness.
+    #[implements("FR-922-AC-4")]
+    fn successor_delay(
+        &mut self,
+        at: usize,
+        state: &DState,
+        local: &Local,
+        choice: ProductAction,
+        tail: Tail,
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
+        if matches!(self.form, Form::MeanTime { .. }) {
+            return self.mean_time_corner_successor(at, state, local, tail, planned);
+        }
+        // From a state already under `tail` the region it is in is its own key.
+        let stay = if state.tail == tail {
+            self.nodes[at].key.clone()
+        } else {
+            let binding = self.binding_of(at)?;
+            let monitor = self.nodes[at].key.monitor;
+            let here = DState {
+                tail,
+                ..state.clone()
+            };
+            self.key_of(&here, binding, monitor, None)?
+        };
+        let mut cursor = self.packed_representative(state)?;
+        for elapsed_ticks in 1..=self.subdivisions {
+            self.poll()?;
+            let Some(delayed) = self.unit_delay(local, &cursor)? else {
+                break;
+            };
+            let moved = self.delay_move(DelayMove {
+                at,
+                state: &cursor,
+                choice: choice.clone(),
+                delayed: delayed.clone(),
+                corner: None,
+                tail,
+                elapsed_ticks,
+                planned,
+                omit_unchanged: true,
+            })?;
+            if moved.target.key != stay {
+                planned.push(moved);
+                break;
+            }
+            // A window form's obligation clocks still move: an undecided
+            // residual holds one, so a later region follows within the grid.
+            if delayed.0 == cursor.clocks
+                && delayed.1 == cursor.deadline
+                && self.window_formula.is_none()
+            {
+                // No later region: waiting stays here, which is still a
+                // move for a state not yet under `tail`.
+                if state.tail != tail {
+                    planned.push(moved);
+                }
+                break;
+            }
+            cursor.clocks = delayed.0;
+            cursor.deadline = delayed.1;
+        }
+        Ok(())
+    }
+
+    /// Add the boundary-region delay choices for expected elapsed time. The
+    /// simulation clocks stay at a representative inside the successor
+    /// region; the product key and elapsed reward use each closure corner.
+    #[implements("FR-922-AC-5")]
+    fn mean_time_corner_successor(
+        &mut self,
+        at: usize,
+        state: &DState,
+        local: &Local,
+        tail: Tail,
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
+        if local.urgent {
+            return Ok(());
+        }
+        // Idle-tail expansion enters this route directly, without passing
+        // through `running_delays`, so canonicalize the grid here as well.
+        let packed = self.packed_representative(state)?;
+        let region = self.region_of(&packed)?;
+        let next = region.successor();
+        let unbounded = next == region;
+        let representative = self.state_in(&next, &packed);
+        let valuation = self.valuation(&representative.clocks)?;
+        if !local.invariants.iter().all(|bound| bound.holds(&valuation)) {
+            return Ok(());
+        }
+        let source_corner = state.corner.as_deref().unwrap_or(&state.clocks);
+        if unbounded {
+            let moved = self.delay_move(DelayMove {
+                at,
+                state,
+                choice: ProductAction::UnitDelay,
+                delayed: (representative.clocks, representative.deadline),
+                corner: Some(source_corner.to_vec()),
+                tail,
+                elapsed_ticks: self.subdivisions,
+                planned,
+                omit_unchanged: false,
+            })?;
+            let mut moved = moved;
+            moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
+            planned.push(moved);
+            return Ok(());
+        }
+
+        let places = region.places();
+        let next_places = next.places();
+        for corner in next.corners() {
+            self.poll()?;
+            let corner: Vec<u64> = corner
+                .into_iter()
+                .map(|value| value.saturating_mul(self.subdivisions))
+                .collect();
+            let mut delta = None;
+            let mut least_delay = 0;
+            let mut compatible = true;
+            for (index, (from, to)) in source_corner.iter().zip(&corner).enumerate() {
+                if places.get(index) == Some(&ClockPlace::Saturated) {
+                    continue;
+                }
+                if next_places.get(index) == Some(&ClockPlace::Saturated) {
+                    // This coordinate is only the closure's lower boundary;
+                    // the actual clock keeps advancing beyond it.
+                    least_delay = least_delay.max(to.saturating_sub(*from));
+                    continue;
+                }
+                let Some(elapsed) = to.checked_sub(*from) else {
+                    compatible = false;
+                    break;
+                };
+                if delta.is_some_and(|previous| previous != elapsed) {
+                    compatible = false;
+                    break;
+                }
+                delta = Some(elapsed);
+            }
+            if !compatible {
+                continue;
+            }
+            let elapsed_ticks = delta.unwrap_or(least_delay);
+            if elapsed_ticks < least_delay {
+                continue;
+            }
+            let moved = self.delay_move(DelayMove {
+                at,
+                state,
+                choice: ProductAction::UnitDelay,
+                delayed: (representative.clocks.clone(), representative.deadline),
+                corner: Some(corner),
+                tail,
+                elapsed_ticks,
+                planned,
+                omit_unchanged: false,
+            })?;
+            let mut moved = moved;
+            moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
+            planned.push(moved);
+        }
+        Ok(())
+    }
+
     fn idle_moves(&mut self, at: usize, state: &DState) -> Step<Vec<Planned>> {
         let local = self.local(&state.model)?;
         let mut planned = Vec::new();
-        if let Some(delayed) = self.unit_delay(&local, state)? {
+        if self.subdivisions != 1 {
+            self.successor_delay(
+                at,
+                state,
+                &local,
+                ProductAction::IdleDelay,
+                Tail::IdleDelayed,
+                &mut planned,
+            )?;
+        } else if let Some(delayed) = self.unit_delay(&local, state)? {
             let delay = self.delay_move(DelayMove {
                 at,
                 state,
                 choice: ProductAction::IdleDelay,
                 delayed,
+                corner: None,
                 tail: Tail::IdleDelayed,
                 elapsed_ticks: 1,
                 planned: &planned,
-                omit_unchanged: self.subdivisions != 1,
+                omit_unchanged: false,
             })?;
-            if self.subdivisions == 1 || delay.target.key != self.nodes[at].key {
-                planned.push(delay);
-            }
+            planned.push(delay);
         }
         if state.tail == Tail::IdleDelayed {
             let reached = DState {
@@ -2366,9 +5167,11 @@ impl<'c> Builder<'_, '_, 'c> {
                 action: None,
                 draw: None,
                 probability: one(),
+                elapsed_ticks: 0,
+                chain: Vec::new(),
             };
             let landed = [state.model.clone()];
-            let target = self.arrive(at, reached, &landed, Some(&taken), &planned, |_| false)?;
+            let target = self.arrive(at, reached, 0, &landed, Some(&taken), &planned, |_| false)?;
             super::observe_edge_construction();
             planned.push(Planned {
                 choice: ProductAction::IdleObserve,
@@ -2395,7 +5198,11 @@ impl<'c> Builder<'_, '_, 'c> {
     ) -> Step<Vec<Planned>> {
         let mut planned = Vec::new();
         let enabled = self.enabled(local, &state.model, &state.clocks)?;
-        self.every_discrete_moves(at, state, local, &enabled, &mut planned)?;
+        if state.tied.is_empty() {
+            self.every_discrete_moves(at, state, local, &enabled, &mut planned)?;
+        } else {
+            self.tie_picks(at, state, &enabled, &mut planned)?;
+        }
         if planned.is_empty() {
             self.time_locked.push(at);
         }
@@ -2403,10 +5210,47 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(planned)
     }
 
+    /// The scheduler's picks at the tie decision state `state` (FR-204 "Ties
+    /// under every scheduler"): each tied identity still enabled is one
+    /// choice, applied alone with each of its draws and rewards at the same
+    /// instant; [`Self::identity_edges`] keeps the tied identities not yet
+    /// applied that are still enabled at the state each draw reaches.
+    #[implements("FR-204-AC-35")]
+    fn tie_picks(
+        &mut self,
+        at: usize,
+        state: &DState,
+        enabled: &[Enabled<'_>],
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
+        let start = DState {
+            tied: Vec::new(),
+            ..state.clone()
+        };
+        for identity in &state.tied {
+            let Some(action) = enabled
+                .iter()
+                .find(|candidate| candidate.identity == *identity)
+            else {
+                continue;
+            };
+            let rest: Vec<ScheduledIdentity> = state
+                .tied
+                .iter()
+                .filter(|other| *other != identity)
+                .cloned()
+                .collect();
+            self.picked_edges(at, &start, action, &rest, planned)?;
+        }
+        Ok(())
+    }
+
     /// Under every scheduler, given delays are drawn independently and the
     /// scheduler chooses among identities tied at the least sampled delay.
     /// Free-delay identities remain ordinary scheduler choices and are
     /// handled by the running clock moves until a discrete race is admitted.
+    #[implements("FR-204-AC-21", "FR-204-AC-29")]
+    #[implements("FR-877-AC-14", "FR-877-AC-17")]
     fn every_discrete_moves(
         &mut self,
         at: usize,
@@ -2415,6 +5259,26 @@ impl<'c> Builder<'_, '_, 'c> {
         enabled: &[Enabled<'_>],
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
+        if self.symbolic_elapsed
+            && self
+                .system
+                .input()
+                .probabilistic
+                .delays()
+                .iter()
+                .all(|delay| {
+                    !self
+                        .claim
+                        .subject
+                        .owns_operation(delay.operation().model(), delay.operation().key())
+                })
+        {
+            self.running_delays(at, state, local, planned)?;
+            for action in enabled {
+                self.identity_edges(at, state, action, one(), planned)?;
+            }
+            return Ok(());
+        }
         let trajectory = self.trajectory(state)?;
         let windows = self.windows(&trajectory)?;
         let mut racers = Vec::new();
@@ -2491,6 +5355,9 @@ impl<'c> Builder<'_, '_, 'c> {
                     tied.push(window.identity.clone());
                 }
             }
+            if self.given_censor(at, least, &probability, &representative, planned)? {
+                continue;
+            }
             let index = usize::try_from(least).map_err(|_| fault("delay-count"))?;
             let last = trajectory.states.len().saturating_sub(1);
             let start = trajectory
@@ -2502,33 +5369,51 @@ impl<'c> Builder<'_, '_, 'c> {
                 action: None,
                 draw: None,
                 probability: probability.clone(),
+                elapsed_ticks: least,
+                chain: Vec::new(),
             };
             // Inspect the monitor before allocating a terminal target. A
             // nonterminal delay is only the start of the tied chain.
+            // A drawn delay is no position: it reads no letter (FR-204
+            // "Positions"), so only expiry inside it can decide the monitor.
             let mut probe = start.clone();
-            let source_truths = self.nodes[at].truths.clone();
-            let monitor = self.control_after(
-                self.nodes[at].key.monitor,
-                &mut probe,
-                std::slice::from_ref(&source_truths),
-            )?;
-            if matches!(
-                monitor,
-                Some(
-                    MonitorState::Deadline {
+            let decided = match self.nodes[at].state.residual.clone() {
+                // A window measure the delay alone decides ends there: no
+                // identity fires (FR-204 "Time-window measures"). A drawn
+                // delay reads no position, so no letter.
+                _ if matches!(self.form, Form::Window(_)) => {
+                    let source = self.nodes[at].state.clone();
+                    let binding = self.binding_of(at)?;
+                    monitor_decided(
+                        self.window_after(&source, &mut probe, &[], &[], None, binding)?
+                            .as_ref(),
+                    )
+                }
+                Some(residual) => {
+                    self.residual_after(&residual, &mut probe, &[], least)?;
+                    probe
+                        .residual
+                        .as_ref()
+                        .is_some_and(|residual| residual.decided().is_some())
+                }
+                None => matches!(
+                    self.control_after(self.nodes[at].key.monitor, &mut probe, &[])?,
+                    Some(MonitorState::Deadline {
                         phase: DeadlinePhase::Accept | DeadlinePhase::Reject,
                         ..
-                    } | MonitorState::TimedFormula {
-                        root: TimedOperatorState {
-                            phase: DeadlinePhase::Accept | DeadlinePhase::Reject,
-                            ..
-                        },
-                        ..
-                    }
-                )
-            ) {
-                let terminal =
-                    self.arrive(at, start.clone(), &[], Some(&delayed), planned, |_| false)?;
+                    })
+                ),
+            };
+            if decided {
+                let terminal = self.arrive(
+                    at,
+                    start.clone(),
+                    least,
+                    &[],
+                    Some(&delayed),
+                    planned,
+                    |_| false,
+                )?;
                 super::observe_edge_construction();
                 planned.push(Planned {
                     choice: ProductAction::Identity(representative.clone()),
@@ -2543,24 +5428,53 @@ impl<'c> Builder<'_, '_, 'c> {
                 });
                 continue;
             }
-            for first in 0..tied.len() {
-                let chosen = tied[first].clone();
-                let mut order = Vec::with_capacity(tied.len());
-                order.push(chosen.clone());
-                order.extend(
-                    tied.iter()
-                        .enumerate()
-                        .filter(|(position, _)| *position != first)
-                        .map(|(_, identity)| identity.clone()),
-                );
+            // A draw with one winner is an edge of the race's one choice
+            // (FR-204 "The every-scheduler race"); only a tie gives the
+            // scheduler a pick.
+            if let [winner] = tied.as_slice() {
+                let winner = winner.clone();
+                let order_factors = [one()];
                 self.chain_edges(
                     at,
                     &start,
-                    &order,
-                    (probability.clone(), least == 0, least, &chosen),
+                    TieOrder {
+                        identities: std::slice::from_ref(&winner),
+                        factors: &order_factors,
+                    },
+                    &probability,
+                    (probability.clone(), least == 0, least, &representative),
                     Edges { planned, scope: 0 },
                 )?;
+                continue;
             }
+            // A tie: the delay is taken once, to the tie decision state where
+            // the scheduler picks the tied identities one at a time (FR-204
+            // "Ties under every scheduler"). The region product has no such
+            // state yet.
+            if self.subdivisions != 1 && !self.lattice_elapsed {
+                return Err(ProductRefusal::RegionTie {
+                    state: Box::new(self.nodes[at].key.clone()),
+                }
+                .into());
+            }
+            let decision = DState {
+                tied: tied.clone(),
+                ..start.clone()
+            };
+            let target =
+                self.arrive(at, decision, least, &[], Some(&delayed), planned, |_| false)?;
+            super::observe_edge_construction();
+            planned.push(Planned {
+                choice: ProductAction::Identity(representative.clone()),
+                action: None,
+                draw: None,
+                target,
+                probability,
+                rewards: self.system.zero_rewards(),
+                elapsed_ticks: least,
+                step: Some(delayed),
+                zero_delay: least == 0,
+            });
         }
         for action in enabled {
             if self.given(&action.identity.operation).is_none() {
@@ -2579,26 +5493,127 @@ impl<'c> Builder<'_, '_, 'c> {
         share: Rational,
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
+        self.picked_edges_scaled(at, state, action, share, &[], planned)
+    }
+
+    /// The edges of a tie decision state's pick of `action` at `state`:
+    /// [`Self::identity_edges`] that keeps `rest`, the tied identities not
+    /// yet applied, where they are still enabled.
+    fn picked_edges(
+        &mut self,
+        at: usize,
+        state: &DState,
+        action: &Enabled<'_>,
+        rest: &[ScheduledIdentity],
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
+        self.picked_edges_scaled(at, state, action, one(), rest, planned)
+    }
+
+    /// The identities of `rest` enabled at `state`, in order.
+    fn still_enabled(
+        &mut self,
+        state: &DState,
+        rest: &[ScheduledIdentity],
+    ) -> Step<Vec<ScheduledIdentity>> {
+        if rest.is_empty() {
+            return Ok(Vec::new());
+        }
+        let local = self.local(&state.model)?;
+        let enabled = self.enabled(&local, &state.model, &state.clocks)?;
+        Ok(rest
+            .iter()
+            .filter(|identity| {
+                enabled
+                    .iter()
+                    .any(|candidate| candidate.identity == **identity)
+            })
+            .cloned()
+            .collect())
+    }
+
+    #[implements("FR-922-AC-5")]
+    fn mean_time_post_corner(&self, state: &DState, post: &EnabledPost) -> Step<Option<Vec<u64>>> {
+        let Some(corner) = state.corner.as_ref() else {
+            return Ok(None);
+        };
+        let mut reached = post
+            .clocks
+            .iter()
+            .enumerate()
+            .map(|(index, value)| corner.get(index).copied().unwrap_or(*value))
+            .collect::<Vec<_>>();
+        for (to, from) in &post.carries {
+            let Some(value) = corner.get(*from).copied() else {
+                return Err(fault("carried-clock-corner-exists").into());
+            };
+            let Some(slot) = reached.get_mut(*to) else {
+                return Err(fault("carried-clock-corner-target-exists").into());
+            };
+            *slot = value;
+        }
+        for place in &post.resets {
+            let Some(value) = post.clocks.get(*place).copied() else {
+                return Err(fault("reset-clock-corner-target-exists").into());
+            };
+            let Some(slot) = reached.get_mut(*place) else {
+                return Err(fault("reset-clock-corner-target-exists").into());
+            };
+            *slot = value;
+        }
+        Ok(Some(reached))
+    }
+
+    /// The weight of the position a step with `rewards` leaves under a
+    /// window measure; `None` for every other form.
+    #[implements("FR-204-AC-31")]
+    fn window_weight(&self, rewards: &[(Identifier, Value)]) -> Step<Option<Rational>> {
+        match &self.form {
+            Form::Window(window) => window.step_reward(rewards).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    #[implements("FR-204-AC-3", "FR-204-AC-18", "FR-204-AC-19")]
+    fn picked_edges_scaled(
+        &mut self,
+        at: usize,
+        state: &DState,
+        action: &Enabled<'_>,
+        share: Rational,
+        rest: &[ScheduledIdentity],
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
         let first = planned.len();
         for draw in &action.draws {
             let taken = TraceStep {
                 action: Some(action.identity.clone()),
                 draw: Some(draw.random.clone()),
                 probability: share.mul(&draw.probability),
+                elapsed_ticks: 0,
+                chain: Vec::new(),
             };
             let probability = share.mul(&draw.probability);
-            let post = |model: &ModelSimState, clocks: &[u64]| DState {
-                model: model.clone(),
-                clocks: clocks.to_vec(),
-                deadline: state.deadline,
-                tail: Tail::Running,
-                timed_history: state.timed_history.clone(),
-            };
-            if let [(model, clocks)] = draw.posts.as_slice() {
-                let reached = post(model, clocks);
+            if let [post_state] = draw.posts.as_slice() {
+                let model = &post_state.model;
+                let mut reached = DState {
+                    model: model.clone(),
+                    clocks: post_state.clocks.clone(),
+                    corner: self.mean_time_post_corner(state, post_state)?,
+                    deadline: state.deadline,
+                    tail: Tail::Running,
+                    tied: Vec::new(),
+                    residual: state.residual.clone(),
+                    window: state.window.clone(),
+                };
+                reached.tied = self.still_enabled(&reached, rest)?;
+                if let Some(weight) = self.window_weight(&draw.rewards)? {
+                    self.step_weights = Some(vec![weight]);
+                }
                 let target = self.arrive(
                     at,
                     reached,
+                    0,
                     std::slice::from_ref(model),
                     Some(&taken),
                     planned,
@@ -2617,6 +5632,8 @@ impl<'c> Builder<'_, '_, 'c> {
                         action: taken.action,
                         draw: None,
                         probability: merged.probability.clone(),
+                        elapsed_ticks: 0,
+                        chain: Vec::new(),
                     });
                     continue;
                 }
@@ -2635,7 +5652,31 @@ impl<'c> Builder<'_, '_, 'c> {
                 continue;
             }
             // Several post-states: the scheduler resolves them at an
-            // intermediate state keyed by the draw (SCH-2).
+            // intermediate state keyed by the draw (SCH-2). A pick inside a
+            // tie has no such intermediate.
+            if !rest.is_empty() {
+                let (_, source) = self
+                    .system
+                    .state_key(
+                        &state.model,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .map_err(|_| fault("state-key-encodes"))?;
+                return Err(crate::analyze::reference_output::not_markov(
+                    self.system,
+                    Box::new(NotMarkov {
+                        state: source,
+                        transition: action.identity.clone(),
+                        drawn_transition: draw.transition.clone(),
+                        random: draw.random.clone(),
+                        post_states: u64::try_from(draw.posts.len())
+                            .expect("supported targets have at most 64-bit usize"),
+                        post_state_examples: self.not_markov_post_keys(&draw.posts)?,
+                    }),
+                    self.cancel,
+                )
+                .into());
+            }
             let identity_bytes = self
                 .system
                 .transition_key(
@@ -2650,6 +5691,22 @@ impl<'c> Builder<'_, '_, 'c> {
                         .ok_or_else(|| fault("pending-draw-has-a-transition"))?,
                 )
                 .map_err(|_| fault("transition-key-encodes"))?;
+            let successors = draw
+                .posts
+                .iter()
+                .map(|post| {
+                    Ok(DState {
+                        model: post.model.clone(),
+                        clocks: post.clocks.clone(),
+                        corner: self.mean_time_post_corner(state, post)?,
+                        deadline: state.deadline,
+                        tail: Tail::Running,
+                        tied: Vec::new(),
+                        residual: state.residual.clone(),
+                        window: state.window.clone(),
+                    })
+                })
+                .collect::<Step<Vec<_>>>()?;
             let binding = self.binding_of(at)?;
             let monitor = self.nodes[at].key.monitor;
             let key = self.key_of(
@@ -2670,12 +5727,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 state: state.clone(),
                 truths: self.nodes[at].truths.clone(),
                 resolution: Some(Resolution {
-                    successors: draw
-                        .posts
-                        .iter()
-                        .map(|(model, clocks)| post(model, clocks))
-                        .collect(),
+                    successors,
+                    step_weight: self.window_weight(&draw.rewards)?,
                 }),
+                trace_step: None,
             };
             super::observe_edge_construction();
             planned.push(Planned {
@@ -2697,11 +5752,11 @@ impl<'c> Builder<'_, '_, 'c> {
 
     fn weight_of(&self, workload: &Workload, operation: &str) -> Step<Rational> {
         workload
-            .weights()
+            .operations()
             .iter()
             .find(|(weighted, _)| {
                 self.system
-                    .operation_text(weighted.declaring(), weighted.name())
+                    .operation_text(weighted.declaring().clone(), weighted.name())
                     == Some(operation)
             })
             .map(|(_, weight)| weight.clone())
@@ -2717,7 +5772,9 @@ impl<'c> Builder<'_, '_, 'c> {
             .iter()
             .find(|delay| {
                 let named = delay.operation();
-                self.system.operation_text(named.declaring(), named.name()) == Some(operation)
+                self.system
+                    .operation_text(named.declaring().clone(), named.name())
+                    == Some(operation)
             })
             .and_then(|delay| match delay.distribution() {
                 DelayDistribution::Discrete(values) => Some(values.clone()),
@@ -2793,6 +5850,8 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(windows)
     }
 
+    #[implements("FR-204-AC-24", "FR-921-AC-7")]
+    #[implements("FR-877-AC-5", "FR-877-AC-14", "FR-877-AC-18")]
     fn workload_moves(
         &mut self,
         at: usize,
@@ -2800,6 +5859,9 @@ impl<'c> Builder<'_, '_, 'c> {
         local: &Rc<Local>,
         workload: &Workload,
     ) -> Step<Vec<Planned>> {
+        if free_elapsed_claim(self.system, self.claim) {
+            return self.free_moves(at, state, local, workload);
+        }
         let trajectory = self.trajectory(state)?;
         let windows = self.windows(&trajectory)?;
         let reached = u64::try_from(trajectory.states.len().saturating_sub(1))
@@ -2835,9 +5897,16 @@ impl<'c> Builder<'_, '_, 'c> {
                 .collect::<Step<Vec<_>>>()?;
             racers.push((window, conditioned));
         }
+        if free && !matches!(self.form, Form::MeanTime { .. }) {
+            self.refuse_undecided_free_delays(at, state, local, &windows, reached)?;
+        }
         if racers.is_empty() && free {
-            // Every racing delay is free (FR-204).
-            return self.free_moves(at, state, local, workload, (&windows, reached));
+            if !matches!(self.form, Form::MeanTime { .. }) {
+                return self.free_moves(at, state, local, workload);
+            }
+            // Every racing delay is free: each scheduler-selected assignment
+            // races through the workload resolver at its earliest delay.
+            return self.free_delays_moves(at, workload, &trajectory, Vec::new(), &windows);
         }
         if racers.is_empty() {
             let mut planned = Vec::new();
@@ -2885,10 +5954,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 break;
             }
         }
-        let representative = windows
-            .iter()
-            .find(|window| window.given.is_some())
-            .map(|window| window.identity.clone());
+        let representative = racers.first().map(|(window, _)| window.identity.clone());
         let ids: Vec<ScheduledIdentity> = racers
             .iter()
             .map(|(window, _)| window.identity.clone())
@@ -2913,6 +5979,130 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(planned)
     }
 
+    /// FR-203-AC-17: free-delay probability claims remain unsupported where
+    /// the old and scheduler-chosen delay readings can disagree.
+    #[implements("FR-203-AC-17")]
+    fn refuse_undecided_free_delays(
+        &mut self,
+        at: usize,
+        state: &DState,
+        local: &Rc<Local>,
+        windows: &[Window],
+        reached: u64,
+    ) -> Step<()> {
+        let mut enabled = self.enabled(local, &state.model, &state.clocks)?;
+        enabled.retain(|action| self.given(&action.identity.operation).is_none());
+        if enabled.len() >= 2 {
+            let transition = enabled
+                .first()
+                .and_then(|action| action.draws.first())
+                .ok_or_else(|| fault("a-free-delay-refusal-has-an-enabled-transition"))?
+                .transition;
+            return self.not_stochastic(at, transition);
+        }
+        if reached >= 1 {
+            for action in &enabled {
+                let closes = windows
+                    .iter()
+                    .find(|window| window.identity == action.identity)
+                    .is_some_and(|window| !window.contains(1, reached));
+                if closes {
+                    let transition = action
+                        .draws
+                        .first()
+                        .ok_or_else(|| fault("a-free-delay-refusal-has-an-enabled-transition"))?
+                        .transition;
+                    return self.not_stochastic(at, transition);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-203-AC-17")]
+    fn not_stochastic(
+        &self,
+        at: usize,
+        transition: &filament_semantic_value::model_transition::ModelTransition,
+    ) -> Step<()> {
+        let state = self.nodes[at]
+            .key
+            .certificate_state
+            .clone()
+            .ok_or_else(|| fault("a-digital-not-stochastic-refusal-has-a-product-key"))?;
+        Err(ProductRefusal::NotStochastic {
+            state,
+            identity: transition.clone(),
+        }
+        .into())
+    }
+
+    /// A single unambiguous free identity retains FR-204's existing workload
+    /// resolution when the claim is not a MeanTime infinity proof.
+    fn free_moves(
+        &mut self,
+        at: usize,
+        state: &DState,
+        local: &Rc<Local>,
+        workload: &Workload,
+    ) -> Step<Vec<Planned>> {
+        let mut enabled = self.enabled(local, &state.model, &state.clocks)?;
+        enabled.retain(|action| self.given(&action.identity.operation).is_none());
+        let mut planned = Vec::new();
+        self.running_delays(at, state, local, &mut planned)?;
+        // A window measure under a workload: an enabled free identity fires at
+        // a finite delay the scheduler picks (past the window if it likes), so
+        // the run never idles forever with it enabled. Entering the idle tail
+        // there would leave the position's own weight unread and misread the
+        // window as total weight 0 (QSL-3683 F2, FR-204-AC-54).
+        if matches!(self.form, Form::Window(_)) && !enabled.is_empty() {
+            planned.retain(|edge| {
+                !matches!(
+                    edge.choice,
+                    ProductAction::EnterIdleDelay | ProductAction::EnterIdleTail
+                )
+            });
+        }
+        let mut operations: BTreeMap<String, (Rational, u64)> = BTreeMap::new();
+        for action in &enabled {
+            let operation = action.identity.operation.clone();
+            if !operations.contains_key(&operation) {
+                let weight = self.weight_of(workload, &operation)?;
+                operations.insert(operation.clone(), (weight, 0));
+            }
+            if let Some(entry) = operations.get_mut(&operation) {
+                entry.1 += 1;
+            }
+        }
+        let total = operations
+            .values()
+            .fold(zero(), |sum, (weight, _)| sum.add(weight));
+        let representative = enabled.first().map(|action| action.identity.clone());
+        for action in &enabled {
+            let (weight, identities) = operations
+                .get(action.identity.operation.as_str())
+                .ok_or_else(|| fault("operation-is-counted"))?;
+            let share = weight
+                .div(&total)
+                .and_then(|share| {
+                    share.div(&Rational::from_integer(Integer::from_big(BigInt::from(
+                        *identities,
+                    ))))
+                })
+                .ok_or_else(|| fault("workload-share"))?;
+            let first = planned.len();
+            self.identity_edges(at, state, action, share, &mut planned)?;
+            for edge in &mut planned[first..] {
+                edge.choice = resolve_choice(representative.as_ref(), action, 0);
+            }
+        }
+        if planned.is_empty() {
+            self.time_locked.push(at);
+        }
+        self.decisions = true;
+        Ok(planned)
+    }
+
     /// FR-204: given and free delays race together. The scheduler chooses
     /// every free racing identity's delay after the given delays are drawn
     /// (ADR-026 SD-3), as the `FreeDelays` action. The product builds its row
@@ -2920,6 +6110,8 @@ impl<'c> Builder<'_, '_, 'c> {
     /// order, and per assignment of a delay in its window to every free
     /// identity, in ascending numeric order, the race of `g` with that
     /// assignment, its edges carrying `P(g)` times the outcome's mass.
+    #[implements("FR-204-AC-24", "FR-921-AC-7")]
+    #[implements("FR-877-AC-5", "FR-877-AC-14")]
     fn free_delays_moves(
         &mut self,
         at: usize,
@@ -3026,7 +6218,61 @@ impl<'c> Builder<'_, '_, 'c> {
             .map_err(|_| fault("schedule-key-encodes").into())
     }
 
+    /// Absorb the first censor cell before a selected given race fires.
+    #[implements("FR-877-AC-10", "FR-877-AC-17")]
+    fn given_censor(
+        &mut self,
+        at: usize,
+        elapsed_ticks: u64,
+        probability: &Rational,
+        representative: &ScheduledIdentity,
+        planned: &mut Vec<Planned>,
+    ) -> Step<bool> {
+        if self.lattice_elapsed && !self.source_mode {
+            let before = self.nodes[at].state.clone();
+            let active = matches!(
+                self.nodes[at].key.monitor,
+                Some(MonitorState::Measure {
+                    phase: MeasurePhase::Active,
+                    ..
+                })
+            );
+            if let (true, Some(elapsed), Some(bound)) =
+                (active, before.deadline, self.deadline_bound()?)
+            {
+                if elapsed.saturating_add(elapsed_ticks) > bound {
+                    // The draw is already selected, but its firing lies past
+                    // the first censor cell. Freeze there before any outcome
+                    // observation or reset at the later firing instant.
+                    let first = bound.saturating_sub(elapsed).saturating_add(1);
+                    let clocks = before
+                        .clocks
+                        .iter()
+                        .zip(&self.caps)
+                        .map(|(value, cap)| value.saturating_add(first).min(*cap))
+                        .collect();
+                    let mut edge = self.delay_move(DelayMove {
+                        at,
+                        state: &before,
+                        choice: ProductAction::Identity(representative.clone()),
+                        delayed: (clocks, Some(bound + 1)),
+                        corner: None,
+                        tail: Tail::Running,
+                        elapsed_ticks: first,
+                        planned,
+                        omit_unchanged: false,
+                    })?;
+                    edge.probability = probability.clone();
+                    planned.push(edge);
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// The edges of one race outcome: `(delay, tied identities, probability)`.
+    #[implements("FR-204-AC-18", "FR-204-AC-19", "FR-204-AC-20")]
     fn race_edges(
         &mut self,
         at: usize,
@@ -3052,16 +6298,22 @@ impl<'c> Builder<'_, '_, 'c> {
             })
             .collect::<Step<Vec<_>>>()?;
         let Edges { planned, scope } = out;
+        let race_probability = probability.clone();
         each_ordering(
             &weighted,
             probability,
             &mut Vec::with_capacity(weighted.len()),
-            &mut |order, ordered| {
+            &mut Vec::with_capacity(weighted.len()),
+            &mut |order, ordered, factors| {
                 self.poll()?;
                 self.chain_edges(
                     at,
                     &start,
-                    ordered,
+                    TieOrder {
+                        identities: ordered,
+                        factors,
+                    },
+                    &race_probability,
                     (order, delay == 0, delay, representative),
                     Edges {
                         planned: &mut *planned,
@@ -3075,33 +6327,57 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// The edges of one race outcome: the state after the winning delay, then
     /// each tied identity in order while it is still enabled.
+    #[implements("FR-204-AC-20")]
+    #[implements("FR-877-AC-10", "FR-877-AC-17")]
     fn chain_edges(
         &mut self,
         at: usize,
         start: &DState,
-        ordered: &[ScheduledIdentity],
+        order: TieOrder<'_>,
+        race_probability: &Rational,
         outcome: (Rational, bool, u64, &ScheduledIdentity),
         out: Edges<'_>,
     ) -> Step<()> {
+        let TieOrder {
+            identities: ordered,
+            factors: order_factors,
+        } = order;
         let Edges { planned, scope } = out;
         let (probability, zero_delay, elapsed_ticks, representative) = outcome;
+        if self.given_censor(at, elapsed_ticks, &probability, representative, planned)? {
+            return Ok(());
+        }
         // (probability, states reached after each step, first draw, rewards
         // summed over the steps taken)
+        // and, for a window measure, each step's own reward)
         type Chain = (
             Rational,
             Vec<DState>,
             Option<Vec<Value>>,
             Vec<(Identifier, Value)>,
+            Vec<Rational>,
+            Vec<TraceHop>,
+            Rational,
         );
         let mut chains: Vec<Chain> = vec![(
             probability,
             vec![start.clone()],
             None,
             self.system.zero_rewards(),
+            Vec::new(),
+            Vec::new(),
+            one(),
         )];
-        for identity in ordered {
+        for (order_index, identity) in ordered.iter().enumerate() {
             let mut next: Vec<Chain> = Vec::new();
-            for (chain_probability, states, first_draw, summed) in chains {
+            for (chain_probability, states, first_draw, summed, weights, hops, pending_factor) in
+                chains
+            {
+                let choice_factor = order_factors
+                    .get(order_index)
+                    .cloned()
+                    .ok_or_else(|| fault("ordered-identity-has-a-choice-factor"))?;
+                let pending_factor = pending_factor.mul(&choice_factor);
                 let current = states
                     .last()
                     .cloned()
@@ -3112,39 +6388,83 @@ impl<'c> Builder<'_, '_, 'c> {
                     .iter()
                     .find(|candidate| candidate.identity == *identity)
                 else {
-                    next.push((chain_probability, states, first_draw, summed));
+                    next.push((
+                        chain_probability,
+                        states,
+                        first_draw,
+                        summed,
+                        weights,
+                        hops,
+                        pending_factor,
+                    ));
                     continue;
                 };
                 for draw in &action.draws {
-                    let [(model, clocks)] = draw.posts.as_slice() else {
+                    let [post] = draw.posts.as_slice() else {
                         let (_, state) = self
                             .system
-                            .state_key(&current.model)
+                            .state_key(
+                                &current.model,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
                             .map_err(|_| fault("state-key-encodes"))?;
-                        return Err(ProductRefusal::NotMarkov(Box::new(NotMarkov {
-                            state,
-                            transition: identity.clone(),
-                            drawn_transition: draw.transition.clone(),
-                            random: draw.random.clone(),
-                            post_states: u64::try_from(draw.posts.len())
-                                .expect("supported targets have at most 64-bit usize"),
-                            post_state_examples: self.not_markov_post_keys(&draw.posts)?,
-                        }))
+                        return Err(crate::analyze::reference_output::not_markov(
+                            self.system,
+                            Box::new(NotMarkov {
+                                state,
+                                transition: identity.clone(),
+                                drawn_transition: draw.transition.clone(),
+                                random: draw.random.clone(),
+                                post_states: u64::try_from(draw.posts.len())
+                                    .expect("supported targets have at most 64-bit usize"),
+                                post_state_examples: self.not_markov_post_keys(&draw.posts)?,
+                            }),
+                            self.cancel,
+                        )
                         .into());
                     };
-                    let mut reached = states.clone();
-                    reached.push(DState {
-                        model: model.clone(),
-                        clocks: clocks.clone(),
+                    let reached_state = DState {
+                        model: post.model.clone(),
+                        clocks: post.clocks.clone(),
+                        corner: self.mean_time_post_corner(&current, post)?,
                         deadline: current.deadline,
                         tail: Tail::Running,
-                        timed_history: current.timed_history.clone(),
+                        tied: Vec::new(),
+                        residual: current.residual.clone(),
+                        window: current.window.clone(),
+                    };
+                    let hop_probability = if hops.is_empty() {
+                        race_probability.mul(&pending_factor).mul(&draw.probability)
+                    } else {
+                        pending_factor.mul(&draw.probability)
+                    };
+                    // Each draw extends its own copy of the chain's hops: a
+                    // sibling draw's post-state is no position of this run.
+                    let mut drawn = hops.clone();
+                    drawn.push(TraceHop {
+                        action: identity.clone(),
+                        draw: draw.random.clone(),
+                        probability: hop_probability,
+                        elapsed_ticks: if hops.is_empty() { elapsed_ticks } else { 0 },
+                        reached: reached_state.clone(),
+                        target: None,
                     });
+                    let mut reached = states.clone();
+                    reached.push(reached_state);
+                    // FR-204: each tied identity's step weighs the position
+                    // it leaves with its own reward, never the edge's sum.
+                    let mut weights = weights.clone();
+                    if let Form::Window(window) = &self.form {
+                        weights.push(window.step_reward(&draw.rewards)?);
+                    }
                     next.push((
                         chain_probability.mul(&draw.probability),
                         reached,
                         first_draw.clone().or_else(|| Some(draw.random.clone())),
                         add_rewards(&summed, &draw.rewards)?,
+                        weights,
+                        drawn,
+                        one(),
                     ));
                 }
             }
@@ -3154,11 +6474,14 @@ impl<'c> Builder<'_, '_, 'c> {
             .first()
             .cloned()
             .ok_or_else(|| fault("race-takes-an-identity"))?;
-        for (chain_probability, states, draw, rewards) in chains {
+        for (chain_probability, states, draw, rewards, weights, hops, _) in chains {
             let reached = states
                 .last()
                 .cloned()
                 .ok_or_else(|| fault("chain-has-a-state"))?;
+            if matches!(self.form, Form::Window(_)) {
+                self.step_weights = Some(weights);
+            }
             let landed: Vec<ModelSimState> = states
                 .iter()
                 .skip(1)
@@ -3168,14 +6491,30 @@ impl<'c> Builder<'_, '_, 'c> {
                 action: Some(first.clone()),
                 draw: draw.clone(),
                 probability: chain_probability.clone(),
+                elapsed_ticks,
+                // A window formula's residual reads every landed position in
+                // one move (`residual_after`); its edge keeps no per-hop chain.
+                chain: if self.window_formula.is_some() {
+                    Vec::new()
+                } else {
+                    hops
+                },
             };
-            let target = self.arrive(at, reached, &landed, Some(&taken), planned, |key| {
-                planned[scope..].iter().any(|edge| {
-                    edge.target.key == *key
-                        && edge.action.as_ref() == Some(&first)
-                        && same_rewards(&edge.rewards, &rewards)
-                })
-            })?;
+            let target = self.arrive(
+                at,
+                reached,
+                elapsed_ticks,
+                &landed,
+                Some(&taken),
+                planned,
+                |key| {
+                    planned[scope..].iter().any(|edge| {
+                        edge.target.key == *key
+                            && edge.action.as_ref() == Some(&first)
+                            && same_rewards(&edge.rewards, &rewards)
+                    })
+                },
+            )?;
             if let Some(merged) = planned[scope..].iter_mut().find(|edge| {
                 edge.target.key == target.key
                     && edge.action.as_ref() == Some(&first)
@@ -3185,8 +6524,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 merged.draw = None;
                 merged.step = Some(TraceStep {
                     action: taken.action,
-                    draw: None,
-                    probability: merged.probability.clone(),
+                    draw: taken.draw,
+                    probability: taken.probability,
+                    elapsed_ticks,
+                    chain: taken.chain,
                 });
                 continue;
             }
@@ -3204,88 +6545,6 @@ impl<'c> Builder<'_, '_, 'c> {
             });
         }
         Ok(())
-    }
-
-    /// Under a workload whose racing identities all have free delays: the
-    /// scheduler chooses between a unit delay and letting the workload resolve
-    /// the identity now (ADR-028 TA-1, RU-6). An identity with a given delay
-    /// does not race here, so the workload resolves among the free ones only.
-    fn free_moves(
-        &mut self,
-        at: usize,
-        state: &DState,
-        local: &Rc<Local>,
-        workload: &Workload,
-        reading: (&[Window], u64),
-    ) -> Step<Vec<Planned>> {
-        let mut enabled = self.enabled(local, &state.model, &state.clocks)?;
-        enabled.retain(|action| self.given(&action.identity.operation).is_none());
-        // FR-204 reads this state as `UnitDelay` and one weighted
-        // `WorkloadResolve`; ADR-026 SD-1 and SD-3 have the scheduler pick each
-        // free identity's delay inside its window. The readings differ where
-        // several free identities are enabled now and where the unit delay
-        // disables one, so neither is decided here.
-        let (windows, reached) = reading;
-        if enabled.len() >= 2 {
-            return Err(ProductRefusal::WorkloadFreeDelays(
-                fsl_replay::WorkloadFreeDelayRefusal::ManyFreeEnabled,
-            )
-            .into());
-        }
-        if reached >= 1 {
-            for action in &enabled {
-                let closes = windows
-                    .iter()
-                    .find(|window| window.identity == action.identity)
-                    .is_some_and(|window| !window.contains(1, reached));
-                if closes {
-                    return Err(ProductRefusal::WorkloadFreeDelays(
-                        fsl_replay::WorkloadFreeDelayRefusal::ClosesBeforeFiring,
-                    )
-                    .into());
-                }
-            }
-        }
-        let mut planned = Vec::new();
-        self.running_delays(at, state, local, &mut planned)?;
-        let mut operations: BTreeMap<String, (Rational, u64)> = BTreeMap::new();
-        for action in &enabled {
-            let operation = action.identity.operation.clone();
-            if !operations.contains_key(&operation) {
-                let weight = self.weight_of(workload, &operation)?;
-                operations.insert(operation.clone(), (weight, 0));
-            }
-            if let Some(entry) = operations.get_mut(&operation) {
-                entry.1 += 1;
-            }
-        }
-        let total = operations
-            .values()
-            .fold(zero(), |sum, (weight, _)| sum.add(weight));
-        let representative = enabled.first().map(|action| action.identity.clone());
-        for action in &enabled {
-            let (weight, identities) = operations
-                .get(action.identity.operation.as_str())
-                .ok_or_else(|| fault("operation-is-counted"))?;
-            let share = weight
-                .div(&total)
-                .and_then(|share| {
-                    share.div(&Rational::from_integer(Integer::from_big(BigInt::from(
-                        *identities,
-                    ))))
-                })
-                .ok_or_else(|| fault("workload-share"))?;
-            let first = planned.len();
-            self.identity_edges(at, state, action, share, &mut planned)?;
-            for edge in &mut planned[first..] {
-                edge.choice = resolve_choice(representative.as_ref(), action, 0);
-            }
-        }
-        if planned.is_empty() {
-            self.time_locked.push(at);
-        }
-        self.decisions = true;
-        Ok(planned)
     }
 
     // -- the finished product --------------------------------------------------
@@ -3339,11 +6598,237 @@ impl<'c> Builder<'_, '_, 'c> {
         maximal_end_components_from(&graph, (0..count).collect()).unwrap_or_default()
     }
 
+    /// FR-196 "Idle tail of a timed window monitor", items 2 to 6: the
+    /// value of every tail-entry state, by the tail search for the item's own
+    /// optimization. The product's states and every search's states count
+    /// towards `exact_prob.max_states`; a run over it stops.
+    #[implements("FR-196-AC-19")]
+    fn window_tails(&self) -> Result<Vec<(ProbStateId, MonitorVerdict)>, ProductRefusal> {
+        let formula = self
+            .window_formula
+            .as_ref()
+            .ok_or_else(|| fault("a-window-form-has-its-formula"))?;
+        let parts = self.subdivisions;
+        let caps: Vec<u64> = self
+            .caps
+            .iter()
+            .map(|cap| u64::div_ceil(*cap, parts))
+            .collect();
+        let optimization = if self.maximise {
+            residual::Optimization::Maximum
+        } else {
+            residual::Optimization::Minimum
+        };
+        let limit = u64::try_from(self.max_states).unwrap_or(u64::MAX);
+        let stop = || {
+            ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::ExactProbMaxStates,
+                value: limit,
+            })
+        };
+        let mut count = u64::try_from(self.nodes.len()).unwrap_or(u64::MAX);
+        let mut values = Vec::new();
+        for (index, node) in self.nodes.iter().enumerate() {
+            if node.state.tail != Tail::IdleEntry {
+                continue;
+            }
+            let Some(residual) = &node.state.residual else {
+                return Err(fault("a-window-tail-entry-has-a-residual"));
+            };
+            let model = self.tick_places(&node.state.clocks);
+            let letter =
+                |atom: usize, _: &[ClockPlace]| node.truths.get(atom).copied().unwrap_or(false);
+            let remaining = limit.checked_sub(count).ok_or_else(stop)?;
+            let outcome = residual::tail_value(
+                formula,
+                &caps,
+                &model,
+                residual,
+                &letter,
+                optimization,
+                remaining,
+            )
+            .ok_or_else(|| fault("a-window-tail-state-is-a-region"))?;
+            let (value, searched) = match outcome {
+                residual::TailOutcome::Decided { value, count, .. } => (value, count),
+                residual::TailOutcome::Limit { .. } => return Err(stop()),
+            };
+            count = count.saturating_add(searched);
+            if count > limit {
+                return Err(stop());
+            }
+            let verdict = if value {
+                MonitorVerdict::Accept
+            } else {
+                MonitorVerdict::Reject
+            };
+            values.push((ProbStateId(index), verdict));
+        }
+        Ok(values)
+    }
+
+    /// The finished product of a window measure (FR-920's terminal payoff):
+    /// a decided state, and a time-locked one read from its own window clock
+    /// and monitor, is decided `Accept` when its payoff is 1 for an event;
+    /// for `mean of (fraction ...)` it is `Accept` when its value is its sums'
+    /// `t/T` (kept in its key) and `Reject` when the time-lock makes it 0. A
+    /// zero-weight window has no value: the build stops with its undefined path
+    /// [`ProductRefusal::ZeroWeightWindow`] (FSpec FR-407-AC-28, FR-411).
+    #[implements("FR-204-AC-27", "FR-204-AC-39", "FR-204-AC-57", "FSpec-FR-407-AC-27")]
+    fn finish_window(
+        self,
+        initial: Vec<(u32, Option<ModelInstance>, ProbStateId)>,
+    ) -> Result<ProbProduct, ProductRefusal> {
+        let Form::Window(window) = &self.form else {
+            return Err(fault("finish-window-reads-a-window-form"));
+        };
+        if self.activation_frontier {
+            let outgoing: BTreeSet<usize> =
+                self.edges.iter().map(|edge| edge.from.index()).collect();
+            let decided = self
+                .nodes
+                .iter()
+                .enumerate()
+                .filter_map(|(index, node)| {
+                    let accepted = node.state.window.is_some();
+                    let terminal = !outgoing.contains(&index);
+                    (accepted || terminal).then_some((
+                        ProbStateId(index),
+                        if accepted {
+                            MonitorVerdict::Accept
+                        } else {
+                            MonitorVerdict::Reject
+                        },
+                    ))
+                })
+                .collect();
+            return Ok(ProbProduct {
+                states: self.nodes.into_iter().map(|node| node.key).collect(),
+                kind: if self.decisions || self.workload.is_none() {
+                    ProductKind::Mdp
+                } else {
+                    ProductKind::Dtmc
+                },
+                edges: self.edges,
+                initial,
+                decided,
+                labels: Vec::new(),
+                fairness_operations: Vec::new(),
+                fairness: Vec::new(),
+            });
+        }
+        let horizon = window
+            .horizon
+            .units(self.scale)
+            .ok_or_else(|| fault("window-horizon-scales"))?;
+        let locked: BTreeSet<usize> = self.time_locked.iter().copied().collect();
+        let mut decided = Vec::new();
+        for (index, node) in self.nodes.iter().enumerate() {
+            let Some(control) = node.state.window.clone() else {
+                continue;
+            };
+            let state = WindowState {
+                horizon,
+                clock: node.state.deadline.unwrap_or(0),
+                positions: window.horizon.positions(),
+                control,
+            };
+            let payoff = if locked.contains(&index) {
+                window.measure.locked_payoff(&state)
+            } else {
+                match window.measure.payoff(&state) {
+                    Some(payoff) => payoff,
+                    None => continue,
+                }
+            };
+            let value = match payoff {
+                WindowPayoff::Value(value) => value,
+                // A window of total weight 0 is the fraction `t/T` with
+                // `t = T = 0`: the claim reads it undefined at this state.
+                WindowPayoff::Undefined => {
+                    let (_, state_key) = self
+                        .system
+                        .state_key(
+                            &node.state.model,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .map_err(|_| fault("state-key-encodes"))?;
+                    let hit = Hit {
+                        read: UndefinedRead::FractionValue,
+                        cause: fsl_eval::temporal::UndefinedCause::Kernel(
+                            filament_exact::Undefined::DivisionByZero,
+                        ),
+                        state_key,
+                    };
+                    let Halt::Undefined(path) = self.undefined(
+                        Some(index),
+                        None,
+                        None,
+                        node.initial,
+                        node.key.clone(),
+                        hit,
+                    ) else {
+                        return Err(fault("zero-weight-window-is-undefined"));
+                    };
+                    return Err(ProductRefusal::ZeroWeightWindow { path });
+                }
+            };
+            let accept = if window.mean {
+                // Only a time-lock before the window completes pays 0
+                // instead of the sums' value.
+                let zero_by_lock = locked.contains(&index)
+                    && matches!(
+                        state.control,
+                        WindowControl::Fraction {
+                            phase: FractionPhase::Collecting,
+                            ..
+                        }
+                    )
+                    && state.clock < horizon;
+                !zero_by_lock
+            } else {
+                value == one()
+            };
+            decided.push((
+                ProbStateId(index),
+                if accept {
+                    MonitorVerdict::Accept
+                } else {
+                    MonitorVerdict::Reject
+                },
+            ));
+        }
+        Ok(ProbProduct {
+            states: self.nodes.into_iter().map(|node| node.key).collect(),
+            kind: if self.decisions || self.workload.is_none() {
+                ProductKind::Mdp
+            } else {
+                ProductKind::Dtmc
+            },
+            edges: self.edges,
+            initial,
+            decided,
+            labels: Vec::new(),
+            fairness_operations: Vec::new(),
+            fairness: Vec::new(),
+        })
+    }
+
+    #[implements("FR-924-AC-5")]
+    #[implements("FR-1042-AC-11")]
+    #[implements("FR-877-AC-8", "FR-877-AC-10")]
     fn finish(
         mut self,
         initial: Vec<(u32, Option<ModelInstance>, ProbStateId)>,
     ) -> Result<ProbProduct, ProductRefusal> {
-        for component in self.zero_delay_components() {
+        // Prefix edges omit successors; symbolic elapsed regions are solved
+        // from their source graph. Neither uses this concrete closure pass.
+        let components = if self.partial || self.symbolic_elapsed {
+            Vec::new()
+        } else {
+            self.zero_delay_components()
+        };
+        for component in components {
             let members: BTreeSet<_> = component.iter().copied().collect();
             let has_exit = component.iter().any(|state| {
                 let mut groups: Vec<(&ProductAction, Vec<usize>)> = Vec::new();
@@ -3387,16 +6872,28 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let measure_limit = match &self.form {
             Form::Elapsed {
-                threshold, strict, ..
+                threshold,
+                strict,
+                event_at_least,
+                ..
             } => Some((
-                self.bound_units(threshold).map_err(|halt| match halt {
-                    Halt::Refusal(refusal) => refusal,
-                    Halt::Undefined(_) => fault("elapsed-threshold-scales"),
-                })?,
+                if threshold < &zero() {
+                    0
+                } else {
+                    self.bound_units(threshold).map_err(|halt| match halt {
+                        Halt::Refusal(refusal) => refusal,
+                        Halt::Undefined(_) => fault("elapsed-threshold-scales"),
+                    })?
+                },
                 *strict,
+                *event_at_least,
+                threshold < &zero(),
             )),
             _ => None,
         };
+        if matches!(self.form, Form::Window(_)) {
+            return self.finish_window(initial);
+        }
         let mut decided: Vec<(ProbStateId, MonitorVerdict)> = self
             .nodes
             .iter()
@@ -3407,22 +6904,23 @@ impl<'c> Builder<'_, '_, 'c> {
                     DeadlinePhase::Reject => Some((ProbStateId(index), MonitorVerdict::Reject)),
                     DeadlinePhase::Pending => None,
                 },
-                Some(MonitorState::TimedFormula { root, .. }) => match root.phase {
-                    DeadlinePhase::Accept => Some((ProbStateId(index), MonitorVerdict::Accept)),
-                    DeadlinePhase::Reject => Some((ProbStateId(index), MonitorVerdict::Reject)),
-                    DeadlinePhase::Pending => None,
-                },
                 // FR-877: a completed or censored measure is decided; it is in
                 // the transform's event when `M <= c` (`M < c`) holds.
                 Some(MonitorState::Measure { phase, .. }) => {
                     let within = match (phase, node.state.deadline, measure_limit) {
-                        (MeasurePhase::Complete, Some(elapsed), Some((limit, strict))) => {
-                            if strict {
-                                elapsed < limit
-                            } else {
-                                elapsed <= limit
-                            }
+                        (MeasurePhase::Complete, Some(_), Some((_, _, event, true))) => {
+                            event == Some(true)
                         }
+                        (
+                            MeasurePhase::Complete,
+                            Some(elapsed),
+                            Some((limit, strict, event, false)),
+                        ) => match event {
+                            Some(true) => elapsed >= limit,
+                            Some(false) => elapsed <= limit,
+                            None if strict => elapsed < limit,
+                            None => elapsed <= limit,
+                        },
                         (MeasurePhase::Complete | MeasurePhase::Censored, _, _) => false,
                         _ => return None,
                     };
@@ -3435,14 +6933,77 @@ impl<'c> Builder<'_, '_, 'c> {
                         },
                     ))
                 }
-                _ => None,
+                _ => match node.state.residual.as_ref().and_then(Residual::decided) {
+                    Some(true) => Some((ProbStateId(index), MonitorVerdict::Accept)),
+                    Some(false) => Some((ProbStateId(index), MonitorVerdict::Reject)),
+                    None => None,
+                },
             })
             .collect();
-        // A pending event at a state with no move at all (a time-lock) can
-        // never be met: ADR-026 TD-2 reports the lock, and the event closes
-        // as a rejection (FR-196 "Canonical probability product key").
+        if self.window_formula.is_some() {
+            decided.extend(self.window_tails()?);
+        }
+        // FR-196 item 2: a tail-entry state is valued from its key alone.
+        let tail_bound = self.deadline_bound().map_err(|halt| match halt {
+            Halt::Refusal(refusal) => refusal,
+            Halt::Undefined(_) => fault("deadline-bound-scales"),
+        })?;
+        for (index, node) in self.nodes.iter().enumerate() {
+            let Some(MonitorState::Deadline { kind, phase }) = node.key.monitor else {
+                continue;
+            };
+            if node.state.tail != Tail::IdleEntry {
+                continue;
+            }
+            let reachable = node
+                .state
+                .deadline
+                .zip(tail_bound)
+                .is_some_and(|(elapsed, bound)| elapsed <= bound);
+            let body = node.truths.last().copied().unwrap_or(false);
+            let accepts = super::tail::plain_deadline_tail_accepts(
+                kind,
+                phase,
+                reachable,
+                body,
+                self.maximise,
+            );
+            decided.push((
+                ProbStateId(index),
+                if accepts {
+                    MonitorVerdict::Accept
+                } else {
+                    MonitorVerdict::Reject
+                },
+            ));
+        }
+        // A pending event at a state with no move at all (a time-lock) closes
+        // as FSpec FR-416 "How claims read a time-lock" reads it: an `always`
+        // holds, an `eventually` or `until` is refuted (ADR-026 TD-2 reports
+        // the lock; ADR-038 RL-7). A nested formula keeps the rejection.
         for state in &self.time_locked {
-            decided.push((ProbStateId(*state), MonitorVerdict::Reject));
+            let verdict = match &self.nodes[*state].state.residual {
+                // A pending `always` or `release` obligation holds at the
+                // lock; a pending `eventually` or `until` one is never met.
+                Some(residual) => {
+                    if residual::time_lock_value(residual) {
+                        MonitorVerdict::Accept
+                    } else {
+                        MonitorVerdict::Reject
+                    }
+                }
+                None => {
+                    let kind = match self.nodes[*state].key.monitor {
+                        Some(MonitorState::Deadline { kind, .. }) => Some(kind),
+                        _ => None,
+                    };
+                    LOCKED_RUN_TERMINAL
+                        .iter()
+                        .find(|(locked, _)| Some(*locked) == kind)
+                        .map_or(MonitorVerdict::Reject, |(_, verdict)| *verdict)
+                }
+            };
+            decided.push((ProbStateId(*state), verdict));
         }
         decided.sort_by_key(|(state, _)| state.index());
         decided.dedup_by_key(|(state, _)| state.index());
@@ -3467,3 +7028,8 @@ impl<'c> Builder<'_, '_, 'c> {
         })
     }
 }
+
+#[cfg(test)]
+mod ordering_tests;
+#[cfg(test)]
+mod window_shape_tests;

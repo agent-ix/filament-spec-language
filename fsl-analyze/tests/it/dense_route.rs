@@ -5,42 +5,19 @@
 //! subject, and the deadlock-freedom and time-lock-freedom items derived
 //! from them. An item over an untimed subject keeps its candidates.
 
+use crate::dense_route_support::{ids, registry};
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::zone_check::manifest as en6;
 use fsl_replay::node_occurrence;
 use fsl_route::deadlock::ModelTemporalItem;
 use fsl_route::request::items_from_requirements;
 use fsl_route::request::ItemKind;
-use fsl_route::{CandidateOutcome, ProviderOrigin, Registry};
 use fsl_semantics::check::TimedPropertyForm;
 use ix_trace_rs::trace;
 
-use crate::derived_request::derived_items;
+use crate::derived_request_support::derived_items;
 use crate::timed_world::{document, world, World, PACKAGE};
 use crate::zone_search::{rpc_claim, INFINITE, TIMED};
-
-/// EN-1 and EN-6, each registered from its own manifest.
-pub(crate) fn registry() -> Registry {
-    let mut registry = Registry::new();
-    registry
-        .register(en1::descriptor(ProviderOrigin::Linked).expect("EN-1 admits"))
-        .expect("registered");
-    registry
-        .register(en6::descriptor(ProviderOrigin::Linked).expect("EN-6 admits"))
-        .expect("registered");
-    registry
-}
-
-/// The backend identities of a computed candidate set.
-pub(crate) fn ids(outcome: &CandidateOutcome) -> Vec<String> {
-    let CandidateOutcome::Candidates(set) = outcome else {
-        panic!("a computed candidate set: {outcome:?}");
-    };
-    set.candidates()
-        .iter()
-        .map(|candidate| candidate.id().as_str().to_owned())
-        .collect()
-}
 
 /// How `world`'s one temporal clause and the items derived from it route.
 struct Routes {
@@ -216,20 +193,21 @@ fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
             reductions: &reductions,
         },
         certificate: fsl_replay::ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::Clause {
-                clause: node.clause(),
-                letters: &letters,
+                claim: fsl_replay::node_occurrence(node),
             },
         },
         certificate_limits: CertificateCheckLimits::default(),
         replay: Box::new(|payload| {
+            let evaluator_clause = node.clause().evaluator_view();
             fsl_replay::replay_timed_counterexample(
                 &timed,
                 payload,
-                Some(node.clause()),
+                Some(&evaluator_clause),
                 &letters,
                 system.meter_limits(),
                 &fsl_eval::simulation::Limits::default(),
@@ -245,6 +223,7 @@ fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![zone_item(fsl_foundation::RequestIndex::new(0), item).expect("a clause run")],
         &filament_exact::Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     assert_eq!(records.len(), 1);
     records.remove(0)
@@ -340,7 +319,7 @@ fn a_mixed_package_routes_each_record_by_its_own_subject() {
     let graph = world.package.graph();
     let records = graph.requirements();
     let items = items_from_requirements(records, &registry(), None);
-    let route = |occurrence: &fsl_foundation::source::provenance::OccurrenceKey| {
+    let route = |occurrence: &filament_semantic_value::provenance::OccurrenceKey| {
         let dense = records
             .get(occurrence)
             .expect("its record")
@@ -396,7 +375,7 @@ fn an_undefined_timed_evaluation_settles_refuted_through_analyze() {
     let world = crate::zone_search::ticker(false);
     let mut record = analyzed(&world);
     let node = &world.package.graph().temporal_clauses()[0];
-    record.claim = Some(fsl_foundation::source::provenance::OccurrenceKey::new(
+    record.claim = Some(filament_semantic_value::provenance::OccurrenceKey::new(
         node.identity(),
         node.claim().clone(),
     ));

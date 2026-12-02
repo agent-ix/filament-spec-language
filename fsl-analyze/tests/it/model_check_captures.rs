@@ -7,22 +7,22 @@
 //! subject.
 
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::{CaptureReading, UndefinedCause};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
-    check_closure, replay_model_trace, CertificateRequest, CertificateRule, CounterexampleKind,
-    DisagreementCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
-    ModelTraceSubject, ModelTraceValue, ReplayLimits, SmtEncodingLimits, TemporalCertificateCheck,
+    check_closure, replay_model_trace, CertificateRule, CounterexampleKind, DisagreementCause,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement, ModelTraceSubject,
+    ModelTraceValue, ReplayLimits, SmtEncodingLimits, TemporalCertificateCheck,
     TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::counter::{CONTRACT, UNLIMITED};
-use crate::model_settle::{envelope_at, request};
+use crate::model_settle_support::{envelope_at, request};
 use crate::model_world::{self, Clause, World, BOUNDED, INFINITE};
 
 fn world(profile: &str, activation: &str, formula: &str) -> World {
@@ -49,16 +49,26 @@ fn each(guard: &str) -> String {
 
 /// The run of the world's one clause through its production letters.
 fn run(world: &World, limits: ModelCheckLimits) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let system =
-        ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation).expect("the subject admits");
+    run_over(world, limits, world.subject(&["c"], UNLIMITED))
+}
+
+/// [`run`] over `subject`, the world's subject or a variant of it.
+fn run_over(
+    world: &World,
+    limits: ModelCheckLimits,
+    subject: fsl_eval::model_subject::ModelSubject<'_>,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    let system = ModelSystem::new(subject.simulation.clone()).expect("the subject admits");
     let node = &world.package.graph().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("the clause has letters");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &temporal_clock_selections,
-            subject: world.subject(&["c"], UNLIMITED),
+            subject,
             item: ModelCheckItem::Clause {
                 clause: node.clause(),
                 letters: &letters,
@@ -209,6 +219,51 @@ fn a_holds_read_of_a_capture_is_refused_before_exploration() {
     assert!(run(&unread, ModelCheckLimits::default()).is_ok());
 }
 
+/// FR-337-AC-12 and FR-125-AC-13 (guard): the capture refusal comes before
+/// the empty-claim outcome, so a clause that reads a capture over a subject
+/// with an empty `initial` list is refused `CaptureRead`, not settled
+/// `NoInitialState`; a clause that reads none settles `NoInitialState`.
+#[trace("TC-1267", "FR-337-AC-12", "FR-125-AC-13")]
+#[test]
+fn a_capture_read_is_refused_before_the_no_initial_state_outcome() {
+    let no_initial = |world: &World| {
+        let mut subject = world.subject(&["c"], UNLIMITED);
+        subject.simulation.initial = Vec::new();
+        run_over(world, ModelCheckLimits::default(), subject)
+    };
+    for (profile, reads, reads_none) in [
+        (
+            BOUNDED,
+            "capture n: Int[0, 3] = c.value; eventually[0,1] holds(c.value >= n)",
+            "eventually[0,1] holds(c.value = 3)",
+        ),
+        (
+            INFINITE,
+            "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
+            "always holds(c.value >= 0)",
+        ),
+    ] {
+        let read = world(profile, &each("true"), reads);
+        let refusal = no_initial(&read).expect_err("a capture is read");
+        assert!(
+            matches!(refusal, ModelCheckRefusal::CaptureRead { .. }),
+            "{profile}: {refusal:?}"
+        );
+        let unread = world(profile, &each("true"), reads_none);
+        let outcome = no_initial(&unread).expect("checked");
+        assert!(
+            matches!(
+                outcome,
+                ModelCheckOutcome::Undecided {
+                    cause: fsl_replay::UndecidedCause::NoInitialState,
+                    ..
+                }
+            ),
+            "{profile}: {outcome:?}"
+        );
+    }
+}
+
 /// FR-337-AC-14: the activation's footprint holds `Counter::value` with the
 /// `over` receiver, for a capture reading through `c` and through `q`, and
 /// holds nothing without the capture; a partial-order run joins it (the
@@ -271,6 +326,8 @@ fn a_capture_initializer_joins_the_activation_footprint() {
     let letters = system.clause_letters(node).expect("the clause has letters");
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: world.subject(&["c"], UNLIMITED),
@@ -379,15 +436,17 @@ fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
         let node = &world.package.graph().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("the clause has letters");
         check_closure(
-            &CertificateRequest {
-                temporal_clock_selections: &[],
-                subject: world.subject(&["c"], UNLIMITED),
-                item: ModelCheckItem::Clause {
+            &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                &world.subject(&["c"], UNLIMITED),
+                &[],
+                &ModelCheckItem::Clause {
                     clause: node.clause(),
                     letters: &letters,
                 },
-                smt_encoding: SmtEncodingLimits::default(),
-            },
+                Some(&fsl_replay::node_occurrence(node)),
+                SmtEncodingLimits::default(),
+            )
+            .expect("the certificate request names the subject's package and clause"),
             certificate,
             &ModelCheckLimits::default(),
             &Cancel::new(),
@@ -495,5 +554,149 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
             ),
             "a payload that misplaces the undefined capture is a `ReplayParity` disagreement"
         );
+    }
+}
+
+/// Package activation captures retain the source route's reads, observations,
+/// failures and semantic charges, including compacted trigger/capture slots.
+#[trace(
+    "FR-337-AC-11",
+    "FR-337-AC-12",
+    "FR-337-AC-14",
+    "FR-940-AC-6",
+    "FR-531-AC-69"
+)]
+#[test]
+fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_semantics::check::footprint::{FootprintObject, SymbolicLocation};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+
+    for (activation, captures, formula, undefined) in [
+        ("on origin", "capture n: Int[0, 3] = c.value; ", "always holds(true)", false),
+        ("on each (q: M::Counter) when (true)", "capture n: Int[0, 3] = q.value; ", "always holds(true)", false),
+        ("on each (q: M::Counter) when (true)", "capture savedCounter: Reference<M::Counter> = q; capture copiedCounter: Reference<M::Counter> = savedCounter; capture n: Int[0, 3] = copiedCounter.value; ", "always holds(true)", false),
+        ("on each (q: M::Counter) when (true)", "capture z: Boolean = (q(2 - c.value) = 0); ", "always holds(true)", true),
+        ("on each (q: M::Counter) when (false)", "capture z: Boolean = (q(2 - c.value) = 0); ", "always holds(true)", false),
+        ("on origin", "capture n: Integer = c.value; ", "always holds(c.value >= n)", false),
+    ] {
+        let world = world(INFINITE, activation, &format!("{captures}{formula}"));
+        let handoff = world.handoff();
+        let bare = handoff.bare();
+        let source = world.subject(&["c"], UNLIMITED);
+        let native_budget = std::sync::Arc::new(std::sync::Mutex::new(
+            fsl_package::V2ReadLimits::fixture().native_join_budget()));
+        let input = PackageModelInput::of(&bare, source.simulation.packages,
+            ModelNormalizationLimits::default()).expect("the package model input")
+            .with_reference_budget(native_budget.clone(),
+                filament_semantic_value::identity_limits::IdentityLimits::default());
+        let mut bytes = world.subject(&["c"], UNLIMITED);
+        bytes.simulation.input = input.input();
+        assert!(bytes.simulation.source_package().is_none());
+        let source_system = ModelSystem::new(source.simulation.clone()).expect("source system");
+        let bytes_system = ModelSystem::new(bytes.simulation.clone()).expect("package system");
+        let node = &world.package.graph().temporal_clauses()[0];
+        let key = node.identity();
+        let claim = OccurrenceKey::new(key.clone(), node.claim().clone());
+        let (clause, _) = input.temporal_clause_with_source(&claim,
+            filament_semantic_value::checking::CheckingLimits::default().nodes())
+            .expect("package model-check clause with captures");
+        let source_letters = source_system.clause_letters(node).expect("source letters");
+        let bytes_letters = bytes_system.package_clause_letters_for_use(&clause, &claim)
+            .expect("package letters");
+        assert_eq!(bytes_letters.captured_read(), source_letters.captured_read());
+        let expected_reads = source_letters.activation_reads().expect("source reads");
+        assert_eq!(expected_reads, std::collections::BTreeSet::from([
+            SymbolicLocation::Field {
+                object: FootprintObject::Receiver,
+                field: world.domain.key("Counter/value"),
+            },
+        ]), "initializer and earlier capture reads use the over receiver");
+        assert_eq!(bytes_letters.activation_reads().expect("package reads"), expected_reads,
+            "{activation} {captures}");
+        let instance = ModelInstance { population: world.domain.key(world.domain.population),
+            key: "c".to_owned() };
+        let mut capture_source = source.simulation.clone();
+        capture_source.universes.first_mut().expect("Counter universe")
+            .keys.push("absent".to_owned());
+        let mut capture_bytes = capture_source.clone();
+        capture_bytes.input = input.input();
+        let capture_source_system = ModelSystem::new(capture_source).expect("capture source system");
+        let capture_bytes_system = ModelSystem::new(capture_bytes).expect("capture package system");
+        let capture_source_letters = capture_source_system.clause_letters(node).expect("capture source letters");
+        let capture_bytes_letters = capture_bytes_system.package_clause_letters_for_use(&clause, &claim)
+            .expect("capture package letters");
+        let before_capture = native_budget.lock().expect("native budget").consumed();
+        for key in ["c", "absent"] {
+        let instance = ModelInstance { key: key.to_owned(), ..instance.clone() };
+        for limits in [UNLIMITED, filament_exact::ScalarLimits { work_units: 0, ..UNLIMITED }] {
+            let mut source_meter = Meter::new(limits);
+            let mut bytes_meter = Meter::new(limits);
+            let source_read = capture_source_letters.captures(&instance, &capture_source_system.initial_states()[0],
+                &mut source_meter);
+            let bytes_read = capture_bytes_letters.captures(&instance, &capture_bytes_system.initial_states()[0],
+                &mut bytes_meter);
+            if limits.work_units == UNLIMITED.work_units {
+                if key == "c" {
+                    assert_eq!(source_read, Ok(CaptureReading::Fixed));
+                } else {
+                    assert!(matches!(&source_read, Ok(CaptureReading::Undefined {
+                        cause: UndefinedCause::Family(record), ..
+                    }) if record.reason == filament_semantic_value::catalog::UndefinedReason::AbsentKey),
+                        "an admitted universe key with no object is absent-key undefined: {source_read:?}");
+                }
+            }
+            assert_eq!(format!("{bytes_read:?}"), format!("{source_read:?}"));
+            assert_eq!(bytes_meter.admitted_charges(), source_meter.admitted_charges());
+            assert_eq!(filament_exact::LimitKind::ALL.map(|kind| bytes_meter.consumed(kind)),
+                filament_exact::LimitKind::ALL.map(|kind| source_meter.consumed(kind)));
+        }
+        }
+        let after_capture = native_budget.lock().expect("native budget").consumed();
+        assert!(after_capture.work > before_capture.work,
+            "capture projection charges the retained invocation ledger");
+        for reduced in [false, true] {
+            let run = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>, clause, letters| check_model(ModelCheckRequest {
+                workers: 1, temporal_clock_selections: &[],
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: simulation.clone(), proof_bounds: Vec::new(),
+                },
+                item: ModelCheckItem::Clause { clause, letters }, max_depth: None,
+                fingerprint: None, spill_memory_ceiling_bytes: None,
+                limits: ModelCheckLimits::default(), smt_encoding: Default::default(),
+                smt_run: Default::default(), reductions: fsl_route::reductions::Reductions {
+                    partial_order: reduced, ..Default::default() },
+            }, &Cancel::new());
+            let expected = run(&source.simulation, node.clause(), &source_letters);
+            let actual = run(&bytes.simulation, &clause, &bytes_letters);
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"),
+                "{activation} {captures} reduced={reduced}");
+            if formula.contains("n)") {
+                assert!(matches!(actual, Err(ModelCheckRefusal::CaptureRead { .. })));
+            } else if undefined {
+                assert!(matches!(actual, Ok(ModelCheckOutcome::Violated { ref counterexample, .. })
+                    if matches!(counterexample.kind, CounterexampleKind::UndefinedEvaluation(_))));
+            } else {
+                assert!(matches!(actual, Ok(ModelCheckOutcome::Holds { .. } |
+                    ModelCheckOutcome::HoldsReduced { .. })));
+            }
+        }
+        {
+            let mut budget = native_budget.lock().expect("native budget");
+            let remaining = budget.work_limit() - budget.consumed().work;
+            budget.accounted_charge(filament_contract_model::NativeJoinChargeKind::Work,
+                u128::from(remaining), filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "capture-budget-control",
+                }).expect("consume the remaining invocation work");
+        }
+        let denied = bytes_letters.captures(&instance, &bytes_system.initial_states()[0],
+            &mut Meter::new(UNLIMITED));
+        assert!(denied.is_err(), "capture selection must stop at the native work ceiling");
+        assert!(bytes_letters.take_use_failure().is_some(),
+            "the native consuming-use refusal survives the letter boundary");
+        let budget = native_budget.lock().expect("native budget");
+        assert!(budget.first_unpaid().is_some());
+        assert!(budget.first_unpaid_locus().is_some());
     }
 }

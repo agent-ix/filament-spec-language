@@ -78,12 +78,12 @@ fsl_command::command::run_with_providers_and_limits_and_overrides(
 `run_with_providers` SHALL be this entry with `RunLimits::default()` and
 `RequestOverrides::default()`. `limits` are the request and dependent-file
 byte ceilings (FR-312), and `overrides` the request members a caller supplies
-beside the request file (FR-640): `clocks`, `output`, the stage limits
-`limits` (a `SpineLimits`, FR-869) and the observation limits `observation`
-(FR-312). The entry SHALL apply each of them to the call exactly as
+beside the request file (FR-640): the `accounting` counters the caller names,
+`clocks`, `output`, and the stage and observation settings `limits` (FR-312,
+FR-869). The entry SHALL apply each of them to the call exactly as
 `run_with_limits_and_overrides` applies it to the same request: the call
-compiles and evaluates under the caller's `SpineLimits`, never under
-`SpineLimits::default()` when the caller supplied others, whether or not the
+compiles and evaluates under the caller's settings, never under the published
+default of a setting the caller named, whether or not the
 call carries `requirements`. A bound the call reaches SHALL settle FR-255's
 typed limit outcome naming the setting and its configured value, category
 `incomplete`, exit 22, the outcome the plain entry gives for the same request
@@ -142,7 +142,9 @@ The `RunResult` of the run, with the call's outcome and, for a call carrying
 
 The entry SHALL work in this order:
 
-1. Prepare the request (FR-100 "Request-file preparation for the driver").
+1. Read and admit the request envelope for `run` (FR-100 "Request-file
+   preparation for the driver"), including its required `/format` and `/request`
+   members.
 2. Build the registry from `Engines::fsl()` and `providers` before any stage
    runs. A provider repeating a registered `BackendId` refuses the request
    `invalid-request` naming `providers`, before any stage, as
@@ -152,6 +154,13 @@ The entry SHALL work in this order:
    returns the call's outcome, the same as `run` returns for the same inputs,
    with the items of the call. A refusal, or a compile-stage limit stop
    (FR-255), before the call settles no item and is the run's outcome.
+   FR-621's missing-temporal-selection exception applies after source checking:
+   when only that refusal prevents the replay package from being emitted, the
+   checked-source call SHALL run and its requirement items SHALL settle through
+   the shared analysis path. An admission that needs that artifact SHALL return
+   the original refusal. No fabricated bytes or clock configuration may supply
+   the missing artifact. Other compile refusals and stage limits retain the
+   preceding rule.
 4. When the call carries `requirements`, for each item of the call, in
    FR-395's package order: write its named backend and options (FR-960),
    check its options against the named backend's manifest (FR-967): an item
@@ -192,7 +201,8 @@ The entry SHALL work in this order:
 | FR-961-AC-3 | A run without `call.requirements` through `run_with_providers` with the recording provider registered never calls the negotiator or the provider, and its result equals `command::run`'s for the same request with no `requirements` member in it. | Test (TC-2701) |
 | FR-961-AC-4 | Negative: two providers with one `BackendId` refuse the request `invalid-request` naming `providers` before any stage, and neither provider is called; a call whose compile refuses settles no item and calls neither the negotiator nor a provider. | Test (TC-2701) |
 | FR-961-AC-5 | A recording provider that reports `refuted` with counterexample `n = 4` for an item that the native evaluator does not violate at `n = 4` settles that item `inconclusive` with cause `replay-parity`, never `refuted`; a handle cancelled before the run settles every item `incomplete` with `cancelled{source: requested}` and sends no request. | Test (TC-2701) |
-| FR-961-AC-6 | FR-961-AC-1's `Even` request, run through `run_with_providers_and_limits_and_overrides` with the recording provider and `overrides.limits` a `SpineLimits` whose `s1.nodes` bound is set to 1 through `SettingLimits::set_bound`, settles the typed limit outcome naming `s1.nodes` with configured value 1, category `incomplete`, exit 22, the same outcome `run_with_limits_and_overrides` gives for that request and those overrides; the compile does not finish, so no item settles and neither the negotiator nor the provider is called (Behavior step 3). With the bound set back to its published default, the result equals AC-1's, `{"boolean": true}` with each item `proved`. A run whose call runs under `SpineLimits::default()` whatever the caller supplied fails the first clause. | Test (TC-2701) |
+| FR-961-AC-6 | FR-961-AC-1's `Even` request, run through `run_with_providers_and_limits_and_overrides` with the recording provider and `overrides.limits` naming `s1.nodes` 1, settles the typed limit outcome naming `s1.nodes` with configured value 1, category `incomplete`, exit 22, the same outcome `run_with_limits_and_overrides` gives for that request and those overrides; the compile does not finish, so no item settles and neither the negotiator nor the provider is called (Behavior step 3). With the setting named at its published default, the result equals AC-1's, `{"boolean": true}` with each item `proved`. A run whose call runs under the published defaults whatever the caller supplied fails the first clause. | Test (TC-2701) |
+| FR-961-AC-7 | Negative: a run request missing both required envelope members `/format` and `/request`, combined with two providers that repeat one `BackendId`, refuses with the request-envelope error naming both missing members before the provider registry error; neither provider nor negotiator is called. | Test (TC-2701) |
 
 ## Dependencies
 

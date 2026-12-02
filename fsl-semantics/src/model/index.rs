@@ -47,6 +47,7 @@
     reason = "cold refusal path; ModelRefusalCause carries DeclarationKeys inline for typed model-admission failures"
 )]
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
@@ -58,16 +59,28 @@ use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, ValueType};
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::walk::drop_owned;
 
 /// One interned declaration key. Index order is [`DeclarationKey`] order.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct DeclIdx(usize);
+
+impl DeclIdx {
+    /// The key this handle names in `keys`, the table it was read from.
+    pub(crate) fn key_in(self, keys: &[DeclarationKey]) -> &DeclarationKey {
+        &keys[self.0]
+    }
+}
 
 /// Which record kinds declare one key. A key can carry several flags only in
 /// a package that normalization refuses (`conflicting-binding`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct DeclFlags {
     object_type: bool,
+    /// Some `ObjectType` record under this key is not an interface.
+    ordinary_object_type: bool,
+    /// Some process record declares this key.
+    process: bool,
     /// Some `ObjectType` record under this key is `abstract`.
     abstract_type: bool,
     /// Some `ObjectType` record under this key declares a supertype.
@@ -139,6 +152,24 @@ pub struct ModelIndex {
     source_spellings: Arc<super::spelling::SourceSpellings>,
 }
 
+impl Drop for ModelIndex {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        // Selected models nest as deep as the packages do: release them from
+        // an explicit stack, not one native frame per level. A model another
+        // owner still holds is released without descending; its last owner
+        // does.
+        drop_owned(
+            std::mem::take(&mut self.reference_models),
+            |model, pending| {
+                if let Ok(mut model) = Arc::try_unwrap(model) {
+                    pending.append(&mut std::mem::take(&mut model.reference_models));
+                }
+            },
+        );
+    }
+}
+
 impl PartialEq for ModelIndex {
     fn eq(&self, other: &Self) -> bool {
         self.package == other.package
@@ -157,8 +188,9 @@ impl Eq for ModelIndex {}
 /// apart from each type's ancestry, which is computed on first use.
 #[derive(Debug)]
 pub(crate) struct RecordIndex {
-    /// Every key a record declares or references, ascending.
-    keys: Vec<DeclarationKey>,
+    /// Every key a record declares or references, ascending. Shared with
+    /// the effective view's rows, whose handles index it.
+    keys: Arc<[DeclarationKey]>,
     positions: HashMap<DeclarationKey, DeclIdx>,
     flags: Vec<DeclFlags>,
     /// Each type's declared `supertypes[]`, in record order, concatenated
@@ -583,21 +615,24 @@ impl ModelIndex {
     /// The original object key of a reference in this view or a selected model.
     fn object_key(&self, identity: &EffectiveId) -> Option<&DeclarationKey> {
         let original = identity.original();
-        self.package
-            .records
-            .iter()
-            .find_map(|record| {
+        // This view first, then each selected model in order and, under it,
+        // that model's own selected models: a depth-first walk from a heap
+        // stack, since selected models nest as deep as the packages do.
+        let mut pending = vec![self];
+        while let Some(index) = pending.pop() {
+            let found = index.package.records.iter().find_map(|record| {
                 let DomainPackageRecord::ObjectType(object) = record else {
                     return None;
                 };
                 (object.key.package == original.package() && object.key.node == original.node())
                     .then_some(&object.key)
-            })
-            .or_else(|| {
-                self.reference_models
-                    .iter()
-                    .find_map(|model| model.object_key(identity))
-            })
+            });
+            if found.is_some() {
+                return found;
+            }
+            pending.extend(index.reference_models.iter().rev().map(AsRef::as_ref));
+        }
+        None
     }
 
     /// All declared field redefinition links followed by an effect test,
@@ -632,6 +667,13 @@ impl ModelIndex {
     /// `model-complete.md:156`).
     pub(crate) fn is_abstract(&self, key: &DeclarationKey) -> bool {
         self.records.is_abstract(key)
+    }
+
+    /// The record declared under `key` (the last one, if several).
+    pub(crate) fn record(&self, key: &DeclarationKey) -> Option<&DomainPackageRecord> {
+        let position = self.records.position(key)?;
+        let record = *self.records.declarations.get(&position)?;
+        self.package.records.get(record)
     }
 
     /// The field record declared under `key` (the last one, if several).
@@ -791,7 +833,7 @@ impl RecordIndex {
             subsetters_by_owner: HashMap::new(),
             redefines: HashMap::new(),
             record_count: domain_package.records.len(),
-            keys: Vec::new(),
+            keys: Arc::from(Vec::new()),
             positions: HashMap::new(),
         };
         let mut element_owners = HashMap::new();
@@ -804,6 +846,7 @@ impl RecordIndex {
                 DomainPackageRecord::ObjectType(object) => {
                     let flags = &mut index.flags[own.0];
                     flags.object_type = true;
+                    flags.ordinary_object_type |= object.interface_features.is_none();
                     flags.abstract_type |= object.abstract_type;
                     flags.non_root |= !object.supertypes.is_empty();
                     index.generals[own.0].extend(object.supertypes.iter().map(at));
@@ -869,6 +912,7 @@ impl RecordIndex {
                 }
                 DomainPackageRecord::Process(process) => {
                     index.flags[own.0].object_type = true;
+                    index.flags[own.0].process = true;
                     index.flags[own.0].non_root |= !process.supertypes.is_empty();
                     index.generals[own.0].extend(process.supertypes.iter().map(at));
                 }
@@ -976,7 +1020,7 @@ impl RecordIndex {
             members.sort();
             members.dedup();
         }
-        index.keys = keys;
+        index.keys = keys.into();
         index.positions = positions;
         index
     }
@@ -1006,6 +1050,20 @@ impl RecordIndex {
         self.positions.get(key).copied()
     }
 
+    /// The index of `key`, which a record of this index declares or
+    /// references. Positions in a row store follow these handles, so a key
+    /// with none is a defect here and is never skipped.
+    pub(crate) fn interned(&self, key: &DeclarationKey) -> DeclIdx {
+        self.position(key)
+            .expect("RecordIndex::build interns every declared and referenced key")
+    }
+
+    /// A shared handle to the key table every [`DeclIdx`] of this index
+    /// names a position of.
+    pub(crate) fn shared_keys(&self) -> Arc<[DeclarationKey]> {
+        Arc::clone(&self.keys)
+    }
+
     /// The key interned at `index`.
     pub(crate) fn key(&self, index: DeclIdx) -> &DeclarationKey {
         &self.keys[index.0]
@@ -1020,6 +1078,22 @@ impl RecordIndex {
     /// Whether some `ObjectType` record declares `key`.
     pub(crate) fn is_object_type(&self, key: &DeclarationKey) -> bool {
         self.flags(key).object_type
+    }
+
+    /// Whether an ordinary (non-interface) `ObjectType` record declares `key`.
+    pub(crate) fn is_ordinary_object_type(&self, key: &DeclarationKey) -> bool {
+        self.flags(key).ordinary_object_type
+    }
+
+    /// Whether a process record declares `key`.
+    pub(crate) fn is_process(&self, key: &DeclarationKey) -> bool {
+        self.flags(key).process
+    }
+
+    /// Whether a record declares `key`, rather than merely referencing it.
+    pub(crate) fn declares(&self, key: &DeclarationKey) -> bool {
+        self.position(key)
+            .is_some_and(|position| self.declarations.contains_key(&position))
     }
 
     /// Whether some `ObjectType` record declares `key` abstract (D05,
@@ -1419,14 +1493,16 @@ impl RecordIndex {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use std::collections::HashSet;
 
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::model::domain_package::{DomainPackageRef, ObjectTypeRecord};
+    use crate::model::domain_package::ObjectTypeRecord;
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
+    use filament_checked::model::domain_package::DomainPackageRef;
 
     #[trace("FR-088-AC-13", "TC-2360")]
     #[test]
@@ -1713,7 +1789,7 @@ mod tests {
         let mut checked = 0usize;
         for domain_package in &packages {
             let index = RecordIndex::build(domain_package);
-            let mut names: Vec<DeclarationKey> = index.keys.clone();
+            let mut names: Vec<DeclarationKey> = index.keys.to_vec();
             names.push(key("model.Unknown"));
             for s in &names {
                 for t in &names {
@@ -1736,5 +1812,116 @@ mod tests {
             }
         }
         assert!(checked > 500, "{checked} cases compared");
+    }
+
+    /// The old recursive body of [`ModelIndex::object_key`].
+    fn object_key_recursive<'a>(
+        index: &'a ModelIndex,
+        identity: &EffectiveId,
+    ) -> Option<&'a DeclarationKey> {
+        let original = identity.original();
+        index
+            .package
+            .records
+            .iter()
+            .find_map(|record| {
+                let DomainPackageRecord::ObjectType(object) = record else {
+                    return None;
+                };
+                (object.key.package == original.package() && object.key.node == original.node())
+                    .then_some(&object.key)
+            })
+            .or_else(|| {
+                index
+                    .reference_models
+                    .iter()
+                    .find_map(|model| object_key_recursive(model, identity))
+            })
+    }
+
+    fn identity(node: &str) -> EffectiveId {
+        crate::model::key::effective_id_of(None, &key(node))
+    }
+
+    /// FR-356-AC-11: `object_key` finds the key the recursive body found,
+    /// in this view first, then the selected models depth first in order,
+    /// when several models declare the same object.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_object_key_matches_recursive() {
+        // The same node name declared by distinct package refs cannot be
+        // told apart by the lookup, so the shapes differ in which models
+        // declare which of "A".."D"; the lookup returns the first record.
+        let declaring = |names: &[&str]| {
+            let types: Vec<(&str, &[&str])> = names.iter().map(|name| (*name, &[][..])).collect();
+            ModelIndex::build(package(&types))
+        };
+        let leaf = |names: &[&str]| Arc::new(declaring(names));
+        let inner = |names: &[&str], below: Vec<Arc<ModelIndex>>| {
+            Arc::new(declaring(names).with_reference_models(below))
+        };
+        let shapes = [
+            declaring(&[]),
+            declaring(&["A"]).with_reference_models(vec![leaf(&["B"])]),
+            declaring(&[])
+                .with_reference_models(vec![inner(&["C"], vec![leaf(&["D"])]), leaf(&["B", "D"])]),
+            declaring(&["D"]).with_reference_models(vec![
+                inner(&[], vec![inner(&[], vec![leaf(&["A"])])]),
+                leaf(&["A"]),
+            ]),
+        ];
+        let mut found = 0;
+        for index in &shapes {
+            for node in ["A", "B", "C", "D", "Z"] {
+                let identity = identity(node);
+                let walked = index.object_key(&identity);
+                assert_eq!(walked, object_key_recursive(index, &identity), "{node}");
+                found += usize::from(walked.is_some());
+            }
+        }
+        assert!(found > 5, "{found} lookups found a key");
+    }
+
+    /// A chain of `depth` models, each selecting the one below it, the
+    /// deepest declaring `deepest`.
+    fn chain(depth: usize, deepest: &[(&str, &[&str])]) -> ModelIndex {
+        let mut index = ModelIndex::build(package(deepest));
+        for _ in 0..depth {
+            index = ModelIndex::build(package(&[])).with_reference_models(vec![Arc::new(index)]);
+        }
+        index
+    }
+
+    /// FR-356-AC-11: `object_key` reaches a model 100,000 selections down on
+    /// a 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_object_key_deep() {
+        const DEPTH: usize = 100_000;
+        crate::small_stack::on_small_stack(|| {
+            let index = chain(DEPTH, &[("T", &[])]);
+            assert_eq!(index.object_key(&identity("T")), Some(&key("T")));
+            assert_eq!(index.object_key(&identity("U")), None);
+        });
+    }
+
+    /// FR-356-AC-8: a model 1,000,000 selections deep drops on a 512 KiB
+    /// stack, and a model another owner still holds is not released early.
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_drop_model_index() {
+        crate::small_stack::on_small_stack(|| {
+            let shared = Arc::new(chain(1_000, &[("S", &[])]));
+            let mut index =
+                ModelIndex::build(package(&[])).with_reference_models(vec![shared.clone()]);
+            for _ in 0..1_000_000 {
+                index =
+                    ModelIndex::build(package(&[])).with_reference_models(vec![Arc::new(index)]);
+            }
+            drop(index);
+            // The still-held link survives the drop of the chain above it.
+            assert_eq!(Arc::strong_count(&shared), 1);
+            assert_eq!(shared.object_key(&identity("S")), Some(&key("S")));
+        });
     }
 }

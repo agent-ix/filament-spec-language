@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The C1b3 protocol members over fixture R of the protocol obligation
 //! tests (FR-211, FR-218): the `terminal when` predicate, replicated roles
 //! and the binder reader sets with the `scope` region.
@@ -12,13 +13,13 @@ use ix_trace_rs::trace;
 use super::{CheckedLifetime, CheckedTerminalMember};
 use crate::check::protocol_clause::ProtocolNodeId;
 use crate::check::refusal::{ProtocolAnchorCause, ProtocolReferenceCause, SlotKind};
-use crate::check::{CheckCause, CheckRefusal, CheckedGraph, PackageDeclarations};
+use crate::check::{CheckCause, FslCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
 
 mod fixture {
     use crate as semantics;
     include!("../../../tests/fixtures/protocol_obligations.rs");
 }
-use fixture::{HEADER, obligation_model_with};
+use fixture::{obligation_model_with, HEADER};
 
 /// ADR-027 §7's `Fill` over `k: M::Node`, activated `activation`, with
 /// `members` written before `run`.
@@ -74,7 +75,9 @@ fn obligation_model() -> crate::model::intake::SelectedModel {
 }
 
 fn assembled(text: &str) -> PackageDeclarations {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -93,7 +96,7 @@ fn assembled(text: &str) -> PackageDeclarations {
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
 }
 
-fn check(text: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+fn check(text: &str) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     assembled(text).check(
         CheckMode::Linked,
         CheckingLimits::default(),
@@ -104,7 +107,7 @@ fn check(text: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
 /// The checked graph of `text`, which must raise no refusal other than an
 /// emission refusal (`NotEmitted`): these tests read the S3 check of the
 /// protocol's slots, and what the lowering stage emits is its own contract.
-fn checks(text: &str) -> CheckedGraph {
+fn checks(text: &str) -> FslCheckedGraph {
     let graph = assembled(text)
         .check_with_protocol_results(
             CheckMode::Linked,
@@ -112,7 +115,7 @@ fn checks(text: &str) -> CheckedGraph {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"));
-    let refusals: Vec<&CheckRefusal> = graph
+    let refusals: Vec<&SemanticCheckRefusal> = graph
         .protocol_refusals()
         .iter()
         .flat_map(|result| result.refusals.iter())
@@ -151,7 +154,7 @@ fn only(
     )
 }
 
-fn terminal(graph: &CheckedGraph) -> &CheckedTerminalMember {
+fn terminal(graph: &FslCheckedGraph) -> &CheckedTerminalMember {
     &graph
         .protocol("Fill")
         .expect("the checked protocol")
@@ -337,7 +340,9 @@ fn workers(lifetime: &str) -> String {
 
 /// The id of the node `name` of the one protocol `text` declares.
 fn node_id(text: &str, name: &str) -> ProtocolNodeId {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -851,17 +856,15 @@ fn the_reference_protocols_check_with_their_edges() {
 
     let chatter = format!("{HEADER}{CHATTER}");
     let graph = checks(&chatter);
-    assert!(
-        graph
-            .protocol("Chatter")
-            .expect("checked")
-            .edges
-            .contains(&CausalEdge {
-                kind: EdgeKind::Message,
-                from: port(node_id(&chatter, "Tx"), Port::Exit),
-                to: port(node_id(&chatter, "Rx"), Port::Enter),
-            })
-    );
+    assert!(graph
+        .protocol("Chatter")
+        .expect("checked")
+        .edges
+        .contains(&CausalEdge {
+            kind: EdgeKind::Message,
+            from: port(node_id(&chatter, "Tx"), Port::Exit),
+            to: port(node_id(&chatter, "Rx"), Port::Enter),
+        }));
 
     let graph = checks(&workers("until(r.total > 0)"));
     assert_eq!(

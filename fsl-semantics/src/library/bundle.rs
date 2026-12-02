@@ -14,9 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use std::sync::Arc;
 
-use fsl_foundation::selection::{
-    DefinitionRef, InvalidDefinitionComponent, MAX_SELECTED_DEFINITIONS,
-};
+use filament_semantic_value::selection::{DefinitionRef, InvalidDefinitionComponent};
+use fsl_foundation::selection::MAX_SELECTED_DEFINITIONS;
 use fsl_foundation::{Code, Setting, SettingLimits};
 
 /// Unforgeable crate-issued proof that typed definition parts came from
@@ -421,6 +420,12 @@ impl DefinitionCatalog {
     /// retain it in any resolved selection.
     pub fn definition(&self, identity: &str) -> Option<&Definition> {
         self.definitions.get(identity).map(Arc::as_ref)
+    }
+
+    /// Every known definition, in identity order. The catalog stores
+    /// definitions in a `BTreeMap`, so iteration is stable by identity.
+    pub fn iter(&self) -> impl Iterator<Item = &Definition> {
+        self.definitions.values().map(Arc::as_ref)
     }
 }
 

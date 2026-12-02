@@ -5,9 +5,10 @@
 
 use std::borrow::Cow;
 
-use fsl_foundation::MemoryModelName;
-use fsl_semantics::check::AccessClass;
-use fsl_semantics::check::AccessOrdering;
+use filament_checked::model::protocol::AccessClass;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::AccessOrdering;
+use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 
 use std::collections::BTreeSet;
@@ -233,7 +234,7 @@ impl<C> Chosen<C> {
 #[derive(Clone, Debug)]
 pub enum Written<C> {
     /// The model state and component after the step.
-    Applied(ModelSimState, C),
+    Applied(Box<ModelSimState>, C),
     /// The model's gate disables this application (SE-1 e), such as a
     /// locked access whose thread's buffer is not empty.
     Disabled,
@@ -246,6 +247,18 @@ pub enum Written<C> {
 pub trait MemoryModel {
     /// (a) The memory state, a member of the state key.
     type Component: Clone + Eq + std::fmt::Debug + Encode;
+
+    /// Conservative retained bytes for the owned component and nested
+    /// allocations that its canonical encoding does not expose, such as
+    /// spare collection capacity. The canonical state key is charged
+    /// separately by the analysis cache.
+    #[implements("FR-255-AC-42")]
+    fn retained_component_bytes(&self, component: &Self::Component) -> usize {
+        std::mem::size_of::<Self::Component>().saturating_add(
+            quire_canonical::to_vec(component, quire_canonical::Limits::new(u64::MAX))
+                .map_or(0, |bytes| bytes.len()),
+        )
+    }
 
     /// The RFC 8785 bytes of `component` as the state key's `memory` member,
     /// written through the system's canonical writer: the bytes its
@@ -474,7 +487,7 @@ impl MemoryModel for Sc {
         _pre: &ModelSimState,
         post: ModelSimState,
     ) -> Vec<Chosen<ScComponent>> {
-        Chosen::only(Written::Applied(post, ScComponent))
+        Chosen::only(Written::Applied(Box::new(post), ScComponent))
     }
 
     /// None.

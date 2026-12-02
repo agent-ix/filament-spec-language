@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Universal hyper analysis over authenticated package facts (FR-940).
 
-use filament_exact::{Cancel, ValueType};
-use fsl_eval::hyper::{CheckedStepMatch, ParameterBinding};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_exact::Cancel;
+use fsl_eval::hyper::CheckedStepMatch;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     CheckedHyperLetters, ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
@@ -10,7 +14,8 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::RequestIndex;
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, CheckedHyperClause, DeclarationFamily};
+use fsl_semantics::check::{Capability, DeclarationFamily};
+use ix_trace_rs::implements;
 
 use super::items::{admission, model_refusal, BROKEN};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
@@ -21,7 +26,9 @@ use crate::model_check::{check_hyper, manifest, HyperCheckRequest};
 pub(super) struct PackageHyperSubject<'a> {
     input: ModelCheckInput<'a>,
     package: &'a fsl_package::BarePackage<'a>,
-    clause: CheckedHyperClause,
+    source_clause: fsl_semantics::check::CheckedHyperClause,
+    evaluator_clause: CheckedHyperClause,
+    source: fsl_semantics::source::HyperClauseMetadata,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
     form: TemporalItem,
@@ -30,14 +37,18 @@ pub(super) struct PackageHyperSubject<'a> {
 impl<'a> PackageHyperSubject<'a> {
     pub(super) fn new(
         input: &'a PackageModelInput<'a>,
+        source_clause: fsl_semantics::check::CheckedHyperClause,
         clause: CheckedHyperClause,
+        source: fsl_semantics::source::HyperClauseMetadata,
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
     ) -> Self {
         Self {
             input: input.input(),
             package: input.package(),
-            clause,
+            source_clause,
+            evaluator_clause: clause,
+            source,
             binding,
             limits,
             form: TemporalItem::default(),
@@ -49,8 +60,14 @@ impl<'a> PackageHyperSubject<'a> {
         self
     }
 
+    /// Each subject alias of the clause with the identity of the model it
+    /// selects.
+    pub(super) fn subject_models(&self) -> Option<&BTreeMap<String, Arc<str>>> {
+        self.source.subject_models()
+    }
+
     pub(super) fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
-        let key = self.clause.assembled_occurrence().cloned();
+        let key = self.source.occurrence().cloned();
         let item = AnalyzeItem::new(
             index,
             Capability::TemporalSatisfaction,
@@ -65,6 +82,7 @@ impl<'a> PackageHyperSubject<'a> {
         }
     }
 
+    #[implements("FR-940-AC-17", "FR-173-AC-6", "FR-621-AC-25")]
     fn run(&self, cancel: &Cancel) -> EngineReport {
         let form = &self.form;
         let limits = self.limits;
@@ -83,7 +101,7 @@ impl<'a> PackageHyperSubject<'a> {
             emit: limits.emit,
         };
         let subjects: Vec<_> = self
-            .clause
+            .source_clause
             .aliases()
             .iter()
             .map(|_| ModelSubject {
@@ -91,7 +109,7 @@ impl<'a> PackageHyperSubject<'a> {
                 proof_bounds: form.proof_bounds.clone(),
             })
             .collect();
-        let Some(occurrence) = self.clause.assembled_occurrence() else {
+        let Some(occurrence) = self.source.occurrence() else {
             return EngineReport::Refused(Refusal::Failed(BROKEN));
         };
         let certificate = match fsl_replay::PackageHyperClosureRequest::new(
@@ -102,41 +120,78 @@ impl<'a> PackageHyperSubject<'a> {
             crate::plan::MODEL_BASED_POSITIONS,
         ) {
             Ok(request) => request,
+            Err(fsl_replay::ProductClosureRefusal::Admission(failure)) => {
+                return EngineReport::Refused(admission(&failure))
+            }
             Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
         };
-        let clause = certificate.clause();
-        let mut owned = Vec::with_capacity(clause.aliases().len());
-        for alias in clause.aliases() {
-            match ModelSystem::for_hyper_alias(simulation.clone(), clause, alias.as_str()) {
+        let source_clause = certificate.clause();
+        let evaluator_clause = self.evaluator_clause.clone();
+        let Some(package_models) = self.source.subject_models() else {
+            return EngineReport::Refused(Refusal::Failed(BROKEN));
+        };
+        let mut owned = Vec::with_capacity(evaluator_clause.identity().aliases().len());
+        for alias in evaluator_clause.identity().aliases() {
+            match ModelSystem::for_hyper_alias_with_package_models(
+                simulation.clone(),
+                &evaluator_clause,
+                alias.as_str(),
+                package_models,
+            ) {
                 Ok(system) => owned.push(system),
                 Err(failure) => return EngineReport::Refused(admission(&failure)),
             }
         }
         let slot_of = |name: &str| {
-            clause
+            evaluator_clause
+                .identity()
                 .aliases()
                 .iter()
                 .position(|alias| alias.as_str() == name)
         };
-        let systems: Vec<_> = match clause
+        let systems: Vec<_> = match evaluator_clause
             .quantifiers()
             .iter()
-            .map(|quantifier| slot_of(quantifier.alias.as_str()).and_then(|slot| owned.get(slot)))
+            .map(|quantifier| slot_of(quantifier.model_alias()).and_then(|slot| owned.get(slot)))
             .collect::<Option<Vec<_>>>()
         {
             Some(systems) => systems,
             None => return EngineReport::Refused(Refusal::Failed(BROKEN)),
         };
-        let letters =
-            match CheckedHyperLetters::for_evaluator(self.input.evaluator, clause, systems.clone())
-            {
-                Ok(letters) => letters,
-                Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-            };
-        let matcher = CheckedStepMatch::for_evaluator(self.input.evaluator, clause);
+        if matches!(
+            evaluator_clause.form(),
+            Some(filament_checked::model::hyper::HyperForm::SingleExistential)
+        ) {
+            return self.single_existential(
+                &certificate,
+                source_clause,
+                &evaluator_clause,
+                simulation,
+                &systems,
+                form,
+                limits,
+                cancel,
+            );
+        }
+        let letters = match CheckedHyperLetters::for_evaluator(
+            self.input.evaluator,
+            &evaluator_clause,
+            systems.clone(),
+        ) {
+            Ok(letters) => letters,
+            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+        };
+        let matcher = CheckedStepMatch::for_evaluator(self.input.evaluator, &evaluator_clause);
+        let retained = limits.engines.item_budget(limits.accounting, cancel);
         let outcome = match check_hyper(
             HyperCheckRequest {
-                clause,
+                fingerprint: self.limits.model_check_search.fingerprint,
+                spill_memory_ceiling_bytes: self
+                    .limits
+                    .model_check_search
+                    .spill_memory_ceiling_bytes,
+                clause: source_clause,
+                evaluator_clause: &evaluator_clause,
                 subjects: subjects
                     .iter()
                     .map(|subject| ModelSubject {
@@ -150,6 +205,7 @@ impl<'a> PackageHyperSubject<'a> {
                 max_depth: form.max_depth,
                 meter: limits.accounting,
                 reductions: form.reductions.clone(),
+                retained: Some(&retained),
             },
             cancel,
         ) {
@@ -171,31 +227,17 @@ impl<'a> PackageHyperSubject<'a> {
                         ),
                     )
                 };
-                let mut instance = Vec::with_capacity(clause.parameters().len());
-                for parameter in clause.parameters() {
-                    let key = payload
-                        .instance
-                        .iter()
-                        .find(|(name, _)| name == &parameter.name)
-                        .map(|(_, key)| key);
-                    let system = slot_of(parameter.alias.as_str())
-                        .and_then(|slot| owned.get(slot))
-                        .ok_or_else(|| fault("parameter-alias"))?;
-                    let admitted = system
-                        .instances(&ValueType::Reference(parameter.population.object()))
-                        .map_err(|_| fault("parameter-universe"))?;
-                    let bound = admitted
-                        .into_iter()
-                        .find(|instance| Some(&instance.key) == key)
-                        .ok_or_else(|| fault("counterexample-instance"))?;
-                    instance.push(ParameterBinding {
-                        parameter: parameter.name.clone(),
-                        instance: bound,
-                    });
-                }
+                let instance = super::hyper_route::counterexample_instance(
+                    source_clause,
+                    &owned,
+                    &slot_of,
+                    &payload.instance,
+                )
+                .ok_or_else(|| fault("counterexample-instance"))?;
                 fsl_replay::replay_hyper_trace_tuple(
                     &fsl_replay::HyperReplay {
-                        clause,
+                        clause: source_clause,
+                        evaluator_clause: evaluator_clause.clone(),
                         systems: systems.clone(),
                         instance: &instance,
                         letters: &letters,
@@ -211,8 +253,160 @@ impl<'a> PackageHyperSubject<'a> {
             },
         );
         match settled {
-            Ok(record) => EngineReport::Hyper(Box::new(record)),
+            Ok(record) => match super::reference_output::hyper(
+                &record,
+                Some(occurrence),
+                &owned,
+                |_, alias| slot_of(alias),
+                cancel,
+            ) {
+                Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
+                Err(cause) => EngineReport::Refused(cause),
+            },
             Err(_) => EngineReport::Refused(Refusal::Failed(BROKEN)),
         }
+    }
+
+    #[implements("FR-940-AC-17", "FR-181-AC-10")]
+    #[allow(clippy::too_many_arguments)]
+    fn single_existential(
+        &self,
+        certificate: &fsl_replay::PackageHyperClosureRequest<'_>,
+        source_clause: &fsl_semantics::check::CheckedHyperClause,
+        evaluator_clause: &CheckedHyperClause,
+        simulation: ModelSimulationRequest<'_>,
+        systems: &[&ModelSystem<'_>],
+        form: &TemporalItem,
+        limits: AnalyzeLimits,
+        cancel: &Cancel,
+    ) -> EngineReport {
+        use fsl_replay::{StateGraphMethod, StateGraphPropertyForm, TerminalValue};
+
+        if !source_clause.parameters().is_empty() {
+            return EngineReport::Refused(Refusal::Unsupported(super::items::NOT_YET));
+        }
+        let [system] = systems else {
+            return EngineReport::Refused(Refusal::Failed(BROKEN));
+        };
+        let mut budgets = form.limits;
+        if let Some(samples) = form.witness_samples {
+            budgets.witness_samples = samples;
+        }
+        let subject = ModelSubject {
+            simulation: simulation.clone(),
+            proof_bounds: form.proof_bounds.clone(),
+        };
+        let letters = match CheckedHyperLetters::for_evaluator(
+            self.input.evaluator,
+            evaluator_clause,
+            vec![*system],
+        ) {
+            Ok(letters) => letters,
+            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+        };
+        let run = match crate::model_check::check_single_existential(
+            crate::model_check::SingleExistentialRequest {
+                fingerprint: limits.model_check_search.fingerprint,
+                spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
+                clause: source_clause,
+                evaluator_clause,
+                subject,
+                letters: &letters,
+                limits: budgets,
+                max_depth: form.max_depth,
+                seed: form.seed,
+                meter: limits.accounting,
+            },
+            cancel,
+        ) {
+            Ok(run) => run,
+            Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+        };
+        let subjects = [ModelSubject {
+            simulation,
+            proof_bounds: form.proof_bounds.clone(),
+        }];
+        let max_depth = match form.max_depth.map(u64::try_from).transpose() {
+            Ok(depth) => depth,
+            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+        };
+        let method = StateGraphMethod {
+            limits: budgets,
+            max_depth,
+            seed: run.seed,
+            state_constraint: form.reductions.constraint.is_some(),
+        };
+        let mut reports = Vec::with_capacity(run.instances.len());
+        for instance in &run.instances {
+            let settled = match fsl_replay::settle_package_existential(
+                certificate,
+                instance,
+                &method,
+                cancel,
+            ) {
+                Ok(settled) => settled,
+                Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+            };
+            let wire = if let Some(evidence) = settled.evidence.as_ref() {
+                let reference = match (
+                    source_clause.parameter_object_type(0),
+                    evidence.over().first(),
+                ) {
+                    (Some(declared), Some(instance)) => {
+                        match system.written_reference(declared.clone(), instance) {
+                            Ok(reference) => Some(reference),
+                            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                        }
+                    }
+                    (None, None) => None,
+                    _ => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                };
+                match fsl_replay::graph_evidence_wire(
+                    evidence,
+                    StateGraphPropertyForm::Possible,
+                    source_clause
+                        .parameters()
+                        .first()
+                        .map(|parameter| parameter.name.as_str()),
+                    reference.as_ref(),
+                    source_clause.assembled_occurrence(),
+                ) {
+                    Ok(wire) => Some(wire),
+                    Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                }
+            } else {
+                None
+            };
+            let refuted = matches!(settled.record.value, TerminalValue::Refuted);
+            let proved = matches!(settled.record.value, TerminalValue::Proved { .. });
+            reports.push(super::GraphReport {
+                backend_instance: None,
+                backend_counterexample: None,
+                backend_evidence: None,
+                record: settled.record,
+                instance: None,
+                exploration: instance.stats,
+                counterexample: if refuted { wire.clone() } else { None },
+                evidence: if !refuted { wire } else { None },
+                certificate_document: None,
+                checker: proved.then_some(fsl_replay::CertificateChecker::ProductClosure),
+            });
+            if refuted {
+                break;
+            }
+        }
+        if reports.is_empty() {
+            let cause = if subjects[0].simulation.initial.is_empty() {
+                fsl_replay::InconclusiveCause::NoInitialState
+            } else {
+                fsl_replay::InconclusiveCause::NoInstance
+            };
+            return super::instance_records::undecided(cause, &method, budgets.witness_samples);
+        }
+        super::reference_output::graph(
+            system,
+            super::instance_records::single_existential_item(reports),
+            cancel,
+        )
     }
 }

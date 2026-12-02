@@ -3,8 +3,9 @@
 
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm};
-use fsl_foundation::{Code, IdentityLimits, Span};
+use fsl_foundation::{Code, Span};
 use fsl_semantics::check::{fixture_source, CheckCause, PackageDeclarations};
 use ix_trace_rs::trace;
 

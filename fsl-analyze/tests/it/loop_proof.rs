@@ -3,7 +3,7 @@
 //! protocol subject as two derived items of the repeat, `loop-invariant` and
 //! `loop-termination`, each settling `proved`, `refuted` or `incomplete`.
 
-use crate::derived_request::{items_of_kind, protocol_request_under};
+use crate::derived_request_support::{items_of_kind, protocol_request_under};
 use crate::protocol_system::Case;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{
@@ -12,7 +12,7 @@ use fsl_analyze::analyze::{
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, LoopProofFailure, ModelCheckItem, ModelCheckLimit,
-    ModelCheckLimits, ProtocolCertificateRequest, TerminalValue,
+    ModelCheckLimits, TerminalValue,
 };
 use fsl_route::deadlock::{ObligationKind, ProtocolTemporalItem};
 use fsl_route::request::DerivedLimits;
@@ -78,7 +78,7 @@ fn sibling_loop_items_follow_tree_order_after_freedom_items() {
     let zulu = u64::try_from(repeat("Zulu").0).expect("repeat ordinal");
     let alpha = u64::try_from(repeat("Alpha").0).expect("repeat ordinal");
     let bounded = u64::try_from(repeat("Bounded").0).expect("repeat ordinal");
-    let occurrence = crate::model_settle::protocol_anchor(&checked, "P").1;
+    let occurrence = crate::model_settle_support::protocol_anchor(&checked, "P").1;
     let item = ProtocolTemporalItem {
         occurrence: &occurrence,
         subject: &"P",
@@ -87,7 +87,7 @@ fn sibling_loop_items_follow_tree_order_after_freedom_items() {
         non_atomic_access: false,
     };
     for count in [1, 2] {
-        let written = crate::derived_request::protocol_request(&vec![item; count]);
+        let written = crate::derived_request_support::protocol_request(&vec![item; count]);
         let actual: Vec<_> = written
             .items()
             .iter()
@@ -179,8 +179,8 @@ fn loop_items(body: &str) -> Vec<&'static str> {
 /// The loop-proof item kinds written for `request_count` caller requests of
 /// the same protocol subject.
 fn loop_items_for_request_count(body: &str, request_count: usize) -> Vec<&'static str> {
-    use crate::derived_request::protocol_request;
-    use crate::model_settle::protocol_anchor;
+    use crate::derived_request_support::protocol_request;
+    use crate::model_settle_support::protocol_anchor;
     use fsl_route::deadlock::ProtocolTemporalItem;
 
     let checked = crate::fill::package_with(crate::fill::PROTOCOL_PROFILE, body);
@@ -257,7 +257,7 @@ fn analyze_case_items(
     kinds: &[ItemKind],
 ) -> Vec<(ItemKind, TerminalValue, bool)> {
     let protocol = case.checked.graph().protocol("P").expect("P");
-    let occurrence = crate::model_settle::protocol_anchor(&case.checked, "P").1;
+    let occurrence = crate::model_settle_support::protocol_anchor(&case.checked, "P").1;
     let subject = case.subject("P");
     let models = subject
         .memory
@@ -305,6 +305,8 @@ fn analyze_case_items(
             .variant;
         let item = ProtocolItem {
             request: ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: case.subject("P"),
@@ -316,14 +318,17 @@ fn analyze_case_items(
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            certificate: ProtocolCertificateRequest {
-                temporal_clock_selections: &[],
-                subject: case.subject("P"),
-                item: check_item,
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+            certificate: fsl_analyze::model_check::protocol_certificate_request(
+                case.subject("P"),
+                &[],
+                check_item,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
+            engines: Default::default(),
             replay: Box::new(move |payload| {
                 let CounterexampleKind::LoopProof(proof) = &payload.kind else {
                     panic!(
@@ -350,6 +355,7 @@ fn analyze_case_items(
         &Engines::fsl().expect("EN-1 registers"),
         items,
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     let (terminals, counterexamples) = split_records(records, &case.checked);
     assert_eq!(
@@ -762,4 +768,196 @@ fn source_loop_proof_documents_settle_both_item_kinds() {
         "{}",
         bounded.document()
     );
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-4")]
+fn package_protocol_forms_nonliteral_loop_proofs_preserve_both_items_and_replay() {
+    use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
+    use serde_json::json;
+
+    for (operation, termination) in [("dec", "proved"), ("touch", "refuted")] {
+        let ws = Workspace::new(&format!("package-protocol-forms-proof-{operation}"));
+        let body = loop_unit("got.left >= 0", "got.left", "got.left > 0", operation);
+        let mut documents = crate::fill::Documents::new();
+        documents.start("s0", &[("c", 2)]);
+        let path = request_over(
+            &ws,
+            &crate::fill::unit_text(&body),
+            &crate::fill::document(),
+            &documents.snapshots.into_values().collect::<Vec<_>>(),
+            json!({"subject": {"protocol": {"protocol": "P",
+            "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
+            "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
+            "items": [
+                {"claim": "P::Main::Retry", "temporal": {"item_kind": "loop-invariant"}},
+                {"claim": "P::Main::Retry", "temporal": {"item_kind": "loop-termination"}}
+            ]}),
+        );
+        let source = analyze(&path);
+        assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
+        assert_eq!(label(&source.item(1)), termination, "{}", source.document());
+        let package = crate::package_protocol_forms::package_without_sources(&ws, &path);
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], source.document()["items"]);
+        if termination == "refuted" {
+            assert_eq!(package.item(1)["replay"]["reproduced"], true);
+        }
+        for index in 0..2 {
+            assert!(package.item(index)["request"]["temporal"]
+                .get("max_depth")
+                .is_none());
+        }
+    }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-4")]
+fn package_protocol_forms_loop_limits_and_horizons_preserve_item_indices() {
+    use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
+    use serde_json::{json, Value};
+
+    for horizon in [false, true] {
+        let ws = Workspace::new(&format!("package-loop-limit-{horizon}"));
+        let body = loop_unit("got.left >= 0", "got.left", "got.left > 0", "dec");
+        let mut documents = crate::fill::Documents::new();
+        documents.start("s0", &[("c", 2)]);
+        let selection = if horizon {
+            json!({"max_depth": 1})
+        } else {
+            json!({"limits": {"max_states": 1}})
+        };
+        let items = ["loop-invariant", "loop-termination"].map(|kind| {
+            let mut temporal = selection.clone();
+            temporal["item_kind"] = json!(kind);
+            json!({"claim": "P::Main::Retry", "temporal": temporal})
+        });
+        let path = request_over(
+            &ws,
+            &crate::fill::unit_text(&body),
+            &crate::fill::document(),
+            &documents.snapshots.into_values().collect::<Vec<_>>(),
+            json!({"subject": {"protocol": {"protocol": "P",
+            "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
+            "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
+            "items": items}),
+        );
+        let source = analyze(&path);
+        assert_eq!(
+            source.exit,
+            if horizon { 20 } else { 22 },
+            "{}",
+            source.document()
+        );
+        let package = crate::package_protocol_forms::package_without_sources(&ws, &path);
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], source.document()["items"]);
+        for index in 0..2 {
+            let item = package.item(index);
+            assert_eq!(item["request_index"], index, "{item}");
+            if horizon {
+                assert_eq!(item["category"], "refusal", "{item}");
+                assert_eq!(
+                    item["record"]["diagnostic"]["code"], "invalid_runtime_input",
+                    "{item}"
+                );
+                assert_eq!(
+                    item["record"]["diagnostic"]["detail"]["member"], "temporal.max_depth",
+                    "{item}"
+                );
+            } else {
+                assert_eq!(label(&item), "incomplete", "{item}");
+                assert_eq!(item["record"]["cause"]["limit"], "max_states", "{item}");
+                assert_eq!(item["record"]["cause"]["value"], 1, "{item}");
+                assert_eq!(item["request"]["temporal"].get("max_depth"), None::<&Value>);
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("TC-3215", "FR-1048-AC-4")]
+fn package_protocol_forms_default_loop_items_follow_tree_order_and_maximum_rules() {
+    use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
+    use serde_json::json;
+
+    for bounded_proof in [false, true] {
+        let ws = Workspace::new(&format!("package-loop-defaults-{bounded_proof}"));
+        let mut body = multiple_repeat_unit()
+            .replace("First", "Zulu")
+            .replace("Second", "Alpha");
+        if bounded_proof {
+            body = body.replace(
+                "max 1 while",
+                "max 1 invariant { true } variant { 1 } while",
+            );
+        }
+        body.push_str("\ntemporal Safe using t0 over (k: M::Cell) clock \"model-steps\" on origin { always holds(true) }\n");
+        let mut documents = crate::fill::Documents::new();
+        documents.start("s0", &[("c", 2)]);
+        let path = request_over(
+            &ws,
+            &crate::fill::unit_text(&body),
+            &crate::fill::document(),
+            &documents.snapshots.into_values().collect::<Vec<_>>(),
+            json!({"subject": {"protocol": {"protocol": "P",
+            "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
+            "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}}}),
+        );
+        let source = analyze(&path);
+        let document = source.document();
+        let checked = crate::fill::package_with(crate::fill::PROTOCOL_PROFILE, &body);
+        let protocol = checked.graph().protocol("P").expect("P");
+        let ordinal = |name| {
+            let control = protocol
+                .controls
+                .controls
+                .iter()
+                .find(|control| control.name == name)
+                .expect("named repeat");
+            u64::try_from(control.node.0).expect("repeat ordinal")
+        };
+        let loop_items = document["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|item| {
+                item["request"]["temporal"]["item_kind"]
+                    .as_str()
+                    .is_some_and(|kind| kind.starts_with("loop-"))
+            })
+            .collect::<Vec<_>>();
+        let mut expected = vec![
+            (ordinal("Zulu"), "loop-invariant"),
+            (ordinal("Zulu"), "loop-termination"),
+            (ordinal("Alpha"), "loop-invariant"),
+            (ordinal("Alpha"), "loop-termination"),
+        ];
+        if bounded_proof {
+            expected.push((ordinal("Bounded"), "loop-invariant"));
+        }
+        assert_eq!(
+            loop_items
+                .iter()
+                .map(|item| (
+                    item["request"]["claim"]["occurrence"]["ordinal"]
+                        .as_u64()
+                        .expect("repeat ordinal"),
+                    item["request"]["temporal"]["item_kind"]
+                        .as_str()
+                        .expect("kind"),
+                ))
+                .collect::<Vec<_>>(),
+            expected,
+            "{document}"
+        );
+        for item in &loop_items {
+            assert_eq!(item["claim_name"], "P", "{item}");
+            assert_eq!(label(item), "proved", "{item}");
+            assert!(item["request"]["temporal"].get("max_depth").is_none());
+        }
+        let package = crate::package_protocol_forms::package_without_sources(&ws, &path);
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], document["items"]);
+    }
 }

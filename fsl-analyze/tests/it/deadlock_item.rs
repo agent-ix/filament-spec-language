@@ -7,7 +7,7 @@
 
 use filament_exact::{Origin, Role};
 use filament_semantic_value::fairness::PropertyForm;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_route::deadlock::{ItemObligation, ModelStateGraphItem, ModelTemporalItem, ObligationKind};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_semantics::check::Capability;
@@ -15,7 +15,7 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
 use crate::counter::{document, package, Documents, CONTRACT, PACKAGE};
-use crate::derived_request::derived_items;
+use crate::derived_request_support::derived_items;
 
 /// The `Counter` subject: universe `{c}`, initial value 0.
 #[derive(Clone, Debug, Eq, PartialEq)]

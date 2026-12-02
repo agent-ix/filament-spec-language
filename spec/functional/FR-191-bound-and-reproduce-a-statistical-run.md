@@ -112,11 +112,10 @@ pub enum StatisticalLimit { MaxSamples, MaxDraws, MaxCycleSteps }  // setting() 
 ### Workers
 
 The worker-execution contract below applies to routes that execute worker
-threads. The native model probability route currently executes serially,
-as [FR-741](FR-741-request-and-report-probability-items-through-analyze.md)
-states; retaining a requested worker count does not establish parallel
-execution. The cumulative logical admission order below also applies to
-serial execution.
+threads, including the native model probability route described by
+[FR-741](FR-741-request-and-report-probability-items-through-analyze.md).
+The cumulative logical admission order below applies across serial and
+parallel execution.
 
 - A request SHALL carry `workers: usize` (`StatisticalRequest.workers`,
   FR-189), the number of threads that may draw samples at once, setting

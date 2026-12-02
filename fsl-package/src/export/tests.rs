@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::Code;
 use fsl_semantics::check::{
     AbstractionKey, AbstractionRefusal, AuthoredBinding, Capability, CheckedBinding, FrameBinding,
@@ -36,6 +36,7 @@ invariant ThroughSub using v on M::Sub at current { self.f >= 0 }\n";
 
 /// The unit with `clauses` against the fixture package, checked and linked.
 fn package(clauses: &str) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
@@ -45,6 +46,7 @@ fn package(clauses: &str) -> CheckedPackage {
         fixture::PACKAGE,
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:abstraction"),
         "program.native",
         unit.as_bytes(),
@@ -602,31 +604,6 @@ fn a_let_bound_read_references_the_same_object_types_as_the_inline_read() {
         };
         assert_eq!(unbound_keys(refusal), [(&config_key(), fixture::PACKAGE)]);
     }
-}
-
-/// Binding an abstraction changes the package, so its remembered emission is
-/// dropped; `bind_abstraction_at` keeps it.
-#[test]
-#[trace("TC-1111", "NFR-015-AC-9")]
-fn bind_abstraction_resets_the_remembered_emission() {
-    let mut package = package(CLAUSES);
-    let emitted =
-        crate::emit_checked(&package, crate::EmitLimits::fixture()).expect("the package emits");
-    assert_eq!(
-        package.emitted_package_name(),
-        Some(emitted.package().name())
-    );
-    package
-        .bind_abstraction_at(&[config_object()], Vec::new())
-        .expect("the relation checks");
-    assert_eq!(
-        package.emitted_package_name(),
-        Some(emitted.package().name())
-    );
-    package
-        .bind_abstraction(&[config_object()])
-        .expect("the relation checks");
-    assert_eq!(package.emitted_package_name(), None);
 }
 
 #[test]

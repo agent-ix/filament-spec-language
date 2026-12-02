@@ -407,10 +407,15 @@ carries. FR-286 preserves an incomplete `reasons` array unchanged. Its members a
   - `{"kind": "refused", ...}`, with the members the refusal table below
     states;
   - `{"kind": "undefined", "reason": "<reason>"}`;
-  - `{"kind": "incomplete", "limit": "<bound>"}`, the exhausted
-    `filament.value.accounting/v1` counter name or the observation admission
+  - `{"kind": "incomplete", "limit": "<bound>", "value": "<N>", "setting":
+    "<name>"}`, a stop at a limit a setting raises (FSpec FR-352, Members):
+    `limit` is the exhausted `filament.value.accounting/v1` counter name, with
+    `setting` `accounting.<counter>`, or `evaluation.live_occurrences`, with
+    that name as `setting`; `value` is the configured bound as a decimal
+    string with no leading zero (FR-255 Behavior 9);
+  - `{"kind": "incomplete", "limit": "<bound>"}`, the observation admission
     bound name (`max_records`, `max_members`, `max_relationships` or
-    `max_required_relationships`); or
+    `max_required_relationships`), which no setting raises; or
   - `{"kind": "incomplete", "reasons": [R, ...]}`, where each `R` is a
     typed incomplete reason with `code` and, when it has a payload, `fields`.
     The `fields` object maps field names to text. `missing-valuation` has
@@ -453,7 +458,7 @@ this additional total mapping:
 | `Outcome::Refused(Refusal::CheckedInvariant)`, or `CheckedPackage::call` returning `CallFailure::Fault` | none: an internal failure (below) | the internal-failure exit status (below) |
 | `Outcome::Undefined(u)`, kernel reason `u` | `undefined`, `reason` from the undefined table below | 10 |
 | `FamilyResult::Undefined(u)` | `undefined`, `reason` the catalog's `UndefinedReason` spelling (`precondition-false`, `absent-key`) | 10 |
-| `Outcome::Incomplete(i)` | `incomplete`, `limit` `i`'s counter | 22 |
+| `Outcome::Incomplete(i)` | `incomplete`, `limit` `i`'s counter, `value` `i`'s configured bound, `setting` the setting that raises it | 22 |
 
 The refused outcome's members:
 
@@ -574,8 +579,10 @@ exits with that code's exit status:
 | Refusal | Stage | Code | `details` | Exit |
 |---------|-------|------|-----------|------|
 | A declared edition other than `1-draft`, `0-draft` included | `profile` | `unknown_edition` | as FR-027 | 20 |
-| A `1-draft` function-run request carrying `selection`, `snapshots`, `invocations`, a set `validation_work` or `expression_steps`, `clauses`, `extraction`, or a model in a format other than `semantic-ir/2.0.0` and `native-model-unit/1`; or carrying none of `call`, `clause` (FR-312) and `items` (FR-651), or more than one | `request` | `invalid-request` | as FR-026 | 20 |
-| A request carrying neither `program` nor `package`, or both; or `package` beside `libraries`, `refinement_internals` or `integer_division` (FR-1039) | `request` | `invalid-request` | names `program`, or the second member; refused before any selected file is opened | 20 |
+| A `1-draft` function-run request carrying `selection`, `snapshots`, `invocations`, a set `validation_work` or `expression_steps`, `clauses`, `extraction`, or a model in a format other than `semantic-ir/2.0.0` and `native-model-unit/1`; or carrying more than one of `call`, `clause` (FR-312) and `items` (FR-651) | `request` | `invalid-request` | as FR-026 | 20 |
+| A run-reading request carrying none of `call`, `clause` (FR-312) and `items` (FR-651), and no member FR-1047 exempts from that group | `request` | `invalid-request` | `{"missing": [...]}` as FR-1047 lists it, unless FR-1047 puts another refusal first; refused before any selected file, the program or package included, is read (FR-100-AC-25) | 20 |
+| A request carrying neither `program` nor `package`; or one carrying both that lacks no member FR-1047 lists | `request` | `invalid-request` | neither: FR-1047's missing-members refusal, whose list names `/request/program` and `/request/package`; both: names `program` (a request carrying both that also lacks a listed member gets FR-1047's missing-members refusal). Refused before any selected file is opened | 20 |
+| `package` beside `libraries`, `refinement_internals` or `integer_division` (FR-1039), where the request lacks no member FR-1047 lists other than the `call` / `clause` / `items` group | `request` | `invalid-request` | names the second member; refused before any selected file is opened | 20 |
 | A clause-run request carrying `extraction` in a build without `quire-extraction` | `request` | `invalid-request` | names `extraction` | 20 |
 | A feature-enabled extraction request with `call` instead of `clause`, a package selection, or a clause-binding count other than one | `request` | `extraction-requires-run`; `extraction-package-conflict`; `extraction-clause-count` | as FR-031, produced by the FR-312 request reader; `{"actual": n}` for clause count | 20 |
 | A `call` that is not the closed object above; an argument `value` that is not a JSON object, including any bare integer, naming `/call/arguments/<index>/value` (the canonical object's members are checked against the declared parameter at stage `call`, FR-650); an `accounting` member that is not the closed counter object above or has a value that is not a JSON integer from 0 to `u64::MAX` | `request` | `invalid-request` | as FR-026 | 20 |
@@ -586,8 +593,9 @@ exits with that code's exit status:
 | A `function` that is empty, holds an empty segment or a segment that is not an identifier, has more than one segment, or names no function of the compiled package | `call` | `missing_declaration` | `{"function": "<the function string>"}` | 20 |
 | A function whose declared result type has no FSpec FR-181 form and is not a population (FR-650) | `call` | `unknown_required_feature`, cause `unsupported-feature` | `{"function": "<the function string>"}` | 21 |
 | A parameter whose declared type has no FSpec FR-181 form and is not a population (FR-650) | `call` | `unknown_required_feature`, cause `unsupported-feature` | `{"position": <the parameter's zero-based position>}` | 21 |
+| A supplied-value helper reached while admitting a call argument has no qualified implementation (FR-277) | `call` | `unsupported_construct`, no cause | `{"position": P}` when the typed stop identifies the argument; `{}` otherwise | 21 |
 | An argument naming no parameter, a parameter named twice, or a parameter with no argument | `call` | `invalid_runtime_input` | `{"parameter": "<the parameter name>"}` | 20 |
-| A value that is not of its parameter's declared type (`WrongValueKind`), or a defect FR-650's argument table lists | `call` | the code and cause FR-650's argument table gives (`invalid_runtime_input` for a value not of the declared type) | `{"position": <the parameter's zero-based position>, "path": "<JSON pointer inside the value>"}` | 20 |
+| A value that is not of its parameter's declared type (`WrongValueKind`), or a defect FR-650's argument table lists | `call` | the code and cause FR-650's argument table gives (`invalid_runtime_input` for a value not of the declared type) | `{"position": <the parameter's zero-based position>, "path": "<JSON pointer inside the value>"}`; a unit bound adds `"constraint"`, `"keyword"` and `"bound"` (FR-650) | 20 |
 | `Admission` carrying `ForeignModelSelection` with `OfferedSelection::Document(actual)` | `call` | `foreign_reference`, cause `foreign-model-selection` | Exactly `{"position": P, "model_identity": actual, "expected": E}`; `actual` is the original document's modelIdentity string and `E` the cause's full required DomainPackageRef | 20 |
 | `Admission` carrying `ForeignModelSelection` with `OfferedSelection::Population(actual)` | `call` | `foreign_reference`, cause `foreign-model-selection` | Exactly `{"position": P, "population": D, "expected": E}`; `D` is the actual offered population DeclarationKey, not a substitute model selection; `E` the cause's full required DomainPackageRef | 20 |
 | `Admission` carrying `ForeignType { member, type_name }` | `call` | `foreign_reference`, cause `foreign-type` | Exactly `{"position": P, "member": member, "type": D}`; `D` is the cause's actual uncovered/absent type DeclarationKey | 20 |
@@ -648,16 +656,24 @@ session's frame stack (FR-262), which already holds one frame per open call.
 - If the program declares an edition other than `1-draft`, `0-draft`
   included, then the run command shall refuse with `unknown_edition` at
   stage `profile` at the edition literal, naming the file and the edition,
-  whatever members the request carries.
+  whatever members the request carries, unless the request is refused from
+  its own members before the program is read (FR-1047; FR-100-AC-25).
 - If the program does not open with a `language "ix:native" edition
   "<edition>"` header, then the run command shall hand it to
   `fsl_replay::spine::run`, which carries S1's refusal of the header with
   stage `source`.
+- If a run-reading request carries none of `call`, `clause` and `items`, and
+  no member FR-1047 exempts from that group, then the run command shall
+  refuse it with `invalid-request` at stage `request` before it reads any
+  selected file, the program or package included, as FR-1047 states: with
+  `details.missing` listing the group, and, where the request selects exactly
+  one of `program` and `package` and lacks nothing else, with the
+  FR-100-AC-25 message. Where FR-1047 puts another refusal first, the
+  command gives that refusal.
 - If the program declares `1-draft`, the function-run command shall refuse
-  a request carrying a member the refusal table names, or carrying neither
-  `call` nor the FR-031 clause-run form, with `invalid-request` before it
-  reads any model or library file. A clause-run request may carry `extraction`
-  only through the feature-enabled FR-031 reader.
+  a request carrying a member the refusal table names with `invalid-request`
+  before it reads any model or library file. A clause-run request may carry
+  `extraction` only through the feature-enabled FR-031 reader.
 - If the program declares `1-draft` and the request carries `clause`, the run
   command shall pass it to FR-312's request reader and run it through
   `fsl_replay::spine::run_clause`. An extraction clause-run request is admitted
@@ -747,11 +763,11 @@ apply to it.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-100-AC-1 | A native-run/1 request selecting `tests/fixtures/spine-compile.native` (`edition "1-draft"`) with `call` `{"function": "seven", "arguments": []}` has exit code 0 and an outcome carrying no refusal envelope and one result document whose `format` is `spine-run-result/1`, whose `source` names the request's two labels and authored path, whose `function` is `seven`, and whose `outcome` is `{"kind": "completed", "value": {"type":"integer","value":"7"}}`. | Test |
-| FR-100-AC-2 | A program declaring `edition "0-draft"`, one declaring `edition "0-draft"` whose request carries `call` and `libraries`, and one declaring `edition "7-draft"` each refuse `unknown_edition` at stage `profile`, exit 20, no result document, with a `message` naming the file and the edition. A program with no header refuses `invalid_syntax` at stage `source`, exit 20, no result document. | Test |
-| FR-100-AC-3 | A `1-draft` function-run request carrying each forbidden member refuses `invalid-request` at stage `request`, exit 20, no result document, before model or library reads; a program `extraction` member with no feature refuses `invalid-request`, while the same `call` request in a build with `quire-extraction` refuses `extraction-requires-run`. A feature-enabled FR-031 clause-run request with one `clauses` binding is admitted to extraction; no-feature, package-bearing (`extraction-package-conflict`, from the request reader), missing-clause and duplicate-clause variants refuse as FR-031-AC-6 specifies. A request carrying neither `call` nor the FR-031 clause-run form refuses `invalid-request`. Values in `call.accounting` of `18446744073709551616`, `-1` or `1.5`, and a legacy `work_units` member directly in `call`, each refuse the same way. A `1-draft` request whose `libraries` supplies an imported library and whose `models` supplies a selected domain package runs successfully. | Test (TC-450, TC-109) |
+| FR-100-AC-2 | In requests that carry `call`, a program declaring `edition "0-draft"`, one declaring `edition "0-draft"` whose request also carries `libraries`, and one declaring `edition "7-draft"` each refuse `unknown_edition` at stage `profile`, exit 20, no result document, with a `message` naming the file and the edition. A program with no header refuses `invalid_syntax` at stage `source`, exit 20, no result document. | Test |
+| FR-100-AC-3 | A `1-draft` function-run request carrying each forbidden member refuses `invalid-request` at stage `request`, exit 20, no result document, before model or library reads; a program `extraction` member with no feature refuses `invalid-request`, while the same `call` request in a build with `quire-extraction` refuses `extraction-requires-run`. A feature-enabled FR-031 clause-run request with one `clauses` binding is admitted to extraction; no-feature, package-bearing (`extraction-package-conflict`, from the request reader), missing-clause and duplicate-clause variants refuse as FR-031-AC-6 specifies. A request carrying none of `call`, `clause` and `items`, and no member FR-1047 exempts from that group, refuses `invalid-request`. Values in `call.accounting` of `18446744073709551616`, `-1` or `1.5`, and a legacy `work_units` member directly in `call`, each refuse the same way. A `1-draft` request whose `libraries` supplies an imported library and whose `models` supplies a selected domain package runs successfully. | Test (TC-450, TC-109) |
 | FR-100-AC-4 | For a unit declaring `lt(a: Int[0, 9], b: Int[0, 9]): Boolean { a < b }`, `flag(b: Boolean): Boolean { b }`, `id(x: Int[0, 9]): Int[0, 9] { x }` and `px(p: Point): Digit`, write each integer argument `n` as `{"type":"integer","value":"n"}` and each Boolean as `{"type":"boolean","value":B}`. `lt` with integer `b = 3` given before integer `a = 5` completes `{"type":"boolean","value":false}`, exit 0; `flag(true)` completes `{"type":"boolean","value":true}` and `id(4)` completes `{"type":"integer","value":"4"}`. `id(12)` refuses `invalid_runtime_input`/`invalid-value`; `flag` with integer `2` and `px` with integer `1` each refuse `invalid_runtime_input`/`wrong-value-kind`, at stage `call`, exit 20, no result document, with `details` `{"position": 0, "path": ""}`. `flag` with canonical false completes `{"type":"boolean","value":false}`, and `px` with the record `{"type":"record","name":Np,"fields":[{"name":"x","value":{"type":"integer","value":"3"}},{"name":"y","value":{"type":"integer","value":"4"}}]}`, where `Np` is Point's canonical declaration name, completes `{"type":"integer","value":"3"}`. An argument naming `y`, `x` bound twice, and no argument each refuse `invalid_runtime_input` at stage `call`, with `details` `{"parameter": "y"}`, `{"parameter": "x"}` and `{"parameter": "x"}`. A `value` of `true`, `"7"`, `1.5`, `1` or `9223372036854775808` refuses `invalid-request` at stage `request`, exit 20, naming `/call/arguments/0/value`; `{"integer":"7"}` refuses at stage `call`, exit 20, under FR-650's canonical typed reader. | Test |
 | FR-100-AC-5 | `function` `nope`, `module.seven`, `""`, `seven.`, and `7x` each refuse `missing_declaration` at stage `call`, exit 20, no result document, with `details` `{"function": <that string>}`. `corner`, whose declared result is the record `Point`, called with the AC-4 record completes with that record in FR-650's record form, exit 0. A function whose declared result type has no FSpec FR-181 form refuses `unknown_required_feature`/`unsupported-feature` at stage `call`, exit 21, before any call, with a non-null `cause` and `details` `{"function": <the function string>}` (FR-650-AC-6). A `1-draft` source with a syntax error refuses at stage `source` (`invalid_syntax`), and one declaring `inv(x: Int[0, 9]): Boolean { 1 / x > 0 }` refuses at stage `check` with `ill_typed` (integer `/` with no `Rational` expected type); each has exit code 20 and no result document (FR-027-AC-8). | Test |
-| FR-100-AC-6 | `seven` with `call.accounting` `{"work_units": 0}` returns a result document whose outcome is `{"kind": "incomplete", "limit": "work_units"}`, exit 22. | Test |
+| FR-100-AC-6 | `seven` with `call.accounting` `{"work_units": 0}` returns a result document whose outcome is `{"kind": "incomplete", "limit": "work_units", "value": "0", "setting": "accounting.work_units"}`, exit 22. | Test |
 | FR-100-AC-7 | `fsl_replay::spine::run` called directly over each AC-1, AC-4, AC-5 and AC-6 input returns the same outcome category, value, code, reason, counter, and parameter name or position `command`'s result document or refusal envelope carries for it. The root crate names `fsl-eval` in no normal or build dependency table (TC-390); a dev-dependency for tests is allowed ([ADR-011 §7.1](../decisions/ADR-011-stage-dag-and-dependency-architecture.md#71-target-crate-graph)). | Test |
 | FR-100-AC-8 | No public item of `fsl_replay::spine`, and no `fsl_replay` re-export, names a `fsl_eval` path; a `pub use` of a `fsl_eval` item from `fsl_replay`, or a `fsl_eval` type in `spine::run`'s signature, fails the check. | Test |
 | FR-100-AC-9 | The outcome mapping converts a constructed `Outcome::Completed` of each value kind, `Outcome::Refused` of each of the fourteen kernel refusals, `Outcome::Undefined` of each of the five kernel reasons, `Outcome::Incomplete`, `FamilyResult::Refused` with and without an FR-096 key-table row, `FamilyResult::Undefined` of each family reason, and a `CallFailure::Fault` into the `outcome` member and exit status the mapping tables state: each of the thirteen kernel refusals other than `CheckedInvariant` renders its record's code, cause, fields (JSON strings) and locus, as the kernel-record table states, exit 20; a family cause with a record renders the same members; a family cause without a record renders its `catalog_code()` with no `fields`, exiting by that code (`TypeMismatch`, `ill_typed`, exits 20); and `CheckedInvariant` and `CallFailure::Fault` are `runtime_invariant` command errors with their stage and invariant in `details`, at the internal-failure exit status. | Test |
@@ -770,7 +786,7 @@ apply to it.
 | FR-100-AC-22 | A request whose `package` selects a checked package and which carries no `program` is admitted and runs its `call` from the package, the edition read from the package's `lock`; a request carrying neither `program` nor `package` refuses `invalid-request` at stage `request` naming `program`, exit 20, and one carrying `package` and `integer_division` refuses `invalid-request` naming `integer_division` before the package file is opened. | Test (TC-3019) |
 | FR-100-AC-23 | A package request admits the optional top-level `sources` array under FR-1039's caller source contract. The same member beside `program`, both as `[]` and as a non-empty valid array naming an unavailable file, refuses `invalid-request` at stage `request`, exit 20, naming `/request/sources`, before any file is opened. A source request without the member retains its existing compilation sources and outcomes. | Test |
 | FR-100-AC-24 | A correlation incomplete result writes `outcome` `{"kind":"incomplete","reasons":[...]}` with each typed reason's exact code and fields; a missing required relationship field is the canonical slot JSON text, a missing valuation field is the exact record identity text, and a resource-limit incomplete keeps the existing `limit` form without `reasons`. | Test (`tests/it/native_run_relationships.rs::resolver_incomplete_reasons_preserve_typed_payloads`) |
-| FR-100-AC-25 | A `1-draft` function-run request whose `request` carries neither `call` nor the FR-031 clause-run form refuses `invalid-request` at stage `request`, exit 20, with no result document before model or library reads, and the refusal message is exactly `a 1-draft program runs through the spine; the request selects no call`. | Test |
+| FR-100-AC-25 | A run-reading request that selects exactly one of `program` and `package`, carries none of `call`, `clause` and `items` and no member FR-1047 exempts from that group, lacks no other member FR-1047 lists, has no unknown, repeated or wrong-kind member, and meets no refusal FR-1047 puts first, refuses `invalid-request` at stage `request`, exit 20, with no result document, before any program, package, model or library file is read, and the refusal message is exactly `a 1-draft program runs through the spine; the request selects no call`. Its `details` are those of FR-1047-AC-10. | Test |
 
 The typed-call acceptance criteria supplement all existing scalar oracles;
 FR-100-AC-13 is the QSL-656 accounting-object criterion.

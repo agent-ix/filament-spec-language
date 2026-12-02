@@ -21,6 +21,7 @@ fn ratio(n: i64, d: i64) -> Rational {
 
 struct Plan {
     fixture: crate::timed_trace::Fixture,
+    evaluator_clause: filament_checked::model::temporal::CheckedTemporalClause,
     uncertainty: Rational,
     width_bits: u32,
     max_gap: u64,
@@ -29,8 +30,11 @@ struct Plan {
 
 impl Plan {
     fn new(body: &str, uncertainty: Rational) -> Self {
+        let fixture = timed(body);
+        let evaluator_clause = fixture.clause.clone();
         Self {
-            fixture: timed(body),
+            fixture,
+            evaluator_clause,
             uncertainty,
             width_bits: 20,
             max_gap: 100_000,
@@ -40,7 +44,7 @@ impl Plan {
 
     fn holds(&self) -> Vec<usize> {
         self.fixture
-            .clause
+            .source_clause
             .formula()
             .nodes()
             .iter()
@@ -53,7 +57,7 @@ impl Plan {
     fn monitor(&self) -> TickMonitorReference<'_> {
         let mut bounds = BTreeMap::new();
         let mut capacities = BTreeMap::new();
-        for operator in self.fixture.clause.operators() {
+        for operator in self.fixture.source_clause.operators() {
             if let Some(CheckedInterval::Timed(interval)) = &operator.interval {
                 let scale = ratio(1000, 1);
                 let lower = interval.lower().mul(&scale);
@@ -82,8 +86,8 @@ impl Plan {
             }
         }
         TickMonitorReference::new(TickMonitorSpec {
-            formula: self.fixture.clause.formula(),
-            activation: self.fixture.clause.activation(),
+            formula: self.evaluator_clause.formula(),
+            activation: self.evaluator_clause.activation(),
             bounds,
             uncertainty: self.uncertainty.clone(),
             width_bits: self.width_bits,
@@ -123,7 +127,7 @@ fn deadline_outcome(uncertainty: Rational, ack_tick: u64, watermark: Option<u64>
     }
     let eventually = plan
         .fixture
-        .clause
+        .source_clause
         .operators()
         .iter()
         .find(|operator| operator.interval.is_some())
@@ -159,7 +163,7 @@ fn watermark_settles_the_open_deadline_and_a_poll_does_not() {
     let ack = plan.holds()[1];
     let node = plan
         .fixture
-        .clause
+        .source_clause
         .operators()
         .iter()
         .find(|operator| operator.interval.is_some())
@@ -190,7 +194,7 @@ fn overflow_outcome(body: &str, events: u64, probe: Option<u64>) -> Option<TickO
     let p = plan.holds()[0];
     let node = plan
         .fixture
-        .clause
+        .source_clause
         .operators()
         .iter()
         .find(|operator| operator.interval.is_some())
@@ -244,7 +248,7 @@ fn after_a_gap_history_is_gone_and_past_windows_are_indeterminate() {
     let p = plan.holds()[0];
     let node = plan
         .fixture
-        .clause
+        .source_clause
         .operators()
         .iter()
         .find(|operator| operator.interval.is_some())
@@ -306,7 +310,7 @@ fn counter_wraps_and_a_gap_fails_the_open_instance() {
         .unwrap();
     let node = plan
         .fixture
-        .clause
+        .source_clause
         .operators()
         .iter()
         .find(|operator| operator.interval.is_some())

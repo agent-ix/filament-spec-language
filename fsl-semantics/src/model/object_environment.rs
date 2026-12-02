@@ -17,10 +17,13 @@ use crate::model::clause_observation::Observation;
 use crate::model::observation::{OutOfRange, RelationshipExtents};
 use crate::model::population::PopulationBinding;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, NodeKey, ObjectReference, PopulationId, UniverseId, Value};
+use filament_exact::{
+    EffectiveId, FieldValue, NodeKey, ObjectReference, PopulationId, UniverseId, Value,
+};
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
 use filament_semantic_value::object_closure::ObjectClosure;
+use ix_trace_rs::implements;
 
 /// The explicitly selected population of one reference occurrence. These
 /// facts accompany values; constructing this record does not authenticate it.
@@ -392,42 +395,51 @@ impl PopulationProvenance {
 /// here, in the same environment already threaded through
 /// `CheckedPackage::call`/`evaluate` and `Machine`, before constructing the
 /// `Value::Population(population_id)` argument that names it.
+///
+/// An admitted-value contract. The type is public and a host can build one by
+/// hand, and nothing that reads it repeats the unit bounds of FSpec FR-154
+/// "Unit bounds". Whoever builds one from external input (a package read, the
+/// command line, a wire document) must admit that input first, which is where
+/// the bounds are checked; a hand-built value is taken as already admitted.
 #[derive(Clone, Debug, Default)]
 pub struct ObjectEnvironment {
-    objects: ObjectClosure,
+    /// Immutable admitted object data, shared by cloned observations.
+    objects: Arc<ObjectClosure>,
+    /// Candidate field slots layered over `objects`, shared by post views.
+    field_overrides: Arc<BTreeMap<ObjectReference, BTreeMap<String, FieldValue>>>,
     populations: BTreeMap<PopulationId, Arc<PopulationBinding>>,
     /// The post-state integers FR-106 check 6.5's witnessing admitted
     /// outside their declared range; empty for every other environment.
-    out_of_range: Vec<OutOfRange>,
+    out_of_range: Arc<Vec<OutOfRange>>,
     unresolved_references: bool,
     /// The relationship instances this observation lists (FR-364); `None`
     /// for an environment no snapshot admitted.
-    extents: Option<RelationshipExtents>,
+    extents: Option<Arc<RelationshipExtents>>,
     /// How many objects each population of the snapshot lists, by the
     /// population's declaration identity (FR-380); empty for an environment
     /// no snapshot admitted.
-    population_sizes: BTreeMap<String, u64>,
+    population_sizes: Arc<BTreeMap<String, u64>>,
     /// Every object the snapshot admitted, ascending; empty for an
     /// environment no snapshot admitted.
-    references: Vec<ObjectReference>,
+    references: Arc<Vec<ObjectReference>>,
     /// The objects each population of the snapshot lists, by the
     /// population's declaration identity, in ascending key order (FR-139);
     /// empty for an environment no snapshot admitted.
-    population_members: BTreeMap<String, Vec<ObjectReference>>,
+    population_members: Arc<BTreeMap<String, Vec<ObjectReference>>>,
     /// Whether the snapshot marks each population it lists `complete`, by
     /// the population's declaration identity (FR-106); empty for an
     /// environment no snapshot document admitted.
-    population_completeness: BTreeMap<String, bool>,
+    population_completeness: Arc<BTreeMap<String, bool>>,
     /// Exact declared population nodes and their normalized member types.
-    population_provenance: BTreeMap<NodeKey, PopulationProvenance>,
+    population_provenance: Arc<BTreeMap<NodeKey, PopulationProvenance>>,
     field_origins: Option<Arc<FieldOriginIndex>>,
     context_origins: Option<Arc<ContextOriginIndex>>,
     /// The FR-106 check-7 population closure rooted at each declared
     /// population, retaining the snapshot's exact reference provenance.
-    population_reference_closures: BTreeMap<String, Vec<String>>,
+    population_reference_closures: Arc<BTreeMap<String, Vec<String>>>,
     /// The history fields a refinement keeps for these objects, by object
     /// and field name (FR-138); empty for every other environment.
-    history: BTreeMap<(ObjectReference, String), Value>,
+    history: Arc<BTreeMap<(ObjectReference, String), Value>>,
     /// Where an evaluation over this environment records what it reads.
     read_log: Option<ReadLog>,
     /// The presence of each guarded clock place of a timed model's
@@ -453,20 +465,21 @@ impl ObjectEnvironment {
     /// The environment over `objects`, with no population recorded yet.
     pub fn new(objects: ObjectClosure) -> Self {
         Self {
-            objects,
+            objects: Arc::new(objects),
+            field_overrides: Arc::new(BTreeMap::new()),
             populations: BTreeMap::new(),
-            out_of_range: Vec::new(),
+            out_of_range: Arc::new(Vec::new()),
             unresolved_references: false,
             extents: None,
-            population_sizes: BTreeMap::new(),
-            references: Vec::new(),
-            population_members: BTreeMap::new(),
-            population_completeness: BTreeMap::new(),
-            population_provenance: BTreeMap::new(),
+            population_sizes: Arc::new(BTreeMap::new()),
+            references: Arc::new(Vec::new()),
+            population_members: Arc::new(BTreeMap::new()),
+            population_completeness: Arc::new(BTreeMap::new()),
+            population_provenance: Arc::new(BTreeMap::new()),
             field_origins: None,
             context_origins: None,
-            population_reference_closures: BTreeMap::new(),
-            history: BTreeMap::new(),
+            population_reference_closures: Arc::new(BTreeMap::new()),
+            history: Arc::new(BTreeMap::new()),
             read_log: None,
             place_presence: PlacePresences::default(),
         }
@@ -476,6 +489,46 @@ impl ObjectEnvironment {
     /// may read (FR-230 "Presence is derived").
     pub fn set_place_presence(&mut self, presence: PlacePresences) {
         self.place_presence = presence;
+    }
+
+    /// Add candidate field slots over this environment while sharing its
+    /// immutable admitted object closure.
+    #[implements("FR-120-AC-29")]
+    pub fn with_field_overrides(
+        mut self,
+        overrides: impl IntoIterator<Item = (ObjectReference, String, FieldValue)>,
+    ) -> Self {
+        let mut fields = (*self.field_overrides).clone();
+        for (reference, field, value) in overrides {
+            fields.entry(reference).or_default().insert(field, value);
+        }
+        self.field_overrides = Arc::new(fields);
+        self
+    }
+
+    /// The admitted field slot for `reference`, with a candidate override
+    /// taking precedence over the immutable base closure.
+    #[implements("FR-120-AC-29")]
+    pub fn attribute(
+        &self,
+        types: &TypeEnvironment,
+        reference: &ObjectReference,
+        field: &FieldRef,
+    ) -> Option<&FieldValue> {
+        let object = self.objects.object(reference)?;
+        let name = types
+            .attributes(reference.object_type().clone())?
+            .iter()
+            .find(|attribute| attribute.stands_for(field))?
+            .field()
+            .name();
+        self.field_override(reference, name)
+            .or_else(|| object.get(name))
+    }
+
+    #[implements("FR-120-AC-29")]
+    fn field_override(&self, reference: &ObjectReference, field: &str) -> Option<&FieldValue> {
+        self.field_overrides.get(reference)?.get(field)
     }
 
     /// Whether the guarded clock place `field` (its union case `case`) of
@@ -505,7 +558,7 @@ impl ObjectEnvironment {
     /// a refinement row that reads one finds its value (FR-138).
     #[must_use]
     pub fn with_history(mut self, history: BTreeMap<(ObjectReference, String), Value>) -> Self {
-        self.history = history;
+        self.history = Arc::new(history);
         self
     }
 
@@ -519,7 +572,7 @@ impl ObjectEnvironment {
     /// lists, by the population's declaration identity (FR-380).
     #[must_use]
     pub fn with_population_sizes(mut self, sizes: BTreeMap<String, u64>) -> Self {
-        self.population_sizes = sizes;
+        self.population_sizes = Arc::new(sizes);
         self
     }
 
@@ -538,7 +591,7 @@ impl ObjectEnvironment {
         mut self,
         members: BTreeMap<String, Vec<ObjectReference>>,
     ) -> Self {
-        self.population_members = members;
+        self.population_members = Arc::new(members);
         self
     }
 
@@ -553,7 +606,7 @@ impl ObjectEnvironment {
     /// `complete`, by the population's declaration identity (FR-106).
     #[must_use]
     pub fn with_population_completeness(mut self, completeness: BTreeMap<String, bool>) -> Self {
-        self.population_completeness = completeness;
+        self.population_completeness = Arc::new(completeness);
         self
     }
 
@@ -579,10 +632,12 @@ impl ObjectEnvironment {
         mut self,
         provenance: impl IntoIterator<Item = PopulationProvenance>,
     ) -> Self {
-        self.population_provenance = provenance
-            .into_iter()
-            .map(|entry| (entry.node.clone(), entry))
-            .collect();
+        self.population_provenance = Arc::new(
+            provenance
+                .into_iter()
+                .map(|entry| (entry.node.clone(), entry))
+                .collect(),
+        );
         self
     }
 
@@ -691,7 +746,7 @@ impl ObjectEnvironment {
         mut self,
         closures: BTreeMap<String, Vec<String>>,
     ) -> Self {
-        self.population_reference_closures = closures;
+        self.population_reference_closures = Arc::new(closures);
         self
     }
 
@@ -707,7 +762,7 @@ impl ObjectEnvironment {
     #[must_use]
     pub fn with_references(mut self, mut references: Vec<ObjectReference>) -> Self {
         references.sort();
-        self.references = references;
+        self.references = Arc::new(references);
         self
     }
 
@@ -721,14 +776,14 @@ impl ObjectEnvironment {
     /// environment's snapshot admitted (FR-364).
     #[must_use]
     pub fn with_extents(mut self, extents: RelationshipExtents) -> Self {
-        self.extents = Some(extents);
+        self.extents = Some(Arc::new(extents));
         self
     }
 
     /// The relationship extents this environment holds, when a snapshot
     /// admitted it.
     pub fn extents(&self) -> Option<&RelationshipExtents> {
-        self.extents.as_ref()
+        self.extents.as_deref()
     }
 
     /// This environment with its references left unresolved: it holds no
@@ -754,7 +809,7 @@ impl ObjectEnvironment {
     /// witnessed value from a value that breaks the checked types.
     #[must_use]
     pub fn with_out_of_range(mut self, out_of_range: Vec<OutOfRange>) -> Self {
-        self.out_of_range = out_of_range;
+        self.out_of_range = Arc::new(out_of_range);
         self
     }
 
@@ -942,5 +997,85 @@ impl ReadLog {
             .iter()
             .cloned()
             .collect()
+    }
+}
+
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod candidate_override_tests {
+    use super::*;
+    use filament_exact::{
+        EffectiveId, FieldValue, Integer, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment,
+        UniverseId, Value,
+    };
+    use ix_trace_rs::trace;
+
+    /// FR-120-AC-29: a candidate field override reads its post value while
+    /// cloned observations continue to share the immutable pre-state closure.
+    #[trace("FR-120-AC-29")]
+    #[test]
+    fn candidate_field_overrides_share_the_pre_environment() {
+        let node = NodeKey::new("fixture", vec![PathSegment::Text("Cell".into())], 0)
+            .expect("valid fixture node");
+        let reference = ObjectReference::new(
+            UniverseId::new(node),
+            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Cell")),
+            ObjectId::new("cell").expect("valid object id"),
+        );
+        let before = ObjectEnvironment::new(ObjectClosure::default());
+        let value = FieldValue::Present(Value::Integer(Integer::from(4_i64)));
+
+        let candidate = before.clone().with_field_overrides([(
+            reference.clone(),
+            "level".to_owned(),
+            value.clone(),
+        )]);
+        let shared = candidate.clone();
+
+        assert!(matches!(
+            candidate.field_override(&reference, "level"),
+            Some(FieldValue::Present(Value::Integer(found))) if found == &Integer::from(4_i64)
+        ));
+        assert!(before.field_override(&reference, "level").is_none());
+        assert!(Arc::ptr_eq(
+            &candidate.field_overrides,
+            &shared.field_overrides
+        ));
+    }
+
+    /// An override does not make a reference a member of the admitted closure.
+    #[trace("FR-120-AC-29")]
+    #[test]
+    fn candidate_override_for_nonmember_is_not_an_admitted_attribute() {
+        let node = NodeKey::new("fixture", vec![PathSegment::Text("Cell".into())], 0)
+            .expect("valid fixture node");
+        let reference = ObjectReference::new(
+            UniverseId::new(node),
+            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Cell")),
+            ObjectId::new("cell").expect("valid object id"),
+        );
+        let environment =
+            ObjectEnvironment::new(ObjectClosure::default()).with_field_overrides([(
+                reference.clone(),
+                "level".to_owned(),
+                FieldValue::Present(Value::Integer(Integer::from(4_i64))),
+            )]);
+        let types = TypeEnvironment::new(
+            [],
+            [
+                filament_semantic_value::declaration::ObjectTypeDeclaration::new(
+                    reference.object_type().clone(),
+                    "Cell",
+                    vec![filament_semantic_value::declaration::FieldDeclaration::new(
+                        "level",
+                        filament_exact::ValueType::Integer,
+                        filament_exact::Presence::Required,
+                    )],
+                ),
+            ],
+        )
+        .expect("valid admitted type");
+        let field = FieldRef::new(reference.object_type().clone(), "level");
+
+        assert!(environment.attribute(&types, &reference, &field).is_none());
     }
 }

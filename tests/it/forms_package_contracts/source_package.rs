@@ -4,13 +4,15 @@
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, EmitLimits, V2ReadLimits};
-use fsl_semantics::check::{CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 fn check(declarations: &str) -> CheckedGraph {
     let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{declarations}\n");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("test", "function-identity"),
         "functions.native",
         text.as_bytes(),
@@ -86,7 +88,7 @@ fn function_identities_survive_linking_strict_read_and_unrelated_reordering() {
                 .find(|node| node.node_id == structural)
                 .expect("strict read retains each actual checked function identity");
             assert_eq!(
-                fsl_semantics::check::wire_id::node_key(&node.node_id)
+                fsl_semantics::check::wire_id::structural_key(&node.node_id)
                     .expect("declared identity resolves"),
                 *identity
             );

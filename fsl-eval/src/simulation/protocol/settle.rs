@@ -11,7 +11,8 @@
 //! evaluator does not decide ends the settling with its finding instead of
 //! a rest point, and the step that caused it is not taken.
 
-use fsl_semantics::check::{CheckedBody, ControlStep, ProtocolNodeId};
+use fsl_semantics::source::{CheckedBody, ControlStep, ProtocolNodeId};
+use ix_trace_rs::implements;
 
 use super::identity::ThreadPath;
 use super::memory::MemoryModel;
@@ -69,6 +70,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// FR-730: inspect one decision for the active loop-proof item. The
     /// returned variant value is retained only when the guard takes the
     /// back edge; a false guard still closes a preceding back edge.
+    #[implements("FR-1048-AC-4")]
     fn loop_proof_decision(
         &self,
         instance: &mut Instance,
@@ -85,48 +87,31 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let repeat = self.program.repeat(node).map_err(ExpansionStop::from)?;
         let proof = repeat
             .proof
+            .as_ref()
             .ok_or_else(|| ProtocolRefusal::fault("a-loop-proof-target-has-proof"))
             .map_err(ExpansionStop::from)?;
-        let proof = match proof {
-            super::program::LoopProof::Source(proof) => proof,
-            super::program::LoopProof::Package(proof) => {
-                if target.kind != super::ProtocolLoopProofKind::Invariant {
-                    return Err(ProtocolRefusal::Unsupported(
-                        super::Unsupported::PackageRepeatProof,
-                    )
-                    .into());
-                }
-                let package = self.package_program.as_ref().ok_or_else(|| {
-                    ProtocolRefusal::fault("package-loop-proof-has-package-program")
-                })?;
-                if package
-                    .form
-                    .controls
-                    .get(node.0)
-                    .is_none_or(|control| &control.node.node_id != proof.repeat())
-                {
-                    return Err(
-                        ProtocolRefusal::fault("package-loop-proof-names-its-repeat").into(),
-                    );
-                }
-                // Literal reads make no evaluator charge, as on the source
-                // route. Keep the decision here, before the guard is read.
-                if !proof.value() {
-                    instance.loop_proof_violation.get_or_insert(
-                        super::ProtocolLoopProofViolation {
-                            repeat: node,
-                            kind: target.kind,
-                            failure: super::ProtocolLoopProofFailure::InvariantFalse,
-                        },
-                    );
-                }
-                return Ok(None);
-            }
-        };
         let frame = self.frame(instance, path, node);
+        let evaluation = match proof {
+            super::program::LoopProof::Source(proof) => self.evaluate_loop_value(
+                match target.kind {
+                    super::ProtocolLoopProofKind::Invariant => &proof.invariant,
+                    super::ProtocolLoopProofKind::Termination => &proof.variant,
+                },
+                frame,
+                model,
+            )?,
+            super::program::LoopProof::Package(proof) => self.evaluate_package_loop_value(
+                match target.kind {
+                    super::ProtocolLoopProofKind::Invariant => &proof.invariant,
+                    super::ProtocolLoopProofKind::Termination => &proof.variant,
+                },
+                frame,
+                model,
+            )?,
+        };
         match target.kind {
             super::ProtocolLoopProofKind::Invariant => {
-                match self.evaluate_loop_value(&proof.invariant, frame, model)? {
+                match evaluation {
                     Ok(filament_exact::Value::Boolean(true)) => {}
                     Ok(filament_exact::Value::Boolean(false)) => {
                         instance.loop_proof_violation.get_or_insert(
@@ -155,7 +140,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Ok(None)
             }
             super::ProtocolLoopProofKind::Termination => {
-                let value = match self.evaluate_loop_value(&proof.variant, frame, model)? {
+                let value = match evaluation {
                     Ok(value) => value,
                     Err(failure) => {
                         instance.loop_proof_violation.get_or_insert(
@@ -168,11 +153,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         return Ok(None);
                     }
                 };
+                let variant_type = match proof {
+                    super::program::LoopProof::Source(proof) => proof.variant.root().value_type(),
+                    super::program::LoopProof::Package(proof) => proof.variant.value_type(),
+                };
                 if let Some(previous) = instance.loop_variants.get(&(node, path.clone())) {
                     match super::compare_loop_variants(
                         previous,
                         &value,
-                        proof.variant.root().value_type(),
+                        variant_type,
                         self.model.value_typing(),
                     ) {
                         Some(std::cmp::Ordering::Greater) => {}
@@ -194,7 +183,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     }
                     if !super::loop_variant_floor_holds(
                         previous,
-                        proof.variant.root().value_type(),
+                        variant_type,
                         self.model.value_typing(),
                     ) {
                         instance.loop_proof_violation.get_or_insert(

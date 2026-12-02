@@ -9,18 +9,19 @@
 
 use filament_exact::LimitKind;
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{CheckedPackage, EmitLimits};
 use fsl_replay::{
-    Certification, ExactGap, HybridCounterexample, HybridCounterexampleKind, HybridReplayMeter,
-    HybridReplayRefusal, HybridSettlement, HybridSolveRequest, HybridVerdict, IncompleteCause,
-    ModelCheckLimit, TerminalValue, UnsupportedConstruct, hybrid_locus_wire,
+    hybrid_locus_wire, Certification, ExactGap, HybridCounterexample, HybridCounterexampleKind,
+    HybridReplayMeter, HybridReplayRefusal, HybridSettlement, HybridSolveRequest, HybridVerdict,
+    IncompleteCause, ModelCheckLimit, TerminalValue, UnsupportedConstruct,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{Capability, CheckedGraph, CheckedHybridModel, DeclarationFamily};
+use fsl_semantics::check::{Capability, CheckedHybridModel, DeclarationFamily};
 use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::CheckedGraph;
 use serde_json::{Map, Value};
 
 use super::{AnalyzeItem, DeadlineSupply, EngineReport, HybridItem, Refusal};
@@ -43,6 +44,7 @@ pub(crate) struct HybridReport {
 pub(super) struct Spelling<'a> {
     pub(super) packages: &'a PackageInput,
     pub(super) emit: EmitLimits,
+    pub(super) read: fsl_package::V2ReadLimits,
     /// The run's one strict read of its package, when it holds it.
     pub(super) shared: Option<crate::provider::Shared<'a>>,
 }
@@ -124,6 +126,7 @@ pub(super) fn hybrid_item<'a>(
                             DeadlineSupply::Unbounded => None,
                             DeadlineSupply::Milliseconds(milliseconds) => Some(milliseconds),
                         },
+                        plan_schedule: None,
                     };
                     provider.solve(&request, cancel)
                 } else if let Some(exchange) = engine.hybrid_exchange() {
@@ -341,8 +344,13 @@ fn emitted_bytes(package: &CheckedPackage, spelling: Spelling<'_>) -> Option<Vec
     match spelling.shared {
         Some(shared) => Some(shared.emitted.bytes().to_vec()),
         None => {
-            let bytes =
-                crate::provider::admitted_bytes(package, spelling.packages, spelling.emit).ok()?;
+            let bytes = crate::provider::admitted_bytes(
+                package,
+                spelling.packages,
+                spelling.emit,
+                spelling.read,
+            )
+            .ok()?;
             Some(bytes.bytes().to_vec())
         }
     }

@@ -9,9 +9,10 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::check::{CheckedGraph, SourceOwner};
+use crate::check::SourceOwner;
 use crate::model::clock_reference::identity::DeclarationScope;
 use crate::model::clock_reference::identity::PlaceTemplate;
+use crate::CheckedGraph;
 
 /// One actual named member's original declaration, before URI normalization.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -365,6 +366,19 @@ impl SourceDeclarations {
             .or_else(|| self.model_scopes.get(node))
     }
 
+    /// Resolve an exact original declaration scope to its retained node when
+    /// that scope identifies one node unambiguously. The caller must still
+    /// verify the node's role in its own checked or admitted package.
+    pub fn node_for_scope(&self, scope: &DeclarationScope) -> Option<&NodeKey> {
+        let mut matching = self
+            .node_scopes
+            .iter()
+            .chain(&self.model_scopes)
+            .filter_map(|(node, candidate)| (candidate == scope).then_some(node));
+        let node = matching.next()?;
+        matching.next().is_none().then_some(node)
+    }
+
     /// The original source scope attached to this actual checked node.
     /// Callers may not replace an absent join by a global short-name match.
     pub fn node_scope(&self, node: &NodeKey) -> Option<&DeclarationScope> {
@@ -484,6 +498,7 @@ impl SourceDeclarations {
 
     /// Recover the same original inline member chain from either route's
     /// checked steps and resolution rows, without a second provenance join.
+    #[ix_trace_rs::string_edge]
     pub fn clock_origin_rows(
         &self,
         steps: &[crate::check::PlaceStep],
@@ -664,6 +679,7 @@ impl SourceDeclarations {
 
     /// Resolve a retained member spelling through its authenticated declaring
     /// type. In particular, W/c is never matched against an unrelated W.
+    #[ix_trace_rs::string_edge]
     pub fn member(&self, declaring: &str, member: &str) -> Result<String, InternalFault> {
         let normalized = self.text(member);
         if normalized.starts_with("ix://") || normalized.contains("[slot]") {
@@ -729,15 +745,16 @@ fn fault(invariant: &'static str) -> InternalFault {
     InternalFault::new("clock-declaration-normalization", invariant)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
-    use crate::check::{PackageDeclarations, test_support::ZeroRewardEvaluator};
+    use crate::check::{test_support::ZeroRewardEvaluator, PackageDeclarations};
     use crate::model::intake::SelectedModels;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use ix_trace_rs::trace;
 
     fn source_graph() -> CheckedGraph {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let text = "language \"ix:native\" edition \"1-draft\";
             profile t = \"filament.temporal.complete/v1\";
             dimension Time; unit ms : Time = rational(1, 1);
@@ -745,6 +762,7 @@ mod tests {
             object O { w: W; d: Clock; }
             time O dense unit ms;";
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "clock-table"),
             "clocks.native",
             text.as_bytes(),
@@ -786,7 +804,7 @@ mod tests {
             .expect("nested record clock retains two original fields");
         let names: Vec<_> = nested
             .1
-            .0
+             .0
             .iter()
             .map(|member| match member {
                 OriginalClockMemberOrigin::Source { qualified_name, .. } => qualified_name

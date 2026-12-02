@@ -56,6 +56,7 @@ argument are the driver's (FR-287, Overlap).
 ## Behavior
 
 - Token recognition SHALL be declarative.
+- The S1 lexer SHALL recognize LF and CRLF as line separators and skip them as whitespace. It SHALL NOT treat a bare CR as a line separator; it reports a lexical syntax error for that character under FR-762. FR-001 governs source-byte intake and preservation, FR-010 the outcome diagnostic, and FR-014 the diagnostic's byte-to-line/scalar-column mapping.
 - Expression precedence SHALL follow the complete-V1 grammar: `implies` is
   right-associative and a comparison operator takes no comparison operand
   (comparisons do not chain).
@@ -87,6 +88,7 @@ argument are the driver's (FR-287, Overlap).
 | FR-002-AC-6 | The bounded malformed/truncation corpus returns a `ParsedSource` or a located diagnostic from `fsl_cst::parse` without panic; any admissible variant retains its exact submitted bytes. | Test (TC-019) |
 | FR-002-AC-7 | `OutcomeDocument::from_parse` over the `parse` operation's result for `tests/fixtures/spine-compile.native` is the document with operation `parse`, `last_stage` `S2`, category `success`, empty `items`, `diagnostics` and `artifacts`, and `result` FR-663's `parsed` report (FR-663-AC-1), and its category's FR-285 exit code is 0. Over a unit holding `a < b < c` it is the document with category `refusal`, `last_stage` `S1` and one `invalid_syntax` diagnostic at the second `<`, and its exit code is 20. `make ci-clean-build` runs, in its no-default-features build, a test that calls the `parse` operation over `tests/fixtures/spine-compile.native` and requires category `success`. | Test (TC-012, TC-1745) |
 | FR-002-AC-8 | The `parse` operation over `tests/fixtures/spine-compile.native`, under the `fsl_cst::Limits` FR-255's settings operation returns for `s1.tokens=<n>`, with `n` one less than the fixture's token count, stops with `stage_limit_exceeded` naming `s1.tokens`, bound `n` and the count reached, and its document's exit code is 22; with `n` equal to the token count it succeeds. Those limits hold `s1.tokens` at `n` and every other S1 field at its FR-255 default. | Test (TC-750) |
+| FR-002-AC-10 | The S1 lexer accepts an otherwise valid native unit whose declarations are separated by LF and accepts the same unit with CRLF separators. With one separator replaced by a bare CR, `fsl_cst::parse` returns a `ParsedSource` that is not admissible and carries a located diagnostic for that character. The diagnostic has phase `Lex`, code `invalid_syntax`, cause `invalid-token` (FR-762), and an exact one-byte CR span (FR-014); source bytes remain exact (FR-001). | Test |
 
 ## Dependencies
 

@@ -37,10 +37,11 @@ Scope: FR-341-AC-1 to FR-341-AC-7.
 6. Build a refusal whose causes are `unsupported_construct`/
    `declaration-form` and `unsupported_construct`/`expression-form`.
 7. Run the real mixed-workload case on both the superseding and prior sides
-   through the refinement versioning gate (TC-865). The S4 `Emit` refusal
-   holding `unsupported_construct`/`not-yet-implemented` is classified by
-   the gate as `unsupported`; a `runtime_invariant` cause still takes
-   precedence as `tool failure` (the latter precedence is covered by step 2).
+   through the refinement versioning gate (TC-865). Both sides emit the
+   selected package's mixed workload as specified by FR-740-AC-9; the
+   unrelated protocol refusal in TC-865 remains classified by the gate as
+   `unsupported`. A `runtime_invariant` cause still takes precedence as
+   `tool failure` (the latter precedence is covered by step 2).
 
 Every expected class below is a literal in the test. Tag the tests
 `#[trace("TC-861", "FR-341-AC-n")]`.

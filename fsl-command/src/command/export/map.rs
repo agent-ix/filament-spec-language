@@ -16,6 +16,7 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use fsl_semantics::check::wire_id::WireGraph;
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,6 +32,17 @@ pub(super) struct ClauseFact {
     /// Whether a `bound` declaration bounds a population the clause ranges
     /// over (FSpec FR-812 "State and actions").
     pub(super) bounded: bool,
+    /// Authored population maxima selected by this clause, when the source
+    /// route retained their original declaration identities.
+    pub(super) population_bounds: Vec<PopulationBound>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PopulationBound {
+    pub(super) label: String,
+    pub(super) population: String,
+    pub(super) maximum: u64,
+    pub(super) source_region: Option<String>,
 }
 
 /// Resolve export obligations from the admitted V2 package's name rows.
@@ -75,6 +87,7 @@ pub(super) fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFa
             obligation,
             construct,
             bounded: false,
+            population_bounds: Vec::new(),
         });
     }
     for row in package.temporal_clause_names().unwrap_or_default() {
@@ -87,6 +100,7 @@ pub(super) fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFa
             obligation: Some(key),
             construct: "temporal/temporal_clause",
             bounded: false,
+            population_bounds: Vec::new(),
         });
     }
     Ok(clauses)
@@ -153,28 +167,12 @@ fn binding_reference(
 fn parameter_object_type(graph: &Graph<'_>, position: usize) -> Option<(String, String)> {
     let parameter = graph.node(position);
     let term = graph.package.term(&parameter.semantic_type)?;
-    fn object_reference<'a>(
-        package: &'a CheckedPackageV2,
-        term: &'a CheckedTerm,
-    ) -> Option<&'a CheckedNodeId> {
-        match term {
-            CheckedTerm::Reference { target }
-                if package.node_kind(target)
-                    == Some(filament_contract_model::CheckedNodeKind::Model(
-                        filament_contract_model::ModelForm::ObjectType,
-                    )) =>
-            {
-                Some(target)
-            }
-            CheckedTerm::Application { arguments, .. }
-            | CheckedTerm::Aggregate { members: arguments, .. } => arguments
-                .iter()
-                .find_map(|argument| object_reference(package, argument)),
-            CheckedTerm::Binding { value, .. } => object_reference(package, value),
-            _ => None,
-        }
-    }
-    let target = object_reference(graph.package, term)?;
+    let target = object_reference(term, |target| {
+        graph.package.node_kind(target)
+            == Some(filament_contract_model::CheckedNodeKind::Model(
+                filament_contract_model::ModelForm::ObjectType,
+            ))
+    })?;
     let position = graph.position(target)?;
     let node = graph.node(position);
     let CheckedNodeOwner::Model { identity, .. } = node.owner.as_ref()? else {
@@ -184,6 +182,45 @@ fn parameter_object_type(graph: &Graph<'_>, position: usize) -> Option<(String, 
         return None;
     };
     Some((object_type_identity.to_string(), identity.to_string()))
+}
+
+/// The first reference in `term`, in pre-order, whose target `object_type`
+/// holds: a model object type for [`parameter_object_type`].
+#[implements("FR-356-AC-10")]
+fn object_reference(
+    term: &CheckedTerm,
+    object_type: impl Fn(&CheckedNodeId) -> bool,
+) -> Option<&CheckedNodeId> {
+    struct References<'a, F>(F, std::marker::PhantomData<&'a CheckedTerm>);
+    impl<'a, F: Fn(&CheckedNodeId) -> bool> filament_walk::Walk for References<'a, F> {
+        type Node = &'a CheckedTerm;
+        type Frame = ();
+        type Stop = &'a CheckedNodeId;
+
+        fn enter(
+            &mut self,
+            term: &'a CheckedTerm,
+            children: &mut filament_walk::Children<'_, &'a CheckedTerm>,
+        ) -> std::ops::ControlFlow<&'a CheckedNodeId> {
+            match term {
+                CheckedTerm::Reference { target } if (self.0)(target) => {
+                    return std::ops::ControlFlow::Break(target);
+                }
+                CheckedTerm::Application { arguments, .. }
+                | CheckedTerm::Aggregate {
+                    members: arguments, ..
+                } => children.extend(arguments),
+                CheckedTerm::Binding { value, .. } => children.push(value.as_ref()),
+                _ => {}
+            }
+            std::ops::ControlFlow::Continue(())
+        }
+
+        fn exit(&mut self, (): ()) -> std::ops::ControlFlow<&'a CheckedNodeId> {
+            std::ops::ControlFlow::Continue(())
+        }
+    }
+    filament_walk::walk(&mut References(object_type, std::marker::PhantomData), term).break_value()
 }
 
 /// The type identity named by a protocol's `over` parameter.
@@ -387,6 +424,7 @@ impl<'a> Graph<'a> {
 
     /// The flow-equation nodes (each mode's `rates`) of the hybrid modes in
     /// `closure`, once each, in node order.
+    #[ix_trace_rs::string_edge]
     fn flows(&self, closure: &BTreeSet<usize>) -> Result<BTreeSet<usize>> {
         let mut flows = BTreeSet::new();
         for &position in closure {
@@ -481,6 +519,7 @@ impl<'a> Graph<'a> {
 /// # Errors
 ///
 /// A mapper failure when the package does not read as the mapper expects.
+#[ix_trace_rs::string_edge]
 pub(super) fn run(
     package: &CheckedPackageV2,
     identity: &str,
@@ -534,7 +573,7 @@ pub(super) fn run(
                 clause.construct,
                 "state/state_clause" | "temporal/temporal_clause"
             ) {
-                if clause.bounded {
+                if clause.bounded && clause.population_bounds.is_empty() {
                     if unlowered.is_none() {
                         unlowered = Some(graph.unlowered(
                             name,
@@ -580,7 +619,22 @@ pub(super) fn run(
             .iter()
             .map(|(name, root, _)| (name.clone(), *root))
             .collect();
-        match lower::lower(&graph, models, initial, request.target, &module, &wanted) {
+        let selected_obligations: BTreeSet<&str> =
+            lowerable.iter().map(|(name, _, _)| name.as_str()).collect();
+        let population_bounds = clauses
+            .iter()
+            .filter(|clause| selected_obligations.contains(clause.name.as_str()))
+            .flat_map(|clause| clause.population_bounds.iter().cloned())
+            .collect::<Vec<_>>();
+        match lower::lower(
+            &graph,
+            models,
+            initial,
+            request.target,
+            &module,
+            &wanted,
+            &population_bounds,
+        ) {
             Ok(done) => {
                 for (name, _, index) in &lowerable {
                     if let Some(record) = records.get_mut(*index) {
@@ -616,14 +670,23 @@ pub(super) fn run(
     }
     let (text, name_map, regions_written) = match lowered {
         Some(done) => (done.text, done.name_map, done.definitions as u64),
-        None => (
-            match request.target {
-                Target::Tla => format!("---- MODULE {module} ----\n====\n"),
-                Target::Lean => format!("namespace {module}\nend {module}\n"),
-            },
-            Vec::new(),
-            0,
-        ),
+        None => match hybrid_mode_skeleton(
+            &graph,
+            clauses,
+            &request.obligations,
+            request.target,
+            &module,
+        )? {
+            Some((text, name_map, definitions)) => (text, name_map, definitions),
+            None => (
+                match request.target {
+                    Target::Tla => format!("---- MODULE {module} ----\n====\n"),
+                    Target::Lean => format!("namespace {module}\nend {module}\n"),
+                },
+                Vec::new(),
+                0,
+            ),
+        },
     };
     Ok(Mapped::Assembled {
         text,
@@ -635,8 +698,88 @@ pub(super) fn run(
     })
 }
 
+/// Keep a hybrid model's declared mode space in a TLA+ export even when the
+/// selected claim depends on flow equations this mapper cannot state.
+#[implements("FSpec-FR-811-AC-7")]
+fn hybrid_mode_skeleton(
+    graph: &Graph<'_>,
+    clauses: &[ClauseFact],
+    requested: &[String],
+    target: Target,
+    module: &str,
+) -> Result<Option<(String, Vec<Value>, u64)>> {
+    if target != Target::Tla {
+        return Ok(None);
+    }
+    let selected: BTreeSet<&str> = requested.iter().map(String::as_str).collect();
+    let model_positions: BTreeSet<usize> = clauses
+        .iter()
+        .filter(|clause| selected.contains(clause.name.as_str()))
+        .filter_map(|clause| clause.obligation.as_ref())
+        .filter_map(|key| graph.by_key.get(key).copied())
+        .flat_map(|root| graph.closure(root))
+        .filter(|&position| {
+            let node = graph.node(position);
+            &*node.node_tag == "hybrid" && &*node.semantic_form == "hybrid_model"
+        })
+        .collect();
+    if model_positions.len() != 1 {
+        return Ok(None);
+    }
+    let Some(&model_position) = model_positions.iter().next() else {
+        return Ok(None);
+    };
+    let model_node = graph.node(model_position);
+    let body = serde_json::to_value(&model_node.body)
+        .map_err(|_| internal("a hybrid model does not serialize"))?;
+    let references = body["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|member| member["name"] == "modes")
+        .and_then(|member| member["value"]["members"].as_array())
+        .ok_or_else(|| internal("a hybrid model has no mode list"))?;
+    let mut modes = Vec::new();
+    for reference in references {
+        let position = graph
+            .position_of(&reference["target"])
+            .ok_or_else(|| internal("a hybrid model mode names no node"))?;
+        let node = graph.node(position);
+        let declaration = serde_json::to_value(&node.declaration)
+            .map_err(|_| internal("a hybrid mode declaration does not serialize"))?;
+        let name = declaration["qualified_name"]
+            .as_array()
+            .and_then(|names| names.last())
+            .and_then(Value::as_str)
+            .ok_or_else(|| internal("a hybrid mode has no name"))?;
+        let (node_id, locus) = graph.locate(position)?;
+        modes.push((name.to_owned(), position, node_id, locus));
+    }
+    if modes.is_empty() {
+        return Err(internal("a hybrid model has no modes"));
+    }
+    let values = modes
+        .iter()
+        .map(|(name, _, _, _)| format!("\"{name}\""))
+        .collect::<Vec<_>>();
+    let mut name_map = Vec::with_capacity(modes.len());
+    let mut comments = Vec::with_capacity(modes.len());
+    for (name, _, node, locus) in &modes {
+        name_map.push(json!({"name": mangle("mode_", name), "node": node,
+            "region": [locus["start"], locus["end"]]}));
+        comments.push(format!("\\* fsl: {node} {}", locus));
+    }
+    let text = format!(
+        "---- MODULE {module} ----\n\n{}\nModes == {{{}}}\n\n====\n",
+        comments.join("\n"),
+        values.join(", ")
+    );
+    Ok(Some((text, name_map, 1)))
+}
+
 /// Ensure a protocol-required temporal subject has the static role bindings
 /// that the analyzer would require before the exporter classifies it.
+#[ix_trace_rs::string_edge]
 fn validate_protocol_bindings(
     graph: &Graph<'_>,
     clauses: &[ClauseFact],
@@ -921,4 +1064,55 @@ fn validate_protocol_bindings(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn node(name: &str) -> CheckedNodeId {
+        CheckedNodeId {
+            package: "fixture".into(),
+            path: vec![CheckedNodePathSegment::Name(name.into())],
+            ordinal: 0,
+        }
+    }
+
+    /// FR-356-AC-10: a 100,000-deep checked term whose innermost member
+    /// references the object type is walked on a 512 KiB stack, and the
+    /// first matching reference in pre-order is that target. The term is
+    /// leaked rather than dropped.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_deep_checked_term_finds_its_object_reference_on_a_small_stack() {
+        let found = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut term = CheckedTerm::Aggregate {
+                    members: vec![
+                        CheckedTerm::Reference {
+                            target: node("Other"),
+                        },
+                        CheckedTerm::Reference {
+                            target: node("Target"),
+                        },
+                    ],
+                    temporal_profile: None,
+                };
+                for _ in 0..100_000 {
+                    term = CheckedTerm::Aggregate {
+                        members: vec![term],
+                        temporal_profile: None,
+                    };
+                }
+                let term: &'static CheckedTerm = Box::leak(Box::new(term));
+                let target = node("Target");
+                object_reference(term, |found| *found == target).cloned()
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(found, Some(node("Target")));
+    }
 }

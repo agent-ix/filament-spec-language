@@ -9,50 +9,48 @@ use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 
 use filament_exact::Cancel;
-use fsl_analyze::model_check::{ModelCheckRefusal, ProtocolCheckRequest, check_protocol};
+use filament_semantic_value::bound::DomainKey;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
 use fsl_eval::model_subject::{CapacityBinding, ProtocolSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelFinding, ModelSimState, ModelSystem, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    Access, BlockedThread, CapacityRefusal, Chosen, Disposition, FootprintStep, GatedStep,
-    MemoryBranch, MemoryModel, MemoryStep, ProtocolFairness, ProtocolRefusal, ProtocolState,
-    ProtocolSystem, ProtocolTransition, ReadChoice, ReachRefusal, RestKind, RestPoint, Sc,
-    ScComponent,
-    SendOutcome, SharedCell, StepKind, ThreadPath, UnboundCapacity, WaitCause, Written,
-    capacity_value, explore_protocol,
+    capacity_value, explore_protocol, Access, BlockedThread, CapacityRefusal, Chosen, Disposition,
+    FootprintStep, GatedStep, MemoryBranch, MemoryModel, MemoryStep, ProtocolFairness,
+    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, ReachRefusal, ReadChoice,
+    RestKind, RestPoint, Sc, ScComponent, SendOutcome, SharedCell, StepKind, ThreadPath,
+    UnboundCapacity, WaitCause, Written,
 };
 use fsl_eval::simulation::{
     Footprint, Limit, Limits, Location, NotSimulated, Outcome, SubjectSystem, TransitionSystem,
 };
-use fsl_foundation::MemoryModelName;
-use fsl_foundation::bound::DomainKey;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::{
-    CounterexampleKind, InconclusiveCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-    ModelCheckRecord, ModelStep, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
-    ModelTraceSubject, ProofBasis, ProtocolCertificateRequest, ProtocolTraceSubject, ReplayLimits,
-    ReplayRefusal, ResultLabel, TemporalCounterexample, TerminalValue, UndefinedLocus,
-    replay_protocol_trace_with_temporal_selections, settle_protocol_check,
+    replay_protocol_trace_with_temporal_selections, settle_protocol_check, CounterexampleKind,
+    InconclusiveCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord,
+    ModelStep, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
+    ProofBasis, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel,
+    TemporalCounterexample, TerminalValue, UndefinedLocus,
 };
 use fsl_route::deadlock::ProtocolTemporalItem;
 use fsl_route::request::ItemKind;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use quire_canonical::{Encode, Error, Sink, Writer};
-use serde_json::{Value as Json, json};
+use serde_json::{json, Value as Json};
 
 use crate::counter::Letters;
-use crate::derived_request::{derived_subjects, protocol_request};
+use crate::derived_request_support::{derived_subjects, protocol_request};
 use crate::fill::{
-    Documents, PACKAGE, PROTOCOL_PROFILE, Reached, attempt, compiled, contracts, document,
-    fill_unit, instance, json_of, package, package_with,
+    attempt, compiled, contracts, document, fill_unit, instance, json_of, package, package_with,
     package_without_protocol_profile_selection, projections, protocol, reachable, sc_system,
-    subject, unit_text_with, universe, v,
+    subject, unit_text_with, universe, v, Documents, Reached, PACKAGE, PROTOCOL_PROFILE,
 };
-use crate::model_settle::{envelope_at, protocol_anchor, request};
+use crate::model_settle_support::{envelope_at, protocol_anchor, request};
 
 mod replay_boundary_cases;
 
@@ -177,6 +175,8 @@ impl Case {
     ) -> ModelCheckOutcome<ProtocolTransition> {
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers,
                 temporal_clock_selections: &[],
                 subject: self.subject(protocol),
@@ -268,14 +268,16 @@ impl Case {
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.subject(protocol),
-                item: ModelCheckItem::DeadlockFreedom,
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+            &fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(protocol),
+                &[],
+                ModelCheckItem::DeadlockFreedom,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             &Cancel::new(),
             |payload| self.replay(protocol, payload.clone()),
         )
@@ -435,11 +437,9 @@ fn an_attempt_identity_serializes_its_step_thread_node_operation_and_arguments()
         json!({"instance": "0", "type": "thread-path",
             "steps": [{"node": "Main/Both", "branch": "left", "ordinal": "0"}]})
     );
-    assert!(
-        first["operation"]
-            .as_str()
-            .is_some_and(|operation| operation.contains("ix://test/fill/Cell/inc"))
-    );
+    assert!(first["operation"]
+        .as_str()
+        .is_some_and(|operation| operation.contains("ix://test/fill/Cell/inc")));
     assert_eq!(first["arguments"], json!([]));
     assert_eq!(json_of(&identities[1])["node"], "Main/Both/right/B");
     assert_eq!(explored(&system), (7, 6));
@@ -656,11 +656,9 @@ fn a_binder_is_held_by_each_environment_that_reaches_its_reader() {
             .collect()
     };
     environments_follow(&system, &reached, 0, &mut Vec::new(), &expected);
-    assert!(
-        reached
-            .iter()
-            .any(|state| !system.binders(&state.state).expect("binders").is_empty())
-    );
+    assert!(reached
+        .iter()
+        .any(|state| !system.binders(&state.state).expect("binders").is_empty()));
 }
 
 /// Part of FR-205-AC-1 (TC-650): the `Fill` subject builds; naming an
@@ -706,16 +704,16 @@ fn a_protocol_subject_refuses_its_bindings() {
 #[test]
 #[trace("TC-521", "FR-126-AC-26")]
 fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
-    use fsl_eval::simulation::protocol::constructed_initial_states;
     use fsl_replay::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 
     for (starts, constructed) in [([0, 1, 2, 3], 1), ([0, 0, 1, 2], 1)] {
         let case = Case::new(&fill_unit("self.v = 0", ""), &starts);
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_states = 1;
-        let before = constructed_initial_states();
         let outcome = check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 temporal_clock_selections: &[],
                 subject: case.subject("Fill"),
                 item: ModelCheckItem::DeadlockFreedom,
@@ -745,7 +743,7 @@ fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
             "{outcome:?}"
         );
         assert_eq!(
-            constructed_initial_states() - before,
+            outcome.stats().constructed_protocol_initial_states,
             constructed,
             "{starts:?}"
         );
@@ -757,18 +755,15 @@ fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
 #[test]
 #[trace("TC-521", "FR-126-AC-26")]
 fn direct_reachability_refuses_before_settling_the_first_initial_state() {
-    use fsl_eval::simulation::protocol::constructed_initial_states;
-
     let case = Case::new(&fill_unit("self.v <= 1", ""), &[0]);
     let subject = case.subject("Fill");
     let system = sc_system(&subject);
-    let before = constructed_initial_states();
     let refusal = system
         .reachable(NonZeroUsize::new(1).expect("one worker"), 0)
         .expect_err("a nonempty initial set exceeds a zero-state budget");
 
     assert_eq!(refusal, ReachRefusal::Limit(Limit::States(0)));
-    assert_eq!(constructed_initial_states() - before, 0);
+    assert_eq!(system.constructed_initial_count(), 0);
 }
 
 /// Part of FR-205-AC-4 (TC-650): two initial snapshots give two initial
@@ -873,13 +868,11 @@ fn an_attempt_is_the_model_application_over_its_selected_clauses() {
     let subject = case.subject("P");
     let system = sc_system(&subject);
     let start = &system.try_initial().expect("initial states settle")[0];
-    assert!(
-        system
-            .successors(start)
-            .expect("expands")
-            .successors
-            .is_empty()
-    );
+    assert!(system
+        .successors(start)
+        .expect("expands")
+        .successors
+        .is_empty());
     assert_eq!(
         system.blocked(start, &[]).expect("blocked threads"),
         vec![BlockedThread {
@@ -1428,10 +1421,9 @@ fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
 #[trace("TC-387", "FR-433-AC-1")]
 #[test]
 fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
-    use crate::derived_request::items_of_kind;
+    use crate::derived_request_support::items_of_kind;
     use fsl_analyze::analyze::ProtocolItem;
-    use fsl_analyze::analyze::{Engines, analyze_items, derived_protocol_item, split_records};
-    use fsl_replay::ProtocolCertificateRequest;
+    use fsl_analyze::analyze::{analyze_items, derived_protocol_item, split_records, Engines};
 
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let protocol = case.checked.graph().protocol("Fill").expect("Fill");
@@ -1457,6 +1449,8 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     };
     let item = ProtocolItem {
         request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: case.subject("Fill"),
@@ -1468,20 +1462,24 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: case.subject("Fill"),
-            item: ModelCheckItem::DeadlockFreedom,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        certificate: fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("Fill"),
+            &[],
+            ModelCheckItem::DeadlockFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
+        engines: Default::default(),
         replay: Box::new(|payload| case.replay("Fill", payload.clone())),
     };
     let records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![derived_protocol_item(derived, obligation, item).expect("the run")],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     let (terminals, found) = split_records(records, &case.checked);
     assert_eq!(terminals[0].value(), &fsl_replay::TerminalValue::Refuted);
@@ -1523,11 +1521,10 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
 #[test]
 #[trace("FR-259", "FR-1046-AC-7")]
 fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
-    use crate::derived_request::items_of_kind;
+    use crate::derived_request_support::items_of_kind;
     use fsl_analyze::analyze::{
-        Engines, ProtocolItem, analyze_items, derived_protocol_item, split_records,
+        analyze_items, derived_protocol_item, split_records, Engines, ProtocolItem,
     };
-    use fsl_replay::ProtocolCertificateRequest;
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let protocol = case.checked.graph().protocol("Fill").unwrap();
     let occurrence = protocol_anchor(&case.checked, "Fill").1;
@@ -1553,6 +1550,8 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     let calls = std::cell::Cell::new(0);
     let item = ProtocolItem {
         request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: case.subject("Fill"),
@@ -1564,29 +1563,33 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: case.subject("Fill"),
-            item: ModelCheckItem::DeadlockFreedom,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        certificate: fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("Fill"),
+            &[],
+            ModelCheckItem::DeadlockFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
+        engines: Default::default(),
         replay: Box::new(|payload| {
             assert!(!payload.prefix.is_empty(), "actual native counterexample");
             calls.set(calls.get() + 1);
-            Err(crate::model_settle::allocation_refusal(7332))
+            Err(crate::model_settle_support::allocation_refusal(7332))
         }),
     };
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![derived_protocol_item(derived, obligation, item).unwrap()],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     let (records, found) = split_records(records, &case.checked);
     assert!(found.is_empty());
     assert_eq!(calls.get(), 1);
-    crate::model_settle::assert_allocation_outcome(&records, 7332);
+    crate::model_settle_support::assert_allocation_outcome(&records, 7332);
 }
 
 /// Part of FR-211-AC-5 (TC-656, ADR-027 PD-4): each channel wait cause is reported
@@ -1813,6 +1816,8 @@ fn a_protocol_model_check_is_deterministic() {
     );
     let refusal = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: counted.subject("P"),
@@ -1943,6 +1948,8 @@ fn a_finite_field_record_binder_steps_in_domain_order() {
     let wide = event_unit("record Wide { n: Int[0, 1]; t: Integer; }", "Wide");
     let refusal = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: wide.subject("P"),
@@ -2092,6 +2099,8 @@ fn an_unbound_symbolic_capacity_requires_a_bound() {
     let refusal = |case: &Case| {
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: case.subject("P"),
@@ -2149,11 +2158,9 @@ fn an_unbound_symbolic_capacity_requires_a_bound() {
             channels: vec!["P::ch".to_owned()],
         }]
     );
-    assert!(
-        NotSimulated::UnboundCapacity(names)
-            .catalog_code()
-            .is_none()
-    );
+    assert!(NotSimulated::UnboundCapacity(names)
+        .catalog_code()
+        .is_none());
 }
 
 /// FSpec FR-785-AC-3 (TC-1911 step 3): a binding defect refuses
@@ -2167,6 +2174,8 @@ fn a_capacity_binding_defect_refuses_before_root_classification() {
     let refused = |case: &Case| {
         let refusal = check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: case.subject("P"),
@@ -2237,9 +2246,9 @@ fn analyzed(
     Vec<fsl_replay::TerminalRecord>,
     Vec<fsl_analyze::analyze::ItemCounterexample>,
 ) {
-    use crate::derived_request::items_of_kind;
+    use crate::derived_request_support::items_of_kind;
     use fsl_analyze::analyze::ProtocolItem;
-    use fsl_analyze::analyze::{Engines, analyze_items, derived_protocol_item, split_records};
+    use fsl_analyze::analyze::{analyze_items, derived_protocol_item, split_records, Engines};
 
     let protocol = case.checked.graph().protocol("P").expect("P");
     let occurrence = protocol_anchor(&case.checked, "P").1;
@@ -2257,6 +2266,8 @@ fn analyzed(
     };
     let item = ProtocolItem {
         request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: case.subject("P"),
@@ -2268,20 +2279,24 @@ fn analyzed(
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: case.subject("P"),
-            item: ModelCheckItem::DeadlockFreedom,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        certificate: fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("P"),
+            &[],
+            ModelCheckItem::DeadlockFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
+        engines: Default::default(),
         replay: Box::new(|payload| case.replay("P", payload.clone())),
     };
     let records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![derived_protocol_item(derived, obligation, item).expect("the run")],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     split_records(records, &case.checked)
 }
@@ -2346,11 +2361,9 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
     let [literal_found] = literal_found.as_slice() else {
         panic!("one counterexample: {literal_found:?}");
     };
-    assert!(
-        literal_found.wire.as_ref().expect("spelled")["subject"]
-            .get("capacities")
-            .is_none()
-    );
+    assert!(literal_found.wire.as_ref().expect("spelled")["subject"]
+        .get("capacities")
+        .is_none());
 
     let payload = violated(&refuted).clone();
     assert!(matches!(
@@ -2441,7 +2454,7 @@ impl MemoryModel for Interleaving {
         _: &ModelSimState,
         post: ModelSimState,
     ) -> Vec<Chosen<Nothing>> {
-        Chosen::only(Written::Applied(post, Nothing))
+        Chosen::only(Written::Applied(Box::new(post), Nothing))
     }
 
     fn internal_steps(&self, _: &Nothing, _: &ModelSimState) -> Vec<MemoryStep<Nothing>> {
@@ -3062,6 +3075,8 @@ fn a_replay_over_an_unbounded_protocol_subject_refuses_requires_bound() {
     );
     let refusal = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: unbounded.subject("Fill"),

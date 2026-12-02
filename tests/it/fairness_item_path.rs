@@ -15,7 +15,7 @@ use fsl_semantics::check::{Capability, PackageDeclarations};
 use ix_trace_rs::trace;
 
 /// The ConfigVersion unit with one infinite-trace clause whose body is `body`.
-pub(crate) fn graph_of(body: &str) -> fsl_semantics::check::CheckedGraph {
+pub(crate) fn graph_of(body: &str) -> fsl_semantics::CheckedGraph {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
     let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
     let text = format!(
@@ -27,6 +27,7 @@ pub(crate) fn graph_of(body: &str) -> fsl_semantics::check::CheckedGraph {
          on origin {{ {body} }}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:fairness"),
         "program.native",
         text.as_bytes(),

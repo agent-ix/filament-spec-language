@@ -3,11 +3,13 @@
 //! compile generated source through `native-analyze/1`, and return its normal
 //! `filament-outcome/1` result.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_exact::Cancel;
+use fsl_foundation::wire_format::WireFormat;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -130,6 +132,7 @@ struct FactRef {
 /// report's `denials` member is ignored. Unsupported/malformed syntax refuses
 /// the generated request as a whole, while native per-item limits and outcomes
 /// are preserved by the existing analyze command.
+#[ix_trace_rs::string_edge]
 pub fn analyze_flow_report(
     report_bytes: &[u8],
     negotiate: &dyn Negotiate,
@@ -439,7 +442,7 @@ impl Generated {
                 .map(|claim| json!({"claim": claim})),
         );
         let request = json!({
-            "format": "native-analyze/1",
+            "format": WireFormat::AnalyzeRequest.as_str(),
             "request": {
                 "program": {"source": {"file": "flow.fsl", "authority": "fsl-flow", "identity": "generated-flow", "document": "Flow", "formal_revision": 1}},
                 "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "model.json", "authority": "fsl-flow", "identity": "generated-model", "document": "FlowModel", "formal_revision": 1}}],
@@ -493,6 +496,7 @@ fn rule_expression_scoped(
     format!("({subject}) and ({matches}) and not ({protected})")
 }
 
+#[ix_trace_rs::string_edge]
 fn condition_expression(
     root: &str,
     condition: &Condition,
@@ -951,33 +955,45 @@ fn path_targets(
     ))
 }
 
+/// The first `limit` tuples of the product of `choices`, in lexicographic
+/// order of choice positions, counted as an odometer whose last dimension
+/// turns fastest.
+#[implements("FR-356-AC-10")]
 fn product_limited(
     choices: &[Vec<Option<ClaimWitness>>],
     limit: usize,
 ) -> Vec<Vec<Option<ClaimWitness>>> {
-    fn append(
-        choices: &[Vec<Option<ClaimWitness>>],
-        index: usize,
-        current: &mut Vec<Option<ClaimWitness>>,
-        output: &mut Vec<Vec<Option<ClaimWitness>>>,
-        limit: usize,
-    ) {
+    let mut output = Vec::new();
+    if limit == 0 || choices.iter().any(Vec::is_empty) {
+        return output;
+    }
+    let mut positions = vec![0_usize; choices.len()];
+    loop {
+        output.push(
+            positions
+                .iter()
+                .zip(choices)
+                .map(|(&position, dimension)| dimension[position].clone())
+                .collect(),
+        );
         if output.len() == limit {
-            return;
+            return output;
         }
-        if index == choices.len() {
-            output.push(current.clone());
-            return;
-        }
-        for choice in &choices[index] {
-            current.push(choice.clone());
-            append(choices, index + 1, current, output, limit);
-            current.pop();
+        // Turn the odometer: the last dimension not at its end advances,
+        // and every dimension after it starts over.
+        let mut dimension = choices.len();
+        loop {
+            let Some(previous) = dimension.checked_sub(1) else {
+                return output;
+            };
+            dimension = previous;
+            positions[dimension] += 1;
+            if positions[dimension] < choices[dimension].len() {
+                break;
+            }
+            positions[dimension] = 0;
         }
     }
-    let mut output = Vec::new();
-    append(choices, 0, &mut Vec::new(), &mut output, limit);
-    output
 }
 
 fn rule_tuple_claim(index: usize, rule: &Rule, tuple: &RuleTuple) -> String {
@@ -1392,7 +1408,8 @@ mod tests {
             denied["items"][0]["counterexample"]["over_binding"]["identity"]
                 .as_str()
                 .expect("stable subject identity")
-                .contains("CONN-1")
+                // FSpec FR-181: the UTF-8 bytes of `CONN-1` in hex.
+                .contains("434f4e4e2d31")
         );
 
         let rerun = analyze_flow_report(&report(false), &Supported, &Cancel::new())
@@ -1643,5 +1660,34 @@ mod tests {
             error.cause,
             super::super::RunCause::AnalyzeRequest { ref member, .. } if member == "flow-report"
         ));
+    }
+
+    /// FR-356-AC-10: 100,000 one-choice dimensions under a limit of 1 give
+    /// one tuple of length 100,000 on a 512 KiB stack; a zero limit, no
+    /// dimension and an empty dimension keep their results.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_dimension_product_runs_on_a_small_stack() {
+        let shape = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let choices = vec![vec![None]; 100_000];
+                let product = product_limited(&choices, 1);
+                product.iter().map(Vec::len).collect::<Vec<_>>()
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(shape, [100_000]);
+        let shape = |choices: &[Vec<Option<ClaimWitness>>], limit| {
+            product_limited(choices, limit)
+                .iter()
+                .map(Vec::len)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shape(&[vec![None]], 0), Vec::<usize>::new());
+        assert_eq!(shape(&[], 5), [0]);
+        assert_eq!(shape(&[vec![None], Vec::new()], 5), Vec::<usize>::new());
+        assert_eq!(shape(&[vec![None, None], vec![None, None]], 3), [2, 2, 2]);
     }
 }

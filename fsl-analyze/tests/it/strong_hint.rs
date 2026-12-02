@@ -9,22 +9,23 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_replay::{
-    replay_model_trace, settle_model_check, CertificateRequest, CounterexampleKind, ModelCheckItem,
-    ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult,
-    ModelTraceSettlement, ModelTraceSubject, ReplayLimits, ResultLabel, StrongFairnessHint,
-    TemporalCounterexample, TerminalValue,
+    replay_model_trace, settle_model_check, CounterexampleKind, ModelCheckItem, ModelCheckLimits,
+    ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult, ModelTraceSettlement,
+    ModelTraceSubject, ReplayLimits, ResultLabel, StrongFairnessHint, TemporalCounterexample,
+    TerminalValue,
 };
 use fsl_semantics::check::CheckedTemporalClause;
 use ix_trace_rs::trace;
 
 use crate::counter::{document, document_with_ranged_parameter, CONTRACT};
 use crate::example_units::{config_over, decide, receiver, violated, Versions, FORMULA, WHOLE};
-use crate::lasso_replay::{bounded_fixture, hints_of};
-use crate::liveness::{counter, is_zero};
-use crate::model_settle;
-use crate::model_settle::{envelope_at, request};
+use crate::lasso_replay::hints_of;
+use crate::lasso_support::bounded_fixture;
+use crate::liveness_support::{counter, is_zero};
+use crate::model_settle_support;
+use crate::model_settle_support::{envelope_at, request};
 use crate::units::World;
 
 fn is_two(version: i64) -> Option<bool> {
@@ -74,15 +75,23 @@ fn settled(
     let record = settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
-        &CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: world.unlimited(),
-            item: ModelCheckItem::Clause {
+        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &world.unlimited(),
+            &[],
+            &ModelCheckItem::Clause {
                 clause: &world.clauses[0],
                 letters: &letters,
             },
-            smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-        },
+            Some(
+                &fsl_analyze::model_check::ModelCheckRequest::clause_claim(
+                    &world.unlimited(),
+                    &world.clauses[0],
+                )
+                .expect("the package lists the clause"),
+            ),
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         replay,
     );
@@ -214,10 +223,10 @@ fn a_stutter_loop_a_bounded_prefix_and_a_deadlock_carry_no_hint() {
     assert_eq!(counterexample.prefix.len(), 1);
     assert!(hints_of(&bounded, counterexample, is_three).is_empty());
 
-    let case = model_settle::case(CONTRACT, &[0]);
-    let deadlock = model_settle::counterexample(&case);
+    let case = model_settle_support::case(CONTRACT, &[0]);
+    let deadlock = model_settle_support::counterexample(&case);
     assert_eq!(deadlock.kind, CounterexampleKind::Deadlock);
-    let replayed = model_settle::replay(&case, deadlock).expect("replays");
+    let replayed = model_settle_support::replay(&case, deadlock).expect("replays");
     assert!(matches!(
         replayed.settlement,
         ModelTraceSettlement::Reproduced { .. }
@@ -369,12 +378,12 @@ pub(crate) fn is_one(value: i64) -> Option<bool> {
 
 /// ADR-019 section 6's mutex over `Counter`'s ranged `setTo`, with
 /// `fairness`.
-pub(crate) fn mutex(fairness: &str) -> crate::liveness::Fixture {
+pub(crate) fn mutex(fairness: &str) -> crate::liveness_support::Fixture {
     let body = "pre Free using v on M::Counter::setTo { self.value = 0 and n >= 1 and n <= 2 }\n\
         post Takes using v on M::Counter::setTo { self.value = n }\n\
         pre Held using v on M::Counter::inc { self.value != 0 }\n\
         post Frees using v on M::Counter::inc { self.value = 0 }\n";
-    crate::liveness::fixture(
+    crate::liveness_support::fixture(
         document_with_ranged_parameter(),
         body,
         fairness,
@@ -471,7 +480,7 @@ fn operation_names(base_name: &str, reversed: bool, admitted: &str) -> (Vec<Stri
         })
         .collect();
     domain["populations"][0]["members"] = serde_json::json!(members);
-    let fixture = crate::liveness::fixture(
+    let fixture = crate::liveness_support::fixture(
         domain.to_string().into_bytes(),
         "",
         "",

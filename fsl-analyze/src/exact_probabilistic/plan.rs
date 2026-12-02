@@ -5,12 +5,12 @@
 
 use filament_exact::{Identifier, Rational, Value};
 use fsl_eval::automaton::{
-    Atom, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId, translate_body,
+    translate_body, Atom, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
 };
 use fsl_foundation::Span;
 use fsl_semantics::check::{
-    Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm,
-    ReachTarget, TemporalProfile, Weighting,
+    Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, FormulaNodeId,
+    ProbForm, ReachTarget, TemporalProfile, Weighting,
 };
 
 use crate::model_check::false_extension::false_extension_rejects;
@@ -83,14 +83,24 @@ impl<'c> Plan<'c> {
             } => {
                 let profile = TemporalProfile::from_identity(claim.profile.identity())
                     .ok_or(PlanFault::Broken("claim-profile-is-temporal"))?;
-                let automaton = translate_body(formula.formula(), profile, max_automaton_states)?;
+                let evaluator_formula = formula.formula().evaluator_view();
+                let evaluator_profile = fsl_semantics::evaluator::temporal_profile(profile);
+                let automaton =
+                    translate_body(&evaluator_formula, evaluator_profile, max_automaton_states)?;
                 let reads = automaton
                     .atoms()
                     .iter()
                     .map(|atom| {
                         formula
                             .condition(atom.index())
-                            .map(|predicate| (UndefinedRead::Atom(*atom), predicate))
+                            .map(|predicate| {
+                                (
+                                    UndefinedRead::Atom(FormulaNodeId::from_arena_index(
+                                        atom.index(),
+                                    )),
+                                    predicate,
+                                )
+                            })
                             .ok_or(PlanFault::Broken("every-atom-has-a-predicate"))
                     })
                     .collect::<Result<_, _>>()?;

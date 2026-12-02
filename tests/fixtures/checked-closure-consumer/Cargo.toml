@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 fsl-replay = { path = "../../../fsl-replay" }
+fsl-cst = { path = "../../../fsl-cst" }
 filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }

@@ -27,8 +27,8 @@ use crate::spine::{AdmittedModels, CheckedUnit, EmittedUnit};
 use crate::witness::{CanonicalAssignment, ReplaySource};
 use filament_exact::{Identifier, Origin, Role, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::bound::ProofBound;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::source::{Source, SourceLabel};
 use fsl_foundation::{BackendId, Code, RequestIndex, SettingLimits};
 use fsl_semantics::check::Capability;
@@ -74,6 +74,11 @@ pub struct PluginReplayContext {
     documents: Vec<Vec<u8>>,
     stage_limits: BTreeMap<String, u64>,
     accounting_limits: ScalarLimits,
+    /// The invocation identity selected by the originating source; never
+    /// reconstructed from a selected function.
+    source_invocation: crate::InvocationDocumentRef,
+    /// The invocation identity independently selected by the replay product.
+    invocation: crate::InvocationDocumentRef,
 }
 
 /// The reference a replay request names `source` by: its two FR-001 labels
@@ -87,10 +92,6 @@ fn source_reference(source: &Source) -> DefinitionSourceRef {
 }
 
 impl PluginReplayContext {
-    pub(crate) fn package_bytes(&self) -> &[u8] {
-        &self.package
-    }
-
     /// The context of the package `checked` and `emitted`, compiled with
     /// `models` under `limits`: the `CheckedUnit` from `check`, the
     /// `EmittedUnit` that `package` emitted from it, the `AdmittedModels`
@@ -101,6 +102,8 @@ impl PluginReplayContext {
         emitted: &EmittedUnit,
         models: &AdmittedModels,
         limits: CallerLimits,
+        source_invocation: crate::InvocationDocumentRef,
+        invocation: crate::InvocationDocumentRef,
     ) -> Self {
         let graph = checked.package().graph();
         let functions = (0..)
@@ -135,7 +138,7 @@ impl PluginReplayContext {
                 source.text().as_bytes().to_vec(),
             )
         });
-        let documents: Vec<Vec<u8>> = models.packages().values().cloned().collect();
+        let documents: Vec<Vec<u8>> = models.packages().values().map(|bytes| bytes.as_ref().clone()).collect();
         let byte_provision = sources
             .collect::<BTreeMap<_, _>>()
             .into_iter()
@@ -169,6 +172,8 @@ impl PluginReplayContext {
             documents,
             stage_limits,
             accounting_limits: limits.accounting.0,
+            source_invocation,
+            invocation,
         }
     }
 
@@ -291,6 +296,8 @@ impl PluginReplayContext {
                 occurrence.clone(),
             ),
             source: ReplaySource::Input(assignments),
+            invocation: Some(self.invocation.clone()),
+            source_invocation: Some(self.source_invocation.clone()),
             obligation_identity: obligation.clone(),
             backend: plugin.as_str().to_owned(),
             state_environment: StateEnvironment::new(Vec::new()),
@@ -377,13 +384,13 @@ pub enum PluginReplayRefusal {
         /// The request index.
         request_index: RequestIndex,
     },
-    /// The pairing key belongs to a different compiled package.
-    #[error("invalid-request: package id {received} does not match run package id {run}")]
+    /// The replay pairing key belongs to a different run.
+    #[error("invalid-request: run token {received:?} does not match run token {run:?}")]
     ForeignRun {
-        /// The package id received with the item.
-        received: crate::call_replay_context::PackageId,
-        /// The package id that produced this context.
-        run: crate::call_replay_context::PackageId,
+        /// The run token received with the item.
+        received: crate::call_replay_context::ReplayRunToken,
+        /// The run token that produced this context.
+        run: crate::call_replay_context::ReplayRunToken,
     },
     /// An invariant of the checked package failed: consistent inputs never
     /// reach it. The item settles `failed`.

@@ -5,18 +5,50 @@
 
 use filament_exact::{
     from_admitted, from_admitted_slots, ClockPlaceReference, CollectionKind, CollectionType,
-    EnumMember, FieldValue, Integer, NodeKey, ObjectReference, OptionValue, Presence, TextType,
-    UnionMember, UnionValue, Value, ValueType,
+    EnumMember, FieldValue, Integer, MapType, NodeKey, ObjectId, ObjectReference, OptionValue,
+    Presence, TextType, UnionMember, UnionValue, Value, ValueType,
 };
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, TypeEnvironment, UnionMemberDeclaration,
 };
+use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::marker::PhantomData;
 use std::str::FromStr;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
+
+#[path = "domain/arrangements.rs"]
+mod arrangements_impl;
+use arrangements_impl::arrangements;
+#[cfg(kani)]
+use arrangements_impl::arrangements_multiply_step;
+#[path = "domain/exact_division.rs"]
+mod exact_division_impl;
+#[path = "domain/gcd_step.rs"]
+mod gcd_step_impl;
+#[cfg(kani)]
+use gcd_step_impl::greatest_common_divisor_step;
+#[path = "domain/combinations.rs"]
+mod combinations_impl;
+use combinations_impl::combinations;
+#[cfg(kani)]
+use combinations_impl::small_binomial;
 
 /// Selector maxima authenticated by a timed subject's live-clock bound.
 pub(super) type ClockSelectorMaxima = BTreeMap<NodeKey, Vec<u64>>;
+
+/// Adapt a validated clock-place value to the common Reference domain form.
+pub(super) fn clock_reference_as_object(
+    reference: &ClockPlaceReference,
+) -> Option<ObjectReference> {
+    Some(ObjectReference::new(
+        reference.universe().clone(),
+        fsl_semantics::clock_reference_target(),
+        ObjectId::new(reference.text()).ok()?,
+    ))
+}
 
 /// Each record type's slot indices in declaration order, the first the most
 /// significant component of its enumerated domain (FR-120, FR-215). A record
@@ -50,32 +82,94 @@ pub(crate) fn record_orders(
         .collect()
 }
 
+/// The composite declarations open on a walk's current path, innermost
+/// last, with a set for the membership test so a deep path costs no
+/// quadratic scan.
+#[derive(Default)]
+struct OpenDeclarations {
+    path: Vec<NodeKey>,
+    members: std::collections::BTreeSet<NodeKey>,
+}
+
+impl OpenDeclarations {
+    fn contains(&self, declaration: &NodeKey) -> bool {
+        self.members.contains(declaration)
+    }
+
+    fn push(&mut self, declaration: NodeKey) {
+        self.members.insert(declaration.clone());
+        self.path.push(declaration);
+    }
+
+    fn pop(&mut self) {
+        if let Some(declaration) = self.path.pop() {
+            self.members.remove(&declaration);
+        }
+    }
+}
+
 /// Positions of clock-reference leaves in a member's checked data type.
 /// Composite cycles are visited once; their ordinary extent check owns recursion.
 pub(super) fn clock_reference_paths(
     value_type: &ValueType,
     types: &TypeEnvironment,
 ) -> Vec<Vec<u32>> {
-    let mut paths = Vec::new();
-    let mut pending = vec![(value_type, Vec::new(), Vec::new())];
-    while let Some((value_type, path, mut entered)) = pending.pop() {
+    let mut walk = ClockReferencePaths {
+        types,
+        path: Vec::new(),
+        entered: OpenDeclarations::default(),
+        paths: Vec::new(),
+    };
+    let Ok(()) = fold(&mut walk, (value_type, None));
+    walk.paths
+}
+
+/// The pre-order walk of [`clock_reference_paths`] on the heap stack of
+/// [`fold`]: a node is a type and its child index (none for the root);
+/// `path` is the current path and `entered` the composites open on it.
+struct ClockReferencePaths<'t> {
+    types: &'t TypeEnvironment,
+    path: Vec<u32>,
+    entered: OpenDeclarations,
+    paths: Vec<Vec<u32>>,
+}
+
+impl<'t> Fold for ClockReferencePaths<'t> {
+    type Node = (&'t ValueType, Option<u32>);
+    /// The child index the node was entered at, and whether it is an open
+    /// composite.
+    type Frame = (Option<u32>, bool);
+    type Out = ();
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        (value_type, index): (&'t ValueType, Option<u32>),
+        kids: &mut Kids<'_, '_, (&'t ValueType, Option<u32>)>,
+    ) -> Result<Entered<(Option<u32>, bool), ()>, Infallible> {
+        if let Some(index) = index {
+            self.path.push(index);
+        }
+        let mut composite = false;
         let children: Vec<&ValueType> = match value_type {
             ValueType::ClockReference => {
-                paths.push(path);
-                continue;
+                self.paths.push(self.path.clone());
+                Vec::new()
             }
             ValueType::Reference(target)
                 if fsl_semantics::model::clock_reference::is_clock_type(target) =>
             {
-                paths.push(path);
-                continue;
+                self.paths.push(self.path.clone());
+                Vec::new()
             }
             ValueType::Option(payload) => vec![payload],
             ValueType::Collection(collection) => vec![collection.element()],
             ValueType::Map(map) => vec![map.values()],
-            ValueType::Composite(key) if !entered.contains(key) => {
-                entered.push(key.clone());
-                match types
+            ValueType::Composite(key) if !self.entered.contains(key) => {
+                self.entered.push(key.clone());
+                composite = true;
+                match self
+                    .types
                     .composite(key.clone())
                     .map(CompositeDeclaration::shape)
                 {
@@ -92,48 +186,64 @@ pub(super) fn clock_reference_paths(
             }
             _ => Vec::new(),
         };
-        for (at, child) in children.into_iter().enumerate().rev() {
+        for (at, child) in children.into_iter().enumerate() {
             let Ok(at) = u32::try_from(at) else {
-                continue;
+                break;
             };
-            let mut child_path = path.clone();
-            child_path.push(at);
-            pending.push((child, child_path, entered.clone()));
+            kids.push((child, Some(at)));
         }
+        Ok(Entered::Open((index, composite)))
     }
-    paths
+
+    fn exit(
+        &mut self,
+        (index, composite): (Option<u32>, bool),
+        _: &mut [()],
+    ) -> Result<(), Infallible> {
+        if composite {
+            self.entered.pop();
+        }
+        if index.is_some() {
+            self.path.pop();
+        }
+        Ok(())
+    }
 }
 
 /// Whether this module can enumerate `value_type`: `Boolean`, `Int[..]`,
 /// `Option<T>`, `Reference<T>` and a sequence with a declared maximum over
 /// one of them. Every other type is an unbounded domain (FR-120 "Bounds").
 pub(crate) fn enumerable(value_type: &ValueType) -> bool {
-    match value_type {
-        ValueType::Boolean | ValueType::Int(_) | ValueType::Reference(_) => true,
-        ValueType::Text(_) => true,
-        ValueType::Option(payload) => enumerable(payload),
-        ValueType::Collection(collection) => {
-            collection.kind() == CollectionKind::Sequence
-                && collection.bound().is_some()
-                && enumerable(collection.element())
-        }
-        ValueType::Integer
-        | ValueType::Rational(_)
-        | ValueType::Decimal(_)
-        | ValueType::Float(_)
-        | ValueType::Quantity(_)
-        | ValueType::BoundedQuantity(_)
-        | ValueType::CarriedQuantity(_)
-        | ValueType::Map(_)
-        | ValueType::String
-        | ValueType::Bytes
-        | ValueType::JsonObject
-        | ValueType::Uuid
-        | ValueType::Timestamp
-        | ValueType::Enum(_)
-        | ValueType::Composite(_)
-        | ValueType::ClockReference
-        | ValueType::Population(_) => false,
+    let mut value_type = value_type;
+    loop {
+        value_type = match value_type {
+            ValueType::Boolean | ValueType::Int(_) | ValueType::Reference(_) => return true,
+            ValueType::Text(_) => return true,
+            ValueType::Option(payload) => payload,
+            ValueType::Collection(collection) => {
+                if collection.kind() != CollectionKind::Sequence || collection.bound().is_none() {
+                    return false;
+                }
+                collection.element()
+            }
+            ValueType::Integer
+            | ValueType::Rational(_)
+            | ValueType::Decimal(_)
+            | ValueType::Float(_)
+            | ValueType::Quantity(_)
+            | ValueType::BoundedQuantity(_)
+            | ValueType::CarriedQuantity(_)
+            | ValueType::Map(_)
+            | ValueType::String
+            | ValueType::Bytes
+            | ValueType::JsonObject
+            | ValueType::Uuid
+            | ValueType::Timestamp
+            | ValueType::Enum(_)
+            | ValueType::Composite(_)
+            | ValueType::ClockReference
+            | ValueType::Population(_) => return false,
+        };
     }
 }
 
@@ -158,14 +268,14 @@ pub(super) enum Space {
 impl Space {
     /// The space of `value_type`; `None` for a type with no finite space
     /// here (a recursive record, or a field FR-120 does not enumerate).
+    #[implements("FR-120-AC-22", "FR-120-AC-23", "FR-120-AC-25")]
     fn of(
         value_type: &ValueType,
         objects: &[ObjectReference],
         types: &TypeEnvironment,
         orders: &RecordOrders,
-        visiting: &mut Vec<NodeKey>,
     ) -> Option<Self> {
-        Self::of_with_clock_references(value_type, objects, &[], types, orders, visiting)
+        Self::of_with_clock_references(value_type, objects, &[], types, orders)
     }
 
     fn of_with_clock_references(
@@ -174,10 +284,216 @@ impl Space {
         clock_references: &[ClockPlaceReference],
         types: &TypeEnvironment,
         orders: &RecordOrders,
-        visiting: &mut Vec<NodeKey>,
     ) -> Option<Self> {
+        let mut builder = Builder::new(objects, clock_references, types, orders);
+        match fold(&mut builder, Want::Space(value_type)).ok()? {
+            Built::Space(space) => Some(space),
+            Built::Domain(_) => None,
+        }
+    }
+
+    /// The value at `index`; `None` past the end.
+    fn nth(&self, index: u128) -> Option<Value> {
+        unrank(Ranked::Space(self, index), &mut TextCache::default())
+    }
+}
+
+impl Drop for Space {
+    /// Moves the nested domains and spaces out and drops them through
+    /// [`Domain`]'s iterative drop, so a space of any depth drops on a small
+    /// fixed native stack.
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        let mut children = Vec::new();
+        take_space_children(self, &mut children);
+        drop(children);
+    }
+}
+
+/// Move the domains and spaces nested directly in `space` onto `out`, each
+/// space wrapped as a [`Domain::Space`], leaving `space` without children.
+fn take_space_children(space: &mut Space, out: &mut Vec<Domain>) {
+    match space {
+        Space::Plain(domain) => out.push(std::mem::replace(domain, Domain::Boolean)),
+        Space::Enum(_) => {}
+        Space::Composite { fields, .. } => out.extend(
+            fields
+                .drain(..)
+                .map(|(_, space)| Domain::Space(Box::new(space))),
+        ),
+        Space::Union(members) => out.extend(
+            members
+                .drain(..)
+                .flat_map(|(_, positions)| positions)
+                .map(|space| Domain::Space(Box::new(space))),
+        ),
+    }
+}
+
+/// Move the domains and spaces nested directly in `domain` onto `out`,
+/// leaving `domain` without children.
+fn take_domain_children(domain: &mut Domain, out: &mut Vec<Domain>) {
+    match domain {
+        Domain::Option { inner, .. }
+        | Domain::Sequence { element: inner, .. }
+        | Domain::Combinations { element: inner, .. }
+        | Domain::Arrangements { element: inner, .. } => {
+            out.push(std::mem::replace(&mut **inner, Domain::Boolean));
+        }
+        Domain::Space(space) => take_space_children(space, out),
+        Domain::Boolean
+        | Domain::SizeInteger { .. }
+        | Domain::Int { .. }
+        | Domain::Reference(_)
+        | Domain::ClockReference(_)
+        | Domain::Text(_)
+        | Domain::Listed(_) => {}
+    }
+}
+
+/// What [`Builder`] is asked for: the domain or the space of a type.
+#[derive(Clone, Copy)]
+enum Want<'t> {
+    Domain(&'t ValueType),
+    Space(&'t ValueType),
+}
+
+/// A finished [`Want`].
+enum Built {
+    Domain(Domain),
+    Space(Space),
+}
+
+/// What an open [`Want`] keeps until its children are built.
+enum Building<'t> {
+    /// `Domain::Option`; its child is the payload's domain.
+    Option(&'t ValueType),
+    /// A bounded collection's domain; its child is the element's domain.
+    Collection(&'t CollectionType),
+    /// `Domain::Space`; its child is the enum's or composite's space.
+    Space,
+    /// `Space::Plain`; its child is the type's domain.
+    Plain,
+    /// A record or tuple space; one child per member, in member order.
+    Composite {
+        declaration: &'t NodeKey,
+        optional: Vec<bool>,
+    },
+    /// A union space; its children are each member's positions, members in
+    /// case order, with the number of positions of each.
+    Union(Vec<(UnionMember, usize)>),
+}
+
+/// A type with no finite domain or space here; the whole build is `None`.
+struct NoDomain;
+
+/// Builds [`Domain`]s and [`Space`]s on the heap stack of [`fold`]. Every
+/// failure is `None` for the whole build, so the build is all-or-nothing.
+/// `visiting` holds the composite declarations open on the current path: a
+/// declaration met again below itself has no finite space.
+struct Builder<'a> {
+    objects: &'a [ObjectReference],
+    clock_references: &'a [ClockPlaceReference],
+    types: &'a TypeEnvironment,
+    orders: &'a RecordOrders,
+    visiting: OpenDeclarations,
+}
+
+impl<'a> Builder<'a> {
+    fn new(
+        objects: &'a [ObjectReference],
+        clock_references: &'a [ClockPlaceReference],
+        types: &'a TypeEnvironment,
+        orders: &'a RecordOrders,
+    ) -> Self {
+        Self {
+            objects,
+            clock_references,
+            types,
+            orders,
+            visiting: OpenDeclarations::default(),
+        }
+    }
+
+    fn domain<'t>(
+        &mut self,
+        value_type: &'t ValueType,
+        kids: &mut Kids<'_, '_, Want<'t>>,
+    ) -> Result<Entered<Building<'t>, Built>, NoDomain>
+    where
+        'a: 't,
+    {
+        let leaf = |domain| Ok(Entered::Done(Built::Domain(domain)));
         match value_type {
-            ValueType::Enum(shape) => Some(Self::Enum(
+            ValueType::Boolean => leaf(Domain::Boolean),
+            ValueType::Text(text_type) => leaf(Domain::Text(*text_type)),
+            ValueType::Int(interval) => {
+                let span = interval.upper().sub(interval.lower()).add(&Integer::one());
+                leaf(Domain::Int {
+                    lower: interval.lower().clone(),
+                    len: span.to_u64().map_or(u128::MAX, u128::from),
+                })
+            }
+            ValueType::Option(payload) => {
+                kids.push(Want::Domain(payload));
+                Ok(Entered::Open(Building::Option(payload)))
+            }
+            // FR-120 "Applications" (STD-508): an enum, a record or tuple
+            // whose components all have a finite domain, the first declared
+            // most significant, and a model-variant union whose payload
+            // positions all have one; a clock component is a place, not a
+            // component of the checked value.
+            ValueType::Enum(_) | ValueType::Composite(_) => {
+                kids.push(Want::Space(value_type));
+                Ok(Entered::Open(Building::Space))
+            }
+            // FR-106 "Clock-reference domains": use the exact candidates the
+            // model system admitted and derived, never ordinary object values.
+            ValueType::Reference(target)
+                if fsl_semantics::model::clock_reference::is_clock_type(target) =>
+            {
+                leaf(Domain::Reference(
+                    self.clock_references
+                        .iter()
+                        .map(clock_reference_as_object)
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or(NoDomain)?,
+                ))
+            }
+            ValueType::ClockReference => {
+                leaf(Domain::ClockReference(self.clock_references.to_vec()))
+            }
+            ValueType::Reference(target) => leaf(Domain::Reference(
+                self.objects
+                    .iter()
+                    .filter(|object| {
+                        self.types
+                            .conforms(object.object_type().clone(), target.clone())
+                    })
+                    .cloned()
+                    .collect(),
+            )),
+            // FR-120-AC-26: a sequence, set or bag with a declared maximum
+            // over a finite element, an ordered set by its arrangements.
+            ValueType::Collection(collection) => {
+                collection.bound().ok_or(NoDomain)?;
+                kids.push(Want::Domain(collection.element()));
+                Ok(Entered::Open(Building::Collection(collection)))
+            }
+            _ => Err(NoDomain),
+        }
+    }
+
+    fn space<'t>(
+        &mut self,
+        value_type: &'t ValueType,
+        kids: &mut Kids<'_, '_, Want<'t>>,
+    ) -> Result<Entered<Building<'t>, Built>, NoDomain>
+    where
+        'a: 't,
+    {
+        match value_type {
+            ValueType::Enum(shape) => Ok(Entered::Done(Built::Space(Space::Enum(
                 shape
                     .variants()
                     .enumerate()
@@ -186,16 +502,19 @@ impl Space {
                             .ok()
                             .map(|rank| Value::Enum(EnumMember::new(variant.clone(), rank)))
                     })
-                    .collect::<Option<Vec<Value>>>()?,
-            )),
+                    .collect::<Option<Vec<Value>>>()
+                    .ok_or(NoDomain)?,
+            )))),
             ValueType::Composite(declaration) => {
-                if visiting.contains(declaration) {
-                    return None;
+                if self.visiting.contains(declaration) {
+                    return Err(NoDomain);
                 }
-                let members: Vec<(bool, &ValueType)> = match types
+                let shape = self
+                    .types
                     .composite(declaration.clone())
-                    .map(CompositeDeclaration::shape)?
-                {
+                    .map(CompositeDeclaration::shape)
+                    .ok_or(NoDomain)?;
+                let members: Vec<(bool, &ValueType)> = match shape {
                     CompositeShape::Record(fields) => fields
                         .iter()
                         .map(|field| (field.presence() == Presence::Optional, field.value_type()))
@@ -204,7 +523,6 @@ impl Space {
                         positions.iter().map(|position| (false, position)).collect()
                     }
                     CompositeShape::Union(declared) => {
-                        visiting.push(declaration.clone());
                         // FR-120: cases in ascending UTF-8 bytes of their
                         // names.
                         let mut declared: Vec<_> = declared.iter().collect();
@@ -213,139 +531,735 @@ impl Space {
                                 .as_bytes()
                                 .cmp(right.identifier().as_bytes())
                         });
-                        let spaces = declared
-                            .into_iter()
-                            .map(|member| {
-                                let verified = member.member()?.clone();
-                                let positions = member
-                                    .positions()
-                                    .iter()
-                                    .map(|position| {
-                                        Self::of_with_clock_references(
-                                            position,
-                                            objects,
-                                            clock_references,
-                                            types,
-                                            orders,
-                                            visiting,
-                                        )
-                                    })
-                                    .collect::<Option<Vec<_>>>()?;
-                                Some((verified, positions))
-                            })
-                            .collect::<Option<Vec<_>>>();
-                        visiting.pop();
-                        return spaces.map(Self::Union);
+                        let mut members = Vec::with_capacity(declared.len());
+                        for member in declared {
+                            let verified = member.member().ok_or(NoDomain)?.clone();
+                            members.push((verified, member.positions().len()));
+                            kids.extend(member.positions().iter().map(Want::Space));
+                        }
+                        self.visiting.push(declaration.clone());
+                        return Ok(Entered::Open(Building::Union(members)));
                     }
                 };
-                visiting.push(declaration.clone());
-                let fields = members
-                    .into_iter()
-                    .map(|(optional, member)| {
-                        Self::of_with_clock_references(
-                            member,
-                            objects,
-                            clock_references,
-                            types,
-                            orders,
-                            visiting,
-                        )
-                        .map(|space| (optional, space))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                visiting.pop();
-                let order = orders
-                    .get(declaration)
-                    .filter(|order| order.len() == fields.len())
-                    .cloned()
-                    .unwrap_or_else(|| (0..fields.len()).collect());
-                Some(Self::Composite {
-                    declaration: declaration.clone(),
-                    fields,
-                    order,
-                })
+                self.visiting.push(declaration.clone());
+                let optional = members.iter().map(|(optional, _)| *optional).collect();
+                kids.extend(members.into_iter().map(|(_, member)| Want::Space(member)));
+                Ok(Entered::Open(Building::Composite {
+                    declaration,
+                    optional,
+                }))
             }
             other => {
-                Domain::of_with_clock_references(other, objects, clock_references, types, orders)
-                    .map(Self::Plain)
+                kids.push(Want::Domain(other));
+                Ok(Entered::Open(Building::Plain))
             }
         }
     }
+}
 
-    /// How many values the space holds, saturating at `u128::MAX`.
-    fn len(&self) -> u128 {
-        match self {
-            Self::Plain(domain) => domain.len(),
-            Self::Enum(values) => values.len() as u128,
-            Self::Union(members) => members.iter().fold(0u128, |total, (_, positions)| {
-                total.saturating_add(
-                    positions
-                        .iter()
-                        .fold(1u128, |product, space| product.saturating_mul(space.len())),
-                )
+/// Move the finished child out of `kids`, leaving a placeholder the adapter
+/// drops right after [`Fold::exit`].
+fn take_built(kid: &mut Built) -> Built {
+    std::mem::replace(kid, Built::Domain(Domain::Boolean))
+}
+
+fn built_domain(kid: &mut Built) -> Result<Domain, NoDomain> {
+    match take_built(kid) {
+        Built::Domain(domain) => Ok(domain),
+        Built::Space(_) => Err(NoDomain),
+    }
+}
+
+fn built_space(kid: &mut Built) -> Result<Space, NoDomain> {
+    match take_built(kid) {
+        Built::Space(space) => Ok(space),
+        Built::Domain(_) => Err(NoDomain),
+    }
+}
+
+impl<'a> Fold for Builder<'a> {
+    type Node = Want<'a>;
+    type Frame = Building<'a>;
+    type Out = Built;
+    type Err = NoDomain;
+
+    fn enter(
+        &mut self,
+        want: Want<'a>,
+        kids: &mut Kids<'_, '_, Want<'a>>,
+    ) -> Result<Entered<Building<'a>, Built>, NoDomain> {
+        match want {
+            Want::Domain(value_type) => self.domain(value_type, kids),
+            Want::Space(value_type) => self.space(value_type, kids),
+        }
+    }
+
+    fn exit(&mut self, building: Building<'a>, kids: &mut [Built]) -> Result<Built, NoDomain> {
+        let first = |kids: &mut [Built]| -> Result<Built, NoDomain> {
+            kids.first_mut().map(take_built).ok_or(NoDomain)
+        };
+        Ok(match building {
+            Building::Option(payload) => Built::Domain(Domain::Option {
+                payload_type: payload.clone(),
+                inner: Box::new(built_domain(&mut first(kids)?)?),
             }),
-            Self::Composite { fields, .. } => {
-                fields.iter().fold(1u128, |total, (optional, space)| {
-                    total.saturating_mul(space.len().saturating_add(u128::from(*optional)))
+            Building::Collection(collection) => {
+                let element = Box::new(built_domain(&mut first(kids)?)?);
+                let bound = collection.bound().ok_or(NoDomain)?;
+                let (collection, min, max) = (collection.clone(), bound.minimum(), bound.maximum());
+                Built::Domain(match collection.kind() {
+                    CollectionKind::Sequence => Domain::Sequence {
+                        collection,
+                        element,
+                        min,
+                        max,
+                    },
+                    CollectionKind::Set | CollectionKind::Bag => Domain::Combinations {
+                        repeat: collection.kind() == CollectionKind::Bag,
+                        collection,
+                        element,
+                        min,
+                        max,
+                    },
+                    CollectionKind::OrderedSet => Domain::Arrangements {
+                        collection,
+                        element,
+                        min,
+                        max,
+                    },
                 })
             }
+            Building::Space => {
+                Built::Domain(Domain::Space(Box::new(built_space(&mut first(kids)?)?)))
+            }
+            Building::Plain => Built::Space(Space::Plain(built_domain(&mut first(kids)?)?)),
+            Building::Composite {
+                declaration,
+                optional,
+            } => return self.composite(declaration, &optional, kids),
+            Building::Union(members) => return self.union(members, kids),
+        })
+    }
+}
+
+impl Builder<'_> {
+    fn composite(
+        &mut self,
+        declaration: &NodeKey,
+        optional: &[bool],
+        kids: &mut [Built],
+    ) -> Result<Built, NoDomain> {
+        self.visiting.pop();
+        let fields = optional
+            .iter()
+            .zip(kids.iter_mut())
+            .map(|(optional, kid)| Ok((*optional, built_space(kid)?)))
+            .collect::<Result<Vec<_>, NoDomain>>()?;
+        let order = self
+            .orders
+            .get(declaration)
+            .filter(|order| order.len() == fields.len())
+            .cloned()
+            .unwrap_or_else(|| (0..fields.len()).collect());
+        Ok(Built::Space(Space::Composite {
+            declaration: declaration.clone(),
+            fields,
+            order,
+        }))
+    }
+
+    fn union(
+        &mut self,
+        members: Vec<(UnionMember, usize)>,
+        kids: &mut [Built],
+    ) -> Result<Built, NoDomain> {
+        self.visiting.pop();
+        let mut kids = kids.iter_mut();
+        let spaces = members
+            .into_iter()
+            .map(|(member, positions)| {
+                let positions = kids
+                    .by_ref()
+                    .take(positions)
+                    .map(built_space)
+                    .collect::<Result<Vec<_>, NoDomain>>()?;
+                Ok((member, positions))
+            })
+            .collect::<Result<Vec<_>, NoDomain>>()?;
+        Ok(Built::Space(Space::Union(spaces)))
+    }
+}
+
+/// What [`count`] counts: a domain or a space.
+#[derive(Clone, Copy)]
+enum Counted<'d> {
+    Domain(&'d Domain),
+    Space(&'d Space),
+}
+
+/// What an open [`Counted`] keeps until its children are counted.
+enum Counting {
+    /// The count of the one child.
+    Same,
+    /// An option: the payload's count plus the absent value.
+    Option,
+    /// A sequence of `min..=max` elements.
+    Sequence { min: u64, max: u64 },
+    /// A set or bag of `min..=max` elements.
+    Combinations { min: u64, max: u64, repeat: bool },
+    /// An ordered set of `min..=max` distinct elements.
+    Arrangements { min: u64, max: u64 },
+    /// A union: the number of positions of each member, in order.
+    Union(Vec<usize>),
+    /// A record or tuple: whether each field, in order, is optional.
+    Composite(Vec<bool>),
+}
+
+/// Counts domains and spaces on the heap stack of [`fold`].
+struct Counter<'c, 'd> {
+    cache: &'c mut TextCache,
+    counts: &'c mut Counts,
+    counted: PhantomData<Counted<'d>>,
+}
+
+/// The count of each domain and space already counted, by [`Counted::key`].
+type Counts = std::collections::HashMap<(bool, usize), u128>;
+
+impl Counted<'_> {
+    /// The identity of the counted node while it is borrowed: its kind and
+    /// address (a plain space and its domain may share an address).
+    fn key(self) -> (bool, usize) {
+        match self {
+            Self::Domain(domain) => (false, std::ptr::from_ref(domain).addr()),
+            Self::Space(space) => (true, std::ptr::from_ref(space).addr()),
+        }
+    }
+}
+
+impl<'d> Fold for Counter<'_, 'd> {
+    type Node = Counted<'d>;
+    type Frame = ((bool, usize), Counting);
+    type Out = u128;
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        counted: Counted<'d>,
+        kids: &mut Kids<'_, '_, Counted<'d>>,
+    ) -> Result<Entered<((bool, usize), Counting), u128>, Infallible> {
+        let key = counted.key();
+        if let Some(count) = self.counts.get(&key) {
+            return Ok(Entered::Done(*count));
+        }
+        let counts = &mut *self.counts;
+        let mut leaf = |count| {
+            counts.insert(key, count);
+            Ok(Entered::Done(count))
+        };
+        let open = |counting| Ok(Entered::Open((key, counting)));
+        match counted {
+            Counted::Domain(domain) => match domain {
+                Domain::Boolean => leaf(2),
+                Domain::SizeInteger { bits } => leaf((1_u128 << (u32::from(*bits) + 1)) - 1),
+                Domain::Int { len, .. } => leaf(*len),
+                Domain::Option { inner, .. } => {
+                    kids.push(Counted::Domain(inner));
+                    open(Counting::Option)
+                }
+                Domain::Reference(objects) => leaf(objects.len() as u128),
+                Domain::ClockReference(references) => leaf(references.len() as u128),
+                Domain::Listed(values) => leaf(values.len() as u128),
+                Domain::Space(space) => {
+                    kids.push(Counted::Space(space));
+                    open(Counting::Same)
+                }
+                Domain::Sequence {
+                    element, min, max, ..
+                } => {
+                    kids.push(Counted::Domain(element));
+                    open(Counting::Sequence {
+                        min: *min,
+                        max: *max,
+                    })
+                }
+                Domain::Combinations {
+                    element,
+                    min,
+                    max,
+                    repeat,
+                    ..
+                } => {
+                    kids.push(Counted::Domain(element));
+                    open(Counting::Combinations {
+                        min: *min,
+                        max: *max,
+                        repeat: *repeat,
+                    })
+                }
+                Domain::Arrangements {
+                    element, min, max, ..
+                } => {
+                    kids.push(Counted::Domain(element));
+                    open(Counting::Arrangements {
+                        min: *min,
+                        max: *max,
+                    })
+                }
+                Domain::Text(text_type) => leaf(
+                    text_domain_count(text_type, self.cache)
+                        .and_then(|count| count.to_string().parse::<u128>().ok())
+                        .unwrap_or(u128::MAX),
+                ),
+            },
+            Counted::Space(space) => match space {
+                Space::Plain(domain) => {
+                    kids.push(Counted::Domain(domain));
+                    open(Counting::Same)
+                }
+                Space::Enum(values) => leaf(values.len() as u128),
+                Space::Union(members) => {
+                    kids.extend(
+                        members
+                            .iter()
+                            .flat_map(|(_, positions)| positions.iter().map(Counted::Space)),
+                    );
+                    open(Counting::Union(
+                        members
+                            .iter()
+                            .map(|(_, positions)| positions.len())
+                            .collect(),
+                    ))
+                }
+                Space::Composite { fields, .. } => {
+                    kids.extend(fields.iter().map(|(_, space)| Counted::Space(space)));
+                    open(Counting::Composite(
+                        fields.iter().map(|(optional, _)| *optional).collect(),
+                    ))
+                }
+            },
         }
     }
 
-    /// The value at `index`; `None` past the end.
-    fn nth(&self, index: u128) -> Option<Value> {
-        match self {
-            Self::Plain(domain) => domain.nth(index),
-            Self::Enum(values) => values.get(usize::try_from(index).ok()?).cloned(),
-            Self::Union(members) => {
+    fn exit(
+        &mut self,
+        (key, counting): ((bool, usize), Counting),
+        kids: &mut [u128],
+    ) -> Result<u128, Infallible> {
+        let first = kids.first().copied().unwrap_or(0);
+        let count = match counting {
+            Counting::Same => first,
+            Counting::Option => first.saturating_add(1),
+            Counting::Sequence { min, max } => (min..=max).fold(0u128, |total, length| {
+                total.saturating_add(power(first, length))
+            }),
+            Counting::Combinations { min, max, repeat } => (min..=max)
+                .fold(0u128, |total, count| {
+                    total.saturating_add(combinations(first, u128::from(count), repeat))
+                }),
+            Counting::Arrangements { min, max } => (min..=max).fold(0u128, |total, length| {
+                total.saturating_add(arrangements(first, u128::from(length)))
+            }),
+            Counting::Union(members) => {
+                let mut kids = kids.iter();
+                members.into_iter().fold(0u128, |total, positions| {
+                    total.saturating_add(
+                        kids.by_ref()
+                            .take(positions)
+                            .fold(1u128, |product, count| product.saturating_mul(*count)),
+                    )
+                })
+            }
+            Counting::Composite(optional) => {
+                optional
+                    .iter()
+                    .zip(kids.iter())
+                    .fold(1u128, |total, (optional, count)| {
+                        total.saturating_mul(count.saturating_add(u128::from(*optional)))
+                    })
+            }
+        };
+        self.counts.insert(key, count);
+        Ok(count)
+    }
+}
+
+/// How many values `counted` holds, saturating at `u128::MAX`.
+fn count(counted: Counted<'_>, cache: &mut TextCache) -> u128 {
+    count_with(counted, cache, &mut Counts::new())
+}
+
+/// [`count`], reusing and extending `counts` while the counted nodes stay
+/// borrowed, so counting a node and then each of its children is linear.
+fn count_with(counted: Counted<'_>, cache: &mut TextCache, counts: &mut Counts) -> u128 {
+    let Ok(count) = fold(
+        &mut Counter {
+            cache,
+            counts,
+            counted: PhantomData,
+        },
+        counted,
+    );
+    count
+}
+
+/// A domain or a space, and the index of the value [`unrank`] is asked for.
+#[derive(Clone, Copy)]
+enum Ranked<'d> {
+    Domain(&'d Domain, u128),
+    Space(&'d Space, u128),
+}
+
+/// What an open [`Ranked`] keeps until its children's values are built.
+enum Ranking<'d> {
+    /// The value of the one child.
+    Same,
+    /// A present option of this payload type.
+    Option(&'d ValueType),
+    /// A collection of this type, one child per element in order.
+    Collection(&'d CollectionType),
+    /// A union value of this member, one child per position in order.
+    Union(&'d UnionMember),
+    /// A record or tuple of this declaration; for each slot in slot order,
+    /// whether it is present (and so has the next child).
+    Composite {
+        declaration: &'d NodeKey,
+        present: Vec<bool>,
+    },
+}
+
+/// A value past the end of a domain or space; the whole unranking is `None`.
+struct PastEnd;
+
+/// Unranks values of domains and spaces on the heap stack of [`fold`]. Every
+/// failure is `None` for the whole value. The child indices of a node are
+/// computed from the node's index and the children's counts alone, before
+/// any child is unranked.
+struct Unranker<'c, 'd> {
+    cache: &'c mut TextCache,
+    /// The counts of the nodes below the root, all borrowed for `'d`.
+    counts: Counts,
+    ranked: PhantomData<Ranked<'d>>,
+}
+
+impl<'d> Unranker<'_, 'd> {
+    fn domain(
+        &mut self,
+        domain: &'d Domain,
+        index: u128,
+        kids: &mut Kids<'_, '_, Ranked<'d>>,
+    ) -> Result<Entered<Ranking<'d>, Value>, PastEnd> {
+        let leaf = |value: Option<Value>| value.map(Entered::Done).ok_or(PastEnd);
+        let index_usize = || usize::try_from(index).map_err(|_| PastEnd);
+        match domain {
+            Domain::Boolean => leaf(match index {
+                0 => Some(Value::Boolean(false)),
+                1 => Some(Value::Boolean(true)),
+                _ => None,
+            }),
+            Domain::SizeInteger { bits } => leaf(size_integer_nth(*bits, index)),
+            Domain::Int { lower, len } => {
+                if index >= *len {
+                    return Err(PastEnd);
+                }
+                let offset = u64::try_from(index).map_err(|_| PastEnd)?;
+                leaf(Some(Value::Integer(lower.add(&Integer::from(offset)))))
+            }
+            Domain::Option {
+                payload_type,
+                inner,
+            } => match index.checked_sub(1) {
+                None => leaf(Some(OptionValue::none(payload_type.clone()))),
+                Some(payload) => {
+                    kids.push(Ranked::Domain(inner, payload));
+                    Ok(Entered::Open(Ranking::Option(payload_type)))
+                }
+            },
+            Domain::Reference(objects) => {
+                leaf(objects.get(index_usize()?).cloned().map(Value::Reference))
+            }
+            Domain::ClockReference(references) => leaf(
+                references
+                    .get(index_usize()?)
+                    .cloned()
+                    .map(Value::ClockReference),
+            ),
+            Domain::Listed(values) => leaf(values.get(index_usize()?).cloned()),
+            Domain::Space(space) => {
+                kids.push(Ranked::Space(space, index));
+                Ok(Entered::Open(Ranking::Same))
+            }
+            Domain::Sequence {
+                collection,
+                element,
+                min,
+                max,
+            } => {
+                let base = count_with(Counted::Domain(element), self.cache, &mut self.counts);
                 let mut remaining = index;
-                for (member, positions) in members {
-                    let count = positions
-                        .iter()
-                        .fold(1u128, |product, space| product.saturating_mul(space.len()));
-                    if remaining >= count {
-                        remaining -= count;
+                for length in *min..=*max {
+                    let count = power(base, length);
+                    if remaining < count {
+                        let mut digits = Vec::new();
+                        for _ in 0..length {
+                            digits.push(remaining % base);
+                            remaining /= base;
+                        }
+                        digits.reverse();
+                        kids.extend(
+                            digits
+                                .into_iter()
+                                .map(|digit| Ranked::Domain(element, digit)),
+                        );
+                        return Ok(Entered::Open(Ranking::Collection(collection)));
+                    }
+                    remaining -= count;
+                }
+                Err(PastEnd)
+            }
+            Domain::Combinations {
+                collection,
+                element,
+                min,
+                max,
+                repeat,
+            } => {
+                let base = count_with(Counted::Domain(element), self.cache, &mut self.counts);
+                let mut remaining = index;
+                for count in *min..=*max {
+                    let count = u128::from(count);
+                    let total = combinations(base, count, *repeat);
+                    if remaining >= total {
+                        remaining -= total;
                         continue;
                     }
-                    let digits = product_digits(remaining, positions.iter().map(Self::len))?;
-                    let payload = positions
-                        .iter()
-                        .zip(digits)
-                        .map(|(space, digit)| space.nth(digit))
-                        .collect::<Option<Vec<_>>>()?;
-                    return Some(UnionValue::from_admitted(member.clone(), payload));
+                    // Unrank the ascending index combination: each position
+                    // takes the least index whose completions cover
+                    // `remaining`.
+                    let mut indices = Vec::new();
+                    let mut least = 0u128;
+                    for position in 0..count {
+                        let left = count - position - 1;
+                        let mut candidate = least;
+                        loop {
+                            if candidate >= base {
+                                return Err(PastEnd);
+                            }
+                            let after = if *repeat { candidate } else { candidate + 1 };
+                            let completions = combinations(base - after, left, *repeat);
+                            if remaining < completions {
+                                break;
+                            }
+                            remaining -= completions;
+                            candidate += 1;
+                        }
+                        indices.push(candidate);
+                        least = if *repeat { candidate } else { candidate + 1 };
+                    }
+                    kids.extend(
+                        indices
+                            .into_iter()
+                            .map(|digit| Ranked::Domain(element, digit)),
+                    );
+                    return Ok(Entered::Open(Ranking::Collection(collection)));
                 }
-                None
+                Err(PastEnd)
             }
-            Self::Composite {
+            Domain::Arrangements {
+                collection,
+                element,
+                min,
+                max,
+            } => {
+                let base = count_with(Counted::Domain(element), self.cache, &mut self.counts);
+                let mut remaining = index;
+                for length in *min..=*max {
+                    let length = u128::from(length);
+                    let total = arrangements(base, length);
+                    if remaining >= total {
+                        remaining -= total;
+                        continue;
+                    }
+                    // Each position takes the least unused element whose
+                    // completions cover `remaining`.
+                    let mut used: Vec<u128> = Vec::new();
+                    for position in 0..length {
+                        let block = arrangements(base - position - 1, length - position - 1);
+                        // The `rank`-th unused index, counting past the
+                        // used ones (kept ascending).
+                        let mut digit = remaining / block;
+                        remaining %= block;
+                        for taken in &used {
+                            if *taken <= digit {
+                                digit += 1;
+                            }
+                        }
+                        used.push(digit);
+                        used.sort_unstable();
+                        kids.push(Ranked::Domain(element, digit));
+                    }
+                    return Ok(Entered::Open(Ranking::Collection(collection)));
+                }
+                Err(PastEnd)
+            }
+            Domain::Text(text_type) => {
+                let index = Integer::from_str(&index.to_string()).map_err(|_| PastEnd)?;
+                leaf(
+                    text_unrank(text_type, &index, self.cache)
+                        .and_then(|text| admitted_text_value(text_type, &text)),
+                )
+            }
+        }
+    }
+
+    fn space(
+        &mut self,
+        space: &'d Space,
+        index: u128,
+        kids: &mut Kids<'_, '_, Ranked<'d>>,
+    ) -> Result<Entered<Ranking<'d>, Value>, PastEnd> {
+        match space {
+            Space::Plain(domain) => {
+                kids.push(Ranked::Domain(domain, index));
+                Ok(Entered::Open(Ranking::Same))
+            }
+            Space::Enum(values) => usize::try_from(index)
+                .ok()
+                .and_then(|index| values.get(index))
+                .cloned()
+                .map(Entered::Done)
+                .ok_or(PastEnd),
+            Space::Union(members) => {
+                let mut remaining = index;
+                for (member, positions) in members {
+                    let counts: Vec<u128> = positions
+                        .iter()
+                        .map(|space| {
+                            count_with(Counted::Space(space), self.cache, &mut self.counts)
+                        })
+                        .collect();
+                    let total = counts
+                        .iter()
+                        .fold(1u128, |product, count| product.saturating_mul(*count));
+                    if remaining >= total {
+                        remaining -= total;
+                        continue;
+                    }
+                    let digits = product_digits(remaining, counts.into_iter()).ok_or(PastEnd)?;
+                    kids.extend(
+                        positions
+                            .iter()
+                            .zip(digits)
+                            .map(|(space, digit)| Ranked::Space(space, digit)),
+                    );
+                    return Ok(Entered::Open(Ranking::Union(member)));
+                }
+                Err(PastEnd)
+            }
+            Space::Composite {
                 declaration,
                 fields,
                 order,
             } => {
-                if index >= self.len() {
-                    return None;
+                if index >= count_with(Counted::Space(space), self.cache, &mut self.counts) {
+                    return Err(PastEnd);
                 }
                 let mut remaining = index;
-                let mut slots: Vec<Option<FieldValue>> = vec![None; fields.len()];
+                // Per slot: `None` unset, `Some(None)` absent,
+                // `Some(Some((space, index)))` present.
+                let mut slots: Vec<Option<Option<(&'d Space, u128)>>> = vec![None; fields.len()];
                 for slot in order.iter().rev() {
-                    let (optional, space) = fields.get(*slot)?;
-                    let radix = space.len().saturating_add(u128::from(*optional));
-                    let digit = remaining.checked_rem(radix)?;
-                    remaining = remaining.checked_div(radix)?;
-                    *slots.get_mut(*slot)? = Some(match (optional, digit.checked_sub(1)) {
-                        (true, None) => FieldValue::Absent,
-                        (true, Some(inner)) => FieldValue::Present(space.nth(inner)?),
-                        (false, _) => FieldValue::Present(space.nth(digit)?),
-                    });
+                    let (optional, space) = fields.get(*slot).ok_or(PastEnd)?;
+                    let radix = count_with(Counted::Space(space), self.cache, &mut self.counts)
+                        .saturating_add(u128::from(*optional));
+                    let digit = remaining.checked_rem(radix).ok_or(PastEnd)?;
+                    remaining = remaining.checked_div(radix).ok_or(PastEnd)?;
+                    *slots.get_mut(*slot).ok_or(PastEnd)? =
+                        Some(match (optional, digit.checked_sub(1)) {
+                            (true, None) => None,
+                            (true, Some(inner)) => Some((space, inner)),
+                            (false, _) => Some((space, digit)),
+                        });
                 }
-                let slots = slots.into_iter().collect::<Option<Vec<_>>>()?;
-                Some(from_admitted_slots(
-                    declaration.clone(),
-                    slots.into_boxed_slice(),
-                ))
+                let slots = slots
+                    .into_iter()
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or(PastEnd)?;
+                let present = slots.iter().map(Option::is_some).collect();
+                kids.extend(
+                    slots
+                        .into_iter()
+                        .flatten()
+                        .map(|(space, index)| Ranked::Space(space, index)),
+                );
+                Ok(Entered::Open(Ranking::Composite {
+                    declaration,
+                    present,
+                }))
             }
         }
     }
+}
+
+impl<'d> Fold for Unranker<'_, 'd> {
+    type Node = Ranked<'d>;
+    type Frame = Ranking<'d>;
+    type Out = Value;
+    type Err = PastEnd;
+
+    fn enter(
+        &mut self,
+        ranked: Ranked<'d>,
+        kids: &mut Kids<'_, '_, Ranked<'d>>,
+    ) -> Result<Entered<Ranking<'d>, Value>, PastEnd> {
+        match ranked {
+            Ranked::Domain(domain, index) => self.domain(domain, index, kids),
+            Ranked::Space(space, index) => self.space(space, index, kids),
+        }
+    }
+
+    fn exit(&mut self, ranking: Ranking<'d>, kids: &mut [Value]) -> Result<Value, PastEnd> {
+        let mut values = kids
+            .iter_mut()
+            .map(|kid| std::mem::replace(kid, Value::Boolean(false)));
+        Ok(match ranking {
+            Ranking::Same => values.next().ok_or(PastEnd)?,
+            Ranking::Option(payload_type) => OptionValue::from_admitted(
+                payload_type.clone(),
+                Some(values.next().ok_or(PastEnd)?),
+            ),
+            Ranking::Collection(collection) => from_admitted(collection.clone(), values.collect()),
+            Ranking::Union(member) => UnionValue::from_admitted(member.clone(), values.collect()),
+            Ranking::Composite {
+                declaration,
+                present,
+            } => {
+                let slots = present
+                    .into_iter()
+                    .map(|present| {
+                        if present {
+                            values.next().map(FieldValue::Present).ok_or(PastEnd)
+                        } else {
+                            Ok(FieldValue::Absent)
+                        }
+                    })
+                    .collect::<Result<Vec<_>, PastEnd>>()?;
+                from_admitted_slots(declaration.clone(), slots.into_boxed_slice())
+            }
+        })
+    }
+}
+
+/// The value at the index `ranked` names; `None` past the end.
+fn unrank(ranked: Ranked<'_>, cache: &mut TextCache) -> Option<Value> {
+    fold(
+        &mut Unranker {
+            cache,
+            counts: Counts::new(),
+            ranked: PhantomData,
+        },
+        ranked,
+    )
+    .ok()
 }
 
 /// Whether `value_type` has a finite FR-120 value domain ([`Domain::of`]).
@@ -358,14 +1272,9 @@ pub(crate) fn finite(value_type: &ValueType, types: &TypeEnvironment) -> bool {
 /// fields (ADR-027 ST-11: the records of a template's attempt type).
 pub(crate) fn enumerable_in(value_type: &ValueType, types: &TypeEnvironment) -> bool {
     match value_type {
-        ValueType::Composite(_) | ValueType::Enum(_) => Space::of(
-            value_type,
-            &[],
-            types,
-            &RecordOrders::new(),
-            &mut Vec::new(),
-        )
-        .is_some(),
+        ValueType::Composite(_) | ValueType::Enum(_) => {
+            Space::of(value_type, &[], types, &RecordOrders::new()).is_some()
+        }
         other => enumerable(other),
     }
 }
@@ -375,22 +1284,65 @@ pub(crate) fn enumerable_in(value_type: &ValueType, types: &TypeEnvironment) -> 
 /// `value_type` this module cannot enumerate; the type's own path when no
 /// leaf is to blame.
 pub(crate) fn unenumerable_paths(value_type: &ValueType, types: &TypeEnvironment) -> Vec<Vec<u32>> {
-    fn walk(
-        value_type: &ValueType,
-        types: &TypeEnvironment,
-        path: &mut Vec<u32>,
-        visiting: &mut Vec<NodeKey>,
-        found: &mut Vec<Vec<u32>>,
-    ) {
+    let mut paths = UnenumerablePaths {
+        types,
+        path: Vec::new(),
+        visiting: OpenDeclarations::default(),
+        found: Vec::new(),
+    };
+    let Ok(()) = fold(&mut paths, (value_type, None));
+    let mut found = paths.found;
+    if found.is_empty() && !enumerable_in(value_type, types) {
+        found.push(Vec::new());
+    }
+    found
+}
+
+/// The pre-order walk of [`unenumerable_paths`] on the heap stack of
+/// [`fold`]: a node is a member type and its child index in its composite
+/// (none for the root); `path` and `visiting` hold the current path.
+struct UnenumerablePaths<'t> {
+    types: &'t TypeEnvironment,
+    path: Vec<u32>,
+    visiting: OpenDeclarations,
+    found: Vec<Vec<u32>>,
+}
+
+impl UnenumerablePaths<'_> {
+    /// Leave a node entered at child `index`.
+    fn leave(&mut self, index: Option<u32>) {
+        if index.is_some() {
+            self.path.pop();
+        }
+    }
+}
+
+impl<'t> Fold for UnenumerablePaths<'t> {
+    type Node = (&'t ValueType, Option<u32>);
+    /// The child index the open composite was entered at.
+    type Frame = Option<u32>;
+    type Out = ();
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        (value_type, index): (&'t ValueType, Option<u32>),
+        kids: &mut Kids<'_, '_, (&'t ValueType, Option<u32>)>,
+    ) -> Result<Entered<Option<u32>, ()>, Infallible> {
+        if let Some(index) = index {
+            self.path.push(index);
+        }
         match value_type {
             ValueType::Enum(_) => {}
             ValueType::Composite(declaration) => {
-                if visiting.contains(declaration) {
-                    return;
+                if self.visiting.contains(declaration) {
+                    self.leave(index);
+                    return Ok(Entered::Done(()));
                 }
-                let Some(declared) = types.composite(declaration.clone()) else {
-                    found.push(path.clone());
-                    return;
+                let Some(declared) = self.types.composite(declaration.clone()) else {
+                    self.found.push(self.path.clone());
+                    self.leave(index);
+                    return Ok(Entered::Done(()));
                 };
                 let members: Vec<&ValueType> = match declared.shape() {
                     CompositeShape::Record(fields) => {
@@ -402,36 +1354,30 @@ pub(crate) fn unenumerable_paths(value_type: &ValueType, types: &TypeEnvironment
                         .flat_map(UnionMemberDeclaration::positions)
                         .collect(),
                 };
-                visiting.push(declaration.clone());
-                for (index, member) in members.into_iter().enumerate() {
-                    let Ok(index) = u32::try_from(index) else {
+                self.visiting.push(declaration.clone());
+                for (at, member) in members.into_iter().enumerate() {
+                    let Ok(at) = u32::try_from(at) else {
                         break;
                     };
-                    path.push(index);
-                    walk(member, types, path, visiting, found);
-                    path.pop();
+                    kids.push((member, Some(at)));
                 }
-                visiting.pop();
+                return Ok(Entered::Open(index));
             }
             other => {
-                if Domain::of(other, &[], types, &RecordOrders::new()).is_none() {
-                    found.push(path.clone());
+                if Domain::of(other, &[], self.types, &RecordOrders::new()).is_none() {
+                    self.found.push(self.path.clone());
                 }
             }
         }
+        self.leave(index);
+        Ok(Entered::Done(()))
     }
-    let mut found = Vec::new();
-    walk(
-        value_type,
-        types,
-        &mut Vec::new(),
-        &mut Vec::new(),
-        &mut found,
-    );
-    if found.is_empty() && !enumerable_in(value_type, types) {
-        found.push(Vec::new());
+
+    fn exit(&mut self, index: Option<u32>, _: &mut [()]) -> Result<(), Infallible> {
+        self.visiting.pop();
+        self.leave(index);
+        Ok(())
     }
-    found
 }
 
 /// Every value of the composite type `value_type`, in index order; `charge`
@@ -455,14 +1401,9 @@ pub(super) fn composite_values_with_clock_references<E>(
     orders: &RecordOrders,
     mut charge: impl FnMut() -> Result<(), E>,
 ) -> Result<Option<Vec<Value>>, E> {
-    let Some(space) = Space::of_with_clock_references(
-        value_type,
-        objects,
-        clock_references,
-        types,
-        orders,
-        &mut Vec::new(),
-    ) else {
+    let Some(space) =
+        Space::of_with_clock_references(value_type, objects, clock_references, types, orders)
+    else {
         return Ok(None);
     };
     let mut values = Vec::new();
@@ -547,6 +1488,15 @@ pub(super) enum Domain {
     Space(Box<Space>),
 }
 
+impl Drop for Domain {
+    /// Drops the nested domains and spaces from a heap stack, so a domain of
+    /// any depth drops on a small fixed native stack.
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, take_domain_children);
+    }
+}
+
 impl Domain {
     /// The domain of `value_type`, where a `Reference<T>` ranges over the
     /// members of `objects` whose most-specific type conforms to `T`.
@@ -567,102 +1517,10 @@ impl Domain {
         types: &TypeEnvironment,
         orders: &RecordOrders,
     ) -> Option<Self> {
-        match value_type {
-            ValueType::Boolean => Some(Self::Boolean),
-            ValueType::Text(text_type) => Some(Self::Text(*text_type)),
-            ValueType::Int(interval) => {
-                let span = interval.upper().sub(interval.lower()).add(&Integer::one());
-                Some(Self::Int {
-                    lower: interval.lower().clone(),
-                    len: span.to_u64().map_or(u128::MAX, u128::from),
-                })
-            }
-            ValueType::Option(payload) => Some(Self::Option {
-                payload_type: (**payload).clone(),
-                inner: Box::new(Self::of_with_clock_references(
-                    payload,
-                    objects,
-                    clock_references,
-                    types,
-                    orders,
-                )?),
-            }),
-            // FR-120 "Applications" (STD-508): an enum, a record or tuple
-            // whose components all have a finite domain, the first declared
-            // most significant, and a model-variant union whose payload
-            // positions all have one; a clock component is a place, not a
-            // component of the checked value.
-            ValueType::Enum(_) | ValueType::Composite(_) => Space::of_with_clock_references(
-                value_type,
-                objects,
-                clock_references,
-                types,
-                orders,
-                &mut Vec::new(),
-            )
-            .map(|space| Self::Space(Box::new(space))),
-            // FR-106 "Clock-reference domains": the candidates are the declared
-            // clock-place identities of the admitted owners, supplied among
-            // `objects` by the model system, never derived from an owner.
-            ValueType::Reference(target)
-                if fsl_semantics::model::clock_reference::is_clock_type(target) =>
-            {
-                Some(Self::Reference(
-                    objects
-                        .iter()
-                        .filter(|object| {
-                            fsl_semantics::model::clock_reference::is_clock_type(
-                                object.object_type(),
-                            )
-                        })
-                        .cloned()
-                        .collect(),
-                ))
-            }
-            ValueType::ClockReference => Some(Self::ClockReference(clock_references.to_vec())),
-            ValueType::Reference(target) => Some(Self::Reference(
-                objects
-                    .iter()
-                    .filter(|object| types.conforms(object.object_type().clone(), target.clone()))
-                    .cloned()
-                    .collect(),
-            )),
-            // FR-120-AC-26: a sequence, set or bag with a declared maximum
-            // over a finite element, an ordered set by its arrangements.
-            ValueType::Collection(collection) => {
-                let bound = collection.bound()?;
-                let element = Box::new(Self::of_with_clock_references(
-                    collection.element(),
-                    objects,
-                    clock_references,
-                    types,
-                    orders,
-                )?);
-                let (collection, min, max) =
-                    ((**collection).clone(), bound.minimum(), bound.maximum());
-                match collection.kind() {
-                    CollectionKind::Sequence => Some(Self::Sequence {
-                        collection,
-                        element,
-                        min,
-                        max,
-                    }),
-                    CollectionKind::Set | CollectionKind::Bag => Some(Self::Combinations {
-                        repeat: collection.kind() == CollectionKind::Bag,
-                        collection,
-                        element,
-                        min,
-                        max,
-                    }),
-                    CollectionKind::OrderedSet => Some(Self::Arrangements {
-                        collection,
-                        element,
-                        min,
-                        max,
-                    }),
-                }
-            }
-            _ => None,
+        let mut builder = Builder::new(objects, clock_references, types, orders);
+        match fold(&mut builder, Want::Domain(value_type)).ok()? {
+            Built::Domain(domain) => Some(domain),
+            Built::Space(_) => None,
         }
     }
 
@@ -719,18 +1577,13 @@ impl Domain {
         types: &TypeEnvironment,
         orders: &RecordOrders,
     ) -> Option<u128> {
-        let ValueType::Map(map) = value_type else {
-            return None;
-        };
-        let bound = map.bound()?;
-        let size = |member: &ValueType| match member {
-            ValueType::Map(_) => Self::map_size(member, objects, types, orders),
-            other => Self::of(other, objects, types, orders).map(|domain| domain.len()),
-        };
-        let (keys, values) = (size(map.key())?, size(map.values())?);
-        Some(entries_size(keys, values, bound.minimum(), bound.maximum()))
+        Self::map_size_with_clock_references(value_type, objects, &[], types, orders)
     }
 
+    /// [`Self::map_size`] over `clock_references` as well. A map nested as
+    /// the value type of a map is counted in one loop down the chain of
+    /// value types and then back up. A map key type never nests another
+    /// type (`MapType::new` refuses one), so a key is counted as a domain.
     pub(super) fn map_size_with_clock_references(
         value_type: &ValueType,
         objects: &[ObjectReference],
@@ -738,249 +1591,88 @@ impl Domain {
         types: &TypeEnvironment,
         orders: &RecordOrders,
     ) -> Option<u128> {
+        let size = |member: &ValueType| {
+            Self::of_with_clock_references(member, objects, clock_references, types, orders)
+                .map(|domain| domain.len())
+        };
         let ValueType::Map(map) = value_type else {
             return None;
         };
-        let bound = map.bound()?;
-        let size = |member: &ValueType| match member {
-            ValueType::Map(_) => Self::map_size_with_clock_references(
-                member,
-                objects,
-                clock_references,
-                types,
-                orders,
-            ),
-            other => {
-                Self::of_with_clock_references(other, objects, clock_references, types, orders)
-                    .map(|domain| domain.len())
+        let mut map: &MapType = map;
+        // Per map from the outermost: its key count and its entry bound.
+        let mut levels = Vec::new();
+        let values = loop {
+            let bound = map.bound()?;
+            levels.push((size(map.key())?, bound.minimum(), bound.maximum()));
+            match map.values() {
+                ValueType::Map(inner) => map = inner,
+                other => break size(other)?,
             }
         };
-        let (keys, values) = (size(map.key())?, size(map.values())?);
-        Some(entries_size(keys, values, bound.minimum(), bound.maximum()))
+        Some(
+            levels
+                .into_iter()
+                .rev()
+                .fold(values, |values, (keys, min, max)| {
+                    entries_size(keys, values, min, max)
+                }),
+        )
     }
 
     /// How many values the domain holds, saturating at `u128::MAX`.
     pub(super) fn len(&self) -> u128 {
-        match self {
-            Self::Boolean => 2,
-            Self::SizeInteger { bits } => (1_u128 << (u32::from(*bits) + 1)) - 1,
-            Self::Int { len, .. } => *len,
-            Self::Option { inner, .. } => inner.len().saturating_add(1),
-            Self::Reference(objects) => objects.len() as u128,
-            Self::ClockReference(references) => references.len() as u128,
-            Self::Listed(values) => values.len() as u128,
-            Self::Space(space) => space.len(),
-            Self::Sequence {
-                element, min, max, ..
-            } => {
-                let base = element.len();
-                (*min..=*max).fold(0u128, |total, length| {
-                    total.saturating_add(power(base, length))
-                })
-            }
-            Self::Combinations {
-                element,
-                min,
-                max,
-                repeat,
-                ..
-            } => {
-                let base = element.len();
-                (*min..=*max).fold(0u128, |total, count| {
-                    total.saturating_add(combinations(base, u128::from(count), *repeat))
-                })
-            }
-            Self::Arrangements {
-                element, min, max, ..
-            } => {
-                let base = element.len();
-                (*min..=*max).fold(0u128, |total, length| {
-                    total.saturating_add(arrangements(base, u128::from(length)))
-                })
-            }
-            Self::Text(text_type) => text_domain_count(text_type)
-                .and_then(|count| count.to_string().parse::<u128>().ok())
-                .unwrap_or(u128::MAX),
-        }
+        self.len_with_cache(&mut TextCache::default())
+    }
+
+    #[implements("FR-752-AC-9", "FR-752-AC-10")]
+    pub(super) fn len_with_cache(&self, cache: &mut TextCache) -> u128 {
+        count(Counted::Domain(self), cache)
     }
 
     /// The value at `index`; `None` past the end.
     pub(super) fn nth(&self, index: u128) -> Option<Value> {
-        match self {
-            Self::Boolean => match index {
-                0 => Some(Value::Boolean(false)),
-                1 => Some(Value::Boolean(true)),
-                _ => None,
-            },
-            Self::SizeInteger { bits } => size_integer_nth(*bits, index),
-            Self::Int { lower, len } => {
-                if index >= *len {
-                    return None;
-                }
-                let offset = u64::try_from(index).ok()?;
-                Some(Value::Integer(lower.add(&Integer::from(offset))))
-            }
-            Self::Option {
-                payload_type,
-                inner,
-            } => match index.checked_sub(1) {
-                None => Some(OptionValue::none(payload_type.clone())),
-                Some(payload) => Some(OptionValue::from_admitted(
-                    payload_type.clone(),
-                    Some(inner.nth(payload)?),
-                )),
-            },
-            Self::Reference(objects) => objects
-                .get(usize::try_from(index).ok()?)
-                .cloned()
-                .map(Value::Reference),
-            Self::ClockReference(references) => references
-                .get(usize::try_from(index).ok()?)
-                .cloned()
-                .map(Value::ClockReference),
-            Self::Listed(values) => values.get(usize::try_from(index).ok()?).cloned(),
-            Self::Space(space) => space.nth(index),
-            Self::Sequence {
-                collection,
-                element,
-                min,
-                max,
-            } => {
-                let base = element.len();
-                let mut remaining = index;
-                for length in *min..=*max {
-                    let count = power(base, length);
-                    if remaining < count {
-                        let mut digits = Vec::new();
-                        for _ in 0..length {
-                            digits.push(remaining % base);
-                            remaining /= base;
-                        }
-                        digits.reverse();
-                        let elements = digits
-                            .into_iter()
-                            .map(|digit| element.nth(digit))
-                            .collect::<Option<Vec<Value>>>()?;
-                        return Some(from_admitted(collection.clone(), elements));
-                    }
-                    remaining -= count;
-                }
-                None
-            }
-            Self::Combinations {
-                collection,
-                element,
-                min,
-                max,
-                repeat,
-            } => {
-                let base = element.len();
-                let mut remaining = index;
-                for count in *min..=*max {
-                    let count = u128::from(count);
-                    let total = combinations(base, count, *repeat);
-                    if remaining >= total {
-                        remaining -= total;
-                        continue;
-                    }
-                    // Unrank the ascending index combination: each position
-                    // takes the least index whose completions cover
-                    // `remaining`.
-                    let mut indices = Vec::new();
-                    let mut least = 0u128;
-                    for position in 0..count {
-                        let left = count - position - 1;
-                        let mut candidate = least;
-                        loop {
-                            if candidate >= base {
-                                return None;
-                            }
-                            let after = if *repeat { candidate } else { candidate + 1 };
-                            let completions = combinations(base - after, left, *repeat);
-                            if remaining < completions {
-                                break;
-                            }
-                            remaining -= completions;
-                            candidate += 1;
-                        }
-                        indices.push(candidate);
-                        least = if *repeat { candidate } else { candidate + 1 };
-                    }
-                    let elements = indices
-                        .into_iter()
-                        .map(|digit| element.nth(digit))
-                        .collect::<Option<Vec<Value>>>()?;
-                    return Some(from_admitted(collection.clone(), elements));
-                }
-                None
-            }
-            Self::Arrangements {
-                collection,
-                element,
-                min,
-                max,
-            } => {
-                let base = element.len();
-                let mut remaining = index;
-                for length in *min..=*max {
-                    let length = u128::from(length);
-                    let total = arrangements(base, length);
-                    if remaining >= total {
-                        remaining -= total;
-                        continue;
-                    }
-                    // Each position takes the least unused element whose
-                    // completions cover `remaining`.
-                    let mut used: Vec<u128> = Vec::new();
-                    let mut elements = Vec::new();
-                    for position in 0..length {
-                        let block = arrangements(base - position - 1, length - position - 1);
-                        // The `rank`-th unused index, counting past the
-                        // used ones (kept ascending).
-                        let mut digit = remaining / block;
-                        remaining %= block;
-                        for taken in &used {
-                            if *taken <= digit {
-                                digit += 1;
-                            }
-                        }
-                        used.push(digit);
-                        used.sort_unstable();
-                        elements.push(element.nth(digit)?);
-                    }
-                    return Some(from_admitted(collection.clone(), elements));
-                }
-                None
-            }
-            Self::Text(text_type) => {
-                text_unrank(text_type, &Integer::from_str(&index.to_string()).ok()?)
-                    .and_then(|text| admitted_text_value(text_type, &text))
-            }
-        }
+        self.nth_with_cache(index, &mut TextCache::default())
+    }
+
+    #[implements("FR-752-AC-9", "FR-752-AC-10")]
+    pub(super) fn nth_with_cache(&self, index: u128, cache: &mut TextCache) -> Option<Value> {
+        unrank(Ranked::Domain(self, index), cache)
     }
 
     /// The exact number of values when this domain has a supported exact
     /// count. Text counts may exceed the machine integer used by iteration.
-    pub(super) fn exact_len(&self) -> Option<Integer> {
+
+    #[implements("FR-752-AC-9", "FR-752-AC-10")]
+    pub(super) fn exact_len_with_cache(&self, cache: &mut TextCache) -> Option<Integer> {
         match self {
-            Self::Text(text_type) => text_domain_count(text_type),
-            _ => Integer::from_str(&self.len().to_string()).ok(),
+            Self::Text(text_type) => text_domain_count(text_type, cache),
+            _ => Integer::from_str(&self.len_with_cache(cache).to_string()).ok(),
         }
     }
 
     /// The value at an exact integer index, including Text domains wider than
     /// the machine index used by finite graph enumeration.
-    pub(super) fn nth_exact(&self, index: &Integer) -> Option<Value> {
+
+    #[implements("FR-752-AC-9", "FR-752-AC-10")]
+    pub(super) fn nth_exact_with_cache(
+        &self,
+        index: &Integer,
+        cache: &mut TextCache,
+    ) -> Option<Value> {
         match self {
-            Self::Text(text_type) => {
-                text_unrank(text_type, index).and_then(|text| admitted_text_value(text_type, &text))
-            }
-            _ => self.nth(index.to_string().parse().ok()?),
+            Self::Text(text_type) => text_unrank(text_type, index, cache)
+                .and_then(|text| admitted_text_value(text_type, &text)),
+            _ => self.nth_with_cache(index.to_string().parse().ok()?, cache),
         }
     }
 
     /// The zero-based FR-120/FR-190 domain index of `value`.
     pub(super) fn index_of(&self, value: &Value) -> Option<u128> {
+        self.index_of_with_cache(value, &mut TextCache::default())
+    }
+
+    #[implements("FR-752-AC-9", "FR-752-AC-10")]
+    pub(super) fn index_of_with_cache(&self, value: &Value, cache: &mut TextCache) -> Option<u128> {
         match (self, value) {
             (Self::Boolean, Value::Boolean(false)) => Some(0),
             (Self::Boolean, Value::Boolean(true)) => Some(1),
@@ -1008,7 +1700,7 @@ impl Domain {
             }
             _ => {
                 let mut index = 0_u128;
-                while let Some(candidate) = self.nth(index) {
+                while let Some(candidate) = self.nth_with_cache(index, cache) {
                     if super::probabilistic::same_value(&candidate, value) {
                         return Some(index);
                     }
@@ -1021,7 +1713,7 @@ impl Domain {
 }
 
 /// `Integer` at the zero-based index in FR-190's size order.
-fn text_domain_count(text_type: &TextType) -> Option<Integer> {
+fn text_domain_count(text_type: &TextType, cache: &mut TextCache) -> Option<Integer> {
     let min = text_type.min();
     let max = text_type.max();
     let profile = text_type.profile();
@@ -1059,7 +1751,7 @@ fn text_domain_count(text_type: &TextType) -> Option<Integer> {
             Some(total)
         }
         filament_exact::TextProfile::Nfd | filament_exact::TextProfile::Nfkd => {
-            let table = nfd_suffix_counts(profile, max)?;
+            let table = nfd_suffix_counts(cache, profile, max)?;
             let first = usize::try_from(min).ok()?;
             let last = usize::try_from(max).ok()?;
             Some((first..=last).fold(Integer::zero(), |total, length| {
@@ -1067,7 +1759,7 @@ fn text_domain_count(text_type: &TextType) -> Option<Integer> {
             }))
         }
         filament_exact::TextProfile::Nfc | filament_exact::TextProfile::Nfkc => {
-            let table = composed_suffix_counts(profile, max)?;
+            let table = composed_suffix_counts(cache, profile, max)?;
             let first = usize::try_from(min).ok()?;
             let last = usize::try_from(max).ok()?;
             Some((first..=last).fold(Integer::zero(), |total, length| {
@@ -1077,7 +1769,7 @@ fn text_domain_count(text_type: &TextType) -> Option<Integer> {
     }
 }
 
-fn text_unrank(text_type: &TextType, index: &Integer) -> Option<String> {
+fn text_unrank(text_type: &TextType, index: &Integer, cache: &mut TextCache) -> Option<String> {
     if index.is_negative() {
         return None;
     }
@@ -1088,7 +1780,7 @@ fn text_unrank(text_type: &TextType, index: &Integer) -> Option<String> {
         let count = usize::try_from(text_type.min()).ok()?;
         return Some(std::iter::repeat_n('\0', count).collect());
     }
-    if *index >= text_domain_count(text_type)? {
+    if *index >= text_domain_count(text_type, cache)? {
         return None;
     }
     match text_type.profile() {
@@ -1196,8 +1888,8 @@ fn text_unrank(text_type: &TextType, index: &Integer) -> Option<String> {
             let mut prefix = String::new();
             let mut remaining = index.clone();
             let max = usize::try_from(text_type.max()).ok()?;
-            let table = nfd_suffix_counts(text_type.profile(), text_type.max())?;
-            let alphabet = normalized_scalar_alphabet(text_type.profile())?;
+            let table = nfd_suffix_counts(cache, text_type.profile(), text_type.max())?;
+            let alphabet = normalized_scalar_alphabet(cache, text_type.profile())?;
             let mut last_ccc = 0_u8;
             loop {
                 let length = prefix.chars().count();
@@ -1211,7 +1903,7 @@ fn text_unrank(text_type: &TextType, index: &Integer) -> Option<String> {
                     return None;
                 }
                 let mut selected = None;
-                for (character, ccc) in alphabet {
+                for (character, ccc) in alphabet.iter() {
                     if *ccc != 0 && last_ccc > *ccc {
                         continue;
                     }
@@ -1235,8 +1927,8 @@ fn text_unrank(text_type: &TextType, index: &Integer) -> Option<String> {
             }
         }
         filament_exact::TextProfile::Nfc | filament_exact::TextProfile::Nfkc => {
-            let table = composed_suffix_counts(text_type.profile(), text_type.max())?;
-            let alphabet = composed_scalar_alphabet(text_type.profile())?;
+            let table = composed_suffix_counts(cache, text_type.profile(), text_type.max())?;
+            let alphabet = composed_scalar_alphabet(cache, text_type.profile())?;
             let mut prefix = String::new();
             let mut remaining = index.clone();
             let mut starter = 0_usize;
@@ -1259,7 +1951,7 @@ fn text_unrank(text_type: &TextType, index: &Integer) -> Option<String> {
                         continue;
                     }
                     if (last_ccc == 0 || last_ccc < *ccc)
-                        && composed_pair_exists(alphabet, starter, *character)
+                        && composed_pair_exists(&alphabet, starter, *character)
                     {
                         continue;
                     }
@@ -1322,59 +2014,62 @@ fn is_normalized(profile: filament_exact::TextProfile, text: &str) -> bool {
     form.apply(text).eq(text.chars())
 }
 
-fn normalized_scalar_alphabet(
-    profile: filament_exact::TextProfile,
-) -> Option<&'static [(char, u8)]> {
-    static NFD: OnceLock<Vec<(char, u8)>> = OnceLock::new();
-    static NFKD: OnceLock<Vec<(char, u8)>> = OnceLock::new();
-    let cache = match profile {
-        filament_exact::TextProfile::Nfd => &NFD,
-        filament_exact::TextProfile::Nfkd => &NFKD,
-        _ => return None,
-    };
-    Some(cache.get_or_init(|| {
-        (0..1_112_064_u32)
-            .filter_map(|rank| {
-                let character = scalar_from_rank(rank)?;
-                is_normalized(profile, &character.to_string()).then_some((
-                    character,
-                    unicode_normalization::char::canonical_combining_class(character),
-                ))
-            })
-            .collect()
-    }))
+type DecomposedCounts = Vec<Vec<Integer>>;
+/// Each normalized scalar of a text profile's alphabet with its encoded length.
+type NormalizedAlphabet = Vec<(char, u8)>;
+type ComposedCounts = Vec<Vec<Vec<Integer>>>;
+
+#[derive(Default)]
+pub(super) struct TextCache {
+    normalized: [Option<Arc<NormalizedAlphabet>>; 2],
+    decomposed_counts: [BTreeMap<usize, Arc<DecomposedCounts>>; 2],
+    composed_tables: [Option<Arc<ComposedTextTables>>; 2],
+    composed_counts: [BTreeMap<usize, Arc<ComposedCounts>>; 2],
 }
 
-type DecomposedCounts = Vec<Vec<Integer>>;
-type ComposedCounts = Vec<Vec<Vec<Integer>>>;
-type CountCache<T> = OnceLock<Mutex<BTreeMap<usize, Arc<T>>>>;
+fn normalized_scalar_alphabet(
+    cache: &mut TextCache,
+    profile: filament_exact::TextProfile,
+) -> Option<Arc<NormalizedAlphabet>> {
+    let slot = match profile {
+        filament_exact::TextProfile::Nfd => 0,
+        filament_exact::TextProfile::Nfkd => 1,
+        _ => return None,
+    };
+    Some(Arc::clone(cache.normalized[slot].get_or_insert_with(
+        || {
+            Arc::new(
+                (0..1_112_064_u32)
+                    .filter_map(|rank| {
+                        let character = scalar_from_rank(rank)?;
+                        is_normalized(profile, &character.to_string()).then_some((
+                            character,
+                            unicode_normalization::char::canonical_combining_class(character),
+                        ))
+                    })
+                    .collect(),
+            )
+        },
+    )))
+}
 
 fn nfd_suffix_counts(
+    cache: &mut TextCache,
     profile: filament_exact::TextProfile,
     max: u64,
 ) -> Option<Arc<DecomposedCounts>> {
-    static NFD: CountCache<DecomposedCounts> = OnceLock::new();
-    static NFKD: CountCache<DecomposedCounts> = OnceLock::new();
-    let cache = match profile {
-        filament_exact::TextProfile::Nfd => &NFD,
-        filament_exact::TextProfile::Nfkd => &NFKD,
+    let slot = match profile {
+        filament_exact::TextProfile::Nfd => 0,
+        filament_exact::TextProfile::Nfkd => 1,
         _ => return None,
     };
     let max = usize::try_from(max).ok()?;
-    if max <= 4 {
-        if let Some(counts) = cache
-            .get_or_init(Default::default)
-            .lock()
-            .ok()?
-            .get(&max)
-            .cloned()
-        {
-            return Some(counts);
-        }
+    if let Some(counts) = cache.decomposed_counts[slot].get(&max) {
+        return Some(Arc::clone(counts));
     }
-    let alphabet = normalized_scalar_alphabet(profile)?;
+    let alphabet = normalized_scalar_alphabet(cache, profile)?;
     let mut by_ccc = [0_u64; 256];
-    for (_, ccc) in alphabet {
+    for (_, ccc) in alphabet.iter() {
         by_ccc[usize::from(*ccc)] = by_ccc[usize::from(*ccc)].saturating_add(1);
     }
     let mut counts = vec![vec![Integer::zero(); 256]; max.saturating_add(1)];
@@ -1394,13 +2089,7 @@ fn nfd_suffix_counts(
         }
     }
     let counts = Arc::new(counts);
-    if max <= 4 {
-        cache
-            .get_or_init(Default::default)
-            .lock()
-            .ok()?
-            .insert(max, counts.clone());
-    }
+    cache.decomposed_counts[slot].insert(max, Arc::clone(&counts));
     Some(counts)
 }
 
@@ -1415,88 +2104,89 @@ struct ComposedTextTables {
 }
 
 fn composed_scalar_alphabet(
+    cache: &mut TextCache,
     profile: filament_exact::TextProfile,
-) -> Option<&'static ComposedTextTables> {
-    static NFC: OnceLock<ComposedTextTables> = OnceLock::new();
-    static NFKC: OnceLock<ComposedTextTables> = OnceLock::new();
-    let cache = match profile {
-        filament_exact::TextProfile::Nfc => &NFC,
-        filament_exact::TextProfile::Nfkc => &NFKC,
+) -> Option<Arc<ComposedTextTables>> {
+    let slot = match profile {
+        filament_exact::TextProfile::Nfc => 0,
+        filament_exact::TextProfile::Nfkc => 1,
         _ => return None,
     };
-    Some(cache.get_or_init(|| {
-        use unicode_normalization::char::{
-            canonical_combining_class, compose, decompose_canonical,
-        };
-
-        let alphabet: Vec<(char, u8)> = (0..1_112_064_u32)
-            .filter_map(|rank| {
-                let character = scalar_from_rank(rank)?;
-                is_normalized(profile, &character.to_string())
-                    .then_some((character, canonical_combining_class(character)))
-            })
-            .collect();
-        let members: std::collections::BTreeSet<char> =
-            alphabet.iter().map(|(character, _)| *character).collect();
-        let mut compositions = BTreeMap::<char, Vec<char>>::new();
-        for (output, _) in &alphabet {
-            let mut decomposition = Vec::new();
-            decompose_canonical(*output, |character| decomposition.push(character));
-            let Some(mut starter) = decomposition.first().copied() else {
-                continue;
+    Some(Arc::clone(cache.composed_tables[slot].get_or_insert_with(
+        || {
+            use unicode_normalization::char::{
+                canonical_combining_class, compose, decompose_canonical,
             };
-            for character in decomposition.into_iter().skip(1) {
-                if let Some(composed) = compose(starter, character) {
-                    if members.contains(&character) {
-                        compositions.entry(starter).or_default().push(character);
+
+            let alphabet: Vec<(char, u8)> = (0..1_112_064_u32)
+                .filter_map(|rank| {
+                    let character = scalar_from_rank(rank)?;
+                    is_normalized(profile, &character.to_string())
+                        .then_some((character, canonical_combining_class(character)))
+                })
+                .collect();
+            let members: std::collections::BTreeSet<char> =
+                alphabet.iter().map(|(character, _)| *character).collect();
+            let mut compositions = BTreeMap::<char, Vec<char>>::new();
+            for (output, _) in &alphabet {
+                let mut decomposition = Vec::new();
+                decompose_canonical(*output, |character| decomposition.push(character));
+                let Some(mut starter) = decomposition.first().copied() else {
+                    continue;
+                };
+                for character in decomposition.into_iter().skip(1) {
+                    if let Some(composed) = compose(starter, character) {
+                        if members.contains(&character) {
+                            compositions.entry(starter).or_default().push(character);
+                        }
+                        starter = composed;
+                    } else if canonical_combining_class(character) == 0 {
+                        starter = character;
                     }
-                    starter = composed;
-                } else if canonical_combining_class(character) == 0 {
-                    starter = character;
                 }
             }
-        }
-        for candidates in compositions.values_mut() {
-            candidates.sort_unstable();
-            candidates.dedup();
-        }
-        compositions.retain(|_, candidates| !candidates.is_empty());
-        let starters: Vec<char> = compositions.keys().copied().collect();
-        let state_of = |character: char| {
-            starters
-                .binary_search(&character)
-                .map_or(0, |index| index + 1)
-        };
-        let mut by_ccc = [0_u64; 256];
-        let mut by_starter = vec![0_u64; starters.len() + 1];
-        let alphabet = alphabet
-            .into_iter()
-            .map(|(character, ccc)| {
-                by_ccc[usize::from(ccc)] = by_ccc[usize::from(ccc)].saturating_add(1);
-                let next_starter = if ccc == 0 { state_of(character) } else { 0 };
-                if ccc == 0 {
-                    by_starter[next_starter] = by_starter[next_starter].saturating_add(1);
-                }
-                (character, ccc, next_starter)
+            for candidates in compositions.values_mut() {
+                candidates.sort_unstable();
+                candidates.dedup();
+            }
+            compositions.retain(|_, candidates| !candidates.is_empty());
+            let starters: Vec<char> = compositions.keys().copied().collect();
+            let state_of = |character: char| {
+                starters
+                    .binary_search(&character)
+                    .map_or(0, |index| index + 1)
+            };
+            let mut by_ccc = [0_u64; 256];
+            let mut by_starter = vec![0_u64; starters.len() + 1];
+            let alphabet = alphabet
+                .into_iter()
+                .map(|(character, ccc)| {
+                    by_ccc[usize::from(ccc)] = by_ccc[usize::from(ccc)].saturating_add(1);
+                    let next_starter = if ccc == 0 { state_of(character) } else { 0 };
+                    if ccc == 0 {
+                        by_starter[next_starter] = by_starter[next_starter].saturating_add(1);
+                    }
+                    (character, ccc, next_starter)
+                })
+                .collect();
+            let ccc_values: Vec<u8> = (0..=u8::MAX)
+                .filter(|ccc| by_ccc[usize::from(*ccc)] > 0)
+                .collect();
+            let mut ccc_indexes = [0_usize; 256];
+            for (index, ccc) in ccc_values.iter().copied().enumerate() {
+                ccc_indexes[usize::from(ccc)] = index;
+            }
+            Arc::new(ComposedTextTables {
+                alphabet,
+                starters,
+                compositions,
+                by_ccc,
+                ccc_values,
+                ccc_indexes,
+                by_starter,
             })
-            .collect();
-        let ccc_values: Vec<u8> = (0..=u8::MAX)
-            .filter(|ccc| by_ccc[usize::from(*ccc)] > 0)
-            .collect();
-        let mut ccc_indexes = [0_usize; 256];
-        for (index, ccc) in ccc_values.iter().copied().enumerate() {
-            ccc_indexes[usize::from(ccc)] = index;
-        }
-        ComposedTextTables {
-            alphabet,
-            starters,
-            compositions,
-            by_ccc,
-            ccc_values,
-            ccc_indexes,
-            by_starter,
-        }
-    }))
+        },
+    )))
 }
 
 fn composed_pair_exists(tables: &ComposedTextTables, starter: usize, following: char) -> bool {
@@ -1509,29 +2199,20 @@ fn composed_pair_exists(tables: &ComposedTextTables, starter: usize, following: 
 }
 
 fn composed_suffix_counts(
+    cache: &mut TextCache,
     profile: filament_exact::TextProfile,
     max: u64,
 ) -> Option<Arc<ComposedCounts>> {
-    static NFC: CountCache<ComposedCounts> = OnceLock::new();
-    static NFKC: CountCache<ComposedCounts> = OnceLock::new();
-    let cache = match profile {
-        filament_exact::TextProfile::Nfc => &NFC,
-        filament_exact::TextProfile::Nfkc => &NFKC,
+    let slot = match profile {
+        filament_exact::TextProfile::Nfc => 0,
+        filament_exact::TextProfile::Nfkc => 1,
         _ => return None,
     };
     let max = usize::try_from(max).ok()?;
-    if max <= 4 {
-        if let Some(counts) = cache
-            .get_or_init(Default::default)
-            .lock()
-            .ok()?
-            .get(&max)
-            .cloned()
-        {
-            return Some(counts);
-        }
+    if let Some(counts) = cache.composed_counts[slot].get(&max) {
+        return Some(Arc::clone(counts));
     }
-    let tables = composed_scalar_alphabet(profile)?;
+    let tables = composed_scalar_alphabet(cache, profile)?;
     let states = tables.starters.len() + 1;
     let mut counts =
         vec![vec![vec![Integer::zero(); tables.ccc_values.len()]; states]; max.saturating_add(1)];
@@ -1593,13 +2274,7 @@ fn composed_suffix_counts(
         }
     }
     let counts = Arc::new(counts);
-    if max <= 4 {
-        cache
-            .get_or_init(Default::default)
-            .lock()
-            .ok()?
-            .insert(max, counts.clone());
-    }
+    cache.composed_counts[slot].insert(max, Arc::clone(&counts));
     Some(counts)
 }
 
@@ -1676,44 +2351,8 @@ fn entries_size(keys: u128, values: u128, min: u64, max: u64) -> u128 {
     total
 }
 
-/// The number of `length`-element sequences of distinct values drawn from
-/// `base` values, P(`base`, `length`), saturating at `u128::MAX`; 0 when
-/// `length` exceeds `base`.
-fn arrangements(base: u128, length: u128) -> u128 {
-    if length > base {
-        return 0;
-    }
-    (0..length)
-        .try_fold(1u128, |total, step| total.checked_mul(base - step))
-        .unwrap_or(u128::MAX)
-}
-
-/// The number of `count`-element subsets of `base` values, or of
-/// `count`-element multisets when `repeat`, saturating at `u128::MAX`.
-fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
-    let pool = if repeat {
-        match (base + count).checked_sub(1) {
-            Some(pool) => pool,
-            None => return u128::from(count == 0),
-        }
-    } else {
-        base
-    };
-    if count > pool {
-        return 0;
-    }
-    let count = count.min(pool - count);
-    let mut total = 1u128;
-    for step in 0..count {
-        // Exact at every step: the product of `step + 1` consecutive
-        // integers is divisible by `(step + 1)!`.
-        total = match total.checked_mul(pool - step) {
-            Some(product) => product / (step + 1),
-            None => return u128::MAX,
-        };
-    }
-    total
-}
+#[cfg(kani)]
+mod proofs;
 
 /// Every combination of digits `0..radix` for a list of radices, the last
 /// digit moving fastest, produced one at a time. No radices is one empty
@@ -1776,23 +2415,22 @@ mod tests {
     use ix_trace_rs::trace;
     use unicode_normalization::UnicodeNormalization;
 
+    use super::super::encode::{value_enc, Enc, Typing};
     use super::*;
 
     fn types() -> TypeEnvironment {
         TypeEnvironment::new([], []).expect("an empty environment admits")
     }
 
+    /// `value`'s typed canonical form over the declarations `types`.
+    fn typed(value: &Value, types: &TypeEnvironment) -> Enc {
+        value_enc(value, Typing::with_variants(types, &[]))
+    }
+
     fn int(lower: i64, upper: i64) -> ValueType {
         ValueType::Int(
             IntegerInterval::new(Integer::from(lower), Integer::from(upper)).expect("nonempty"),
         )
-    }
-
-    fn value_type_target(value_type: &ValueType) -> filament_exact::EffectiveId {
-        match value_type {
-            ValueType::Reference(target) => target.clone(),
-            other => panic!("expected a reference type, got {other:?}"),
-        }
     }
 
     fn integer(value: &Value) -> String {
@@ -1805,9 +2443,10 @@ mod tests {
     /// A clock-reference domain holds exactly the supplied declared-place
     /// identities, never an owner object; ordinary object references still
     /// enumerate their actual owners.
-    #[trace("TC-3084", "FR-1040-AC-8")]
+    #[trace("TC-3084", "FR-106-AC-80")]
     #[test]
     fn clock_reference_domains_hold_exactly_the_supplied_place_identities() {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
         use fsl_semantics::model::intake::{admit_unit, package_input};
@@ -1819,6 +2458,7 @@ mod tests {
             dimension Time; unit ms : Time = rational(1, 1); time Call dense unit ms;\n\
             object Call { q: Sequence<Clock>[0, 2]; x: Clock; }\n";
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "clock-reference-domain"),
             "clock-domain.native",
             source.as_bytes(),
@@ -1835,7 +2475,7 @@ mod tests {
             ModelNormalizationLimits::default(),
         )
         .expect("model selections");
-        let graph = fsl_semantics::check::PackageDeclarations::assemble(
+        let graph = fsl_semantics::PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             "clock-reference-domain".to_owned(),
             unit,
@@ -1891,9 +2531,10 @@ mod tests {
             .expect("checked native clock reference target")
             .key();
         let value_type = ValueType::Reference(target);
-        let owners_only = Domain::of_bounded(
+        let owners_only = Domain::of_bounded_with_clock_references(
             &value_type,
             &references,
+            &[],
             graph.scope().types(),
             &RecordOrders::new(),
             None,
@@ -1904,28 +2545,34 @@ mod tests {
             0,
             "an owner object is never a clock-place identity"
         );
-        let place = |name: &str| {
-            ObjectReference::new(
-                c1.universe().clone(),
-                value_type_target(&value_type),
-                filament_exact::ObjectId::new(name).expect("place id"),
-            )
-        };
-        let candidates = [c1.clone(), place("place-a"), c2.clone(), place("place-b")];
-        let supplied = Domain::of_bounded(
+        let clock_places = ["place-a", "place-b"].map(|name| {
+            let Value::ClockReference(fixture) =
+                crate::test_clock_reference::clock_reference_of(name)
+            else {
+                panic!("a canonical clock-place fixture")
+            };
+            ClockPlaceReference::new(c1.universe().clone(), fixture.text())
+                .expect("a supplied canonical clock-place identity")
+        });
+        let candidates = [c1.clone(), c2.clone()];
+        let supplied = Domain::of_bounded_with_clock_references(
             &value_type,
             &candidates,
+            &clock_places,
             graph.scope().types(),
             &RecordOrders::new(),
             None,
         )
         .expect("a clock reference domain is finite");
         assert_eq!(supplied.len(), 2);
-        for (index, name) in [(0, "place-a"), (1, "place-b")] {
+        for (index, expected) in [(0, &clock_places[0]), (1, &clock_places[1])] {
             let Some(Value::Reference(actual)) = supplied.nth(index) else {
                 panic!("a clock reference candidate");
             };
-            assert_eq!(actual, place(name));
+            assert_eq!(
+                actual,
+                super::clock_reference_as_object(expected).expect("place adapts")
+            );
         }
         assert!(supplied.nth(2).is_none());
         let ordinary = Domain::of(
@@ -1947,7 +2594,7 @@ mod tests {
 
     /// A supplied clock identity enumerates through optional values, collections,
     /// records, tuples and union cases, and the domain size is exact.
-    #[trace("TC-3084", "FR-1040-AC-8")]
+    #[trace("TC-3084", "FR-106-AC-80")]
     #[test]
     fn clock_reference_domains_enumerate_through_nested_carriers() {
         use filament_semantic_value::declaration::{FieldDeclaration, ObjectTypeDeclaration};
@@ -1962,6 +2609,14 @@ mod tests {
             target.clone(),
             filament_exact::ObjectId::new("place-a").expect("place id"),
         );
+        let Value::ClockReference(fixture) =
+            crate::test_clock_reference::clock_reference_of("place-a")
+        else {
+            panic!("a canonical clock-place fixture")
+        };
+        let clock_place = ClockPlaceReference::new(place.universe().clone(), fixture.text())
+            .expect("a supplied canonical clock-place identity");
+        let expected_place = super::clock_reference_as_object(&clock_place).expect("place adapts");
         let record = crate::test_ids::node_key([21]);
         let tuple = crate::test_ids::node_key([22]);
         let union = crate::test_ids::node_key([23]);
@@ -2020,9 +2675,10 @@ mod tests {
             (ValueType::Composite(tuple), 2),
             (ValueType::Composite(union), 3),
         ] {
-            let domain = Domain::of(
+            let domain = Domain::of_with_clock_references(
                 &value_type,
-                std::slice::from_ref(&place),
+                &[],
+                std::slice::from_ref(&clock_place),
                 &types,
                 &RecordOrders::new(),
             )
@@ -2033,7 +2689,7 @@ mod tests {
             while let Some(value) = domain.nth(seen) {
                 seen += 1;
                 if let Value::Reference(reference) = value {
-                    assert_eq!(reference, place);
+                    assert_eq!(reference, expected_place);
                 }
             }
             assert_eq!(seen, size);
@@ -2201,12 +2857,7 @@ mod tests {
         let all = values(outer, &mut charged);
         let distinct: std::collections::BTreeSet<String> = all
             .iter()
-            .map(|value| {
-                format!(
-                    "{:?}",
-                    super::super::encode::typed_value_enc(value, &types, &[])
-                )
-            })
+            .map(|value| format!("{:?}", typed(value, &types)))
             .collect();
         assert_eq!(distinct.len(), 12);
     }
@@ -2214,6 +2865,7 @@ mod tests {
     /// ADR-027 ST-11: a union over finite members enumerates every member
     /// with every combination of its payload, in declaration order, and is
     /// written as FR-120's union form.
+    #[trace("TC-1270", "FR-120-AC-25")]
     #[test]
     fn a_union_attempt_type_enumerates_every_member() {
         use filament_exact::UnionMember;
@@ -2247,7 +2899,7 @@ mod tests {
         .expect("a finite domain");
         assert_eq!(values.len(), 2 + 4 + 1);
         let written = quire_canonical::to_vec(
-            &super::super::encode::typed_value_enc(&values[1], &types, &[]),
+            &typed(&values[1], &types),
             quire_canonical::Limits::new(u64::MAX),
         )
         .expect("encodes");
@@ -2260,7 +2912,7 @@ mod tests {
     /// FR-120 "Applications": a model-variant union's cases are ordered by
     /// ascending UTF-8 bytes of their names, whatever their declared order:
     /// `Zed` declared before `Alpha` still lists `Alpha` first.
-    #[trace("TC-1270")]
+    #[trace("TC-1270", "FR-120-AC-25")]
     #[test]
     fn a_variant_union_orders_its_cases_by_name() {
         use filament_exact::UnionMember;
@@ -2409,7 +3061,7 @@ mod tests {
         .expect("a finite domain")
         .remove(0);
         let written = quire_canonical::to_vec(
-            &super::super::encode::typed_value_enc(&first, &types, &[]),
+            &typed(&first, &types),
             quire_canonical::Limits::new(u64::MAX),
         )
         .expect("encodes");
@@ -2509,6 +3161,34 @@ mod tests {
         ));
         let exact = Domain::of(&small, &[], &types(), &RecordOrders::new()).expect("finite");
         assert_eq!(exact.len(), 16);
+    }
+
+    /// FR-120-AC-26 / TC-1270: a multiset count whose pool addition exceeds
+    /// `u128` saturates instead of panicking in a debug build.
+    #[trace("TC-1270", "FR-120-AC-26")]
+    #[test]
+    fn a_multiset_count_near_the_type_limit_saturates() {
+        assert_eq!(combinations(u128::MAX, 2, true), u128::MAX);
+    }
+
+    /// FR-120-AC-26 / TC-1270: a one-value domain has exactly one multiset at
+    /// every cardinality, including when forming the stars-and-bars pool
+    /// would overflow `u128`.
+    #[trace("TC-1270", "FR-120-AC-26")]
+    #[test]
+    fn a_single_value_multiset_count_does_not_overflow() {
+        assert_eq!(combinations(1, u128::MAX, true), 1);
+    }
+
+    /// FR-120-AC-26 / TC-1270: division before multiplication avoids
+    /// saturating an exact binomial coefficient whose unreduced product is too
+    /// large for `u128`.
+    #[trace("TC-1270", "FR-120-AC-26")]
+    #[test]
+    fn a_binomial_coefficient_can_fit_after_reducing_its_factors() {
+        let base = (1_u128 << 64) + 1;
+        let expected = (1_u128 << 127) + (1_u128 << 63);
+        assert_eq!(combinations(base, 2, false), expected);
     }
 
     /// FR-120-AC-28: a `Map<K, V>[min, max]` holds the sum over entry counts
@@ -2697,6 +3377,454 @@ mod clock_reference_tests {
             clock_reference_paths(&ValueType::option(ValueType::ClockReference), &types),
             vec![vec![0]],
             "ClockReference remains discoverable through its option wrapper"
+        );
+    }
+}
+
+/// The walks of this module at depth: values and types built in code, each
+/// run on a 512 KiB stack, where the recursive walks overflowed.
+#[cfg(test)]
+mod oracle_tests;
+
+#[cfg(test)]
+mod deep_tests {
+    use super::*;
+    use filament_exact::{CardinalityBound, CollectionType};
+    use filament_semantic_value::declaration::FieldDeclaration;
+    use ix_trace_rs::trace;
+
+    const DEPTH: usize = 100_000;
+    const DROP_DEPTH: usize = 1_000_000;
+
+    fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(run)
+            .expect("the thread starts")
+            .join()
+            .expect("no overflow or panic on a 512 KiB stack")
+    }
+
+    fn bound(minimum: u64, maximum: u64) -> CardinalityBound {
+        CardinalityBound::new(minimum, maximum).expect("a nonempty bound")
+    }
+
+    /// `depth` levels over `leaf`, alternating `Option<_>` and a sequence of
+    /// zero or one element, so each level adds one value to the domain.
+    fn option_and_sequence_chain(depth: usize, leaf: ValueType) -> ValueType {
+        (0..depth).fold(leaf, |inner, level| {
+            if level % 2 == 0 {
+                ValueType::option(inner)
+            } else {
+                ValueType::Collection(Arc::new(CollectionType::new(
+                    CollectionKind::Sequence,
+                    inner,
+                    Some(bound(0, 1)),
+                )))
+            }
+        })
+    }
+
+    fn key(at: usize) -> NodeKey {
+        crate::test_ids::node_key(u64::try_from(at).expect("fits").to_le_bytes())
+    }
+
+    /// Records `R0 .. R{depth - 1}`, each with one required field holding the
+    /// next; the last holds one optional field of `leaf`.
+    fn record_chain(depth: usize, leaf: ValueType) -> TypeEnvironment {
+        let declarations = (0..depth).map(|at| {
+            let field = if at + 1 == depth {
+                FieldDeclaration::new("leaf", leaf.clone(), Presence::Optional)
+            } else {
+                FieldDeclaration::new(
+                    "next",
+                    ValueType::Composite(key(at + 1)),
+                    Presence::Required,
+                )
+            };
+            CompositeDeclaration::new(key(at), "R", CompositeShape::Record(vec![field]))
+        });
+        TypeEnvironment::new(declarations, []).expect("the declarations admit")
+    }
+
+    /// FR-752-AC-9/10 (TC-902): a 100,000-level option and sequence chain
+    /// builds its domain, counts it, unranks its deepest value, is classified
+    /// enumerable and drops, on a 512 KiB stack.
+    #[trace("FR-752-AC-9", "FR-752-AC-10", "TC-902")]
+    #[test]
+    fn a_deep_option_and_sequence_domain_runs_on_a_small_stack() {
+        on_small_stack(|| {
+            let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+            let value_type = option_and_sequence_chain(DEPTH, ValueType::Boolean);
+            assert!(enumerable(&value_type));
+            assert!(finite(&value_type, &types));
+            assert!(unenumerable_paths(&value_type, &types).is_empty());
+            let domain =
+                Domain::of(&value_type, &[], &types, &RecordOrders::new()).expect("a domain");
+            let len = domain.len();
+            assert_eq!(len, 2 + DEPTH as u128);
+            assert!(domain.nth(len - 1).is_some(), "the deepest value unranks");
+            assert!(domain.nth(len).is_none(), "past the end");
+            drop(domain);
+
+            let unbounded = option_and_sequence_chain(DEPTH, ValueType::Integer);
+            assert!(!enumerable(&unbounded));
+            assert!(Domain::of(&unbounded, &[], &types, &RecordOrders::new()).is_none());
+            assert_eq!(
+                unenumerable_paths(&unbounded, &types),
+                vec![Vec::<u32>::new()]
+            );
+
+            let clocked = option_and_sequence_chain(DEPTH, ValueType::ClockReference);
+            assert_eq!(
+                clock_reference_paths(&clocked, &types),
+                vec![vec![0_u32; DEPTH]]
+            );
+        });
+    }
+
+    /// FR-120-AC-22 (TC-902): a chain of 100,000 records, each holding the
+    /// next, builds its space, counts and unranks it, and names the one
+    /// unenumerable leaf by its 100,000-step path, on a 512 KiB stack.
+    #[trace("FR-120-AC-22", "TC-902")]
+    #[test]
+    fn a_deep_record_chain_space_runs_on_a_small_stack() {
+        on_small_stack(|| {
+            let root = ValueType::Composite(key(0));
+            let types = record_chain(DEPTH, ValueType::Boolean);
+            assert!(enumerable_in(&root, &types));
+            assert!(unenumerable_paths(&root, &types).is_empty());
+            let domain = Domain::of(&root, &[], &types, &RecordOrders::new()).expect("a domain");
+            // The optional Boolean leaf: absent, false, true.
+            assert_eq!(domain.len(), 3);
+            assert!(domain.nth(2).is_some());
+            assert!(domain.nth(3).is_none());
+            let values =
+                composite_values::<()>(&root, &[], &types, &RecordOrders::new(), || Ok(()))
+                    .expect("no stop")
+                    .expect("a finite space");
+            assert_eq!(values.len(), 3);
+            drop(values);
+            drop(domain);
+
+            let types = record_chain(DEPTH, ValueType::Integer);
+            assert!(!enumerable_in(&root, &types));
+            assert!(Domain::of(&root, &[], &types, &RecordOrders::new()).is_none());
+            assert_eq!(unenumerable_paths(&root, &types), vec![vec![0_u32; DEPTH]]);
+        });
+    }
+
+    /// FR-752-AC-9/10 (TC-902): a map whose value type nests maps 100,000
+    /// deep is counted without recursion (the count saturates), on a 512 KiB
+    /// stack; a one-level map counts its entries exactly.
+    #[trace("FR-752-AC-9", "FR-752-AC-10", "TC-902")]
+    #[test]
+    fn a_deep_map_chain_counts_on_a_small_stack() {
+        let map = |values| {
+            ValueType::map(
+                MapType::new(ValueType::Boolean, values, Some(bound(0, 1))).expect("a leaf key"),
+            )
+        };
+        let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+        // No entry, or one of 2 keys with one of 2 values.
+        assert_eq!(
+            Domain::map_size(&map(ValueType::Boolean), &[], &types, &RecordOrders::new()),
+            Some(5)
+        );
+        // 1 + 2 * 5.
+        assert_eq!(
+            Domain::map_size(
+                &map(map(ValueType::Boolean)),
+                &[],
+                &types,
+                &RecordOrders::new()
+            ),
+            Some(11)
+        );
+        assert_eq!(
+            Domain::map_size(
+                &map(map(ValueType::Integer)),
+                &[],
+                &types,
+                &RecordOrders::new()
+            ),
+            None
+        );
+        on_small_stack(move || {
+            let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+            let deep = (0..DEPTH).fold(ValueType::Boolean, |inner, _| map(inner));
+            assert_eq!(
+                Domain::map_size_with_clock_references(
+                    &deep,
+                    &[],
+                    &[],
+                    &types,
+                    &RecordOrders::new()
+                ),
+                Some(u128::MAX)
+            );
+        });
+    }
+
+    /// FR-356-AC-8: a 1,000,000-deep domain mixing options, plain spaces and
+    /// record spaces drops on a 512 KiB stack.
+    #[trace("FR-356-AC-8", "TC-902")]
+    #[test]
+    fn a_million_deep_domain_drops_on_a_small_stack() {
+        on_small_stack(|| {
+            let declaration = key(0);
+            let mut domain = Domain::Boolean;
+            for level in 0..DROP_DEPTH {
+                domain = match level % 3 {
+                    0 => Domain::Option {
+                        payload_type: ValueType::Boolean,
+                        inner: Box::new(domain),
+                    },
+                    1 => Domain::Space(Box::new(Space::Plain(domain))),
+                    _ => Domain::Space(Box::new(Space::Composite {
+                        declaration: declaration.clone(),
+                        fields: vec![(false, Space::Plain(domain))],
+                        order: vec![0],
+                    })),
+                };
+            }
+            drop(domain);
+            let mut space = Space::Enum(Vec::new());
+            for _ in 0..DROP_DEPTH {
+                space = Space::Union(vec![(
+                    UnionMember::from_admitted(declaration.clone(), "Next").expect("a member"),
+                    vec![space],
+                )]);
+            }
+            drop(space);
+        });
+    }
+
+    /// A record that holds an optional value of itself has no finite domain:
+    /// the declaration is met again below itself through the option.
+    #[test]
+    fn a_record_nested_in_itself_through_an_option_has_no_domain() {
+        let types = TypeEnvironment::new(
+            [CompositeDeclaration::new(
+                key(0),
+                "Loop",
+                CompositeShape::Record(vec![FieldDeclaration::new(
+                    "next",
+                    ValueType::option(ValueType::Composite(key(0))),
+                    Presence::Required,
+                )]),
+            )],
+            [],
+        )
+        .expect("the declaration admits");
+        let root = ValueType::Composite(key(0));
+        assert!(Domain::of(&root, &[], &types, &RecordOrders::new()).is_none());
+        assert!(!enumerable_in(&root, &types));
+        assert_eq!(unenumerable_paths(&root, &types), vec![vec![0_u32]]);
+    }
+
+    /// The recursive body [`unenumerable_paths`] replaced, as the oracle.
+    fn recursive_walk(
+        value_type: &ValueType,
+        types: &TypeEnvironment,
+        path: &mut Vec<u32>,
+        visiting: &mut Vec<NodeKey>,
+        found: &mut Vec<Vec<u32>>,
+    ) {
+        match value_type {
+            ValueType::Enum(_) => {}
+            ValueType::Composite(declaration) => {
+                if visiting.contains(declaration) {
+                    return;
+                }
+                let Some(declared) = types.composite(declaration.clone()) else {
+                    found.push(path.clone());
+                    return;
+                };
+                let members: Vec<&ValueType> = match declared.shape() {
+                    CompositeShape::Record(fields) => {
+                        fields.iter().map(|field| field.value_type()).collect()
+                    }
+                    CompositeShape::Tuple(positions) => positions.iter().collect(),
+                    CompositeShape::Union(members) => members
+                        .iter()
+                        .flat_map(UnionMemberDeclaration::positions)
+                        .collect(),
+                };
+                visiting.push(declaration.clone());
+                for (index, member) in members.into_iter().enumerate() {
+                    let Ok(index) = u32::try_from(index) else {
+                        break;
+                    };
+                    path.push(index);
+                    recursive_walk(member, types, path, visiting, found);
+                    path.pop();
+                }
+                visiting.pop();
+            }
+            other => {
+                if Domain::of(other, &[], types, &RecordOrders::new()).is_none() {
+                    found.push(path.clone());
+                }
+            }
+        }
+    }
+
+    fn recursive_paths(value_type: &ValueType, types: &TypeEnvironment) -> Vec<Vec<u32>> {
+        let mut found = Vec::new();
+        recursive_walk(
+            value_type,
+            types,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut found,
+        );
+        if found.is_empty() && !enumerable_in(value_type, types) {
+            found.push(Vec::new());
+        }
+        found
+    }
+
+    /// The path-copying loop [`clock_reference_paths`] replaced, as the oracle.
+    fn path_copying_clock_reference_paths(
+        value_type: &ValueType,
+        types: &TypeEnvironment,
+    ) -> Vec<Vec<u32>> {
+        let mut paths = Vec::new();
+        let mut pending = vec![(value_type, Vec::new(), Vec::new())];
+        while let Some((value_type, path, mut entered)) = pending.pop() {
+            let children: Vec<&ValueType> = match value_type {
+                ValueType::ClockReference => {
+                    paths.push(path);
+                    continue;
+                }
+                ValueType::Reference(target)
+                    if fsl_semantics::model::clock_reference::is_clock_type(target) =>
+                {
+                    paths.push(path);
+                    continue;
+                }
+                ValueType::Option(payload) => vec![payload],
+                ValueType::Collection(collection) => vec![collection.element()],
+                ValueType::Map(map) => vec![map.values()],
+                ValueType::Composite(key) if !entered.contains(key) => {
+                    entered.push(key.clone());
+                    match types
+                        .composite(key.clone())
+                        .map(CompositeDeclaration::shape)
+                    {
+                        Some(CompositeShape::Record(fields)) => {
+                            fields.iter().map(|field| field.value_type()).collect()
+                        }
+                        Some(CompositeShape::Tuple(positions)) => positions.iter().collect(),
+                        Some(CompositeShape::Union(members)) => members
+                            .iter()
+                            .flat_map(|member| member.positions())
+                            .collect(),
+                        None => Vec::new(),
+                    }
+                }
+                _ => Vec::new(),
+            };
+            for (at, child) in children.into_iter().enumerate().rev() {
+                let Ok(at) = u32::try_from(at) else {
+                    continue;
+                };
+                let mut child_path = path.clone();
+                child_path.push(at);
+                pending.push((child, child_path, entered.clone()));
+            }
+        }
+        paths
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("fits")).expect("fits")
+        }
+    }
+
+    /// A random member type: a leaf, an unenumerable leaf, an option, a
+    /// declared composite (cycles included) or an undeclared one.
+    fn member(rng: &mut Rng, declarations: usize) -> ValueType {
+        match rng.below(9) {
+            0 => ValueType::Boolean,
+            7 => ValueType::ClockReference,
+            8 => ValueType::option(ValueType::ClockReference),
+            1 => ValueType::Integer,
+            2 => ValueType::option(ValueType::Composite(key(rng.below(declarations)))),
+            3 => ValueType::Composite(key(declarations + 1)),
+            _ => ValueType::Composite(key(rng.below(declarations))),
+        }
+    }
+
+    /// FR-120-AC-22: on random environments of records, tuples and unions
+    /// (with cycles, undeclared composites, unenumerable leaves and clock
+    /// references), the unenumerable paths equal the recursive body's and the
+    /// clock-reference paths equal the path-copying loop's, in order.
+    #[trace("FR-120-AC-22", "TC-902")]
+    #[test]
+    fn unenumerable_paths_match_the_recursive_body() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut nonempty = 0;
+        let mut clock_paths = 0;
+        for _ in 0..2_000 {
+            let declarations = 1 + rng.below(6);
+            let environment = (0..declarations).map(|at| {
+                let width = rng.below(4);
+                let members: Vec<ValueType> =
+                    (0..width).map(|_| member(&mut rng, declarations)).collect();
+                let shape = match rng.below(3) {
+                    0 => CompositeShape::Record(
+                        members
+                            .into_iter()
+                            .enumerate()
+                            .map(|(slot, value_type)| {
+                                FieldDeclaration::new(
+                                    format!("f{slot}"),
+                                    value_type,
+                                    Presence::Required,
+                                )
+                            })
+                            .collect(),
+                    ),
+                    1 => CompositeShape::Tuple(members),
+                    _ => CompositeShape::Union(vec![
+                        UnionMemberDeclaration::from_verified(
+                            UnionMember::from_admitted(key(at), "A").expect("a member"),
+                            members,
+                        ),
+                        UnionMemberDeclaration::from_verified(
+                            UnionMember::from_admitted(key(at), "B").expect("a member"),
+                            vec![member(&mut rng, declarations)],
+                        ),
+                    ]),
+                };
+                CompositeDeclaration::new(key(at), "T", shape)
+            });
+            let Ok(types) = TypeEnvironment::new(environment.collect::<Vec<_>>(), []) else {
+                continue;
+            };
+            let root = member(&mut rng, declarations);
+            let expected = recursive_paths(&root, &types);
+            nonempty += usize::from(!expected.is_empty());
+            assert_eq!(unenumerable_paths(&root, &types), expected);
+            let clocks = path_copying_clock_reference_paths(&root, &types);
+            clock_paths += usize::from(!clocks.is_empty());
+            assert_eq!(clock_reference_paths(&root, &types), clocks);
+        }
+        assert!(
+            nonempty > 200,
+            "the generator finds unenumerable leaves: {nonempty}"
+        );
+        assert!(
+            clock_paths > 100,
+            "the generator finds clock references: {clock_paths}"
         );
     }
 }

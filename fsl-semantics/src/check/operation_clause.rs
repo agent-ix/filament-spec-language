@@ -20,12 +20,12 @@ use filament_exact::EffectiveId;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin, OperationClauseKind,
 };
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 
-use super::StatePredicate;
 use super::observation::Observations;
-use super::refusal::CheckRefusal;
+use super::refusal::SemanticCheckRefusal;
 use super::state_clause::{ClauseOperation, ClauseView, TypedStateClause};
+use super::StatePredicate;
 use crate::model::domain_package::ParsedOperationClause;
 use crate::model::refusal::{MemberPath, MemberRoot};
 
@@ -96,7 +96,7 @@ pub struct CheckedOperationClause {
     origin: Origin,
     member: MemberPath,
     parameters: Vec<(String, filament_exact::ValueType)>,
-    body: super::CheckedBody,
+    body: super::ir::CheckedBody,
     observations: Observations,
     slots: usize,
     has_result: bool,
@@ -203,6 +203,43 @@ impl CheckedOperationClause {
     > {
         self.observations.iter()
     }
+
+    /// Project the evaluator data while leaving this clause's authored
+    /// origin, member path, and source location on the FSL record.
+    pub fn evaluator_view(
+        &self,
+    ) -> filament_checked::model::operation_clause::CheckedOperationClause {
+        use filament_checked::construct;
+        use filament_checked::model::observation::Observation as EvaluatorObservation;
+
+        let observations = self
+            .reads()
+            .map(|(location, observation)| {
+                let observation = match observation {
+                    crate::model::clause_observation::Observation::Current => {
+                        EvaluatorObservation::Current
+                    }
+                    crate::model::clause_observation::Observation::Pre => EvaluatorObservation::Pre,
+                    crate::model::clause_observation::Observation::Post => {
+                        EvaluatorObservation::Post
+                    }
+                };
+                (location.clone(), observation)
+            })
+            .collect();
+        construct::checked_operation_clause(
+            self.operation.clone(),
+            self.declaring.clone(),
+            self.operation_name.clone(),
+            self.kind,
+            self.position,
+            self.parameters.clone(),
+            self.body.evaluator_view().clone(),
+            construct::observations(observations),
+            self.slots,
+            self.has_result,
+        )
+    }
 }
 
 impl StatePredicate for CheckedOperationClause {
@@ -215,7 +252,7 @@ impl StatePredicate for CheckedOperationClause {
     }
 }
 
-impl CheckRefusal {
+impl SemanticCheckRefusal {
     /// The operation a refusal in a kept `requires`/`ensures` clause is
     /// about, by its declaration node identity; `None` for a refusal located
     /// anywhere else.

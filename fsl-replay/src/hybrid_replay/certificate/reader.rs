@@ -7,7 +7,9 @@
 //! reader was given.
 
 use filament_exact::{Integer, Rational};
-use fsl_semantics::check::{CheckedGraph, CheckedHybridModel, CompareOp};
+use fsl_semantics::check::{CheckedHybridModel, CompareOp};
+use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::super::expand::Exp;
 use super::super::flow::{poly_of, Flow};
@@ -417,20 +419,17 @@ fn rational_roots(coefficients: &[Rational]) -> Option<Vec<Rational>> {
     }
 }
 
+#[implements("FR-356-AC-5")]
 fn comparisons<'e>(exp: &'e Exp, out: &mut Vec<(&'e Exp, &'e Exp)>) {
-    match exp {
-        Exp::Compare(_, a, b) => out.push((a, b)),
-        Exp::Negate(a) | Exp::Not(a) | Exp::Ranged { value: a, .. } => comparisons(a, out),
-        Exp::Arithmetic(_, a, b, _) | Exp::Logic(_, a, b) => {
-            comparisons(a, out);
-            comparisons(b, out);
+    let mut pending = vec![exp];
+    while let Some(node) = pending.pop() {
+        match node {
+            Exp::Compare(_, a, b) => out.push((a, b)),
+            Exp::Negate(a) | Exp::Not(a) | Exp::Ranged { value: a, .. } => pending.push(a),
+            Exp::Arithmetic(_, a, b, _) | Exp::Logic(_, a, b) => pending.extend([&**b, &**a]),
+            Exp::Conditional(c, a, b, _) => pending.extend([&**b, &**a, &**c]),
+            _ => {}
         }
-        Exp::Conditional(c, a, b, _) => {
-            comparisons(c, out);
-            comparisons(a, out);
-            comparisons(b, out);
-        }
-        _ => {}
     }
 }
 
@@ -516,5 +515,40 @@ impl ModelReader<'_, '_> {
             post[*variable] = self.machine.num(value, bx)?;
         }
         Ok(Some(post))
+    }
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::super::super::deep::{on_small_stack, DEPTH};
+    use super::*;
+
+    /// TC-902: the comparisons of a 100,000-deep conjunction are collected
+    /// in order on a 512 KiB stack.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn comparisons_of_a_deep_term_are_collected_on_a_small_stack() {
+        on_small_stack(|| {
+            let compare = || {
+                Exp::Compare(
+                    CompareOp::Lt,
+                    Box::new(Exp::Variable(0)),
+                    Box::new(Exp::Number(Rational::from_integer(1_i64.into()))),
+                )
+            };
+            let mut exp = compare();
+            for _ in 0..DEPTH {
+                exp = Exp::Logic(
+                    fsl_semantics::check::LogicOp::And,
+                    Box::new(exp),
+                    Box::new(compare()),
+                );
+            }
+            let mut out = Vec::new();
+            comparisons(&exp, &mut out);
+            assert_eq!(out.len(), DEPTH + 1);
+        });
     }
 }

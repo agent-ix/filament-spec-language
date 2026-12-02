@@ -8,6 +8,7 @@ use filament_exact::{Cancel, Meter, ScalarLimits, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::memory::MemoryModelName;
 use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
@@ -19,7 +20,7 @@ use fsl_eval::simulation::protocol::{
     FairnessOrigin, MemorySelection, ProtocolFairness, ProtocolSystem, ProtocolTarget, Tso,
 };
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::{MemoryModelName, SourceIdentity};
+use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, EmitLimits};
 use fsl_replay::{
     check_protocol_components, settle_protocol_check, CertificateRule, ComponentWitness,
@@ -70,7 +71,7 @@ struct ZeroReward;
 impl RewardEvaluator for ZeroReward {
     fn evaluate(
         &self,
-        _graph: &fsl_semantics::check::CheckedGraph,
+        _graph: &fsl_semantics::CheckedGraph,
         _reward: &Reward,
         _arguments: Vec<Value>,
         _meter: &mut Meter,
@@ -278,8 +279,10 @@ impl Documents {
 }
 
 fn checked_package() -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let models = package_input([document().as_slice()]).expect("model package input");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "test:tso-certificate"),
         "unit.native",
         UNIT.as_bytes(),
@@ -313,7 +316,7 @@ struct ReadOne;
 impl ModelLetters for ReadOne {
     fn atom(
         &self,
-        _atom: fsl_semantics::check::FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         _meter: &mut Meter,
@@ -326,7 +329,7 @@ impl ModelLetters for ReadOne {
             .state()
             .populations
             .get(&instance.population)
-            .and_then(|population| population.get(&instance.key))
+            .and_then(|population| population.get(instance.key.as_str()))
             .and_then(|object| object.fields.get(&field_key))
             .ok_or_else(|| {
                 AtomStop::Fault(InternalFault::new("tso-certificate", "missing-core-r1"))
@@ -363,7 +366,7 @@ impl ModelLetters for ReadOne {
 
     fn reads(
         &self,
-        _atom: fsl_semantics::check::FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
         Ok(BTreeSet::new())
     }
@@ -414,14 +417,16 @@ fn certificate_request<'a>(
     package: &'a CheckedPackage,
     selection: &'a [MemorySelection],
 ) -> ProtocolCertificateRequest<'a> {
-    ProtocolCertificateRequest {
-        temporal_clock_selections: &[],
-        subject: documents.subject(package, selection),
-        item: item(package),
-        max_store_buffer: None,
-        max_messages: None,
-        max_live_instances: None,
-    }
+    fsl_analyze::model_check::protocol_certificate_request(
+        documents.subject(package, selection),
+        &[],
+        item(package),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package")
 }
 
 fn flush(branch: &str) -> ProtocolFairness {

@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Published package-selection vectors whose unit graph spans domain packages.
 
+use filament_exact::{Integer, Meter, Outcome, Quantity as ExactQuantity, Rational, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use filament_specification::{QUALIFICATION_VECTORS, QualificationVector, TestCase};
+use filament_specification::{QualificationVector, TestCase, QUALIFICATION_VECTORS};
 use fsl_eval::value::S6aRewardEvaluator;
-use fsl_semantics::check::PackageDeclarations;
+use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_package::CheckedPackage;
+use fsl_semantics::check::{
+    AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
+};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{PackageInput, admit_unit, package_input};
-use fsl_semantics::value::{DefinitionRole, admit_integer_division};
+use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput};
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::value::{admit_integer_division, DefinitionRole};
 use ix_trace_rs::trace;
 
 const P_WITH_ROOT: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -46,6 +52,11 @@ const G_WITH_MILLISECOND_ROOT: &str = "language \"ix:native\" edition \"1-draft\
 const Q_WITH_TIME_ROOT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     domain \"acme/q\";\n dimension Time;\n\
     unit s : Time = rational(1, 1);\n\
+    object Anchor { operation anchor(): Boolean; }\n";
+const Q_WITH_TIME_AND_LENGTH_ROOT: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    domain \"acme/q\";\n dimension Time;\n\
+    unit s : Time = rational(1, 1);\n\
+    dimension Length;\n unit m : Length = rational(1, 1);\n\
     object Anchor { operation anchor(): Boolean; }\n";
 
 fn package_input_from(sources: &[&str]) -> PackageInput {
@@ -93,7 +104,58 @@ fn add_package_unit_edge(
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
+    );
+}
+
+fn add_package_unit_with_offset(
+    packages: &mut PackageInput,
+    owner: &str,
+    name: &str,
+    dimension: &str,
+    target: &str,
+    scale: &str,
+    offset: &str,
+) {
+    let bytes = packages.get(owner).expect("the selected package exists");
+    let mut document: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+    let origin = document["types"][0]["origin"].clone();
+    document["units"]
+        .as_array_mut()
+        .expect("unit rows")
+        .push(serde_json::json!({
+            "identity": format!("ix://{owner}/unit/{name}"),
+            "name": name,
+            "dimension": format!("ix://{owner}/dimension/{dimension}"),
+            "target": format!("ix://{owner}/unit/{target}"),
+            "scale": scale,
+            "offset": offset,
+            "origin": origin,
+        }));
+    packages.insert(
+        owner.to_owned(),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
+    );
+}
+
+fn add_package_root_unit(packages: &mut PackageInput, owner: &str, name: &str, dimension: &str) {
+    let bytes = packages.get(owner).expect("the selected package exists");
+    let mut document: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+    let origin = document["types"][0]["origin"].clone();
+    document["units"]
+        .as_array_mut()
+        .expect("unit rows")
+        .push(serde_json::json!({
+            "identity": format!("ix://{owner}/unit/{name}"),
+            "name": name,
+            "dimension": format!("ix://{owner}/dimension/{dimension}"),
+            "scale": "1",
+            "offset": "0",
+            "origin": origin,
+        }));
+    packages.insert(
+        owner.to_owned(),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -119,7 +181,69 @@ fn add_derived_dimension(packages: &mut PackageInput, owner: &str, name: &str, b
         }));
     packages.insert(
         owner.to_owned(),
-        serde_json::to_vec(&document).expect("package JSON"),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
+    );
+}
+
+fn add_compound_dimension(
+    packages: &mut PackageInput,
+    owner: &str,
+    name: &str,
+    terms: &[(&str, &str)],
+) {
+    let bytes = packages.get(owner).expect("the selected package exists");
+    let mut document: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+    let origin = document["types"][0]["origin"].clone();
+    document["dimensions"]
+        .as_array_mut()
+        .expect("dimension rows")
+        .push(serde_json::json!({
+            "identity": format!("ix://{owner}/dimension/{name}"),
+            "name": name,
+            "base": false,
+            "terms": terms.iter().map(|(dimension, exponent)| serde_json::json!({
+                "dimension": dimension,
+                "exponent": exponent,
+            })).collect::<Vec<_>>(),
+            "origin": origin,
+        }));
+    packages.insert(
+        owner.to_owned(),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
+    );
+}
+
+fn add_package_base_dimension(packages: &mut PackageInput, owner: &str, name: &str) {
+    let bytes = packages.get(owner).expect("the selected package exists");
+    let mut document: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+    let origin = document["types"][0]["origin"].clone();
+    document["dimensions"]
+        .as_array_mut()
+        .expect("dimension rows")
+        .push(serde_json::json!({
+            "identity": format!("ix://{owner}/dimension/{name}"),
+            "name": name,
+            "base": true,
+            "terms": [],
+            "origin": origin,
+        }));
+    packages.insert(
+        owner.to_owned(),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
+    );
+}
+
+fn duplicate_package_dimension_identity(packages: &mut PackageInput, owner: &str) {
+    let bytes = packages.get(owner).expect("the selected package exists");
+    let mut document: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+    let first = document["dimensions"][0].clone();
+    document["dimensions"]
+        .as_array_mut()
+        .expect("dimension rows")
+        .push(first);
+    packages.insert(
+        owner.to_owned(),
+        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
     );
 }
 
@@ -226,36 +350,7 @@ fn backend_division_rows_match_div07_and_div14() {
 /// Runs a unit against the authored package inputs and returns its first
 /// assembly refusal as the stable code/cause pair, or `None` when it checks.
 fn refusal(packages: PackageInput, unit_body: &str) -> Option<(String, String)> {
-    let unit_source = format!(
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.value.complete/v1\";\n\
-         model P = \"acme/p\";\n\
-         model Q = \"acme/q\";\n\
-         model G = \"acme/g\";\n\
-         {unit_body}"
-    );
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("qualification", "package-vector"),
-        "package-vector.native",
-        unit_source.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("source intake");
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let unit = fsl_forms::build_unit(&parsed).expect("source forms");
-    let models = admit_unit(
-        &unit.selections().models,
-        &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("selected authored domain packages admit");
-    let declarations = match PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "qualification-package-vector".to_owned(),
-        unit,
-        models,
-        Vec::new(),
-    ) {
+    let declarations = match assembled(packages, unit_body) {
         Ok(declarations) => declarations,
         Err(refusal) => {
             let error = refusal.errors.first().expect("one assembly error");
@@ -279,6 +374,274 @@ fn refusal(packages: PackageInput, unit_body: &str) -> Option<(String, String)> 
                 error.cause.cause().unwrap_or_default().to_owned(),
             )
         })
+}
+
+fn assembled(
+    packages: PackageInput,
+    unit_body: &str,
+) -> Result<PackageDeclarations, AssemblyRefusal> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    let unit_source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         model P = \"acme/p\";\n\
+         model Q = \"acme/q\";\n\
+         model G = \"acme/g\";\n\
+         {unit_body}"
+    );
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
+        fsl_foundation::SourceIdentity::new("qualification", "package-vector"),
+        "package-vector.native",
+        unit_source.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("source intake");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let unit = fsl_forms::build_unit(&parsed).expect("source forms");
+    let models = admit_unit(
+        &unit.selections().models,
+        &packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("selected authored domain packages admit");
+    PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "qualification-package-vector".to_owned(),
+        unit,
+        models,
+        Vec::new(),
+    )
+}
+
+fn checked_package(packages: PackageInput, unit_body: &str) -> CheckedPackage {
+    let declarations = assembled(packages, unit_body).expect("the unit assembles");
+    CheckedPackage::link(
+        declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &S6aRewardEvaluator,
+            )
+            .expect("the unit checks"),
+    )
+}
+
+fn quantity_value(package: &CheckedPackage, name: &str, meter: &mut Meter) -> ExactQuantity {
+    let evaluation = package
+        .call(
+            &QualifiedName::unqualified(name).expect("an identifier"),
+            Vec::new(),
+            &ObjectEnvironment::default(),
+            meter,
+        )
+        .unwrap_or_else(|error| panic!("{name} runs: {error:?}"));
+    match evaluation.outcome {
+        filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(value))) => {
+            value
+        }
+        other => panic!("{name} completes with a quantity, got {other:?}"),
+    }
+}
+
+fn boolean_value(package: &CheckedPackage, name: &str, meter: &mut Meter) -> bool {
+    let evaluation = package
+        .call(
+            &QualifiedName::unqualified(name).expect("an identifier"),
+            Vec::new(),
+            &ObjectEnvironment::default(),
+            meter,
+        )
+        .unwrap_or_else(|error| panic!("{name} runs: {error:?}"));
+    match evaluation.outcome {
+        filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => value,
+        other => panic!("{name} completes with a Boolean, got {other:?}"),
+    }
+}
+
+fn integer(value: i64) -> Rational {
+    Rational::from_integer(Integer::from(value))
+}
+
+/// FSpec FR-142-AC-11 and TC-187 U30: quantity literals are checked against
+/// the exact unit node, while a bare unit name is not a value type.
+#[trace("FSpec-FR-142-AC-11", "FSpec-TC-187")]
+#[test]
+fn source_quantity_literals_match_u30_and_do_not_charge_unit_edges() {
+    vector_contains("U30", "missing-name");
+    let package = package_input_from(&[P_WITHOUT_ROOT]);
+    let body = "dimension Time;\n\
+        unit s : Time = rational(1, 1);\n\
+        unit ms : Time = rational(1, 1000) * s;\n\
+        function f using v(d: Quantity<ms>): Quantity<ms> pure { d }\n\
+        function invoke using v(): Quantity<ms> pure { f(3 ms) }\n";
+    let checked = checked_package(package.clone(), body);
+    let mut meter = Meter::new(super::quantity_literals::UNLIMITED);
+    let value = quantity_value(&checked, "invoke", &mut meter);
+    assert_eq!(value.magnitude(), &integer(3), "U30 literal is 3 ms");
+    assert_eq!(
+        value.unit(),
+        match &checked.graph().callable("invoke").expect("invoke").result {
+            filament_exact::ValueType::Quantity(unit) => unit,
+            other => panic!("invoke returns a quantity: {other:?}"),
+        },
+        "U30 literal keeps the checked ms node"
+    );
+    assert_eq!(
+        meter.consumed(filament_exact::LimitKind::UnitEdges),
+        0,
+        "U30 call"
+    );
+
+    for (source, cause) in [
+        (
+            "function f using v(d: ms): Boolean pure { true }\n",
+            "missing-name",
+        ),
+        (
+            "function f using v(d: Quantity<nothing>): Boolean pure { true }\n",
+            "missing-name",
+        ),
+    ] {
+        let found = refusal(
+            package.clone(),
+            &format!("dimension Time;\nunit ms : Time = rational(1, 1);\n{source}"),
+        );
+        assert_eq!(
+            found,
+            Some(("missing_declaration".to_owned(), cause.to_owned())),
+            "U30 {source}"
+        );
+    }
+    let (bare_source, bare_error) = unit_graph_error(
+        package.clone(),
+        "dimension Time;\nunit ms : Time = rational(1, 1);\n\
+         function f using v(d: ms): Boolean pure { true }\n",
+    );
+    assert_eq!(
+        bare_error.cause.code().as_str(),
+        "missing_declaration",
+        "U30 bare d: ms code"
+    );
+    assert_eq!(
+        bare_error.cause.catalog_code().cause(),
+        "missing-name",
+        "U30 bare d: ms cause"
+    );
+    assert_eq!(
+        &bare_source[bare_error.span.start..bare_error.span.end],
+        "ms",
+        "U30 bare d: ms refusal location"
+    );
+    assert_eq!(
+        refusal(
+            package.clone(),
+            "dimension Time;\nunit s : Time = rational(1, 1);\n\
+             unit ms : Time = rational(1, 1000) * s;\n\
+             function f using v(d: Quantity<ms>): Boolean pure { true }\n\
+             function g using v(): Boolean pure { f(3 s) }\n",
+        ),
+        Some(("ill_typed".to_owned(), "type-mismatch".to_owned())),
+        "U30 s argument to Quantity<ms> is a type mismatch"
+    );
+}
+
+/// FSpec TC-187 U32 refuses duplicate unit names at the `Quantity<ms>` use.
+#[trace("FSpec-FR-142-AC-13", "FSpec-TC-187")]
+#[test]
+fn duplicate_unit_quantity_type_use_reports_u32_ambiguity() {
+    vector_contains(
+        "U32",
+        "ambiguous_declaration`/`ambiguous-name` at `Quantity<ms>",
+    );
+    let source = "dimension Time;\n\
+        unit ms : Time = rational(1, 1);\n\
+        unit ms : Time = rational(1, 1);\n\
+        function f using v(d: Quantity<ms>): Boolean pure { true }\n";
+    let full_source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         model P = \"acme/p\";\n\
+         model Q = \"acme/q\";\n\
+         model G = \"acme/g\";\n\
+         {source}"
+    );
+    let refusal = assembled(package_input_from(&[P_WITHOUT_ROOT]), source)
+        .expect_err("two units named ms are refused");
+    assert_eq!(refusal.errors.len(), 1, "U32 single ambiguity refusal");
+    assert_eq!(
+        refusal.errors[0].cause.code().as_str(),
+        "ambiguous_declaration",
+        "U32 code"
+    );
+    assert_eq!(
+        refusal.errors[0].cause.catalog_code().cause(),
+        "ambiguous-name",
+        "U32 cause"
+    );
+    assert!(matches!(
+        &refusal.errors[0].cause,
+        AssemblyCause::AmbiguousTypeName { name, candidates, native }
+            if name == "ms" && candidates.len() == 2 && !native
+    ));
+    assert_eq!(
+        &full_source[refusal.errors[0].span.start..refusal.errors[0].span.end],
+        "ms",
+        "U32 refusal location"
+    );
+}
+
+fn unit_graph_error(
+    packages: PackageInput,
+    unit_body: &str,
+) -> (String, fsl_semantics::check::AssemblyError) {
+    let unit_source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         model P = \"acme/p\";\n\
+         model Q = \"acme/q\";\n\
+         model G = \"acme/g\";\n\
+         {unit_body}"
+    );
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("qualification", "package-vector"),
+        "package-vector.native",
+        unit_source.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("source intake");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let unit = fsl_forms::build_unit(&parsed).expect("source forms");
+    let models = admit_unit(
+        &unit.selections().models,
+        &packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("selected authored domain packages admit");
+    let refusal = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "qualification-package-vector".to_owned(),
+        unit,
+        models,
+        Vec::new(),
+    )
+    .expect_err("the unit graph row is refused during assembly");
+    let mut errors = refusal.errors;
+    assert_eq!(errors.len(), 1, "one assembly error");
+    (unit_source, errors.remove(0))
+}
+
+fn equivalence_retained(packages: PackageInput, unit_body: &str) -> Vec<String> {
+    let refusal = assembled(packages, unit_body).expect_err("equivalence leg refuses");
+    let error = refusal.errors.first().expect("one equivalence error");
+    let AssemblyCause::DimensionEquivalence { retained, .. } = &error.cause else {
+        panic!(
+            "expected a dimension-equivalence refusal, got {:?}",
+            error.cause
+        );
+    };
+    retained.iter().map(ToString::to_string).collect()
 }
 
 /// FR-091-AC-55 and FSpec FR-142-AC-18 / TC-187 U11r-U11u: imported unit
@@ -326,6 +689,84 @@ fn imported_unit_rows_match_the_published_u11r_through_u11u_outcomes() {
         Some(("invalid_package".to_owned(), "invalid-value".to_owned())),
         "U11u: zero scale is invalid even when the target is imported"
     );
+
+    let (source, error) = unit_graph_error(
+        package_input_from(&[P_WITH_ROOT]),
+        "unit a : P::L = rational(1, 1) * b;\n\
+         unit b : P::L = rational(1, 1) * a;\n",
+    );
+    assert_eq!(error.cause.code().as_str(), "invalid_package", "U11s");
+    assert_eq!(
+        error.cause.catalog_code().cause(),
+        "definition-cycle",
+        "U11s"
+    );
+    assert!(
+        source[error.span.start..error.span.end].starts_with("model P"),
+        "U11s package selection for retained node L: {:?}",
+        &source[error.span.start..error.span.end]
+    );
+    let AssemblyCause::UnitGraphTopology { fault, retained } = error.cause else {
+        panic!("U11s retains a unit graph cycle, got {:?}", error.cause);
+    };
+    assert_eq!(fault, TopologyFault::TargetCycle, "U11s");
+    let edges = retained
+        .iter()
+        .filter_map(|item| match item {
+            TopologyRetained::Edge { from, to } => Some((from.as_str(), to.as_str())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(edges, [("a", "b"), ("b", "a")], "U11s retained edges");
+    assert!(
+        retained.iter().all(|item| !matches!(
+            item,
+            TopologyRetained::Unit { name, .. }
+                if name.ends_with("::m") || name.ends_with("/unit/m")
+        )),
+        "U11s does not re-check imported m: {retained:?}"
+    );
+
+    let (_source, error) = unit_graph_error(
+        package_input_from(&[P_WITH_ROOT]),
+        "unit m2 : P::L = rational(1, 1);\n",
+    );
+    let AssemblyCause::UnitGraphTopology { fault, retained } = error.cause else {
+        panic!("U11t retains two roots, got {:?}", error.cause);
+    };
+    assert_eq!(fault, TopologyFault::TwoRoots, "U11t");
+    let roots = retained
+        .iter()
+        .filter_map(|item| match item {
+            TopologyRetained::Unit { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        roots
+            .iter()
+            .any(|name| name.ends_with("::m") || name.ends_with("/unit/m")),
+        "{roots:?}"
+    );
+    assert!(roots.iter().any(|name| name.ends_with("m2")), "{roots:?}");
+
+    let (source, error) = unit_graph_error(
+        package_input_from(&[P_WITH_ROOT]),
+        "unit z : P::L = rational(0, 1) * P::m;\n",
+    );
+    assert_eq!(
+        &source[error.span.start..error.span.end],
+        "z",
+        "U11u refusal location"
+    );
+    let AssemblyCause::UnitGraphTopology { fault, retained } = error.cause else {
+        panic!("U11u retains its zero scale, got {:?}", error.cause);
+    };
+    assert_eq!(fault, TopologyFault::ZeroScale, "U11u");
+    assert!(retained.iter().any(|item| matches!(
+        item,
+        TopologyRetained::Scale(scale) if scale == &filament_exact::Rational::from_integer(filament_exact::Integer::zero())
+    )));
 }
 
 /// FSpec FR-142-AC-16/18, FSL FR-091-AC-55 / TC-187 U11y/z1/z2: imported
@@ -371,6 +812,51 @@ fn imported_dimension_turns_match_u11y_and_u11z1_u11z2() {
         Some(("missing_declaration".to_owned(), "missing-name".to_owned())),
         "U11z2: the P.L turn precedes the later zero-scale unit in Q"
     );
+
+    for (id, packages, body, expected_unit) in [
+        (
+            "U11y",
+            package_input_from(&[P_WITHOUT_ROOT]),
+            "dimension Area = P::L ^ 2;\nunit m2 : Area = rational(1, 1);\n".to_owned(),
+            "m2",
+        ),
+        (
+            "U11z1",
+            {
+                let mut packages = package_input_from(&[P_WITHOUT_ROOT]);
+                add_derived_dimension(&mut packages, "acme/p", "Area", "ix://acme/p/dimension/L");
+                packages
+            },
+            "unit m2 : P::Area = rational(1, 1);\n".to_owned(),
+            "m2",
+        ),
+        (
+            "U11z2",
+            package_input_from(&[P_WITHOUT_ROOT, Q_WITH_ROOT]),
+            "dimension X = P::L * Q::T;\n\
+             unit x : X = rational(1, 1);\n\
+             unit t : Q::T = rational(0, 1) * Q::s;\n"
+                .to_owned(),
+            "x",
+        ),
+    ] {
+        let (source, error) = unit_graph_error(packages, &body);
+        assert_eq!(error.cause.code().as_str(), "missing_declaration", "{id}");
+        assert_eq!(error.cause.catalog_code().cause(), "missing-name", "{id}");
+        assert!(
+            source[error.span.start..error.span.end].starts_with("model P"),
+            "{id}: source selects the package whose retained graph names missing L, got {:?}",
+            &source[error.span.start..error.span.end]
+        );
+        let AssemblyCause::UnanchoredBaseDimension { dimension, unit } = error.cause else {
+            panic!(
+                "{id}: expected unanchored base dimension, got {:?}",
+                error.cause
+            );
+        };
+        assert_eq!(dimension, "ix://acme/p/dimension/L", "{id} retained L");
+        assert_eq!(unit, expected_unit, "{id} retained unit");
+    }
 }
 
 /// FSpec FR-142-AC-19 and TC-187 U34: same-spelled local and package units
@@ -394,6 +880,59 @@ fn same_spelled_package_units_keep_their_identity_in_u34() {
         None,
         "U34: local ms, package ms, and the imported dimension remain distinguishable"
     );
+    let checked = checked_package(
+        {
+            let mut selected = package_input_from(&[P_WITH_RATE_AND_LENGTH]);
+            add_package_unit_edge(&mut selected, "acme/p", "ms", "Rate", "us", "1000");
+            selected
+        },
+        "dimension Time; unit s : Time = rational(1, 1);\n\
+         unit ms : Time = rational(1, 1000) * s;\n\
+         function f using v(d: Quantity<ms>): Quantity<ms> pure { d }\n\
+         function g using v(d: Quantity<P::ms>): Quantity<P::ms> pure { d }\n\
+         unit tick : P::Rate = rational(1, 2) * P::us;\n",
+    );
+    let semantic = checked.graph().semantic_graph();
+    let model_ms = semantic
+        .nodes()
+        .find(|node| {
+            let key = node.key();
+            key.package() == "acme/p"
+                && key.path()
+                    == [
+                        filament_exact::PathSegment::Text("scalar_type".to_owned()),
+                        filament_exact::PathSegment::Text("unit".to_owned()),
+                        filament_exact::PathSegment::Text("ix://acme/p/unit/ms".to_owned()),
+                    ]
+                && node.semantic_form() == "unit"
+        })
+        .expect("U34 model unit node ms");
+    let source_ms = semantic
+        .nodes()
+        .find(|node| {
+            node.declaration()
+                .is_some_and(|path| path.len() == 1 && path[0].as_str() == "ms")
+                && node.semantic_form() == "unit"
+        })
+        .expect("U34 source unit node ms");
+    assert_ne!(
+        model_ms.key(),
+        source_ms.key(),
+        "U34 same spelling has distinct keys"
+    );
+    assert!(
+        model_ms.declaration().is_none(),
+        "U34 imported unit has no declaration"
+    );
+    assert_eq!(
+        serde_json::to_value(model_ms.owner()).expect("model owner JSON"),
+        serde_json::json!({
+            "identity": "acme/p",
+            "kind": "model",
+            "node": "ix://acme/p/unit/ms"
+        }),
+        "U34 ModelOwner identifies the imported package node"
+    );
     assert_eq!(
         refusal(
             package.clone(),
@@ -404,12 +943,41 @@ fn same_spelled_package_units_keep_their_identity_in_u34() {
     );
     assert_eq!(
         refusal(
-            package,
+            package.clone(),
             "dimension Area = P::Length ^ 2;\n\
              unit m2 : Area = rational(1, 1);\n"
         ),
         Some(("missing_declaration".to_owned(), "missing-name".to_owned())),
         "U34: an imported unitless base dimension is rejected at its turn"
+    );
+
+    let (source, error) = unit_graph_error(
+        package.clone(),
+        "dimension Area = P::Length ^ 2;\nunit m2 : Area = rational(1, 1);\n",
+    );
+    assert_eq!(error.cause.code().as_str(), "missing_declaration", "U34");
+    assert_eq!(error.cause.catalog_code().cause(), "missing-name", "U34");
+    assert_eq!(
+        &source[error.span.start..error.span.end],
+        "model P = \"acme/p\";",
+        "U34 source selects package whose retained graph names missing base"
+    );
+    let (unqualified_source, unqualified_error) =
+        unit_graph_error(package, "unit tick : Rate = rational(1, 2) * P::us;\n");
+    assert_eq!(
+        unqualified_error.cause.code().as_str(),
+        "missing_declaration",
+        "U34 unqualified Rate code"
+    );
+    assert_eq!(
+        unqualified_error.cause.catalog_code().cause(),
+        "missing-name",
+        "U34 unqualified Rate cause"
+    );
+    assert_eq!(
+        &unqualified_source[unqualified_error.span.start..unqualified_error.span.end],
+        "Rate",
+        "U34 unqualified package dimension refusal location"
     );
 }
 
@@ -419,6 +987,7 @@ fn same_spelled_package_units_keep_their_identity_in_u34() {
 #[test]
 fn imported_dimensions_from_two_packages_match_u35() {
     vector_contains("U35", "ambiguous_declaration");
+    vector_contains("U35", "conflicting-binding");
     let packages = package_input_from(&[P_WITH_TIME_UNITS, Q_WITH_TIME_ROOT]);
     assert_eq!(
         refusal(
@@ -446,12 +1015,126 @@ fn imported_dimensions_from_two_packages_match_u35() {
         "U35: an absent imported dimension is refused"
     );
     assert_eq!(
-        refusal(packages, "dimension Time;\ndimension Time;\n"),
+        refusal(packages.clone(), "dimension Time;\ndimension Time;\n"),
         Some((
             "ambiguous_declaration".to_owned(),
             "ambiguous-name".to_owned()
         )),
         "U35: duplicate source dimensions make the bare name ambiguous"
+    );
+
+    let admitted = checked_package(
+        package_input_from(&[P_WITH_TIME_UNITS, Q_WITH_TIME_ROOT]),
+        "dimension Time; unit s : Time = rational(1, 1);\n\
+         function local using v(d: Quantity<s>): Quantity<s> pure { d }\n\
+         function p using v(d: Quantity<P::s>): Quantity<P::s> pure { d }\n\
+         function q using v(d: Quantity<Q::s>): Quantity<Q::s> pure { d }\n",
+    );
+    let unit_of = |name: &str| match &admitted
+        .graph()
+        .callable(name)
+        .expect("callable")
+        .parameters[0]
+        .1
+    {
+        filament_exact::ValueType::Quantity(unit) => unit,
+        other => panic!("{name} is quantity typed: {other:?}"),
+    };
+    assert_ne!(
+        unit_of("local"),
+        unit_of("p"),
+        "U35 local and P dimensions differ"
+    );
+    assert_ne!(unit_of("p"), unit_of("q"), "U35 P and Q dimensions differ");
+
+    for (body, expected_location, label) in [
+        ("unit x : Time = rational(1, 1);\n", "Time", "bare Time"),
+        (
+            "unit x : Z::Time = rational(1, 1);\n",
+            "Z::Time",
+            "unknown alias Z::Time",
+        ),
+        (
+            "unit x : P::Speed = rational(1, 1);\n",
+            "P::Speed",
+            "unknown P::Speed",
+        ),
+    ] {
+        let (source, error) = unit_graph_error(packages.clone(), body);
+        assert_eq!(
+            error.cause.code().as_str(),
+            "missing_declaration",
+            "U35 {label}"
+        );
+        assert_eq!(
+            error.cause.catalog_code().cause(),
+            "missing-name",
+            "U35 {label}"
+        );
+        assert_eq!(
+            &source[error.span.start..error.span.end],
+            expected_location,
+            "U35 {label} refusal location"
+        );
+    }
+
+    let mut conflicting = package_input_from(&[P_WITH_TIME_UNITS, Q_WITH_TIME_ROOT]);
+    duplicate_package_dimension_identity(&mut conflicting, "acme/p");
+    let unit_source = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        model P = \"acme/p\";\n";
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("qualification", "u35-conflict"),
+        "u35-conflict.native",
+        unit_source.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("U35 source intake");
+    let unit = fsl_forms::build_unit(&parsed).expect("U35 source forms");
+    let conflict = admit_unit(
+        &unit.selections().models,
+        &conflicting,
+        ModelNormalizationLimits::default(),
+    )
+    .expect_err("U35 duplicated domain identity refuses at package intake");
+    assert_eq!(conflict.alias, "P", "U35 conflicting model alias");
+    assert_eq!(
+        conflict.identity, "acme/p",
+        "U35 conflicting package identity"
+    );
+    assert_eq!(
+        conflict.cause.code().as_str(),
+        "invalid_model_binding",
+        "U35 conflict cause"
+    );
+    assert_eq!(
+        conflict
+            .cause
+            .catalog_code()
+            .expect("catalog cause")
+            .cause(),
+        "conflicting-binding",
+        "U35 conflict cause detail"
+    );
+    let fsl_semantics::model::intake::UnitIntakeCause::Refused(refusals) = &conflict.cause else {
+        panic!("U35 expects a refusal: {:?}", conflict.cause);
+    };
+    let first = refusals.iter().next().expect("one refusal");
+    let fsl_semantics::model::normalize::ModelRefusalCause::ConflictingBinding { key, member } =
+        &first.cause
+    else {
+        panic!("U35 expects a conflicting binding: {:?}", first.cause);
+    };
+    assert_eq!(
+        member.as_ref().map(ToString::to_string).as_deref(),
+        Some("Dimension.identity"),
+        "U35 refuses at the later Dimension.identity"
+    );
+    assert_eq!(
+        (key.package.as_str(), key.node.as_str()),
+        ("acme/p", "ix://acme/p/dimension/Time"),
+        "U35 names the repeated dimension identity"
     );
 }
 
@@ -489,11 +1172,122 @@ fn values_from_distinct_package_dimensions_match_u36() {
     );
     assert_eq!(
         refusal(
-            packages,
+            packages.clone(),
             "function f using v(): Quantity<Q::s> pure { convert<Quantity<Q::s>>(3 P::s) }\n"
         ),
         Some(("ill_typed".to_owned(), "type-mismatch".to_owned())),
         "U36: conversion refuses quantities with incompatible dimensions"
+    );
+    let admitted = checked_package(
+        packages.clone(),
+        "dimension Time; unit s : Time = rational(1, 1);\n\
+         function f using v(d: Quantity<P::s>): Quantity<P::s> pure { d }\n\
+         function g using v(): Quantity<P::s> pure { f(3 P::s) }\n\
+         function local using v(d: Quantity<s>): Quantity<s> pure { d }\n\
+         function foreign using v(d: Quantity<Q::s>): Quantity<Q::s> pure { d }\n",
+    );
+    let value = quantity_value(
+        &admitted,
+        "g",
+        &mut Meter::new(super::quantity_literals::UNLIMITED),
+    );
+    assert_eq!(value.magnitude(), &integer(3), "U36 admitted call result");
+    assert_eq!(
+        value.unit(),
+        match &admitted.graph().callable("g").expect("g").result {
+            filament_exact::ValueType::Quantity(unit) => unit,
+            other => panic!("g returns a quantity: {other:?}"),
+        },
+        "U36 result retains the checked P::s node"
+    );
+    let param = |name: &str| {
+        &admitted
+            .graph()
+            .callable(name)
+            .expect("callable")
+            .parameters[0]
+            .1
+    };
+    assert_ne!(
+        param("f"),
+        param("local"),
+        "U36 local and P dimensions differ"
+    );
+    assert_ne!(
+        param("f"),
+        param("foreign"),
+        "U36 P and Q dimensions differ"
+    );
+    assert_eq!(
+        refusal(
+            packages.clone(),
+            "dimension Time; unit s : Time = rational(1, 1);\n\
+             function f using v(d: Quantity<P::s>): Quantity<P::s> pure { d }\n\
+             function good using v(): Quantity<P::s> pure { f(3 P::s) }\n",
+        ),
+        None,
+        "U36: same-owner call admits"
+    );
+    for argument in ["3 Q::s", "3 s"] {
+        assert_eq!(
+            refusal(
+                packages.clone(),
+                &format!(
+                    "dimension Time; unit s : Time = rational(1, 1);\n\
+                     function f using v(d: Quantity<P::s>): Boolean pure {{ true }}\n\
+                     function bad using v(): Boolean pure {{ f({argument}) }}\n"
+                ),
+            ),
+            Some(("ill_typed".to_owned(), "type-mismatch".to_owned())),
+            "U36 argument {argument}"
+        );
+    }
+    assert_eq!(
+        refusal(
+            packages.clone(),
+            "function cross using v(): Boolean pure { 3 P::s / 3 Q::s = 1 }\n",
+        ),
+        Some(("ill_typed".to_owned(), "type-mismatch".to_owned())),
+        "U36 cross-owner quotient is dimensioned, not dimensionless"
+    );
+    assert_eq!(
+        refusal(
+            packages.clone(),
+            "function same using v(): Boolean pure { 3 P::s / 3 P::s = 1 P::s / 1 P::s }\n",
+        ),
+        None,
+        "U36 same-owner quotient is dimensionless"
+    );
+    assert_eq!(
+        refusal(
+            packages.clone(),
+            "function cross using v(): Quantity<P::s> pure { 3 P::s * 2 Q::s }\n\
+             function same using v(): Quantity<P::s> pure { 3 P::s * 2 P::s }\n",
+        ),
+        Some(("ill_typed".to_owned(), "type-mismatch".to_owned())),
+        "U36 cross-owner and same-owner products have distinct compound units"
+    );
+    assert_eq!(
+        refusal(
+            packages.clone(),
+            "dimension Dur = P::Time; unit dsec : Dur = rational(1, 1);\n\
+             function direct using v(): Quantity<dsec> pure { convert<Quantity<dsec>>(3 P::s) }\n",
+        ),
+        Some(("ill_typed".to_owned(), "type-mismatch".to_owned())),
+        "U36 direct conversion to a distinct unit refuses"
+    );
+    let let_case = checked_package(
+        packages,
+        "dimension Dur = P::Time; unit dsec : Dur = rational(1, 1);\n\
+         function composed using v(): Boolean pure { let c = ((3 P::s) * (1 P::s)) / (1 P::s) in convert<Quantity<dsec>>(c) = 3 dsec }\n",
+    );
+    assert!(
+        boolean_value(
+            &let_case,
+            "composed",
+            &mut Meter::new(super::quantity_literals::UNLIMITED)
+        ),
+        "U36 composed unit result is exactly 3 dsec"
     );
 }
 
@@ -504,6 +1298,7 @@ fn values_from_distinct_package_dimensions_match_u36() {
 #[test]
 fn dimension_equivalence_declarations_match_u37() {
     vector_contains("U37", "definition-cycle");
+    vector_contains("U37", "incompatible-definition");
     let packages = package_input_from(&[P_WITH_TIME_UNITS, Q_WITH_TIME_ROOT]);
     assert_eq!(
         refusal(
@@ -550,6 +1345,15 @@ fn dimension_equivalence_declarations_match_u37() {
         Some(("invalid_package".to_owned(), "definition-cycle".to_owned())),
         "U37: self-equivalence retains the cycle"
     );
+    let self_cycle = assembled(
+        packages.clone(),
+        "dimension P::Time ~ P::Time by 1 P::s = 1 P::s;\n",
+    )
+    .expect_err("U37 self-equivalence cycle");
+    let AssemblyCause::QuantityCycle { edges } = &self_cycle.errors[0].cause else {
+        panic!("U37 self-equivalence retains its cycle edge");
+    };
+    assert_eq!(edges, &[("P::Time".to_owned(), "P::Time".to_owned())]);
     assert_eq!(
         refusal(
             packages.clone(),
@@ -562,6 +1366,16 @@ fn dimension_equivalence_declarations_match_u37() {
         )),
         "U37: inconsistent reciprocal root ratios conflict"
     );
+    let reciprocal = equivalence_retained(
+        packages.clone(),
+        "dimension P::Time ~ Q::Time by 1 P::s = 1 Q::s;\n\
+         dimension Q::Time ~ P::Time by 2 Q::s = 1 P::s;\n",
+    );
+    assert_eq!(
+        reciprocal,
+        ["P::Time ~ Q::Time", "Q::Time ~ P::Time"],
+        "U37 reciprocal conflict retains both source declarations"
+    );
     for (ratio, label) in [("0", "zero"), ("rational(-1, 1)", "negative")] {
         assert_eq!(
             refusal(
@@ -572,6 +1386,191 @@ fn dimension_equivalence_declarations_match_u37() {
             "U37: {label} equivalence ratio refuses"
         );
     }
+
+    let with_length = package_input_from(&[P_WITH_TIME_AND_LENGTH_ROOT, Q_WITH_TIME_ROOT]);
+    assert_eq!(
+        refusal(
+            with_length.clone(),
+            "dimension P::Time ~ Q::Time by 1 P::m = 1 Q::s;\n"
+        ),
+        Some((
+            "invalid_package".to_owned(),
+            "incompatible-definition".to_owned()
+        )),
+        "U37 a length unit cannot define a time equivalence"
+    );
+    let mut with_offset = package_input_from(&[P_WITH_TIME_UNITS, Q_WITH_TIME_ROOT]);
+    add_package_unit_with_offset(&mut with_offset, "acme/q", "local", "Time", "s", "1", "5");
+    assert_eq!(
+        refusal(
+            with_offset,
+            "dimension P::Time ~ Q::Time by 1 P::s = 1 Q::local;\n"
+        ),
+        Some(("invalid_package".to_owned(), "invalid-value".to_owned())),
+        "U37 a composed offset is not a valid dimension ratio"
+    );
+    let offset_retained = equivalence_retained(
+        {
+            let mut packages = package_input_from(&[P_WITH_TIME_UNITS, Q_WITH_TIME_ROOT]);
+            add_package_unit_with_offset(&mut packages, "acme/q", "local", "Time", "s", "1", "5");
+            packages
+        },
+        "dimension P::Time ~ Q::Time by 1 P::s = 1 Q::local;\n",
+    );
+    assert!(offset_retained.iter().any(|item| item == "Q::local"));
+    assert!(
+        offset_retained
+            .iter()
+            .any(|item| item == "5" || item == "5/1"),
+        "U37 retains the composed offset value 5: {offset_retained:?}"
+    );
+}
+
+/// FSpec FR-142-AC-22 and TC-187 U37: equivalence checks retain incompatible
+/// derived declarations, compose base pairs, and are stable under reordering.
+#[trace("FSpec-FR-142-AC-22", "FSpec-TC-187")]
+#[test]
+fn derived_equivalence_and_cycle_legs_match_u37() {
+    let mut base_packages =
+        package_input_from(&[P_WITH_TIME_AND_LENGTH_ROOT, Q_WITH_TIME_AND_LENGTH_ROOT]);
+    add_derived_dimension(
+        &mut base_packages,
+        "acme/p",
+        "Area",
+        "ix://acme/p/dimension/Length",
+    );
+    add_package_root_unit(&mut base_packages, "acme/p", "m2", "Area");
+    assert_eq!(
+        refusal(
+            base_packages.clone(),
+            "dimension P::Time ~ P::Area by 1 P::s = 1 P::m2;\n"
+        ),
+        Some((
+            "invalid_package".to_owned(),
+            "incompatible-definition".to_owned()
+        )),
+        "U37 time and derived area are incompatible"
+    );
+    let area_retained = equivalence_retained(
+        base_packages.clone(),
+        "dimension P::Time ~ P::Area by 1 P::s = 1 P::m2;\n",
+    );
+    assert!(area_retained.iter().any(|item| item == "P::Time"));
+    assert!(area_retained.iter().any(|item| item == "P::Area"));
+
+    let local_duration = "dimension Dur = P::Time; unit dsec : Dur = rational(1, 1);\n";
+    assert_eq!(
+        refusal(
+            base_packages.clone(),
+            &format!("{local_duration}dimension Dur ~ Q::Time by 1 dsec = 1 Q::s;\n")
+        ),
+        Some((
+            "invalid_package".to_owned(),
+            "incompatible-definition".to_owned()
+        )),
+        "U37 derived duration requires its base dimension pair"
+    );
+    assert_eq!(
+        refusal(
+            base_packages.clone(),
+            &format!(
+                "dimension P::Time ~ Q::Time by 1 P::s = 1 Q::s;\n\
+                 {local_duration}dimension Dur ~ Q::Time by 1 dsec = 1 Q::s;\n"
+            )
+        ),
+        None,
+        "U37 derived duration admits after the base dimension pair"
+    );
+
+    for owner in ["acme/p", "acme/q"] {
+        let length = format!("ix://{owner}/dimension/Length");
+        let time = format!("ix://{owner}/dimension/Time");
+        add_compound_dimension(
+            &mut base_packages,
+            owner,
+            "Speed",
+            &[(&length, "1"), (&time, "-1")],
+        );
+        add_package_root_unit(&mut base_packages, owner, "mps", "Speed");
+    }
+    assert_eq!(
+        refusal(
+            base_packages.clone(),
+            "dimension P::Speed ~ Q::Speed by 1 P::mps = 1 Q::mps;\n"
+        ),
+        Some((
+            "invalid_package".to_owned(),
+            "incompatible-definition".to_owned()
+        )),
+        "U37 speed equivalence requires length and time dimension pairs"
+    );
+    let speed_bases = "dimension P::Length ~ Q::Length by 1 P::m = 1 Q::m;\n\
+                       dimension P::Time ~ Q::Time by 1 P::s = 1 Q::s;\n";
+    assert_eq!(
+        refusal(
+            base_packages.clone(),
+            &format!("{speed_bases}dimension P::Speed ~ Q::Speed by 1 P::mps = 1 Q::mps;\n")
+        ),
+        None,
+        "U37 speed equivalence admits after both base pairs"
+    );
+    assert_eq!(
+        refusal(
+            base_packages.clone(),
+            &format!("{speed_bases}dimension P::Speed ~ Q::Speed by 1 P::mps = 2 Q::mps;\n")
+        ),
+        Some((
+            "invalid_package".to_owned(),
+            "incompatible-definition".to_owned()
+        )),
+        "U37 root speed ratio must agree with its base dimension pairs"
+    );
+
+    let mut cycle_packages =
+        package_input_from(&[P_WITH_TIME_UNITS, Q_WITH_TIME_ROOT, G_WITH_MILLISECOND_ROOT]);
+    add_package_unit_edge(&mut cycle_packages, "acme/g", "s", "Time", "ms", "1000");
+    let cycle = [
+        "dimension P::Time ~ Q::Time by 1 P::s = 1 Q::s;",
+        "dimension Q::Time ~ G::Time by 1 Q::s = 1000 G::ms;",
+        "dimension G::Time ~ P::Time by 1000 G::ms = 1 P::s;",
+    ];
+    for order in [cycle, [cycle[2], cycle[1], cycle[0]]] {
+        assert_eq!(
+            refusal(cycle_packages.clone(), &order.join("\n")),
+            None,
+            "U37 consistent three-cycle and reversed order"
+        );
+    }
+    let conflict = [
+        cycle[0],
+        cycle[1],
+        "dimension G::Time ~ P::Time by 1 G::ms = 1 P::s;",
+    ];
+    for order in [conflict, [conflict[2], conflict[1], conflict[0]]] {
+        assert_eq!(
+            refusal(cycle_packages.clone(), &order.join("\n")),
+            Some((
+                "invalid_package".to_owned(),
+                "conflicting-definition".to_owned()
+            )),
+            "U37 inconsistent three-cycle remains a conflict after reordering"
+        );
+    }
+    let retained_cycle = equivalence_retained(
+        cycle_packages,
+        "dimension P::Time ~ Q::Time by 1 P::s = 1 Q::s;\n\
+         dimension Q::Time ~ G::Time by 1 Q::s = 1000 G::ms;\n\
+         dimension G::Time ~ P::Time by 1 G::ms = 1 P::s;\n",
+    );
+    assert_eq!(
+        retained_cycle,
+        [
+            "P::Time ~ Q::Time",
+            "Q::Time ~ G::Time",
+            "G::Time ~ P::Time",
+        ],
+        "U37 conflicting cycle retains declarations in source order"
+    );
 }
 
 /// FSpec FR-142-AC-23/24 and TC-187 U38: admitted equivalences allow explicit
@@ -606,13 +1605,300 @@ fn conversions_over_equivalent_dimensions_match_u38() {
     );
     assert_eq!(
         refusal(
-            packages,
+            packages.clone(),
             &format!(
                 "{equivalence}function f using v(): Quantity<P::m> pure {{ convert<Quantity<P::m>>(3 Q::s) }}\n"
             )
         ),
         Some(("ill_typed".to_owned(), "type-mismatch".to_owned())),
         "U38: equivalence does not permit conversion between unrelated dimensions"
+    );
+
+    let executable = checked_package(
+        packages.clone(),
+        &format!(
+            "{equivalence}function converted using v(): Quantity<Q::ms> pure {{ convert<Quantity<Q::ms>>(3 P::s) }}\n\
+             function equal_converted using v(): Boolean pure {{ convert<Quantity<Q::ms>>(3 P::s) = 3000 Q::ms }}\n"
+        ),
+    );
+    let mut meter = Meter::new(super::quantity_literals::UNLIMITED);
+    let converted = quantity_value(&executable, "converted", &mut meter);
+    assert_eq!(converted.magnitude(), &integer(3000), "U38 converted value");
+    assert_eq!(
+        meter.consumed(filament_exact::LimitKind::UnitEdges),
+        2,
+        "U38 conversion crosses the equivalence and Q::ms edges"
+    );
+    assert!(
+        boolean_value(
+            &executable,
+            "equal_converted",
+            &mut Meter::new(super::quantity_literals::UNLIMITED)
+        ),
+        "U38 equivalent conversion result"
+    );
+}
+
+/// FSpec FR-142-AC-23/24 and TC-187 U38: equivalent roots convert with the
+/// standard magnitudes and edge counts while keeping named units distinct.
+#[trace("FSpec-FR-142-AC-23", "FSpec-FR-142-AC-24", "FSpec-TC-187")]
+#[test]
+fn equivalent_dimension_values_and_unit_edges_match_u38() {
+    vector_contains("U38", "3000 F::ms");
+    let mut packages = package_input_from(&[P_WITH_TIME_AND_LENGTH_ROOT, Q_WITH_TIME_ROOT]);
+    add_package_unit_edge(&mut packages, "acme/q", "ms", "Time", "s", "1/1000");
+    let source = "dimension P::Time ~ Q::Time by 1 P::s = 1000 Q::ms;\n\
+        function in_seconds using v(): Quantity<Q::s> pure { convert<Quantity<Q::s>>(3 P::s) }\n\
+        function in_milliseconds using v(): Quantity<Q::ms> pure { convert<Quantity<Q::ms>>(3 P::s) }\n\
+        function back_to_p using v(): Quantity<P::s> pure { convert<Quantity<P::s>>(1500 Q::ms) }\n\
+        function equal_roots using v(): Boolean pure { convert<Quantity<P::s>>(3 Q::s) = 3 P::s }\n\
+        function add_after_convert using v(): Quantity<P::s> pure { convert<Quantity<P::s>>(3 Q::s) + 3 P::s }\n\
+        function pass_converted using v(): Boolean pure { takes_p(convert<Quantity<P::s>>(3 Q::s)) }\n\
+        function takes_p using v(d: Quantity<P::s>): Boolean pure { d = 3 P::s }\n\
+        function quotient using v(): Boolean pure { 3 P::s / 3 Q::s = 1 P::s / 1 Q::s }\n\
+        function product_q using v(): Boolean pure { 3 P::s * 2 Q::s = 6 P::s * 1 P::s }\n\
+        function product_p using v(): Boolean pure { 3 P::s * 2 P::s = 6 P::s * 1 P::s }\n";
+    let checked = checked_package(packages.clone(), source);
+    for (name, expected) in [
+        ("in_seconds", integer(3)),
+        ("in_milliseconds", integer(3000)),
+    ] {
+        let mut meter = Meter::new(super::quantity_literals::UNLIMITED);
+        let value = quantity_value(&checked, name, &mut meter);
+        assert_eq!(value.magnitude(), &expected, "U38 {name} value");
+        assert_eq!(
+            meter.consumed(filament_exact::LimitKind::UnitEdges),
+            if name == "in_seconds" { 1 } else { 2 },
+            "U38 {name} edge count"
+        );
+    }
+    let mut back_meter = Meter::new(super::quantity_literals::UNLIMITED);
+    assert_eq!(
+        quantity_value(&checked, "back_to_p", &mut back_meter).magnitude(),
+        &integer(3).div(&integer(2)).expect("3/2"),
+        "U38 reverse conversion is 3/2 R::s"
+    );
+    assert_eq!(
+        back_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        2,
+        "U38 reverse conversion crosses Q::ms and class identification"
+    );
+    for name in [
+        "equal_roots",
+        "pass_converted",
+        "quotient",
+        "product_q",
+        "product_p",
+    ] {
+        assert!(
+            boolean_value(
+                &checked,
+                name,
+                &mut Meter::new(super::quantity_literals::UNLIMITED)
+            ),
+            "U38 {name} admitted outcome"
+        );
+    }
+    assert_eq!(
+        quantity_value(
+            &checked,
+            "add_after_convert",
+            &mut Meter::new(super::quantity_literals::UNLIMITED)
+        )
+        .magnitude(),
+        &integer(6),
+        "U38 converted quantity plus same-unit value is 6 R::s"
+    );
+    assert_eq!(
+        refusal(
+            packages.clone(),
+            "dimension P::Time ~ Q::Time by 1 P::s = 1000 Q::ms;\n\
+             function takes_p using v(d: Quantity<P::s>): Boolean pure { d = 3 P::s }\n\
+             function wrong_argument using v(): Boolean pure { takes_p(3 Q::s) }\n",
+        ),
+        Some(("ill_typed".to_owned(), "type-mismatch".to_owned())),
+        "U38 unconverted F::s argument refuses at the parameter"
+    );
+    for expression in ["3 P::s + 3 Q::s", "3 P::s = 3 Q::s"] {
+        assert_eq!(
+            refusal(
+                packages.clone(),
+                &format!("function bad using v(): Boolean pure {{ {expression} }}\n"),
+            ),
+            Some(("ill_typed".to_owned(), "type-mismatch".to_owned())),
+            "U38 named units remain distinct for {expression}"
+        );
+    }
+    assert_eq!(
+        refusal(
+            packages.clone(),
+            "dimension P::Time ~ Q::Time by 1 P::s = 1000 Q::ms;\n\
+             function bad using v(): Quantity<P::s> pure { convert<Quantity<P::s>>(3 Q::s) + 3 P::s }\n",
+        ),
+        None,
+        "U38 explicit conversion permits a same-unit sum"
+    );
+    let same_unit_sum = checked_package(
+        packages,
+        "dimension P::Time ~ Q::Time by 1 P::s = 1000 Q::ms;\n\
+         function combined using v(): Quantity<P::s> pure { convert<Quantity<P::s>>(3 Q::s) + 3 P::s }\n",
+    );
+    assert_eq!(
+        quantity_value(
+            &same_unit_sum,
+            "combined",
+            &mut Meter::new(super::quantity_literals::UNLIMITED)
+        )
+        .magnitude(),
+        &integer(6),
+        "U38 converted same-unit sum is 6 R::s"
+    );
+
+    let mut three_roots = package_input_from(&[
+        P_WITH_TIME_AND_LENGTH_ROOT,
+        Q_WITH_TIME_ROOT,
+        G_WITH_MILLISECOND_ROOT,
+    ]);
+    add_package_unit_edge(&mut three_roots, "acme/q", "ms", "Time", "s", "1/1000");
+    add_package_unit_edge(&mut three_roots, "acme/g", "s", "Time", "ms", "1000");
+    let three_root_source = "dimension P::Time ~ Q::Time by 1 P::s = 1000 Q::ms;\n\
+        dimension P::Time ~ G::Time by 1 P::s = 1000 G::ms;\n\
+        function q_to_p using v(): Quantity<P::s> pure { convert<Quantity<P::s>>(3 Q::s) }\n\
+        function p_to_g using v(): Quantity<G::ms> pure { convert<Quantity<G::ms>>(3 P::s) }\n\
+        function q_to_g using v(): Quantity<G::ms> pure { convert<Quantity<G::ms>>(3 Q::s) }\n";
+    let three_root_package = checked_package(three_roots, three_root_source);
+    let mut q_to_p_meter = Meter::new(super::quantity_literals::UNLIMITED);
+    assert_eq!(
+        quantity_value(&three_root_package, "q_to_p", &mut q_to_p_meter).magnitude(),
+        &integer(3),
+        "U38 conversion between two non-root units preserves value"
+    );
+    assert_eq!(
+        q_to_p_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        2,
+        "U38 conversion between two non-root units charges two edges"
+    );
+    let mut p_to_g_meter = Meter::new(super::quantity_literals::UNLIMITED);
+    assert_eq!(
+        quantity_value(&three_root_package, "p_to_g", &mut p_to_g_meter).magnitude(),
+        &integer(3000),
+        "U38 conversion involving the class root preserves value"
+    );
+    assert_eq!(
+        p_to_g_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        1,
+        "U38 conversion involving the class root charges one edge"
+    );
+    let mut q_to_g_meter = Meter::new(super::quantity_literals::UNLIMITED);
+    assert_eq!(
+        quantity_value(&three_root_package, "q_to_g", &mut q_to_g_meter).magnitude(),
+        &integer(3000),
+        "U38 conversion between non-class roots preserves value"
+    );
+    assert_eq!(
+        q_to_g_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        1,
+        "U38 conversion involving the class root charges one edge"
+    );
+
+    let mut mass_packages = package_input_from(&[P_WITHOUT_ROOT, Q_WITH_ROOT]);
+    add_package_base_dimension(&mut mass_packages, "acme/p", "Mass");
+    add_package_base_dimension(&mut mass_packages, "acme/q", "Mass");
+    add_package_root_unit(&mut mass_packages, "acme/p", "kg", "Mass");
+    assert_eq!(
+        refusal(
+            mass_packages.clone(),
+            "dimension P::Mass ~ Q::Mass by 1 P::kg = 1 Q::kg;\n"
+        ),
+        Some(("missing_declaration".to_owned(), "missing-name".to_owned())),
+        "U38 Mass equivalence refuses at the missing F::kg name"
+    );
+    let (mass_source, mass_error) = unit_graph_error(
+        mass_packages,
+        "dimension P::Mass ~ Q::Mass by 1 P::kg = 1 Q::kg;\n",
+    );
+    assert_eq!(mass_error.cause.code().as_str(), "missing_declaration");
+    assert_eq!(mass_error.cause.catalog_code().cause(), "missing-name");
+    assert_eq!(
+        &mass_source[mass_error.span.start..mass_error.span.end],
+        "Q::kg",
+        "U38 Mass equivalence refusal location"
+    );
+
+    let mut force_packages = package_input_from(&[P_WITHOUT_ROOT, Q_WITH_ROOT]);
+    add_package_base_dimension(&mut force_packages, "acme/p", "Mass");
+    add_package_base_dimension(&mut force_packages, "acme/q", "Mass");
+    add_package_root_unit(&mut force_packages, "acme/p", "kg", "Mass");
+    let (_force_source, force_error) = unit_graph_error(
+        force_packages,
+        "dimension Force = Q::Mass;\nunit n : Force = rational(1, 1);\n",
+    );
+    assert_eq!(
+        force_error.cause.code().as_str(),
+        "missing_declaration",
+        "U38 derived Force missing base code"
+    );
+    assert_eq!(
+        force_error.cause.catalog_code().cause(),
+        "missing-name",
+        "U38 derived Force missing base cause"
+    );
+    let AssemblyCause::UnanchoredBaseDimension { dimension, unit } = force_error.cause else {
+        panic!("U38 derived Force should retain its unanchored base");
+    };
+    assert_eq!(
+        dimension, "ix://acme/q/dimension/Mass",
+        "U38 missing Force base dimension"
+    );
+    assert_eq!(unit, "n", "U38 retained Force unit");
+
+    let torque_source = "dimension Time;\n\
+        unit s : Time = rational(1, 1);\n\
+        dimension Length;\n\
+        unit m : Length = rational(1, 1);\n\
+        dimension Mass;\n\
+        unit kg : Mass = rational(1, 1);\n\
+        dimension Torque = Mass * Length ^ 2 / Time ^ 2;\n\
+        unit N_m : Torque = rational(1, 1);\n\
+        dimension Energy = Mass * Length ^ 2 / Time ^ 2;\n\
+        unit J : Energy = rational(1, 1);\n";
+    assert_eq!(
+        refusal(
+            package_input_from(&[P_WITHOUT_ROOT]),
+            &format!(
+                "{torque_source}function converted using v(): Quantity<J> pure {{ convert<Quantity<J>>(1 N_m) }}\n"
+            ),
+        ),
+        Some(("ill_typed".to_owned(), "type-mismatch".to_owned())),
+        "U38 N_m does not convert to J without the Torque-Energy declaration"
+    );
+    assert_eq!(
+        refusal(
+            package_input_from(&[P_WITHOUT_ROOT]),
+            &format!("{torque_source}dimension Torque ~ Energy by 1 N_m = 2 J;\n"),
+        ),
+        Some((
+            "invalid_package".to_owned(),
+            "incompatible-definition".to_owned()
+        )),
+        "U38 Torque-Energy ratio of 2 conflicts with derived maps"
+    );
+    let torque_package = checked_package(
+        package_input_from(&[P_WITHOUT_ROOT]),
+        &format!(
+            "{torque_source}dimension Torque ~ Energy by 1 N_m = 1 J;\n\
+             function converted using v(): Quantity<J> pure {{ convert<Quantity<J>>(1 N_m) }}\n"
+        ),
+    );
+    assert_eq!(
+        quantity_value(
+            &torque_package,
+            "converted",
+            &mut Meter::new(super::quantity_literals::UNLIMITED)
+        )
+        .magnitude(),
+        &integer(1),
+        "U38 N_m converts exactly to 1 J"
     );
 }
 
@@ -645,6 +1931,16 @@ fn root_ratios_across_three_packages_match_u40() {
             packages.clone(),
             "dimension P::Time ~ G::Time by 1 P::s = 1000 G::ms;\n\
              dimension P::Time ~ Q::Time by 1 P::s = 1000 Q::ms;\n\
+             dimension Q::Time ~ G::Time by 1 Q::s = 1000 G::ms;\n",
+        ),
+        None,
+        "U40 admits the consistent F-G third declaration"
+    );
+    assert_eq!(
+        refusal(
+            packages.clone(),
+            "dimension P::Time ~ G::Time by 1 P::s = 1000 G::ms;\n\
+             dimension P::Time ~ Q::Time by 1 P::s = 1000 Q::ms;\n\
              dimension Q::Time ~ G::Time by 1 Q::s = 1001 G::ms;\n"
         ),
         Some((
@@ -652,5 +1948,162 @@ fn root_ratios_across_three_packages_match_u40() {
             "conflicting-definition".to_owned()
         )),
         "U40: inconsistent root ratios around a three-package cycle conflict"
+    );
+
+    let executable = checked_package(
+        packages.clone(),
+        "dimension P::Time ~ G::Time by 1 P::s = 1000 G::ms;\n\
+         function converted_ms using v(): Quantity<G::ms> pure { convert<Quantity<G::ms>>(3 P::s) }\n\
+         function converted_root using v(): Quantity<G::s> pure { convert<Quantity<G::s>>(3 P::s) }\n\
+         function quotient using v(): Boolean pure { 3 P::s / 3 G::ms = 1000 P::s / 1 P::s }\n\
+         function product using v(): Boolean pure { 3 P::s * 2 G::ms = rational(3, 500) P::s * 1 P::s }\n",
+    );
+    let mut conversion_meter = Meter::new(super::quantity_literals::UNLIMITED);
+    let converted = quantity_value(&executable, "converted_ms", &mut conversion_meter);
+    assert_eq!(converted.magnitude(), &integer(3000), "U40 converted value");
+    assert_eq!(
+        conversion_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        1,
+        "U40 conversion to G::ms traverses one edge"
+    );
+    let mut root_meter = Meter::new(super::quantity_literals::UNLIMITED);
+    let root = quantity_value(&executable, "converted_root", &mut root_meter);
+    assert_eq!(root.magnitude(), &integer(3), "U40 converted root value");
+    assert_eq!(
+        root_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        2,
+        "U40 conversion to G::s traverses two edges"
+    );
+    for name in ["quotient", "product"] {
+        assert!(
+            boolean_value(
+                &executable,
+                name,
+                &mut Meter::new(super::quantity_literals::UNLIMITED)
+            ),
+            "U40 {name} retains exact value and dimension"
+        );
+    }
+    let mut reverse_meter = Meter::new(super::quantity_literals::UNLIMITED);
+    assert_eq!(
+        quantity_value(
+            &checked_package(
+                packages.clone(),
+                "dimension P::Time ~ G::Time by 1 P::s = 1000 G::ms;\n\
+                 function reverse using v(): Quantity<P::s> pure { convert<Quantity<P::s>>(1500 G::ms) }\n",
+            ),
+            "reverse",
+            &mut reverse_meter,
+        )
+        .magnitude(),
+        &integer(3).div(&integer(2)).expect("3/2"),
+        "U40 reverse conversion is 3/2 R::s"
+    );
+    assert_eq!(
+        reverse_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        1,
+        "U40 reverse conversion charges one edge"
+    );
+    let root_conversion = checked_package(
+        packages.clone(),
+        "dimension P::Time ~ G::Time by 1 P::s = 1000 G::ms;\n\
+         function root using v(): Quantity<G::s> pure { convert<Quantity<G::s>>(3 P::s) }\n",
+    );
+    let mut root_conversion_meter = Meter::new(super::quantity_literals::UNLIMITED);
+    assert_eq!(
+        quantity_value(&root_conversion, "root", &mut root_conversion_meter).magnitude(),
+        &integer(3),
+        "U40 conversion to G::s is 3"
+    );
+    assert_eq!(
+        root_conversion_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        2,
+        "U40 conversion to G::s charges two edges"
+    );
+    assert_eq!(
+        refusal(
+            packages.clone(),
+            "dimension P::Time ~ G::Time by 1 P::s = 1000 G::ms;\n\
+             function combined using v(): Quantity<P::s> pure { 3 P::s + 3 G::ms }\n",
+        ),
+        Some(("ill_typed".to_owned(), "type-mismatch".to_owned())),
+        "U40 sum of distinct named units refuses"
+    );
+    let sum_error = assembled(
+        packages.clone(),
+        "dimension P::Time ~ G::Time by 1 P::s = 1000 G::ms;\n\
+         function combined using v(): Quantity<P::s> pure { 3 P::s + 3 G::ms }\n",
+    )
+    .expect("U40 sum body assembles");
+    let sum_error = sum_error
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &S6aRewardEvaluator,
+        )
+        .expect_err("U40 distinct unit sum is ill typed");
+    assert_eq!(sum_error.len(), 1);
+    assert_eq!(
+        sum_error[0].cause.code().as_str(),
+        "ill_typed",
+        "U40 sum refusal code"
+    );
+    assert_eq!(
+        sum_error[0]
+            .cause
+            .catalog_code()
+            .expect("U40 sum catalog code")
+            .cause(),
+        "type-mismatch",
+        "U40 sum refusal cause"
+    );
+    let conflicting_source = "dimension P::Time ~ G::Time by 1 P::s = 1000 G::ms;\n\
+        dimension P::Time ~ Q::Time by 1 P::s = 1000 Q::ms;\n\
+        dimension Q::Time ~ G::Time by 1 Q::s = 1001 G::ms;\n";
+    let full_conflicting_source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         model P = \"acme/p\";\n\
+         model Q = \"acme/q\";\n\
+         model G = \"acme/g\";\n\
+         {conflicting_source}"
+    );
+    let inconsistent = assembled(packages.clone(), conflicting_source)
+        .expect_err("U40 conflicting three-package cycle");
+    assert_eq!(
+        inconsistent.errors[0].cause.catalog_code().cause(),
+        "conflicting-definition",
+        "U40 conflict cell cause"
+    );
+    let AssemblyCause::DimensionEquivalence { retained, .. } = &inconsistent.errors[0].cause else {
+        panic!("U40 conflicting cycle retains its declarations");
+    };
+    let declarations = retained
+        .iter()
+        .filter_map(|item| match item {
+            fsl_semantics::check::EquivalenceRetained::Declaration { dimensions, .. } => {
+                Some(dimensions)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(declarations.len(), 3, "U40 retains three declarations");
+    assert_eq!(declarations[0], &["P::Time", "G::Time"]);
+    assert_eq!(declarations[1], &["P::Time", "Q::Time"]);
+    assert_eq!(declarations[2], &["Q::Time", "G::Time"]);
+    assert_eq!(
+        &full_conflicting_source
+            [inconsistent.errors[0].span.start..inconsistent.errors[0].span.end],
+        "dimension Q::Time ~ G::Time by 1 Q::s = 1001 G::ms;",
+        "U40 conflict is reported at the third declaration"
+    );
+    assert_eq!(
+        refusal(
+            package_input_from(&[P_WITH_TIME_AND_LENGTH_ROOT, G_WITH_MILLISECOND_ROOT]),
+            "dimension P::Time ~ G::Time by 1 P::s = 1000 G::ms;\n\
+             function combined using v(): Quantity<P::s> pure { 3 P::s + 3 G::ms }\n"
+        ),
+        Some(("ill_typed".to_owned(), "type-mismatch".to_owned())),
+        "U40 equivalent dimensions do not make named units interchangeable"
     );
 }

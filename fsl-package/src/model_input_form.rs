@@ -10,6 +10,7 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedSemanticNodeV2, CompositeTypeForm,
     ModelForm, ScalarTypeForm, StateForm,
 };
+use ix_trace_rs::implements;
 
 use crate::BarePackage;
 
@@ -25,9 +26,8 @@ pub enum UnreadModelForm {
     TimedModel,
     /// A hybrid model.
     Hybrid,
-    /// A variant or union type with no complete enumeration shape row, which
-    /// a value's canonical form names. A payload-free model enumeration is
-    /// read from its rows (FR-531) and is not one.
+    /// A variant without a complete model-enum shape or model-union row.
+    /// Each authenticated form is read from its rows (FR-531).
     Variant,
     /// A source `enum` declaration without its complete joined identity rows.
     Enumeration,
@@ -49,6 +49,7 @@ impl UnreadModelForm {
     }
 }
 
+#[implements("FR-940-AC-39", "FR-940-AC-30")]
 fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<UnreadModelForm> {
     let kind = CheckedNodeTag::from_wire(&node.node_tag)
         .and_then(|tag| CheckedNodeKind::decode(tag, &node.semantic_form))?;
@@ -57,18 +58,25 @@ fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<Unr
             StateForm::StateClause | StateForm::Frame | StateForm::OperationAnchor,
         ) => None,
         CheckedNodeKind::State(_) => Some(UnreadModelForm::State),
-        CheckedNodeKind::TimedModel(_) => Some(UnreadModelForm::TimedModel),
+        // Timed nodes are read atomically by PackageModelInput's dense model
+        // reader. That reader refuses unsupported clock forms with the exact
+        // timed node, so rejecting them here would prevent it from running.
         // FR-940: protocol declarations are read through
         // `AnalysisView::protocol_execution_named` and the typed package
         // control/role surfaces in `protocol_view`.
         CheckedNodeKind::Protocol(_) => None,
         CheckedNodeKind::Hybrid(_) => Some(UnreadModelForm::Hybrid),
         CheckedNodeKind::Model(ModelForm::VariantType) => {
-            // A payload-free enumeration is read from its complete shape
-            // row (FR-531); a variant with payloads has none.
-            let read = package
-                .supply()
-                .is_some_and(|supply| supply.identities.holds_model_enum(&node.node_id));
+            // Every admitted form is rebuilt from the same authenticated
+            // identity supply that the evaluator's world reads (FR-531).
+            let read = package.supply().is_some_and(|supply| {
+                supply.identities.holds_model_enum(&node.node_id)
+                    || supply
+                        .identities
+                        .model_unions()
+                        .iter()
+                        .any(|row| row.structural_node == node.node_id)
+            });
             (!read).then_some(UnreadModelForm::Variant)
         }
         // Source union declarations and their ordered payloads are rebuilt
@@ -102,20 +110,27 @@ impl BarePackage<'_> {
     /// The first node, in the package's node order, of a form the package
     /// route's model-check input does not read yet; else the first source
     /// object of the supply's identity rows (FR-940). The source model the
-    /// rows describe holds no field, population or effect frame
-    /// ([`BarePackage::source_model`]), so no input that steps it is built.
+    /// rows describe holds no population ([`BarePackage::source_model`]), so
+    /// no input that steps it is built.
     pub fn first_unread_model_form(&self) -> Option<(UnreadModelForm, &CheckedNodeId)> {
-        self.first_unread_observation_form(false)
+        self.first_unread_observation_form(false, false)
     }
 
     /// Unread forms for a supplied timed trace, whose stamps replace timed-model stepping.
     pub fn first_unread_timed_trace_form(&self) -> Option<(UnreadModelForm, &CheckedNodeId)> {
-        self.first_unread_observation_form(true)
+        self.first_unread_observation_form(true, false)
+    }
+
+    /// The first unread node form when the caller is specifically rebuilding
+    /// a source-object model from its authenticated rows.
+    pub fn first_unread_source_object_form(&self) -> Option<(UnreadModelForm, &CheckedNodeId)> {
+        self.first_unread_observation_form(false, true)
     }
 
     fn first_unread_observation_form(
         &self,
         timed_trace: bool,
+        source_objects: bool,
     ) -> Option<(UnreadModelForm, &CheckedNodeId)> {
         let found = self
             .package()
@@ -129,6 +144,9 @@ impl BarePackage<'_> {
             });
         if found.is_some() {
             return found;
+        }
+        if source_objects {
+            return None;
         }
         let rows = self.supply()?.identities;
         rows.source_objects()

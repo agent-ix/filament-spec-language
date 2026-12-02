@@ -22,8 +22,12 @@ use fsl_replay::planner::{
 };
 use fsl_route::declaration::{DeclaredItem, ItemPremise};
 use fsl_route::request::RequestItem;
-use fsl_semantics::check::{ComponentGuaranteeKey, PackageDeclarations, SlotKey};
+use fsl_semantics::check::{
+    ClauseRef, ComponentGuaranteeKey, CompositionSlot, PackageDeclarations, SlotKey, SlotRole,
+};
 use serde_json::{json, Value};
+
+use fsl_replay::CertificationPolicy;
 
 /// The checked package identity text every fixture unit is assembled under.
 pub(crate) const PACKAGE: &str = "pkg";
@@ -37,7 +41,7 @@ pub(crate) const PACKAGE: &str = "pkg";
 pub(crate) enum Failure {
     Syntax(Vec<fsl_cst::CompleteDiagnostic>),
     Assembly(fsl_semantics::check::AssemblyRefusal),
-    Check(Vec<fsl_semantics::check::CheckRefusal>),
+    Check(Vec<fsl_semantics::check::SemanticCheckRefusal>),
 }
 
 /// Compile `unit` over the domain package `documents` through S1 to S4.
@@ -49,6 +53,7 @@ pub(crate) fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPac
     let packages =
         fsl_semantics::model::intake::package_input(bytes.iter().map(Vec::as_slice)).unwrap();
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:planner-chain"),
         "program.native",
         unit.as_bytes(),
@@ -99,8 +104,14 @@ fn node_wire(node: &NodeKey) -> Value {
 }
 
 /// The FR-331 request item of the route-written `item`, whose derived slot
-/// key is `key`, checked under `assumptions`. `index` is its `request_index`.
-pub(crate) fn item_wire(item: &RequestItem, key: Option<(&SlotKey, &[NodeKey])>) -> Value {
+/// key is `key`, paired with the ascending component-guarantee slot indices
+/// its assumptions bind to (FSpec FR-491 "Assumption binding"). `slots` are the
+/// composition's derived slots, which name each premise peer's index.
+pub(crate) fn item_wire(
+    item: &RequestItem,
+    key: Option<(&SlotKey, &[u64])>,
+    slots: &[CompositionSlot],
+) -> Value {
     let mut wire = json!({
         "request_index": item.index().get(),
         "kind": item.kind().to_wire(),
@@ -140,7 +151,7 @@ pub(crate) fn item_wire(item: &RequestItem, key: Option<(&SlotKey, &[NodeKey])>)
             item.premises()
                 .iter()
                 .map(
-                    |premise| json!({"role": premise.role().as_str(), "key": premise_key(premise)}),
+                    |premise| json!({"role": premise.role().as_str(), "key": premise_key(premise, slots)}),
                 )
                 .collect(),
         );
@@ -150,16 +161,17 @@ pub(crate) fn item_wire(item: &RequestItem, key: Option<(&SlotKey, &[NodeKey])>)
 
 /// The `key` of a `premises` entry: the FR-492 slot key of a
 /// component-guarantee premise.
-fn premise_key(premise: &ItemPremise) -> Value {
+fn premise_key(premise: &ItemPremise, slots: &[CompositionSlot]) -> Value {
     match premise {
-        ItemPremise::ComponentGuarantee(key) => guarantee_key_wire(key),
+        ItemPremise::ComponentGuarantee(key) => guarantee_key_wire(key, slots),
         ItemPremise::Slot(slot) => json!({"role": slot.role.as_str()}),
     }
 }
 
 /// The slot key of a component-guarantee slot as item-shaped members.
-pub(crate) fn guarantee_key_wire(key: &ComponentGuaranteeKey) -> Value {
-    let subject = subject_text(&key.key.subject, &key.assumptions).expect("a subject");
+pub(crate) fn guarantee_key_wire(key: &ComponentGuaranteeKey, slots: &[CompositionSlot]) -> Value {
+    let assumptions = assumption_slot_indices(&key.peers, slots);
+    let subject = subject_text(&key.key.subject, &assumptions).expect("a subject");
     let mut temporal = json!({
         "subject": serde_json::from_str::<Value>(&subject).expect("a subject"),
         "item_kind": "formula",
@@ -177,6 +189,26 @@ pub(crate) fn guarantee_key_wire(key: &ComponentGuaranteeKey) -> Value {
         "extent": {"classification": "unbounded"},
         "temporal": temporal,
     })
+}
+
+/// The component-guarantee slot indices the peer clauses `peers` bind to, in
+/// ascending order (FSpec FR-491 "Assumption binding").
+fn assumption_slot_indices(peers: &[ClauseRef], slots: &[CompositionSlot]) -> Vec<u64> {
+    let mut indices: Vec<u64> = peers
+        .iter()
+        .map(|peer| {
+            let slot = slots
+                .iter()
+                .find(|slot| {
+                    slot.role == SlotRole::ComponentGuarantee
+                        && slot.guarantee.as_ref() == Some(peer)
+                })
+                .expect("a peer guarantee has a slot");
+            u64::try_from(slot.index).expect("a slot index")
+        })
+        .collect();
+    indices.sort_unstable();
+    indices
 }
 
 /// A proved result entry for the item at `index` of kind `kind`.
@@ -209,7 +241,9 @@ pub(crate) struct Chain {
     pub(crate) items: Vec<DeclaredItem>,
     /// The derived slots' S3 keys with their component-guarantee
     /// assumptions, by slot index.
-    keys: Vec<Option<(SlotKey, Vec<NodeKey>)>>,
+    keys: Vec<Option<(SlotKey, Vec<u64>)>>,
+    /// The composition's derived slots, which name each peer's index.
+    slots: Vec<CompositionSlot>,
 }
 
 impl Chain {
@@ -221,12 +255,13 @@ impl Chain {
         let declaration = PlannerDeclaration::from_package(&package, node)?;
         let mut writer = fsl_route::request::RequestWriter::new();
         let items = writer.declaration_items(package.graph());
-        let keys = declared_keys(&package, node);
+        let (keys, slots) = declared_keys(&package, node);
         Ok(Self {
             package,
             declaration,
             items,
             keys,
+            slots,
         })
     }
 
@@ -245,7 +280,7 @@ impl Chain {
         let key = self.keys[slot]
             .as_ref()
             .map(|(key, assumptions)| (key, assumptions.as_slice()));
-        item_wire(&self.item(slot).item, key)
+        item_wire(&self.item(slot).item, key, &self.slots)
     }
 
     /// The `kind` spelling of slot `slot`'s item.
@@ -326,7 +361,13 @@ impl Chain {
     /// Admit and settle `request`.
     pub(crate) fn settled(&self, request: &Value) -> PlannerResult {
         let read = self.read(request).expect("the request is admitted");
-        settle(&self.package, &read, Budget::default()).expect("the item settles")
+        settle(
+            &self.package,
+            &read,
+            Budget::default(),
+            CertificationPolicy::AdmitAny,
+        )
+        .expect("the item settles")
     }
 
     /// The refusal of `request`: code, cause and pointer.
@@ -336,35 +377,41 @@ impl Chain {
     }
 }
 
-/// The S3 slot keys of the declaration at `node`, by slot index.
-fn declared_keys(package: &CheckedPackage, node: &NodeKey) -> Vec<Option<(SlotKey, Vec<NodeKey>)>> {
+/// The S3 slot keys of the declaration at `node`, by slot index, and the
+/// composition's slots.
+fn declared_keys(
+    package: &CheckedPackage,
+    node: &NodeKey,
+) -> (Vec<Option<(SlotKey, Vec<u64>)>>, Vec<CompositionSlot>) {
     let graph = package.graph();
     if let Some(guarantee) = graph
         .implementation_guarantees()
         .iter()
         .find(|guarantee| guarantee.node() == node)
     {
-        return guarantee
+        let keys = guarantee
             .slots(PACKAGE)
             .into_iter()
             .map(|slot| slot.key.map(|key| (key, Vec::new())))
             .collect();
+        return (keys, Vec::new());
     }
-    graph
+    let Some(composition) = graph
         .compositions()
         .iter()
         .find(|composition| composition.node() == node)
-        .map(|composition| {
-            composition
-                .slots()
-                .into_iter()
-                .map(|slot| match slot.key {
-                    Some(fsl_semantics::check::CompositionSlotKey::ComponentGuarantee(key)) => {
-                        Some((key.key, key.assumptions))
-                    }
-                    _ => None,
-                })
-                .collect()
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    let slots = composition.slots();
+    let keys = slots
+        .iter()
+        .map(|slot| match &slot.key {
+            Some(fsl_semantics::check::CompositionSlotKey::ComponentGuarantee(key)) => {
+                Some((key.key.clone(), assumption_slot_indices(&key.peers, &slots)))
+            }
+            _ => None,
         })
-        .unwrap_or_default()
+        .collect();
+    (keys, slots)
 }

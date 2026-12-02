@@ -4,9 +4,11 @@
 
 use filament_exact::NodeKey;
 use filament_exact::{LimitKind, Meter};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     HyperProductIdentity, HyperQueryRequest, SmtEncodingLimits, SmtEncodingRefusal, SubjectIdentity,
@@ -209,14 +211,16 @@ fn a_package_with_no_emission_names_product_identity() {
     let mut declarations = PackageDeclarations::new(
         admitted_source(fsl_foundation::SourceIdentity::new("a", "u"), b""),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
-        [filament_semantic_value::declaration::CompositeDeclaration::new(
-            fixture_node(255),
-            "FixturePlaceholder",
-            filament_semantic_value::declaration::CompositeShape::Record(vec![]),
-        )],
+        [
+            filament_semantic_value::declaration::CompositeDeclaration::new(
+                fixture_node(255),
+                "FixturePlaceholder",
+                filament_semantic_value::declaration::CompositeShape::Record(vec![]),
+            ),
+        ],
         [],
     )
     .unwrap();

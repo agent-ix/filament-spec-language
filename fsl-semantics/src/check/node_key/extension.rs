@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 
 use filament_exact::NodeKey;
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 
 use super::{NodeKeyRefusal, NodeRef};
 

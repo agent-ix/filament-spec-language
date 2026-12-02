@@ -54,6 +54,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use arch_lint::walk::{self, Kind, Next, TokenLevels, UseLeafKind};
+use ix_trace_rs::implements;
+use proc_macro2::TokenTree;
 use syn::{spanned::Spanned, visit::Visit};
 
 use crate::error::{Code, Error, Result};
@@ -380,36 +383,61 @@ pub(crate) struct LocatedToken {
 /// Flatten `stream` depth-first into `out`, descending into every group --
 /// macro arguments included -- so a call split across lines or written
 /// inside `vec![...]` is one contiguous token run.
+#[implements("FR-356-AC-10")]
 pub(crate) fn flatten_tokens(stream: proc_macro2::TokenStream, out: &mut Vec<LocatedToken>) {
-    for tree in stream {
-        let line = tree.span().start().line;
-        match tree {
-            proc_macro2::TokenTree::Ident(ident) => out.push(LocatedToken {
-                token: Token::Ident(ident.to_string()),
-                line,
-            }),
-            proc_macro2::TokenTree::Punct(punct) => out.push(LocatedToken {
-                token: Token::Punct(punct.as_char()),
-                line,
-            }),
-            proc_macro2::TokenTree::Literal(_) => out.push(LocatedToken {
-                token: Token::Other,
-                line,
-            }),
-            proc_macro2::TokenTree::Group(group) => {
-                let open = match group.delimiter() {
-                    proc_macro2::Delimiter::Parenthesis => Token::OpenParen,
-                    _ => Token::Other,
+    struct Flatten<'a>(&'a mut Vec<LocatedToken>);
+
+    impl TokenLevels for Flatten<'_> {
+        type Mode = ();
+        type Stop = std::convert::Infallible;
+
+        fn visit(
+            &mut self,
+            trees: &[TokenTree],
+            from: usize,
+            (): &(),
+        ) -> std::ops::ControlFlow<Self::Stop, Next<()>> {
+            for (index, tree) in trees.iter().enumerate().skip(from) {
+                let line = tree.span().start().line;
+                let token = match tree {
+                    TokenTree::Ident(ident) => Token::Ident(ident.to_string()),
+                    TokenTree::Punct(punct) => Token::Punct(punct.as_char()),
+                    TokenTree::Literal(_) => Token::Other,
+                    TokenTree::Group(group) => {
+                        let open = match group.delimiter() {
+                            proc_macro2::Delimiter::Parenthesis => Token::OpenParen,
+                            _ => Token::Other,
+                        };
+                        self.0.push(LocatedToken { token: open, line });
+                        return std::ops::ControlFlow::Continue(Next::Descend {
+                            index,
+                            mode: (),
+                            resume: index + 1,
+                        });
+                    }
                 };
-                out.push(LocatedToken { token: open, line });
-                flatten_tokens(group.stream(), out);
-                out.push(LocatedToken {
+                self.0.push(LocatedToken { token, line });
+            }
+            std::ops::ControlFlow::Continue(Next::Done)
+        }
+
+        fn after(
+            &mut self,
+            trees: &[TokenTree],
+            index: usize,
+            (): &(),
+        ) -> std::ops::ControlFlow<Self::Stop> {
+            if let Some(TokenTree::Group(group)) = trees.get(index) {
+                self.0.push(LocatedToken {
                     token: Token::Other,
                     line: group.span_close().start().line,
                 });
             }
+            std::ops::ControlFlow::Continue(())
         }
     }
+
+    let std::ops::ControlFlow::Continue(()) = walk::token_levels(stream, (), &mut Flatten(out));
 }
 
 /// A rule's call pattern compiled to a token sequence: `"Type::function"`
@@ -746,45 +774,29 @@ fn forbidden_module_lines(
 
 /// Every leaf of a `use` tree, as its segments (a glob is `*`, a rename
 /// keeps the original name) and the name it binds, with its line.
-fn use_leaves(
-    tree: &syn::UseTree,
-    prefix: &mut Vec<String>,
-    out: &mut Vec<(Vec<String>, String, usize)>,
-) {
-    match tree {
-        syn::UseTree::Path(path) => {
-            prefix.push(path.ident.to_string());
-            use_leaves(&path.tree, prefix, out);
-            prefix.pop();
-        }
-        syn::UseTree::Name(name) => {
-            let mut segments = prefix.clone();
-            segments.push(name.ident.to_string());
-            out.push((
-                segments,
+#[implements("FR-356-AC-10")]
+pub(crate) fn use_leaves(tree: &syn::UseTree, out: &mut Vec<(Vec<String>, String, usize)>) {
+    for leaf in walk::use_leaves(tree) {
+        let mut segments: Vec<String> = leaf.prefix.iter().map(ToString::to_string).collect();
+        let (last, bound, line) = match leaf.kind {
+            UseLeafKind::Name(name) => (
+                name.ident.to_string(),
                 name.ident.to_string(),
                 name.ident.span().start().line,
-            ));
-        }
-        syn::UseTree::Rename(rename) => {
-            let mut segments = prefix.clone();
-            segments.push(rename.ident.to_string());
-            out.push((
-                segments,
+            ),
+            UseLeafKind::Rename(rename) => (
+                rename.ident.to_string(),
                 rename.rename.to_string(),
                 rename.ident.span().start().line,
-            ));
-        }
-        syn::UseTree::Glob(glob) => {
-            let mut segments = prefix.clone();
-            segments.push("*".to_owned());
-            out.push((segments, "*".to_owned(), glob.star_token.span.start().line));
-        }
-        syn::UseTree::Group(group) => {
-            for item in &group.items {
-                use_leaves(item, prefix, out);
-            }
-        }
+            ),
+            UseLeafKind::Glob(glob) => (
+                "*".to_owned(),
+                "*".to_owned(),
+                glob.star_token.span.start().line,
+            ),
+        };
+        segments.push(last);
+        out.push((segments, bound, line));
     }
 }
 
@@ -798,7 +810,7 @@ struct CrateAliases {
 impl<'ast> Visit<'ast> for CrateAliases {
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         let mut leaves = Vec::new();
-        use_leaves(&node.tree, &mut Vec::new(), &mut leaves);
+        use_leaves(&node.tree, &mut leaves);
         for (segments, bound, _) in leaves {
             if segments == [self.krate] {
                 self.names.insert(bound);
@@ -838,7 +850,7 @@ impl ModuleReferences<'_> {
 impl<'ast> Visit<'ast> for ModuleReferences<'_> {
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         let mut leaves = Vec::new();
-        use_leaves(&node.tree, &mut Vec::new(), &mut leaves);
+        use_leaves(&node.tree, &mut leaves);
         for (segments, _, line) in leaves {
             if self.reaches(&segments) {
                 self.lines.insert(line);
@@ -1001,7 +1013,7 @@ impl ConstructorReferences<'_> {
 impl<'ast> Visit<'ast> for ConstructorReferences<'_> {
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         let mut leaves = Vec::new();
-        use_leaves(&node.tree, &mut Vec::new(), &mut leaves);
+        use_leaves(&node.tree, &mut leaves);
         for (segments, _, line) in leaves {
             self.note(&segments, line);
         }
@@ -1027,11 +1039,21 @@ impl<'ast> Visit<'ast> for ConstructorReferences<'_> {
 pub(crate) fn cfg_test_module_declarations(
     modules: &[(PathBuf, String)],
 ) -> Result<BTreeSet<String>> {
-    fn collect(items: &[syn::Item], prefix: &str, in_test: bool, out: &mut BTreeSet<String>) {
-        for item in items {
-            let syn::Item::Mod(module) = item else {
-                continue;
-            };
+    /// The open inline modules, each as its path and whether it is
+    /// test-only, outermost first, over the file's own module.
+    struct Collect<'o> {
+        open: Vec<(String, bool)>,
+        out: &'o mut BTreeSet<String>,
+    }
+
+    impl<'a> walk::ModuleItems<'a> for Collect<'_> {
+        fn item(&mut self, _: &'a syn::Item) {}
+
+        fn module(&mut self, module: &'a syn::ItemMod) -> bool {
+            let (prefix, in_test) = self
+                .open
+                .last()
+                .map_or(("", false), |(path, test)| (path.as_str(), *test));
             let path = if prefix.is_empty() {
                 module.ident.to_string()
             } else {
@@ -1039,13 +1061,32 @@ pub(crate) fn cfg_test_module_declarations(
             };
             let is_test = in_test || has_cfg_test(&module.attrs);
             match &module.content {
-                Some((_, inner)) => collect(inner, &path, is_test, out),
+                Some(_) => {
+                    self.open.push((path, is_test));
+                    return true;
+                }
                 None if is_test && !module.attrs.iter().any(|a| a.path().is_ident("path")) => {
-                    out.insert(path);
+                    self.out.insert(path);
                 }
                 None => {}
             }
+            false
         }
+
+        fn exit_module(&mut self, _: &'a syn::ItemMod) {
+            self.open.pop();
+        }
+    }
+
+    #[implements("FR-356-AC-10")]
+    fn collect(items: &[syn::Item], prefix: &str, in_test: bool, out: &mut BTreeSet<String>) {
+        walk::module_items(
+            items,
+            &mut Collect {
+                open: vec![(prefix.to_owned(), in_test)],
+                out,
+            },
+        );
     }
     let mut declared = BTreeSet::new();
     for (file, module) in modules {
@@ -1056,18 +1097,13 @@ pub(crate) fn cfg_test_module_declarations(
     Ok(declared)
 }
 
+/// Append every `.rs` file or symbolic link under `root` to `out`, in
+/// `Path` order; a symbolic link to a directory is not followed.
+#[implements("FR-356-AC-10")]
 pub(crate) fn walk_rs_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    let entries = fs::read_dir(root).map_err(|error| Error::io(root, error))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| Error::io(root, error))?;
-        let path = entry.path();
-        let file_type = entry.file_type().map_err(|error| Error::io(&path, error))?;
-        if file_type.is_dir() {
-            walk_rs_files(&path, out)?;
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
-            out.push(path);
-        }
-    }
+    let files = walk::rs_files(root, |path, kind| kind == Kind::Dir || walk::is_rs(path))
+        .map_err(|error| Error::io(&error.path, error.source))?;
+    out.extend(files);
     Ok(())
 }
 
@@ -1204,6 +1240,20 @@ pub(crate) fn fsl_scan_src_roots(role: Role, scan_root: &Path) -> Vec<PathBuf> {
     }
 }
 
+/// Append every regular `.rs` file under `directory` to `files`, in path
+/// order; a symbolic link, even to a `.rs` file, is not a spine file.
+#[implements("FR-356-AC-10")]
+fn collect_spine_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    let found = walk::rs_files(directory, |path, kind| match kind {
+        Kind::Dir => true,
+        Kind::File => walk::is_rs(path),
+        Kind::Symlink => false,
+    })
+    .map_err(|error| Error::io(&error.path, error.source))?;
+    files.extend(found);
+    Ok(())
+}
+
 /// FR-100-AC-8 (TC-452 step 3): no public item of `fsl_replay::spine`, and
 /// no `fsl_replay` re-export, names a `fsl_eval` path. Unlike the `RULES`
 /// above (each a named constructor's disallowed *caller*), this check scans
@@ -1280,60 +1330,30 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
     // recursively; `UseTree::Glob` binds no enumerable name (see the type
     // doc above).
     fn use_aliases(file: &syn::File) -> std::collections::HashSet<String> {
-        fn walk(
-            tree: &syn::UseTree,
-            under_fsl_eval: bool,
-            out: &mut std::collections::HashSet<String>,
-        ) {
-            match tree {
-                syn::UseTree::Path(path) => {
-                    walk(&path.tree, under_fsl_eval || path.ident == "fsl_eval", out);
+        #[implements("FR-356-AC-10")]
+        fn walk(tree: &syn::UseTree, out: &mut std::collections::HashSet<String>) {
+            for leaf in walk::use_leaves(tree) {
+                if !leaf.prefix.iter().any(|segment| *segment == "fsl_eval") {
+                    continue;
                 }
-                syn::UseTree::Name(name) => {
-                    if under_fsl_eval {
+                match leaf.kind {
+                    UseLeafKind::Name(name) => {
                         out.insert(name.ident.to_string());
                     }
-                }
-                syn::UseTree::Rename(rename) => {
-                    if under_fsl_eval {
+                    UseLeafKind::Rename(rename) => {
                         out.insert(rename.rename.to_string());
                     }
+                    UseLeafKind::Glob(_) => {}
                 }
-                syn::UseTree::Group(group) => {
-                    for tree in &group.items {
-                        walk(tree, under_fsl_eval, out);
-                    }
-                }
-                syn::UseTree::Glob(_) => {}
             }
         }
         let mut aliases = std::collections::HashSet::new();
         for item in &file.items {
             if let syn::Item::Use(use_item) = item {
-                walk(&use_item.tree, false, &mut aliases);
+                walk(&use_item.tree, &mut aliases);
             }
         }
         aliases
-    }
-
-    fn collect_spine_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-        let mut entries = fs::read_dir(directory)
-            .map_err(|error| Error::io(directory, error))?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|error| Error::io(directory, error))?;
-        entries.sort_by_key(std::fs::DirEntry::path);
-        for entry in entries {
-            let path = entry.path();
-            let file_type = entry.file_type().map_err(|error| Error::io(&path, error))?;
-            if file_type.is_dir() {
-                collect_spine_files(&path, files)?;
-            } else if file_type.is_file()
-                && path.extension().is_some_and(|extension| extension == "rs")
-            {
-                files.push(path);
-            }
-        }
-        Ok(())
     }
 
     let mut files = vec![fsl_replay_src.join("spine.rs")];
@@ -2323,5 +2343,58 @@ mod tests {
         let findings = spine_surface_fsl_eval_findings(dir.path()).unwrap();
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert!(findings[0].contains("impl fn probe"), "{findings:?}");
+    }
+
+    /// FR-356-AC-10: 100,000 nested groups around `include!("x.rs")`,
+    /// lexed by proc-macro2, flatten on a 512 KiB stack to the 200,000
+    /// bracket tokens around the inner tokens, in source order.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn tokens_under_100000_groups_flatten_on_a_small_stack() {
+        const DEEP: usize = 100_000;
+        let tokens = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let source = format!("{}include!(\"x.rs\"){}", "(".repeat(DEEP), ")".repeat(DEEP));
+                let stream: proc_macro2::TokenStream = source.parse().expect("the groups lex");
+                let mut tokens = Vec::new();
+                flatten_tokens(stream, &mut tokens);
+                tokens
+                    .into_iter()
+                    .map(|token| token.token)
+                    .collect::<Vec<_>>()
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        let mut expected = vec![Token::OpenParen; DEEP];
+        expected.extend([
+            Token::Ident("include".to_owned()),
+            Token::Punct('!'),
+            Token::OpenParen,
+            Token::Other,
+            Token::Other,
+        ]);
+        expected.extend(vec![Token::Other; DEEP]);
+        assert_eq!(tokens, expected);
+    }
+
+    /// FR-356-AC-10: the spine file list takes regular `.rs` files only: a
+    /// link to a `.rs` file and a linked directory are left out.
+    #[cfg(unix)]
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn spine_files_leave_out_linked_files_and_directories() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let root = temp.path();
+        fs::create_dir(root.join("real")).expect("create a directory");
+        fs::write(root.join("real/x.rs"), "").expect("write a file");
+        std::os::unix::fs::symlink(root.join("real"), root.join("linked"))
+            .expect("link the directory");
+        std::os::unix::fs::symlink(root.join("real/x.rs"), root.join("link.rs"))
+            .expect("link the file");
+        let mut files = Vec::new();
+        collect_spine_files(root, &mut files).expect("walk the tree");
+        assert_eq!(files, [root.join("real/x.rs")]);
     }
 }

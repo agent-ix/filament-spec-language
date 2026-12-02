@@ -659,7 +659,10 @@ fn overriding_document() -> Vec<u8> {
 fn tick_over(
     document: &[u8],
     operation: &str,
-) -> Result<Vec<fsl_semantics::check::ModelTimeSource>, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<
+    Vec<fsl_semantics::check::ModelTimeSource>,
+    Vec<fsl_semantics::check::SemanticCheckRefusal>,
+> {
     let body = format!("dimension Time;\nunit ms : Time = rational(1, 1);\ntime Config tick {operation} period 1 ms unit ms;\n");
     admit_and_assemble_with_profiles(
         document,
@@ -775,7 +778,7 @@ const UNSELECTED_TIMED: &str = "time Config dense unit ms;\n\
 /// construct, its owning declaration, the selected header layers and the
 /// byte offset of its span, after checking its code and required facet.
 fn facet_refusals(
-    refusals: &[fsl_semantics::check::CheckRefusal],
+    refusals: &[fsl_semantics::check::SemanticCheckRefusal],
 ) -> Vec<(TimedConstruct, String, Vec<HeaderLayer>, usize)> {
     refusals
         .iter()
@@ -858,6 +861,7 @@ const SELECTED_TIMED: &str = "dimension Time;\nunit ms : Time = rational(1, 1);\
 #[trace("TC-685", "FR-230-AC-7")]
 #[test]
 fn a_unit_without_the_timed_facet_refuses_every_timed_construct() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let declarations = admit_and_assemble_with_body(&document(), UNSELECTED_TIMED)
         .expect("S2 retains every grammar-valid timed form");
     let refusals = declarations
@@ -911,6 +915,7 @@ fn a_unit_without_the_timed_facet_refuses_every_timed_construct() {
          profile v = \"filament.value.complete/v1\";\n{clocks}"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "fr-230-ac-7"),
         "unit.native",
         text.as_bytes(),
@@ -1025,7 +1030,7 @@ const SECONDS_AND_MILLISECONDS: &str =
 fn check_delays(
     timed: bool,
     declarations: &str,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     check_delays_under(
         if timed {
             "time Config dense unit ms;\n"
@@ -1040,7 +1045,7 @@ fn check_delays(
 fn check_delays_under(
     time: &str,
     declarations: &str,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let body = format!("{SECONDS_AND_MILLISECONDS}{time}{declarations}\n");
     admit_and_assemble_with_profiles(
         &document(),
@@ -1452,7 +1457,7 @@ fn check_selected(
     body: &str,
 ) -> (
     String,
-    Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::CheckRefusal>>,
+    Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
 ) {
     let (text, assembled) = assemble_selected(packages, body);
     let checked = assembled
@@ -1486,6 +1491,7 @@ pub(crate) fn assemble_selected_as(
     String,
     Result<fsl_semantics::check::PackageDeclarations, fsl_semantics::check::AssemblyRefusal>,
 ) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::intake::{admit_unit, package_input};
     let inputs = package_input(packages.iter().map(|(_, _, bytes)| bytes.as_slice())).unwrap();
@@ -1508,6 +1514,7 @@ pub(crate) fn assemble_selected_as(
     )
     .unwrap_or_else(|refusal| panic!("I1 admits the packages: {refusal:?}"));
     let raw = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),
@@ -1532,7 +1539,7 @@ fn check_two(
     body: &str,
 ) -> (
     String,
-    Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::CheckRefusal>>,
+    Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
 ) {
     check_selected(&[rpc(body), flow()], body)
 }

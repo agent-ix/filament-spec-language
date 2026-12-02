@@ -9,7 +9,9 @@
 //! walk order says.
 
 use super::{admission_record, AdmissionRecordExt};
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use filament_exact::{EffectiveId, ObjectReference, UniverseId};
 use filament_semantic_value::declaration::TypeEnvironment;
@@ -20,7 +22,9 @@ use filament_semantic_value::relationship_extent::{
 use fsl_foundation::diagnostic::Code;
 
 use super::document::{find_declaration, RawPopulation};
-use super::extents::{end_name, PopulationEnumerationFailure, RelationshipExtents};
+use super::extents::{
+    build_population_catalog, end_name, PopulationEnumerationFailure, RelationshipExtents,
+};
 use super::helpers::object_reference;
 use super::tree::{Json, Object};
 use super::{
@@ -28,6 +32,7 @@ use super::{
     ReadMeter, SelectedObject,
 };
 use crate::model::domain_package::{DomainPackageRecord, OperationEffect};
+use crate::model::state::StateField;
 use filament_checked::key::DeclarationKey;
 
 // ---------------------------------------------------------------------------
@@ -270,6 +275,7 @@ fn read_instance(value: Json<'_>) -> Result<RawInstance, AdmissionRecord> {
     })
 }
 
+#[ix_trace_rs::string_edge]
 fn read_positions(value: Option<Json<'_>>) -> Result<RelationshipPositions, AdmissionRecord> {
     let Some(value) = value else {
         return Ok(RelationshipPositions::default());
@@ -356,13 +362,27 @@ pub(super) struct PopulationDeclaration {
 /// What admission reads of the package declarations: the navigation
 /// relationships with their ends, and the population declarations.
 #[derive(Clone, Debug)]
-pub(super) struct ModelFacts {
+pub(crate) struct ModelFacts {
     navigation: Vec<NavigationRelationship<DeclarationKey>>,
     populations: Vec<PopulationDeclaration>,
+    object_types: BTreeMap<DeclarationKey, ObjectObservationFacts>,
+    catalog: Arc<
+        filament_semantic_value::relationship_extent::PopulationCatalog<'static, DeclarationKey>,
+    >,
+    static_rows: Arc<Vec<PopulationEntry<DeclarationKey>>>,
+}
+
+/// The resolved object-type metadata an observation reuses for every state.
+#[derive(Clone, Debug)]
+pub(super) struct ObjectObservationFacts {
+    pub(super) effective: EffectiveId,
+    pub(super) universe: UniverseId,
+    pub(super) fields: Vec<StateField>,
 }
 
 /// The navigation relationships (both ends object types of the model) and the
 /// population declarations of every admitted domain package.
+#[implements("FR-120-AC-29")]
 pub(super) fn model_facts(
     views: &[ModelView],
     types: &TypeEnvironment,
@@ -432,13 +452,49 @@ pub(super) fn model_facts(
         }
     }
     populations.sort_by(|left, right| left.key.cmp(&right.key));
+    let mut object_types = BTreeMap::new();
+    for view in views {
+        for (key, effective) in view.view.type_identities() {
+            let Some(universe) = view.view.object_universe_of(key) else {
+                continue;
+            };
+            let fields = super::state_fields(views, types, key)?
+                .ok_or_else(|| fault("state-object-type-has-no-checked-attributes"))?;
+            let universe = universe
+                .identity()
+                .map_err(|_| fault("object-universe-unresolved"))?
+                .clone();
+            object_types.insert(
+                key.clone(),
+                ObjectObservationFacts {
+                    effective: effective.clone(),
+                    universe,
+                    fields,
+                },
+            );
+        }
+    }
+    let completeness = BTreeMap::new();
+    let mut enumerator = PackagePopulations {
+        rows: populations.iter(),
+        completeness: &completeness,
+    };
+    let (catalog, static_rows) =
+        build_population_catalog(types, &mut enumerator, populations.len())?;
     Ok(ModelFacts {
         navigation,
         populations,
+        object_types,
+        catalog,
+        static_rows,
     })
 }
 
 impl ModelFacts {
+    pub(super) fn object_type(&self, key: &DeclarationKey) -> Option<&ObjectObservationFacts> {
+        self.object_types.get(key)
+    }
+
     pub(super) fn population_identities(&self) -> impl Iterator<Item = &str> {
         self.populations
             .iter()
@@ -563,6 +619,7 @@ fn escape_pointer_segment(segment: &str) -> String {
 /// # Errors
 ///
 /// The first failing condition in walk order.
+#[ix_trace_rs::string_edge]
 pub(super) fn check_entries(
     types: &TypeEnvironment,
     facts: &ModelFacts,
@@ -894,7 +951,18 @@ pub(super) fn build_extents(
     extents: &[CheckedExtent],
     completeness: &BTreeMap<String, bool>,
 ) -> Result<RelationshipExtents, AdmissionFailure> {
-    admit_supplied_extents(types, facts, supplied_extents(extents)?, completeness)
+    let complete_populations = facts
+        .populations
+        .iter()
+        .filter(|population| completeness.get(&population.key.node) == Some(&true))
+        .map(|population| population.key.clone())
+        .collect();
+    admit_supplied_extents(
+        types,
+        &facts,
+        supplied_extents(extents)?,
+        complete_populations,
+    )
 }
 
 /// `extents` as the supplied extents the store admits, every instance end
@@ -927,23 +995,20 @@ pub(super) fn supplied_extents(
 }
 
 /// The store over already supplied extents.
+#[implements("FR-120-AC-29")]
 pub(super) fn admit_supplied_extents(
     types: &TypeEnvironment,
-    facts: ModelFacts,
+    facts: &ModelFacts,
     supplied: Vec<RelationshipExtent<DeclarationKey>>,
-    completeness: &BTreeMap<String, bool>,
+    complete_populations: Vec<DeclarationKey>,
 ) -> Result<RelationshipExtents, AdmissionFailure> {
-    let row_limit = facts.populations.len();
-    let mut enumerator = PackagePopulations {
-        rows: facts.populations.iter(),
-        completeness,
-    };
-    RelationshipExtents::admit(
+    RelationshipExtents::admit_with_catalog(
         types,
         facts.navigation.iter().cloned(),
         supplied,
-        &mut enumerator,
-        row_limit,
+        facts.catalog.clone(),
+        facts.static_rows.clone(),
+        complete_populations,
     )
 }
 

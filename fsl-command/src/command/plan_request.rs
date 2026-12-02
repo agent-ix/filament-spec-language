@@ -19,6 +19,7 @@ use fsl_analyze::plan_search::{
     PlanStopCause,
 };
 use fsl_foundation::AccountingSetting;
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
 /// The pointer of the `synthesis` member in a `native-run/1` document.
@@ -73,7 +74,7 @@ impl PlanRequestCause {
     }
 }
 
-/// A located plan request refusal (FSpec FR-806, exit 20).
+/// A located plan request refusal (FSpec FR-806); its category determines its exit.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("invalid_runtime_input/{}: {pointer}", cause.name())]
 pub struct PlanRequestRefusal {
@@ -378,23 +379,26 @@ pub struct RenderedPlan {
 }
 
 /// FSpec FR-805 "Categories and exits": the exit of `status`.
+#[implements("FR-1010-AC-4")]
 pub const fn exit_code(status: PlanStatus) -> u8 {
     match status {
         PlanStatus::Optimal | PlanStatus::Feasible => 0,
         PlanStatus::Infeasible => 10,
-        PlanStatus::Incomplete => 22,
+        PlanStatus::Incomplete | PlanStatus::Inconclusive => 22,
     }
 }
 
 /// The exit of an `unsupported` plan outcome (FSpec FR-819).
 pub const UNSUPPORTED_EXIT: u8 = 21;
 
+#[implements("FR-1010-AC-4")]
 const fn status_name(status: PlanStatus) -> &'static str {
     match status {
         PlanStatus::Optimal => "optimal",
         PlanStatus::Feasible => "feasible",
         PlanStatus::Infeasible => "infeasible",
         PlanStatus::Incomplete => "incomplete",
+        PlanStatus::Inconclusive => "inconclusive",
     }
 }
 
@@ -413,6 +417,7 @@ pub struct OutcomeHeader<'h> {
 
 /// Write `result` as a `filament.plan-outcome/v1` document, `plan` being
 /// its reported plan rendered (FSpec FR-805 "Members by status").
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 pub fn plan_outcome(
     header: OutcomeHeader<'_>,
     result: &PlanResult,
@@ -482,7 +487,16 @@ pub fn plan_outcome(
     document.insert("replay".to_owned(), replay);
     document.insert("certificate".to_owned(), certificate.unwrap_or(Value::Null));
     document.insert("certification".to_owned(), certification);
-    document.insert("bound".to_owned(), Value::Null);
+    let bound = result.bound.as_ref().and_then(|bound| {
+        header.objective.form.write(&bound.value).map(|value| {
+            json!({
+                "side": "lower",
+                "value": value,
+                "attained": bound.attained,
+            })
+        })
+    });
+    document.insert("bound".to_owned(), bound.unwrap_or(Value::Null));
     document.insert(
         "explored".to_owned(),
         json!({"states": result.explored.states, "work": result.explored.work,
@@ -545,6 +559,7 @@ fn limits_member(limits: &PlanSearchLimits) -> Value {
     )
 }
 
+#[implements("FR-1010-AC-4", "FR-1021-AC-3")]
 fn cause_member(cause: &PlanStopCause) -> Value {
     match cause {
         PlanStopCause::LimitReached {
@@ -556,18 +571,39 @@ fn cause_member(cause: &PlanStopCause) -> Value {
             CancelCause::Requested => "requested",
             CancelCause::Deadline => "deadline",
         }}),
+        PlanStopCause::GridExhausted { dwell_grid } => {
+            json!({"type": "grid-exhausted", "dwell_grid": rational(dwell_grid)})
+        }
         PlanStopCause::CertificateRejected { rule, entry } => {
             json!({"type": "certificate-rejected", "rule": rule.name(), "entry": entry})
+        }
+        PlanStopCause::ContractUndefined { clause, .. } => {
+            json!({"type": "contract-undefined", "clause": clause})
         }
         PlanStopCause::InvariantUndetermined { invariant, .. } => {
             json!({"type": "invariant-undetermined", "invariant": invariant})
         }
+        PlanStopCause::FamilySemanticIncomplete(cause) => {
+            let mut value = json!({
+                "type": "family-semantic-incomplete",
+                "code": cause.code,
+                "cause": cause.cause,
+            });
+            if let Some(fields) = &cause.fields {
+                value["fields"] = json!(fields);
+            }
+            if let Some(index) = cause.occurrence_index {
+                value["occurrence_index"] = json!(index);
+            }
+            value
+        }
+        PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PlanRequest, PlanRequestCause, ValueForm};
+    use super::{cause_member, PlanRequest, PlanRequestCause, ValueForm};
     use filament_exact::{Integer, Rational};
     use serde_json::{json, Value};
 
@@ -677,6 +713,36 @@ mod tests {
             )
         );
         assert_eq!(refusal(json!([])).1, PlanRequestCause::MalformedJson.name());
+    }
+
+    /// FR-090-AC-27: planning's stopped cause retains dynamic family strings,
+    /// arbitrary fields and occurrence identity.
+    #[test]
+    #[ix_trace_rs::trace("FR-090-AC-27")]
+    fn family_incomplete_plan_stop_preserves_owned_snapshot() {
+        let value = cause_member(
+            &fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(
+                fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                    code: "unavailable_observation".to_owned(),
+                    cause: "missing-required-valuation".to_owned(),
+                    fields: Some(std::collections::BTreeMap::from([(
+                        "dynamic-key".to_owned(),
+                        "field-value".to_owned(),
+                    )])),
+                    occurrence_index: Some(2),
+                },
+            ),
+        );
+        assert_eq!(
+            value,
+            json!({
+                "type": "family-semantic-incomplete",
+                "code": "unavailable_observation",
+                "cause": "missing-required-valuation",
+                "fields": {"dynamic-key": "field-value"},
+                "occurrence_index": 2,
+            })
+        );
     }
 
     /// FSpec FR-801-AC-7: an override replaces only its member.

@@ -7,11 +7,12 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::IdentityLimits;
-use fsl_semantics::check::FormulaNodeId;
+use ix_trace_rs::implements;
 
 use crate::automaton::{Atom, Letter};
 use crate::hyper::product::{ComponentStep, Halt, HyperTransition};
@@ -145,7 +146,10 @@ impl<'r, 's> Joint<'r, 's> {
             .zip(components)
             .map(|(system, state)| {
                 system
-                    .state_key(state)
+                    .state_key(
+                        state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map(|(bytes, _)| crate::simulation::StateKey::from_canonical_bytes(bytes))
                     .map_err(|refusal| self.record(Halt::Encoding(refusal)))
             })
@@ -154,6 +158,7 @@ impl<'r, 's> Joint<'r, 's> {
 
     /// The letter of the joint position `components`, read once per tuple of
     /// model states.
+    #[implements("FR-090-AC-27")]
     pub(super) fn reading(&self, components: &[ModelSimState]) -> Result<Reading, ExpansionStop> {
         let state_keys = self.state_keys(components)?;
         if let Some(known) = self.readings.borrow().get(&state_keys) {

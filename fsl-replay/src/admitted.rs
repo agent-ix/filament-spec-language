@@ -24,9 +24,10 @@ use filament_semantic_value::unit::{NominalUnitForm, NominalUnitNode};
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{CheckedGraph, CheckedTypeNode, CompositeForm};
+use fsl_semantics::check::{CheckedTypeNode, CompositeForm};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::value::nominal_payload::NominalPayload;
+use fsl_semantics::CheckedGraph;
 
 use crate::bounds::ReplayLimits;
 use crate::compile::{recompile_unit_with_temporal_selections, CompileUnit, CompiledPackage};
@@ -668,7 +669,9 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             // The compile path raises no replay-only refusal; one here is a
             // broken invariant, not a caller error. Each is named so that a
             // new variant forces a decision.
-            ReplayRefusal::Request(_)
+            ReplayRefusal::ConsumingUse { .. }
+            | ReplayRefusal::FamilyIncomplete(_)
+            | ReplayRefusal::Request(_)
             | ReplayRefusal::Package(_)
             | ReplayRefusal::PackageWithIdentity { .. }
             | ReplayRefusal::PackageEvidence(_)
@@ -676,6 +679,8 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::SourceCount(_)
             | ReplayRefusal::PackageSources(_)
             | ReplayRefusal::PackageRead(_)
+            | ReplayRefusal::CatalogPackage(_)
+            | ReplayRefusal::CatalogUnavailable(_)
             | ReplayRefusal::HostAllocationFailed(_)
             | ReplayRefusal::DependencySources { .. }
             | ReplayRefusal::DependencySelections(_)
@@ -705,6 +710,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::WrongObservedTemporalSource
             | ReplayRefusal::WrongModelGraphEntry
             | ReplayRefusal::ModelGraphMismatch { .. }
+            | ReplayRefusal::ModelGraphEvidence { .. }
             | ReplayRefusal::WrongModelGraphSource
             | ReplayRefusal::WrongProtocolAnalysisEntry
             | ReplayRefusal::TargetMismatch { .. }
@@ -722,6 +728,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::UnusedObjectEnvironment
             | ReplayRefusal::UnusedProfileSelections { .. }
             | ReplayRefusal::ForeignReference { .. }
+            | ReplayRefusal::UnitBound { .. }
             | ReplayRefusal::ObjectEnvironment(_)
             | ReplayRefusal::ModelTrace(_)
             | ReplayRefusal::HybridTrace(_)

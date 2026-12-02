@@ -31,7 +31,7 @@ mod state_compensation;
     reason = "the shared TC-1070 model fixture is used by sibling integration tests"
 )]
 mod tc1070;
-use tc1070::{SOURCE, document, document_ep, model};
+use tc1070::{document, document_ep, model, SOURCE};
 
 #[test]
 fn ep_extension_is_admitted_by_the_shared_tc1070_fixture() {
@@ -80,7 +80,9 @@ fn fixture_named(
     CheckedPackage,
     fsl_semantics::model::normalize::EffectiveView,
 ) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("protocol", "acceptance"),
         "acceptance.native",
         source.as_bytes(),

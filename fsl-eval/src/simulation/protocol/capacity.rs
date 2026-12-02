@@ -5,8 +5,10 @@
 
 use std::collections::BTreeMap;
 
+use filament_semantic_value::protocol::ChannelCapacity;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{ChannelCapacity, CheckedProtocol};
+use fsl_semantics::source::CheckedProtocol;
+use ix_trace_rs::implements;
 
 use super::ProtocolRefusal;
 use crate::model_subject::CapacityBinding;
@@ -97,9 +99,10 @@ impl Capacities {
     ) -> Result<Self, CapacityRefusal> {
         let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for channel in &protocol.channels {
-            if let ChannelCapacity::Symbolic(name) = &channel.capacity {
+            let capacity = fsl_semantics::evaluator::channel_capacity(&channel.capacity);
+            if let ChannelCapacity::Symbolic(name) = capacity {
                 names
-                    .entry(name.clone())
+                    .entry(name)
                     .or_default()
                     .push(format!("{}::{}", protocol.name, channel.name));
             }
@@ -260,6 +263,7 @@ impl Capacities {
 /// [`CapacityRefusal::InvalidValue`] for any other text, or a value past
 /// `u64`.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
 pub fn capacity_value(name: &str, text: &str) -> Result<u64, CapacityRefusal> {
     let canonical = !text.is_empty()
         && text.bytes().all(|byte| byte.is_ascii_digit())

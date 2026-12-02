@@ -2,10 +2,10 @@
 //! Independent certificate checks starting from real EN-5 proof evidence.
 
 use super::*;
+use fsl_analyze::analyze::claim_identity;
 use fsl_replay::{
-    check_probability_certificate_document, read_probability_certificate,
-    write_probability_certificate, ProbabilityDocumentError, ProbabilityDocumentLimit,
-    ProbabilityDocumentLimits,
+    read_probability_certificate, write_probability_certificate, ProbabilityDocumentError,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits,
 };
 
 fn limits() -> ProbabilityDocumentLimits {
@@ -49,7 +49,13 @@ fn changing_the_one_loss_value_rejects_at_the_first_failed_bellman_state() {
             row.value = ratio(9, 10);
         },
     );
-    let record = analyze_items(&engines, vec![item], &Cancel::new()).remove(0);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
     assert_eq!(
         record.terminal().expect("terminal").value(),
         &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
@@ -80,22 +86,22 @@ fn engine_certificate_transport_preserves_all_rows_targets_ranks_and_identity() 
     assert_eq!(parsed.values, evidence.certificate.values);
     assert_eq!(
         parsed.identity,
-        fsl_replay::probabilistic_claim_identity(world.claim("Likely")).unwrap()
+        claim_identity(world.claim("Likely")).unwrap()
     );
     assert!(!parsed.targets.is_empty());
     assert_eq!(parsed.ranking.len(), parsed.values.len());
     let written = write_probability_certificate(&parsed, limits(), &Cancel::new()).expect("writes");
     assert_eq!(written, bytes);
-    let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
-    let checked = check_probability_certificate_document(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &parsed.identity,
-        &written,
-        limits(),
-        &Cancel::new(),
-    )
-    .expect("independent checker");
+    let subject = world.checker();
+    let checked = subject
+        .check_document(
+            world.package.graph().probabilistic_model().claims(),
+            &parsed.identity,
+            &written,
+            limits(),
+            &Cancel::new(),
+        )
+        .expect("independent checker");
     let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
         panic!("transported genuine evidence must be accepted: {checked:?}");
     };
@@ -132,17 +138,17 @@ fn correct_bellman_values_cannot_hide_broken_positive_progress_ranks() {
     );
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new())
         .expect("canonical writes");
-    let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
+    let subject = world.checker();
     assert_eq!(
-        check_probability_certificate_document(
-            &system,
-            world.package.graph().probabilistic_model().claims(),
-            &document.identity,
-            &bytes,
-            limits(),
-            &Cancel::new()
-        )
-        .expect("typed rejection"),
+        subject
+            .check_document(
+                world.package.graph().probabilistic_model().claims(),
+                &document.identity,
+                &bytes,
+                limits(),
+                &Cancel::new()
+            )
+            .expect("typed rejection"),
         ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
             rule: ProbabilityCertificateRule::RankBroken,
             at: ProbabilityCertificateLocus::ProductState(expected),

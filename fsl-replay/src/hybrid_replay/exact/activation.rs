@@ -50,6 +50,7 @@
 use std::cmp::Ordering;
 
 use filament_exact::Rational;
+use ix_trace_rs::implements;
 
 use super::super::eval::{
     ceiling_bound, cells, cells_of, eval_in, floor_bound, Algebra, Bi, Constant, Env, Ev, Evaluate,
@@ -204,39 +205,38 @@ impl Evaluate for Atoms<'_, '_, '_> {
 /// an activation instant it reads, a past operator with upper bound `b`
 /// adding `b`, an unbounded one with lower bound `a` adding `a + period`,
 /// a future operator nothing, nested operators adding up.
+#[implements("FR-356-AC-5")]
 fn past_reach(formula: &Formula, period: &Rational) -> Rational {
-    match formula {
-        Formula::Atom(_) => zero(),
-        Formula::Not(f) => past_reach(f, period),
-        Formula::Logic(_, a, b) => past_reach(a, period).max(past_reach(b, period)),
-        Formula::Unary {
-            window,
-            past,
-            operand,
-            ..
-        } => {
-            let inner = past_reach(operand, period);
-            if *past {
-                bound(window.upper.as_ref(), &window.lower, period).add(&inner)
-            } else {
-                inner
+    let mut done: Vec<Rational> = Vec::new();
+    for node in formula.post_order() {
+        let value = match node {
+            Formula::Atom(_) => zero(),
+            Formula::Not(_) => done.pop().expect("an operand"),
+            Formula::Logic(..) => {
+                let (b, a) = (done.pop().expect("right"), done.pop().expect("left"));
+                a.max(b)
             }
-        }
-        Formula::Binary {
-            window,
-            past,
-            left,
-            right,
-            ..
-        } => {
-            let inner = past_reach(left, period).max(past_reach(right, period));
-            if *past {
-                bound(window.upper.as_ref(), &window.lower, period).add(&inner)
-            } else {
-                inner
+            Formula::Unary { window, past, .. } => {
+                let inner = done.pop().expect("an operand");
+                if *past {
+                    bound(window.upper.as_ref(), &window.lower, period).add(&inner)
+                } else {
+                    inner
+                }
             }
-        }
+            Formula::Binary { window, past, .. } => {
+                let (right, left) = (done.pop().expect("right"), done.pop().expect("left"));
+                let inner = left.max(right);
+                if *past {
+                    bound(window.upper.as_ref(), &window.lower, period).add(&inner)
+                } else {
+                    inner
+                }
+            }
+        };
+        done.push(value);
     }
+    done.pop().expect("the root's reach")
 }
 
 fn bound(upper: Option<&Rational>, lower: &Rational, period: &Rational) -> Rational {
@@ -267,6 +267,7 @@ pub(super) fn decided_until(
 
 /// The clock offsets `c` at which an atom's change of truth, read through
 /// `formula`'s windows, meets the activation instant `tau`: `tau + c`.
+#[implements("FR-356-AC-5")]
 fn offsets(formula: &Formula) -> Vec<Rational> {
     let shifted = |inner: Vec<Rational>, window: &super::Window, past: bool| {
         let mut out = inner.clone();
@@ -282,32 +283,30 @@ fn offsets(formula: &Formula) -> Vec<Rational> {
         }
         out
     };
-    let mut out = match formula {
-        Formula::Atom(_) => vec![zero()],
-        Formula::Not(f) => offsets(f),
-        Formula::Logic(_, a, b) => {
-            let mut out = offsets(a);
-            out.extend(offsets(b));
-            out
-        }
-        Formula::Unary {
-            window,
-            past,
-            operand,
-            ..
-        } => shifted(offsets(operand), window, *past),
-        Formula::Binary {
-            window,
-            past,
-            left,
-            right,
-            ..
-        } => {
-            let mut inner = offsets(left);
-            inner.extend(offsets(right));
-            shifted(inner, window, *past)
-        }
-    };
+    let mut done: Vec<Vec<Rational>> = Vec::new();
+    for node in formula.post_order() {
+        let value = match node {
+            Formula::Atom(_) => vec![zero()],
+            Formula::Not(_) => done.pop().expect("an operand"),
+            Formula::Logic(..) => {
+                let b = done.pop().expect("right");
+                let mut out = done.pop().expect("left");
+                out.extend(b);
+                out
+            }
+            Formula::Unary { window, past, .. } => {
+                shifted(done.pop().expect("an operand"), window, *past)
+            }
+            Formula::Binary { window, past, .. } => {
+                let b = done.pop().expect("right");
+                let mut inner = done.pop().expect("left");
+                inner.extend(b);
+                shifted(inner, window, *past)
+            }
+        };
+        done.push(value);
+    }
+    let mut out = done.pop().expect("the root's offsets");
     out.sort();
     out.dedup();
     out
@@ -1195,5 +1194,33 @@ impl Claim<'_> {
             }
         }
         Ok(claim)
+    }
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::super::super::deep::{not_chain, on_small_stack, unary_chain, DEPTH};
+    use super::*;
+
+    /// TC-902: the offsets and the past reach of a 100,000-deep formula are
+    /// read on a 512 KiB stack.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn offsets_and_past_reach_of_a_deep_formula_finish_on_a_small_stack() {
+        on_small_stack(|| {
+            let formula = not_chain(DEPTH);
+            assert_eq!(offsets(&formula), vec![zero()]);
+            assert_eq!(past_reach(&formula, &one()), zero());
+            let formula = unary_chain(DEPTH, true);
+            let depth = i64::try_from(DEPTH).expect("the depth fits");
+            assert_eq!(
+                past_reach(&formula, &one()),
+                Rational::from_integer(depth.into())
+            );
+            // Each operator shifts every offset by its window ends 0 and 1.
+            assert_eq!(offsets(&unary_chain(3, true)).len(), 4);
+        });
     }
 }

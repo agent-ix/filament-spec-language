@@ -5,16 +5,19 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use crate::error::{Error, Result};
 use crate::Outcome;
 
 const USAGE: &str = "usage: cargo xtask pin-check [--manifest <Cargo.toml-or-directory>]";
 
-/// Inspect all workspace Cargo manifests, or one manifest supplied by a test.
+/// Inspect every Cargo manifest the repository tracks, or one manifest
+/// supplied by a test.
+#[ix_trace_rs::string_edge]
 pub fn run(workspace_root: &Path, arguments: &[OsString]) -> Result<Outcome> {
     let manifests = match arguments {
-        [] => manifests_under(workspace_root)?,
+        [] => tracked_manifests(workspace_root)?,
         [flag, path] if flag == "--manifest" => {
             let path = PathBuf::from(path);
             vec![if path.is_dir() {
@@ -62,26 +65,41 @@ pub fn run(workspace_root: &Path, arguments: &[OsString]) -> Result<Outcome> {
     }
 }
 
-fn manifests_under(root: &Path) -> Result<Vec<PathBuf>> {
-    let mut pending = vec![root.to_path_buf()];
-    let mut manifests = Vec::new();
-    while let Some(directory) = pending.pop() {
-        for entry in fs::read_dir(&directory).map_err(|error| Error::io(&directory, error))? {
-            let entry = entry.map_err(|error| Error::io(&directory, error))?;
-            let path = entry.path();
-            if path.is_dir() {
-                if matches!(
-                    path.file_name().and_then(|name| name.to_str()),
-                    Some(".git" | "target")
-                ) {
-                    continue;
-                }
-                pending.push(path);
-            } else if path.file_name().is_some_and(|name| name == "Cargo.toml") {
-                manifests.push(path);
-            }
-        }
+/// The `Cargo.toml` files git tracks under `root`. A file git does not track,
+/// such as a cached dependency checkout in a Cargo home or build directory
+/// placed inside the checkout, is not one of the repository's manifests.
+#[ix_trace_rs::string_edge]
+fn tracked_manifests(root: &Path) -> Result<Vec<PathBuf>> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--",
+            "Cargo.toml",
+            "**/Cargo.toml",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| Error::io(root, error))?;
+    if !output.status.success() {
+        return Err(Error::io(
+            root,
+            std::io::Error::other(format!(
+                "git ls-files failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )),
+        ));
     }
+    let mut manifests: Vec<PathBuf> = output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|name| !name.is_empty())
+        .map(|name| root.join(String::from_utf8_lossy(name).as_ref()))
+        .filter(|path| path.is_file())
+        .collect();
     manifests.sort();
     Ok(manifests)
 }
@@ -141,6 +159,7 @@ fn inspect_manifest(
     }
 }
 
+#[ix_trace_rs::string_edge]
 fn inspect_dependencies(
     dependencies: &toml::map::Map<String, toml::Value>,
     section: &str,
@@ -197,4 +216,81 @@ fn inspect_dependencies(
 /// ambiguous as the dependency's history grows.
 fn is_full_sha(rev: &str) -> bool {
     rev.len() == 40 && rev.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    const BRANCH_DEPENDENCY: &str = "[package]\nname = \"scratch\"\nversion = \"0.0.0\"\n\n\
+        [dependencies]\nfilament-contract-model = { git = \"https://github.com/agent-ix/filament-contract-ir\", branch = \"main\" }\n";
+    const PINNED_DEPENDENCY: &str = "[package]\nname = \"scratch\"\nversion = \"0.0.0\"\n\n\
+        [dependencies]\nfilament-contract-model = { git = \"https://github.com/agent-ix/filament-contract-ir\", tag = \"v0.1.0\" }\n";
+
+    fn git(root: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    fn write(root: &Path, relative: &str, text: &str) {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
+        fs::write(path, text).expect("write manifest");
+    }
+
+    /// FR-760-AC-3: the check reads the repository's tracked manifests; a
+    /// branch dependency in an untracked cached dependency checkout under the
+    /// checkout is not read, and one in a tracked nested manifest fails.
+    #[trace("TC-2141", "FR-760-AC-3")]
+    #[test]
+    fn pin_check_reads_tracked_manifests_only() {
+        let scratch = tempfile::tempdir().expect("scratch directory");
+        let root = scratch.path();
+        git(root, &["init", "--quiet"]);
+        write(root, "Cargo.toml", PINNED_DEPENDENCY);
+        write(
+            root,
+            "build-target/cargo-home/git/checkouts/ir-0123/abc/tests/fixture/Cargo.toml",
+            BRANCH_DEPENDENCY,
+        );
+        write(
+            root,
+            ".cargo-home/git/checkouts/exact-0123/def/Cargo.toml",
+            BRANCH_DEPENDENCY,
+        );
+        git(root, &["add", "Cargo.toml"]);
+
+        let outcome = run(root, &[]).expect("pin-check runs");
+        assert_eq!(outcome.code, 0, "{}", outcome.stdout);
+        assert!(
+            outcome.stdout.contains("1 Cargo.toml manifests"),
+            "{}",
+            outcome.stdout
+        );
+
+        write(
+            root,
+            "tests/fixtures/consumer/Cargo.toml",
+            BRANCH_DEPENDENCY,
+        );
+        git(root, &["add", "tests/fixtures/consumer/Cargo.toml"]);
+        let outcome = run(root, &[]).expect("pin-check runs");
+        assert_eq!(outcome.code, 1, "{}", outcome.stdout);
+        assert!(
+            outcome
+                .stdout
+                .contains("tests/fixtures/consumer/Cargo.toml"),
+            "{}",
+            outcome.stdout
+        );
+        assert!(!outcome.stdout.contains("checkouts"), "{}", outcome.stdout);
+    }
 }

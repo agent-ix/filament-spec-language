@@ -39,18 +39,27 @@
 //!   trait method names). Documentation, attributes, visibility and member
 //!   types are ignored.
 
+mod wire;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use ix_trace_rs::implements;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
 use arch_lint::graph;
+use arch_lint::walk::UseLeafKind;
 
 use crate::error::{Error, Result};
 use crate::typestate_scan::shipped_files;
+
+/// The fewest members a wire type or a strict struct has for `wire-mirror`
+/// to compare them: a one-member set such as State's `{key}` names too many
+/// unrelated structs. Tag a struct canonical to give it an owner instead.
+const MIN_MIRROR_MEMBERS: usize = 2;
 
 /// The doc line that marks a canonical type.
 const TAG: &str = "filament:canonical";
@@ -262,6 +271,16 @@ pub enum Rule {
     Reexport,
     /// DT-3: a same-shaped copy across a repository boundary.
     Copy,
+    /// FR-272-AC-6: a native format label written as a string literal
+    /// outside the label catalog's file.
+    WireLabel,
+    /// FR-272-AC-7: a `json!` object that writes a transition identity.
+    WireTransition,
+    /// FR-272-AC-7: a `json!` object that writes a State locus.
+    WireState,
+    /// FR-272-AC-8: a strict struct whose member set is a canonical wire
+    /// type's.
+    WireMirror,
 }
 
 impl fmt::Display for Rule {
@@ -271,6 +290,10 @@ impl fmt::Display for Rule {
             Self::Identifier => "identifier",
             Self::Reexport => "re-export",
             Self::Copy => "copy",
+            Self::WireLabel => "wire-label",
+            Self::WireTransition => "wire-transition",
+            Self::WireState => "wire-state",
+            Self::WireMirror => "wire-mirror",
         })
     }
 }
@@ -390,39 +413,33 @@ impl FileScan<'_> {
     }
 
     #[ix_trace_rs::string_edge]
-    fn use_tree(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
-        match tree {
-            syn::UseTree::Path(path) => {
-                prefix.push(path.ident.to_string());
-                self.use_tree(&path.tree, prefix);
-                prefix.pop();
-            }
-            syn::UseTree::Name(name) => {
-                let ident = name.ident.to_string();
-                if ident != "self" {
-                    self.reexport(ident, prefix, false, &name.ident);
+    #[implements("FR-356-AC-10")]
+    fn use_tree(&mut self, tree: &syn::UseTree) {
+        for leaf in arch_lint::walk::use_leaves(tree) {
+            let prefix: Vec<String> = leaf.prefix.iter().map(ToString::to_string).collect();
+            match leaf.kind {
+                UseLeafKind::Name(name) => {
+                    let ident = name.ident.to_string();
+                    if ident != "self" {
+                        self.reexport(ident, &prefix, false, &name.ident);
+                    }
                 }
-            }
-            syn::UseTree::Rename(rename) => {
-                let ident = rename.ident.to_string();
-                if ident != "self" {
-                    self.reexport(ident, prefix, true, &rename.ident);
+                UseLeafKind::Rename(rename) => {
+                    let ident = rename.ident.to_string();
+                    if ident != "self" {
+                        self.reexport(ident, &prefix, true, &rename.ident);
+                    }
                 }
-            }
-            syn::UseTree::Glob(glob) => {
-                let site = self.site(glob);
-                self.reexports.push(Reexport {
-                    ident: String::new(),
-                    glob: true,
-                    root: prefix.first().cloned().unwrap_or_default(),
-                    renamed: false,
-                    site,
-                    package: self.package,
-                });
-            }
-            syn::UseTree::Group(group) => {
-                for item in &group.items {
-                    self.use_tree(item, prefix);
+                UseLeafKind::Glob(glob) => {
+                    let site = self.site(glob);
+                    self.reexports.push(Reexport {
+                        ident: String::new(),
+                        glob: true,
+                        root: prefix.first().cloned().unwrap_or_default(),
+                        renamed: false,
+                        site,
+                        package: self.package,
+                    });
                 }
             }
         }
@@ -556,7 +573,7 @@ impl<'ast> Visit<'ast> for FileScan<'_> {
             return;
         }
         if matches!(node.vis, syn::Visibility::Public(_)) {
-            self.use_tree(&node.tree, &mut Vec::new());
+            self.use_tree(&node.tree);
         }
     }
 
@@ -621,6 +638,79 @@ impl<'ast> Visit<'ast> for FileScan<'_> {
     }
 }
 
+/// A wire type's owner: the type's crate and module path, read from
+/// `std::any::type_name`, and the type's name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WireOwner {
+    name: String,
+    krate: String,
+    module: Vec<String>,
+}
+
+impl WireOwner {
+    /// The owner `T`'s own path gives: its crate, module path and name.
+    fn of<T: ?Sized>() -> Self {
+        let full = std::any::type_name::<T>();
+        let path = full.split('<').next().unwrap_or(full);
+        let mut parts: Vec<&str> = path.split("::").collect();
+        let name = parts.pop().unwrap_or_default();
+        let krate = if parts.is_empty() {
+            ""
+        } else {
+            parts.remove(0)
+        };
+        Self::new(krate, &parts, name)
+    }
+
+    /// The owner of the type named `name` in `module` of `krate`.
+    pub fn new(krate: &str, module: &[&str], name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            krate: krate.to_owned(),
+            module: module.iter().map(|part| (*part).to_owned()).collect(),
+        }
+    }
+}
+
+/// The owners the wire rules (FR-272-AC-6 to AC-9) hold every other file to.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WireOwners {
+    labels: Vec<String>,
+    label: WireOwner,
+    transition: WireOwner,
+    state: WireOwner,
+}
+
+impl WireOwners {
+    /// Owners for `labels`, whose literals only `label`'s file may write, and
+    /// the transition and State types whose objects only their files may
+    /// write.
+    pub fn new(labels: &[&str], label: WireOwner, transition: WireOwner, state: WireOwner) -> Self {
+        Self {
+            labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+            label,
+            transition,
+            state,
+        }
+    }
+
+    /// The owners the repository declares: every label of the catalog, and
+    /// the files of the types that own the catalog, the transition identity
+    /// and the State locus, read from the types' own paths.
+    #[implements("FR-272-AC-9")]
+    pub fn declared() -> Self {
+        Self {
+            labels: fsl_foundation::wire_format::WireFormat::ALL
+                .iter()
+                .map(|format| format.as_str().to_owned())
+                .collect(),
+            label: WireOwner::of::<fsl_foundation::wire_format::WireFormat>(),
+            transition: WireOwner::of::<fsl_replay::shared_wire::TransitionIdentity<'static>>(),
+            state: WireOwner::of::<fsl_replay::shared_wire::StateLocus>(),
+        }
+    }
+}
+
 /// Everything one run finds, with the packages it scanned.
 #[derive(Debug)]
 pub struct Report {
@@ -634,10 +724,23 @@ pub struct Report {
 
 /// FR-271 and FR-272 over `packages`; files under `workspace_root` are named
 /// relative to it.
+#[ix_trace_rs::string_edge]
 pub fn scan(workspace_root: &Path, packages: Vec<Package>) -> Result<Report> {
+    scan_with(workspace_root, packages, Some(&WireOwners::declared()))
+}
+
+/// [`scan`] with the wire rules' owners given; `None` runs the older rules
+/// alone, for a tree that holds no wire owners.
+#[ix_trace_rs::string_edge]
+pub fn scan_with(
+    workspace_root: &Path,
+    packages: Vec<Package>,
+    wire: Option<&WireOwners>,
+) -> Result<Report> {
     let mut definitions = Vec::new();
     let mut reexports = Vec::new();
     let mut misplaced = Vec::new();
+    let mut files = Vec::new();
     for (index, package) in packages.iter().enumerate() {
         for root in &package.roots {
             let relative = root.strip_prefix(workspace_root).unwrap_or(root);
@@ -654,6 +757,7 @@ pub fn scan(workspace_root: &Path, packages: Vec<Package>) -> Result<Report> {
                 definitions.extend(scan.definitions);
                 reexports.extend(scan.reexports);
                 misplaced.extend(scan.misplaced);
+                files.push((index, dir.clone(), file, ast));
             }
         }
     }
@@ -783,6 +887,10 @@ pub fn scan(workspace_root: &Path, packages: Vec<Package>) -> Result<Report> {
         }
     }
 
+    if let Some(owners) = wire {
+        wire_findings(&packages, &files, &canonical, owners, &mut findings)?;
+    }
+
     let canonical = canonical
         .into_iter()
         .map(|(ident, definition)| (ident.to_owned(), definition.site.clone()))
@@ -792,6 +900,133 @@ pub fn scan(workspace_root: &Path, packages: Vec<Package>) -> Result<Report> {
         canonical,
         findings: findings.into_iter().collect(),
     })
+}
+
+/// The one scanned file `owner`'s path names: `<root>/<module>.rs` or
+/// `<root>/<module>/mod.rs` of the crate (`lib.rs` or `main.rs` for the
+/// crate root).
+#[implements("FR-272-AC-9")]
+fn owner_file(
+    owner: &WireOwner,
+    packages: &[Package],
+    files: &[(usize, String, String, syn::File)],
+) -> Result<Option<Site>> {
+    // A workspace that does not declare the owner's crate cannot hold the
+    // type, so the rule that crate owns has nothing to hold there.
+    if !packages
+        .iter()
+        .any(|package| package.crate_name == owner.krate)
+    {
+        return Ok(None);
+    }
+    let mut found = Vec::new();
+    for (index, dir, file, _) in files {
+        if packages[*index].crate_name != owner.krate {
+            continue;
+        }
+        let mut base = PathBuf::from(dir);
+        base.extend(&owner.module);
+        let candidates = if owner.module.is_empty() {
+            vec![base.join("lib.rs"), base.join("main.rs")]
+        } else {
+            vec![base.with_extension("rs"), base.join("mod.rs")]
+        };
+        if candidates
+            .iter()
+            .any(|candidate| Path::new(file) == candidate)
+        {
+            found.push(file.clone());
+        }
+    }
+    match found.as_slice() {
+        [file] => Ok(Some(Site {
+            file: file.clone(),
+            line: 1,
+        })),
+        _ => Err(Error::CanonicalTypesWireOwner {
+            owner: owner.name.clone(),
+            krate: owner.krate.clone(),
+            module: owner.module.join("::"),
+            found: found.len(),
+        }),
+    }
+}
+
+/// FR-272-AC-6 to AC-9 over the files of workspace members.
+#[implements("FR-272-AC-6", "FR-272-AC-7", "FR-272-AC-8", "FR-272-AC-9")]
+fn wire_findings(
+    packages: &[Package],
+    files: &[(usize, String, String, syn::File)],
+    canonical: &BTreeMap<&str, &Definition>,
+    owners: &WireOwners,
+    findings: &mut BTreeSet<Finding>,
+) -> Result<()> {
+    let label = owner_file(&owners.label, packages, files)?;
+    let transition = owner_file(&owners.transition, packages, files)?;
+    let state = owner_file(&owners.state, packages, files)?;
+    let labels: BTreeSet<&str> = owners.labels.iter().map(String::as_str).collect();
+    let mut shapes = Vec::new();
+    let mut consts = Vec::new();
+    for (index, _, file, ast) in files {
+        if packages[*index].repository != Repository::Workspace {
+            continue;
+        }
+        let owned = (
+            label.as_ref().is_none_or(|owner| *file == owner.file),
+            transition.as_ref().is_none_or(|owner| *file == owner.file),
+            state.as_ref().is_none_or(|owner| *file == owner.file),
+        );
+        let mut visit = wire::WireVisit::new(file, &labels, owned);
+        visit.visit_file(ast);
+        for hit in visit.hits {
+            let owner = match hit.rule {
+                Rule::WireLabel => &label,
+                Rule::WireTransition => &transition,
+                _ => &state,
+            };
+            findings.insert(Finding {
+                rule: hit.rule,
+                ident: hit.written,
+                canonical: owner.clone(),
+                other: hit.site,
+            });
+        }
+        shapes.extend(visit.shapes);
+        consts.extend(visit.consts);
+    }
+    // A canonical wire type's members: its serde names when it derives
+    // `Deserialize`, else its `MEMBERS` const.
+    let mut wire_types = Vec::new();
+    for (ident, definition) in canonical {
+        let names = shapes
+            .iter()
+            .find(|shape| shape.tagged && shape.ident == *ident && !shape.flattened)
+            .map(|shape| shape.names.clone())
+            .or_else(|| {
+                consts
+                    .iter()
+                    .find(|constant| constant.ident == *ident)
+                    .map(|constant| constant.names.clone())
+            });
+        if let Some(names) = names.filter(|names| names.len() >= MIN_MIRROR_MEMBERS) {
+            wire_types.push((*ident, names, &definition.site));
+        }
+    }
+    for shape in shapes.iter().filter(|shape| {
+        !shape.tagged && shape.strict && !shape.flattened && shape.names.len() >= MIN_MIRROR_MEMBERS
+    }) {
+        for (ident, names, site) in &wire_types {
+            if *names == shape.names {
+                findings.insert(Finding {
+                    rule: Rule::WireMirror,
+                    ident: (*ident).to_owned(),
+                    canonical: Some((*site).clone()),
+                    other: shape.site.clone(),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `cargo xtask canonical-types [<workspace>]`: every finding over the
@@ -804,7 +1039,16 @@ pub fn run(workspace_root: &Path) -> Result<String> {
 /// [`scan`], as the command reports it: every finding as an error, or a
 /// one-line summary.
 pub fn summarize(workspace_root: &Path, packages: Vec<Package>) -> Result<String> {
-    let report = scan(workspace_root, packages)?;
+    summarize_with(workspace_root, packages, Some(&WireOwners::declared()))
+}
+
+/// [`summarize`] with the wire rules' owners given.
+pub fn summarize_with(
+    workspace_root: &Path,
+    packages: Vec<Package>,
+    wire: Option<&WireOwners>,
+) -> Result<String> {
+    let report = scan_with(workspace_root, packages, wire)?;
     if report.findings.is_empty() {
         return Ok(format!(
             "canonical-types: {} packages scanned; every canonical type has one definition.\n",
@@ -903,7 +1147,7 @@ mod tests {
         }
 
         fn findings(&self) -> Vec<Finding> {
-            scan(self.dir.path(), self.packages())
+            scan_with(self.dir.path(), self.packages(), None)
                 .expect("scan runs")
                 .findings
         }
@@ -995,6 +1239,31 @@ mod tests {
             }),
             "the gate must report no re-export finding for {ident} in fsl-replay/src/lib.rs",
         );
+    }
+
+    /// Whether a top-level `pub use <owner>::…` in `source` takes `name`
+    /// from that crate's root under its own name, alone or in a group.
+    fn reexports_from_root(source: &str, owner: &str, name: &str) -> bool {
+        let named =
+            |tree: &syn::UseTree| matches!(tree, syn::UseTree::Name(leaf) if leaf.ident == name);
+        syn::parse_file(source)
+            .expect("the source parses")
+            .items
+            .iter()
+            .any(|item| {
+                let syn::Item::Use(item) = item else {
+                    return false;
+                };
+                let syn::UseTree::Path(path) = &item.tree else {
+                    return false;
+                };
+                matches!(item.vis, syn::Visibility::Public(_))
+                    && path.ident == owner
+                    && match &*path.tree {
+                        syn::UseTree::Group(group) => group.items.iter().any(named),
+                        leaf => named(leaf),
+                    }
+            })
     }
 
     const TAGGED_METER: &str =
@@ -1344,7 +1613,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{name} from an unknown git source was not scanned"));
             assert_eq!(package.repository, Repository::Ecosystem(name));
         }
-        let report = scan(fixture.dir.path(), packages).expect("fixture scan");
+        let report = scan_with(fixture.dir.path(), packages, None).expect("fixture scan");
         assert_eq!(
             report.findings,
             vec![
@@ -1416,7 +1685,8 @@ mod tests {
             .parent()
             .expect("xtask has a parent directory");
         let metadata = cargo_metadata(root).expect("cargo metadata runs");
-        let report = scan(root, packages(&metadata).expect("metadata reads")).expect("scan runs");
+        let report =
+            scan_with(root, packages(&metadata).expect("metadata reads"), None).expect("scan runs");
         assert!(report.packages.iter().any(|package| {
             package.name == "filament-contract-model"
                 && package.repository == Repository::Ecosystem("filament-contract-ir")
@@ -1459,14 +1729,14 @@ mod tests {
                 ),
             ]
         );
-        let error = summarize(fixture.dir.path(), fixture.packages())
+        let error = summarize_with(fixture.dir.path(), fixture.packages(), None)
             .expect_err("two namesakes fail the gate");
         assert_eq!(error.exit_code(), 1);
         assert_eq!(error.to_string().lines().count(), 2);
 
         let mut clean = k_fixture();
         clean.member("w", "pub use k::Value;\n");
-        assert!(summarize(clean.dir.path(), clean.packages()).is_ok());
+        assert!(summarize_with(clean.dir.path(), clean.packages(), None).is_ok());
     }
 
     /// The shared evaluation interface's canonical tag reserves Evaluation
@@ -1500,7 +1770,7 @@ mod tests {
                 )],
                 "shared-leaf namesake: {source}",
             );
-            let error = summarize(fixture.dir.path(), fixture.packages())
+            let error = summarize_with(fixture.dir.path(), fixture.packages(), None)
                 .expect_err("a shared-leaf namesake must fail the gate");
             assert_eq!(error.code(), crate::error::Code::CanonicalTypes);
             assert_eq!(error.exit_code(), 1);
@@ -1515,7 +1785,7 @@ mod tests {
                 ),
             );
             assert_eq!(fixture.findings(), vec![]);
-            assert!(summarize(fixture.dir.path(), fixture.packages()).is_ok());
+            assert!(summarize_with(fixture.dir.path(), fixture.packages(), None).is_ok());
         }
     }
 
@@ -1563,11 +1833,9 @@ mod tests {
 
     #[test]
     #[trace("TC-748", "FR-273-AC-45")]
-    fn replay_occurrence_key_reexport_names_foundation_owner_path() {
+    fn replay_occurrence_key_reexport_names_semantic_value_owner_path() {
         let source = include_str!("../../fsl-replay/src/lib.rs");
-        assert!(source.contains(
-            "pub use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};"
-        ));
+        assert!(source.contains("pub use filament_semantic_value::provenance::OccurrenceKey;"));
         assert!(!source.contains("OccurrenceKey as"));
         assert_no_reexport_finding("OccurrenceKey");
     }
@@ -1576,9 +1844,7 @@ mod tests {
     #[trace("TC-748", "FR-273-AC-46")]
     fn replay_origin_reexport_names_exact_owner_path() {
         let source = include_str!("../../fsl-replay/src/lib.rs");
-        assert!(source.contains(
-            "pub use filament_exact::{Identifier, NodeKey, Origin, Role, ScalarLimits, Value};"
-        ));
+        assert!(reexports_from_root(source, "filament_exact", "Origin"));
         assert!(!source.contains("Origin as"));
         assert_no_reexport_finding("Origin");
     }
@@ -1601,5 +1867,433 @@ mod tests {
         assert!(source.contains("pub use filament_checked::key::DeclarationKey;"));
         assert!(!source.contains("DeclarationKey as"));
         assert_no_reexport_finding("DeclarationKey");
+    }
+
+    /// FR-273-AC-52 through AC-55 (TC-748): workspace namesakes use names
+    /// that distinguish their meaning from the canonical type.
+    #[trace(
+        "TC-748",
+        "FR-273-AC-52",
+        "FR-273-AC-53",
+        "FR-273-AC-54",
+        "FR-273-AC-55"
+    )]
+    #[test]
+    fn remaining_workspace_namesakes_use_meaning_specific_names() {
+        let namesakes = [
+            (
+                "Member",
+                "ClosedOrderMember",
+                "fsl-analyze/src/model_check/hyper/closed/reduction.rs",
+            ),
+            (
+                "Member",
+                "CompositionSourceMember",
+                "fsl-replay/src/planner/from_admitted.rs",
+            ),
+            ("ParsedSource", "FormsSource", "fsl-forms/src/cst.rs"),
+            (
+                "CheckRefusal",
+                "SemanticCheckRefusal",
+                "fsl-semantics/src/check/refusal.rs",
+            ),
+        ];
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask is a workspace member");
+        let findings = current_workspace_findings();
+        for (former_name, replacement, production_file) in namesakes {
+            let source = fs::read_to_string(workspace_root.join(production_file))
+                .expect("production source exists");
+            assert!(
+                source.contains(replacement),
+                "{production_file} defines the meaning-specific name {replacement}"
+            );
+            assert!(
+                !findings.iter().any(|found| {
+                    found.rule == Rule::Identifier
+                        && found.ident == former_name
+                        && Path::new(&found.other.file).ends_with(production_file)
+                }),
+                "{production_file} no longer defines the namesake {former_name}"
+            );
+        }
+        let semantic_refusal =
+            fs::read_to_string(workspace_root.join("fsl-semantics/src/check/refusal.rs"))
+                .expect("semantic refusal source exists");
+        assert!(
+            semantic_refusal.contains(
+                "/// filament:canonical\n#[derive(Clone, Debug, Eq, Hash, PartialEq, thiserror::Error)]\n#[error(\"",
+            ) && semantic_refusal.contains("pub struct SemanticCheckRefusal"),
+            "the meaning-specific semantic refusal type retains its canonical marker"
+        );
+    }
+
+    /// The owners a wire fixture declares: three files of the `wirelib`
+    /// member, one per owner, and two labels.
+    fn wire_owners() -> WireOwners {
+        WireOwners::new(
+            &["native-run/1", "native-analyze/1"],
+            WireOwner::new("wirelib", &["labels"], "WireFormat"),
+            WireOwner::new("wirelib", &["transition"], "TransitionIdentity"),
+            WireOwner::new("wirelib", &["state"], "StateLocus"),
+        )
+    }
+
+    /// A workspace whose owner files hold the very forms the rules flag
+    /// elsewhere, plus the member `app` with `source` as its library.
+    fn wire_fixture(source: &str) -> Fixture {
+        let mut fixture = Fixture::new();
+        fixture.member("wirelib", "");
+        fixture.file(
+            "wirelib/src/labels.rs",
+            "pub fn owner() -> &'static str { \"native-run/1\" }\n",
+        );
+        fixture.file(
+            "wirelib/src/transition.rs",
+            "/// filament:canonical\n\
+             pub struct TransitionIdentity;\n\
+             impl TransitionIdentity {\n\
+             \x20   pub const MEMBERS: [&'static str; 4] = [\"type\", \"operation\", \"receiver\", \"arguments\"];\n\
+             }\n\
+             pub fn owner() -> serde_json::Value { json!({\"type\": \"transition\"}) }\n",
+        );
+        fixture.file(
+            "wirelib/src/state.rs",
+            "/// filament:canonical\n\
+             #[derive(Deserialize)]\n\
+             pub struct StateLocus { key: String }\n\
+             pub fn owner(k: &str) -> serde_json::Value { json!({\"key\": k}) }\n",
+        );
+        fixture.file(
+            "wirelib/src/window.rs",
+            "/// filament:canonical\n\
+             #[derive(Deserialize)]\n\
+             pub struct Window { low: u8, high: u8 }\n",
+        );
+        fixture.member("app", source);
+        fixture
+    }
+
+    fn wire_findings(source: &str) -> Vec<Finding> {
+        let fixture = wire_fixture(source);
+        scan_with(fixture.dir.path(), fixture.packages(), Some(&wire_owners()))
+            .expect("the wire scan runs")
+            .findings
+    }
+
+    /// FR-272-AC-6: a label's string literal outside the catalog's file is a
+    /// finding in an expression, a `match` pattern, an `if let` pattern and
+    /// a `json!` object; a substring, another label version, the catalog's
+    /// own `as_str`, a macro body, a `#[cfg(test)]` module and the owner file
+    /// are not.
+    #[test]
+    #[trace("TC-747", "FR-272-AC-6")]
+    fn tc_747_a_label_literal_outside_its_owner_is_a_finding() {
+        let source = "\
+pub fn a() -> &'static str { \"native-run/1\" }
+pub fn b(x: &str) -> bool { match x { \"native-analyze/1\" => true, _ => false } }
+pub fn c(x: &str) -> bool { if let \"native-run/1\" = x { true } else { false } }
+pub fn d() -> serde_json::Value { json!({\"format\": \"native-run/1\"}) }
+pub fn e() -> &'static str { \"see native-run/1 here\" }
+pub fn f() -> &'static str { \"native-run/9\" }
+pub fn g() -> &'static str { WireFormat::RunRequest.as_str() }
+macro_rules! m { () => { \"native-run/1\" } }
+#[cfg(test)]
+mod tests { fn t() -> &'static str { \"native-run/1\" } }
+";
+        let owner = Some(site("wirelib/src/labels.rs", 1));
+        let found = |label: &str, line: usize| {
+            finding(
+                Rule::WireLabel,
+                label,
+                owner.clone(),
+                site("app/src/lib.rs", line),
+            )
+        };
+        assert_eq!(
+            wire_findings(source),
+            vec![
+                found("native-analyze/1", 2),
+                found("native-run/1", 1),
+                found("native-run/1", 3),
+                found("native-run/1", 4),
+            ]
+        );
+    }
+
+    /// FR-272-AC-7: a `json!` object that holds `"type": "transition"` is a
+    /// finding at any depth, and one whose only member is `"key"` is a State
+    /// finding; `"kind": "transition"`, `"type": "transitions"` and an object
+    /// with `key` and another member are not, nor are the owners' files.
+    #[test]
+    #[trace("TC-747", "FR-272-AC-7")]
+    fn tc_747_a_hand_written_transition_or_state_object_is_a_finding() {
+        let source = "\
+pub fn a() -> Value { json!({\"type\": \"transition\", \"operation\": op}) }
+pub fn b() -> Value { json!({\"steps\": [{\"type\": \"transition\"}]}) }
+pub fn c() -> Value { json!({\"kind\": \"transition\"}) }
+pub fn d() -> Value { json!({\"type\": \"transitions\"}) }
+pub fn e(k: &str) -> Value { json!({\"key\": k}) }
+pub fn f(k: &str) -> Value { json!({\"key\": k, \"type\": \"x\"}) }
+pub fn g(k: &str) -> Value { json!({\"outer\": {\"key\": k}}) }
+";
+        assert_eq!(
+            wire_findings(source),
+            vec![
+                finding(
+                    Rule::WireTransition,
+                    "transition",
+                    Some(site("wirelib/src/transition.rs", 1)),
+                    site("app/src/lib.rs", 1),
+                ),
+                finding(
+                    Rule::WireTransition,
+                    "transition",
+                    Some(site("wirelib/src/transition.rs", 1)),
+                    site("app/src/lib.rs", 2),
+                ),
+                finding(
+                    Rule::WireState,
+                    "key",
+                    Some(site("wirelib/src/state.rs", 1)),
+                    site("app/src/lib.rs", 5),
+                ),
+                finding(
+                    Rule::WireState,
+                    "key",
+                    Some(site("wirelib/src/state.rs", 1)),
+                    site("app/src/lib.rs", 7),
+                ),
+            ]
+        );
+    }
+
+    /// FR-272-AC-8: an untagged strict `Deserialize` struct, also one that
+    /// derives it through `cfg_attr`, whose serde member names equal a
+    /// canonical wire type's of two or more members is a finding whatever
+    /// its identifier, member order or `rename`s; a one-member struct, a
+    /// lenient struct, a struct with an extra member and a struct with
+    /// `flatten` are not. A canonical type given by a `MEMBERS` const is
+    /// matched as well as a derived one.
+    #[test]
+    #[trace("TC-747", "FR-272-AC-8")]
+    fn tc_747_a_strict_duplicate_of_a_wire_type_is_a_finding() {
+        let source = "\
+use serde::Deserialize;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct One { key: String }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Span { #[serde(rename = \"low\")] a: u8, high: u8 }
+#[derive(Deserialize)]
+pub struct Lenient { low: u8, high: u8 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Extra { low: u8, high: u8, more: u8 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flat { #[serde(flatten)] inner: Inner, low: u8, high: u8 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dup { arguments: Vec<u8>, receiver: u8, operation: String, #[serde(rename = \"type\")] kind: String }
+#[cfg_attr(feature = \"x\", derive(Deserialize))]
+#[cfg_attr(feature = \"x\", serde(deny_unknown_fields))]
+pub struct Gated { low: u8, high: u8 }
+";
+        let window = Some(site("wirelib/src/window.rs", 3));
+        assert_eq!(
+            wire_findings(source),
+            vec![
+                finding(
+                    Rule::WireMirror,
+                    "TransitionIdentity",
+                    Some(site("wirelib/src/transition.rs", 2)),
+                    site("app/src/lib.rs", 18),
+                ),
+                finding(
+                    Rule::WireMirror,
+                    "Window",
+                    window.clone(),
+                    site("app/src/lib.rs", 7)
+                ),
+                finding(
+                    Rule::WireMirror,
+                    "Window",
+                    window,
+                    site("app/src/lib.rs", 21)
+                ),
+            ]
+        );
+    }
+
+    /// FR-272-AC-6 and AC-7: a label or a transition object inside any
+    /// macro's tokens is a finding, a `json!` inside `vec!` included; a
+    /// `macro_rules!` body is not.
+    #[test]
+    #[trace("TC-747", "FR-272-AC-6", "FR-272-AC-7")]
+    fn tc_747_a_wire_form_inside_any_macro_is_a_finding() {
+        let source = "\
+pub fn a(x: &str) -> bool { matches!(x, \"native-run/1\") }
+pub fn b() -> Vec<&'static str> { vec![\"native-run/1\"] }
+pub fn c(x: &str) { assert_eq!(x, \"native-run/1\"); }
+pub fn d() -> Vec<Value> { vec![json!({\"type\": \"transition\"})] }
+macro_rules! m { () => { vec![\"native-run/1\"] } }
+";
+        let label = |line| {
+            finding(
+                Rule::WireLabel,
+                "native-run/1",
+                Some(site("wirelib/src/labels.rs", 1)),
+                site("app/src/lib.rs", line),
+            )
+        };
+        assert_eq!(
+            wire_findings(source),
+            vec![
+                label(1),
+                label(2),
+                label(3),
+                finding(
+                    Rule::WireTransition,
+                    "transition",
+                    Some(site("wirelib/src/transition.rs", 1)),
+                    site("app/src/lib.rs", 4),
+                ),
+            ]
+        );
+    }
+
+    /// FR-272-AC-6: every `#[cfg(test)]` item, `#[test]` function and
+    /// `cfg(test)` associated function is exempt, whatever the item kind or
+    /// the `cfg` expression around `test`; a plain function is not.
+    #[test]
+    #[trace("TC-747", "FR-272-AC-6")]
+    fn tc_747_test_only_items_of_every_kind_are_exempt() {
+        let source = "\
+#[cfg(test)]
+const C: &str = \"native-run/1\";
+pub struct S;
+impl S {
+    #[cfg(test)]
+    fn t() -> &'static str { \"native-run/1\" }
+}
+#[test]
+fn plain() { let _ = \"native-run/1\"; }
+#[cfg(all(test, feature = \"x\"))]
+fn gated() -> &'static str { \"native-run/1\" }
+pub fn real() -> &'static str { \"native-run/1\" }
+";
+        assert_eq!(
+            wire_findings(source),
+            vec![finding(
+                Rule::WireLabel,
+                "native-run/1",
+                Some(site("wirelib/src/labels.rs", 1)),
+                site("app/src/lib.rs", 12),
+            )]
+        );
+    }
+
+    /// FR-272-AC-9: an owner whose path does not resolve to exactly one
+    /// scanned file fails the gate; no rule is skipped.
+    #[test]
+    #[trace("TC-747", "FR-272-AC-9")]
+    fn tc_747_an_owner_that_does_not_resolve_fails_the_gate() {
+        let fixture = wire_fixture("");
+        let run =
+            |owners: &WireOwners| scan_with(fixture.dir.path(), fixture.packages(), Some(owners));
+        let missing_module = WireOwners::new(
+            &["native-run/1"],
+            WireOwner::new("wirelib", &["absent"], "WireFormat"),
+            WireOwner::new("wirelib", &["transition"], "TransitionIdentity"),
+            WireOwner::new("wirelib", &["state"], "StateLocus"),
+        );
+        assert!(matches!(
+            run(&missing_module),
+            Err(Error::CanonicalTypesWireOwner { found: 0, .. })
+        ));
+        // A crate the workspace does not declare cannot hold the type: the
+        // rule that crate owns has nothing to hold, and the run is not an
+        // error; a crate it declares must resolve (above).
+        let missing_crate = WireOwners::new(
+            &["native-run/1"],
+            WireOwner::new("wirelib", &["labels"], "WireFormat"),
+            WireOwner::new("nowhere", &["transition"], "TransitionIdentity"),
+            WireOwner::new("wirelib", &["state"], "StateLocus"),
+        );
+        let undeclared =
+            wire_fixture("pub fn a() -> Value { json!({\"type\": \"transition\"}) }\n");
+        let report = scan_with(
+            undeclared.dir.path(),
+            undeclared.packages(),
+            Some(&missing_crate),
+        )
+        .expect("an owner in an undeclared crate is not an error");
+        assert_eq!(report.findings, vec![]);
+        // `labels.rs` and `labels/mod.rs` together are two files.
+        let mut ambiguous = wire_fixture("");
+        ambiguous.file("wirelib/src/labels/mod.rs", "");
+        assert!(matches!(
+            scan_with(
+                ambiguous.dir.path(),
+                ambiguous.packages(),
+                Some(&wire_owners()),
+            ),
+            Err(Error::CanonicalTypesWireOwner { found: 2, .. })
+        ));
+        assert!(run(&wire_owners()).is_ok());
+    }
+
+    /// FR-272-AC-6 and AC-9: the repository's own owners are read from the
+    /// types, name every catalog label, and the workspace holds no wire
+    /// finding.
+    #[test]
+    #[trace("TC-747", "FR-272-AC-6", "FR-272-AC-9")]
+    fn tc_747_the_workspace_has_no_wire_finding_and_its_owners_resolve() {
+        let owners = WireOwners::declared();
+        let catalog: Vec<&str> = fsl_foundation::wire_format::WireFormat::ALL
+            .iter()
+            .map(|format| format.as_str())
+            .collect();
+        assert_eq!(owners.labels, catalog);
+        assert_eq!(
+            (owners.label.krate.as_str(), owners.label.module.as_slice()),
+            ("fsl_foundation", &["wire_format".to_owned()][..]),
+        );
+        // The workspace declares every owner's crate, so no owner is skipped.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("a parent");
+        let scanned = packages(&cargo_metadata(root).expect("metadata")).expect("packages");
+        for owner in [&owners.label, &owners.transition, &owners.state] {
+            assert!(
+                scanned
+                    .iter()
+                    .any(|package| package.crate_name == owner.krate),
+                "{} is scanned",
+                owner.krate
+            );
+        }
+        assert_eq!(owners.state.name, "StateLocus");
+        assert_eq!(owners.transition.name, "TransitionIdentity");
+        let wire: Vec<&Finding> = current_workspace_findings()
+            .iter()
+            .filter(|found| {
+                matches!(
+                    found.rule,
+                    Rule::WireLabel | Rule::WireTransition | Rule::WireState | Rule::WireMirror
+                )
+            })
+            .collect();
+        assert!(
+            wire.is_empty(),
+            "{}",
+            wire.iter()
+                .map(|f| f.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
     }
 }

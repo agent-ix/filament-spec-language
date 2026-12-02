@@ -20,8 +20,9 @@ use crate::proof_result::InconclusiveCause;
 use filament_exact::Rational;
 use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::{
-    CheckedFunctionRef, CheckedGraph, CheckedHybridClaim, CheckedHybridModel, HybridTerm, ModeIndex,
+    CheckedFunctionRef, CheckedHybridClaim, CheckedHybridModel, HybridTerm, ModeIndex,
 };
+use fsl_semantics::CheckedGraph;
 
 use crate::hybrid::{hybrid_counterexample_locus, hybrid_term_at_locus};
 
@@ -151,6 +152,7 @@ fn object<'a>(
     Ok(members)
 }
 
+#[ix_trace_rs::string_edge]
 fn read_undefined_kind(
     value: &Value,
     graph: &CheckedGraph,

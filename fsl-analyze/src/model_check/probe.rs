@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Per-run work counters for focused model-check measurements.
+
+use fsl_eval::simulation::model::probe::{ModelWorkEvent, ModelWorkObserver};
+use ix_trace_rs::implements;
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+/// Counters observed inside one model-check run.
+#[derive(Default)]
+pub struct ModelCheckProbe {
+    safety_atom_evaluations: AtomicU64,
+    liveness_atom_evaluations: AtomicU64,
+    raw_liveness_expansions: AtomicU64,
+    product_states: AtomicU64,
+    model_keys: Mutex<BTreeSet<Vec<u8>>>,
+    identity_work: [AtomicU64; 7],
+    product_key_encodes: AtomicU64,
+    fingerprint_key_inputs: AtomicU64,
+    stored_state_bytes: AtomicU64,
+    stored_identity_bytes: AtomicU64,
+}
+
+/// A stable snapshot of one model-check probe.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ModelCheckProbeSnapshot {
+    /// Whole raw-state writes through the unmetered identity provider.
+    pub raw_state_encodes: u64,
+    /// Whole raw-state writes under caller admission.
+    pub budgeted_state_encodes: u64,
+    /// Whole raw-state writes through the generic ModelKey encoder.
+    pub tree_state_encodes: u64,
+    /// Canonical transition-order writes on memo misses.
+    pub transition_encodes: u64,
+    /// Object sort-key writes during symmetry canonicalisation.
+    pub symmetry_object_encodes: u64,
+    /// Completed raw model expansions before explorer deduplication.
+    pub model_expansions: u64,
+    /// Successors emitted by raw model expansions, including revisits.
+    pub generated_successors: u64,
+    /// Liveness product-key framing writes on product-key memo misses.
+    pub product_key_encodes: u64,
+    /// Safety atom evaluations performed by the engine.
+    pub safety_atom_evaluations: u64,
+    /// Liveness atom evaluations performed by the engine.
+    pub liveness_atom_evaluations: u64,
+    /// Raw model expansions performed by the liveness engine.
+    pub raw_liveness_expansions: u64,
+    /// Product states admitted by the engine.
+    pub product_states: u64,
+    /// Distinct model-state keys observed by the engine.
+    pub distinct_model_keys: u64,
+    /// Canonical-key occurrences processed in fingerprint mode.
+    pub fingerprint_key_inputs: u64,
+    /// Bytes charged by EN-1 to store states, keys and monitor metadata.
+    pub stored_state_bytes: u64,
+    /// Bytes charged for the exact or fingerprint identity buffers retained by EN-1.
+    pub stored_identity_bytes: u64,
+}
+
+impl ModelCheckProbe {
+    /// Snapshot the counters accumulated by the run using this probe.
+    pub fn snapshot(&self) -> ModelCheckProbeSnapshot {
+        ModelCheckProbeSnapshot {
+            raw_state_encodes: self.identity_work[0].load(Ordering::Relaxed),
+            budgeted_state_encodes: self.identity_work[1].load(Ordering::Relaxed),
+            tree_state_encodes: self.identity_work[2].load(Ordering::Relaxed),
+            transition_encodes: self.identity_work[3].load(Ordering::Relaxed),
+            symmetry_object_encodes: self.identity_work[4].load(Ordering::Relaxed),
+            model_expansions: self.identity_work[5].load(Ordering::Relaxed),
+            generated_successors: self.identity_work[6].load(Ordering::Relaxed),
+            product_key_encodes: self.product_key_encodes.load(Ordering::Relaxed),
+            safety_atom_evaluations: self.safety_atom_evaluations.load(Ordering::Relaxed),
+            liveness_atom_evaluations: self.liveness_atom_evaluations.load(Ordering::Relaxed),
+            raw_liveness_expansions: self.raw_liveness_expansions.load(Ordering::Relaxed),
+            product_states: self.product_states.load(Ordering::Relaxed),
+            distinct_model_keys: u64::try_from(
+                self.model_keys
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .len(),
+            )
+            .unwrap_or(u64::MAX),
+            fingerprint_key_inputs: self.fingerprint_key_inputs.load(Ordering::Relaxed),
+            stored_state_bytes: self.stored_state_bytes.load(Ordering::Relaxed),
+            stored_identity_bytes: self.stored_identity_bytes.load(Ordering::Relaxed),
+        }
+    }
+
+    pub(super) fn product_key_encode(&self) {
+        saturating_increment(&self.product_key_encodes);
+    }
+
+    pub(super) fn safety_atom(&self) {
+        saturating_increment(&self.safety_atom_evaluations);
+    }
+
+    pub(super) fn liveness_atom(&self) {
+        saturating_increment(&self.liveness_atom_evaluations);
+    }
+
+    pub(super) fn raw_liveness_expansion(&self, count: usize) {
+        saturating_add(
+            &self.raw_liveness_expansions,
+            u64::try_from(count).unwrap_or(u64::MAX),
+        );
+    }
+
+    pub(super) fn product_state(&self) {
+        saturating_increment(&self.product_states);
+    }
+
+    #[implements("FR-126-AC-33")]
+    pub(super) fn fingerprint_key_input(&self) {
+        saturating_increment(&self.fingerprint_key_inputs);
+    }
+
+    #[implements("FR-126-AC-33")]
+    pub(super) fn stored_state_bytes(&self, bytes: u64) {
+        saturating_add(&self.stored_state_bytes, bytes);
+    }
+
+    #[implements("FR-126-AC-33")]
+    pub(super) fn stored_identity_bytes(&self, bytes: u64) {
+        saturating_add(&self.stored_identity_bytes, bytes);
+    }
+
+    pub(super) fn model_key(&self, key: &[u8]) {
+        self.model_keys
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(key.to_vec());
+    }
+}
+
+fn saturating_increment(counter: &AtomicU64) {
+    saturating_add(counter, 1);
+}
+
+fn saturating_add(counter: &AtomicU64, amount: u64) {
+    let _ = counter.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        Some(current.saturating_add(amount))
+    });
+}
+
+impl ModelWorkObserver for ModelCheckProbe {
+    fn record(&self, event: ModelWorkEvent, count: u64) {
+        saturating_add(&self.identity_work[event as usize], count);
+    }
+}

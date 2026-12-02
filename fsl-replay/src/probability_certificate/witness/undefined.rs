@@ -2,8 +2,9 @@
 //! Checked-subject replay of a first undefined probability observation.
 
 use super::*;
-use fsl_eval::automaton::{BoundedState, QualifiedBoundedMonitor, StateId};
+use crate::probability_certificate::bounded_monitor::{BoundedMonitor, Handle, Verdict};
 use fsl_semantics::check::Event;
+use ix_trace_rs::implements;
 
 /// Untrusted path and the exact pre-read location it claims is undefined.
 #[derive(Clone, Debug)]
@@ -16,36 +17,63 @@ pub struct ProbabilityUndefinedWitness {
     pub product_state: ProbabilityProductKey,
 }
 
-/// Re-execute an undefined path against its checked package and admitted subject.
-/// The threshold has no role: only the first undefined observation of an
-/// undecided claim can issue a reproduced-witness token. This entry admits
-/// untimed product forms whose checked predicates are replayed here.
-pub fn replay_probabilistic_undefined(
-    package: &CheckedPackage,
+/// The undefined replay of a system the checker itself built (a subject): the
+/// package-identity guard of the free entry is redundant there. The witness
+/// and item pairing guard stays: a witness for another item is a real mixup.
+#[implements(
+    "FR-202-AC-5",
+    "FR-202-AC-47",
+    "FR-203-AC-33",
+    "FR-875-AC-9",
+    "FR-875-AC-10",
+    "FR-1051-AC-25"
+)]
+#[allow(clippy::too_many_arguments)]
+pub(in crate::probability_certificate) fn replay_undefined_owned(
+    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
     system: &ModelSystem<'_>,
     item: &ObligationIdentity,
     witness: &ProbabilityUndefinedWitness,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     poll_cancel(cancel)?;
     let evidence = &witness.path;
     if evidence.subsystem.is_some() {
         return Err(ProbabilityWitnessError::Refused);
     }
-    if !system
-        .source_package()
-        .is_some_and(|own| std::ptr::eq(package, own))
-        || item != &evidence.item
-    {
+    if item != &evidence.item {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let claim = bind_claim(package.graph().probabilistic_model().claims(), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
+    if evidence.instance.is_some() {
+        if !matches!(
+            claim.activation,
+            fsl_semantics::check::ClaimActivation::Each { .. }
+        ) {
+            return Err(ProbabilityWitnessError::Refused);
+        }
+        return super::super::document::replay_on_each_undefined_witness_with_work_scope(
+            system,
+            claims,
+            item,
+            witness,
+            ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+            limits.max_witness_paths,
+            cancel,
+            work,
+        )
+        .map_err(Into::into);
+    }
+    if super::undefined_timed::is_timed_key(&witness.product_state) {
+        return super::undefined_timed::replay(system, claim, witness, limits, cancel, work);
+    }
     if claim.bounded_measure() {
-        return super::measure::replay_undefined(system, claim, witness, limits, cancel);
+        return super::measure::replay_undefined(system, claim, witness, limits, cancel, work);
     }
     if !matches!(
-        TimedSystem::new(system, &claim.subject.alias),
+        TimedSystem::for_subject(system, &claim.subject),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
@@ -80,8 +108,8 @@ pub fn replay_probabilistic_undefined(
         } => {
             let context = probabilistic_formula_monitor_context(claim, reference)?;
             Some(
-                QualifiedBoundedMonitor::for_observations(
-                    formula.formula(),
+                BoundedMonitor::new(
+                    &formula.formula().evaluator_view(),
                     &context,
                     limits.model.max_automaton_states,
                 )
@@ -97,9 +125,14 @@ pub fn replay_probabilistic_undefined(
         ProbForm::LongRunFraction { .. } | ProbForm::ExpectedReward { .. } => None,
         _ => return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into()),
     };
-    let mut control: Option<StateId> = None;
+    let mut control: Option<Handle> = None;
     let mut storage = 0;
-    let mut meter = filament_exact::Meter::new(system.meter_limits()).with_cancel(cancel.clone());
+    let mut meter = work
+        .map_or_else(
+            || filament_exact::Meter::new(system.meter_limits()),
+            |scope| scope.meter(),
+        )
+        .with_cancel(cancel.clone());
     let deterministic = super::deterministic_scheduler_rows(&evidence.scheduler)?;
     let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
     let mut transition_count = 0;
@@ -118,16 +151,23 @@ pub fn replay_probabilistic_undefined(
     let mut mass = rational(1);
     let mut seen = BTreeSet::new();
     let mut used = BTreeSet::new();
+    // Past a state of decided control the path only walks model steps toward
+    // a contract conjunction with no value (ADR-018 UE-6): no predicate is
+    // read there and the decided control is carried unchanged.
+    let mut swept = false;
     for position in 0..=path.steps.len() {
         bounded::visit(&mut meter, cancel)?;
-        if let (Some(monitor), Some(control)) = (monitor.as_ref(), control) {
-            if !matches!(monitor.state(control).map_err(bounded::monitor_error)?, BoundedState::Open { remaining } if remaining > 0)
+        if let (Some(monitor), Some(control), false) = (monitor.as_ref(), control, swept) {
+            if !matches!(monitor.state(control).map_err(bounded::monitor_error)?, Verdict::Open { remaining } if remaining > 0)
             {
                 return Ok(ProbabilityWitnessReplay::Parity);
             }
         }
         let (raw, state_key) = system
-            .state_key(&state)
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         let pre_key = match monitor.as_ref() {
             Some(monitor) => {
@@ -147,113 +187,141 @@ pub fn replay_probabilistic_undefined(
             }
             None => key_of(system, reference, &state, limits, cancel)?,
         };
-        let predicates: Vec<(
-            &fsl_semantics::check::CheckedPredicate,
-            crate::UndefinedLocus,
-        )> = match &claim.form {
-            ProbForm::Probability {
-                event: Event::Formula { formula, .. },
-                ..
-            } => {
-                let atom = monitor
-                    .as_ref()
-                    .ok_or(ProbabilityWitnessError::Refused)?
-                    .atom();
-                vec![(
-                    formula
-                        .condition(atom.index())
-                        .ok_or(ProbabilityWitnessError::Refused)?,
-                    crate::UndefinedLocus::Atom(atom),
-                )]
-            }
-            ProbForm::Reach {
-                target: ReachTarget::Eventually(p) | ReachTarget::Always(p),
-                ..
-            } => vec![(
-                p,
-                crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Target),
-            )],
-            ProbForm::Reach {
-                target: ReachTarget::Until(a, b),
-                ..
-            } => vec![
-                (
-                    a,
-                    crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::From),
-                ),
-                (
-                    b,
-                    crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Until),
-                ),
-            ],
-            ProbForm::LongRunFraction { predicate, .. } => vec![(
-                predicate,
-                crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Target),
-            )],
-            ProbForm::ExpectedReward { until, .. } => vec![(
-                until,
-                crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Until),
-            )],
-            _ => return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into()),
-        };
-        let inputs = predicates
-            .iter()
-            .map(|(p, _)| (*p, reference))
-            .collect::<Vec<_>>();
-        let readings = system
-            .state_predicates_with_cancel(&state, &inputs, cancel)
-            .map_err(|stop| cancelled_expansion(stop, cancel))?;
-        poll_cancel(cancel)?;
         let mut truths = Vec::new();
-        for ((_, locus), reading) in predicates.iter().zip(readings) {
-            match reading {
-                PredicateReading::True => truths.push(true),
-                PredicateReading::False => truths.push(false),
-                PredicateReading::Refused(outcome) => {
-                    return Err(ProbabilityWitnessError::Build(Box::new(
-                        crate::ExactProbBuildIssue::Predicate(outcome),
-                    )));
+        if !swept {
+            let predicates: Vec<(
+                &fsl_semantics::check::CheckedPredicate,
+                crate::UndefinedLocus,
+            )> = match &claim.form {
+                ProbForm::Probability {
+                    event: Event::Formula { formula, .. },
+                    ..
+                } => {
+                    let atom = monitor
+                        .as_ref()
+                        .ok_or(ProbabilityWitnessError::Refused)?
+                        .atom();
+                    vec![(
+                        formula
+                            .condition(atom.index())
+                            .ok_or(ProbabilityWitnessError::Refused)?,
+                        crate::UndefinedLocus::Atom(
+                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                        ),
+                    )]
                 }
-                PredicateReading::Undefined { cause, .. } => {
-                    if !seen.contains(&pre_key) && seen.len() >= limits.model.limits.max_states {
-                        return Err(ExactProbabilityGraphError::LimitReached.into());
+                ProbForm::Reach {
+                    target: ReachTarget::Eventually(p) | ReachTarget::Always(p),
+                    ..
+                } => vec![(
+                    p,
+                    crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Target),
+                )],
+                ProbForm::Reach {
+                    target: ReachTarget::Until(a, b),
+                    ..
+                } => vec![
+                    (
+                        a,
+                        crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::From),
+                    ),
+                    (
+                        b,
+                        crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Until),
+                    ),
+                ],
+                ProbForm::LongRunFraction { predicate, .. } => vec![(
+                    predicate,
+                    crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Target),
+                )],
+                ProbForm::ExpectedReward { until, .. } => vec![(
+                    until,
+                    crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Until),
+                )],
+                _ => return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into()),
+            };
+            let inputs = predicates
+                .iter()
+                .map(|(p, _)| (*p, reference))
+                .collect::<Vec<_>>();
+            let readings = system
+                .state_predicates_with_cancel(&state, &inputs, cancel)
+                .map_err(|stop| cancelled_expansion(stop, cancel))?;
+            poll_cancel(cancel)?;
+            for ((_, locus), reading) in predicates.iter().zip(readings) {
+                match reading {
+                    PredicateReading::True => truths.push(true),
+                    PredicateReading::False => truths.push(false),
+                    PredicateReading::Refused(outcome) => {
+                        return Err(ProbabilityWitnessError::Build(Box::new(
+                            crate::ExactProbBuildIssue::Predicate(outcome),
+                        )));
                     }
-                    let evaluation = crate::UndefinedEvaluation {
-                        site: crate::UndefinedSite {
-                            position: u64::try_from(position).unwrap_or(u64::MAX),
-                            state_key,
-                            locus: locus.clone(),
-                            transition: None,
-                            time: None,
-                        },
-                        cause,
-                    };
-                    let offered_key = if position == 0 {
-                        &evidence.initial_key
-                    } else {
-                        &path.steps[position - 1].post_key
-                    };
-                    if position != path.steps.len()
-                        || evaluation != witness.evaluation
-                        || pre_key != witness.product_state
-                        || offered_key != &pre_key
-                        || scheduler.keys().any(|key| !used.contains(*key))
-                    {
-                        return Ok(ProbabilityWitnessReplay::Parity);
+                    PredicateReading::Undefined { cause, .. } => {
+                        if !seen.contains(&pre_key) && seen.len() >= limits.model.limits.max_states
+                        {
+                            return Err(ExactProbabilityGraphError::LimitReached.into());
+                        }
+                        let evaluation = crate::UndefinedEvaluation {
+                            site: crate::UndefinedSite {
+                                position: u64::try_from(position).unwrap_or(u64::MAX),
+                                state_key,
+                                locus: locus.clone(),
+                                transition: None,
+                                time: None,
+                            },
+                            cause,
+                        };
+                        let offered_key = if position == 0 {
+                            &evidence.initial_key
+                        } else {
+                            &path.steps[position - 1].post_key
+                        };
+                        if position != path.steps.len()
+                            || evaluation != witness.evaluation
+                            || pre_key != witness.product_state
+                            || offered_key != &pre_key
+                            || scheduler.keys().any(|key| !used.contains(*key))
+                        {
+                            return Ok(ProbabilityWitnessReplay::Parity);
+                        }
+                        bounded::retain(pre_key.as_bytes().len(), &mut storage, limits)?;
+                        check_bits(&mass, limits.max_rational_bits)?;
+                        let token = ReproducedProbabilityWitness {
+                            evidence: evidence.clone(),
+                            mass: Some(mass),
+                            undefined: Some(Box::new(witness.clone())),
+                        };
+                        poll_cancel(cancel)?;
+                        return Ok(ProbabilityWitnessReplay::Reproduced(Box::new(token)));
                     }
-                    bounded::retain(pre_key.as_bytes().len(), &mut storage, limits)?;
-                    check_bits(&mass, limits.max_rational_bits)?;
-                    let token = ReproducedProbabilityWitness {
-                        evidence: evidence.clone(),
-                        mass,
-                        undefined: Some(Box::new(witness.clone())),
-                    };
-                    poll_cancel(cancel)?;
-                    return Ok(ProbabilityWitnessReplay::Reproduced(Box::new(token)));
                 }
             }
         }
         let (key, decided) = match monitor.as_mut() {
+            Some(monitor) if swept => {
+                let control = control.ok_or(ProbabilityWitnessError::Refused)?;
+                let accepted = match monitor.state(control).map_err(bounded::monitor_error)? {
+                    Verdict::Accept => true,
+                    Verdict::Reject => false,
+                    _ => return Ok(ProbabilityWitnessReplay::Parity),
+                };
+                let decision = monitor
+                    .decision_key(accepted)
+                    .map_err(bounded::monitor_error)?;
+                (
+                    ProbabilityProductKey::for_formula_state(
+                        reference,
+                        &raw,
+                        &decision,
+                        limits.document,
+                        cancel,
+                    )
+                    .map_err(bounded::document_error)?,
+                    true,
+                )
+            }
+            None if swept => (pre_key.clone(), true),
             Some(monitor) => {
                 let next = match control {
                     Some(control) => monitor.step(control, truths[0]),
@@ -273,7 +341,7 @@ pub fn replay_probabilistic_undefined(
                     .map_err(bounded::document_error)?,
                     !matches!(
                         monitor.state(next).map_err(bounded::monitor_error)?,
-                        BoundedState::Open { .. }
+                        Verdict::Open { .. }
                     ),
                 )
             }
@@ -303,7 +371,48 @@ pub fn replay_probabilistic_undefined(
         } else {
             &path.steps[position - 1].post_key
         };
-        if &key != offered_key || decided {
+        // A contract conjunction with no value at the state is read from the
+        // state's expansion, decided control or not (ADR-018 UE-6): the
+        // claim need not read it.
+        // A bounded form reads the step of a state only below its horizon
+        // (ADR-028 XV-8): `always[0,0]` never reads position 1's guard.
+        let reads_step = monitor.as_ref().is_none_or(|monitor| {
+            u64::try_from(position).is_ok_and(|position| position < monitor.horizon())
+        });
+        if position == path.steps.len() && &key == offered_key && reads_step {
+            if let crate::UndefinedLocus::Contract(clause) = &witness.evaluation.site.locus {
+                return contract_witness(
+                    system,
+                    &state,
+                    clause,
+                    position,
+                    state_key,
+                    &key,
+                    ContractWitness {
+                        witness,
+                        evidence,
+                        mass,
+                        scheduler_unused: scheduler.keys().any(|key| !used.contains(*key)),
+                    },
+                    cancel,
+                    (&mut storage, limits),
+                );
+            }
+        }
+        if &key != offered_key {
+            return Ok(ProbabilityWitnessReplay::Parity);
+        }
+        if decided {
+            // Only a contract witness walks on from decided control.
+            if !matches!(
+                &witness.evaluation.site.locus,
+                crate::UndefinedLocus::Contract(_)
+            ) {
+                return Ok(ProbabilityWitnessReplay::Parity);
+            }
+            swept = true;
+        }
+        if swept && !reads_step {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
         if !seen.insert(key.clone()) && workload.is_none() {
@@ -324,6 +433,7 @@ pub fn replay_probabilistic_undefined(
         }
         used.insert(key);
         let expected = key_of(system, reference, &step.post, limits, cancel)?;
+        let selected = step.resolved.as_ref().unwrap_or(&expected);
         let (probability, post, ()) = step::replay(
             system,
             &state,
@@ -335,8 +445,51 @@ pub fn replay_probabilistic_undefined(
             &mut transition_count,
             cancel,
             step::ActionRefusal::UnsupportedDraw,
-            |post, _, _, _| {
-                Ok((key_of(system, reference, post, limits, cancel)? == expected).then_some(()))
+            |post, _, _, storage| {
+                let candidate = if let Some(monitor) = monitor.as_ref() {
+                    let monitor_key = if swept {
+                        let Some(control) = control else {
+                            return Err(ProbabilityWitnessError::Refused);
+                        };
+                        let accepted =
+                            match monitor.state(control).map_err(bounded::monitor_error)? {
+                                Verdict::Accept => true,
+                                Verdict::Reject => false,
+                                Verdict::Open { .. } => {
+                                    return Err(ProbabilityWitnessError::Refused);
+                                }
+                            };
+                        monitor
+                            .decision_key(accepted)
+                            .map_err(bounded::monitor_error)?
+                    } else if let Some(control) = control {
+                        monitor.key(control).map_err(bounded::monitor_error)?
+                    } else {
+                        monitor.unread_key().map_err(bounded::monitor_error)?
+                    };
+                    let (raw, _) = system
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+                    ProbabilityProductKey::for_formula_state(
+                        reference,
+                        &raw,
+                        &monitor_key,
+                        limits.document,
+                        cancel,
+                    )
+                    .map_err(bounded::document_error)?
+                } else {
+                    key_of(system, reference, post, limits, cancel)?
+                };
+                let matches = if step.resolved.is_some() {
+                    step::same_product_key(selected, &candidate, limits, cancel, storage)?
+                } else {
+                    step::same_model_state(selected, &candidate, limits, storage, cancel)?
+                };
+                Ok(matches.then_some(()))
             },
         )?;
         mass = bounded::arithmetic(
@@ -348,4 +501,67 @@ pub fn replay_probabilistic_undefined(
         state = post;
     }
     Ok(ProbabilityWitnessReplay::Parity)
+}
+
+/// What the replay of the path to a contract-locus witness carries.
+struct ContractWitness<'w> {
+    witness: &'w ProbabilityUndefinedWitness,
+    evidence: &'w ProbabilisticCounterexample,
+    mass: Rational,
+    /// Whether the scheduler names a state the path did not use.
+    scheduler_unused: bool,
+}
+
+/// Re-expand `state`, the path's last state, and reproduce the witness when
+/// the named clause has no value there with the offered cause and guarded
+/// transition (ADR-018 UE-6).
+#[implements("FR-196-AC-21")]
+#[allow(clippy::too_many_arguments)]
+fn contract_witness(
+    system: &ModelSystem<'_>,
+    state: &fsl_eval::simulation::model::ModelSimState,
+    clause: &str,
+    position: usize,
+    state_key: fsl_eval::simulation::StateKey,
+    product: &ProbabilityProductKey,
+    carried: ContractWitness<'_>,
+    cancel: &Cancel,
+    (storage, limits): (&mut u64, &ExactProbLimits),
+) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
+    let expansion = system
+        .actions_with_cancel(state, cancel)
+        .map_err(|stop| cancelled_expansion(stop, cancel))?;
+    poll_cancel(cancel)?;
+    let Err(undecided) = expansion else {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    };
+    let Some(contract) = undecided.undefined else {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    };
+    let evaluation = crate::UndefinedEvaluation {
+        site: crate::UndefinedSite {
+            position: u64::try_from(position).unwrap_or(u64::MAX),
+            state_key,
+            locus: crate::UndefinedLocus::Contract(contract.clause.clone()),
+            transition: contract.guard_of,
+            time: None,
+        },
+        cause: contract.cause,
+    };
+    if contract.clause != clause
+        || evaluation != carried.witness.evaluation
+        || product != &carried.witness.product_state
+        || carried.scheduler_unused
+    {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    }
+    bounded::retain(product.as_bytes().len(), storage, limits)?;
+    check_bits(&carried.mass, limits.max_rational_bits)?;
+    Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
+        ReproducedProbabilityWitness {
+            evidence: carried.evidence.clone(),
+            mass: Some(carried.mass),
+            undefined: Some(Box::new(carried.witness.clone())),
+        },
+    )))
 }

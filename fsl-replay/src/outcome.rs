@@ -24,18 +24,20 @@
 //! non-proof evaluation outcome such as `execute`.
 
 mod counterexample;
-pub(crate) use counterexample::model_clause_wire;
+pub(crate) use counterexample::{binding_wire, model_clause_wire};
 pub mod hint;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
-    hyper_counterexample_wire, probabilistic_undefined_wire, probabilistic_wire,
-    probabilistic_wire_with_enum_members, protocol_temporal_wire,
-    read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
-    replay_model_trace_document, replay_task_product_trace, sampled_witness_wire, state_key_wire,
-    task_product_transition_wire, task_source_transition_wire, task_temporal_wire,
-    task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire,
-    CounterexampleWireError, ProtocolWire, ReadCounterexample, TaskProductCounterexampleDocument,
-    TaskProductTraceReplayRefusal, TemporalCounterexampleReadRefusal, TraceAlphabet,
+    graph_evidence_wire_for_parameters, graph_undefined_occurrence, hyper_counterexample_wire,
+    package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
+    protocol_temporal_wire, read_task_temporal_counterexample, read_task_temporal_document,
+    read_temporal_counterexample, read_temporal_counterexample_in, replay_model_trace_document,
+    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
+    task_transition_wire, temporal_wire, test_trace_wire, CounterexampleWireError,
+    ProbabilisticValueSchema, ProtocolWire, ReadCounterexample, SampledSpelling,
+    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessDeclarations,
 };
 
 use crate::hybrid::{BoundDimension, SolverHorizon};
@@ -45,22 +47,26 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_cst::format::FormatRefusal;
 use fsl_foundation::diagnostic::{Code, Locus, RequestKind, StageFailure, Staged, Stopped};
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::source::{SourceLabel, SourceReadCause};
 use fsl_foundation::{LocatedSpan, RequestIndex};
 use fsl_semantics::model::observation::AdmissionFailure;
+use ix_trace_rs::implements;
 use serde::ser::SerializeStruct;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::certificate::{CertificateLocus, CertificateRule};
+use crate::model_check::settle::ResultLabel;
 use crate::model_check::state_graph::WitnessSource;
 use crate::proof_result::{
-    Certification, DeclineCode, IncompleteCause, InconclusiveCause, InstanceBound, ProofBasis,
-    ReportedInconclusiveCause, StaleIdentity, SymmetryBrokenCause, TerminalRecord, TerminalValue,
-    UnavailabilityCause, WeakAccessFailure,
+    Certification, CrossCheck, CrossCheckVerdict, DeclineCode, IncompleteCause, InconclusiveCause,
+    InstanceBound, ProofBasis, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
+    StaleIdentity, SymmetryBrokenCause, TerminalRecord, TerminalValue, UnavailabilityCause,
+    WeakAccessFailure, PROOF_NOT_CERTIFIED_KIND,
 };
 use crate::result::{DisagreementCause, ReplayResult};
+use crate::shared_wire::{StateLocus, TransitionIdentity};
 use crate::spine::kernel_undefined_reason;
 use crate::spine::{
     classify_clause_run, item_record, CallIncomplete, CallOutcome, CallRefusal, CheckedUnit,
@@ -93,12 +99,12 @@ impl From<&FormatRefusal> for FormatOutcomeRefusal {
 }
 
 /// The document's `format` member.
-pub const OUTCOME_FORMAT: &str = "filament-outcome/1";
+pub const OUTCOME_FORMAT: &str = fsl_foundation::wire_format::WireFormat::Outcome.as_str();
 /// FR-286's published draft 2020-12 schema for `filament-outcome/1`.
 pub const OUTCOME_SCHEMA_1: &str = include_str!("../schemas/filament-outcome-1.schema.json");
 
 /// The library operation that produced the document (ADR-029 LC-1).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     /// `parse`.
@@ -136,7 +142,7 @@ pub enum Operation {
 }
 
 /// An ADR-011 stage, the last one an operation reached.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum OutcomeStage {
     /// S0, source bytes.
     S0,
@@ -232,7 +238,9 @@ impl ItemLabel {
             TerminalValue::Declined { .. } => Self::Declined,
             TerminalValue::Unsupported(_) => Self::Unsupported,
             TerminalValue::Incomplete(_) => Self::Incomplete,
-            TerminalValue::Failed | TerminalValue::ToolFailed(_) => Self::Failed,
+            TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => Self::Failed,
             TerminalValue::Measured(_) => Self::Measured,
         }
     }
@@ -332,21 +340,39 @@ impl Serialize for WireNode {
 
 /// A claim's checked-package `{node, occurrence}` locus on the wire (FSpec
 /// FR-331's Locus); `node` is the claim's declaration `NodeRef`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireLocus {
     node: WireNode,
     occurrence: WireOccurrence,
 }
 
 /// A node occurrence's `{role, ordinal}`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WireOccurrence {
     role: String,
     ordinal: u64,
 }
 
 impl WireLocus {
-    fn of(claim: &fsl_foundation::source::provenance::OccurrenceKey) -> Self {
+    /// The occurrence this claim locus names, or `None` when its role is not
+    /// `claim`. The one place the wire role spelling selects a claim.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-267-AC-40")]
+    pub(crate) fn claim_key(&self) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
+        (self.occurrence.role == "claim").then(|| {
+            filament_semantic_value::provenance::OccurrenceKey::new(
+                self.node.0.clone(),
+                filament_exact::Origin::new(
+                    filament_exact::Role::new("claim"),
+                    self.occurrence.ordinal,
+                ),
+            )
+        })
+    }
+
+    pub(crate) fn of(claim: &filament_semantic_value::provenance::OccurrenceKey) -> Self {
         Self {
             node: WireNode::of(claim.node()),
             occurrence: WireOccurrence {
@@ -364,37 +390,61 @@ impl WireLocus {
 ///
 /// When the node key has no wire spelling.
 pub fn claim_locus_wire(
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Result<serde_json::Value, serde_json::Error> {
     serde_json::to_value(WireLocus::of(claim))
 }
 
-/// FSpec FR-412's structural `CertificateIdentity` `{node_id, model,
-/// ordinal}` of the obligation `claim` names over the subject model
-/// `model`: `node_id` the claim's node, `model` the owning model's identity
-/// text and `ordinal` the claim
-/// occurrence's ordinal (FSpec FR-418-AC-9), the identity
-/// [`crate::ObligationIdentity`] mints for a claim occurrence.
+/// Why a certificate identity could not be represented on the wire.
+#[derive(Debug)]
+pub enum CertificateIdentityWireError {
+    /// The source occurrence ordinal exceeds O-09's representable range.
+    ObligationIdentity(fsl_package::ObligationIdentityError),
+    /// The wire value could not be serialized.
+    Json(serde_json::Error),
+}
+
+impl From<fsl_package::ObligationIdentityError> for CertificateIdentityWireError {
+    fn from(error: fsl_package::ObligationIdentityError) -> Self {
+        Self::ObligationIdentity(error)
+    }
+}
+
+impl std::fmt::Display for CertificateIdentityWireError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ObligationIdentity(error) => std::fmt::Display::fmt(error, f),
+            Self::Json(error) => std::fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl std::error::Error for CertificateIdentityWireError {}
+
+/// Write the FSpec certificate identity for a claim occurrence.
 ///
 /// # Errors
 ///
-/// When the node key has no wire spelling.
+/// Returns the typed O-09 ordinal error when the occurrence ordinal exceeds
+/// `u32::MAX`, or the JSON serialization error for an invalid node key.
+#[implements("FR-201-AC-87")]
 pub fn certificate_identity_wire(
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
     model: &str,
-) -> Result<serde_json::Value, serde_json::Error> {
+) -> Result<serde_json::Value, CertificateIdentityWireError> {
     #[derive(Serialize)]
     struct Identity<'a> {
         node_id: WireNode,
         model: &'a str,
         ordinal: u32,
     }
-    let identity = crate::ObligationIdentity::from_claim_occurrence(claim);
+    let identity = crate::ObligationIdentity::from_claim_occurrence(claim)?;
     serde_json::to_value(Identity {
         node_id: WireNode::of(identity.node()),
         model,
         ordinal: identity.ordinal(),
     })
+    .map_err(CertificateIdentityWireError::Json)
 }
 
 /// The value of an item cause's `limit` member.
@@ -432,7 +482,23 @@ pub struct ItemDiagnostic {
 pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
-    /// A `bounded-search-incomplete` cause's reason.
+    /// A provider failure's FR-331 cause type.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    provider_type: Option<&'static str>,
+    /// The failed spill store.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    store: Option<&'static str>,
+    /// The failed spill operation.
+    #[serde(rename = "operation", skip_serializing_if = "Option::is_none")]
+    spill_operation: Option<&'static str>,
+    /// The stable spill error category.
+    #[serde(rename = "category", skip_serializing_if = "Option::is_none")]
+    storage_category: Option<&'static str>,
+    /// The spill segment, when named by the operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    segment: Option<u64>,
+    /// A `bounded-search-incomplete`, `idle-tail-undecided` or
+    /// `route-unavailable` cause's reason.
     #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
     search_reason: Option<&'static str>,
     #[serde(rename = "where", skip_serializing_if = "Option::is_none")]
@@ -472,6 +538,12 @@ pub struct ItemCause {
     /// A `provider-answer-unconfirmed` cause's `premises` index.
     #[serde(skip_serializing_if = "Option::is_none")]
     premise: Option<u64>,
+    /// A `proof-not-certified` cause's proof basis.
+    #[serde(rename = "basis", skip_serializing_if = "Option::is_none")]
+    proof_basis: Option<Box<ProofBasis>>,
+    /// A `proof-not-certified` cause's certification.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    certification: Option<Certification>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rule: Option<CertificateRule>,
     #[serde(rename = "at", skip_serializing_if = "Option::is_none")]
@@ -494,6 +566,15 @@ pub struct ItemCause {
     /// An `insufficient-data` cause's `min_count`.
     #[serde(skip_serializing_if = "Option::is_none")]
     min_count: Option<u64>,
+    /// The selected width of an inexact fingerprint search.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_bits: Option<u8>,
+    /// The run-specific HMAC key as 64 lowercase hexadecimal digits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_seed: Option<String>,
+    /// Every canonical-key input occurrence counted by an inexact search.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_key_inputs: Option<u64>,
     /// An accounting limit's attempted counter value, as a decimal string.
     #[serde(skip_serializing_if = "Option::is_none")]
     counter: Option<String>,
@@ -526,6 +607,10 @@ pub struct ItemCause {
     /// (FR-192).
     #[serde(skip_serializing_if = "Option::is_none")]
     refusal: Option<&'static str>,
+    /// A `cross-model-state` refusal's model names (FSpec FR-485-AC-20): the
+    /// context model's, then each other model's the item reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    models: Option<Vec<String>>,
     /// A `total-above-draw-range` cause's scaled total, as a decimal string
     /// (FR-189-AC-7).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -556,21 +641,33 @@ pub struct ItemCause {
     /// The current tagged identity of `stale-dependency`.
     #[serde(skip_serializing_if = "Option::is_none")]
     recompiled: Option<StaleIdentityWire>,
+    /// A `cross-check-disagreement` cause's cross-checking tool.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool: Option<String>,
+    /// A `cross-check-disagreement` cause's primary solver result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    primary: Option<CrossCheckVerdict>,
+    /// A `cross-check-disagreement` cause's cross-check result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cross_check: Option<CrossCheckVerdict>,
     /// The model state named by FR-331's probabilistic refusal causes.
     #[serde(skip_serializing_if = "Option::is_none")]
-    state: Option<TimedStateWire>,
+    state: Option<StateLocus>,
+    /// `true` where `not-stochastic` names an idle tail, in `identity`'s place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    idle_tail: Option<bool>,
     /// The typed transition identity named by `not-stochastic`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    identity: Option<TimedTransitionWire>,
+    identity: Option<CauseTransition>,
     /// The complete drawn identity of a `not-markov` refusal.
     #[serde(skip_serializing_if = "Option::is_none")]
-    transition: Option<TaskSourceTransitionWire>,
+    transition: Option<CauseTransition>,
     /// The actual count of a `not-markov` draw's model post-states.
     #[serde(skip_serializing_if = "Option::is_none")]
     post_state_count: Option<u64>,
     /// The first two actual distinct model posts, or none for count zero.
     #[serde(skip_serializing_if = "Option::is_none")]
-    post_states: Option<Vec<TimedStateWire>>,
+    post_states: Option<Vec<StateLocus>>,
     /// A clause run's FR-501 indeterminate reason, in the result report's
     /// own spelling; it supplies the cause's `kind`.
     #[serde(flatten)]
@@ -586,88 +683,74 @@ enum ItemLocus {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
+enum CauseTransition {
+    Native(TransitionIdentity<'static>),
+    Backend(crate::ReferenceOutput),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+enum VerdictOutput {
+    Native(serde_json::Value),
+    Instance(StateGraphInstance),
+    Backend(crate::ReferenceOutput),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+enum ProofBasisOutput {
+    Native(Box<ProofBasis>),
+    Backend(crate::ReferenceOutput),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
 enum ItemCauseStates {
     Count(u64),
     Cycle(Vec<String>),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub(crate) struct TimedStateWire {
-    key: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub(crate) struct TimedTransitionWire {
+/// FSpec FR-181's task-transition identity.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskTransitionWire {
     #[serde(rename = "type")]
-    kind: &'static str,
-    operation: serde_json::Value,
-    receiver: Option<serde_json::Value>,
-    arguments: Vec<serde_json::Value>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub(super) struct TaskSourceTransitionWire {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    operation: String,
-    receiver: Option<serde_json::Value>,
-    arguments: Vec<serde_json::Value>,
-}
-
-/// Select the existing task-source operation spelling without copying it.
-pub(crate) fn task_source_operation<'a>(
-    operation: &'a serde_json::Value,
-    text: &'a str,
-) -> &'a str {
-    // Keep a checked operation's node as the task-source string spelling;
-    // other canonical identities retain their original text.
-    operation
-        .as_str()
-        .or_else(|| operation.get("name").and_then(serde_json::Value::as_str))
-        .or_else(|| operation.get("node").and_then(serde_json::Value::as_str))
-        .unwrap_or(text)
-}
-
-impl From<&filament_semantic_value::model_transition::ModelTransition>
-    for TaskSourceTransitionWire
-{
-    fn from(identity: &filament_semantic_value::model_transition::ModelTransition) -> Self {
-        let operation: serde_json::Value = serde_json::from_str(identity.operation())
-            .expect("canonical source operation identity");
-        let operation = task_source_operation(&operation, identity.operation()).to_owned();
-        let value = |text: &str| serde_json::from_str(text).expect("canonical typed value");
-        Self {
-            kind: "transition",
-            operation,
-            receiver: identity.receiver().map(value),
-            arguments: identity
-                .arguments()
-                .iter()
-                .map(|text| value(text))
-                .collect(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-struct TaskTransitionWire {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    action: &'static str,
+    kind: TaskTransitionTag,
+    action: TaskActionWire,
     taskset: String,
     task: String,
     job: u64,
     slot: u64,
     generation: u64,
-    release: TaskSourceTransitionWire,
-    source_transition: Option<TaskSourceTransitionWire>,
+    release: TransitionIdentity<'static>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    source_transition: Option<TransitionIdentity<'static>>,
     demand: serde_json::Value,
     jitter: serde_json::Value,
     deadline: serde_json::Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     priority: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     budget_delta: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum TaskTransitionTag {
+    TaskTransition,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum TaskActionWire {
+    Activate,
+    Release,
+    Dispatch,
+    Preempt,
+    Resume,
+    Complete,
+    BudgetChange,
+    DeadlineMiss,
 }
 
 fn task_rational(value: &filament_exact::Rational) -> serde_json::Value {
@@ -681,58 +764,34 @@ impl From<&crate::TaskTransitionIdentity> for TaskTransitionWire {
     fn from(identity: &crate::TaskTransitionIdentity) -> Self {
         use crate::TaskTransitionAction as Action;
         let action = match identity.action {
-            Action::Activate => "activate",
-            Action::Release => "release",
-            Action::Dispatch => "dispatch",
-            Action::Preempt => "preempt",
-            Action::Resume => "resume",
-            Action::Complete => "complete",
-            Action::BudgetChange => "budget-change",
-            Action::DeadlineMiss => "deadline-miss",
+            Action::Activate => TaskActionWire::Activate,
+            Action::Release => TaskActionWire::Release,
+            Action::Dispatch => TaskActionWire::Dispatch,
+            Action::Preempt => TaskActionWire::Preempt,
+            Action::Resume => TaskActionWire::Resume,
+            Action::Complete => TaskActionWire::Complete,
+            Action::BudgetChange => TaskActionWire::BudgetChange,
+            Action::DeadlineMiss => TaskActionWire::DeadlineMiss,
         };
         Self {
-            kind: "task-transition",
+            kind: TaskTransitionTag::TaskTransition,
             action,
             taskset: identity.task_set.clone(),
             task: identity.task.clone(),
             job: identity.job,
             slot: identity.slot,
             generation: identity.generation,
-            release: TaskSourceTransitionWire::from(&identity.release),
+            release: TransitionIdentity::owned(identity.release.clone()),
             source_transition: identity
                 .source_transition
                 .as_ref()
-                .map(TaskSourceTransitionWire::from),
+                .cloned()
+                .map(TransitionIdentity::owned),
             demand: task_rational(&identity.demand),
             jitter: task_rational(&identity.jitter),
             deadline: task_rational(&identity.deadline),
             priority: identity.priority,
             budget_delta: identity.budget_delta.as_ref().map(task_rational),
-        }
-    }
-}
-
-impl From<&fsl_eval::simulation::StateKey> for TimedStateWire {
-    fn from(key: &fsl_eval::simulation::StateKey) -> Self {
-        use base64::Engine;
-        Self {
-            key: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.as_bytes()),
-        }
-    }
-}
-
-impl From<&filament_semantic_value::model_transition::ModelTransition> for TimedTransitionWire {
-    fn from(identity: &filament_semantic_value::model_transition::ModelTransition) -> Self {
-        let value = |text: &str| serde_json::from_str(text).expect("canonical typed value");
-        Self {
-            kind: "transition",
-            operation: value(identity.operation()),
-            receiver: identity.receiver().map(value),
-            arguments: identity
-                .arguments()
-                .iter()
-                .map(|text| value(text))
-                .collect(),
         }
     }
 }
@@ -827,6 +886,11 @@ impl ItemCause {
     fn kind(kind: &'static str) -> Self {
         Self {
             kind: Some(kind),
+            provider_type: None,
+            store: None,
+            spill_operation: None,
+            storage_category: None,
+            segment: None,
             search_reason: None,
             at: None,
             locus: None,
@@ -843,6 +907,8 @@ impl ItemCause {
             hypothesis: None,
             result: None,
             premise: None,
+            proof_basis: None,
+            certification: None,
             certificate_at: None,
             limit: None,
             defect: None,
@@ -850,6 +916,9 @@ impl ItemCause {
             required: None,
             count: None,
             min_count: None,
+            fingerprint_bits: None,
+            fingerprint_seed: None,
+            fingerprint_key_inputs: None,
             counter: None,
             lower: None,
             upper: None,
@@ -863,6 +932,7 @@ impl ItemCause {
             generator: None,
             sources: None,
             refusal: None,
+            models: None,
             total: None,
             bound: None,
             field: None,
@@ -873,10 +943,14 @@ impl ItemCause {
             requested: None,
             recompiled: None,
             state: None,
+            idle_tail: None,
             identity: None,
             transition: None,
             post_state_count: None,
             post_states: None,
+            tool: None,
+            primary: None,
+            cross_check: None,
             reason: None,
         }
     }
@@ -901,9 +975,20 @@ impl ItemCause {
         }
     }
 
+    #[implements("FR-290-AC-16")]
+    #[implements("FR-127-AC-20", "FR-940-AC-61")]
     fn inconclusive(cause: &ReportedInconclusiveCause) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {
+            ReportedInconclusiveCause::Cause(InconclusiveCause::CrossCheckDisagreement {
+                tool,
+                primary,
+                cross_check,
+            }) => {
+                item.tool = Some(tool.clone());
+                item.primary = Some(*primary);
+                item.cross_check = Some(*cross_check);
+            }
             ReportedInconclusiveCause::Cause(InconclusiveCause::CertificateRejected {
                 rule,
                 at,
@@ -918,6 +1003,15 @@ impl ItemCause {
                 item.count = Some(*count);
                 item.min_count = Some(*min_count);
             }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits,
+                fingerprint_seed,
+                fingerprint_key_inputs,
+            }) => {
+                item.fingerprint_bits = Some(*fingerprint_bits);
+                item.fingerprint_seed = Some(hex_bytes(fingerprint_seed));
+                item.fingerprint_key_inputs = Some(*fingerprint_key_inputs);
+            }
             ReportedInconclusiveCause::Cause(InconclusiveCause::HypothesesNotEstablished {
                 hypothesis,
                 result,
@@ -929,6 +1023,13 @@ impl ItemCause {
                 premise,
             }) => {
                 item.premise = Some(*premise);
+            }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::ProofNotCertified {
+                basis,
+                certification,
+            }) => {
+                item.proof_basis = basis.clone();
+                item.certification = Some(*certification);
             }
             ReportedInconclusiveCause::Cause(
                 InconclusiveCause::BoundReached { depth }
@@ -1050,6 +1151,20 @@ impl ItemCause {
                 item.bound = Some(exceeded.bound.to_string());
                 item.message = Some(exceeded.to_string());
             }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::ReplayRefusedAtLimit {
+                code,
+                limit,
+            }) => {
+                item.code = Some(code.as_str().to_owned());
+                item.cause = Some(limit.kind().catalog_cause().to_owned());
+                item.setting = Some(limit.setting().name());
+                item.bound = Some(limit.configured_bound().to_string());
+                item.message = Some(
+                    limit
+                        .render(fsl_foundation::diagnostic::RequestKind::Replay)
+                        .to_string(),
+                );
+            }
             ReportedInconclusiveCause::Cause(InconclusiveCause::StaleDependency {
                 requested,
                 recompiled,
@@ -1080,6 +1195,58 @@ enum ItemCauseMember {
     Omitted {},
 }
 
+/// The `{type: "instance", parameter, key}` binding that names the claim
+/// instance a state-graph item rests on (FR-621-AC-24, FR-628-AC-4), and
+/// that each FSpec FR-393 evidence arm carries. The one writer of that wire
+/// shape: `key` is the bound object's reference in typed canonical form, and
+/// both members are null for a clause with no object parameter.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateGraphInstance {
+    #[serde(rename = "type")]
+    kind: InstanceTag,
+    // Both members are written, and read as present, when `null`.
+    #[serde(deserialize_with = "Option::deserialize")]
+    parameter: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    key: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum InstanceTag {
+    Instance,
+}
+
+impl StateGraphInstance {
+    /// The binding of the claim parameter `parameter` to the object `over`.
+    ///
+    /// # Errors
+    ///
+    /// [`CounterexampleWireError`] for a reference with no spelling.
+    #[implements("FR-628-AC-4")]
+    pub fn new(
+        parameter: Option<&str>,
+        over: Option<&filament_exact::ObjectReference>,
+    ) -> Result<Self, CounterexampleWireError> {
+        Ok(Self {
+            kind: InstanceTag::Instance,
+            parameter: parameter.map(str::to_owned),
+            key: over.map(counterexample::typed_reference).transpose()?,
+        })
+    }
+
+    /// The bound object parameter, `None` for a clause with none.
+    pub fn parameter(&self) -> Option<&str> {
+        self.parameter.as_deref()
+    }
+
+    /// The bound object in typed canonical form.
+    pub fn key(&self) -> Option<&serde_json::Value> {
+        self.key.as_ref()
+    }
+}
+
 /// One requested item of a `prove`, `analyze` or `monitor` outcome: its
 /// terminal record and its category.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -1101,16 +1268,28 @@ pub struct OutcomeItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     diagnostic: Option<ItemDiagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    basis: Option<ProofBasis>,
+    basis: Option<ProofBasisOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,
+    /// A `proved` item's FSpec FR-331 `cross_check`: the SMT backend's
+    /// independent solver result, when it ran (FR-290). An SMT disagreement
+    /// beside `CertificateRejected` is carried in the FR-621 item note instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cross_check: Option<CrossCheck>,
+    /// The warnings the item's terminal record keeps (FSpec FR-331
+    /// `warnings`): model-check warnings and FR-290's absent cross-check.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<RecordedWarning>,
     /// A `measured` item's FSpec FR-409 decision: `accepted`, `rejected` or
     /// `undecided`.
     #[serde(skip_serializing_if = "Option::is_none")]
     measured: Option<&'static str>,
     /// The FR-410 StatisticalVerdict of a completed measured result.
     #[serde(skip_serializing_if = "Option::is_none")]
-    verdict: Option<serde_json::Value>,
+    verdict: Option<VerdictOutput>,
+    /// FR-621 "Item notes".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<ItemNote>,
     /// The state-graph settlement method, when this item came from FR-391.
     #[serde(skip_serializing_if = "Option::is_none")]
     method: Option<&'static str>,
@@ -1139,7 +1318,7 @@ pub struct OutcomeItem {
     position: Option<u64>,
     /// A violation's or undefined evaluation's `TemporalCounterexample`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    counterexample: Option<serde_json::Value>,
+    counterexample: Option<VerdictOutput>,
     /// A temporal violation's FR-283 `decisive`, a sibling of
     /// `counterexample`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1151,11 +1330,14 @@ pub struct OutcomeItem {
     /// A state-graph item's FSpec FR-393 witness evidence and its sampled
     /// witnesses (FR-628).
     #[serde(skip_serializing_if = "Option::is_none")]
-    evidence: Option<serde_json::Value>,
+    evidence: Option<VerdictOutput>,
     /// A state-graph item's checker-accepted certificate document, carried
     /// internally to the FR-286 item writer and nested under `certificate`.
     #[serde(skip_serializing_if = "Option::is_none")]
     certificate_document: Option<serde_json::Value>,
+    /// The selected state-graph claim instance, including when no evidence exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instance: Option<VerdictOutput>,
     /// The values an insufficient-data window held.
     #[serde(skip_serializing_if = "Option::is_none")]
     count: Option<u64>,
@@ -1202,6 +1384,34 @@ pub struct ProtocolConformanceOutput {
     /// assessment (FR-896).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prefixes: Option<Vec<ConformancePrefixOutput>>,
+}
+
+impl ProtocolConformanceOutput {
+    /// For a request that requires certified proofs, and an item whose record
+    /// is not a certified proof, every label that would read `proved` reads
+    /// `inconclusive`. Obligation verdicts and the closure record are
+    /// the evidence the engine computed and stay.
+    #[implements("FR-1052-AC-9")]
+    pub fn withhold_proofs(&mut self) {
+        let proved = |label: &str| label == ResultLabel::Proved.as_str();
+        let inconclusive = || ResultLabel::Inconclusive.as_str().to_owned();
+        if proved(&self.global.label) {
+            self.global.label = inconclusive();
+            self.global.basis = SettlementBasis::Unsettled.as_str().to_owned();
+            self.global.complete = false;
+            self.global.cause = Some(PROOF_NOT_CERTIFIED_KIND.to_owned());
+        }
+        for prefix in self.prefixes.iter_mut().flatten() {
+            if proved(&prefix.label) {
+                prefix.label = inconclusive();
+            }
+        }
+        for projection in self.projections.iter_mut().flatten() {
+            if proved(&projection.label) {
+                projection.label = inconclusive();
+            }
+        }
+    }
 }
 
 /// The assessment of the first `observations` observations of a recording.
@@ -1335,19 +1545,19 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
                     )
                 }),
         ),
-        Decision::Undecided(cause) => (
-            "undecided",
-            Some(ItemCause::kind(match cause {
-                statistical::UndecidedCause::IndifferenceRegion => "indifference-region",
-                statistical::UndecidedCause::UndecidedSuccessor => "undecided-successor",
-            })),
-        ),
+        Decision::Undecided(cause) => ("undecided", Some(ItemCause::kind(cause.name()))),
     }
 }
 
 impl OutcomeItem {
     /// The item an FR-331 terminal record settles. A vacuous proof is
     /// `inconclusive` with its vacuity cause, never `proved`.
+    #[implements("FR-290-AC-16")]
+    #[implements("FSpec-FR-331-AC-39")]
+    #[implements("FSpec-FR-331-AC-74")]
+    #[implements("FR-226-AC-6")]
+    #[implements("FR-159-AC-3")]
+    #[implements("FR-621-AC-15")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
@@ -1374,9 +1584,19 @@ impl OutcomeItem {
                     ..ItemCause::kind(cause.as_str())
                 };
                 match cause {
+                    UnavailabilityCause::UnsupportedReduction { reduction } => {
+                        item.reduction = Some(reduction.as_str());
+                    }
                     UnavailabilityCause::NotMarkov(cause) => {
                         item.state = Some((&cause.state).into());
-                        item.transition = Some((&cause.drawn_transition).into());
+                        item.transition = Some(record.backend_transition().map_or_else(
+                            || {
+                                CauseTransition::Native(TransitionIdentity::owned(
+                                    cause.drawn_transition.clone(),
+                                ))
+                            },
+                            |written| CauseTransition::Backend(written.clone()),
+                        ));
                         item.post_state_count = Some(cause.post_states);
                         item.post_states =
                             Some(cause.post_state_examples.iter().map(Into::into).collect());
@@ -1414,6 +1634,10 @@ impl OutcomeItem {
                     UnavailabilityCause::ContractCheck { reason, .. } => {
                         item.refusal = Some(reason.as_str());
                     }
+                    UnavailabilityCause::ContractCrossModelState { models, .. } => {
+                        item.refusal = Some("cross-model-state");
+                        item.models = Some(models.clone());
+                    }
                     UnavailabilityCause::ProtocolAnalysis(unsupported) => {
                         item.at = crate::protocol_analysis::node_text(&unsupported.node)
                             .ok()
@@ -1425,17 +1649,28 @@ impl OutcomeItem {
                     | UnavailabilityCause::BackendAbsent
                     | UnavailabilityCause::Disposition
                     | UnavailabilityCause::MissingFairnessPremise { .. }
-                    | UnavailabilityCause::UnsupportedReduction { .. }
                     | UnavailabilityCause::UnsupportedHyperForm { .. }
                     | UnavailabilityCause::UnsupportedSmtFragment
                     | UnavailabilityCause::ConfidenceBeyondPrecision
                     | UnavailabilityCause::PunctualInterval { .. } => {}
                     UnavailabilityCause::NotStochastic { state, identity } => {
-                        item.state = Some(state.into());
-                        item.identity = Some(identity.into());
+                        item.state = Some(match state {
+                            crate::proof_result::NotStochasticState::Model(state) => state.into(),
+                            crate::proof_result::NotStochasticState::Product(key) => {
+                                fsl_eval::simulation::StateKey::from_canonical_bytes(
+                                    key.as_bytes().to_vec(),
+                                )
+                                .into()
+                            }
+                        });
+                        item.identity = Some(record.backend_transition().map_or_else(
+                            || CauseTransition::Native(TransitionIdentity::owned(identity.clone())),
+                            |written| CauseTransition::Backend(written.clone()),
+                        ));
                     }
-                    UnavailabilityCause::TimeLockedSample { state } => {
+                    UnavailabilityCause::NotStochasticIdleTail { state } => {
                         item.state = Some(state.into());
+                        item.idle_tail = Some(true);
                     }
                 }
                 Some(item)
@@ -1454,6 +1689,10 @@ impl OutcomeItem {
                         item.setting = Some(limit.setting());
                         item.required = required.as_ref().map(ToString::to_string);
                     }
+                    IncompleteCause::IdleTailUndecided(stop) => {
+                        item.state = Some((&stop.state).into());
+                        item.search_reason = Some(stop.reason.as_str());
+                    }
                     IncompleteCause::PrecisionBudget { lower, upper } => {
                         item.lower = Some((**lower).clone());
                         item.upper = Some((**upper).clone());
@@ -1464,7 +1703,11 @@ impl OutcomeItem {
                     IncompleteCause::CertificateUnchecked => {
                         item.search_reason = Some("certificate-unchecked");
                     }
+                    IncompleteCause::RouteUnavailableRegionMdp => {
+                        item.search_reason = Some("region-mdp");
+                    }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
+                    IncompleteCause::FamilySemanticIncomplete(_) => {}
                 }
                 Some(item)
             }
@@ -1481,6 +1724,15 @@ impl OutcomeItem {
                 code: Some(diagnostic.code().to_owned()),
                 ..ItemCause::kind(diagnostic.cause())
             }),
+            TerminalValue::SpillStorageFailed(failure) => Some(ItemCause {
+                kind: None,
+                provider_type: Some("spill-storage-failed"),
+                store: Some(failure.store),
+                spill_operation: Some(failure.operation),
+                storage_category: Some(failure.category),
+                segment: failure.segment,
+                ..ItemCause::kind("spill-storage-failed")
+            }),
             TerminalValue::Measured(verdict) => measured(verdict).1,
         };
         let (basis, certification) = match value {
@@ -1489,7 +1741,13 @@ impl OutcomeItem {
                 certification,
             } => {
                 if result == ItemLabel::Proved {
-                    (Some(basis.clone()), Some(*certification))
+                    (
+                        Some(record.backend_basis().map_or_else(
+                            || ProofBasisOutput::Native(Box::new(basis.clone())),
+                            |basis| ProofBasisOutput::Backend(basis.clone()),
+                        )),
+                        Some(*certification),
+                    )
                 } else {
                     (None, None)
                 }
@@ -1501,6 +1759,7 @@ impl OutcomeItem {
             | TerminalValue::Incomplete(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_)
             | TerminalValue::Measured(_) => (None, None),
         };
@@ -1514,6 +1773,7 @@ impl OutcomeItem {
             | TerminalValue::Incomplete(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => None,
         };
         let diagnostic = match (
@@ -1537,7 +1797,12 @@ impl OutcomeItem {
         // failure of the item, never a document with the member missing.
         let (verdict, result, cause, category) = match value {
             TerminalValue::Measured(measured_verdict) => {
-                match statistical_verdict_wire(measured_verdict) {
+                match record
+                    .backend_verdict()
+                    .map(|wire| Ok(VerdictOutput::Backend(wire.clone())))
+                    .unwrap_or_else(|| {
+                        statistical_verdict_wire(measured_verdict).map(VerdictOutput::Native)
+                    }) {
                     Ok(wire) => (Some(wire), result, cause, value.category()),
                     Err(_) => (
                         None,
@@ -1550,6 +1815,19 @@ impl OutcomeItem {
             _ => (None, result, cause, value.category()),
         };
         let measured = measured.filter(|_| verdict.is_some());
+        let notes = match value {
+            TerminalValue::Measured(measured_verdict) if verdict.is_some() => {
+                let mut notes: Vec<ItemNote> = omitted_witnesses(measured_verdict)
+                    .into_iter()
+                    .map(ItemNote::WitnessOmitted)
+                    .collect();
+                if let Some(note) = witnesses_beyond_limit(measured_verdict) {
+                    notes.push(ItemNote::WitnessesBeyondLimit(note));
+                }
+                notes
+            }
+            _ => Vec::new(),
+        };
         Self {
             request_index: record.request_index().get(),
             result: (!invalid_request).then_some(result),
@@ -1568,8 +1846,13 @@ impl OutcomeItem {
             diagnostic,
             basis,
             certification,
+            cross_check: matches!(value, TerminalValue::Proved { .. })
+                .then(|| record.cross_check().cloned())
+                .flatten(),
+            warnings: record.warnings().collect(),
             measured,
             verdict,
+            notes,
             method: None,
             max_depth: None,
             seed: None,
@@ -1582,6 +1865,7 @@ impl OutcomeItem {
             witness: None,
             evidence: None,
             certificate_document: None,
+            instance: None,
             count: None,
             min_count: None,
             clause: None,
@@ -1614,8 +1898,9 @@ impl OutcomeItem {
             _ => Self::from_terminal(record),
         };
         if item.label == ItemLabel::Refuted {
-            item.counterexample =
-                Some(counterexample.ok_or(OutcomeItemError::MissingCounterexample)?);
+            item.counterexample = Some(VerdictOutput::Native(
+                counterexample.ok_or(OutcomeItemError::MissingCounterexample)?,
+            ));
         }
         Ok(item)
     }
@@ -1651,6 +1936,14 @@ impl OutcomeItem {
         item
     }
 
+    /// Attach the selected instance of a claim-level state-graph record.
+    #[implements("FR-628-AC-4")]
+    #[must_use]
+    pub fn with_state_graph_instance(mut self, instance: Option<StateGraphInstance>) -> Self {
+        self.instance = instance.map(VerdictOutput::Instance);
+        self
+    }
+
     /// This state-graph item carrying the FR-393 spelling of its refuting
     /// evidence as `counterexample` and of its witnesses as `evidence`.
     #[must_use]
@@ -1659,8 +1952,22 @@ impl OutcomeItem {
         counterexample: Option<serde_json::Value>,
         evidence: Option<serde_json::Value>,
     ) -> Self {
-        self.counterexample = counterexample;
-        self.evidence = evidence;
+        self.counterexample = counterexample.map(VerdictOutput::Native);
+        self.evidence = evidence.map(VerdictOutput::Native);
+        self
+    }
+
+    /// Attach backend graph fields already converted by the actual runtime.
+    #[must_use]
+    pub fn with_backend_graph_output(
+        mut self,
+        instance: Option<crate::ReferenceOutput>,
+        counterexample: Option<crate::ReferenceOutput>,
+        evidence: Option<crate::ReferenceOutput>,
+    ) -> Self {
+        self.instance = instance.map(VerdictOutput::Backend);
+        self.counterexample = counterexample.map(VerdictOutput::Backend);
+        self.evidence = evidence.map(VerdictOutput::Backend);
         self
     }
 
@@ -1688,8 +1995,11 @@ impl OutcomeItem {
             diagnostic: None,
             basis: None,
             certification: None,
+            cross_check: None,
+            warnings: Vec::new(),
             measured: None,
             verdict: None,
+            notes: Vec::new(),
             method: None,
             max_depth: None,
             seed: None,
@@ -1702,6 +2012,7 @@ impl OutcomeItem {
             witness: None,
             evidence: None,
             certificate_document: None,
+            instance: None,
             count: None,
             min_count: None,
             clause: None,
@@ -1756,17 +2067,21 @@ impl OutcomeItem {
                 cause: clause_run_cause(report, clause).map(Box::new),
             },
             position: record.position,
-            counterexample: record.counterexample,
+            counterexample: record.counterexample.map(VerdictOutput::Native),
             decisive: record.decisive,
             witness: record.witness,
             evidence: None,
             certificate_document: None,
+            instance: None,
             count: record.count,
             min_count: record.min_count,
             basis: None,
             certification: None,
+            cross_check: None,
+            warnings: Vec::new(),
             measured: None,
             verdict: None,
+            notes: Vec::new(),
             method: None,
             max_depth: None,
             seed: None,
@@ -1802,25 +2117,8 @@ impl OutcomeItem {
     }
 }
 
-/// The FR-413 claim-bound object a verdict carries (FR-410 `bound`): the
-/// claim's own comparison and threshold, and a quantile's separate `level`.
-pub fn verdict_bound_wire(bound: &statistical::VerdictBound) -> serde_json::Value {
-    let mut value = serde_json::json!({
-        "type": bound.form.bound_type(),
-        "comparison": bound.comparison.as_str(),
-        "threshold": rational_wire(&bound.threshold),
-    });
-    if let Some(level) = &bound.level {
-        value["level"] = rational_wire(level);
-    }
-    value
-}
-
 fn rational_wire(value: &filament_exact::Rational) -> serde_json::Value {
-    serde_json::json!({
-        "numerator": value.numerator().to_string(),
-        "denominator": value.denominator().to_string(),
-    })
+    crate::shared_wire::RationalObject::value(value)
 }
 
 fn statistical_method_wire(method: statistical::StatisticalMethod) -> serde_json::Value {
@@ -1849,30 +2147,45 @@ fn statistical_decision_wire(
             }
             rejected
         }
-        Decision::Undecided(cause) => serde_json::json!({
-            "type": "undecided",
-            "cause": {"type": match cause {
-                statistical::UndecidedCause::IndifferenceRegion => "indifference-region",
-                statistical::UndecidedCause::UndecidedSuccessor => "undecided-successor",
-            }}
-        }),
+        Decision::Undecided(cause) => serde_json::json!({"type": "undecided", "cause": cause}),
     })
 }
 
-/// FSpec FR-410's `estimate`. The backend-provider `Estimate` schema has no
-/// spelling for an absent estimate or a censored quantile, so neither is
-/// written: `None` for no estimate, and no `quantile` member for a censored one.
+/// FSpec FR-410's `estimate`: write the numeric estimate and, when present,
+/// the quantile. A censored quantile carries its finite horizon; an absent
+/// numeric estimate has no member in the backend-provider schema.
+#[implements("FSpec-FR-410-AC-7")]
 fn statistical_estimate_wire(
     estimate: Option<&filament_exact::Rational>,
     quantile: Option<&statistical::MeasureValue>,
 ) -> Option<serde_json::Value> {
     let mut value = serde_json::Map::new();
     value.insert("value".to_owned(), rational_wire(estimate?));
-    if let Some(statistical::MeasureValue::Value(quantile)) = quantile {
-        value.insert(
-            "quantile".to_owned(),
-            serde_json::json!({"value": rational_wire(quantile)}),
-        );
+    match quantile {
+        Some(statistical::MeasureValue::Value(quantile)) => {
+            value.insert(
+                "quantile".to_owned(),
+                serde_json::json!({"value": rational_wire(quantile)}),
+            );
+        }
+        Some(statistical::MeasureValue::Censored {
+            horizon: Some(horizon),
+        }) => {
+            let horizon = match horizon {
+                statistical::MeasureHorizon::Steps(value) => serde_json::json!({
+                    "value": {"numerator": value.to_string(), "denominator": "1"}
+                }),
+                statistical::MeasureHorizon::Time { value, unit } => serde_json::json!({
+                    "value": rational_wire(value),
+                    "unit": unit,
+                }),
+            };
+            value.insert(
+                "quantile".to_owned(),
+                serde_json::json!({"type": "censored", "horizon": horizon}),
+            );
+        }
+        Some(statistical::MeasureValue::Censored { horizon: None }) | None => {}
     }
     Some(serde_json::Value::Object(value))
 }
@@ -1888,54 +2201,90 @@ fn statistical_interval_wire(
     })
 }
 
-/// Why a sampled witness is not in a verdict's `witnesses` (FSpec FR-410).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WitnessOmission {
-    /// A step of the witness is the terminal stutter step, which has no FR-181
-    /// transition identity.
-    TerminalStutterStep,
-    /// The witness's measure is censored; `Quantity` has no spelling for it.
-    CensoredMeasure,
-    /// The schema requires each step's `scheduled` as a `TypedValue`, which
-    /// cannot hold the scheduled identity (operation, receiver, non-random
-    /// arguments), and the verdict records only the choice indexes.
-    ScheduledIdentityNotSpellable,
+/// The first member of a sampled witness that has no FSpec FR-410 spelling,
+/// so the witness is not in its verdict's `witnesses`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnspelledMember {
+    /// The RFC 6901 pointer to the member, rooted at the witness object;
+    /// empty for a witness nothing spelled.
+    pub at: String,
 }
 
-impl WitnessOmission {
-    /// The reason's spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::TerminalStutterStep => "terminal-stutter-step",
-            Self::CensoredMeasure => "censored-measure",
-            Self::ScheduledIdentityNotSpellable => "scheduled-identity-not-spellable",
-        }
-    }
-}
-
-/// One witness a verdict leaves out, and why.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// One witness a verdict leaves out, and the member that keeps it out: the
+/// `details` of FR-621's `witness-omitted` note.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct OmittedWitness {
     /// The witness's test index.
+    #[serde(serialize_with = "serialize_decimal")]
     pub test: u32,
     /// The witness's trace index.
+    #[serde(serialize_with = "serialize_decimal")]
     pub trace: u64,
-    /// Why it is not written.
-    pub reason: WitnessOmission,
+    /// [`UnspelledMember::at`].
+    pub at: String,
 }
 
-/// Every witness of `verdict` that is not written to its `witnesses`, with the
-/// reason. A witness is written only when every member of it is schema-valid.
-pub fn omitted_witnesses(verdict: &StatisticalVerdict) -> Vec<OmittedWitness> {
-    verdict
+fn serialize_decimal<T: std::fmt::Display, S: Serializer>(
+    value: &T,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(value)
+}
+
+/// One FR-621 item note: a fact about how the item was written that changes
+/// neither its settlement nor its category.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "code", content = "details", rename_all = "kebab-case")]
+enum ItemNote {
+    WitnessOmitted(OmittedWitness),
+    WitnessesBeyondLimit(WitnessesBeyondLimit),
+}
+
+/// The sampled and retained violating witnesses when the caller-set limit
+/// dropped some of them.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+struct WitnessesBeyondLimit {
+    /// Violating witnesses retained in the verdict.
+    kept: String,
+    /// Violating witnesses sampled before the limit was applied.
+    found: String,
+}
+
+#[implements("FR-621-AC-15")]
+fn witnesses_beyond_limit(verdict: &StatisticalVerdict) -> Option<WitnessesBeyondLimit> {
+    let kept = verdict
         .witnesses
         .iter()
-        .map(|witness| OmittedWitness {
-            test: witness.test,
-            trace: witness.trace,
-            reason: counterexample::witness_omission(witness),
+        .filter(|witness| !matches!(&witness.value, statistical::WitnessValue::Undefined(_)))
+        .count();
+    let kept = u64::try_from(kept).unwrap_or(u64::MAX);
+    (verdict.witnesses_found > kept).then(|| WitnessesBeyondLimit {
+        kept: kept.to_string(),
+        found: verdict.witnesses_found.to_string(),
+    })
+}
+
+/// Every witness of `verdict` that is not written to its `witnesses`, in test
+/// then trace order. A witness is written only when it has a whole spelling.
+pub fn omitted_witnesses(verdict: &StatisticalVerdict) -> Vec<OmittedWitness> {
+    let mut omitted: Vec<OmittedWitness> = verdict
+        .witnesses
+        .iter()
+        .filter_map(|witness| {
+            let at = match &witness.wire {
+                Some(Ok(_)) => return None,
+                Some(Err(member)) => member.at.clone(),
+                None => String::new(),
+            };
+            Some(OmittedWitness {
+                test: witness.test,
+                trace: witness.trace,
+                at,
+            })
         })
-        .collect()
+        .collect();
+    omitted.sort_by_key(|witness| (witness.test, witness.trace));
+    omitted
 }
 
 /// The FSpec FR-410 `StatisticalVerdict` of `verdict`.
@@ -1943,7 +2292,21 @@ pub fn omitted_witnesses(verdict: &StatisticalVerdict) -> Vec<OmittedWitness> {
 /// # Errors
 ///
 /// [`CounterexampleWireError`] when a member has no spelling.
-fn statistical_verdict_wire(
+#[implements("FSpec-FR-410-AC-1")]
+#[implements("FSpec-FR-410-AC-2")]
+#[implements("FSpec-FR-410-AC-8")]
+#[implements("FSpec-FR-410-AC-9")]
+#[implements("FSpec-FR-410-AC-10")]
+#[implements("FSpec-FR-410-AC-11")]
+#[implements("FSpec-FR-410-AC-3")]
+#[implements("FSpec-FR-410-AC-7")]
+/// The one statistical verdict writer used by native and backend outcomes.
+/// Runtime-bound backend conversion follows this native spelling while its
+/// original model declarations and resource owners are still available.
+///
+/// # Errors
+/// A present binding, estimate or witness lacking its declared wire spelling.
+pub fn statistical_verdict_wire(
     verdict: &StatisticalVerdict,
 ) -> Result<serde_json::Value, CounterexampleWireError> {
     let method = statistical_method_wire(verdict.basis.method);
@@ -1991,7 +2354,13 @@ fn statistical_verdict_wire(
         provenance_tests.push(serde_json::json!({
             "index": test.index,
             "initial_state": test.initial,
-            "binding": counterexample::binding_wire(test.reference.as_ref())?,
+            "binding": match (&test.reference, &test.binding_wire) {
+                (None, _) => serde_json::Value::Null,
+                (Some(_), Some(wire)) => wire.clone(),
+                (Some(_), None) => {
+                    return Err(CounterexampleWireError::Unspelled("test binding"));
+                }
+            },
             "instance": null,
             "first_trace_index": test.traces.first.to_string(),
             "last_trace_index": last.to_string(),
@@ -2026,15 +2395,21 @@ fn statistical_verdict_wire(
         "sampler": "filament.simulation.sampler/v1",
         "tests": provenance_tests,
     });
-    // A witness is written only when every member of it is schema-valid;
-    // none is today (`omitted_witnesses` says why).
+    // The engine's order is kept (FSpec FR-408-AC-11: an undefined sample
+    // first, then trace-index order). A witness with no whole spelling is
+    // named by the item's note instead (`omitted_witnesses`).
+    let witnesses: Vec<&serde_json::Value> = verdict
+        .witnesses
+        .iter()
+        .filter_map(|witness| witness.wire.as_ref()?.as_ref().ok())
+        .collect();
     let mut value = serde_json::json!({
         "decision": decision,
-        "bound": verdict_bound_wire(&verdict.bound),
+        "bound": crate::shared_wire::ProbabilisticBound::from(&verdict.bound),
         "basis": basis,
         "provenance": provenance,
         "tests": tests,
-        "witnesses": [],
+        "witnesses": witnesses,
     });
     match statistical_estimate_wire(verdict.estimate.as_ref(), verdict.quantile.as_ref()) {
         Some(estimate) => value["estimate"] = estimate,
@@ -2115,6 +2490,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
             TemporalVerdict::Incomplete(incomplete) => {
                 Some(accounting_limit_cause(incomplete, "limit-reached", None))
             }
+            TemporalVerdict::FamilyIncomplete(_) => None,
             TemporalVerdict::Cancelled(source) => Some(ItemCause {
                 source: Some(*source),
                 ..ItemCause::kind("cancelled")
@@ -2229,6 +2605,12 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 Some("resource_exhausted"),
             ))
         }
+        ClauseDisposition::Evaluate(CallOutcome::FamilyIncomplete(cause)) => Some(ItemCause {
+            kind: Some("family-semantic-incomplete"),
+            code: Some(cause.code.clone()),
+            cause: Some(cause.cause.clone()),
+            ..ItemCause::kind("family-semantic-incomplete")
+        }),
         ClauseDisposition::Evaluate(
             CallOutcome::RelationshipIncomplete(_) | CallOutcome::RelationshipLimit(_),
         ) => Some(ItemCause::kind("incomplete")),
@@ -2284,6 +2666,16 @@ fn accounting_limit_cause(
         setting: Some(setting),
         ..ItemCause::kind(kind)
     }
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
+    }
+    encoded
 }
 
 /// A diagnostic's position (ADR-013 T-5), as the document writes it.
@@ -2362,6 +2754,7 @@ pub struct DocumentObjectLocus {
     pub key: String,
 }
 
+#[implements("FR-663-AC-3", "FR-663-AC-5")]
 pub(crate) fn snapshot_admission_locus(
     record: &fsl_semantics::model::observation::AdmissionRecord,
     document: &fsl_semantics::model::observation::DocumentRef,
@@ -2409,8 +2802,29 @@ pub(crate) fn snapshot_admission_locus(
         path: path.map(str::to_owned),
         pointer,
         object,
-        member: record.fields.get("member").cloned(),
+        member: failing_member(record).cloned(),
     })
+}
+
+/// The document member that failed (FR-663). A refusal whose `path` is a
+/// document pointer names it in `field`: the field, parameter or `result`
+/// whose value was refused. A `member` the refusal names is nearer the
+/// defect, a member inside that value, and is the one reported, except for
+/// `ill_typed`, whose `member` names the model declaration that has no
+/// checked type (FR-056-AC-43).
+#[implements("FR-663-AC-5")]
+fn failing_member(record: &fsl_semantics::model::observation::AdmissionRecord) -> Option<&String> {
+    let member = record.fields.get("member");
+    let field = record
+        .fields
+        .get("path")
+        .filter(|path| path.starts_with('/'))
+        .and_then(|_| record.fields.get("field"));
+    if record.catalog.code() == Code::IllTyped.as_str() {
+        field.or(member)
+    } else {
+        member.or(field)
+    }
 }
 
 fn pointer_member(pointer: &str) -> Option<String> {
@@ -2430,7 +2844,8 @@ impl From<&Locus> for OutcomeLocus {
                 end: region.end(),
             },
             Locus::Occurrence(location) => Self::Occurrence {
-                occurrence: OccurrenceKey::from(location).to_string(),
+                occurrence: fsl_foundation::source::provenance::occurrence_key(location)
+                    .to_string(),
             },
             Locus::Artifact { identity, pointer } => Self::Artifact {
                 identity: identity.clone(),
@@ -2523,6 +2938,13 @@ impl OutcomeDiagnostic {
             text: None,
             details: None,
         }
+    }
+
+    /// This diagnostic located at a caller-input position.
+    #[must_use]
+    pub fn with_locus(mut self, locus: Option<OutcomeLocus>) -> Self {
+        self.locus = locus;
+        self
     }
 
     /// This diagnostic with the source label a blank-label refusal names.
@@ -2742,6 +3164,20 @@ pub enum ExecuteResult {
         /// The exhausted limit.
         limit: ResultLimit,
     },
+    /// A semantic family incomplete cause, distinct from meter exhaustion.
+    #[serde(rename = "incomplete")]
+    FamilyIncomplete {
+        /// The shared family catalog code.
+        code: String,
+        /// The shared family catalog cause.
+        cause: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        /// The optional shared catalog fields.
+        fields: Option<std::collections::BTreeMap<String, String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        /// The source occurrence index when the cause exposes one.
+        occurrence_index: Option<usize>,
+    },
     /// A typed relationship-correlation incompleteness (FR-1045).
     #[serde(rename = "incomplete")]
     IncompleteReasons {
@@ -2890,6 +3326,8 @@ impl From<&CallIncomplete> for ResultLimit {
 pub struct OutcomeDocument {
     #[cfg(feature = "quire-extraction")]
     native_fences: Option<crate::spine::NativeFenceReport>,
+    #[cfg(feature = "quire-extraction")]
+    quire_fences: Option<crate::spine::FenceReport>,
     format: &'static str,
     operation: Operation,
     last_stage: Option<OutcomeStage>,
@@ -2902,6 +3340,159 @@ pub struct OutcomeDocument {
     empty_analyze_members: bool,
 }
 
+/// A complete, schema-validated `filament-outcome/1` document read from wire.
+/// Variable payloads retain their JSON values because their shapes are defined
+/// by the published outcome schema and their owning format readers.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutcomeDocumentRead {
+    format: String,
+    operation: Operation,
+    last_stage: Option<OutcomeStage>,
+    category: String,
+    items: Vec<serde_json::Value>,
+    diagnostics: Vec<serde_json::Value>,
+    artifacts: Vec<serde_json::Value>,
+    result: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    registry: Option<Vec<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aggregate: Option<serde_json::Value>,
+}
+
+impl OutcomeDocumentRead {
+    /// The wire format identifier.
+    pub fn format(&self) -> &str {
+        &self.format
+    }
+
+    /// The parsed operation.
+    pub fn operation(&self) -> Operation {
+        self.operation
+    }
+
+    /// The last entered stage, if known.
+    pub fn last_stage(&self) -> Option<OutcomeStage> {
+        self.last_stage
+    }
+
+    /// The outcome category spelling.
+    pub fn category(&self) -> &str {
+        &self.category
+    }
+
+    /// The complete item payloads in writer order.
+    pub fn items(&self) -> &[serde_json::Value] {
+        &self.items
+    }
+
+    /// The complete diagnostics in writer order.
+    pub fn diagnostics(&self) -> &[serde_json::Value] {
+        &self.diagnostics
+    }
+
+    /// The document's artifact payloads.
+    pub fn artifacts(&self) -> &[serde_json::Value] {
+        &self.artifacts
+    }
+
+    /// The operation result, absent only when the wire member is `null`.
+    pub fn result(&self) -> Option<&serde_json::Value> {
+        self.result.as_ref()
+    }
+
+    /// The optional analyze/execute registry.
+    pub fn registry(&self) -> Option<&[serde_json::Value]> {
+        self.registry.as_deref()
+    }
+
+    /// The optional analyze aggregate.
+    pub fn aggregate(&self) -> Option<&serde_json::Value> {
+        self.aggregate.as_ref()
+    }
+
+    /// The complete document as a JSON value, retaining every payload.
+    pub fn as_json(&self) -> serde_json::Value {
+        serde_json::to_value(self).expect("the outcome read model is JSON serializable")
+    }
+}
+
+/// Why a complete `filament-outcome/1` document could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum OutcomeReadError {
+    /// The canonical JSON reader refused the input.
+    #[error("invalid outcome JSON: {0}")]
+    Canonical(#[from] quire_canonical::ReadError),
+    /// The JSON value does not satisfy the published outcome schema.
+    #[error("outcome schema violation at {pointer}: {message}")]
+    Schema {
+        /// The JSON pointer of the first invalid instance.
+        pointer: String,
+        /// The schema validator's reason for rejection.
+        message: String,
+    },
+    /// The embedded published schema could not be compiled.
+    #[error("the published outcome schema could not be compiled: {0}")]
+    SchemaDefinition(String),
+    /// A typed document member could not be decoded.
+    #[error("invalid outcome member at {path}: {source}")]
+    Member {
+        /// The failing member path.
+        path: String,
+        /// The JSON decoder error.
+        #[source]
+        source: serde_json::Error,
+    },
+}
+
+/// Strict-read the complete `filament-outcome/1` document.
+///
+/// The exact bytes are parsed as canonical JSON, validated against the
+/// published draft 2020-12 schema, then decoded into the top-level read model.
+/// Items, diagnostics, artifacts and results retain their complete JSON forms.
+///
+/// # Errors
+/// Returns a canonical JSON error, the first schema violation with its JSON
+/// pointer, or a typed member decoding error. No partial document is returned.
+#[implements("FR-267-AC-33")]
+#[ix_trace_rs::string_edge]
+pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    let _canonical = quire_canonical::read(bytes, u64::MAX)?;
+    let wire: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|source| OutcomeReadError::Member {
+            path: String::new(),
+            source,
+        })?;
+
+    let schema = outcome_schema().map_err(OutcomeReadError::SchemaDefinition)?;
+    if let Err(errors) = schema.validate(&wire) {
+        let error = errors
+            .into_iter()
+            .next()
+            .expect("a failed validation has at least one error");
+        return Err(OutcomeReadError::Schema {
+            pointer: error.instance_path.to_string(),
+            message: error.to_string(),
+        });
+    }
+
+    serde_path_to_error::deserialize(wire).map_err(|error| OutcomeReadError::Member {
+        path: error.path().to_string(),
+        source: error.into_inner(),
+    })
+}
+
+/// The published outcome schema, compiled for one read: the reader keeps no
+/// process-wide cache (FR-284-AC-4).
+fn outcome_schema() -> Result<jsonschema::JSONSchema, String> {
+    let schema: serde_json::Value =
+        serde_json::from_str(OUTCOME_SCHEMA_1).map_err(|error| error.to_string())?;
+    jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&schema)
+        .map_err(|error| error.to_string())
+}
+
 /// The settled requirement items of an `execute` call (FR-963): one FR-621
 /// item entry per item, written in place of `items`, and FR-635's `registry`.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2911,6 +3502,13 @@ struct RequirementItems {
 }
 
 impl Serialize for OutcomeDocument {
+    #[implements(
+        "FR-355-AC-1",
+        "FR-355-AC-2",
+        "FR-355-AC-3",
+        "FR-355-AC-4",
+        "FR-355-AC-5"
+    )]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let fields = if self.requirements.is_some() {
             9
@@ -2928,7 +3526,9 @@ impl Serialize for OutcomeDocument {
             document.serialize_field("items", &requirements.entries)?;
         } else {
             #[cfg(feature = "quire-extraction")]
-            if let Some(report) = &self.native_fences {
+            if let Some(report) = &self.quire_fences {
+                document.serialize_field("items", &report.fences)?;
+            } else if let Some(report) = &self.native_fences {
                 document.serialize_field("items", &report.fences)?;
             } else {
                 document.serialize_field("items", &self.items)?;
@@ -2982,6 +3582,73 @@ impl OutcomeDocument {
         document
     }
 
+    /// One Check-stage document carrying every Quire fence result (FR-355).
+    #[cfg(feature = "quire-extraction")]
+    #[implements(
+        "FR-355-AC-1",
+        "FR-355-AC-2",
+        "FR-355-AC-3",
+        "FR-355-AC-4",
+        "FR-355-AC-5",
+        "FR-355-AC-6",
+        "FR-355-AC-8"
+    )]
+    pub fn from_quire_fences(report: &crate::spine::FenceReport) -> Self {
+        let category =
+            Category::most_severe(report.fences.iter().map(|fence| fence.category.exit_code()))
+                .and_then(|worst| {
+                    report
+                        .fences
+                        .iter()
+                        .find(|fence| fence.category.exit_code() == worst)
+                })
+                .map_or(Category::Success, |fence| fence.category);
+        let mut document = Self::new(Operation::CheckFences, Some(OutcomeStage::S3), category);
+        document.quire_fences = Some(report.clone());
+        document
+    }
+
+    /// A whole-inventory Quire fence operation stopped before its report.
+    #[cfg(feature = "quire-extraction")]
+    #[implements("FR-355-AC-7")]
+    pub fn from_quire_fence_failure(
+        failure: &StageFailure<crate::spine::QuireFenceCheckCause>,
+    ) -> Self {
+        match failure {
+            StageFailure::Refused(cause) => Self::new(
+                Operation::CheckFences,
+                Some(OutcomeStage::S0),
+                cause.code().category(),
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                None,
+                cause.code().as_str(),
+                None,
+                cause.to_string(),
+            )]),
+            StageFailure::RefusedWithPayload(cause, _) => Self::new(
+                Operation::CheckFences,
+                Some(OutcomeStage::S0),
+                cause.code().category(),
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                None,
+                cause.code().as_str(),
+                None,
+                cause.to_string(),
+            )]),
+            StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
+                Self::from_stopped(Operation::CheckFences, Stopped::Limit(limit.clone()))
+            }
+            StageFailure::Cancelled(cause) => {
+                Self::from_stopped(Operation::CheckFences, Stopped::Cancelled(*cause))
+            }
+            StageFailure::Fault(fault) => {
+                Self::from_stopped(Operation::CheckFences, Stopped::Fault(fault.clone()))
+            }
+        }
+    }
+
     /// The document of a native-fence check that failed as a whole, before or
     /// instead of reporting any fence: extraction refusal, a limit, cancellation
     /// or an internal fault. It carries no items.
@@ -3022,6 +3689,8 @@ impl OutcomeDocument {
         Self {
             #[cfg(feature = "quire-extraction")]
             native_fences: None,
+            #[cfg(feature = "quire-extraction")]
+            quire_fences: None,
             format: OUTCOME_FORMAT,
             operation,
             last_stage,
@@ -3080,6 +3749,7 @@ impl OutcomeDocument {
         #[cfg(feature = "quire-extraction")]
         {
             self.native_fences = None;
+            self.quire_fences = None;
         }
         self.items = items;
         self
@@ -3175,6 +3845,8 @@ impl OutcomeDocument {
 
     /// The document of a `parse` outcome. Completed S1/S2 work carries its
     /// parsed report, including when S2 later refuses recovered syntax.
+    #[implements("FR-663-AC-1")]
+    #[implements("FR-663-AC-2")]
     pub fn from_parse(result: &Result<Staged<ParsedUnitSource>, FrontEndFailure>) -> Self {
         match result {
             Ok(staged) => {
@@ -3523,6 +4195,14 @@ impl OutcomeDocument {
                     limit: ResultLimit::from(incomplete),
                 }));
             }
+            CallOutcome::FamilyIncomplete(cause) => {
+                document.result = Some(OutcomeResult::Execute(ExecuteResult::FamilyIncomplete {
+                    code: cause.code.clone(),
+                    cause: cause.cause.clone(),
+                    fields: cause.fields.clone(),
+                    occurrence_index: cause.occurrence_index,
+                }));
+            }
             CallOutcome::RelationshipIncomplete(reasons) => {
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::IncompleteReasons {
                     reasons: reasons.clone(),
@@ -3562,6 +4242,7 @@ impl OutcomeDocument {
         document
     }
 
+    #[implements("FR-404-AC-11")]
     fn run_refusal_document(operation: Operation, refusal: &RunRefusal) -> Self {
         match refusal {
             RunRefusal::RelationshipRequest { .. } => {
@@ -3694,6 +4375,7 @@ impl OutcomeDocument {
                 )
             }
             RunRefusal::MissingDeclaration { .. }
+            | RunRefusal::RunTokenExhausted
             | RunRefusal::UnknownParameter { .. }
             | RunRefusal::DuplicateArgument { .. }
             | RunRefusal::UnboundParameter { .. }
@@ -3734,6 +4416,7 @@ fn request_document_locus(pointer: &str, request_path: Option<&str>) -> OutcomeL
     }
 }
 
+#[ix_trace_rs::string_edge]
 fn package_artifact_pointer(pointer: &str) -> String {
     match pointer.strip_prefix("/package") {
         Some("") => String::new(),
@@ -3766,10 +4449,13 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::RefinementInternals { refusal, .. } => Some(refusal.stage().into()),
         ReplayRefusal::Fault(_)
         | ReplayRefusal::HostAllocationFailed(_)
+        | ReplayRefusal::CatalogUnavailable(_)
         | ReplayRefusal::InvalidPackageName(_)
         | ReplayRefusal::ObservedTemporalRefusal(fsl_eval::temporal::TemporalRefusal::Fault(_))
         | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => None,
-        ReplayRefusal::Request(_)
+        ReplayRefusal::ConsumingUse { .. }
+        | ReplayRefusal::FamilyIncomplete(_)
+        | ReplayRefusal::Request(_)
         | ReplayRefusal::Package(_)
         | ReplayRefusal::PackageWithIdentity { .. }
         | ReplayRefusal::PackageEvidence(_)
@@ -3778,6 +4464,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::SourceCount(_)
         | ReplayRefusal::PackageSources(_)
         | ReplayRefusal::PackageRead(_)
+        | ReplayRefusal::CatalogPackage(_)
         | ReplayRefusal::DependencySources { .. }
         | ReplayRefusal::DependencySelections(_)
         | ReplayRefusal::DependencyInput(_)
@@ -3792,6 +4479,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::WrongObservedTemporalSource
         | ReplayRefusal::WrongModelGraphEntry
         | ReplayRefusal::ModelGraphMismatch { .. }
+        | ReplayRefusal::ModelGraphEvidence { .. }
         | ReplayRefusal::WrongModelGraphSource
         | ReplayRefusal::WrongProtocolAnalysisEntry
         | ReplayRefusal::TargetMismatch { .. }
@@ -3805,6 +4493,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::UnusedObjectEnvironment
         | ReplayRefusal::UnusedProfileSelections { .. }
         | ReplayRefusal::ForeignReference { .. }
+        | ReplayRefusal::UnitBound { .. }
         | ReplayRefusal::ObjectEnvironment(_)
         | ReplayRefusal::UnknownParameter(_)
         | ReplayRefusal::DuplicateArgument(_)
@@ -3857,7 +4546,9 @@ pub(crate) fn assert_diagnostic_valid(diagnostic: &OutcomeDiagnostic) -> serde_j
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::OnceLock;
 
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_foundation::{BackendId, Position, RequestIndex, SourceIdentity};
     use ix_trace_rs::trace;
 
@@ -3870,6 +4561,285 @@ mod tests {
 
     use super::*;
     use crate::identity::QualifiedName;
+    use crate::SpillStorageFailure;
+
+    #[trace("TC-3136", "FR-621-AC-15")]
+    #[test]
+    fn witness_limit_note_writes_exact_kept_and_found_counts() {
+        let probability = filament_exact::Rational::new(
+            filament_exact::Integer::one(),
+            filament_exact::Integer::one(),
+        )
+        .expect("nonzero denominator");
+        let mut verdict = measured_verdict_for_reader(Decision::Rejected);
+        verdict.witnesses = (0..2)
+            .map(|trace| statistical::SampledWitness {
+                test: 0,
+                trace,
+                steps: Vec::new(),
+                end: None,
+                path_probability: probability.clone(),
+                value: statistical::WitnessValue::Event(false),
+                wire: None,
+            })
+            .collect();
+        verdict.witnesses_found = 5;
+
+        let note = witnesses_beyond_limit(&verdict).expect("three were dropped");
+        assert_eq!(
+            serde_json::to_value(ItemNote::WitnessesBeyondLimit(note))
+                .expect("the note is serializable"),
+            json!({"code": "witnesses-beyond-limit",
+                "details": {"kept": "2", "found": "5"}})
+        );
+    }
+
+    #[test]
+    #[trace("TC-3244", "FR-127-AC-20")]
+    fn fingerprint_collision_cause_reports_its_selected_parameters() {
+        let seed = [0xab; 32];
+        let cause =
+            ReportedInconclusiveCause::Cause(InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits: 64,
+                fingerprint_seed: seed,
+                fingerprint_key_inputs: 19,
+            });
+
+        let written = serde_json::to_value(ItemCause::inconclusive(&cause))
+            .expect("the fingerprint cause serializes");
+
+        assert_eq!(written["kind"], "fingerprint-collision-bound");
+        assert_eq!(written["fingerprint_bits"], 64);
+        assert_eq!(written["fingerprint_seed"], "ab".repeat(32));
+        assert_eq!(written["fingerprint_key_inputs"], 19);
+    }
+
+    /// FR-331-AC-77 (TC-3245): spill storage failures settle as failed with
+    /// the provider cause's complete, path-free payload.
+    #[trace("TC-3245", "FR-331-AC-77")]
+    #[test]
+    fn spill_storage_failure_serializes_the_provider_cause() {
+        let record = TerminalRecord::spill_storage_failed(
+            RequestIndex::new(0),
+            BackendId::new("fsl-model-check"),
+            SpillStorageFailure {
+                store: "frontier",
+                operation: "write",
+                category: "no-space",
+                segment: Some(3),
+            },
+        );
+        let item = OutcomeItem::from_terminal(&record);
+        let written = serde_json::to_value(item).expect("the failure cause serializes");
+
+        assert_eq!(written["result"], "failed");
+        assert_eq!(
+            written["cause"],
+            json!({
+                "type": "spill-storage-failed",
+                "store": "frontier",
+                "operation": "write",
+                "category": "no-space",
+                "segment": 3,
+            })
+        );
+        assert!(written.get("basis").is_none());
+        assert!(written.get("certificate").is_none());
+    }
+
+    fn measured_verdict_for_reader(decision: Decision) -> StatisticalVerdict {
+        let ratio = |n: i64, d: i64| {
+            filament_exact::Rational::new(
+                filament_exact::Integer::from(n),
+                filament_exact::Integer::from(d),
+            )
+            .expect("nonzero denominator")
+        };
+        let confidence = statistical::Confidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
+            .expect("valid confidence");
+        let estimate = match decision {
+            Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor) => None,
+            Decision::Accepted | Decision::Rejected | Decision::Undecided(_) => Some(ratio(1, 2)),
+        };
+        let bound = statistical::VerdictBound {
+            form: statistical::ClaimForm::Probability,
+            comparison: statistical::BoundComparison::GreaterOrEqual,
+            threshold: ratio(1, 2),
+            level: None,
+        };
+        StatisticalVerdict {
+            decision,
+            bound,
+            estimate: estimate.clone(),
+            interval: None,
+            quantile: None,
+            basis: statistical::StatisticalBasis {
+                method: statistical::StatisticalMethod::Sprt,
+                delay_grid_bits: None,
+                confidence,
+                samples: 1,
+                draws: 1,
+                tests: 1,
+                alpha_per_test: ratio(1, 100),
+                beta_per_test: ratio(1, 100),
+                coverage: statistical::Coverage::FiniteSample,
+            },
+            provenance: statistical::StatisticalProvenance {
+                seed: 7,
+                sampler: DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
+                    .expect("sampler"),
+                timed_horizon: None,
+                delay_grid_bits: None,
+                max_sample_steps: None,
+                tests: vec![statistical::TestProvenance {
+                    index: 0,
+                    initial: 0,
+                    binding: None,
+                    reference: None,
+                    binding_wire: None,
+                    traces: statistical::TraceRange {
+                        first: 0,
+                        step: 1,
+                        count: 1,
+                    },
+                }],
+            },
+            tests: vec![statistical::TestResult {
+                index: 0,
+                initial: 0,
+                binding: None,
+                reference: None,
+                decision,
+                estimate,
+                interval: None,
+                quantile: None,
+                samples: 1,
+                draws: 1,
+                undefined: None,
+            }],
+            witnesses: Vec::new(),
+            witnesses_found: 0,
+        }
+    }
+
+    #[trace("TC-627", "FR-192-AC-9")]
+    #[test]
+    fn fr192_ac9_strict_reader_validates_writer_roundtrip_and_witnessed_wire() {
+        let expected = statistical::VerdictBound {
+            form: statistical::ClaimForm::Probability,
+            comparison: statistical::BoundComparison::GreaterOrEqual,
+            threshold: filament_exact::Rational::new(
+                filament_exact::Integer::one(),
+                filament_exact::Integer::from(2_i64),
+            )
+            .expect("threshold"),
+            level: None,
+        };
+        let wire_for = |decision| {
+            statistical_verdict_wire(&measured_verdict_for_reader(decision))
+                .expect("the writer produces an FR-410 verdict")
+        };
+        for (cause, name) in [
+            (
+                statistical::UndecidedCause::IndifferenceRegion,
+                "indifference-region",
+            ),
+            (
+                statistical::UndecidedCause::UndecidedSuccessor,
+                "undecided-successor",
+            ),
+        ] {
+            assert_eq!(cause.name(), name);
+            assert_eq!(
+                wire_for(Decision::Undecided(cause))["decision"],
+                json!({"type": "undecided", "cause": {"type": name}})
+            );
+        }
+        for decision in [
+            Decision::Accepted,
+            Decision::Rejected,
+            Decision::Undecided(statistical::UndecidedCause::IndifferenceRegion),
+            Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor),
+        ] {
+            let wire = wire_for(decision);
+            let read = statistical::read_statistical_verdict(&wire, &expected)
+                .expect("the strict reader admits its writer's verdict");
+            assert_eq!(read.decision(), decision);
+            assert_eq!(
+                serde_json::to_value(read.bound()).expect("typed bound serializes"),
+                wire["bound"]
+            );
+        }
+
+        let rejected = wire_for(Decision::Rejected);
+        let mut missing = rejected.clone();
+        missing
+            .as_object_mut()
+            .expect("verdict object")
+            .remove("bound");
+        assert!(matches!(
+            statistical::read_statistical_verdict(&missing, &expected),
+            Err(statistical::StatisticalVerdictReadError::Bound(
+                statistical::StatisticalBoundReadError::Missing
+            ))
+        ));
+
+        let mut malformed = rejected.clone();
+        malformed["bound"]["threshold"]["numerator"] = json!("one");
+        assert!(matches!(
+            statistical::read_statistical_verdict(&malformed, &expected),
+            Err(statistical::StatisticalVerdictReadError::Bound(
+                statistical::StatisticalBoundReadError::Malformed
+            ))
+        ));
+
+        let mut mismatched = rejected.clone();
+        mismatched["bound"]["comparison"] = json!("less-or-equal");
+        assert!(matches!(
+            statistical::read_statistical_verdict(&mismatched, &expected),
+            Err(statistical::StatisticalVerdictReadError::Bound(
+                statistical::StatisticalBoundReadError::Mismatch
+            ))
+        ));
+
+        let mut extra_member = rejected.clone();
+        extra_member["unexpected"] = json!(true);
+        assert!(matches!(
+            statistical::read_statistical_verdict(&extra_member, &expected),
+            Err(statistical::StatisticalVerdictReadError::Schema { .. })
+        ));
+
+        let mut invalid_decision_shape = wire_for(Decision::Accepted);
+        invalid_decision_shape
+            .as_object_mut()
+            .expect("verdict object")
+            .remove("estimate");
+        assert!(matches!(
+            statistical::read_statistical_verdict(&invalid_decision_shape, &expected),
+            Err(statistical::StatisticalVerdictReadError::Schema { .. })
+        ));
+
+        // A hand-built schema-valid witness is read without losing its full
+        // wire value; OutcomeDocumentRead remains the raw payload owner.
+        let mut witnessed = rejected;
+        witnessed["witnesses"] = json!([{
+            "test": 0,
+            "trace_index": "0",
+            "steps": [],
+            "probability": {"numerator": "1", "denominator": "1"},
+            "value": {"type": "event", "value": false}
+        }]);
+        let read = statistical::read_statistical_verdict(&witnessed, &expected)
+            .expect("a schema-valid witnessed verdict is admitted");
+        assert_eq!(read.decision(), Decision::Rejected);
+        assert_eq!(
+            witnessed["witnesses"]
+                .as_array()
+                .expect("witness list")
+                .len(),
+            1
+        );
+    }
 
     /// FR-286-AC-28: each diagnostic constructor attaches the exact catalog hint.
     #[trace("TC-3112", "FR-286-AC-28")]
@@ -3894,22 +4864,89 @@ mod tests {
         assert_eq!(generic.hint, None);
     }
 
-    /// FR-181 source transitions retain their canonical operation node when
-    /// the checked identity carries a node/package pair instead of a name.
-    #[trace("FR-237-AC-10", "FSpec-FR-364-AC-23")]
+    /// FR-120-AC-40 (TC-471): the task-source writer writes a declaration
+    /// identity text as its `node` URI, and a name identity as the name unless
+    /// the name is spelled like an identity text.
+    #[trace("TC-471", "FR-120-AC-40", "FR-237-AC-10", "FSpec-FR-364-AC-23")]
     #[test]
-    fn task_source_transition_wire_accepts_canonical_operation_nodes() {
+    fn task_source_transition_wire_writes_the_declaration_identity_text() {
+        for (identity, written) in [
+            (
+                r#"{"node":"ix://test/timed/Call/send","package":"test/timed"}"#,
+                "ix://test/timed/Call/send",
+            ),
+            (r#"{"name":"send"}"#, r#"{"name":"send"}"#),
+            (r#""tick""#, "tick"),
+            (r#""Call::send""#, "Call::send"),
+            (r#""{}""#, r#""{}""#),
+        ] {
+            let transition = filament_semantic_value::model_transition::ModelTransition::new(
+                identity.to_owned(),
+                None,
+                Vec::new(),
+                quire_canonical::Limits::new(u64::MAX),
+            )
+            .expect("valid canonical model transition");
+
+            let wire = task_source_transition_wire(&transition).expect("a spelling");
+
+            assert_eq!(wire["operation"], written, "{identity}");
+        }
+    }
+
+    /// FR-120-AC-40 (TC-471): source transitions encode every reference's
+    /// object identity bytes as FR-181 lowercase hexadecimal.
+    #[trace("TC-471", "FR-120-AC-40", "FSpec-FR-181-AC-21")]
+    #[test]
+    fn task_source_transition_wire_encodes_reference_identity_bytes() {
+        let reference = json!({
+            "type": "reference",
+            "universe": {
+                "package": "example/counter-cas",
+                "path": ["model", "object_type", "ix://example/counter-cas/Counter"],
+                "ordinal": 0,
+            },
+            "object_type": {
+                "owner_effective_type": null,
+                "original": {
+                    "package": "example/counter-cas",
+                    "node": "ix://example/counter-cas/Counter",
+                },
+            },
+            "identity": "c",
+        });
+        let reference_text = serde_json::to_string(&reference).expect("reference JSON");
+        let unicode_reference = json!({"type": "reference",
+            "universe": reference["universe"],
+            "object_type": reference["object_type"],
+            "identity": "é",
+        });
         let transition = filament_semantic_value::model_transition::ModelTransition::new(
-            r#"{"node":"ix://test/timed/Call/send","package":"test/timed"}"#.to_owned(),
-            None,
-            Vec::new(),
+            r#""inc""#.to_owned(),
+            Some(reference_text.clone()),
+            vec![
+                reference_text,
+                serde_json::to_string(&unicode_reference).expect("unicode reference JSON"),
+            ],
             quire_canonical::Limits::new(u64::MAX),
         )
         .expect("valid canonical model transition");
 
-        let wire = task_source_transition_wire(&transition).expect("canonical operation node");
+        let wire = task_source_transition_wire(&transition).expect("a spelling");
 
-        assert_eq!(wire["operation"], "ix://test/timed/Call/send");
+        assert_eq!(wire["receiver"]["identity"], "63");
+        assert_eq!(wire["arguments"][0]["identity"], "63");
+        assert_eq!(wire["arguments"][1]["identity"], "c3a9");
+        assert_eq!(
+            wire["receiver"]["object_type"],
+            json!({
+                "owner_effective_type": null,
+                "original": {
+                    "package": "example/counter-cas",
+                    "node": "ix://example/counter-cas/Counter",
+                },
+            })
+        );
     }
 
     #[trace("FR-237-AC-10")]
@@ -3967,14 +5004,13 @@ mod tests {
     #[trace("TC-720", "FR-255-AC-2")]
     #[test]
     fn a_library_limit_names_stage_limits_in_replay_output_only() {
-        let library = || CompileRefusal::Dependency {
-            path: vec![fsl_semantics::library::LibraryName::new("lib/a".to_owned()).unwrap()],
-            refusal: Box::new(CompileRefusal::Limit(LimitExceeded::new(
-                Setting::S1Tokens,
-                3,
-                4,
-            ))),
-        };
+        let library =
+            || CompileRefusal::Dependency {
+                path: vec![fsl_semantics::library::LibraryName::new("lib/a".to_owned()).unwrap()],
+                refusal: crate::spine::NestedRefusal::new(CompileRefusal::Limit(
+                    LimitExceeded::new(Setting::S1Tokens, 3, 4),
+                )),
+            };
         let replay = OutcomeDocument::from_replay(&Err(ReplayRefusal::Recompile {
             refusal: Box::new(library()),
             pointer: None,
@@ -4022,18 +5058,42 @@ mod tests {
         .expect("canonical transition values");
         let mut item = ItemCause::kind("not-stochastic");
         item.state = Some((&state).into());
-        item.identity = Some((&transition).into());
+        item.identity = Some(CauseTransition::Native(TransitionIdentity::owned(
+            transition.clone(),
+        )));
 
         let value = serde_json::to_value(item).expect("wire cause serializes");
         assert_eq!(value["kind"], "not-stochastic");
         assert_eq!(value["state"]["key"], "WzAsW11d");
         assert_eq!(value["identity"]["type"], "transition");
-        assert_eq!(
-            value["identity"]["operation"],
-            serde_json::json!({"name":"timeout"})
-        );
+        assert_eq!(value["identity"]["operation"], r#"{"name":"timeout"}"#);
         assert_eq!(value["identity"]["receiver"], serde_json::Value::Null);
         assert_eq!(value["identity"]["arguments"][0]["value"], "1");
+    }
+
+    /// FR-120-AC-40 (TC-471): a cause's `identity` and drawn `transition`
+    /// write a name identity as the bare name.
+    #[trace("TC-471", "FR-120-AC-40")]
+    #[test]
+    fn a_cause_writes_a_name_identity_as_the_name() {
+        let transition = filament_semantic_value::model_transition::ModelTransition::new(
+            r#""tick""#.to_owned(),
+            None,
+            Vec::new(),
+            quire_canonical::Limits::new(u64::MAX),
+        )
+        .expect("canonical transition values");
+        let mut item = ItemCause::kind("not-markov");
+        item.identity = Some(CauseTransition::Native(TransitionIdentity::owned(
+            transition.clone(),
+        )));
+        item.transition = Some(CauseTransition::Native(TransitionIdentity::owned(
+            transition.clone(),
+        )));
+
+        let value = serde_json::to_value(item).expect("wire cause serializes");
+        assert_eq!(value["identity"]["operation"], "tick");
+        assert_eq!(value["transition"]["operation"], "tick");
     }
 
     #[trace("TC-639", "FR-204-AC-2", "FR-204-AC-3", "FR-204-AC-4")]
@@ -4152,7 +5212,7 @@ mod tests {
         let parsed = parse(&request, limits.source, &cancel)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, &cancel)
+        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
             .expect("selects")
             .into_value();
         let checked = check(
@@ -4170,8 +5230,382 @@ mod tests {
         (checked, emitted)
     }
 
+    fn encoded_wire(document: &OutcomeDocument) -> (Vec<u8>, Value) {
+        let bytes = document.to_bytes().expect("encodes");
+        let wire = serde_json::from_slice(&bytes).expect("is JSON");
+        (bytes, wire)
+    }
+
+    fn wire_value_of(document: &OutcomeDocument) -> Value {
+        encoded_wire(document).1
+    }
+
     fn json_of(document: &OutcomeDocument) -> Value {
-        serde_json::from_slice(&document.to_bytes().expect("encodes")).expect("is JSON")
+        let (bytes, wire) = encoded_wire(document);
+        static SCHEMA: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
+        let schema = SCHEMA.get_or_init(|| {
+            let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
+            jsonschema::JSONSchema::options()
+                .with_draft(jsonschema::Draft::Draft202012)
+                .compile(&schema)
+                .expect("the schema compiles")
+        });
+        assert!(schema.is_valid(&wire), "{wire}");
+        let decoded = read_outcome_document(&bytes).expect("the full outcome strict-reads");
+        assert_eq!(decoded.as_json(), wire);
+        wire
+    }
+
+    fn assert_outcome_round_trip(document: &OutcomeDocument, expected: Value) {
+        let bytes = document.to_bytes().expect("the outcome writes");
+        let wire: Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
+        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .expect("the schema compiles");
+        assert!(schema.is_valid(&wire), "{wire}");
+        assert_eq!(wire, expected);
+        let decoded = read_outcome_document(&bytes).expect("the complete document strict-reads");
+        assert_eq!(decoded.as_json(), expected);
+    }
+
+    #[trace("TC-770", "FR-286-AC-1", "FR-621-AC-1", "FR-267-AC-33")]
+    #[test]
+    fn filament_outcome_imported_diagnostic_locus_validates_against_published_schema() {
+        let mut expected = OutcomeDocument::new(
+            Operation::Analyze,
+            Some(OutcomeStage::S2),
+            Category::Refusal,
+        )
+        .with_diagnostics(vec![OutcomeDiagnostic::new(
+            Some("unbounded-parameter-origin"),
+            "unsupported-feature",
+            Some(OutcomeLocus::ImportedLocated {
+                file: "lib/source.fsl".to_owned(),
+                source_identity: "pkg:lib/source.fsl".to_owned(),
+                span: fsl_foundation::SourceCoordinates {
+                    start: fsl_foundation::SourcePoint {
+                        line: std::num::NonZeroU64::new(7).expect("nonzero line"),
+                        column: std::num::NonZeroU64::new(3).expect("nonzero column"),
+                    },
+                    end: fsl_foundation::SourcePoint {
+                        line: std::num::NonZeroU64::new(7).expect("nonzero line"),
+                        column: std::num::NonZeroU64::new(19).expect("nonzero column"),
+                    },
+                },
+            }),
+            "the imported declaration cannot be analyzed",
+        )]);
+        expected.empty_analyze_members = true;
+        let bytes = expected.to_bytes().expect("the outcome writes");
+        let wire: Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
+        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .expect("the schema compiles");
+        assert!(schema.is_valid(&wire), "{wire}");
+        assert_eq!(
+            wire["diagnostics"][0]["locus"],
+            json!({
+                "kind": "located",
+                "file": "lib/source.fsl",
+                "sourceIdentity": "pkg:lib/source.fsl",
+                "span": {
+                    "start": {"line": 7, "column": 3},
+                    "end": {"line": 7, "column": 19}
+                }
+            })
+        );
+        assert_eq!(wire["items"], json!([]));
+        assert_eq!(wire["artifacts"], json!([]));
+        assert_eq!(wire["result"], Value::Null);
+        assert_eq!(wire["registry"], json!([]));
+        assert_eq!(
+            wire["aggregate"],
+            json!({"status": "incomplete", "gaps": []})
+        );
+
+        let decoded = read_outcome_document(&bytes).expect("the full outcome is strict-read");
+        assert_eq!(decoded.format(), OUTCOME_FORMAT);
+        assert_eq!(decoded.operation(), Operation::Analyze);
+        assert_eq!(decoded.last_stage(), Some(OutcomeStage::S2));
+        assert_eq!(decoded.category(), "refusal");
+        assert!(decoded.items().is_empty());
+        assert_eq!(
+            decoded.diagnostics(),
+            wire["diagnostics"].as_array().unwrap()
+        );
+        assert!(decoded.artifacts().is_empty());
+        assert!(decoded.result().is_none());
+        assert_eq!(decoded.registry(), Some(&[][..]));
+        assert_eq!(decoded.aggregate(), Some(&wire["aggregate"]));
+        assert_eq!(decoded.as_json(), wire);
+
+        let mut unknown_member = wire;
+        unknown_member["unrecognized"] = json!(true);
+        let malformed = fsl_foundation::canonical_json::encode(&unknown_member)
+            .expect("the malformed document is canonical JSON");
+        assert!(matches!(
+            read_outcome_document(&malformed),
+            Err(OutcomeReadError::Schema { .. })
+        ));
+    }
+
+    #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-1")]
+    #[test]
+    fn filament_outcome_execute_completed_round_trips() {
+        let outcome = run_source(FIXTURE, "seven", &Cancel::new());
+        let document = OutcomeDocument::from_run(&outcome);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": "S6a",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "completed", "value": {"integer": "7"}}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-6", "FR-255-AC-7")]
+    #[test]
+    fn filament_outcome_execute_incomplete_limit_round_trips() {
+        let call = Call {
+            clocks: Default::default(),
+            wire_arguments: Vec::new(),
+            canonical_values: false,
+            snapshot: None,
+            function: "seven".to_owned(),
+            arguments: Vec::new(),
+            accounting: default_accounting(0),
+            supplied: Default::default(),
+            backend: filament_eval::ExecutionBackendChoice::Interpreter,
+            live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
+        };
+        let outcome = run(
+            SourceIdentity::new("agent-ix", "test:outcome"),
+            "fixture".to_owned(),
+            "unit.native",
+            FIXTURE.as_bytes(),
+            &fsl_semantics::model::intake::PackageInput::new(),
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &call,
+            &ObjectEnvironment::default(),
+            &Cancel::new(),
+        )
+        .expect("the bounded call returns an incomplete outcome");
+        let document = OutcomeDocument::from_call(&outcome);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": "S6a",
+                "category": "incomplete",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "incomplete", "limit": {
+                    "kind": "work_units",
+                    "bound": "0",
+                    "counter": "1",
+                    "field": "work_units",
+                    "setting": "accounting.work_units"
+                }}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-10")]
+    #[test]
+    fn filament_outcome_execute_undefined_round_trips() {
+        let document = OutcomeDocument::from_call(&CallOutcome::Undefined {
+            reason: "sum-out-of-domain",
+            location: None,
+        });
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": "S6a",
+                "category": "undefined",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "undefined", "reason": "sum-out-of-domain"}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-286-AC-6", "FR-1045-AC-5")]
+    #[test]
+    fn filament_outcome_execute_incomplete_reasons_round_trips() {
+        let reasons = vec![json!({
+            "code": "missing-relationship",
+            "fields": {"required": "{\"declarationIdentity\":\"ix://test/R\"}"}
+        })];
+        let document =
+            OutcomeDocument::from_call(&CallOutcome::RelationshipIncomplete(reasons.clone()));
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": null,
+                "category": "incomplete",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "incomplete", "reasons": reasons}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-286-AC-6", "FR-1045-AC-5")]
+    #[test]
+    fn filament_outcome_execute_incomplete_named_limit_round_trips() {
+        let document = OutcomeDocument::from_call(&CallOutcome::RelationshipLimit("max_records"));
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": null,
+                "category": "incomplete",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "incomplete", "limit": "max_records"}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-663-AC-1", "FR-663-AC-2")]
+    #[test]
+    fn filament_outcome_parsed_round_trips() {
+        let source = SourceIdentity::new("agent-ix", "test:outcome");
+        let limits = SpineLimits::default();
+        let request = ParseRequest {
+            source: &source,
+            path: "unit.native",
+            bytes: FIXTURE.as_bytes(),
+        };
+        let result = parse(&request, limits.source, &Cancel::new());
+        let staged = result.as_ref().expect("the fixture parses");
+        let source_ref = staged.value().source().reference();
+        let parsed = crate::spine::ParseReport {
+            source: source_ref.clone(),
+            path: staged.value().source().path().to_owned(),
+            bytes: staged.value().source().text().len(),
+            limits: staged.value().syntax().effective_limits(),
+            tokens: staged.value().syntax().cst().tokens().len(),
+            nodes: staged.value().syntax().cst().nodes().len(),
+            work_units: staged.work().s1,
+        };
+        let document = OutcomeDocument::from_parse(&result);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "parse",
+                "last_stage": "S2",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {
+                    "kind": "parsed",
+                    "source": source_ref,
+                    "path": "unit.native",
+                    "bytes": FIXTURE.len().to_string(),
+                    "usage": [
+                        {"setting": "s1.input_bytes", "bound": parsed.limits.source_bytes.to_string(), "used": parsed.bytes.to_string()},
+                        {"setting": "s1.tokens", "bound": parsed.limits.tokens.to_string(), "used": parsed.tokens.to_string()},
+                        {"setting": "s1.nodes", "bound": parsed.limits.nodes.to_string(), "used": parsed.nodes.to_string()},
+                        {"setting": "s1.work_units", "bound": parsed.limits.work_units.to_string(), "used": parsed.work_units.to_string()}
+                    ]
+                }
+            }),
+        );
+    }
+
+    #[trace("TC-2178", "FR-286-AC-16")]
+    #[test]
+    fn filament_outcome_formatted_round_trips() {
+        let text = "module Formatted\n".to_owned();
+        let formatted: Result<Staged<String>, FormatRefusal> = Ok(Staged::new(text.clone()));
+        let document = OutcomeDocument::from_format(&formatted);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "format",
+                "last_stage": "S2",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "formatted", "text": text}
+            }),
+        );
+    }
+
+    #[trace("TC-2994", "FR-286-AC-22")]
+    #[test]
+    fn filament_outcome_exported_round_trips() {
+        let export = json!({"format": "filament-export/1", "items": [{"name": "counter"}]});
+        let document =
+            OutcomeDocument::new(Operation::Export, Some(OutcomeStage::S4), Category::Success)
+                .with_export(export.clone());
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "export",
+                "last_stage": "S4",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "exported", "export": export}
+            }),
+        );
+    }
+
+    #[trace("TC-3203", "FR-286-AC-39")]
+    #[test]
+    fn filament_outcome_packaged_round_trips() {
+        let document = OutcomeDocument::new(
+            Operation::Package,
+            Some(OutcomeStage::S4),
+            Category::Success,
+        )
+        .with_packaged(17, Some("out/package.json".to_owned()), None);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "package",
+                "last_stage": "S4",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "packaged", "package": {
+                    "bytes": 17,
+                    "output": "out/package.json",
+                    "handoff": null
+                }}
+            }),
+        );
     }
 
     fn text_of(document: &OutcomeDocument) -> String {
@@ -4180,6 +5614,7 @@ mod tests {
 
     fn clause_document(disposition: ClauseDisposition) -> Value {
         let report = ClauseRunReport {
+            binding: None,
             disposition,
             usage: Default::default(),
             basis: crate::proof_result::SettlementBasis::Unavailable,
@@ -4300,6 +5735,61 @@ mod tests {
         OutcomeItem::from_terminal(&TerminalRecord::from_value(RequestIndex::new(index), value))
     }
 
+    /// FR-628-AC-4: a claim-level state-graph record preserves its selected
+    /// binding even when it has no evidence to carry that binding.
+    #[trace("FR-621-AC-24", "FR-628-AC-4")]
+    #[test]
+    fn state_graph_item_writes_selected_instance_without_evidence() {
+        let item = record(
+            0,
+            TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 1 }),
+        )
+        .with_state_graph_instance(Some(
+            StateGraphInstance::new(
+                Some("c"),
+                Some(&filament_exact::ObjectReference::new(
+                    crate::fixture_universe(1),
+                    crate::fixture_effective(2),
+                    filament_exact::ObjectId::new("a").expect("a key"),
+                )),
+            )
+            .expect("the reference spells"),
+        ));
+
+        assert_eq!(
+            serde_json::to_value(item).expect("serializes"),
+            json!({
+                "request_index": 0,
+                "result": "inconclusive",
+                "cause": {"kind": "bound-reached", "depth": 1},
+                "instance": {"type": "instance", "parameter": "c", "key": {
+                    "type": "reference",
+                    "universe": {"package": "fixture", "path": ["1"], "ordinal": 0},
+                    "object_type": {
+                        "owner_effective_type": null,
+                        "original": {"package": "fixture", "node": "node2"}
+                    },
+                    "identity": "61"
+                }},
+                "category": "inconclusive",
+            })
+        );
+
+        let proved = record(
+            0,
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Uncertified,
+            },
+        )
+        .with_state_graph_instance(None);
+        assert!(!serde_json::to_value(proved)
+            .expect("serializes")
+            .as_object()
+            .expect("item is an object")
+            .contains_key("instance"));
+    }
+
     /// FR-990 writes the structured result members on the settled item while
     /// retaining its terminal label and category.
     #[trace("TC-2800", "FR-990-AC-1")]
@@ -4380,7 +5870,9 @@ mod tests {
     }
 
     /// FR-286-AC-2: the `check` outcome of the `inv` source refuses with one
-    /// diagnostic equal to the refusal's code, cause, locus and message.
+    /// diagnostic equal to the refusal's code, cause, locus and message. The
+    /// integer `/` in a body that expects no rational refuses `type-mismatch`
+    /// (FR-495-AC-9), and that pair has a catalog hint (FR-286 "Fix hints").
     #[trace("TC-770", "FR-286-AC-2")]
     #[test]
     fn check_refusal_document_carries_the_refusals_diagnostic() {
@@ -4399,9 +5891,10 @@ mod tests {
                 "category": "refusal",
                 "items": [],
                 "diagnostics": [{
-                    "cause": "ambiguous-literal",
+                    "cause": "type-mismatch",
                     "code": "ill_typed",
                     "details": null,
+                    "hint": hint::hint_for(Code::IllTyped, Some("type-mismatch"), None),
                     "locus": {
                         "kind": "region",
                         "source": serde_json::to_value(region.source()).expect("a source ref"),
@@ -4712,6 +6205,113 @@ mod tests {
         }
     }
 
+    /// FR-338-AC-12 (TC-1197): each stated rule and locus pair is written in
+    /// its spelling, and FSpec FR-331's schema admits the written cause.
+    #[trace("TC-1197", "FR-338-AC-12")]
+    #[test]
+    fn certificate_rejection_spellings_conform_to_fr331() {
+        use base64::Engine as _;
+        use fsl_eval::automaton::AutomatonStateKey;
+        use fsl_eval::simulation::StateKey;
+
+        use crate::{ProductStateRef, QueryPart};
+
+        let published = |path: &str| -> Value {
+            let bytes = filament_specification::published_file(path).expect("FSpec publishes it");
+            serde_json::from_slice(bytes).expect("the schema is JSON")
+        };
+        let schema = published("proposals/backend-provider-v1/schema.json");
+        let definition = json!({
+            "$schema": schema["$schema"],
+            "$defs": schema["$defs"],
+            "$ref": "#/$defs/CertificateRejected",
+        });
+        let rejected = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .with_document(
+                "urn:filament:checked-package:v2".to_owned(),
+                published("proposals/checked-package-v2/schema.json"),
+            )
+            .compile(&definition)
+            .expect("the schema compiles");
+        let encode = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+
+        let model_state = StateKey::from_canonical_bytes(b"model state".to_vec());
+        let automaton_state = AutomatonStateKey::imported(b"automaton state".to_vec());
+        let state = json!({"key": encode(model_state.as_bytes())});
+        for (rule, at, spelled, written) in [
+            (
+                CertificateRule::SuccessorMissing,
+                CertificateLocus::ProductState(ProductStateRef {
+                    model_state: model_state.clone(),
+                    automaton_state: automaton_state.clone(),
+                }),
+                "successor-missing",
+                json!({
+                    "model_state": state,
+                    "automaton_state": encode(automaton_state.as_bytes()),
+                }),
+            ),
+            (
+                CertificateRule::QueryMismatch,
+                CertificateLocus::Query {
+                    part: QueryPart::Unrolling,
+                },
+                "query-mismatch",
+                json!("unrolling"),
+            ),
+            (
+                CertificateRule::ShapeMismatch,
+                CertificateLocus::Query {
+                    part: QueryPart::Step { row: Some(3) },
+                },
+                "shape-mismatch",
+                json!("step/3"),
+            ),
+            (
+                CertificateRule::NotRefutation,
+                CertificateLocus::Query {
+                    part: QueryPart::Step { row: None },
+                },
+                "not-refutation",
+                json!("step"),
+            ),
+            (
+                CertificateRule::ProofStepInvalid,
+                CertificateLocus::ProofStep {
+                    part: QueryPart::Step { row: Some(4) },
+                    index: 41,
+                },
+                "proof-step-invalid",
+                json!({"part": "step/4", "index": "41"}),
+            ),
+            (
+                CertificateRule::RankMissing,
+                CertificateLocus::ModelState(model_state.clone()),
+                "rank-missing",
+                state.clone(),
+            ),
+        ] {
+            let item = record(
+                0,
+                TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }),
+            );
+            let bytes =
+                OutcomeDocument::settled(Operation::Analyze, Some(OutcomeStage::S6c), vec![item])
+                    .to_bytes()
+                    .expect("the rejection document encodes");
+            let document: Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
+            let cause = &document["items"][0]["cause"];
+            assert_eq!(
+                cause,
+                &json!({"kind": "certificate-rejected", "rule": spelled, "at": written})
+            );
+            // FR-331 names the writer's `kind` member `type`.
+            let wire = json!({"type": cause["kind"], "rule": cause["rule"], "at": cause["at"]});
+            assert!(rejected.is_valid(&wire), "{wire}");
+        }
+    }
+
     #[trace("TC-522", "FR-127-AC-9")]
     #[trace("TC-770", "FR-286-AC-3")]
     #[test]
@@ -4944,6 +6544,7 @@ mod tests {
     /// Each terminal cause is written in its FR-331 spelling, with its
     /// payload.
     #[trace("TC-770", "FR-286-AC-3", "FR-357-AC-12", "FR-127-AC-18", "FR-149-AC-4")]
+    #[trace("FSpec-FR-331-AC-74")]
     #[test]
     fn terminal_causes_use_their_own_spellings() {
         let parity = DisagreementCause::Verdicts {
@@ -4967,6 +6568,10 @@ mod tests {
             (
                 TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
                 json!({"result": "incomplete", "cause": {"kind": "limit-reached"}, "category": "incomplete"}),
+            ),
+            (
+                TerminalValue::Incomplete(IncompleteCause::RouteUnavailableRegionMdp),
+                json!({"result": "incomplete", "cause": {"kind": "route-unavailable", "reason": "region-mdp"}, "category": "incomplete"}),
             ),
             (
                 TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
@@ -5079,6 +6684,52 @@ mod tests {
         }
     }
 
+    #[trace("TC-709", "FR-254-AC-8")]
+    #[test]
+    fn the_idle_tail_not_stochastic_cause_names_no_identity_on_the_wire() {
+        let state = fsl_eval::simulation::StateKey::from_canonical_bytes(b"[0,[]]".to_vec());
+        let cause = |value: TerminalValue| {
+            serde_json::to_value(record(1, value)).expect("serializes")["cause"].clone()
+        };
+        let not_stochastic = cause(TerminalValue::Unsupported(
+            UnavailabilityCause::NotStochasticIdleTail {
+                state: state.clone(),
+            },
+        ));
+        assert_eq!(not_stochastic["kind"], "not-stochastic");
+        assert_eq!(not_stochastic["state"]["key"], "WzAsW11d");
+        assert_eq!(not_stochastic["idle_tail"], true);
+        assert_eq!(not_stochastic.get("identity"), None);
+    }
+
+    #[test]
+    fn the_idle_tail_undecided_cause_keeps_its_detail_on_the_wire() {
+        let state = fsl_eval::simulation::StateKey::from_canonical_bytes(b"[0,[]]".to_vec());
+        let cause = |value: TerminalValue| {
+            serde_json::to_value(record(1, value)).expect("serializes")["cause"].clone()
+        };
+        for (reason, name) in [
+            (
+                crate::statistical::IdleTailReason::TimedFormula,
+                "timed-formula",
+            ),
+            (
+                crate::statistical::IdleTailReason::ClockPredicate,
+                "clock-predicate",
+            ),
+        ] {
+            let undecided = cause(TerminalValue::Incomplete(
+                IncompleteCause::IdleTailUndecided(crate::statistical::IdleTailUndecided {
+                    state: state.clone(),
+                    reason,
+                }),
+            ));
+            assert_eq!(undecided["kind"], "idle-tail-undecided");
+            assert_eq!(undecided["state"]["key"], "WzAsW11d");
+            assert_eq!(undecided["reason"], name);
+        }
+    }
+
     #[trace("TC-638", "FR-203-AC-2")]
     #[test]
     fn precision_budget_cause_serializes_its_exact_interval() {
@@ -5100,7 +6751,7 @@ mod tests {
             )],
         );
         assert_eq!(
-            json_of(&document)["items"][0],
+            wire_value_of(&document)["items"][0],
             json!({
                 "request_index": 0,
                 "result": "incomplete",
@@ -5134,8 +6785,13 @@ mod tests {
                 )],
             );
             assert!(!text_of(&document).contains("\"undefined\""));
+            let wire = if operation == Operation::Analyze {
+                wire_value_of(&document)
+            } else {
+                json_of(&document)
+            };
             assert_eq!(
-                json_of(&document),
+                wire,
                 json!({
                     "format": "filament-outcome/1",
                     "operation": name,
@@ -5231,7 +6887,7 @@ mod tests {
                 "fixture".to_owned(),
                 "unit.native",
                 FIXTURE.as_bytes(),
-                &BTreeMap::new(),
+                &fsl_semantics::model::intake::PackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
                 &call,
@@ -5276,7 +6932,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -5308,7 +6964,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &starved,
@@ -5343,7 +6999,7 @@ mod tests {
         let parsed = parse(&request, limits.source, &live)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, &live)
+        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
             .expect("selects")
             .into_value();
         let cancelled = Cancel::new();
@@ -5624,7 +7280,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             text.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &Call {
@@ -5909,7 +7565,7 @@ mod tests {
     #[trace("TC-3199", "TC-3203", "FR-286-AC-40")]
     #[test]
     fn extension_producer_carries_its_kind_and_the_defensive_producer_none() {
-        use fsl_foundation::selection::DefinitionRef;
+        use filament_semantic_value::selection::DefinitionRef;
         use fsl_semantics::library::extension::ExtensionRefusal;
 
         let refusal = CompileRefusal::Extension(ExtensionRefusal::MissingDependency {

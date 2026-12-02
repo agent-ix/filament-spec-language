@@ -10,7 +10,8 @@ use crate::analyze_cli_support::{
     Workspace, HANDOFF,
 };
 
-#[trace("TC-1594", "FR-634-AC-1", "FR-850-AC-2", "FR-940-AC-6")]
+#[trace("TC-1594", "FR-634-AC-1", "FR-850-AC-2", "FR-940-AC-6", "FR-940-AC-61")]
+#[trace("FSpec-FR-181-AC-21")]
 #[test]
 fn simulation_package_preserves_whole_source_result_and_exit() {
     for (case, settings, limits, expected) in [
@@ -76,6 +77,12 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
             assert_eq!(item["coverage"]["states"], "4", "{item}");
             assert_eq!(item["coverage"]["transitions"], "3", "{item}");
             assert_eq!(item["traces"].as_array().map(Vec::len), Some(1), "{item}");
+            assert_eq!(
+                item["traces"][0]["steps"][0]["transition"]["receiver"]["object_type"],
+                json!({"owner_effective_type": null, "original": {
+                    "package": "test/counter", "node": "ix://test/counter/Counter"}}),
+                "{item}"
+            );
         }
         assert!(item.get("record").is_none(), "{item}");
         let input = fsl_command::command::prepare_analyze(
@@ -185,7 +192,7 @@ fn assert_exploration_charge_parity(
         let mut source_meter = Meter::new(input.limits.accounting);
         let mut package_meter = Meter::new(input.limits.accounting);
         if sample {
-            let sampler = fsl_foundation::selection::DefinitionRef::new(
+            let sampler = filament_semantic_value::selection::DefinitionRef::new(
                 "filament",
                 "filament.simulation.sampler/v1",
             )
@@ -298,14 +305,17 @@ fn caller_simulation_max_steps_bounds_the_item_on_both_routes() {
     }
 
     // The item states the bound too: refused, whichever bound is larger.
-    let stated = json!([{"kind": "simulation", "simulation": {"mode": "enumerate", "max_steps": 5}}]);
+    let stated =
+        json!([{"kind": "simulation", "simulation": {"mode": "enumerate", "max_steps": 5}}]);
     let stated_path = counter_request_with(
         &Workspace::new("caller-simulation-max-steps-stated"),
         &bounded(),
         request_members(Some(stated)),
     );
-    let refused =
-        crate::analyze_cli_support::analyze_under(&stated_path, &[(Setting::SimulationMaxSteps, 2)]);
+    let refused = crate::analyze_cli_support::analyze_under(
+        &stated_path,
+        &[(Setting::SimulationMaxSteps, 2)],
+    );
     assert_eq!(refused.exit, 20, "{}", refused.document());
     let text = refused.document().to_string();
     assert!(text.contains("simulation.max_steps"), "{text}");
@@ -315,18 +325,27 @@ fn caller_simulation_max_steps_bounds_the_item_on_both_routes() {
     assert!(replay
         .set(SettingName::Stage(Setting::SimulationMaxSteps), 2)
         .is_err());
-    let mut monitor =
-        fsl_command::command::CommandLimits::monitor(fsl_command::command::MonitorPreparationLimits {
+    let mut monitor = fsl_command::command::CommandLimits::monitor(
+        fsl_command::command::MonitorPreparationLimits {
             work: 1,
             storage: 1,
-        });
+        },
+    );
     monitor
         .set(SettingName::Stage(Setting::SimulationMaxSteps), 2)
         .expect("monitor accepts it beside routed items");
     assert!(monitor.require_no_routed_only().is_err());
-    for operand in ["simulation.max_steps=0", "simulation.max_steps=-1", "simulation.max_steps=x"] {
+    for operand in [
+        "simulation.max_steps=0",
+        "simulation.max_steps=-1",
+        "simulation.max_steps=x",
+    ] {
         let refusal = fsl_foundation::setting::parse_operands([operand]).unwrap_err();
-        assert_eq!(refusal.cause, fsl_foundation::UsageCause::NotAnInteger, "{operand}");
+        assert_eq!(
+            refusal.cause,
+            fsl_foundation::UsageCause::NotAnInteger,
+            "{operand}"
+        );
         assert_eq!(refusal.operand, operand);
     }
 }

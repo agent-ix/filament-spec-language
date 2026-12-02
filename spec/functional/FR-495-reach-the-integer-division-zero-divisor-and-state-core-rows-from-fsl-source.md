@@ -312,11 +312,22 @@ bound and does not authorize a CG-side result-bound workaround.
   S6a under `CheckMode::Linked`. For an integer `div`, `rem` or `mod`, a
   decimal or rational `/`, a quantity `/` and a quantity `^` with a negative
   exponent, whose base is its divisor (FR-093 "Integer power"):
-  - Under `CheckMode::Linked` a divisor that is a zero literal, or whose range
-    contains zero with no exact nonzero guard (FSpec FR-044-AC-7), refuses
+  - Under `CheckMode::Linked`, an integer `div`, `rem` or `mod`, or a rational
+    `/`, whose divisor is a zero literal or has a range containing zero with
+    no exact nonzero guard (FSpec FR-044-AC-7), refuses
     `undefined_expression`/`unproved-nonzero` at the operator before
-    evaluation. A divisor whose range excludes zero, a nonzero literal or an
-    exact nonzero guard discharges the obligation.
+    evaluation. A divisor whose range excludes zero, is a nonzero literal, or
+    is proved nonzero by an exact guard discharges that obligation.
+  - A decimal `/` follows FR-104 "Definedness facts" and FR-093 "Decimal
+    constructors": only a nonzero `decimal(c, s)` literal discharges the
+    obligation. A zero literal or any other divisor refuses
+    `undefined_expression`/`unproved-nonzero` at the division, even when a
+    declared range or exact nonzero guard excludes zero.
+  - A quantity `/` and a quantity `^` with a negative exponent follow FR-093
+    "Quantity literals" and "Integer power": only a nonzero quantity literal
+    (or its direct unary-negation chain) discharges the obligation; a guard
+    does not. Otherwise they refuse `undefined_expression`/`unproved-nonzero`
+    at the operation.
   - Under `CheckMode::Kernel` a zero divisor evaluates to the kernel
     `Undefined::DivisionByZero`, spelled `division-by-zero` (FR-100), at the
     charge FSpec states for the operation, with no value and no loss record.

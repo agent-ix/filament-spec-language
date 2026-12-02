@@ -9,7 +9,8 @@ use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedAggregateConditionsRef, CheckedNode, StatePredicate};
+use fsl_semantics::source::{CheckedAggregateConditionsRef, CheckedNode, StatePredicate};
+use ix_trace_rs::implements;
 
 use super::window::{WindowRead, WindowSource};
 use super::{LetterStop, TemporalPosition, UndefinedCause};
@@ -43,6 +44,8 @@ pub(super) enum Reading {
 /// Evaluate `expression` with `bindings` bound after the clause's `over`
 /// parameter. A refused or failed evaluation is returned whole in
 /// `refusal`; the run then stops.
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 pub(super) fn read(
     package: &CheckedPackage,
     expression: (CheckedNode<'_>, usize),
@@ -68,6 +71,9 @@ pub(super) fn read(
         FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
             Err(LetterStop::Incomplete(incomplete))
         }
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
+            LetterStop::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause.as_ref())),
+        ),
         FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => Ok(Reading::Undefined(
             UndefinedCause::Family(cause.undefined_record()),
         )),

@@ -17,6 +17,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-120
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-125
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-127
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-201
@@ -28,6 +30,10 @@ relationships:
   - target: ix://agent-ix/filament-specification/FR-412
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-1042
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-621
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-875
     type: references
 ---
 # FR-203: Bound an exact run and settle its verdict
@@ -114,6 +120,68 @@ pub struct ExactEntry { pub initial: u32, pub binding: Option<Binding>, pub inst
   `Incomplete(LimitReached{limit, value, setting})` naming the budget, its
   value and its setting otherwise, unless partial evidence already settles the
   item (FR-202).
+- EN-5 SHALL debit all `work_units` charges made while settling one exact item
+  against the same cumulative `accounting.work_units` allowance defined by
+  FR-120, including product construction, exact certificate production and
+  checking, counterexample witness production and replay, and any undefined
+  re-exploration used to classify that item's outcome. None of these phases
+  SHALL receive a replenished allowance. Their local ceilings, document
+  storage limits, and cancellation checks remain independently enforced. A
+  separate exact item begins with its own allowance as specified by FR-120.
+  If the next charge would exceed the allowance, EN-5 SHALL stop before doing
+  that charged work and settle `incomplete` with
+  `Incomplete(LimitReached{work_units, B, accounting.work_units})`, where `B`
+  is the configured bound; it SHALL emit no proof, refutation, accepted
+  certificate, or replayed witness for that item.
+
+### Certificate-production charges
+
+The passes this section names read a product that is already built: proof
+and ranking assembly of a certificate document, the state-event and
+eventually-chain passes, the fair-minimum zero states, the admission of a
+weighted run's step weights and the subsystem witness base.
+
+- **Work.** EN-5 SHALL debit one `work_units` unit, before the work, for
+  each state, work-queue entry or document row such a pass takes up and for
+  each stored graph edge such a traversal follows. Each separate pass over
+  the states takes them up again. The fair-minimum pass also debits one unit
+  for each candidate component it examines and, for a check of each of
+  several obligations against each of the candidate's states, one for each
+  (obligation, state) pair. Model expansion, canonical-key encoding, the
+  strongly connected component analysis that several passes share and exact
+  arithmetic SHALL be charged by the rules of their owners; an edge found by
+  expanding a state adds no unit here. Entering a pass and reserving storage
+  cost no work, and a value a pass does not derive costs nothing.
+- **Storage.** Before such a pass retains a document row or a copy of a
+  canonical key in its result, EN-5 SHALL charge the key bytes plus the
+  inline size of the entry against `certificate_check.max_working_bytes`.
+  Moving a charged value into another container, and reading a value without
+  keeping it, add nothing; a working collection the pass drops when it ends
+  is bounded by the admitted graph and is not charged. A pass MAY reserve the
+  bytes of several copies of one key together, as the certificate-graph walk
+  of an `until` or `always` claim does. A value a pass does not retain is not
+  charged.
+
+### Initial states and instances
+
+- Before it admits the claim's form, builds a product, writes a certificate
+  or reads one, EN-5 SHALL decide FR-125's instancing outcomes in FR-125's
+  order: `RequiresBound`, `NoInitialState`, `conflicting-identity`,
+  `NoInstance`. This holds for every claim form and activation.
+- When the subject's `initial` list is empty and no universe is missing,
+  EN-5 SHALL report `NoInitialState`, whatever the universes hold.
+- When the `initial` list is non-empty and the claim has no instance, since
+  its `over` parameter or its `on each` activation type has no admitted key
+  (FR-875 "Instances"), EN-5 SHALL report `NoInstance`.
+- Neither outcome is a fault (FR-621). EN-5 SHALL settle each as the
+  settlement table states, with no runtime diagnostic, verdict, certificate,
+  counterexample or numeric entry, and SHALL NOT read the empty set as
+  probability zero or as vacuous truth. The causes are FR-125's. Another
+  route may refuse for a reason of its own first, as FR-189 and FR-315 state.
+- `conflicting-identity` is a request refusal with no terminal record.
+- FR-201's certificate checker derives the same outcomes by its own code and
+  returns them as FR-201 "Instancing outcomes" states, including which
+  refusals of the certificate itself come first.
 
 ### Product admission before materialization
 
@@ -136,6 +204,34 @@ pub struct ExactEntry { pub initial: u32, pub binding: Option<Binding>, pub inst
 - A denied state or edge admission SHALL retain the existing typed limit,
   configured bound and `exact_prob.` setting in incomplete settlement;
   it SHALL NOT produce a truth value or broaden engine admission.
+
+### Bounded-always early refutation
+
+- For an origin-activated, finite-horizon `always[0,h] holds(P)` claim with an
+  `AtLeast(theta)` bound in FR-202's bounded checked-subject path-set subset,
+  EN-5 MAY settle `refuted` before completing the product only when it has a
+  candidate path set that FR-202 independently replays and accepts for the
+  same package, claim, binding and bound workload or deterministic witness
+  scheduler. This does not admit claim forms, schedulers, fairness, initial
+  states or bindings outside FR-202's subset.
+- Every candidate path SHALL decide rejection at or before `h`; its exact
+  probability SHALL be positive and independently derived. The paths SHALL be
+  pairwise disjoint and prefix-free under FR-202. Their aggregate probability
+  `R` SHALL be strictly greater than `1 - theta`. An observed false path alone
+  SHALL NOT refute the probability bound: it establishes only its own path
+  mass, not that the unrepresented mass also rejects. EN-5 SHALL NOT count
+  unresolved, unexpanded or unrepresented mass as rejection.
+- EN-5 SHALL settle `refuted` and retain the counterexample only after FR-202
+  returns its reproduced-witness token for that path set. A path set whose
+  aggregate mass is at most `1 - theta`, whose paths do not all reject, or
+  which FR-202 does not accept SHALL NOT settle `refuted`.
+- Early search, path production and independent replay SHALL debit the same
+  cumulative `accounting.work_units` allowance as product construction and
+  other exact work. If a work or product limit is reached before sufficient
+  rejecting mass and accepted replay evidence have both been established, the
+  item SHALL settle `incomplete` with its existing typed limit cause, no truth
+  value and no accepted counterexample. The allowance SHALL NOT be replenished
+  for this route.
 
 ### Settlement
 
@@ -191,6 +287,8 @@ pub struct ExactEntry { pub initial: u32, pub binding: Option<Binding>, pub inst
 | Cancelled through the `Cancel` handle | `incomplete`, `cancelled{source}` | `unavailable` | `Incomplete(Cancelled{source})` (ADR-018 V-7) | incomplete |
 | Certificate rejected; replay disagrees or refuses | `inconclusive` | `unsettled` | `Inconclusive(CertificateRejected{rule, at})`, `Inconclusive(ReplayParity)`, `Inconclusive(ReplayRefused)` | inconclusive |
 | `NotMarkov`, `DelayDistribution` (FR-204) | `unsupported` | `unavailable` | `Unsupported(cause)` | unsupported |
+| `NoInitialState` (FR-125) | `inconclusive`, cause `no-initial-state` | `unsettled` | `Inconclusive(NoInitialState)` | inconclusive |
+| `NoInstance` (FR-125) | `inconclusive`, cause `no-instance` | `unsettled` | `Inconclusive(NoInstance)` | inconclusive |
 
 - A `proved` record SHALL carry its accepted certificate (FR-201) and a
   `refuted` record its replayed witness (FR-202) as members of the item's
@@ -213,13 +311,14 @@ pub struct ExactEntry { pub initial: u32, pub binding: Option<Binding>, pub inst
 | `Expansion(stop)` naming no limit, not an internal failure | `failed`, the stop's own `ExpansionStop.cause` as the one diagnostic | `Failed` carrying that diagnostic | FR-192 |
 | `Internal(fault)` | `failed`, diagnostic `runtime_invariant`/`established-invariant-broken` | `Failed` | FR-127 |
 | `NotMarkov` | `unsupported` | `Unsupported(NotMarkov)` | the `NotMarkov` row above |
+| `NotSimulated(EmptyInitial)` | `inconclusive`, cause `no-initial-state` | `Inconclusive(NoInitialState)` | FR-125 |
 | `Expansion(stop)` naming `MaxCandidates` | `incomplete`, execution `resource-incomplete` | `Incomplete(LimitReached{limit, value, setting})` with `limit` written `max_candidates` (the `expansion.max_candidates` row's limit name, FR-255), `value` the request's `max_candidates` and `setting` `expansion.max_candidates` | FR-192, FR-255 |
 | `Expansion(stop)` naming `EvaluationMeter` | `incomplete`, execution `resource-incomplete` | `Incomplete(LimitReached{limit, value, setting})` for the typed `ClauseMeter`, naming the exhausted accounting counter by FR-255 Behavior 9's rule (its `limit` and `setting` the counter's name) and `value` that counter's configured bound | FR-192, FR-255 Behavior 9 |
 | `PredicateRefused(KernelRefused(r))`, `r` not `CheckedInvariant`, or `PredicateRefused(FamilyRefused(code))` | `failed`, the refusal's catalog code and cause as the one diagnostic | `Failed` carrying that diagnostic | FR-100's refusal table |
 | `PredicateRefused(Incomplete(i))` | `incomplete`, execution `resource-incomplete` | `Incomplete(LimitReached{limit, value, setting})` for the typed `ClauseMeter`, naming `i`'s counter by FR-255 Behavior 9's rule and `value` that counter's configured bound | FR-255 Behavior 9 |
 | `PredicateRefused` holding `KernelRefused(CheckedInvariant)`, `NotBoolean`, `KernelUndefined` or `FamilyUndefined` | `failed`, diagnostic `runtime_invariant`/`established-invariant-broken` | `Failed` | FR-127 |
 | `Translation(error)` | `failed`, diagnostic `runtime_invariant`/`established-invariant-broken` | `Failed` | FR-127 |
-| `Admission(failure)` or `NotSimulated(RequiresBound)` | none: a request refusal, returned to the caller | no terminal record | FR-126, FR-196 |
+| `Admission(failure)`, `NotSimulated(RequiresBound)` or `NotSimulated(ConflictingIdentity)` | none: a request refusal, returned to the caller | no terminal record | FR-126, FR-196 |
 
 - An undefined read is never a `PredicateRefused` (FR-196 returns
   `ProbBuild::Undefined`), and a checked claim's predicate completes a
@@ -284,8 +383,8 @@ pub struct ExactEntry { pub initial: u32, pub binding: Option<Binding>, pub inst
 | FR-203-AC-17 | When exact EN-5 encounters a digital timed state whose free delay is not stochastic, the item settles `unsupported` with the existing `not-stochastic` cause carrying that state's canonical product key and the typed transition identity (QSL-3143). This is one refusal family and does not turn a supported time-divergent zero-delay component into a refusal. | Test |
 | FR-203-AC-18 | When the exact certificate/claim graph check returns `ExactProbabilityGraphError::Cycle` (outside FR-204's timed-product builder), the item settles `unsupported` with the existing `unsupported_construct/not-yet-implemented` cause, identifies the selected claim and cycle product form at the claim/form locus (QSL-3143), and emits no proof, counterexample, or numeric entry. FR-202-AC-42 and AC-46's initial-decided cyclic claims remain refuted through subsystem replay and do not take this graph-check refusal path. | Test |
 | FR-203-AC-19 | When exact EN-5 cannot represent a required draw, the item settles `unsupported` with `unsupported_construct/not-yet-implemented` at the selected claim's draw-form locus and names the unsupported draw form (QSL-3143); no proof, counterexample, or numeric entry is emitted. | Test |
-| FR-203-AC-20 | When exact EN-5's simulation input has an empty initial-state vector and returns `NotSimulated::EmptyInitial`, the item settles `failed` with diagnostic `invalid_runtime_input/invalid-value` and no verdict, certificate, counterexample, or numeric entry. This diagnostic is item-level and carries no finer field locus. If an initial-state value is rejected earlier by model admission or reading, the item retains that existing typed cause and its actual locus; EN-5 does not rewrite every unreadable initial state to `invalid_runtime_input/invalid-value`. An absent initial vector is never treated as probability zero or as an empty universal set. | Test |
-| FR-203-AC-21 | When exact EN-5 cannot build a selected claim binding, the item settles `unsupported` with `unsupported_construct/not-yet-implemented` at that claim's binding-form locus and names the unsupported binding form (QSL-3143); no proof, counterexample, or numeric entry is emitted. | Test |
+| FR-203-AC-20 | An exact item whose subject has an empty `initial` list and bounded universes settles `inconclusive` with cause `no-initial-state`, `Inconclusive(NoInitialState)`, for an `on origin` claim, a claim with an `over` parameter and an `on each` claim, and when those universes hold no key. It has no runtime diagnostic (never `failed` or `invalid_runtime_input/invalid-value`), verdict, certificate, counterexample or numeric entry. With a universe missing as well, the item is `RequiresBound` instead. An initial-state value rejected earlier by model admission or reading keeps that typed cause and locus. | Test (TC-3241) |
+| FR-203-AC-21 | When exact EN-5 cannot build a selected claim binding, other than for lack of any admitted key (AC-34), the item settles `unsupported` with `unsupported_construct/not-yet-implemented` at that claim's binding-form locus and names the unsupported binding form (QSL-3143); no proof, counterexample, or numeric entry is emitted. | Test |
 | FR-203-AC-22 | When exact EN-5 cannot translate the selected claim form to a product monitor, the item settles `unsupported` with `unsupported_construct/not-yet-implemented` at that claim's form locus and names the unsupported claim form (QSL-3143); no proof, counterexample, or numeric entry is emitted. | Test |
 | FR-203-AC-23 | For an unconditional reachability claim, EN-5 computes exact value `v_i` separately from every admitted initial product state `i`, and emits an entry for each `i` with its initial-state identity and value. The aggregate exact claim value is `min_i(v_i)` for `>=` and `max_i(v_i)` for `<=` (QSL-3142); with one initial state the aggregate equals that state's value. | Test |
 | FR-203-AC-24 | For an unconditional expected-reward claim, EN-5 evaluates every admitted initial product state and settles the claim-side objective using the minimum across initial states for `>=` and the maximum for `<=`; entries retain every initial-state identity and its value (QSL-3142). An infinite extremum retains FR-203-AC-15's replay requirement for a refutation. | Test |
@@ -293,6 +392,18 @@ pub struct ExactEntry { pub initial: u32, pub binding: Option<Binding>, pub inst
 | FR-203-AC-26 | For an unconditional subsystem claim, EN-5 evaluates every admitted initial product state and settles the claim-side objective using the minimum across initial states for `>=` and the maximum for `<=`; entries retain every initial-state identity and its value (QSL-3142). | Test |
 | FR-203-AC-27 | For an unconditional elapsed-time claim, EN-5 evaluates every admitted initial product state and settles the claim-side objective using the minimum across initial states for `>=` and the maximum for `<=`; entries retain every initial-state identity and its value (QSL-3142). | Test |
 | FR-203-AC-28 | The exact solver refuses before it builds a dense linear system and stops when cancelled while it solves one. Policy evaluation, reward evaluation, stationary distribution and bias each check the inline bytes of a `rows x (rows + 1)` system, counted for the rational system and for the integer system the elimination builds from it, against `certificate_check.max_working_bytes` (`ExactProbLimits.document.storage_bytes`) before the first row is allocated; digits a cell holds on the heap are not counted. A system over the bound settles `incomplete`, `Incomplete(LimitReached{CertificateMaxWorkingBytes, bound, certificate_check.max_working_bytes})`. The bound is exact to the byte, a request for 2^40 rows is refused without allocating, and a system at or under the bound is solved as before. The elimination polls the run's cancel handle at every matrix row and every pivot row, and a cancelled handle settles `incomplete`, `Incomplete(Cancelled{source})`. | Test (TC-638) |
+| FR-203-AC-29 | With `accounting.work_units = B`, an exact item whose product construction consumes `P` units and whose certificate production requires `C` units, where `P <= B`, `C <= B` and `P + C > B`, stops at the first unpaid certificate-production charge with `incomplete`, `Incomplete(LimitReached{work_units, B, accounting.work_units})`; it emits no certificate and has no truth value. The same subject and claim with a bound of `P + C` completes certificate production as before. | Test |
+| FR-203-AC-30 | With `accounting.work_units = B`, an exact item whose product construction and certificate production consume `P` units and whose independent certificate check requires `C` units, where `P <= B`, `C <= B` and `P + C > B`, stops at the first unpaid certificate-check charge with `incomplete`, `Incomplete(LimitReached{work_units, B, accounting.work_units})`; it emits no accepted certificate and has no truth value. The same subject and claim with a bound of `P + C` completes certificate checking as before. | Test |
+| FR-203-AC-31 | With `accounting.work_units = B`, an exact item whose product construction consumes `P` units and whose counterexample witness production requires `W` units, where `P <= B`, `W <= B` and `P + W > B`, stops at the first unpaid witness-production charge with `incomplete`, `Incomplete(LimitReached{work_units, B, accounting.work_units})`; it emits no witness and has no truth value. The same subject and claim with a bound of `P + W` completes witness production as before. | Test |
+| FR-203-AC-32 | With `accounting.work_units = B`, an exact item whose product construction and witness production consume `P` units and whose witness replay requires `W` units, where `P <= B`, `W <= B` and `P + W > B`, stops at the first unpaid replay charge with `incomplete`, `Incomplete(LimitReached{work_units, B, accounting.work_units})`; it does not settle `refuted` or emit a replayed witness. The same subject and claim with a bound of `P + W` completes replay as before. | Test |
+| FR-203-AC-33 | For FR-196-AC-5's `Coin` model and `probability >= 0.5 [ always[0,3] holds(c.v = 0) ]` claim over `(c: M::Coin)` under workload `Even`, evidence `exact`, an instrumented run records the `work_units` charges of the first proof-only build (`P`), undefined-path re-exploration (`R`), and all later certificate or witness work (`W`). With `accounting.work_units = P + R - 1`, where `P <= P + R - 1` and `R <= P + R - 1`, the first unpaid re-exploration charge settles `incomplete`, `Incomplete(LimitReached{work_units, P + R - 1, accounting.work_units})` with no truth value. With a bound of `P + R`, the re-exploration completes, even if a later certificate or witness charge then stops the item. With a bound equal to the recorded full-run total `P + R + W`, the item settles as FR-196-AC-5 specifies, with `UndefinedEvaluation{where: 1, cause: absent-key}`; a separate item starts with a fresh allowance. | Test |
+| FR-203-AC-34 | An exact item whose subject has a non-empty `initial` list and no admitted key for the claim's `over` parameter, or none for its `on each` activation type, settles `inconclusive` with cause `no-instance`, `Inconclusive(NoInstance)`, never `proved`, `unsupported` or `failed`, with no certificate, counterexample or numeric entry. This holds also when the claim's form is outside what EN-5 admits. | Test (TC-3241) |
+| FR-203-AC-35 | FR-201's certificate checker, called directly with a well-formed document of the claim's identity, returns `NoInitialState` for AC-20's subjects and `NoInstance` for AC-34's, for an `on each` claim and for a claim that is not, and neither accepts the document nor reports it rejected, malformed or unsupported. The test states each expected cause itself and takes none from an engine result. | Test (TC-3241) |
+| FR-203-AC-36 | Over FR-125-AC-13's records, an `Animal` under `c` in `animals` and a `Dog` under `c` in `dogs`, an exact claim over `Animal` is a request refusal `invalid_runtime_input/conflicting-identity` with no terminal record; with the universe of a third overlapping population removed it is `RequiresBound`. | Test (TC-3241) |
+| FR-203-AC-37 | An exact item whose claim form EN-5 does not admit, over a subject with an empty `initial` list, settles `inconclusive`, `no-initial-state`, never `unsupported`. | Test (TC-3241) |
+| FR-203-AC-38 | Each certificate-production pass of "Certificate-production charges" debits one `work_units` unit for each state, work-queue entry or row it takes up, each stored edge it follows and each fair-minimum candidate and (obligation, state) pair it checks, and none for entering the pass. Over a hand-written graph whose count `N` is derived from that rule, the pass completes with `accounting.work_units = N` and stops with the work refusal with `N - 1`. | Test |
+| FR-203-AC-39 | Each such pass charges `certificate_check.max_working_bytes` for each key copy and document row it retains in its result and nothing for a value it does not retain. Over a hand-written graph whose byte total `S` is derived from that rule, the pass completes under a bound of `S` and stops with `Incomplete(LimitReached{CertificateMaxWorkingBytes, S - 1, certificate_check.max_working_bytes})` under `S - 1`. | Test |
+| FR-203-AC-40 | For an origin-activated bounded `always[0,h] holds(P)` claim with `probability >= theta` in FR-202's bounded path-set subset, a replayed path set with pairwise disjoint rejecting-path masses `3/50` and `141/2500` refutes `theta = 9/10` even when `exact_prob.max_states = 8` prevents completion of a horizon-1,000 product; the replayed aggregate is at least `291/2500 > 1/10`, while neither path alone exceeds `1/10`. A one-step case with only one rejecting path of mass `1/20` and total satisfaction probability `19/20` settles proved, never refuted. If `accounting.work_units = 0` prevents establishing and replaying the sufficient path set, the long-horizon case settles incomplete with `LimitReached{work_units, 0, accounting.work_units}`, no truth value and no counterexample. | Test |
 
 ## Dependencies
 

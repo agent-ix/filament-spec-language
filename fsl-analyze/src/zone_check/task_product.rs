@@ -138,9 +138,9 @@ pub fn check_task_product_with_cancel(
         && product
             .plan()
             .task_set
-            .tasks
+            .tasks()
             .iter()
-            .all(|task| task.jitter.is_zero())
+            .all(|task| task.jitter().is_zero())
     {
         canonical_refutation(product, configured_work.min(512), cancel)?
     } else {

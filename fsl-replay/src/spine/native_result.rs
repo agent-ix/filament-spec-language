@@ -1,28 +1,45 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-267: canonical clause-run result production from the FR-109 report.
 
+use filament_semantic_value::provenance::OccurrenceKey;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::diagnostic::Locus;
 use fsl_foundation::wire_format::WireFormat;
-use fsl_foundation::LocatedSpan;
 use quire_canonical::{
     Document, Encode, Limits, Node, NodeRef, Reservation, ReservationDenied, Sink, Writer,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use super::call::{CallOutcome, CallRefusal, CallValue};
 use super::{ClauseDisposition, ClauseRunReport};
+use crate::limits::AccountingLimits;
+use crate::model_check::limits::ModelCheckLimit;
+use crate::proof_result::SettlementBasis;
 use crate::result::RecordWire;
-use filament_checked::key::DeclarationKey;
-use fsl_semantics::model::observation::{
-    DocumentRef, FrameChange, FrameWitness, LinkDifference, SelectedObject,
-};
+use fsl_semantics::model::observation::FrameWitness;
 use fsl_semantics::value::environment_stage::membership_failure_cause;
+use ix_trace_rs::implements;
 
+mod wire;
+use wire::{
+    present, AdmissionUsage, AdmittedWire, Category, ClauseRunDocument, CounterUsage, Disposition,
+    FrameWitnessRecord, InternalFault, LateWire, ModelLimits, Outcome, OutcomeValue, RefusalRecord,
+    RunResultFormat, Stage, SupportWire, Usage,
+};
+use wire::{source_identity_uri, validate_extraction, OperationContract};
+pub use wire::{
+    CallLocation, CallLocusRecord, CallOrigin, DocumentObject, ExtractionBinding, ExtractionBody,
+    ExtractionMap, ExtractionOriginal, ExtractionOutcome, ExtractionPosition, ExtractionRecord,
+    ExtractionRegion, ExtractionSegment, ExtractionSegments, ExtractionSpan, FieldValue,
+    FieldsView, Located, OperationClause, RefusalLocus, RunPosition, RunSpan, SourceRef,
+};
+
+mod label;
+pub use label::{read_labelled, read_route_result, FormatMarker, Label, Labelled, RouteResult};
 mod protocol;
 pub use protocol::{
     ProtocolAnalysisKind, ProtocolAnalysisRecord, ProtocolIncompleteCause,
@@ -30,11 +47,12 @@ pub use protocol::{
     UnsupportedDiagnostic,
 };
 mod temporal;
+pub(crate) use temporal::undefined_cause;
 pub(crate) use temporal::{replay_locus_wire, replay_outcome_wire};
 pub use temporal::{
     ClosureRead, CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead,
     FairnessKindRead, FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead,
-    ModelBindingRead, ModelStepRead, ModelTransitionRead, ProgressValueRead, StateRead,
+    ModelBindingRead, ModelStepRead, ModelTransitionRead, ProgressValueRead, StepTag,
     TemporalRecord, UndefinedLocusRead,
 };
 
@@ -69,6 +87,9 @@ pub enum NativeRunResultError {
     /// The report's progress ledger has no document form.
     #[error("cannot write the progress ledger: {0}")]
     Ledger(#[from] super::clause::LedgerReadError),
+    /// An item refusal names a code the catalog does not define.
+    #[error("unknown catalog code `{0}`")]
+    UnknownCatalogCode(String),
     /// The typed report could not be represented as JSON.
     #[error("cannot serialize clause-run result: {0}")]
     Json(#[from] serde_json::Error),
@@ -256,16 +277,33 @@ pub enum NativeRunResult {
 
 /// The typed clause-run document returned by the strict reader.
 pub struct ClauseRunRecord(
-    ClauseRead,
+    ClauseRunDocument,
     Option<Vec<u8>>,
     Option<FrameWitness>,
     Option<TemporalRecord>,
+    Option<OccurrenceKey>,
 );
 
 impl ClauseRunRecord {
+    /// The compiled package's `{name, lock}` identity, when the run compiled
+    /// its unit (FR-267 "Run identity wire").
+    #[implements("FR-267-AC-38")]
+    pub fn package_id(&self) -> Option<&filament_contract_model::ContractSourceV1> {
+        self.0.package_id.as_ref()
+    }
+
+    /// The claim occurrence the run drove, when its selection named a state
+    /// or temporal clause. A document with a claim also has a
+    /// [`Self::package_id`].
+    #[implements("FR-267-AC-38")]
+    pub fn claim(&self) -> Option<&OccurrenceKey> {
+        self.4.as_ref()
+    }
+
     /// The Quire-backed source extraction record, when this run consumed a
     /// Markdown source through extraction.
-    pub fn extraction(&self) -> Option<&serde_json::Value> {
+    #[implements("FR-267-AC-17")]
+    pub fn extraction(&self) -> Option<&ExtractionRecord> {
         self.0.extraction.as_ref()
     }
 
@@ -329,7 +367,7 @@ impl ClauseRunRecord {
             .as_ref()
             .map(|r| r.code.as_str())
             .or(match self.0.disposition.outcome.as_ref() {
-                Some(OutcomeRead::Refused { code, .. }) => Some(code.as_str()),
+                Some(Outcome::Refused { code, .. }) => Some(code.as_str()),
                 _ => None,
             })
     }
@@ -342,20 +380,22 @@ impl ClauseRunRecord {
             .as_ref()
             .and_then(|r| r.cause.as_deref())
             .or(match self.0.disposition.outcome.as_ref() {
-                Some(OutcomeRead::Refused { cause, .. }) => Some(cause.as_str()),
+                Some(Outcome::Refused { cause, .. }) => Some(cause.as_str()),
                 _ => None,
             })
     }
 
-    /// Structured refusal fields supplied by the underlying stage.
-    pub fn fields(&self) -> Option<&BTreeMap<String, String>> {
+    /// Structured refusal fields supplied by the underlying stage; a list
+    /// member reads as its kinds joined by commas.
+    pub fn fields(&self) -> Option<FieldsView<'_>> {
         self.0
             .disposition
             .refusal
             .as_ref()
             .and_then(|r| r.fields.as_ref())
+            .map(FieldsView::Refusal)
             .or(match self.0.disposition.outcome.as_ref() {
-                Some(OutcomeRead::Refused { fields, .. }) => fields.as_ref(),
+                Some(Outcome::Refused { fields, .. }) => fields.as_ref().map(FieldsView::Outcome),
                 _ => None,
             })
     }
@@ -364,14 +404,14 @@ impl ClauseRunRecord {
     pub fn has_outcome_locus(&self) -> bool {
         matches!(
             self.0.disposition.outcome.as_ref(),
-            Some(OutcomeRead::Refused { locus: Some(_), .. })
+            Some(Outcome::Refused { locus: Some(_), .. })
         )
     }
 
     /// The typed source locus of a refused S6a outcome, when assigned.
-    pub fn outcome_locus(&self) -> Option<&CallLocusRead> {
+    pub fn outcome_locus(&self) -> Option<&CallLocusRecord> {
         match self.0.disposition.outcome.as_ref() {
-            Some(OutcomeRead::Refused { locus, .. }) => locus.as_ref(),
+            Some(Outcome::Refused { locus, .. }) => locus.as_ref(),
             _ => None,
         }
     }
@@ -380,7 +420,7 @@ impl ClauseRunRecord {
     pub fn has_outcome_location(&self) -> bool {
         matches!(
             self.0.disposition.outcome.as_ref(),
-            Some(OutcomeRead::Refused {
+            Some(Outcome::Refused {
                 location: Some(_),
                 ..
             })
@@ -388,15 +428,15 @@ impl ClauseRunRecord {
     }
 
     /// The typed expression location of a refused S6a outcome, when assigned.
-    pub fn outcome_location(&self) -> Option<&CallLocationRead> {
+    pub fn outcome_location(&self) -> Option<&CallLocation> {
         match self.0.disposition.outcome.as_ref() {
-            Some(OutcomeRead::Refused { location, .. }) => location.as_deref(),
+            Some(Outcome::Refused { location, .. }) => location.as_deref(),
             _ => None,
         }
     }
 
     /// The source locus of a pre-evaluation or frame refusal, when assigned.
-    pub fn refusal_locus(&self) -> Option<&RefusalLocusRead> {
+    pub fn refusal_locus(&self) -> Option<&RefusalLocus> {
         self.0
             .disposition
             .refusal
@@ -420,19 +460,20 @@ impl ClauseRunRecord {
     }
 
     /// The S6a outcome, when evaluation returned one.
+    #[implements("FR-090-AC-27")]
     pub fn outcome(&self) -> Option<NativeRunOutcome<'_>> {
         self.0
             .disposition
             .outcome
             .as_ref()
             .map(|outcome| match outcome {
-                OutcomeRead::Completed {
-                    value: ValueRead::Boolean { value },
+                Outcome::Completed {
+                    value: OutcomeValue::Boolean { value },
                 } => NativeRunOutcome::Boolean(*value),
-                OutcomeRead::Completed {
-                    value: ValueRead::Integer { decimal },
+                Outcome::Completed {
+                    value: OutcomeValue::Integer { decimal },
                 } => NativeRunOutcome::Integer(decimal),
-                OutcomeRead::Refused {
+                Outcome::Refused {
                     code,
                     cause,
                     fields,
@@ -445,8 +486,27 @@ impl ClauseRunRecord {
                     locus: locus.as_ref(),
                     location: location.as_deref(),
                 },
-                OutcomeRead::Undefined { reason } => NativeRunOutcome::Undefined(reason),
-                OutcomeRead::Incomplete { limit } => NativeRunOutcome::Incomplete(limit),
+                Outcome::Undefined { reason } => NativeRunOutcome::Undefined(reason),
+                Outcome::Incomplete {
+                    limit,
+                    value,
+                    setting,
+                } => NativeRunOutcome::Incomplete {
+                    limit,
+                    value: value.as_deref(),
+                    setting: setting.as_deref(),
+                },
+                Outcome::FamilyIncomplete {
+                    code,
+                    cause,
+                    fields,
+                    occurrence_index,
+                } => NativeRunOutcome::FamilyIncomplete {
+                    code,
+                    cause,
+                    fields: fields.as_ref(),
+                    occurrence_index: *occurrence_index,
+                },
             })
     }
 
@@ -487,14 +547,32 @@ pub enum NativeRunOutcome<'a> {
         /// Cause-specific fields, when assigned.
         fields: Option<&'a BTreeMap<String, String>>,
         /// The source locus, when assigned.
-        locus: Option<&'a CallLocusRead>,
+        locus: Option<&'a CallLocusRecord>,
         /// The expression location, when assigned.
-        location: Option<&'a CallLocationRead>,
+        location: Option<&'a CallLocation>,
     },
     /// The claim was undefined for this reason.
     Undefined(&'a str),
-    /// Evaluation exhausted this counter.
-    Incomplete(&'a str),
+    /// Evaluation stopped at a limit.
+    Incomplete {
+        /// The limit's name.
+        limit: &'a str,
+        /// Its configured bound, for a limit a setting raises.
+        value: Option<&'a str>,
+        /// The setting that raises it, when one does.
+        setting: Option<&'a str>,
+    },
+    /// Evaluation stopped on a semantic family result, retaining its cause.
+    FamilyIncomplete {
+        /// The family catalog code.
+        code: &'a str,
+        /// The catalog cause assigned to the code.
+        cause: &'a str,
+        /// Catalog-defined cause fields.
+        fields: Option<&'a BTreeMap<String, String>>,
+        /// The source occurrence index, when supplied by the cause.
+        occurrence_index: Option<usize>,
+    },
 }
 
 /// The typed command-error document returned by the strict reader.
@@ -532,825 +610,6 @@ impl CommandErrorRecord {
     }
 }
 
-#[derive(Deserialize, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-enum Basis {
-    ClosedScope,
-    DecisiveWitness,
-    DecisiveCounterexample,
-    Unsettled,
-    Unavailable,
-}
-
-impl Basis {
-    fn as_str(&self) -> &'static str {
-        match self {
-            Self::ClosedScope => "closed-scope",
-            Self::DecisiveWitness => "decisive-witness",
-            Self::DecisiveCounterexample => "decisive-counterexample",
-            Self::Unsettled => "unsettled",
-            Self::Unavailable => "unavailable",
-        }
-    }
-
-    fn is_decisive(&self) -> bool {
-        matches!(self, Self::DecisiveWitness | Self::DecisiveCounterexample)
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Stage {
-    Compile,
-    Select,
-    Admit,
-    Evaluate,
-}
-
-impl Stage {
-    fn as_str(&self) -> &'static str {
-        match self {
-            Self::Compile => "compile",
-            Self::Select => "select",
-            Self::Admit => "admit",
-            Self::Evaluate => "evaluate",
-        }
-    }
-}
-
-#[derive(Deserialize, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-enum Category {
-    Success,
-    Violation,
-    Undefined,
-    Refusal,
-    Unsupported,
-    Incomplete,
-    Inconclusive,
-    InternalFailure,
-    Pending,
-    Indeterminate,
-}
-
-impl Category {
-    fn as_str(&self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Indeterminate => "indeterminate",
-            Self::Success => "success",
-            Self::Violation => "violation",
-            Self::Undefined => "undefined",
-            Self::Refusal => "refusal",
-            Self::Unsupported => "unsupported",
-            Self::Incomplete => "incomplete",
-            Self::Inconclusive => "inconclusive",
-            Self::InternalFailure => "internal-failure",
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CounterRead {
-    kind: String,
-    consumed: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AdmissionRead {
-    document_bytes: u64,
-    objects: u64,
-    values: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UsageRead {
-    admission: AdmissionRead,
-    evaluation_admissions: u64,
-    evaluation_consumed: Vec<CounterRead>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum OutcomeRead {
-    Completed {
-        value: ValueRead,
-    },
-    Refused {
-        code: String,
-        cause: String,
-        #[serde(default, deserialize_with = "present")]
-        fields: Option<BTreeMap<String, String>>,
-        #[serde(default, deserialize_with = "present")]
-        locus: Option<CallLocusRead>,
-        #[serde(default, deserialize_with = "present")]
-        location: Option<Box<CallLocationRead>>,
-    },
-    Undefined {
-        reason: String,
-    },
-    Incomplete {
-        limit: String,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum ValueRead {
-    Boolean { value: bool },
-    Integer { decimal: String },
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed read shape validates every field during deserialization"
-)]
-/// Decoded source locus attached to an evaluation refusal.
-pub struct CallLocusRead {
-    /// Authored path of the source that owns this span.
-    pub file: String,
-    /// The located source span.
-    pub span: SpanRead,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed read shape validates every field during deserialization"
-)]
-/// Decoded source span.
-pub struct SpanRead {
-    /// First position in the source region.
-    pub start: PositionRead,
-    /// Position after the source region.
-    pub end: PositionRead,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed read shape validates every field during deserialization"
-)]
-/// Decoded position in an authored source.
-pub struct PositionRead {
-    /// Zero-based byte offset.
-    pub byte: usize,
-    /// One-based line number.
-    pub line: usize,
-    /// One-based column number.
-    pub column: usize,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed read shape validates every field during deserialization"
-)]
-/// Decoded expression location within a declaration.
-pub struct CallLocationRead {
-    /// Declaration origin of the expression.
-    pub origin: CallOriginRead,
-    /// Child-index path within the origin.
-    pub path: Vec<usize>,
-}
-
-impl CallLocationRead {
-    /// The typed location this record restores.
-    fn typed(&self) -> filament_semantic_value::location::ExpressionLocation {
-        use filament_semantic_value::location::{
-            ExpressionLocation as Location, ExpressionOwner as Origin,
-        };
-        let origin = match &self.origin {
-            CallOriginRead::Body { function, index } => Origin::Body {
-                function: function.clone(),
-                index: *index,
-            },
-            CallOriginRead::Measure { function, index } => Origin::Measure {
-                function: function.clone(),
-                index: *index,
-            },
-            CallOriginRead::Expression => Origin::Expression,
-            CallOriginRead::TypeDeclaration { name } => {
-                Origin::TypeDeclaration { name: name.clone() }
-            }
-            CallOriginRead::StateClause { clause, index } => Origin::StateClause {
-                clause: clause.clone(),
-                index: *index,
-            },
-            CallOriginRead::ProtocolAttempt { protocol, attempt } => Origin::ProtocolAttempt {
-                protocol: *protocol,
-                attempt: *attempt,
-            },
-            CallOriginRead::ModelOperationClause {
-                operation,
-                clause,
-                position,
-            } => Origin::ModelOperationClause {
-                operation: operation.clone(),
-                kind: match clause.as_str() {
-                    "requires" => filament_semantic_value::location::OperationClauseKind::Requires,
-                    "ensures" => filament_semantic_value::location::OperationClauseKind::Ensures,
-                    _ => unreachable!("the native reader validates operation-clause origins"),
-                },
-                position: *position,
-            },
-        };
-        Location::at(origin, &self.path)
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed read shape validates every field during deserialization"
-)]
-/// Declaration origin of a decoded expression location.
-pub enum CallOriginRead {
-    /// Function body clause.
-    Body {
-        /// Function name.
-        function: String,
-        /// Body clause index.
-        index: usize,
-    },
-    /// Function measure clause.
-    Measure {
-        /// Function name.
-        function: String,
-        /// Measure clause index.
-        index: usize,
-    },
-    /// Standalone expression.
-    Expression,
-    /// Named type declaration.
-    TypeDeclaration {
-        /// Type name.
-        name: String,
-    },
-    /// State clause declaration.
-    StateClause {
-        /// State clause name.
-        clause: String,
-        /// Clause index.
-        index: usize,
-    },
-    /// Protocol attempt declaration.
-    ProtocolAttempt {
-        /// Protocol index.
-        protocol: usize,
-        /// Attempt index.
-        attempt: usize,
-    },
-    /// One of a model operation's kept `requires` or `ensures` clauses.
-    ModelOperationClause {
-        /// Operation declaration node identity.
-        operation: String,
-        /// `requires` or `ensures`.
-        clause: String,
-        /// Zero-based position in that clause list.
-        position: usize,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct InternalFaultRead {
-    stage: String,
-    invariant: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed read shape validates every field during deserialization"
-)]
-struct RefusalRead {
-    code: String,
-    #[serde(default, deserialize_with = "present")]
-    cause: Option<String>,
-    #[serde(default, deserialize_with = "fields_read")]
-    fields: Option<BTreeMap<String, String>>,
-    #[serde(default, deserialize_with = "present")]
-    message: Option<String>,
-    #[serde(default, deserialize_with = "present")]
-    locus: Option<RefusalLocusRead>,
-    #[serde(default, deserialize_with = "present")]
-    frame_witness: Option<FrameWitnessRead>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FrameWitnessRead {
-    code: String,
-    cause: String,
-    invocation: DocumentRefRead,
-    pre: DocumentRefRead,
-    post: DocumentRefRead,
-    population: String,
-    change: FrameChangeRead,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DocumentRefRead {
-    authority: String,
-    identity: String,
-}
-
-impl DocumentRefRead {
-    #[ix_trace_rs::string_edge]
-    fn typed(&self) -> DocumentRef {
-        DocumentRef {
-            authority: self.authority.clone(),
-            identity: self.identity.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DeclarationKeyRead {
-    package: String,
-    node: String,
-}
-
-impl DeclarationKeyRead {
-    fn typed(&self) -> DeclarationKey {
-        DeclarationKey {
-            package: self.package.clone(),
-            node: self.node.clone(),
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum FrameChangeRead {
-    FieldWrite {
-        object: String,
-        field: String,
-        modifies: Vec<DeclarationKeyRead>,
-    },
-    Created {
-        object: String,
-        type_name: DeclarationKeyRead,
-        creates: Vec<DeclarationKeyRead>,
-    },
-    Deleted {
-        object: String,
-        type_name: DeclarationKeyRead,
-        deletes: Vec<DeclarationKeyRead>,
-    },
-    Retyped {
-        object: String,
-        pre_type: DeclarationKeyRead,
-        post_type: DeclarationKeyRead,
-    },
-    Link {
-        relationship: DeclarationKeyRead,
-        difference: LinkDifferenceRead,
-        source: ObjectRefRead,
-        target: ObjectRefRead,
-        modifies: Vec<DeclarationKeyRead>,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum LinkDifferenceRead {
-    Added,
-    Removed,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ObjectRefRead {
-    population: String,
-    key: String,
-}
-
-impl ObjectRefRead {
-    fn typed(&self) -> SelectedObject {
-        SelectedObject {
-            population: self.population.clone(),
-            key: self.key.clone(),
-        }
-    }
-}
-
-impl FrameChangeRead {
-    fn typed(&self) -> FrameChange {
-        match self {
-            Self::FieldWrite {
-                object,
-                field,
-                modifies,
-            } => FrameChange::FieldWrite {
-                object: object.clone(),
-                field: field.clone(),
-                modifies: modifies.iter().map(DeclarationKeyRead::typed).collect(),
-            },
-            Self::Created {
-                object,
-                type_name,
-                creates,
-            } => FrameChange::Created {
-                object: object.clone(),
-                type_name: type_name.typed(),
-                creates: creates.iter().map(DeclarationKeyRead::typed).collect(),
-            },
-            Self::Deleted {
-                object,
-                type_name,
-                deletes,
-            } => FrameChange::Deleted {
-                object: object.clone(),
-                type_name: type_name.typed(),
-                deletes: deletes.iter().map(DeclarationKeyRead::typed).collect(),
-            },
-            Self::Retyped {
-                object,
-                pre_type,
-                post_type,
-            } => FrameChange::Retyped {
-                object: object.clone(),
-                pre_type: pre_type.typed(),
-                post_type: post_type.typed(),
-            },
-            Self::Link {
-                relationship,
-                difference,
-                source,
-                target,
-                modifies,
-            } => FrameChange::Link {
-                relationship: relationship.typed(),
-                difference: match difference {
-                    LinkDifferenceRead::Added => LinkDifference::Added,
-                    LinkDifferenceRead::Removed => LinkDifference::Removed,
-                },
-                source: source.typed(),
-                target: target.typed(),
-                modifies: modifies.iter().map(DeclarationKeyRead::typed).collect(),
-            },
-        }
-    }
-}
-
-impl FrameWitnessRead {
-    #[ix_trace_rs::string_edge]
-    fn typed(&self) -> Result<FrameWitness, NativeRunReadError> {
-        if self.code != "frame_violation" || self.cause != "unauthorized-change" {
-            return Err(NativeRunReadError::Invalid {
-                member: "disposition.refusal.frame_witness",
-                reason: "frame witness code or cause disagrees with catalog",
-            });
-        }
-        if let FrameChangeRead::Link { source, .. } = &self.change {
-            if source.population != self.population {
-                return Err(NativeRunReadError::Invalid {
-                    member: "disposition.refusal.frame_witness.population",
-                    reason: "link witness population is not its source end's population",
-                });
-            }
-        }
-        Ok(FrameWitness {
-            code: Code::FrameViolation,
-            cause: "unauthorized-change",
-            invocation: self.invocation.typed(),
-            pre: self.pre.typed(),
-            post: self.post.typed(),
-            population: self.population.clone(),
-            change: self.change.typed(),
-        })
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed read shape validates every field during deserialization"
-)]
-/// Decoded locus attached to a compile or selection refusal.
-pub enum RefusalLocusRead {
-    /// Region within an authored source.
-    Region {
-        /// Source identity.
-        source: SourceRefRead,
-        /// First byte of the region.
-        start: u64,
-        /// Byte after the region.
-        end: u64,
-    },
-    /// Source path and line-column span.
-    Located(LocatedRead),
-    /// Named occurrence.
-    Occurrence {
-        /// Occurrence identifier.
-        occurrence: String,
-    },
-    /// Pointer into an identified artifact.
-    Artifact {
-        /// Artifact identity.
-        identity: SourceRefRead,
-        /// Pointer within the artifact.
-        pointer: String,
-    },
-    /// A position in a caller-named input operand.
-    Input {
-        /// The operand exactly as the caller wrote it.
-        operand: String,
-        /// Member path relative to a directory operand, present as null when absent.
-        #[serde(default, deserialize_with = "present")]
-        member: Option<Option<String>>,
-        /// Pointer into the input, present as null when absent.
-        #[serde(default, deserialize_with = "present")]
-        pointer: Option<Option<String>>,
-    },
-    /// A member in a JSON input document.
-    Document {
-        /// Document identity, present as null when the caller supplied none.
-        #[serde(default, deserialize_with = "present")]
-        document: Option<Option<SourceRefRead>>,
-        /// Caller path, present as null when the caller supplied none.
-        #[serde(default, deserialize_with = "present")]
-        path: Option<Option<String>>,
-        /// Pointer to the failing member or object holding a missing member.
-        pointer: String,
-        /// Object identity, present as null when no snapshot object applies.
-        #[serde(default, deserialize_with = "present")]
-        object: Option<Option<DocumentObjectRead>>,
-        /// Failing member, present as null when none is named.
-        #[serde(default, deserialize_with = "present")]
-        member: Option<Option<String>>,
-    },
-}
-
-/// The two closed located forms: native bytes or imported coordinates.
-#[derive(Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum LocatedRead {
-    /// A native source span with real byte offsets and no imported URI.
-    Native {
-        /// Authored path.
-        file: String,
-        /// Native byte-bearing span.
-        span: SpanRead,
-    },
-    /// An imported origin, without any native label pair or byte offsets.
-    Imported {
-        /// Authored path.
-        file: String,
-        /// Exact admitted FCD source identity URI.
-        #[serde(rename = "sourceIdentity", deserialize_with = "source_identity_uri")]
-        source_identity: String,
-        /// Byte-free authored coordinates.
-        span: fsl_foundation::SourceCoordinates,
-    },
-}
-
-fn source_identity_uri<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<String, D::Error> {
-    let value = String::deserialize(deserializer)?;
-    if fsl_semantics::model::intake::is_source_identity_uri(&value) {
-        Ok(value)
-    } else {
-        Err(serde::de::Error::custom(
-            "an admitted FCD source identity URI",
-        ))
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(dead_code, reason = "the closed read shape validates document loci")]
-/// Decoded snapshot object identity in a document locus.
-pub struct DocumentObjectRead {
-    /// Model population name.
-    pub population: String,
-    /// Object key within the population.
-    pub key: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed read shape validates every field during deserialization"
-)]
-/// Decoded identity of an authored source.
-pub struct SourceRefRead {
-    /// Source authority.
-    pub authority: String,
-    /// Source identity.
-    pub identity: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DispositionRead {
-    stage: Stage,
-    category: Category,
-    #[serde(default, deserialize_with = "present")]
-    truth: Option<bool>,
-    #[serde(default, deserialize_with = "present")]
-    outcome: Option<OutcomeRead>,
-    #[serde(default, deserialize_with = "present")]
-    internal_fault: Option<InternalFaultRead>,
-    #[serde(default, deserialize_with = "present")]
-    refusal: Option<RefusalRead>,
-    #[serde(default, deserialize_with = "present")]
-    temporal: Option<serde_json::Value>,
-    #[serde(default, deserialize_with = "present")]
-    operation_contract: Option<OperationContractRead>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum OperationContractKindRead {
-    Requires,
-    Ensures,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OperationContractRead {
-    operation: DeclarationKeyRead,
-    name: String,
-    kind: OperationContractKindRead,
-    position: usize,
-    #[serde(default, deserialize_with = "present")]
-    artifact: Option<String>,
-    #[serde(default, deserialize_with = "present")]
-    span: Option<SpanRead>,
-    location: CallLocationRead,
-    member: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ModelLimitsRead {
-    #[serde(rename = "expansion.max_candidates")]
-    max_candidates: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ClauseRead {
-    format: String,
-    disposition: DispositionRead,
-    usage: UsageRead,
-    basis: Basis,
-    #[serde(default, deserialize_with = "present")]
-    witness: Option<RecordWire<Box<RawValue>>>,
-    #[serde(default, deserialize_with = "present")]
-    extraction: Option<serde_json::Value>,
-    #[serde(default, deserialize_with = "present")]
-    ledger: Option<serde_json::Value>,
-    #[serde(default, deserialize_with = "present")]
-    limits: Option<fsl_foundation::serde_object::Object<ModelLimitsRead>>,
-    axes: crate::OutcomeAxes,
-    #[serde(default, rename = "support")]
-    _support: Option<serde_json::Value>,
-    #[serde(default, rename = "late")]
-    _late: Option<serde_json::Value>,
-    #[serde(default, rename = "admitted_late")]
-    _admitted_late: Option<serde_json::Value>,
-    #[serde(default, rename = "result_identity")]
-    _result_identity: Option<String>,
-    #[serde(default, rename = "input_identity")]
-    _input_identity: Option<String>,
-    #[serde(default, rename = "relation")]
-    _relation: Option<serde_json::Value>,
-    #[serde(default, rename = "lineage")]
-    _lineage: Option<u64>,
-    #[serde(default, rename = "evidence_ledger")]
-    _evidence_ledger: Option<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed wire shape is validated during deserialization"
-)]
-struct ExtractionRead {
-    original: ExtractionOriginalRead,
-    body: ExtractionBodyRead,
-    binding: ExtractionBindingRead,
-    outcome: serde_json::Value,
-    map: ExtractionMapRead,
-    #[serde(default, deserialize_with = "present")]
-    original_regions: Option<Vec<ExtractionRegionRead>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed wire shape is validated during deserialization"
-)]
-struct ExtractionOriginalRead {
-    authority: String,
-    identity: String,
-    path: String,
-    bytes: Vec<u8>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed wire shape is validated during deserialization"
-)]
-struct ExtractionBodyRead {
-    authority: String,
-    identity: String,
-    document: String,
-    bytes: Vec<u8>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed wire shape is validated during deserialization"
-)]
-struct ExtractionBindingRead {
-    clause: String,
-    package: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed wire shape is validated during deserialization"
-)]
-struct ExtractionMapRead {
-    region: ExtractionSpanRead,
-    segments: Vec<ExtractionSegmentRead>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed wire shape is validated during deserialization"
-)]
-struct ExtractionSpanRead {
-    start: u64,
-    end: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed wire shape is validated during deserialization"
-)]
-struct ExtractionSegmentRead {
-    body_start: u64,
-    body_end: u64,
-    original_start: u64,
-    original_end: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed wire shape is validated during deserialization"
-)]
-struct ExtractionRegionRead {
-    start: ExtractionPositionRead,
-    end: ExtractionPositionRead,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-    dead_code,
-    reason = "the closed wire shape is validated during deserialization"
-)]
-struct ExtractionPositionRead {
-    byte: u64,
-    line: u64,
-    column: u64,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CommandErrorRead {
@@ -1362,39 +621,7 @@ struct CommandErrorRead {
     message: String,
     #[serde(rename = "details")]
     _details: Box<RawValue>,
-    basis: Basis,
-}
-
-/// A refusal record's `fields`: text members, and FR-645's `expected` list, which
-/// reads as its kinds joined by commas.
-fn fields_read<'de, D>(decoder: D) -> Result<Option<BTreeMap<String, String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Field {
-        Text(String),
-        List(Vec<String>),
-    }
-    let fields = BTreeMap::<String, Field>::deserialize(decoder)?;
-    Ok(Some(
-        fields
-            .into_iter()
-            .map(|(name, field)| match field {
-                Field::Text(text) => (name, text),
-                Field::List(kinds) => (name, kinds.join(",")),
-            })
-            .collect(),
-    ))
-}
-
-fn present<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(decoder).map(Some)
+    basis: SettlementBasis,
 }
 
 fn read_typed<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, NativeRunReadError> {
@@ -1405,6 +632,39 @@ fn read_typed<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, NativeR
             source: error.into_inner(),
         }
     })
+}
+
+/// FR-267 "Run identity wire": the claim `document` binds, refusing a claim
+/// of another role, a claim without its package and either member beside a
+/// compile-stage disposition.
+#[implements("FR-267-AC-40")]
+fn validate_run_identity(
+    document: &ClauseRunDocument,
+) -> Result<Option<OccurrenceKey>, NativeRunReadError> {
+    let invalid = |member, reason| NativeRunReadError::Invalid { member, reason };
+    if matches!(document.disposition.stage, Stage::Compile) {
+        let member = match (&document.package_id, &document.claim) {
+            (Some(_), _) => Some("package_id"),
+            (None, Some(_)) => Some("claim"),
+            (None, None) => None,
+        };
+        if let Some(member) = member {
+            return Err(invalid(
+                member,
+                "a compile-stage document names no package or claim",
+            ));
+        }
+    }
+    let Some(claim) = &document.claim else {
+        return Ok(None);
+    };
+    if document.package_id.is_none() {
+        return Err(invalid("claim", "a claim requires its package_id"));
+    }
+    claim
+        .claim_key()
+        .map(Some)
+        .ok_or_else(|| invalid("claim", "the occurrence role is `claim`"))
 }
 
 /// FR-096's kernel rows always carry a located record and these catalog
@@ -1450,8 +710,8 @@ fn kernel_causes(code: &str) -> Option<&'static [&'static str]> {
     }
 }
 
-fn validate_refused_outcome(outcome: &OutcomeRead) -> Result<(), NativeRunReadError> {
-    let OutcomeRead::Refused {
+fn validate_refused_outcome(outcome: &Outcome) -> Result<(), NativeRunReadError> {
+    let Outcome::Refused {
         code,
         cause,
         fields,
@@ -1499,7 +759,7 @@ fn validate_refused_outcome(outcome: &OutcomeRead) -> Result<(), NativeRunReadEr
 }
 
 #[ix_trace_rs::string_edge]
-fn validate_compile_limit(refusal: &RefusalRead) -> Result<(), NativeRunReadError> {
+fn validate_compile_limit(refusal: &RefusalRecord) -> Result<(), NativeRunReadError> {
     if refusal.code != "stage_limit_exceeded" {
         return Ok(());
     }
@@ -1511,8 +771,8 @@ fn validate_compile_limit(refusal: &RefusalRead) -> Result<(), NativeRunReadErro
     if fields.len() != 4 {
         return Err(invalid());
     }
-    let setting = fields
-        .get("setting")
+    let text = |name: &str| fields.get(name).and_then(FieldValue::text);
+    let setting = text("setting")
         .and_then(|name| {
             fsl_foundation::Setting::ALL
                 .iter()
@@ -1520,18 +780,16 @@ fn validate_compile_limit(refusal: &RefusalRead) -> Result<(), NativeRunReadErro
                 .find(|setting| setting.name() == name)
         })
         .ok_or_else(invalid)?;
-    let bound = fields
-        .get("bound")
+    let bound = text("bound")
         .and_then(|value| value.parse::<u64>().ok())
         .ok_or_else(invalid)?;
-    let actual = fields
-        .get("actual")
+    let actual = text("actual")
         .and_then(|value| value.parse::<u128>().ok())
         .ok_or_else(invalid)?;
-    if fields.get("kind").map(String::as_str) != Some(setting.kind().catalog_cause())
+    if text("kind") != Some(setting.kind().catalog_cause())
         || refusal.cause.as_deref() != Some(setting.kind().catalog_cause())
-        || fields.get("bound") != Some(&bound.to_string())
-        || fields.get("actual") != Some(&actual.to_string())
+        || text("bound") != Some(bound.to_string().as_str())
+        || text("actual") != Some(actual.to_string().as_str())
     {
         return Err(invalid());
     }
@@ -1550,8 +808,56 @@ fn catalog_category(code: &str) -> Option<&'static str> {
     )
 }
 
+/// The setting that raises the limit an `incomplete` outcome names (FSpec
+/// FR-352 "Members"), or `None` for a limit no setting raises.
+fn raising_setting(limit: &str) -> Option<&'static str> {
+    let expansion = ModelCheckLimit::MaxCandidates;
+    if limit == expansion.as_str() {
+        return Some(expansion.setting());
+    }
+    filament_exact::LimitKind::ALL
+        .into_iter()
+        .chain([filament_exact::LimitKind::LiveOccurrences])
+        .find(|counter| AccountingLimits::limit_field(*counter) == limit)
+        .map(AccountingLimits::setting_name)
+}
+
+/// An `incomplete` outcome carries `value` and `setting` exactly when its
+/// limit is one a setting raises.
+#[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
+fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunReadError> {
+    let Some(Outcome::Incomplete {
+        limit,
+        value,
+        setting,
+    }) = outcome
+    else {
+        return Ok(());
+    };
+    let invalid = |member, reason| Err(NativeRunReadError::Invalid { member, reason });
+    let expected = raising_setting(limit);
+    if setting.as_deref() != expected {
+        return invalid(
+            "disposition.outcome.setting",
+            "setting is the one that raises the limit, absent when none does",
+        );
+    }
+    let canonical = value.as_ref().is_some_and(|value| {
+        value
+            .parse::<u64>()
+            .is_ok_and(|bound| bound.to_string() == *value)
+    });
+    if value.is_some() != expected.is_some() || (value.is_some() && !canonical) {
+        return invalid(
+            "disposition.outcome.value",
+            "value is the bound as a decimal string, present with setting",
+        );
+    }
+    Ok(())
+}
+
 #[ix_trace_rs::string_edge]
-fn validate_disposition(value: &DispositionRead) -> Result<(), NativeRunReadError> {
+fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
     let invalid = |member, reason| NativeRunReadError::Invalid { member, reason };
     temporal::refuse_temporal_only_outcome(value.outcome.as_ref())?;
     if let Some(refusal) = &value.refusal {
@@ -1562,18 +868,18 @@ fn validate_disposition(value: &DispositionRead) -> Result<(), NativeRunReadErro
     if let Some(contract) = &value.operation_contract {
         let declaration = contract.operation.typed();
         let (kind, member) = match contract.kind {
-            OperationContractKindRead::Requires => ("requires", "pre"),
-            OperationContractKindRead::Ensures => ("ensures", "post"),
+            OperationClause::Requires => (OperationClause::Requires, "pre"),
+            OperationClause::Ensures => (OperationClause::Ensures, "post"),
         };
         let expected_member = format!("Operation.{member}[{}]", contract.position);
         let origin_matches = matches!(
             &contract.location.origin,
-            CallOriginRead::ModelOperationClause {
+            CallOrigin::ModelOperationClause {
                 operation,
                 clause,
                 position,
             } if operation == &declaration.node
-                && clause == kind
+                && *clause == kind
                 && *position == contract.position
                 && contract.location.path.is_empty()
         );
@@ -1587,14 +893,14 @@ fn validate_disposition(value: &DispositionRead) -> Result<(), NativeRunReadErro
             || declaration.node.is_empty()
             || !matches!(
                 contract.kind,
-                OperationContractKindRead::Requires | OperationContractKindRead::Ensures
+                OperationClause::Requires | OperationClause::Ensures
             )
             || contract.member != expected_member
             || !origin_matches
             || !matches!(
                 value.outcome,
-                Some(OutcomeRead::Completed {
-                    value: ValueRead::Boolean { value: false }
+                Some(Outcome::Completed {
+                    value: OutcomeValue::Boolean { value: false }
                 })
             )
         {
@@ -1705,8 +1011,8 @@ fn validate_disposition(value: &DispositionRead) -> Result<(), NativeRunReadErro
                 ));
             }
             let completed = match &value.outcome {
-                Some(OutcomeRead::Completed {
-                    value: ValueRead::Boolean { value },
+                Some(Outcome::Completed {
+                    value: OutcomeValue::Boolean { value },
                 }) => Some(*value),
                 _ => None,
             };
@@ -1753,7 +1059,7 @@ fn validate_disposition(value: &DispositionRead) -> Result<(), NativeRunReadErro
             }
         }
         (Stage::Evaluate, Category::Undefined) => {
-            if !matches!(value.outcome.as_ref(), Some(OutcomeRead::Undefined { .. }))
+            if !matches!(value.outcome.as_ref(), Some(Outcome::Undefined { .. }))
                 || value.internal_fault.is_some()
                 || value.refusal.is_some()
                 || value.truth.is_some()
@@ -1781,14 +1087,15 @@ fn validate_disposition(value: &DispositionRead) -> Result<(), NativeRunReadErro
                             .fields
                             .as_ref()
                             .and_then(|fields| fields.get("reason"))
+                            .and_then(FieldValue::text)
                             .is_some_and(|reason| {
-                                super::clause::TRACE_REFUSAL_REASONS.contains(&reason.as_str())
+                                super::clause::TRACE_REFUSAL_REASONS.contains(&reason)
                             })
                 });
             if trace_refusal {
                 return Ok(());
             }
-            if !matches!(value.outcome.as_ref(), Some(OutcomeRead::Refused { .. }))
+            if !matches!(value.outcome.as_ref(), Some(Outcome::Refused { .. }))
                 || value.internal_fault.is_some()
                 || value.refusal.is_some()
                 || value.truth.is_some()
@@ -1799,7 +1106,7 @@ fn validate_disposition(value: &DispositionRead) -> Result<(), NativeRunReadErro
                 ));
             }
             validate_refused_outcome(value.outcome.as_ref().expect("checked above"))?;
-            if let Some(OutcomeRead::Refused { code, .. }) = value.outcome.as_ref() {
+            if let Some(Outcome::Refused { code, .. }) = value.outcome.as_ref() {
                 if catalog_category(code) != Some(value.category.as_str()) {
                     return Err(invalid(
                         "disposition.category",
@@ -1811,7 +1118,11 @@ fn validate_disposition(value: &DispositionRead) -> Result<(), NativeRunReadErro
         (Stage::Evaluate, Category::Incomplete) => {
             if !matches!(
                 value.outcome.as_ref(),
-                Some(OutcomeRead::Incomplete { .. } | OutcomeRead::Refused { .. })
+                Some(
+                    Outcome::Incomplete { .. }
+                        | Outcome::Refused { .. }
+                        | Outcome::FamilyIncomplete { .. }
+                )
             ) || value.internal_fault.is_some()
                 || value.refusal.is_some()
                 || value.truth.is_some()
@@ -1822,12 +1133,29 @@ fn validate_disposition(value: &DispositionRead) -> Result<(), NativeRunReadErro
                 ));
             }
             if let Some(outcome) = value.outcome.as_ref() {
-                validate_refused_outcome(outcome)?;
-                if let OutcomeRead::Refused { code, .. } = outcome {
-                    if catalog_category(code) != Some(value.category.as_str()) {
+                match outcome {
+                    Outcome::Refused { code, .. } => {
+                        validate_refused_outcome(outcome)?;
+                        if catalog_category(code) != Some(value.category.as_str()) {
+                            return Err(invalid(
+                                "disposition.category",
+                                "category disagrees with outcome catalog code",
+                            ));
+                        }
+                    }
+                    Outcome::FamilyIncomplete { code, .. } => {
+                        if catalog_category(code) != Some(value.category.as_str()) {
+                            return Err(invalid(
+                                "disposition.category",
+                                "category disagrees with outcome catalog code",
+                            ));
+                        }
+                    }
+                    Outcome::Incomplete { .. } => {}
+                    _ => {
                         return Err(invalid(
-                            "disposition.category",
-                            "category disagrees with outcome catalog code",
+                            "disposition.outcome",
+                            "incomplete needs its FR-100 outcome",
                         ));
                     }
                 }
@@ -1843,16 +1171,16 @@ fn validate_disposition(value: &DispositionRead) -> Result<(), NativeRunReadErro
     Ok(())
 }
 
-fn validate_refusal_locus(value: &RefusalLocusRead) -> Result<(), NativeRunReadError> {
+fn validate_refusal_locus(value: &RefusalLocus) -> Result<(), NativeRunReadError> {
     let invalid = || NativeRunReadError::Invalid {
         member: "disposition.refusal.locus",
         reason: "a closed refusal locus with an RFC 6901 pointer",
     };
-    let valid_identity = |identity: &SourceRefRead| {
+    let valid_identity = |identity: &SourceRef| {
         !identity.authority.trim().is_empty() && !identity.identity.trim().is_empty()
     };
     match value {
-        RefusalLocusRead::Artifact { identity, pointer } => {
+        RefusalLocus::Artifact { identity, pointer } => {
             if !valid_identity(identity)
                 || pointer
                     .parse::<fsl_foundation::diagnostic::JsonPointer>()
@@ -1861,7 +1189,7 @@ fn validate_refusal_locus(value: &RefusalLocusRead) -> Result<(), NativeRunReadE
                 return Err(invalid());
             }
         }
-        RefusalLocusRead::Input {
+        RefusalLocus::Input {
             operand: _,
             member,
             pointer,
@@ -1880,7 +1208,7 @@ fn validate_refusal_locus(value: &RefusalLocusRead) -> Result<(), NativeRunReadE
                 return Err(invalid());
             }
         }
-        RefusalLocusRead::Document {
+        RefusalLocus::Document {
             document,
             path,
             pointer,
@@ -1901,12 +1229,12 @@ fn validate_refusal_locus(value: &RefusalLocusRead) -> Result<(), NativeRunReadE
                 return Err(invalid());
             }
         }
-        RefusalLocusRead::Region { source, .. } => {
+        RefusalLocus::Region { source, .. } => {
             if !valid_identity(source) {
                 return Err(invalid());
             }
         }
-        RefusalLocusRead::Located(LocatedRead::Native { span, .. }) => {
+        RefusalLocus::Located(Located::Native { span, .. }) => {
             if [
                 span.start.line,
                 span.start.column,
@@ -1918,15 +1246,14 @@ fn validate_refusal_locus(value: &RefusalLocusRead) -> Result<(), NativeRunReadE
                 return Err(invalid());
             }
         }
-        RefusalLocusRead::Located(LocatedRead::Imported { .. })
-        | RefusalLocusRead::Occurrence { .. } => {}
+        RefusalLocus::Located(Located::Imported { .. }) | RefusalLocus::Occurrence { .. } => {}
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod refusal_locus_tests {
-    use super::{read_native_run_result, NativeRunResult, RefusalLocusRead};
+    use super::{read_native_run_result, NativeRunResult, RefusalLocus};
     use crate::outcome::{DocumentObjectLocus, OutcomeLocus};
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
@@ -1973,7 +1300,7 @@ mod refusal_locus_tests {
     #[test]
     #[trace("TC-3081", "FR-267-AC-33")]
     fn imported_loci_and_native_controls_preserve_distinct_wire_forms() {
-        use super::{read_outcome_diagnostics, LocatedRead, NativeRunLimits};
+        use super::{read_outcome_diagnostics, Located, NativeRunLimits};
         for identity in [
             "ix://example/Invoice:Model_V1",
             "ix://example/invoice:model_v1",
@@ -1994,7 +1321,7 @@ mod refusal_locus_tests {
                 panic!("a clause record")
             };
             assert!(
-                matches!(record.refusal_locus(),Some(RefusalLocusRead::Located(LocatedRead::Imported{file,source_identity,span})) if file=="Invoice.model" && source_identity==identity && span.start.line.get()==17 && span.end.line.get()==21 && span.end.column.get()==14)
+                matches!(record.refusal_locus(),Some(RefusalLocus::Located(Located::Imported{file,source_identity,span})) if file=="Invoice.model" && source_identity==identity && span.start.line.get()==17 && span.end.line.get()==21 && span.end.column.get()==14)
             );
             let decoded = read_outcome_diagnostics(
                 &serde_json::to_vec(&diagnostic_document(wire)).unwrap(),
@@ -2002,7 +1329,7 @@ mod refusal_locus_tests {
             )
             .unwrap();
             assert!(
-                matches!(decoded[0].locus(),Some(RefusalLocusRead::Located(LocatedRead::Imported{source_identity,..})) if source_identity==identity)
+                matches!(decoded[0].locus(),Some(RefusalLocus::Located(Located::Imported{source_identity,..})) if source_identity==identity)
             );
         }
         let native = OutcomeLocus::Located {
@@ -2029,7 +1356,7 @@ mod refusal_locus_tests {
             panic!("a clause record")
         };
         assert!(
-            matches!(record.refusal_locus(),Some(RefusalLocusRead::Located(LocatedRead::Native{span,..})) if span.start.byte==14 && span.end.byte==18)
+            matches!(record.refusal_locus(),Some(RefusalLocus::Located(Located::Native{span,..})) if span.start.byte==14 && span.end.byte==18)
         );
         let decoded = read_outcome_diagnostics(
             &serde_json::to_vec(&diagnostic_document(wire)).unwrap(),
@@ -2037,7 +1364,7 @@ mod refusal_locus_tests {
         )
         .unwrap();
         assert!(
-            matches!(decoded[0].locus(),Some(RefusalLocusRead::Located(LocatedRead::Native{span,..})) if span.start.byte==14)
+            matches!(decoded[0].locus(),Some(RefusalLocus::Located(Located::Native{span,..})) if span.start.byte==14)
         );
     }
 
@@ -2202,7 +1529,7 @@ mod refusal_locus_tests {
         };
         assert!(matches!(
             record.refusal_locus(),
-            Some(RefusalLocusRead::Document {
+            Some(RefusalLocus::Document {
                 document: Some(None),
                 path: Some(Some(path)),
                 pointer,
@@ -2234,7 +1561,7 @@ mod refusal_locus_tests {
         };
         assert!(matches!(
             record.refusal_locus(),
-            Some(RefusalLocusRead::Artifact { .. })
+            Some(RefusalLocus::Artifact { .. })
         ));
 
         let legacy = json!({
@@ -2265,7 +1592,7 @@ mod refusal_locus_tests {
         };
         assert!(matches!(
             record.refusal_locus(),
-            Some(RefusalLocusRead::Input {
+            Some(RefusalLocus::Input {
                 operand,
                 member: Some(Some(member)),
                 pointer: Some(None),
@@ -2282,7 +1609,7 @@ mod refusal_locus_tests {
         };
         assert!(matches!(
             record.refusal_locus(),
-            Some(RefusalLocusRead::Input {
+            Some(RefusalLocus::Input {
                 operand,
                 member: Some(None),
                 pointer: Some(None),
@@ -2319,7 +1646,44 @@ mod refusal_locus_tests {
     }
 }
 
+/// Whether `details` holds the `message`, `source`, `span` and `upstream`
+/// members a run's edition diagnostic carries beside `phase`, `code` and
+/// `path`.
+#[implements("FR-267-AC-37")]
+fn is_edition_literal_diagnostic(details: &NodeRef<'_>) -> bool {
+    let is_string =
+        |node: Option<NodeRef<'_>>| node.is_some_and(|node| matches!(node.node(), Node::String(_)));
+    let is_closed_object = |node: &NodeRef<'_>, len: usize| matches!(node.node(), Node::Object(members) if members.len() == len);
+    let is_position = |node: Option<NodeRef<'_>>| {
+        node.is_some_and(|position| {
+            is_closed_object(&position, 3)
+                && ["byte", "line", "column"].into_iter().all(|name| {
+                    matches!(
+                        position.get(name).map(|node| node.node()),
+                        Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()
+                    )
+                })
+        })
+    };
+    is_string(details.get("message"))
+        && details.get("source").is_some_and(|source| {
+            is_closed_object(&source, 2)
+                && is_string(source.get("authority"))
+                && is_string(source.get("identity"))
+        })
+        && details.get("span").is_some_and(|span| {
+            is_closed_object(&span, 2)
+                && is_position(span.get("start"))
+                && is_position(span.get("end"))
+        })
+        && details
+            .get("upstream")
+            .is_some_and(|upstream| matches!(upstream.node(), Node::Null))
+}
+
 /// FR-100's command refusal table fixes these rows' cause and detail shapes.
+#[implements("FR-267-AC-35")]
+#[implements("FR-267-AC-37")]
 #[ix_trace_rs::string_edge]
 fn validate_command_details(
     document: &CommandErrorRead,
@@ -2363,10 +1727,18 @@ fn validate_command_details(
     };
     match code {
         Code::UnknownEdition => {
-            if document.stage != "profile" || document.cause.is_some() {
-                return Err(invalid("cause", "unknown_edition has no cause at profile"));
+            if document.stage != "profile"
+                || document.cause.as_deref() != Some("unsupported-selection")
+            {
+                return Err(invalid(
+                    "cause",
+                    "unknown_edition is unsupported-selection at profile",
+                ));
             }
-            if string("phase") != Some("profile")
+            // Two closed forms: a replay recompile writes `phase`, `code` and
+            // `path`; a run writes the whole diagnostic at the edition literal.
+            if !(len == 3 || (len == 7 && is_edition_literal_diagnostic(&details)))
+                || string("phase") != Some("profile")
                 || string("code") != Some("unknown_edition")
                 || string("path").is_none()
             {
@@ -2376,24 +1748,91 @@ fn validate_command_details(
                 ));
             }
         }
-        Code::MissingDeclaration | Code::UnsupportedConstruct if document.stage == "call" => {
+        Code::MissingDeclaration if document.stage == "call" => {
             if document.cause.is_some() {
                 return Err(invalid("cause", "call selection refusal has no cause"));
             }
-            if len != 1 || string("function").is_none() {
-                return Err(invalid("details", "call selection needs function"));
+            let function = len == 1 && string("function").is_some();
+            let claim = details.get("claim").is_some_and(|claim| {
+                let Node::Object(claim_members) = claim.node() else {
+                    return false;
+                };
+                let occurrence_is_valid = claim.get("occurrence").is_some_and(|occurrence| {
+                    let Node::Object(members) = occurrence.node() else {
+                        return false;
+                    };
+                    members.len() == 2
+                        && occurrence.get("role").is_some_and(
+                            |role| matches!(role.node(), Node::String(value) if !value.is_empty()),
+                        )
+                        && matches!(
+                            occurrence.get("ordinal").map(|node| node.node()),
+                            Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()
+                        )
+                });
+                claim_members.len() == 2
+                    && claim.get("node").is_some_and(is_node_key_wire)
+                    && occurrence_is_valid
+            });
+            if !function && !(len == 1 && claim) {
+                return Err(invalid(
+                    "details",
+                    "call selection needs function or a closed claim",
+                ));
+            }
+        }
+        Code::UnsupportedConstruct if document.stage == "call" => {
+            if document.cause.is_some() {
+                return Err(invalid("cause", "call unsupported construct has no cause"));
+            }
+            let valid = (len == 1 && string("function").is_some())
+                || (len == 1 && unsigned("position").is_some())
+                || len == 0;
+            if !valid {
+                return Err(invalid(
+                    "details",
+                    "call unsupported construct needs function, position, or empty details",
+                ));
             }
         }
         Code::InvalidRuntimeInput if document.stage == "call" => {
-            if document.cause.is_some() {
-                return Err(invalid("cause", "call argument refusal has no cause"));
-            }
             let parameter = string("parameter");
             let position = unsigned("position");
-            if len != 1 || (parameter.is_some() == position.is_some()) {
+            let argument_causes = [
+                "invalid-value",
+                "wrong-value-kind",
+                "missing-member",
+                "unknown-member",
+                "duplicate-member",
+                "wrong-role-mapping",
+            ];
+            let has_argument_details = {
+                let constraint = string("constraint");
+                let keyword = string("keyword");
+                let bound = string("bound");
+                position.is_some()
+                    && string("path").is_some()
+                    && ((len == 2 && constraint.is_none() && keyword.is_none() && bound.is_none())
+                        || (len == 5
+                            && constraint.is_some()
+                            && matches!(keyword, Some("min" | "max"))
+                            && bound.is_some()))
+            };
+            let cause = document.cause.as_deref();
+            let source_not_supplied =
+                cause == Some("missing-member") && len == 1 && string("field") == Some("sources");
+            let object_environment = cause == Some("wrong-value-kind")
+                && len == 2
+                && string("object").is_some()
+                && string("field").is_some();
+            let argument =
+                cause.is_some_and(|cause| argument_causes.contains(&cause)) && has_argument_details;
+            let legacy_argument =
+                cause.is_none() && len == 1 && (parameter.is_some() ^ position.is_some());
+            if !(source_not_supplied || object_environment || argument || legacy_argument) {
                 return Err(invalid(
                     "details",
-                    "call argument needs parameter or position",
+                    "call refusal details do not match their cause",
                 ));
             }
         }
@@ -2497,6 +1936,47 @@ fn validate_command_details(
     Ok(())
 }
 
+/// FR-331's claim locus carries a structural NodeKey wire value.
+#[implements("FR-267-AC-35")]
+fn is_node_key_wire(root: NodeRef<'_>) -> bool {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let Node::Object(members) = node.node() else {
+            return false;
+        };
+        if members.len() != 3
+            || !node.get("package").is_some_and(
+                |package| matches!(package.node(), Node::String(value) if !value.is_empty()),
+            )
+            || !matches!(
+                node.get("ordinal").map(|ordinal| ordinal.node()),
+                Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()
+            )
+        {
+            return false;
+        }
+        let Some(path) = node.get("path") else {
+            return false;
+        };
+        let Node::Array(segments) = path.node() else {
+            return false;
+        };
+        let mut found_segment = false;
+        for segment in segments {
+            found_segment = true;
+            match segment.node() {
+                Node::String(value) if !value.is_empty() => {}
+                Node::Object(_) => pending.push(segment),
+                _ => return false,
+            }
+        }
+        if !found_segment {
+            return false;
+        }
+    }
+    true
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ImportedCommandDetails {
@@ -2586,6 +2066,17 @@ impl Encode for WitnessSplice<'_> {
     }
 }
 
+/// The clause-run document `bytes` holds, decoded as the one declared type and
+/// written again, canonically.
+#[cfg(test)]
+pub(crate) fn reencode_clause_document(bytes: &[u8]) -> Vec<u8> {
+    let document: ClauseRunDocument =
+        serde_json::from_slice(bytes).expect("the declared type reads the writer's bytes");
+    let json = serde_json::to_vec(&document).expect("the declared type writes");
+    let parsed = quire_canonical::read(&json, u64::MAX).expect("canonical read");
+    quire_canonical::to_vec(&parsed.root(), Limits::new(u64::MAX)).expect("canonical write")
+}
+
 /// Read the exact `/2` identifier before choosing the closed clause-run or
 /// command-error shape. No other format is inferred from its payload.
 #[ix_trace_rs::string_edge]
@@ -2601,7 +2092,7 @@ pub struct OutcomeDiagnosticRead {
     #[serde(default, deserialize_with = "present")]
     cause: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
-    locus: Option<Option<RefusalLocusRead>>,
+    locus: Option<Option<RefusalLocus>>,
     message: String,
     #[serde(default, rename = "details", deserialize_with = "present")]
     _details: Option<Option<Box<RawValue>>>,
@@ -2629,7 +2120,7 @@ impl OutcomeDiagnosticRead {
         self.cause.as_ref().and_then(Option::as_deref)
     }
     /// The strictly decoded locus, absent when written as null.
-    pub fn locus(&self) -> Option<&RefusalLocusRead> {
+    pub fn locus(&self) -> Option<&RefusalLocus> {
         self.locus.as_ref().and_then(Option::as_ref)
     }
     /// The original human-readable message.
@@ -2646,6 +2137,7 @@ impl OutcomeDiagnosticRead {
 /// # Errors
 /// Existing codec errors identify malformed format/diagnostic/locus data or
 /// an exhausted reader bound. No partial diagnostic list is returned.
+#[ix_trace_rs::string_edge]
 pub fn read_outcome_diagnostics(
     bytes: &[u8],
     limits: NativeRunLimits,
@@ -2654,7 +2146,7 @@ pub fn read_outcome_diagnostics(
     let tree =
         match quire_canonical::read_with_reservation(bytes, limits.max_input_bytes, &mut budget) {
             Err(quire_canonical::ReadError::ReservationDenied { .. }) => {
-                return Err(budget.denied())
+                return Err(budget.denied());
             }
             other => other?,
         };
@@ -2741,29 +2233,19 @@ pub fn read_outcome_diagnostics(
 /// working-byte bounds. An over-long input is refused before it is decoded;
 /// a growth past the working bound is refused before it happens, with no
 /// partial result.
+#[implements("FR-267-AC-17")]
 #[ix_trace_rs::string_edge]
 pub fn read_native_run_result_bounded(
     bytes: &[u8],
     limits: NativeRunLimits,
 ) -> Result<NativeRunResult, NativeRunReadError> {
     let mut budget = WorkingBudget::new(limits.max_working_bytes);
-    let tree =
-        match quire_canonical::read_with_reservation(bytes, limits.max_input_bytes, &mut budget) {
-            Err(quire_canonical::ReadError::ReservationDenied { .. }) => {
-                return Err(budget.denied());
-            }
-            other => other?,
-        };
+    let tree = label::open_tree(bytes, limits, &mut budget)?;
     let root = tree.root();
-    let format = root
-        .get("format")
-        .and_then(|node| match node.node() {
-            Node::String(value) => Some(value),
-            _ => None,
-        })
-        .unwrap_or("<missing>");
-    if format != WireFormat::RunResult.as_str() {
-        return Err(NativeRunReadError::UnsupportedFormat(format.to_owned()));
+    let found = label::root_label(&tree);
+    let format = found.as_str();
+    if WireFormat::RunResult.admit(format).is_err() {
+        return Err(NativeRunReadError::UnsupportedFormat(found));
     }
     // FSpec FR-352: the two record forms are told apart by which of
     // `analysis` and `disposition` is present, never by other content.
@@ -2798,9 +2280,10 @@ pub fn read_native_run_result_bounded(
             .canonical(&splice)
             .map_err(|_| budget.copy_failure("witness", "cannot traverse witness document"))?;
         budget.charge(u64::try_from(shallow.len()).unwrap_or(u64::MAX))?;
-        let document: ClauseRead = read_typed(&shallow)?;
+        validate_extraction(root.get("extraction"))?;
+        let document: ClauseRunDocument = read_typed(&shallow)?;
         if let Some(limits) = &document.limits {
-            let value = &limits.0.max_candidates;
+            let value = &limits.max_candidates;
             if !value.parse::<u64>().ok().is_some_and(|count| {
                 (1..=9_007_199_254_740_991).contains(&count) && count.to_string() == *value
             }) {
@@ -2809,14 +2292,6 @@ pub fn read_native_run_result_bounded(
                     reason: "a canonical positive Count string",
                 });
             }
-        }
-        if let Some(extraction) = &document.extraction {
-            let _: ExtractionRead = serde_json::from_value(extraction.clone()).map_err(|_| {
-                NativeRunReadError::Invalid {
-                    member: "extraction",
-                    reason: "a closed native extraction record",
-                }
-            })?;
         }
         let deciding_element = splice
             .element
@@ -2831,9 +2306,6 @@ pub fn read_native_run_result_bounded(
                 })
             })
             .transpose()?;
-        if document.format != format {
-            return Err(NativeRunReadError::UnsupportedFormat(document.format));
-        }
         if let Some(ledger) = &document.ledger {
             let invalid = |_| NativeRunReadError::Invalid {
                 member: "ledger",
@@ -2845,8 +2317,8 @@ pub fn read_native_run_result_bounded(
         if let Some(value) = &document.disposition.temporal {
             let record = temporal::decode(value)?;
             let counterexample = match &record {
-                TemporalRecord::Violated { counterexample, .. } => Some(counterexample),
-                TemporalRecord::Undefined { counterexample, .. } => counterexample.as_ref(),
+                TemporalRecord::Violated { counterexample, .. }
+                | TemporalRecord::Undefined { counterexample, .. } => Some(counterexample),
                 _ => None,
             };
             if counterexample.is_some_and(|counterexample| {
@@ -2863,11 +2335,14 @@ pub fn read_native_run_result_bounded(
                 &document.basis,
                 document.witness.is_some(),
             )?;
+            validate_limit_outcome(document.disposition.outcome.as_ref())?;
+            let claim = validate_run_identity(&document)?;
             return Ok(NativeRunResult::Clause(Box::new(ClauseRunRecord(
                 document,
                 deciding_element,
                 None,
                 Some(record),
+                claim,
             ))));
         }
         if document.basis.is_decisive() != document.witness.is_some() {
@@ -2880,15 +2355,17 @@ pub fn read_native_run_result_bounded(
             witness.validate_state()?;
         }
         validate_disposition(&document.disposition)?;
+        validate_limit_outcome(document.disposition.outcome.as_ref())?;
         let frame_witness = document
             .disposition
             .refusal
             .as_ref()
             .and_then(|refusal| refusal.frame_witness.as_ref())
-            .map(FrameWitnessRead::typed)
+            .map(FrameWitnessRecord::typed)
             .transpose()?;
         if frame_witness.is_some()
-            && (!matches!(document.basis, Basis::ClosedScope) || document.witness.is_some())
+            && (!matches!(document.basis, SettlementBasis::ClosedScope)
+                || document.witness.is_some())
         {
             return Err(NativeRunReadError::Invalid {
                 member: "basis",
@@ -2912,20 +2389,24 @@ pub fn read_native_run_result_bounded(
         if (verdict
             && !matches!(
                 document.basis,
-                Basis::ClosedScope | Basis::DecisiveWitness | Basis::DecisiveCounterexample
+                SettlementBasis::ClosedScope
+                    | SettlementBasis::DecisiveWitness
+                    | SettlementBasis::DecisiveCounterexample
             ))
-            || (!verdict && !matches!(document.basis, Basis::Unavailable))
+            || (!verdict && !matches!(document.basis, SettlementBasis::Unavailable))
         {
             return Err(NativeRunReadError::Invalid {
                 member: "basis",
                 reason: "basis disagrees with disposition",
             });
         }
+        let claim = validate_run_identity(&document)?;
         Ok(NativeRunResult::Clause(Box::new(ClauseRunRecord(
             document,
             deciding_element,
             frame_witness,
             None,
+            claim,
         ))))
     } else {
         let shallow = budget.canonical(&DetailSplice(&tree)).map_err(|_| {
@@ -2936,7 +2417,7 @@ pub fn read_native_run_result_bounded(
         if document.format != format {
             return Err(NativeRunReadError::UnsupportedFormat(document.format));
         }
-        if !matches!(document.basis, Basis::Unavailable) {
+        if !matches!(document.basis, SettlementBasis::Unavailable) {
             return Err(NativeRunReadError::Invalid {
                 member: "basis",
                 reason: "command errors use unavailable",
@@ -2959,501 +2440,143 @@ pub fn read_native_run_result_bounded(
     }
 }
 
-#[derive(Serialize)]
-struct CounterUsage {
-    kind: &'static str,
-    consumed: u64,
-}
+#[cfg(test)]
+mod family_incomplete_call_wire_tests {
+    use super::{
+        read_native_run_result, write_clause_run_result, NativeRunOutcome, NativeRunResult,
+    };
+    use crate::proof_result::SettlementBasis;
+    use crate::spine::{
+        CallIncomplete, CallOutcome, CallRefusal, ClauseDisposition, ClauseRunReport,
+        ClauseRunUsage,
+    };
+    use filament_exact::{ChargePoint, Incomplete, LimitKind};
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
 
-#[derive(Serialize)]
-struct Usage {
-    admission: AdmissionUsage,
-    evaluation_admissions: u64,
-    evaluation_consumed: Vec<CounterUsage>,
-}
+    fn report(disposition: ClauseDisposition) -> ClauseRunReport {
+        ClauseRunReport {
+            binding: None,
+            disposition,
+            usage: ClauseRunUsage::default(),
+            basis: SettlementBasis::Unavailable,
+            witness: None,
+            state_clause_counterexample: None,
+            frame_field_values: None,
+            consequent_source_events: Default::default(),
+            ledger: None,
+            finite_window: None,
+            counterexample: None,
+            decisive: None,
+            authenticated_temporal_selection: None,
+            refused_at: None,
+        }
+    }
 
-#[derive(Serialize)]
-struct AdmissionUsage {
-    document_bytes: u64,
-    objects: u64,
-    values: u64,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum Outcome {
-    Completed {
-        value: ValueWire,
-    },
-    Refused {
-        code: &'static str,
-        cause: &'static str,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        fields: Option<BTreeMap<&'static str, String>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        locus: Option<CallLocusWire>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        location: Option<CallLocationWire>,
-    },
-    Undefined {
-        reason: &'static str,
-    },
-    Incomplete {
-        limit: &'static str,
-    },
-}
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum ValueWire {
-    Boolean { value: bool },
-    Integer { decimal: String },
-}
-
-#[derive(Serialize)]
-struct CallLocusWire {
-    file: String,
-    span: LocatedSpan,
-}
-
-#[derive(Serialize)]
-struct CallLocationWire {
-    origin: CallOriginWire,
-    path: Vec<usize>,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-enum CallOriginWire {
-    Body {
-        function: String,
-        index: usize,
-    },
-    Measure {
-        function: String,
-        index: usize,
-    },
-    Expression,
-    TypeDeclaration {
-        name: String,
-    },
-    StateClause {
-        clause: String,
-        index: usize,
-    },
-    ProtocolAttempt {
-        protocol: usize,
-        attempt: usize,
-    },
-    ModelOperationClause {
-        operation: String,
-        clause: &'static str,
-        position: usize,
-    },
-}
-
-impl From<&filament_semantic_value::location::ExpressionLocation> for CallLocationWire {
-    fn from(location: &filament_semantic_value::location::ExpressionLocation) -> Self {
-        use filament_semantic_value::location::{ExpressionOwner as Origin, OperationClauseKind};
-        let origin = match &location.origin {
-            Origin::Body { function, index } => CallOriginWire::Body {
-                function: function.clone(),
-                index: *index,
-            },
-            Origin::Measure { function, index } => CallOriginWire::Measure {
-                function: function.clone(),
-                index: *index,
-            },
-            Origin::Expression => CallOriginWire::Expression,
-            Origin::TypeDeclaration { name } => {
-                CallOriginWire::TypeDeclaration { name: name.clone() }
-            }
-            Origin::StateClause { clause, index } => CallOriginWire::StateClause {
-                clause: clause.clone(),
-                index: *index,
-            },
-            Origin::ProtocolAttempt { protocol, attempt } => CallOriginWire::ProtocolAttempt {
-                protocol: *protocol,
-                attempt: *attempt,
-            },
-            Origin::ModelOperationClause {
-                operation,
-                kind,
-                position,
-            } => CallOriginWire::ModelOperationClause {
-                operation: operation.clone(),
-                clause: match kind {
-                    OperationClauseKind::Requires => "requires",
-                    OperationClauseKind::Ensures => "ensures",
-                },
-                position: *position,
-            },
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn call_wire_round_trip_keeps_semantic_cause_distinct_from_meter_limit() {
+        let cause = SemanticIncomplete {
+            code: "unavailable_observation".to_owned(),
+            cause: "missing-required-valuation".to_owned(),
+            fields: Some(BTreeMap::from([("index".to_owned(), "2".to_owned())])),
+            occurrence_index: Some(2),
         };
-        Self {
-            origin,
-            path: location.path(),
-        }
+        let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(
+            CallOutcome::FamilyIncomplete(cause),
+        )))
+        .expect("the call writer emits the semantic-incomplete outcome");
+        let NativeRunResult::Clause(record) = read_native_run_result(&bytes)
+            .expect("the strict reader accepts the call writer's semantic-incomplete row")
+        else {
+            panic!("a clause result")
+        };
+        assert!(matches!(
+            record.outcome(),
+            Some(NativeRunOutcome::FamilyIncomplete {
+                code: "unavailable_observation",
+                cause: "missing-required-valuation",
+                fields: Some(fields),
+                occurrence_index: Some(2),
+            }) if fields.get("index").map(String::as_str) == Some("2")
+        ));
     }
-}
 
-#[derive(Serialize)]
-struct InternalFaultWire {
-    stage: &'static str,
-    invariant: &'static str,
-}
-
-#[derive(Serialize)]
-struct RefusalWire {
-    code: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cause: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fields: Option<BTreeMap<&'static str, FieldWire>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    message: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    locus: Option<crate::outcome::OutcomeLocus>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    frame_witness: Option<FrameWitnessWire>,
-}
-
-/// One member of a refusal record's `fields`: text, or the list of FR-645's
-/// `expected` trace kinds.
-#[derive(Serialize)]
-#[serde(untagged)]
-enum FieldWire {
-    Text(String),
-    List(Vec<&'static str>),
-}
-
-impl RefusalWire {
-    fn new(code: &'static str, cause: Option<&'static str>) -> Self {
-        Self {
-            code,
-            cause,
-            fields: None,
-            message: None,
-            locus: None,
-            frame_witness: None,
-        }
-    }
-    fn fields(mut self, fields: BTreeMap<&'static str, String>) -> Self {
-        self.fields = Some(
-            fields
-                .into_iter()
-                .map(|(name, text)| (name, FieldWire::Text(text)))
-                .collect(),
-        );
-        self
-    }
-}
-
-#[derive(Serialize)]
-struct FrameWitnessWire {
-    code: &'static str,
-    cause: &'static str,
-    invocation: DocumentRefWire,
-    pre: DocumentRefWire,
-    post: DocumentRefWire,
-    population: String,
-    change: FrameChangeWire,
-}
-
-impl From<&FrameWitness> for FrameWitnessWire {
-    fn from(value: &FrameWitness) -> Self {
-        Self {
-            code: value.code.as_str(),
-            cause: value.cause,
-            invocation: DocumentRefWire::from(&value.invocation),
-            pre: DocumentRefWire::from(&value.pre),
-            post: DocumentRefWire::from(&value.post),
-            population: value.population.clone(),
-            change: FrameChangeWire::from(&value.change),
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct DocumentRefWire {
-    authority: String,
-    identity: String,
-}
-
-impl From<&DocumentRef> for DocumentRefWire {
-    fn from(value: &DocumentRef) -> Self {
-        Self {
-            authority: value.authority.clone(),
-            identity: value.identity.clone(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct DeclarationKeyWire {
-    package: String,
-    node: String,
-}
-
-impl From<&DeclarationKey> for DeclarationKeyWire {
-    fn from(value: &DeclarationKey) -> Self {
-        Self {
-            package: value.package.clone(),
-            node: value.node.clone(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum FrameChangeWire {
-    FieldWrite {
-        object: String,
-        field: String,
-        modifies: Vec<DeclarationKeyWire>,
-    },
-    Created {
-        object: String,
-        type_name: DeclarationKeyWire,
-        creates: Vec<DeclarationKeyWire>,
-    },
-    Deleted {
-        object: String,
-        type_name: DeclarationKeyWire,
-        deletes: Vec<DeclarationKeyWire>,
-    },
-    Retyped {
-        object: String,
-        pre_type: DeclarationKeyWire,
-        post_type: DeclarationKeyWire,
-    },
-    Link {
-        relationship: DeclarationKeyWire,
-        difference: &'static str,
-        source: ObjectRefWire,
-        target: ObjectRefWire,
-        modifies: Vec<DeclarationKeyWire>,
-    },
-}
-
-#[derive(Serialize)]
-struct ObjectRefWire {
-    population: String,
-    key: String,
-}
-
-impl From<&SelectedObject> for ObjectRefWire {
-    fn from(value: &SelectedObject) -> Self {
-        Self {
-            population: value.population.clone(),
-            key: value.key.clone(),
-        }
-    }
-}
-
-impl From<&FrameChange> for FrameChangeWire {
-    fn from(value: &FrameChange) -> Self {
-        match value {
-            FrameChange::FieldWrite {
-                object,
-                field,
-                modifies,
-            } => Self::FieldWrite {
-                object: object.clone(),
-                field: field.clone(),
-                modifies: modifies.iter().map(DeclarationKeyWire::from).collect(),
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn family_incomplete_keeps_meter_incomplete_and_refusal_siblings_distinct() {
+        let incomplete = CallOutcome::Incomplete(CallIncomplete {
+            record: Incomplete {
+                limit_kind: LimitKind::WorkUnits,
+                limit: 1,
+                consumed: 1,
+                next_charge: filament_exact::Integer::from(1_u64),
+                charge_point: ChargePoint::FunctionCall,
             },
-            FrameChange::Created {
-                object,
-                type_name,
-                creates,
-            } => Self::Created {
-                object: object.clone(),
-                type_name: DeclarationKeyWire::from(type_name),
-                creates: creates.iter().map(DeclarationKeyWire::from).collect(),
-            },
-            FrameChange::Deleted {
-                object,
-                type_name,
-                deletes,
-            } => Self::Deleted {
-                object: object.clone(),
-                type_name: DeclarationKeyWire::from(type_name),
-                deletes: deletes.iter().map(DeclarationKeyWire::from).collect(),
-            },
-            FrameChange::Retyped {
-                object,
-                pre_type,
-                post_type,
-            } => Self::Retyped {
-                object: object.clone(),
-                pre_type: DeclarationKeyWire::from(pre_type),
-                post_type: DeclarationKeyWire::from(post_type),
-            },
-            FrameChange::Link {
-                relationship,
-                difference,
-                source,
-                target,
-                modifies,
-            } => Self::Link {
-                relationship: DeclarationKeyWire::from(relationship),
-                difference: match difference {
-                    LinkDifference::Added => "added",
-                    LinkDifference::Removed => "removed",
-                },
-                source: ObjectRefWire::from(source),
-                target: ObjectRefWire::from(target),
-                modifies: modifies.iter().map(DeclarationKeyWire::from).collect(),
-            },
-        }
+            location: None,
+        });
+        let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(incomplete)))
+            .expect("the meter-incomplete writer remains available");
+        let NativeRunResult::Clause(record) = read_native_run_result(&bytes).unwrap() else {
+            panic!("a clause result")
+        };
+        assert!(matches!(
+            record.outcome(),
+            Some(NativeRunOutcome::Incomplete {
+                limit: "work_units",
+                value: Some("1"),
+                setting: Some("accounting.work_units"),
+            })
+        ));
+
+        let refused = CallOutcome::Refused(CallRefusal::Family {
+            code: CatalogCode::new("wrong_snapshot", "wrong-anchor"),
+            location: None,
+        });
+        let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(refused)))
+            .expect("the refusal writer remains available");
+        let NativeRunResult::Clause(record) = read_native_run_result(&bytes).unwrap() else {
+            panic!("a clause result")
+        };
+        assert!(matches!(
+            record.outcome(),
+            Some(NativeRunOutcome::Refused {
+                code: "wrong_snapshot",
+                cause: "wrong-anchor",
+                fields: None,
+                ..
+            })
+        ));
     }
-}
-
-#[derive(Serialize)]
-struct Disposition {
-    stage: &'static str,
-    category: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    truth: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    outcome: Option<Outcome>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    internal_fault: Option<InternalFaultWire>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    refusal: Option<RefusalWire>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    temporal: Option<temporal::TemporalWire>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    operation_contract: Option<OperationContractWire>,
-}
-
-#[derive(Serialize)]
-struct OperationContractWire {
-    operation: DeclarationKeyWire,
-    name: String,
-    kind: &'static str,
-    position: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    artifact: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    span: Option<LocatedSpan>,
-    location: CallLocationWire,
-    member: String,
-}
-
-impl From<&crate::spine::clause::OperationContractViolation> for OperationContractWire {
-    fn from(value: &crate::spine::clause::OperationContractViolation) -> Self {
-        Self {
-            operation: DeclarationKeyWire::from(&value.operation),
-            name: value.operation_name.clone(),
-            kind: match value.kind {
-                filament_semantic_value::location::OperationClauseKind::Requires => "requires",
-                filament_semantic_value::location::OperationClauseKind::Ensures => "ensures",
-            },
-            position: value.position,
-            artifact: value.artifact.clone(),
-            span: value.span,
-            location: CallLocationWire::from(
-                &filament_semantic_value::location::ExpressionLocation::root(value.origin.clone()),
-            ),
-            member: value.member.to_string(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct ClauseRunDocument {
-    format: WireFormat,
-    disposition: Disposition,
-    usage: Usage,
-    basis: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    witness: Option<RecordWire<Box<RawValue>>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extraction: Option<serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ledger: Option<serde_json::Value>,
-    /// FR-641-AC-8, FSpec FR-352-AC-19: the effective limits a `model`
-    /// trace ran under, defaults written out, so runs that differ only in a
-    /// limit have different result identities. A sample trace writes none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    limits: Option<BTreeMap<&'static str, String>>,
-    axes: crate::OutcomeAxes,
-    /// FR-501 "Result report": the decision support of a finite-window
-    /// result, as `(position, atom)` pairs in canonical positions.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    support: Option<Vec<SupportWire>>,
-    /// FR-501 "Request-file spelling": the observations a late-data cutoff
-    /// excluded, written whenever a cutoff is selected.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    late: Option<Vec<LateWire>>,
-    /// FR-526: the late observations a superseding repair admitted.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    admitted_late: Option<Vec<AdmittedWire>>,
-    /// FR-526: the result's identity, its input identity, its relation, its
-    /// lineage and the updated evidence ledger.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    result_identity: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    input_identity: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    relation: Option<serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lineage: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    evidence_ledger: Option<serde_json::Value>,
-}
-
-/// One decision-support pair of a finite-window result.
-#[derive(Serialize)]
-struct SupportWire {
-    position: u64,
-    atom: String,
-}
-
-/// One `late` entry of a finite-window result.
-#[derive(Serialize)]
-struct LateWire {
-    position: u64,
-    observation: String,
-    stamp: u64,
-    arrival: u64,
-    anchors: Vec<u64>,
-}
-
-/// One `admitted_late` entry of a superseding repair.
-#[derive(Serialize)]
-struct AdmittedWire {
-    position: u64,
-    observation: String,
 }
 
 impl Disposition {
+    #[implements("FR-531-AC-69")]
+    #[implements("FR-267-AC-14")]
     fn of(
         value: &ClauseDisposition,
         counterexample: Option<&crate::ClauseRunCounterexample>,
         selection: Option<&super::ClauseRunSelection>,
+        refused_at: Option<u64>,
     ) -> Result<Self, NativeRunResultError> {
-        let mut result = Self {
-            stage: match value.stage() {
-                super::ClauseRunStage::Compile => "compile",
-                super::ClauseRunStage::Select => "select",
-                super::ClauseRunStage::Admit => "admit",
-                super::ClauseRunStage::Evaluate => "evaluate",
-            },
-            category: value.category_label(),
-            truth: value.truth(),
-            outcome: None,
-            internal_fault: None,
-            refusal: None,
-            temporal: None,
-            operation_contract: None,
-        };
-        match value {
+        let mut result = Self::new(value.stage(), Category::of(value.category()));
+        result.truth = value.truth();
+        match value.semantic() {
+            ClauseDisposition::ConsumingSlot { .. } => {
+                unreachable!("semantic strips slot wrappers")
+            }
+            ClauseDisposition::UseSource { failure, .. } => {
+                let catalog = failure.catalog_code();
+                result.refusal = Some(RefusalRecord::new(catalog.code(), Some(catalog.cause())));
+            }
             ClauseDisposition::Compile(refusal) => {
-                let mut record = RefusalWire::new(refusal.code().as_str(), refusal.cause());
+                let mut record = RefusalRecord::new(refusal.code().as_str(), refusal.cause());
                 record.locus = refusal.region().map(|region| {
-                    crate::outcome::OutcomeLocus::from(&Locus::Region(region.clone()))
+                    RefusalLocus::from(crate::outcome::OutcomeLocus::from(&Locus::Region(
+                        region.clone(),
+                    )))
                 });
                 let mut source: &super::CompileRefusal = refusal.as_ref();
                 while let super::CompileRefusal::Dependency { refusal, .. } = source {
@@ -3463,25 +2586,27 @@ impl Disposition {
                     record = record.fields(fields);
                 }
                 if let super::CompileRefusal::Limit(limit) = source {
-                    record.locus = limit.locus().map(crate::outcome::OutcomeLocus::from);
+                    record.locus = limit
+                        .locus()
+                        .map(|locus| RefusalLocus::from(crate::outcome::OutcomeLocus::from(locus)));
                 }
                 result.refusal = Some(record);
             }
             ClauseDisposition::UnknownLanguage { language } => {
                 result.refusal = Some(
-                    RefusalWire::new(Code::UnknownLanguage.as_str(), None)
+                    RefusalRecord::new(Code::UnknownLanguage.as_str(), None)
                         .fields(BTreeMap::from([("language", language.clone())])),
                 );
             }
             ClauseDisposition::ExtractionClauseCount { actual } => {
                 result.refusal = Some(
-                    RefusalWire::new(Code::ExtractionClauseCount.as_str(), None)
+                    RefusalRecord::new(Code::ExtractionClauseCount.as_str(), None)
                         .fields(BTreeMap::from([("actual", actual.to_string())])),
                 );
             }
             ClauseDisposition::MissingName { name } => {
                 result.refusal = Some(
-                    RefusalWire::new(Code::MissingDeclaration.as_str(), Some("missing-name"))
+                    RefusalRecord::new(Code::MissingDeclaration.as_str(), Some("missing-name"))
                         .fields(BTreeMap::from([("name", name.clone())])),
                 );
             }
@@ -3490,16 +2615,17 @@ impl Disposition {
                 actual,
                 result_type_locus,
             } => {
-                let mut refusal = RefusalWire::new(Code::IllTyped.as_str(), Some("type-mismatch"))
-                    .fields(BTreeMap::from([("name", name.clone())]));
+                let mut refusal =
+                    RefusalRecord::new(Code::IllTyped.as_str(), Some("type-mismatch"))
+                        .fields(BTreeMap::from([("name", name.clone())]));
                 refusal.message = Some(format!(
                     "function `{name}` returns `{actual}`; a claim selection needs a function whose result is `Boolean`"
                 ));
                 refusal.locus = result_type_locus.as_ref().map(|(file, span)| {
-                    crate::outcome::OutcomeLocus::Located {
+                    RefusalLocus::Located(Located::Native {
                         file: file.clone(),
-                        span: *span,
-                    }
+                        span: RunSpan::from(*span),
+                    })
                 });
                 result.refusal = Some(refusal);
             }
@@ -3508,7 +2634,7 @@ impl Disposition {
                 | filament_eval::CallAdmissionFailure::Incomplete(admission)) = failure.as_ref();
                 let record = &admission.record;
                 result.refusal = Some(
-                    RefusalWire::new(record.catalog.code(), Some(record.catalog.cause()))
+                    RefusalRecord::new(record.catalog.code(), Some(record.catalog.cause()))
                         .fields(record.fields.clone()),
                 );
             }
@@ -3516,15 +2642,13 @@ impl Disposition {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
                     let refusal =
-                        RefusalWire::new(record.catalog.code(), Some(record.catalog.cause()))
+                        RefusalRecord::new(record.catalog.code(), Some(record.catalog.cause()))
                             .fields(record.fields.clone());
                     result.refusal = Some(refusal);
                 }
                 fsl_semantics::model::observation::AdmissionFailure::Fault(fault) => {
-                    result.internal_fault = Some(InternalFaultWire {
-                        stage: fault.stage(),
-                        invariant: fault.invariant(),
-                    });
+                    result.internal_fault =
+                        Some(InternalFault::new(fault.stage(), fault.invariant()));
                 }
             },
             ClauseDisposition::SnapshotAdmission {
@@ -3535,25 +2659,22 @@ impl Disposition {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
                     let mut refusal =
-                        RefusalWire::new(record.catalog.code(), Some(record.catalog.cause()))
+                        RefusalRecord::new(record.catalog.code(), Some(record.catalog.cause()))
                             .fields(record.fields.clone());
                     refusal.locus =
-                        crate::outcome::snapshot_admission_locus(record, document, path.as_deref());
+                        crate::outcome::snapshot_admission_locus(record, document, path.as_deref())
+                            .map(RefusalLocus::from);
                     result.refusal = Some(refusal);
                 }
                 fsl_semantics::model::observation::AdmissionFailure::Fault(fault) => {
-                    result.internal_fault = Some(InternalFaultWire {
-                        stage: fault.stage(),
-                        invariant: fault.invariant(),
-                    });
+                    result.internal_fault =
+                        Some(InternalFault::new(fault.stage(), fault.invariant()));
                 }
             },
             ClauseDisposition::ArgumentRefusal(refusal) => {
                 if let super::RunRefusal::Fault(fault) = refusal.as_ref() {
-                    result.internal_fault = Some(InternalFaultWire {
-                        stage: fault.stage(),
-                        invariant: fault.invariant(),
-                    });
+                    result.internal_fault =
+                        Some(InternalFault::new(fault.stage(), fault.invariant()));
                     return Ok(result);
                 }
                 let cause = match refusal.as_ref() {
@@ -3575,6 +2696,7 @@ impl Disposition {
                     super::RunRefusal::Argument { defect, .. } => Some(defect.cause),
                     super::RunRefusal::UnsupportedParameter { .. } => Some("unsupported-feature"),
                     super::RunRefusal::MissingDeclaration { .. }
+                    | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::UnsupportedResult { .. }
                     | super::RunRefusal::UnknownParameter { .. }
                     | super::RunRefusal::DuplicateArgument { .. }
@@ -3590,7 +2712,7 @@ impl Disposition {
                     super::RunRefusal::ObjectEnvironment(record) => Some(record.catalog.cause()),
                     super::RunRefusal::Storage { failure, .. } => membership_failure_cause(failure),
                 };
-                let mut record = RefusalWire::new(refusal.code().as_str(), cause);
+                let mut record = RefusalRecord::new(refusal.code().as_str(), cause);
                 match refusal.as_ref() {
                     super::RunRefusal::SourceEnum(error) => {
                         let fields: BTreeMap<&'static str, String> = match error.as_ref() {
@@ -3667,7 +2789,10 @@ impl Disposition {
                                     BTreeMap::new()
                                 }
                             },
-                            crate::reference_codec::ReferenceCodecError::IdentityCopy {
+                            crate::reference_codec::ReferenceCodecError::HelperUnavailable {
+                                ..
+                            }
+                            | crate::reference_codec::ReferenceCodecError::IdentityCopy {
                                 ..
                             }
                             | crate::reference_codec::ReferenceCodecError::Universe { .. }
@@ -3678,6 +2803,12 @@ impl Disposition {
                             }
                         };
                         let mut fields = fields;
+                        if let Some((helper, tracking)) =
+                            super::run_value::reference_helper_details(error)
+                        {
+                            fields.insert("helper", helper.to_owned());
+                            fields.insert("tracking", tracking.to_owned());
+                        }
                         fields.insert(
                             "path",
                             super::run_value::reference_error_pointer(error).to_owned(),
@@ -3686,7 +2817,9 @@ impl Disposition {
                     }
                     super::RunRefusal::Compile(compile) => {
                         record.locus = compile.region().map(|region| {
-                            crate::outcome::OutcomeLocus::from(&Locus::Region(region.clone()))
+                            RefusalLocus::from(crate::outcome::OutcomeLocus::from(&Locus::Region(
+                                region.clone(),
+                            )))
                         });
                     }
                     super::RunRefusal::MissingDeclaration { function }
@@ -3699,10 +2832,16 @@ impl Disposition {
                         record = record.fields(BTreeMap::from([("parameter", parameter.clone())]));
                     }
                     super::RunRefusal::Argument { position, defect } => {
-                        record = record.fields(BTreeMap::from([
+                        let mut fields = BTreeMap::from([
                             ("position", position.to_string()),
                             ("path", defect.path.clone()),
-                        ]));
+                        ]);
+                        if let Some(violated) = &defect.unit_bound {
+                            fields.insert("constraint", violated.constraint.clone());
+                            fields.insert("keyword", violated.keyword.to_owned());
+                            fields.insert("bound", violated.bound.clone());
+                        }
+                        record = record.fields(fields);
                     }
                     super::RunRefusal::WrongValueKind { position }
                     | super::RunRefusal::UnsupportedParameter { position } => {
@@ -3775,9 +2914,7 @@ impl Disposition {
                         }
                         if let Some(location) = payload.location {
                             // The wire's own location form, as compact JSON.
-                            if let Ok(text) =
-                                serde_json::to_string(&CallLocationWire::from(location))
-                            {
+                            if let Ok(text) = serde_json::to_string(&CallLocation::from(location)) {
                                 fields.insert("location", text);
                             }
                         }
@@ -3791,6 +2928,7 @@ impl Disposition {
                         ]));
                     }
                     super::RunRefusal::Fault(_)
+                    | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::Cancelled(_)
                     | super::RunRefusal::Supplied(_)
                     | super::RunRefusal::UnsupportedHelper(_) => {}
@@ -3800,22 +2938,22 @@ impl Disposition {
             ClauseDisposition::Evaluate(outcome) => match outcome {
                 CallOutcome::Completed(CallValue::Boolean(value)) => {
                     result.outcome = Some(Outcome::Completed {
-                        value: ValueWire::Boolean { value: *value },
+                        value: OutcomeValue::Boolean { value: *value },
                     });
                 }
                 CallOutcome::Completed(CallValue::Integer(value)) => {
                     result.outcome = Some(Outcome::Completed {
-                        value: ValueWire::Integer {
+                        value: OutcomeValue::Integer {
                             decimal: value.to_string(),
                         },
                     });
                 }
                 CallOutcome::Completed(CallValue::Reference(_) | CallValue::Written(_)) => {
-                    result.category = Category::InternalFailure.as_str();
-                    result.internal_fault = Some(InternalFaultWire {
-                        stage: "native-result",
-                        invariant: "clause-completes-reference",
-                    });
+                    result.category = Category::InternalFailure;
+                    result.internal_fault = Some(InternalFault::new(
+                        "native-result",
+                        "clause-completes-reference",
+                    ));
                 }
                 CallOutcome::Refused(refusal) => {
                     result.outcome = Some(match refusal {
@@ -3825,65 +2963,71 @@ impl Disposition {
                             locus,
                             location,
                         } => Outcome::Refused {
-                            code: code.code(),
-                            cause: code.cause(),
-                            fields: Some(fields.clone()),
-                            locus: locus.as_ref().map(|locus| CallLocusWire {
+                            code: code.code().to_owned(),
+                            cause: code.cause().to_owned(),
+                            fields: Some(wire::text_fields(fields)),
+                            locus: locus.as_ref().map(|locus| CallLocusRecord {
                                 file: locus.file.clone(),
-                                span: locus.span,
+                                span: RunSpan::from(locus.span),
                             }),
-                            location: location.as_ref().map(CallLocationWire::from),
+                            location: location.as_ref().map(|at| Box::new(CallLocation::from(at))),
                         },
                         CallRefusal::Family { code, location } => Outcome::Refused {
-                            code: code.code(),
-                            cause: code.cause(),
+                            code: code.code().to_owned(),
+                            cause: code.cause().to_owned(),
                             fields: None,
                             locus: None,
-                            location: location.as_ref().map(CallLocationWire::from),
+                            location: location.as_ref().map(|at| Box::new(CallLocation::from(at))),
                         },
                     });
                 }
                 CallOutcome::Undefined { reason, .. } => {
-                    result.outcome = Some(Outcome::Undefined { reason });
+                    result.outcome = Some(Outcome::undefined(reason));
                 }
                 CallOutcome::Incomplete(incomplete) => {
-                    result.outcome = Some(Outcome::Incomplete {
-                        limit: incomplete.limits_field(),
+                    result.outcome = Some(Outcome::metered(&incomplete.record));
+                }
+                CallOutcome::FamilyIncomplete(cause) => {
+                    result.outcome = Some(Outcome::FamilyIncomplete {
+                        code: cause.code.clone(),
+                        cause: cause.cause.clone(),
+                        fields: cause.fields.as_ref().map(|fields| {
+                            fields
+                                .iter()
+                                .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                                .collect()
+                        }),
+                        occurrence_index: cause.occurrence_index,
                     });
                 }
                 CallOutcome::RelationshipIncomplete(_) => {
-                    result.outcome = Some(Outcome::Incomplete {
-                        limit: "relationship-correlation",
-                    });
+                    result.outcome = Some(Outcome::incomplete("relationship-correlation"));
                 }
                 CallOutcome::RelationshipLimit(limit) => {
-                    result.outcome = Some(Outcome::Incomplete { limit });
+                    result.outcome = Some(Outcome::incomplete(limit));
                 }
             },
             ClauseDisposition::FrameViolation(witness) => {
-                let mut record = RefusalWire::new(witness.code.as_str(), Some(witness.cause));
-                record.frame_witness = Some(FrameWitnessWire::from(witness.as_ref()));
+                let mut record = RefusalRecord::new(witness.code.as_str(), Some(witness.cause));
+                record.frame_witness = Some(FrameWitnessRecord::from(witness.as_ref()));
                 result.refusal = Some(record);
             }
             ClauseDisposition::OperationContractViolation(witness) => {
                 result.outcome = Some(Outcome::Completed {
-                    value: ValueWire::Boolean { value: false },
+                    value: OutcomeValue::Boolean { value: false },
                 });
-                result.operation_contract = Some(OperationContractWire::from(witness));
+                result.operation_contract = Some(OperationContract::from(witness));
             }
             ClauseDisposition::EvaluateFault(fault) => {
-                result.internal_fault = Some(InternalFaultWire {
-                    stage: fault.stage(),
-                    invariant: fault.invariant(),
-                });
+                result.internal_fault = Some(InternalFault::new(fault.stage(), fault.invariant()));
             }
             // A valuation is read by the TL cross-evaluation (FR-931), never
             // written as a clause-run result.
             ClauseDisposition::TemporalValuation(_) => {
-                result.internal_fault = Some(InternalFaultWire {
-                    stage: "clause-run",
-                    invariant: "a-valuation-is-not-a-clause-run-result",
-                });
+                result.internal_fault = Some(InternalFault::new(
+                    "clause-run",
+                    "a-valuation-is-not-a-clause-run-result",
+                ));
             }
             ClauseDisposition::Temporal(verdict) => {
                 let (wire, outcome) = temporal::verdict_wire(verdict, counterexample)?;
@@ -3891,56 +3035,83 @@ impl Disposition {
                 if matches!(wire, temporal::TemporalWire::Undefined { .. }) {
                     result.truth = Some(false);
                 }
-                result.temporal = Some(wire);
+                result.temporal = Some(serde_json::to_value(wire)?);
                 result.outcome = outcome;
             }
             ClauseDisposition::TemporalRefusal(refusal) => match temporal::refusal_wire(refusal) {
                 Some((wire, outcome)) => {
-                    result.temporal = Some(wire);
+                    result.temporal = Some(serde_json::to_value(wire)?);
                     result.outcome = Some(outcome);
                 }
                 None => {
                     if let super::TemporalTraceRefusal::Fault(fault) = refusal {
-                        result.internal_fault = Some(InternalFaultWire {
-                            stage: fault.stage(),
-                            invariant: fault.invariant(),
-                        });
+                        result.internal_fault =
+                            Some(InternalFault::new(fault.stage(), fault.invariant()));
                     }
                 }
             },
             ClauseDisposition::TraceRefused(refusal) => {
                 let mut fields = BTreeMap::from([
-                    ("reason", FieldWire::Text(refusal.reason.to_owned())),
-                    ("profile", FieldWire::Text(refusal.profile.to_owned())),
+                    (
+                        "reason".to_owned(),
+                        FieldValue::Text(refusal.reason.to_owned()),
+                    ),
+                    (
+                        "profile".to_owned(),
+                        FieldValue::Text(refusal.profile.to_owned()),
+                    ),
                 ]);
                 if !refusal.expected.is_empty() {
-                    fields.insert("expected", FieldWire::List(refusal.expected.clone()));
+                    fields.insert(
+                        "expected".to_owned(),
+                        FieldValue::List(
+                            refusal
+                                .expected
+                                .iter()
+                                .map(|kind| (*kind).to_owned())
+                                .collect(),
+                        ),
+                    );
                 }
                 if let Some(supplied) = refusal.supplied {
-                    fields.insert("supplied", FieldWire::Text(supplied.to_owned()));
+                    fields.insert("supplied".to_owned(), FieldValue::Text(supplied.to_owned()));
                 }
                 if let Some(position) = refusal.position {
-                    fields.insert("position", FieldWire::Text(position.to_string()));
+                    fields.insert(
+                        "position".to_owned(),
+                        FieldValue::Text(position.to_string()),
+                    );
                 }
                 if let Some(pointer) =
                     selection.and_then(|selection| selection.request_pointer(refusal.reason))
                 {
-                    fields.insert("request_pointer", FieldWire::Text(pointer));
+                    fields.insert("request_pointer".to_owned(), FieldValue::Text(pointer));
                 }
                 let mut record =
-                    RefusalWire::new(Code::InvalidRuntimeInput.as_str(), Some("invalid-value"));
+                    RefusalRecord::new(Code::InvalidRuntimeInput.as_str(), Some("invalid-value"));
                 record.fields = Some(fields);
                 record.message = Some(refusal.message.clone());
                 record.locus = refusal.locus.as_ref().map(|region| {
-                    crate::outcome::OutcomeLocus::from(&Locus::Region(region.clone()))
+                    RefusalLocus::from(crate::outcome::OutcomeLocus::from(&Locus::Region(
+                        region.clone(),
+                    )))
                 });
                 result.refusal = Some(record);
             }
             ClauseDisposition::ProgressContradiction(refusal) => {
                 let (wire, outcome) = temporal::contradiction_wire(refusal);
-                result.temporal = Some(wire);
+                result.temporal = Some(serde_json::to_value(wire)?);
                 result.outcome = Some(outcome);
             }
+        }
+        // FR-267-AC-14: a refused `holds` condition is a temporal row with
+        // its position; the same refusal record remains in `outcome`.
+        if let (Some(position), ClauseDisposition::Evaluate(CallOutcome::Refused(_))) =
+            (refused_at, value)
+        {
+            result.temporal = Some(serde_json::to_value(
+                temporal::TemporalWire::ConditionRefused { position },
+            )?);
         }
         Ok(result)
     }
@@ -3951,7 +3122,7 @@ fn format_declaration_key(key: &filament_checked::key::DeclarationKey) -> String
 }
 
 fn format_model_selection(
-    selection: &fsl_semantics::model::domain_package::DomainPackageRef,
+    selection: &filament_checked::model::domain_package::DomainPackageRef,
 ) -> String {
     selection.identity.clone()
 }
@@ -3985,7 +3156,8 @@ pub(crate) fn item_record(report: &ClauseRunReport) -> Result<ItemRecord, Native
     use super::{TemporalIndeterminateReason as Reason, TemporalUndefinedCause, TemporalVerdict};
     let witness = match &report.disposition {
         ClauseDisposition::FrameViolation(frame_witness) => {
-            let mut witness = serde_json::to_value(FrameWitnessWire::from(frame_witness.as_ref()))?;
+            let mut witness =
+                serde_json::to_value(FrameWitnessRecord::from(frame_witness.as_ref()))?;
             if let Some((before, after)) = &report.frame_field_values {
                 witness["before"] = serde_json::Value::String(before.clone());
                 witness["after"] = serde_json::Value::String(after.clone());
@@ -4069,6 +3241,7 @@ pub(crate) fn item_record(report: &ClauseRunReport) -> Result<ItemRecord, Native
         | TemporalVerdict::PendingNextEvent { .. }
         | TemporalVerdict::MissingFairnessPremise { .. }
         | TemporalVerdict::Incomplete(_)
+        | TemporalVerdict::FamilyIncomplete(_)
         | TemporalVerdict::Cancelled(_)
         | TemporalVerdict::ActivationIncomplete { .. }
         | TemporalVerdict::WindowLimitReached { .. }
@@ -4099,7 +3272,7 @@ pub fn temporal_disposition_json(
     let (category, basis, truth, outcome, temporal) = match result {
         Ok(evaluated) => {
             let verdict = super::clause::verdict(evaluated.clone());
-            let category = ClauseDisposition::Temporal(verdict.clone()).category_label();
+            let category = ClauseDisposition::Temporal(verdict.clone()).category();
             let basis = verdict.basis().as_str();
             match &verdict {
                 TemporalVerdict::Violated { at } => {
@@ -4114,22 +3287,18 @@ pub fn temporal_disposition_json(
                         }),
                     )
                 }
-                TemporalVerdict::Undefined { cause, .. }
+                TemporalVerdict::Undefined { at, cause }
                     if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
                 {
-                    let (wire, _) = temporal::verdict_wire(&verdict, None)?;
-                    let mut temporal = serde_json::to_value(wire)?;
-                    if let Some(found) = counterexample {
-                        temporal["counterexample"] = found;
-                    }
+                    let found = counterexample.ok_or(NativeRunResultError::Counterexample)?;
                     (
                         category,
                         basis,
                         Some(false),
-                        Some(Outcome::Undefined {
-                            reason: cause.reason(),
+                        Some(Outcome::undefined(cause.reason())),
+                        serde_json::json!({
+                            "kind": "undefined", "position": at, "counterexample": found,
                         }),
-                        temporal,
                     )
                 }
                 _ => {
@@ -4146,7 +3315,7 @@ pub fn temporal_disposition_json(
         }
         Err(refused) => {
             let refusal = super::clause::trace_refusal(refused.clone());
-            let category = ClauseDisposition::TemporalRefusal(refusal.clone()).category_label();
+            let category = ClauseDisposition::TemporalRefusal(refusal.clone()).category();
             let (wire, outcome) =
                 temporal::refusal_wire(&refusal).ok_or(NativeRunResultError::Counterexample)?;
             (
@@ -4158,16 +3327,136 @@ pub fn temporal_disposition_json(
             )
         }
     };
-    let mut disposition = serde_json::json!({
-        "stage": "evaluate", "category": category, "basis": basis, "temporal": temporal,
-    });
-    if let Some(truth) = truth {
-        disposition["truth"] = serde_json::json!(truth);
-    }
-    if let Some(outcome) = outcome {
-        disposition["outcome"] = serde_json::to_value(outcome)?;
-    }
+    // The member list is the declared `Disposition`'s; `basis` is the
+    // analyze item's own member, read back into its `axes.settlement`.
+    let mut disposition = Disposition::new(super::ClauseRunStage::Evaluate, Category::of(category));
+    disposition.truth = truth;
+    disposition.outcome = outcome;
+    disposition.temporal = Some(temporal);
+    let mut disposition = serde_json::to_value(&disposition)?;
+    disposition["basis"] = serde_json::json!(basis);
     Ok(disposition)
+}
+
+/// One value-invariant item's result (FR-652).
+#[derive(Clone, Debug)]
+pub enum ItemRunOutcome {
+    /// The invariant was evaluated: `true` holds, `false` is violated.
+    Settled(bool),
+    /// The item was refused or incomplete at admission, with its catalog
+    /// `code`, `cause` and text `fields`. The category is the catalog's for
+    /// `code`, never a caller's choice.
+    Unadmitted {
+        /// The catalog code.
+        code: String,
+        /// The catalog cause.
+        cause: String,
+        /// The record's text fields.
+        fields: BTreeMap<&'static str, String>,
+    },
+}
+
+/// FR-652, FSpec FR-352: the `native-run-result/2` clause-run document of one
+/// value-invariant item, written through the one declared document type.
+/// `usage` is the admission consumed.
+///
+/// # Errors
+///
+/// [`NativeRunResultError`] when the declared document does not encode.
+#[implements("FR-267-AC-41")]
+pub fn item_run_result_value(
+    outcome: &ItemRunOutcome,
+    usage: &fsl_semantics::model::observation::AdmissionUsage,
+    package_id: Option<&filament_contract_model::ContractSourceV1>,
+) -> Result<serde_json::Value, NativeRunResultError> {
+    use crate::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
+    let (disposition, basis, axes) = match outcome {
+        ItemRunOutcome::Settled(holds) => {
+            let mut disposition = Disposition::new(
+                super::ClauseRunStage::Evaluate,
+                if *holds {
+                    Category::Success
+                } else {
+                    Category::Violation
+                },
+            );
+            disposition.truth = Some(*holds);
+            disposition.outcome = Some(Outcome::Completed {
+                value: OutcomeValue::Boolean { value: *holds },
+            });
+            (
+                disposition,
+                SettlementBasis::ClosedScope,
+                OutcomeAxes {
+                    activation: ActivationAxis::Active,
+                    execution: Some(ExecutionAxis::Completed),
+                    truth: Some(if *holds {
+                        TruthAxis::True
+                    } else {
+                        TruthAxis::False
+                    }),
+                    settlement: Some(SettlementBasis::ClosedScope),
+                },
+            )
+        }
+        ItemRunOutcome::Unadmitted {
+            code,
+            cause,
+            fields,
+        } => {
+            if fsl_foundation::diagnostic::catalog_category(code).is_none() {
+                return Err(NativeRunResultError::UnknownCatalogCode(code.clone()));
+            }
+            let category = Code::from_code(code).map_or(
+                filament_semantic_value::catalog::Category::Refusal,
+                Code::category,
+            );
+            let mut disposition =
+                Disposition::new(super::ClauseRunStage::Admit, Category::of(category));
+            disposition.refusal =
+                Some(RefusalRecord::new(code, Some(cause)).fields(fields.clone()));
+            (
+                disposition,
+                SettlementBasis::Unavailable,
+                OutcomeAxes {
+                    activation: ActivationAxis::Unavailable,
+                    execution: None,
+                    truth: None,
+                    settlement: Some(SettlementBasis::Unavailable),
+                },
+            )
+        }
+    };
+    let document = ClauseRunDocument {
+        format: RunResultFormat::new(),
+        disposition,
+        usage: Usage {
+            admission: AdmissionUsage {
+                document_bytes: usage.document_bytes,
+                objects: usage.objects,
+                values: usage.values,
+            },
+            evaluation_admissions: 0,
+            evaluation_consumed: Vec::new(),
+        },
+        basis,
+        package_id: package_id.cloned(),
+        claim: None,
+        witness: None,
+        extraction: None,
+        ledger: None,
+        limits: None,
+        axes,
+        support: None,
+        late: None,
+        admitted_late: None,
+        result_identity: None,
+        input_identity: None,
+        relation: None,
+        lineage: None,
+        evidence_ledger: None,
+    };
+    Ok(serde_json::to_value(&document)?)
 }
 
 /// Serialize one FR-109 report as RFC 8785 `native-run-result/2` bytes.
@@ -4189,11 +3478,24 @@ pub fn write_clause_run_result_for(
 
 /// [`write_clause_run_result_for`] with the source extraction record required
 /// for a command run that selected a Markdown clause through Quire.
+#[implements("FR-267-AC-17")]
 pub fn write_clause_run_result_for_with_extraction(
     report: &ClauseRunReport,
     selection: Option<&super::ClauseRunSelection>,
-    extraction: Option<serde_json::Value>,
+    extraction: Option<ExtractionRecord>,
 ) -> Result<Vec<u8>, NativeRunResultError> {
+    check_report(report, selection)?;
+    write_document(report, selection, extraction)
+}
+
+/// The refusals every writer applies before it writes a clause run: a model
+/// counterexample without its model selection, and a basis that does not
+/// match the witness or the disposition.
+#[implements("FR-267-AC-1")]
+fn check_report(
+    report: &ClauseRunReport,
+    selection: Option<&super::ClauseRunSelection>,
+) -> Result<(), NativeRunResultError> {
     if matches!(
         report.counterexample,
         Some(crate::ClauseRunCounterexample::Model(_))
@@ -4216,7 +3518,7 @@ pub fn write_clause_run_result_for_with_extraction(
     } else if !verdict_basis(report) {
         return Err(NativeRunResultError::BasisDisposition);
     }
-    write_document(report, selection, extraction)
+    Ok(())
 }
 
 /// FR-266: a verdict has a decisive or closed settlement, a non-verdict
@@ -4242,10 +3544,12 @@ fn verdict_basis(report: &ClauseRunReport) -> bool {
     }
 }
 
+#[implements("FR-267-AC-1", "FR-267-AC-38", "FR-267-AC-39")]
+#[implements("FR-090-AC-27")]
 fn write_document(
     report: &ClauseRunReport,
     selection: Option<&super::ClauseRunSelection>,
-    extraction: Option<serde_json::Value>,
+    extraction: Option<ExtractionRecord>,
 ) -> Result<Vec<u8>, NativeRunResultError> {
     let witness = report.witness.as_ref().map(RecordWire::of).transpose()?;
     let ledger = report
@@ -4261,12 +3565,19 @@ fn write_document(
         None => window.and_then(|window| window.correction.clone()),
     };
     let correction = correction.as_ref();
+    // FR-267 "Run identity wire": a compile-stage disposition names neither
+    // a package nor a claim.
+    let binding = report
+        .binding
+        .as_deref()
+        .filter(|_| !matches!(report.disposition.stage(), super::ClauseRunStage::Compile));
     let document = ClauseRunDocument {
-        format: WireFormat::RunResult,
+        format: RunResultFormat::new(),
         disposition: Disposition::of(
             &report.disposition,
             report.counterexample.as_ref(),
             selection,
+            report.refused_at,
         )?,
         usage: Usage {
             admission: AdmissionUsage {
@@ -4280,12 +3591,16 @@ fn write_document(
                 .evaluation_consumed
                 .iter()
                 .map(|(kind, consumed)| CounterUsage {
-                    kind: kind.as_str(),
+                    kind: kind.as_str().to_owned(),
                     consumed: *consumed,
                 })
                 .collect(),
         },
-        basis: report.basis.as_str(),
+        basis: report.basis,
+        package_id: binding.map(|binding| binding.package_id.clone()),
+        claim: binding
+            .and_then(|binding| binding.claim.as_ref())
+            .map(crate::outcome::WireLocus::of),
         witness,
         extraction,
         ledger,
@@ -4345,17 +3660,641 @@ fn write_document(
 /// FR-641-AC-8: the limits member of a run over `selection`: a `model`
 /// trace's effective `expansion.max_candidates`, and nothing for any other
 /// trace or selection.
-fn run_limits(
-    selection: Option<&super::ClauseRunSelection>,
-) -> Option<BTreeMap<&'static str, String>> {
+fn run_limits(selection: Option<&super::ClauseRunSelection>) -> Option<ModelLimits> {
     match selection? {
         super::ClauseRunSelection::Temporal {
             trace: super::TraceInput::Model { max_candidates, .. },
             ..
-        } => Some(BTreeMap::from([(
-            "expansion.max_candidates",
-            max_candidates.to_string(),
-        )])),
+        } => Some(ModelLimits {
+            max_candidates: max_candidates.to_string(),
+        }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod qsl_3117_deciding_run {
+    use super::{read_native_run_result, NativeRunReadError};
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    fn valid_extraction_outcome() -> Value {
+        json!({
+            "availability": {"state": "available", "lossy": false},
+            "clause_text": {},
+            "diagnostics": []
+        })
+    }
+
+    /// The strict-reader decision case from QSL-3117: an empty map must be
+    /// refused with its member path, rather than admitted as a valid extraction.
+    #[test]
+    #[trace("TC-109", "FR-267-AC-17")]
+    fn strict_reader_rejects_empty_map_segments() {
+        let mut result: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/native-run-result-decisive.json"
+        ))
+        .unwrap();
+        result["extraction"] = json!({
+            "original": {"authority": "agent-ix", "identity": "ix://agent-ix/spec", "path": "spec.md", "bytes": []},
+            "body": {"authority": "agent-ix", "identity": "body", "document": "Body", "bytes": []},
+            "binding": {"clause": "check", "package": "fixture/package"},
+            "outcome": valid_extraction_outcome(),
+            "map": {"region": {"start": 0, "end": 0}, "segments": []}
+        });
+
+        let encoded = serde_json::to_vec(&result).unwrap();
+        let read = read_native_run_result(&encoded);
+        let observed = match &read {
+            Ok(_) => "reader accepted map.segments: []",
+            Err(_) => "reader refused but did not report the required member path",
+        };
+        assert!(
+            match &read {
+                Err(NativeRunReadError::Invalid { member, .. })
+                    if *member == "extraction.map.segments" =>
+                    true,
+                Err(NativeRunReadError::MalformedMember { member, .. })
+                    if member == "extraction.map.segments" =>
+                    true,
+                _ => false,
+            },
+            "strict extraction reader must refuse `map.segments: []` and name `extraction.map.segments`; {observed}"
+        );
+    }
+
+    /// FR-267-AC-17: malformed extraction members report the first exact path.
+    #[test]
+    #[trace("TC-109", "FR-267-AC-17")]
+    fn strict_reader_names_malformed_extraction_members() {
+        let cases = [
+            ("extraction.source", json!({"source": null})),
+            ("extraction.map", json!({"map": null})),
+            ("extraction.binding", json!({"binding": null})),
+            ("extraction.body.identity", json!({"body": {"identity": 1}})),
+            (
+                "extraction.map.segments",
+                json!({"map": {"region": {"start": 0, "end": 0}, "segments": []}}),
+            ),
+        ];
+        for (expected, malformed) in cases {
+            let mut document: Value = serde_json::from_str(include_str!(
+                "../../../tests/fixtures/native-run-result-decisive.json"
+            ))
+            .unwrap();
+            let mut extraction = json!({
+                "original": {"authority": "agent-ix", "identity": "ix://agent-ix/spec", "path": "spec.md", "bytes": []},
+                "body": {"authority": "agent-ix", "identity": "body", "document": "Body", "bytes": []},
+                "binding": {"clause": "check", "package": "fixture/package"},
+                "outcome": valid_extraction_outcome(),
+                "map": {"region": {"start": 0, "end": 0}, "segments": [{"body_start": 0, "body_end": 1, "original_start": 0, "original_end": 1}]}
+            });
+            if malformed.get("source").is_some() {
+                extraction["source"] = malformed["source"].clone();
+            } else if malformed.get("body").is_some() {
+                extraction["body"]["identity"] = malformed["body"]["identity"].clone();
+            } else {
+                for (key, value) in malformed.as_object().unwrap() {
+                    extraction[key] = value.clone();
+                }
+            }
+            document["extraction"] = extraction;
+            let result = read_native_run_result(&serde_json::to_vec(&document).unwrap());
+            let observed = match &result {
+                Err(NativeRunReadError::Invalid { member, .. }) => *member,
+                Err(NativeRunReadError::MalformedMember { member, .. }) => member.as_str(),
+                Ok(_) => "accepted",
+                Err(_) => "refused without a member path",
+            };
+            assert!(
+                matches!(&result, Err(NativeRunReadError::Invalid { member, .. }) if *member == expected)
+                    || matches!(&result, Err(NativeRunReadError::MalformedMember { member, .. }) if member == expected),
+                "expected refusal naming {expected}, got {observed}"
+            );
+        }
+    }
+
+    /// FR-267-AC-17: a missing required map names `extraction.map`.
+    #[test]
+    #[trace("TC-109", "FR-267-AC-17")]
+    fn strict_reader_names_missing_extraction_map() {
+        let mut document: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/native-run-result-decisive.json"
+        ))
+        .unwrap();
+        let mut extraction = json!({
+            "original": {"authority": "agent-ix", "identity": "ix://agent-ix/spec", "path": "spec.md", "bytes": []},
+            "body": {"authority": "agent-ix", "identity": "body", "document": "Body", "bytes": []},
+            "binding": {"clause": "check", "package": "fixture/package"},
+            "outcome": valid_extraction_outcome(),
+            "map": {"region": {"start": 0, "end": 0}, "segments": [{"body_start": 0, "body_end": 1, "original_start": 0, "original_end": 1}]}
+        });
+        extraction.as_object_mut().unwrap().remove("map");
+        document["extraction"] = extraction;
+
+        let result = read_native_run_result(&serde_json::to_vec(&document).unwrap());
+        assert!(
+            matches!(
+                result,
+                Err(NativeRunReadError::Invalid {
+                    member: "extraction.map",
+                    ..
+                })
+            ) || matches!(result, Err(NativeRunReadError::MalformedMember { member, .. }) if member == "extraction.map"),
+            "missing extraction.map must be reported at that member"
+        );
+    }
+
+    /// FR-267-AC-17: an empty original-regions array is refused at its path.
+    #[test]
+    #[trace("TC-109", "FR-267-AC-17")]
+    fn strict_reader_rejects_empty_extraction_original_regions() {
+        let mut document: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/native-run-result-decisive.json"
+        ))
+        .unwrap();
+        document["extraction"] = json!({
+            "original": {"authority": "agent-ix", "identity": "ix://agent-ix/spec", "path": "spec.md", "bytes": []},
+            "body": {"authority": "agent-ix", "identity": "body", "document": "Body", "bytes": []},
+            "binding": {"clause": "check", "package": "fixture/package"},
+            "outcome": valid_extraction_outcome(),
+            "map": {"region": {"start": 0, "end": 0}, "segments": [{"body_start": 0, "body_end": 1, "original_start": 0, "original_end": 1}]},
+            "original_regions": []
+        });
+
+        let result = read_native_run_result(&serde_json::to_vec(&document).unwrap());
+        assert!(
+            matches!(
+                result,
+                Err(NativeRunReadError::Invalid {
+                    member: "extraction.original_regions",
+                    ..
+                })
+            ) || matches!(result, Err(NativeRunReadError::MalformedMember { member, .. }) if member == "extraction.original_regions"),
+            "empty extraction.original_regions must be reported at that member"
+        );
+    }
+
+    /// FR-267-AC-17: the Quire extraction outcome retains its required shape.
+    #[test]
+    #[trace("TC-109", "FR-267-AC-17")]
+    fn strict_reader_names_malformed_extraction_outcome_members() {
+        let cases = [
+            (
+                "extraction.outcome.availability",
+                "/outcome/availability",
+                None,
+            ),
+            (
+                "extraction.outcome.clause_text",
+                "/outcome/clause_text",
+                None,
+            ),
+            (
+                "extraction.outcome.diagnostics",
+                "/outcome/diagnostics",
+                None,
+            ),
+            (
+                "extraction.outcome.availability",
+                "/outcome/availability",
+                Some(Value::Null),
+            ),
+            (
+                "extraction.outcome.clause_text",
+                "/outcome/clause_text",
+                Some(json!(1)),
+            ),
+            (
+                "extraction.outcome.diagnostics",
+                "/outcome/diagnostics",
+                Some(json!({})),
+            ),
+            (
+                "extraction.outcome.clauses",
+                "/outcome/clauses",
+                Some(json!({})),
+            ),
+            (
+                "extraction.outcome.availability.state",
+                "/outcome/availability/state",
+                Some(json!("unknown")),
+            ),
+            (
+                "extraction.outcome.availability.reason",
+                "/outcome/availability/reason",
+                Some(Value::Null),
+            ),
+        ];
+        for (expected, pointer, replacement) in cases {
+            let mut extraction = json!({
+                "original": {"authority": "agent-ix", "identity": "ix://agent-ix/spec", "path": "spec.md", "bytes": []},
+                "body": {"authority": "agent-ix", "identity": "body", "document": "Body", "bytes": []},
+                "binding": {"clause": "check", "package": "fixture/package"},
+                "outcome": valid_extraction_outcome(),
+                "map": {"region": {"start": 0, "end": 0}, "segments": [{"body_start": 0, "body_end": 1, "original_start": 0, "original_end": 1}]}
+            });
+            let (parent, member) = pointer.rsplit_once('/').unwrap();
+            let Some(container) = extraction.pointer_mut(parent) else {
+                panic!("missing test container at {parent}");
+            };
+            let Value::Object(fields) = container else {
+                panic!("expected object at {parent}");
+            };
+            if let Some(replacement) = replacement {
+                fields.insert(member.to_owned(), replacement);
+            } else {
+                assert!(fields.remove(member).is_some());
+            }
+
+            let mut document: Value = serde_json::from_str(include_str!(
+                "../../../tests/fixtures/native-run-result-decisive.json"
+            ))
+            .unwrap();
+            document["extraction"] = extraction;
+            let result = read_native_run_result(&serde_json::to_vec(&document).unwrap());
+            let observed = match &result {
+                Err(NativeRunReadError::MalformedMember { member, .. }) => member.as_str(),
+                Err(NativeRunReadError::Invalid { member, .. }) => *member,
+                Ok(_) => "accepted",
+                Err(_) => "refused without a member path",
+            };
+            assert!(
+                matches!(&result, Err(NativeRunReadError::MalformedMember { member, .. }) if member == expected),
+                "expected refusal naming {expected}, got {observed}"
+            );
+        }
+    }
+
+    /// FR-267-AC-17: missing members are reported at every extraction nesting level.
+    #[test]
+    #[trace("TC-109", "FR-267-AC-17")]
+    fn strict_reader_names_missing_extraction_members_at_nested_levels() {
+        let cases = [
+            ("extraction.original", "/original"),
+            ("extraction.body", "/body"),
+            ("extraction.binding", "/binding"),
+            ("extraction.outcome", "/outcome"),
+            ("extraction.original.authority", "/original/authority"),
+            ("extraction.body.identity", "/body/identity"),
+            ("extraction.binding.clause", "/binding/clause"),
+            ("extraction.map.region", "/map/region"),
+            ("extraction.map.region.start", "/map/region/start"),
+            ("extraction.map.segments", "/map/segments"),
+            (
+                "extraction.map.segments[0].body_start",
+                "/map/segments/0/body_start",
+            ),
+            (
+                "extraction.original_regions[0].start.byte",
+                "/original_regions/0/start/byte",
+            ),
+        ];
+        let valid = json!({
+            "original": {"authority": "agent-ix", "identity": "ix://agent-ix/spec", "path": "spec.md", "bytes": []},
+            "body": {"authority": "agent-ix", "identity": "body", "document": "Body", "bytes": []},
+            "binding": {"clause": "check", "package": "fixture/package"},
+            "outcome": valid_extraction_outcome(),
+            "map": {
+                "region": {"start": 0, "end": 1},
+                "segments": [{"body_start": 0, "body_end": 1, "original_start": 0, "original_end": 1}]
+            },
+            "original_regions": [{
+                "start": {"byte": 0, "line": 1, "column": 1},
+                "end": {"byte": 1, "line": 1, "column": 2}
+            }]
+        });
+
+        for (expected, pointer) in cases {
+            let mut extraction = valid.clone();
+            let (parent, member) = pointer.rsplit_once('/').unwrap();
+            let Some(container) = extraction.pointer_mut(parent) else {
+                panic!("missing test container at {parent}");
+            };
+            match container {
+                Value::Object(fields) => assert!(fields.remove(member).is_some()),
+                Value::Array(entries) => {
+                    let index = member.parse::<usize>().unwrap();
+                    entries.remove(index);
+                }
+                other => panic!("expected object or array at {parent}, got {other}"),
+            }
+
+            let mut document: Value = serde_json::from_str(include_str!(
+                "../../../tests/fixtures/native-run-result-decisive.json"
+            ))
+            .unwrap();
+            document["extraction"] = extraction;
+            let result = read_native_run_result(&serde_json::to_vec(&document).unwrap());
+            let observed = match &result {
+                Err(NativeRunReadError::MalformedMember { member, .. }) => member.as_str(),
+                Err(NativeRunReadError::Invalid { member, .. }) => *member,
+                Ok(_) => "accepted",
+                Err(_) => "refused without a member path",
+            };
+            assert!(
+                matches!(&result, Err(NativeRunReadError::MalformedMember { member, .. }) if member == expected),
+                "expected refusal naming {expected}, got {observed}"
+            );
+        }
+    }
+
+    fn read_with_extraction(extraction: Value) -> Option<String> {
+        let mut document: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/native-run-result-decisive.json"
+        ))
+        .unwrap();
+        document["extraction"] = extraction;
+        match read_native_run_result(&serde_json::to_vec(&document).unwrap()) {
+            Ok(_) => None,
+            Err(NativeRunReadError::MalformedMember { member, .. }) => Some(member),
+            Err(NativeRunReadError::Invalid { member, .. }) => Some(member.to_owned()),
+            Err(other) => panic!("refused without a member path: {other}"),
+        }
+    }
+
+    /// A record holding every extraction object, `original_regions` included.
+    fn complete_extraction() -> Value {
+        json!({
+            "original": {"authority": "agent-ix", "identity": "ix://agent-ix/spec", "path": "spec.md", "bytes": []},
+            "body": {"authority": "agent-ix", "identity": "body", "document": "Body", "bytes": []},
+            "binding": {"clause": "check", "package": "fixture/package"},
+            "outcome": {
+                "availability": {"state": "available", "reason": "why", "lossy": false},
+                "clause_text": {},
+                "diagnostics": []
+            },
+            "map": {
+                "region": {"start": 0, "end": 1},
+                "segments": [{"body_start": 0, "body_end": 1, "original_start": 0, "original_end": 1}]
+            },
+            "original_regions": [{
+                "start": {"byte": 0, "line": 1, "column": 1},
+                "end": {"byte": 1, "line": 1, "column": 2}
+            }]
+        })
+    }
+
+    /// FR-267-AC-17: an array where an object is required is a value of
+    /// another JSON type, even when its elements are the members in order.
+    #[test]
+    #[trace("TC-109", "FR-267-AC-17")]
+    fn strict_reader_refuses_positional_arrays_at_every_level() {
+        assert_eq!(read_with_extraction(complete_extraction()), None);
+        let original = json!(["agent-ix", "ix://agent-ix/spec", "spec.md", []]);
+        let body = json!(["agent-ix", "body", "Body", []]);
+        let binding = json!(["check", "fixture/package"]);
+        let availability = json!(["available", "why", false]);
+        let outcome = json!([{"state": "available", "lossy": false}, {}, []]);
+        let region = json!([0, 1]);
+        let segment = json!([0, 1, 0, 1]);
+        let position = json!([0, 1, 1]);
+        let map = json!([
+            {"start": 0, "end": 1},
+            [{"body_start": 0, "body_end": 1, "original_start": 0, "original_end": 1}]
+        ]);
+        let original_region = json!([
+            {"byte": 0, "line": 1, "column": 1},
+            {"byte": 1, "line": 1, "column": 2}
+        ]);
+        let cases = [
+            ("extraction.original", "/original", original),
+            ("extraction.body", "/body", body),
+            ("extraction.binding", "/binding", binding),
+            ("extraction.outcome", "/outcome", outcome),
+            (
+                "extraction.outcome.availability",
+                "/outcome/availability",
+                availability,
+            ),
+            ("extraction.map", "/map", map),
+            ("extraction.map.region", "/map/region", region),
+            ("extraction.map.segments[0]", "/map/segments/0", segment),
+            (
+                "extraction.original_regions[0]",
+                "/original_regions/0",
+                original_region,
+            ),
+            (
+                "extraction.original_regions[0].start",
+                "/original_regions/0/start",
+                position.clone(),
+            ),
+            (
+                "extraction.original_regions[0].end",
+                "/original_regions/0/end",
+                position,
+            ),
+        ];
+        for (expected, pointer, positional) in cases {
+            let mut extraction = complete_extraction();
+            *extraction.pointer_mut(pointer).unwrap() = positional;
+            assert_eq!(
+                read_with_extraction(extraction).as_deref(),
+                Some(expected),
+                "positional array at {pointer}"
+            );
+        }
+
+        let whole = complete_extraction();
+        let positional = json!([
+            whole["original"],
+            whole["body"],
+            whole["binding"],
+            whole["outcome"],
+            whole["map"]
+        ]);
+        assert_eq!(
+            read_with_extraction(positional).as_deref(),
+            Some("extraction")
+        );
+    }
+
+    /// FR-267-AC-17: a positional array cannot carry an empty `segments` or
+    /// `original_regions` array past the reader.
+    #[test]
+    #[trace("TC-109", "FR-267-AC-17")]
+    fn strict_reader_refuses_positional_arrays_holding_empty_arrays() {
+        let mut extraction = complete_extraction();
+        extraction["map"] = json!([{"start": 0, "end": 0}, []]);
+        assert_eq!(
+            read_with_extraction(extraction).as_deref(),
+            Some("extraction.map")
+        );
+
+        let whole = complete_extraction();
+        let empty_segments = json!([
+            whole["original"],
+            whole["body"],
+            whole["binding"],
+            whole["outcome"],
+            {"region": {"start": 0, "end": 0}, "segments": []}
+        ]);
+        let empty_regions = json!([
+            whole["original"],
+            whole["body"],
+            whole["binding"],
+            whole["outcome"],
+            whole["map"],
+            []
+        ]);
+        for positional in [empty_segments, empty_regions] {
+            assert_eq!(
+                read_with_extraction(positional).as_deref(),
+                Some("extraction")
+            );
+        }
+    }
+
+    /// FR-267-AC-17: `availability` refuses an unknown member, and its
+    /// `state` is a string.
+    #[test]
+    #[trace("TC-109", "FR-267-AC-17")]
+    fn strict_reader_closes_the_extraction_availability() {
+        let mut unknown = complete_extraction();
+        unknown["outcome"]["availability"]["source"] = json!("x");
+        assert_eq!(
+            read_with_extraction(unknown).as_deref(),
+            Some("extraction.outcome.availability.source")
+        );
+
+        let mut tagged = complete_extraction();
+        tagged["outcome"]["availability"]["state"] = json!({"available": null});
+        assert_eq!(
+            read_with_extraction(tagged).as_deref(),
+            Some("extraction.outcome.availability.state")
+        );
+    }
+
+    /// Quire's extraction outcome with every optional member of a diagnostic,
+    /// a clause reference and its source locus.
+    fn extraction_with_entries() -> Value {
+        let span = json!({
+            "sourceIdentity": "ix://agent-ix/spec", "path": "spec.md",
+            "startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 2
+        });
+        let mut extraction = complete_extraction();
+        extraction["outcome"]["diagnostics"] = json!([{
+            "code": "unchecked-language", "severity": "advisory", "message": "unchecked",
+            "line": 3, "column": 1, "reason": "unknown-token",
+            "sourceSpan": span.clone(), "section": "Invariants"
+        }]);
+        extraction["outcome"]["clauses"] =
+            json!([{"language": "ix:native", "clauseId": "check", "sourceSpan": span}]);
+        extraction
+    }
+
+    /// FR-267-AC-17: `diagnostics` and `clauses` entries are Quire's closed
+    /// objects.
+    #[test]
+    #[trace("TC-109", "FR-267-AC-17")]
+    fn strict_reader_refuses_values_of_another_type_among_outcome_entries() {
+        assert_eq!(read_with_extraction(extraction_with_entries()), None);
+        let positional_span = json!(["ix://agent-ix/spec", "spec.md", 3, 1]);
+        for (member, positional) in [
+            ("diagnostics", json!(["code", "error", "message"])),
+            ("clauses", json!(["ix:native", "check"])),
+        ] {
+            let others = [
+                json!(null),
+                json!(1),
+                json!("x"),
+                json!([]),
+                positional,
+                json!({"bogus": true}),
+            ];
+            for other in others {
+                let mut extraction = extraction_with_entries();
+                extraction["outcome"][member] = json!([other.clone()]);
+                let refused = read_with_extraction(extraction)
+                    .unwrap_or_else(|| panic!("{member} accepted {other}"));
+                assert!(
+                    refused.starts_with(&format!("extraction.outcome.{member}[0]")),
+                    "{member} {other}: {refused}"
+                );
+            }
+            let mut extraction = extraction_with_entries();
+            extraction["outcome"][member][0]["sourceSpan"] = positional_span.clone();
+            assert_eq!(
+                read_with_extraction(extraction),
+                Some(format!("extraction.outcome.{member}[0].sourceSpan"))
+            );
+        }
+    }
+
+    /// FR-267-AC-17: an unknown, missing or `null` member, or a member of
+    /// another JSON type, is refused at its path inside an entry.
+    #[test]
+    #[trace("TC-109", "FR-267-AC-17")]
+    fn strict_reader_names_malformed_outcome_entry_members() {
+        let objects: [(&str, &str, &[&str], &[&str]); 4] = [
+            (
+                "extraction.outcome.diagnostics[0]",
+                "/outcome/diagnostics/0",
+                &["code", "severity", "message"],
+                &["line", "column", "reason", "sourceSpan", "section"],
+            ),
+            (
+                "extraction.outcome.diagnostics[0].sourceSpan",
+                "/outcome/diagnostics/0/sourceSpan",
+                &["sourceIdentity", "path", "startLine", "startColumn"],
+                &["endLine", "endColumn"],
+            ),
+            (
+                "extraction.outcome.clauses[0]",
+                "/outcome/clauses/0",
+                &["language", "clauseId"],
+                &["sourceSpan"],
+            ),
+            (
+                "extraction.outcome.clauses[0].sourceSpan",
+                "/outcome/clauses/0/sourceSpan",
+                &["sourceIdentity", "path", "startLine", "startColumn"],
+                &["endLine", "endColumn"],
+            ),
+        ];
+        let refused_at = |pointer: &str, member: &str, value: Option<Value>| {
+            let mut extraction = extraction_with_entries();
+            let fields = extraction
+                .pointer_mut(pointer)
+                .unwrap()
+                .as_object_mut()
+                .unwrap();
+            match value {
+                Some(value) => drop(fields.insert(member.to_owned(), value)),
+                None => assert!(fields.remove(member).is_some()),
+            }
+            read_with_extraction(extraction)
+        };
+        for (path, pointer, required, optional) in objects {
+            assert_eq!(
+                refused_at(pointer, "bogus", Some(json!(true))),
+                Some(format!("{path}.bogus"))
+            );
+            for member in required {
+                assert_eq!(
+                    refused_at(pointer, member, None),
+                    Some(format!("{path}.{member}"))
+                );
+            }
+            for member in required.iter().chain(optional) {
+                for value in [json!(null), json!(true)] {
+                    assert_eq!(
+                        refused_at(pointer, member, Some(value.clone())),
+                        Some(format!("{path}.{member}")),
+                        "{path}.{member}: {value}"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            refused_at(
+                "/outcome/diagnostics/0",
+                "severity",
+                Some(json!({"error": null}))
+            )
+            .as_deref(),
+            Some("extraction.outcome.diagnostics[0].severity")
+        );
     }
 }

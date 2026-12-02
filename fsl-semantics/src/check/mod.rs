@@ -2,7 +2,7 @@
 //! ADR-011 §7.3 M-5 (FR-068): the layer-3 checking half of what was
 //! `value::expression`. This module owns name resolution, typing, static
 //! definedness and termination checking, and the checked-output types
-//! ([`CheckedGraph`], [`CheckedExpression`], `CheckedFunction`) whose
+//! ([`FslCheckedGraph`], [`CheckedExpression`], `CheckedFunction`) whose
 //! constructors are private here (ADR-011 §4's private-constructor/
 //! public-accessor mechanism). The evaluation half -- `evaluate.rs`,
 //! `CheckedPackage::call`, `CheckedPackage::evaluate` and the
@@ -12,12 +12,12 @@
 //! through the accessor methods below, never through a private field: the
 //! two modules no longer share private state (US-009).
 //!
-//! # `CheckedGraph` (S3) versus `CheckedPackage` (S4) (ADR-013 T-1, FR-087,
+//! # `FslCheckedGraph` (S3) versus `CheckedPackage` (S4) (ADR-013 T-1, FR-087,
 //! S-3a)
 //!
-//! This module's own checked-output type is [`CheckedGraph`]: the S3
+//! This module's own checked-output type is [`FslCheckedGraph`]: the S3
 //! checker's stage output, produced by [`PackageDeclarations::check`].
-//! `CheckedPackage` (the S4 in-process link step's output, `CheckedGraph`
+//! `CheckedPackage` (the S4 in-process link step's output, `FslCheckedGraph`
 //! plus the checked dependency closure) is a *different*, canonical type,
 //! defined in the layer-4 crate `fsl-package`, not here -- `check` defines
 //! no `CheckedPackage` type, method or field, and this crate cannot import
@@ -25,7 +25,7 @@
 //! `CheckedPackage::call`/`CheckedPackage::evaluate` references in this
 //! module's own doc comments name the layer-5 `CheckedPackageEvaluation`
 //! methods on `fsl_package::CheckedPackage`, which reach this module's state
-//! only through its `CheckedGraph`-typed field and its `graph()` accessor.
+//! only through its FSL graph-typed field and its `graph()` accessor.
 //!
 //! # The interim `model` -> `check` edge is closed (ADR-011 §7.3 M-2)
 //!
@@ -69,6 +69,7 @@
 // resolution and typing) -- the inception is the spec's own naming, not an
 // accidental collision this file introduced.
 use filament_checked::node::NodeKind;
+use ix_trace_rs::implements;
 mod abstraction;
 mod assemble;
 mod call_target;
@@ -77,8 +78,10 @@ mod capability;
 mod check;
 mod checked_dispatch;
 mod claims;
+mod clock_order;
 mod composition;
 mod dispatch_link;
+pub mod evaluator;
 pub mod footprint;
 mod guarantee;
 mod numeric_conversion;
@@ -90,24 +93,25 @@ pub use abstraction::{
     OperationKey, PopulationBinding, RustField, RustParameter, RustPath, RustReceiver,
 };
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
+pub use clock_order::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 pub use composition::{
-    CheckedComponent, CheckedComposition, ClauseRef, ComponentGuaranteeKey, ComponentPackages,
-    ComponentSubject, CompositionClauseFacts, CompositionCycle, CompositionGraphErrorCode,
-    CompositionGraphRefusal, CompositionGuarantee, CompositionItem, CompositionName,
-    CompositionPremise, CompositionRefusal, CompositionSlot, CompositionSlotKey, CompositionSpans,
-    CompositionSupply, ItemPlacement, MalformedMember, ReadClause, ReadComponent, ReadComposition,
-    ReadGuaranteeMember, ReadPremise, ReadSupply, composition_components,
+    composition_components, CheckedComponent, CheckedComposition, ClauseRef, ComponentGuaranteeKey,
+    ComponentPackages, ComponentSubject, CompositionClauseFacts, CompositionCycle,
+    CompositionGraphErrorCode, CompositionGraphRefusal, CompositionGuarantee, CompositionItem,
+    CompositionName, CompositionPremise, CompositionRefusal, CompositionSlot, CompositionSlotKey,
+    CompositionSpans, CompositionSupply, ItemPlacement, MalformedMember, ReadClause, ReadComponent,
+    ReadComposition, ReadGuaranteeMember, ReadPremise, ReadSupply,
 };
 pub use dispatch_link::PendingLinks;
 pub use extension::{ExtensionCause, NamedDeclaration};
 pub use guarantee::{
-    CheckedImplementationGuarantee, ClauseConstraint, Correspondence, EnvironmentMember,
-    ExtentClass, GuaranteeClause, GuaranteeItemRefusal, GuaranteeName, GuaranteeRefusal,
-    GuaranteeSlot, GuaranteeSpans, ItemKind, MeasureValue, MemberValues, ProgressMeasure,
-    ProgressMember, ReadEnvironment, ReadGuarantee, ReadProgress, RustMember, SlotBacking, SlotKey,
-    SlotRole, SubjectOperation, Supplies, check_member_values, granularity_spelling, kind_spelling,
+    check_member_values, granularity_spelling, kind_spelling, CheckedImplementationGuarantee,
+    ClauseConstraint, Correspondence, EnvironmentMember, ExtentClass, GuaranteeClause,
+    GuaranteeItemRefusal, GuaranteeName, GuaranteeRefusal, GuaranteeSlot, GuaranteeSpans, ItemKind,
+    MeasureValue, MemberValues, ProgressMeasure, ProgressMember, ReadEnvironment, ReadGuarantee,
+    ReadProgress, RustMember, SlotBacking, SlotKey, SlotRole, SubjectOperation, Supplies,
 };
-pub use rust_syntax::{PathDefect, path_defect};
+pub use rust_syntax::{field_defect, identifier_defect, path_defect, PathDefect};
 mod facts;
 mod family;
 // The scalar limits of a caller that bounds nothing itself, for the model
@@ -118,6 +122,7 @@ mod identity;
 mod model_conformance;
 mod model_gate;
 mod model_spelling;
+pub(crate) use model_spelling::PackageTable;
 mod navigation;
 // The nested expression forms of TC-415, shared by this crate's tests and the
 // package emitter's tests, so only `test-support` exposes them.
@@ -134,19 +139,20 @@ pub mod union_fixture;
 pub mod imports;
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) mod imports;
-mod ir;
+pub(crate) mod ir;
 mod key_order;
 pub use key_order::node_keys_within;
 mod layer;
 pub(crate) mod lowering;
 pub(crate) use assemble::variant_type_declarations;
 pub(crate) use lowering::record_node_key;
-pub use lowering::{ProtocolSite, RelatedSide, protocol_site};
+pub use lowering::{protocol_site, ProtocolSite, RelatedSide};
 mod extension;
 mod hybrid;
 mod hybrid_locus;
 mod hyper_clause;
 mod node_key;
+pub mod node_path;
 mod observation;
 mod operation_body;
 mod operation_clause;
@@ -172,7 +178,7 @@ mod reward_validation;
 pub mod test_support {
     use filament_exact::{Integer, Meter, Value};
 
-    use super::{CheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
+    use super::{FslCheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
 
     /// Explicit test fixture for checker tests that assert no reward value.
     pub struct ZeroRewardEvaluator;
@@ -180,7 +186,7 @@ pub mod test_support {
     impl RewardEvaluator for ZeroRewardEvaluator {
         fn evaluate(
             &self,
-            _graph: &CheckedGraph,
+            _graph: &FslCheckedGraph,
             _reward: &Reward,
             _arguments: Vec<Value>,
             _meter: &mut Meter,
@@ -192,8 +198,8 @@ pub mod test_support {
 mod settings;
 mod source_model;
 pub use source_model::{
-    SourceRowObject, SourceRowOperation, SourceRowParameter, object_types_of_source_rows,
-    package_of_source_rows, source_identity, source_type_node_key,
+    package_of_source_rows, source_identity, source_type_node_key, SourceRowField, SourceRowObject,
+    SourceRowOperation, SourceRowParameter,
 };
 mod finite_domain;
 mod plan_value;
@@ -214,13 +220,13 @@ pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
     ActivationGuard, Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
-    CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimMemberPath,
-    ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault, Delay,
-    DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
-    OverBinding, PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler,
-    ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature, ProbabilisticOperation,
-    QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead, Statement, SupportValue,
-    TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
+    CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimClockPart,
+    ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault,
+    Delay, DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
+    OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite,
+    ProbForm, ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
+    ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
+    Statement, SupportValue, TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
 };
 pub use probabilistic::{
     PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
@@ -228,7 +234,7 @@ pub use probabilistic::{
     PackageWeight, PackageWorkload, ReadReward,
 };
 pub use state_model::StateModelRefusal;
-pub use sum_case::{ExhaustivenessObligation, SumCaseCause, mint_union_member_key};
+pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
 pub use task_set::{
     Arrival, CheckedScheduleClaim, CheckedTaskSets, Criticality, ModeSwitch, Release,
     ScheduleClaim, SchedulingPolicy, Task, TaskSet, TaskSetDeclaration, TaskSetUnit, Wcet,
@@ -238,20 +244,20 @@ pub mod stratum;
 mod termination;
 pub mod wire_id;
 pub use refinement::{
-    AbstractSide, AbstractStepClass, AbstractStepKind, ChannelStepKind, CheckedRefinement,
-    CheckedRow, FieldRow, HistoryRow, HistoryUpdate, KeyedCatalogClass, KeyedClassCatalog,
-    KeyedMemoryClass, LabelStep, ListDefect, ListDefectKind, MemoryStepKind, ObjectRow,
-    PopulationRow, PopulationUse, PopulationValue, ProtocolStepKind, RefinementCatalogClass,
-    RefinementCatalogNode, RefinementCause, RefinementClassCatalog, RefinementDeclaration,
-    RefinementFairness, RefinementFairnessOrigin, RefinementRefusal, RefinementStepSource,
-    RefinementSupport, RefinementThreadTarget, RefinementV2Emission, RefinementV2EncodingError,
-    RoleStepKind, RowClass, RowObservation, StepClass, StepLabel, StepRow, StepTarget,
-    UnsupportedFeature, observation,
+    observation, AbstractSide, AbstractStepClass, AbstractStepKind, ChannelStepKind,
+    CheckedRefinement, CheckedRow, FieldRow, HistoryRow, HistoryUpdate, KeyedCatalogClass,
+    KeyedClassCatalog, KeyedMemoryClass, LabelStep, ListDefect, ListDefectKind, MemoryStepKind,
+    ObjectRow, PopulationRow, PopulationUse, PopulationValue, ProtocolStepKind,
+    RefinementCatalogClass, RefinementCatalogNode, RefinementCause, RefinementClassCatalog,
+    RefinementDeclaration, RefinementFairness, RefinementFairnessOrigin, RefinementRefusal,
+    RefinementStepSource, RefinementSupport, RefinementThreadTarget, RefinementV2Emission,
+    RefinementV2EncodingError, RoleStepKind, RowClass, RowObservation, StepClass, StepLabel,
+    StepRow, StepTarget, UnsupportedFeature,
 };
 pub use terminal::{
-    CheckedTerminal, CheckedTerminalPredicate, TerminalClauseDeclaration, TerminalClauseKind,
-    TerminalDeclaration, TerminalKeys, TerminalMismatch, TerminalMode, TerminalNode,
-    TerminalRefusal, terminal_predicate_site,
+    terminal_predicate_site, CheckedTerminal, CheckedTerminalPredicate, TerminalClauseDeclaration,
+    TerminalClauseKind, TerminalDeclaration, TerminalKeys, TerminalMismatch, TerminalMode,
+    TerminalNode, TerminalRefusal,
 };
 mod type_form;
 mod type_invariant;
@@ -259,11 +265,12 @@ pub use type_invariant::{
     CheckedTypeInvariant, TypeInvariantDeclaration, TypeInvariantRefusal, TypeSlot,
 };
 
-use crate::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::DomainPackageRef;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub use check::FormedUnits;
-use check::{NamedScope, Typer, bind_parameters, reserved_slot_refusal};
+pub(crate) use check::NamedScope;
+use check::{bind_parameters, reserved_slot_refusal, Typer};
 // `Signature` is public only under `test-support`: the layer-5 evaluator's
 // tests build the resolved `Signature` `declarations_for` takes as
 // `own_signature`; no shipped caller outside `check` names it.
@@ -276,31 +283,39 @@ use filament_exact::Identifier;
 
 use crate::family::FamilyContract;
 use filament_exact::{Cancel, ValueType};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
 use fsl_foundation::diagnostic::{Locus, StageFailure};
 use fsl_foundation::source::node_table::{
-    DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, NodeMap, NodeValueMap, Seq, ValueMap,
-    With, scoped, standalone,
+    scoped, standalone, DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, NodeMap,
+    NodeValueMap, Seq, ValueMap, With,
 };
-use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};
+use fsl_foundation::source::provenance::SourceRegion;
+
+pub use lowering::use_capture::{
+    SourceUseBudget, SourceUseLocation, SourceUseLocations, SourceUseLocus, SourceUseRefusal,
+    SourceUseRefusalCode, SourceUseRoot, SourceUseRoots,
+};
 use std::fmt;
 
 pub use check::Scope;
 pub use claims::{
-    ClaimSite, PathGuard, RequirementMap, RequirementRecord, ResultBound, SiteGuard, ValueClaim,
+    ClaimSite, PathConditionView, PathGuard, RequirementMap, RequirementRecord, ResultBound,
+    SiteGuard, SitePathConditionView, ValueClaim,
 };
 pub use family::{CheckedDeclaration, ValueDeclarations, ValueFunctionFamily};
 pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
 pub use profile::{
-    ProfileCause, ProfileRefusal, integer_division_role, resolve_integer_division, resolve_profiles,
+    integer_division_role, resolve_integer_division, resolve_profiles, ProfileCause, ProfileRefusal,
 };
 // Named only by `fixtures::measure_resolved`'s return type.
 #[cfg(any(test, feature = "test-support"))]
 pub use family::DeclarationMetrics;
 pub use lowering::{
-    AdmittedModel, ForeignView, ModelClause, SemanticGraph, SemanticNode, SourceCollection,
-    SourceEnumDeclaration, SourceEnumMember, model_root_key,
+    model_root_key, AdmittedModel, ForeignView, ModelClause, SemanticGraph, SemanticNode,
+    SourceCollection, SourceEnumDeclaration, SourceEnumMember,
 };
+pub use node_key::quantity_spelling;
 pub use node_key::{
     AbstractionTerm, ExtensionClauseTerm, ExtensionTerm, FrameEntry, ObjectEntry, PopulationEntry,
 };
@@ -317,6 +332,7 @@ pub use node_key::{
 pub use node_key::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
 };
+pub use node_path::BuiltinScalar;
 
 /// Carry a declared node identity from an admitted package name and its
 /// explicit, ordered path segments. An opaque IR declaration string is one
@@ -326,18 +342,7 @@ pub(crate) fn declared_node_key(
     declared_path: Vec<String>,
     ordinal: u64,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    let requested = declared_path
-        .len()
-        .saturating_mul(std::mem::size_of::<filament_exact::PathSegment>());
-    let mut path = Vec::new();
-    path.try_reserve_exact(declared_path.len())
-        .map_err(|_| filament_exact::InvalidNodeKey::Allocation { requested })?;
-    path.extend(
-        declared_path
-            .into_iter()
-            .map(filament_exact::PathSegment::Text),
-    );
-    filament_exact::NodeKey::new(package, path, ordinal)
+    node_path::node_key(&package, node_path::declared_path(declared_path)?, ordinal)
 }
 
 /// Mint a producer-selected structural identity under FSpec FR-322's
@@ -348,7 +353,7 @@ pub fn structural_node_key(
     path: Vec<filament_exact::PathSegment>,
     ordinal: u64,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    filament_exact::NodeKey::new(package_name.to_owned(), path, ordinal)
+    node_path::node_key(package_name, path, ordinal)
 }
 
 /// The structural identity S3 assigns to the `ordinal`th clock-place
@@ -357,14 +362,7 @@ pub(crate) fn clock_place_node_key(
     package_name: &str,
     ordinal: u64,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    filament_exact::NodeKey::new(
-        package_name.to_owned(),
-        vec![
-            filament_exact::PathSegment::Text("timed_model".to_owned()),
-            filament_exact::PathSegment::Text("clock_place".to_owned()),
-        ],
-        ordinal,
-    )
+    node_path::node_key(package_name, node_path::clock_place_path()?, ordinal)
 }
 
 /// The kernel type of `Reference<Clock>` (FR-230-AC-71): filament-exact's
@@ -395,59 +393,117 @@ pub fn derived_node_key(
     operands: Vec<filament_exact::PathSegment>,
     ordinal: u64,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    let requested = operands
-        .len()
-        .checked_add(2)
-        .and_then(|len| len.checked_mul(std::mem::size_of::<filament_exact::PathSegment>()))
-        .unwrap_or(usize::MAX);
-    let mut path = Vec::new();
-    path.try_reserve_exact(operands.len().saturating_add(2))
-        .map_err(|_| filament_exact::InvalidNodeKey::Allocation { requested })?;
-    path.push(filament_exact::PathSegment::Text(
-        node_tag.as_str().to_owned(),
-    ));
-    path.push(filament_exact::PathSegment::Text(semantic_form.to_owned()));
-    path.extend(operands);
-    structural_node_key(package_name, path, ordinal)
+    node_path::node_key(
+        package_name,
+        node_path::derived_path(node_tag, semantic_form, operands)?,
+        ordinal,
+    )
 }
 
-/// The structural key of FSpec's built-in Rational scalar type (FR-092).
+/// The structural key of the built-in `scalar` type (FSpec FR-322), ordinal 0.
+pub fn builtin_scalar_type_key(
+    package_name: &str,
+    scalar: BuiltinScalar,
+) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
+    node_path::node_key(package_name, node_path::builtin_scalar_path(scalar)?, 0)
+}
+
+/// The operands of a `clock_predicate` expression's structural path
+/// (FSpec FR-322 "Clock-reading predicate expression"), given each part's
+/// data predicate and its constraints in their declared order. The checker
+/// and the package writer both key the node with these operands, so a claim
+/// that names the node holds one key in both.
+#[implements("FR-254-AC-14")]
+pub fn clock_predicate_operands<'k>(
+    parts: impl IntoIterator<
+        Item = (
+            &'k filament_exact::NodeKey,
+            Vec<&'k filament_exact::NodeKey>,
+        ),
+    >,
+) -> Vec<filament_exact::PathSegment> {
+    use filament_exact::PathSegment;
+    let mut operands = vec![PathSegment::Text("parts".to_owned())];
+    for (index, (predicate, constraints)) in parts.into_iter().enumerate() {
+        if index > 0 {
+            operands.push(PathSegment::Text("next_part".to_owned()));
+        }
+        operands.push(PathSegment::Text("predicate".to_owned()));
+        operands.push(PathSegment::Node(predicate.clone()));
+        if !constraints.is_empty() {
+            operands.push(PathSegment::Text("constraints".to_owned()));
+            operands.extend(constraints.into_iter().cloned().map(PathSegment::Node));
+        }
+    }
+    operands
+}
+
+/// Append a binding's name to the key operands of a closed timed body
+/// (FSpec FR-322 "Timed-model nodes"). The checker and the package writer
+/// build a timed node's key through these three functions, so a node holds
+/// one layout in both; each supplies the literal text its own term spells.
+pub fn push_timed_binding(operands: &mut Vec<filament_exact::PathSegment>, name: &str) {
+    operands.push(filament_exact::PathSegment::Text(name.to_owned()));
+}
+
+/// The ordinal of a timed node's key: a `clock_constraint` is its content, so it
+/// takes none (FSpec FR-322 "Clause nodes"); any other timed node keeps the
+/// ordinal the checker minted. The checker predicts, and the package writer
+/// writes, a timed node's key with this one rule.
+#[implements("FR-254-AC-14")]
+#[must_use]
+pub fn timed_node_ordinal(semantic_form: &str, minted: u64) -> u64 {
+    if semantic_form == "clock_constraint" {
+        0
+    } else {
+        minted
+    }
+}
+
+/// Append the node a timed body's reference names to its key operands.
+pub fn push_timed_reference(
+    operands: &mut Vec<filament_exact::PathSegment>,
+    target: &filament_exact::NodeKey,
+) {
+    operands.push(filament_exact::PathSegment::Node(target.clone()));
+}
+
+/// Append a timed body's literal to its key operands: the node of its type,
+/// then its text.
+pub fn push_timed_literal(
+    operands: &mut Vec<filament_exact::PathSegment>,
+    type_node: &filament_exact::NodeKey,
+    text: &str,
+) {
+    operands.push(filament_exact::PathSegment::Node(type_node.clone()));
+    operands.push(filament_exact::PathSegment::Text(text.to_owned()));
+}
+
+/// The structural key of FSpec's built-in Rational scalar type (FSpec FR-322).
 /// Timed tick sources use this primitive literal type even when the checked
 /// unit contains no other rational expression from which S4 could discover it.
 pub fn builtin_rational_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "rational".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::Rational)
 }
 
-/// The structural key of FSpec's built-in Integer scalar type (FR-092): the
+/// The structural key of FSpec's built-in Integer scalar type (FSpec FR-322): the
 /// symbolic element selector of a `clock_place` slot step (FSpec FR-322
 /// "Timed-model nodes") references it.
 pub fn builtin_integer_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "integer".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::Integer)
 }
 
-/// The structural key of FSpec's built-in Boolean scalar type (FR-092): the
+/// The structural key of FSpec's built-in Boolean scalar type (FSpec FR-322): the
 /// result bound of a task-set claim's requirement record (FSL FR-246-AC-4),
 /// whose claim node sits beside the semantic graph.
 pub fn builtin_boolean_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "boolean".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::Boolean)
 }
 
 /// The structural key of the built-in String scalar type. A requirement
@@ -455,24 +511,16 @@ pub fn builtin_boolean_type_key(
 pub fn builtin_string_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "string".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::String)
 }
 
-/// The structural key of FSpec's built-in Text scalar type (FR-092).
+/// The structural key of FSpec's built-in Text scalar type (FSpec FR-322).
 /// Timed source metadata uses this primitive even when no source expression
 /// already caused its scalar node to enter the checked graph.
 pub fn builtin_text_type_key(
     package_name: &str,
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    declared_node_key(
-        package_name.to_owned(),
-        vec!["scalar_type".to_owned(), "text".to_owned()],
-        0,
-    )
+    builtin_scalar_type_key(package_name, BuiltinScalar::Text)
 }
 // PR #303 review, finding N7b: `empty_scope`/`root_location` used to be
 // defined twice -- once here (`check::family`'s own `checking_tests`
@@ -490,15 +538,16 @@ pub fn builtin_text_type_key(
 // the layer-5 evaluator's tests reach them without widening the items.
 #[cfg(any(test, feature = "test-support"))]
 pub use family::fixtures::{
-    SCALAR_LIMITS_UNLIMITED, admitted_source, check_context, declaration, declaration_signature,
-    declarations_for, empty_scope, fixture_source, json_depth, limits, measure_resolved,
-    received_kernel_causes, root_location, scope_with,
+    admitted_source, check_context, declaration, declaration_signature, declarations_for,
+    empty_scope, fixture_source, json_depth, limits, measure_resolved, received_kernel_causes,
+    root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
-    CheckedBody, CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity,
-    EqualityDimensionRole, EqualityDimensionTermIdentity, EqualityOperandTypeFact,
-    EqualityOperandTypeIdentity, EqualityProducerData, EqualityProducerIdentity,
-    EqualityUnitIdentityFact, EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeId, Slot,
+    CheckedBody, CheckedChildren, CheckedNode, EqualityConversionEdgeIdentity,
+    EqualityDimensionIdentity, EqualityDimensionRole, EqualityDimensionTermIdentity,
+    EqualityOperandTypeFact, EqualityOperandTypeIdentity, EqualityProducerData,
+    EqualityProducerIdentity, EqualityUnitIdentityFact, EqualityUnitOperandRole,
+    EqualityUnitTypeFact, Node, NodeChildIds, NodeId, Slot,
 };
 
 pub(crate) use assemble::dense_model_data_environment;
@@ -508,8 +557,8 @@ pub use assemble::model_type_environment;
 pub use assemble::{
     AdmittedImport, AssemblyCause, AssemblyError, AssemblyLimits, AssemblyRefusal, AssemblyRun,
     ClockReadingDeclaration, ClockSite, ClockSlot, ClockTypePosition, ClockUse,
-    DEFAULT_DECIMAL_SCALE, DimensionEquivalence, EquivalenceClasses, EquivalenceFault,
-    EquivalenceRetained, SourceObjectFault, TimedDeclaration, TopologyFault, TopologyRetained,
+    DimensionEquivalence, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
+    SourceObjectFault, TimedDeclaration, TopologyFault, TopologyRetained, DEFAULT_DECIMAL_SCALE,
 };
 pub use capability::{
     Capability, DeclarationFamily, NegotiationCause, NegotiationOutcome, UnknownCapabilityLabel,
@@ -521,8 +570,8 @@ pub use check::{
 #[cfg(any(test, feature = "test-support"))]
 pub use checked_dispatch::checked_dispatch_selected_operation;
 pub use checked_dispatch::{
-    DispatchBridgeRefusal, DispatchRoot, MissingClauseField, OperationClauses,
-    checked_dispatch_operation, object_type_supertypes,
+    checked_dispatch_operation, object_type_supertypes, DispatchBridgeRefusal, DispatchRoot,
+    MissingClauseField, OperationClauses,
 };
 /// A clock role's configuration, as a request's `clocks` member writes it and
 /// [`PackageDeclarations::with_clock_configurations`] takes it (FR-640).
@@ -553,39 +602,37 @@ pub use type_form::{I128Limit, IntegerOutsideI128, IntegerSite, TypeFormFault};
 // function rather than two.
 pub use field_refinement::RefinementObligation;
 /// Checked declaration discriminants and channel premises read by later layers.
-pub use fsl_forms::{
-    AccessOrdering, ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector,
-    ProtocolNodeKind, QuantifierKind, StateClauseKind,
-};
+pub use fsl_forms::QuantifierKind;
 pub use hybrid::{
-    ArithmeticOp, CaptureIndex, CheckedFunctionRef, CheckedHybridClaim, CheckedHybridModel,
-    CheckedMode, CheckedTransition, CompareOp, ContinuousVariable, HorizonOutOfRange,
-    HybridActivation, HybridCapture, HybridCause, HybridClaimDeclaration, HybridClock,
-    HybridDeclaration, HybridFairness, HybridFormula, HybridHorizon, HybridInterval,
+    hybrid_horizon, ArithmeticOp, CaptureIndex, CheckedFunctionRef, CheckedHybridClaim,
+    CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp, ContinuousVariable,
+    HorizonOutOfRange, HybridActivation, HybridCapture, HybridCause, HybridClaimDeclaration,
+    HybridClock, HybridDeclaration, HybridFairness, HybridFormula, HybridHorizon, HybridInterval,
     HybridModelIndex, HybridTerm, InitialEntry, LogicOp, MalformedReason, ModeIndex,
-    ResetConstraint, TransitionIndex, VariableClass, VariableIndex, hybrid_horizon,
+    ResetConstraint, TransitionIndex, VariableClass, VariableIndex,
 };
 pub use hybrid_locus::{HybridTermHome, HybridTermNode};
 #[cfg(any(test, feature = "test-support"))]
 pub use hyper_clause::check_hyper_clauses;
 pub use hyper_clause::{
-    ArgumentRead, AtomSlot, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, CheckedHyper,
-    CheckedHyperClause, CheckedModelRelation, CheckedQuantifier, CheckedStepPredicate,
-    CopyGenerator, CopyGroup, HyperCause, HyperDeclaration, HyperDeclarations, HyperForm,
-    HyperIdentity, HyperTraceFamily, HyperUnsupported, MatchPart, ModelAlias, ObjectParameter,
-    OperationContractClaim, PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier,
-    STUTTER_TEXT, StepRead, decodable_argument, operation_text,
+    decodable_argument, operation_text, ArgumentRead, AtomSlot, CheckedFiniteHyperClause,
+    CheckedFiniteTraceQuantifier, CheckedHyper, CheckedHyperClause, CheckedModelRelation,
+    CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup, HyperCause,
+    HyperDeclaration, HyperDeclarations, HyperForm, HyperIdentity, HyperTraceFamily,
+    HyperUnsupported, MatchPart, ModelAlias, ObjectParameter, OperationContractClaim,
+    PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, StepRead, STUTTER_TEXT,
 };
 pub use identity::{
-    CheckedClauseKind, CheckedTypeNode, CompositeForm, CorrespondenceConflict, InvalidSumVariants,
-    ModelCorrespondence, ScalarShape, SumVariant, SumVariants, to_kernel_value_type,
+    to_kernel_value_type, CheckedClauseKind, CheckedTypeNode, CompositeForm,
+    CorrespondenceConflict, InvalidSumVariants, ModelCorrespondence, ScalarShape, SumVariant,
+    SumVariants,
 };
 pub use ir::{
     CollectionLoss, CollectionProperty, DispatchCandidate, DispatchProducerDecision, DispatchTable,
 };
 pub use model_conformance::ModelConformanceFailure;
 pub use navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
-pub use profile::TemporalProfile;
+pub use profile::{AssuranceProfile, TemporalProfile};
 pub use protocol_clause::{
     CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
     CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
@@ -609,50 +656,50 @@ pub use protocol_slots::{
     CheckedSlots, CheckedTerminalMember,
 };
 pub use refusal::{
-    AliasKind, AmbiguousMember, AmbiguousQualified, ArmFault, ChannelEnd, CheckCause, CheckRefusal,
+    AliasKind, AmbiguousMember, AmbiguousQualified, ArmFault, ChannelEnd, CheckCause,
     CheckingLimitKind, CheckingStage, ClockSelectionFault, DispatchFunctionRole, DispatchLinkCause,
-    DispatchSubtypeFailure, ExcludedClauseForm, ExecutionPointRefusal, IdentityForm, IdentityNode,
-    IdentityObserving, InvalidDispatchDeclaration, JoinFault, KeyFault, MeasureObligation,
-    MemberCandidate, NavigationBound, Obligation, ObservationReason, OperandText,
-    PlanParameterOrigin, PredicateRole, ProtocolAnchorCause, ProtocolCheckRefusal,
+    DispatchSubtypeFailure, Edge, ExcludedClauseForm, ExecutionPointRefusal, Hollow, IdentityForm,
+    IdentityNode, IdentityObserving, InvalidDispatchDeclaration, JoinFault, KeyFault,
+    MeasureObligation, MemberCandidate, NavigationBound, Obligation, ObservationReason,
+    OperandText, PlanParameterOrigin, PredicateRole, ProtocolAnchorCause, ProtocolCheckRefusal,
     ProtocolConstruct, ProtocolReferenceCause, ProvedInterval, QualifiedCandidate,
-    RefusedProtocolDependency, RelatedEnd, ReservedSlotName, ShadowedDeclaration, SlotKind,
-    SlotTag, StageLimitCause, StateGraphCause, TaskSetDefect, TaskTimeMember, TemporalCause,
-    TimeUnitCause, TimedConstruct, TimedOmission, UnwrittenTimedMember,
+    RefusedProtocolDependency, RelatedEnd, ReservedSlotName, SemanticCheckRefusal,
+    ShadowedDeclaration, SlotKind, SlotTag, StageLimitCause, StateGraphCause, TaskSetDefect,
+    TaskTimeMember, TemporalCause, TimeUnitCause, TimedConstruct, TimedOmission,
+    UnwrittenTimedMember,
 };
 pub use state_graph_claim::{
-    CheckedPredicateBody, CheckedStateGraphClaim, CheckedStatePredicate, OverParameter,
-    PackagePredicate, PackageStateGraphForm, PackageStateGraphKind, PackageStatePredicate,
-    StateGraphClaim, StateGraphDeclaration, StateGraphFamily, StateGraphForm, StatePredicate,
-    state_graph_predicate_site,
+    state_graph_predicate_site, CheckedPredicateBody, CheckedStateGraphClaim,
+    CheckedStatePredicate, OverParameter, PackagePredicate, PackageStateGraphForm,
+    PackageStateGraphKind, PackageStatePredicate, StateGraphClaim, StateGraphDeclaration,
+    StateGraphFamily, StateGraphForm, StatePredicate,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use temporal_clause::check_clauses;
 
 pub use fsl_forms::AggregateComparison;
 pub use lowering::{
-    CollectionShape, PlaceRow, PlaceStep, SelectedModelUnion, SelectedModelUnionCase,
-    SelectedModelUnionPayload, SourceClockEntry, SourceClockMembers, clock_field_member_type,
-    collection_kind,
+    clock_field_member_type, collection_kind, source_object_owner_chain, CollectionShape, PlaceRow,
+    PlaceStep, SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload,
+    SourceClockEntry, SourceClockMembers,
 };
 pub use temporal_clause::{
     Activation, AggregateKind, AggregateWindow, BinaryTemporal, CaptureSite, CheckedAggregate,
     CheckedFormula, CheckedInterval, CheckedOperator, CheckedProtocolFairness,
-    CheckedProtocolTarget, CheckedTemporalClause, ClockUnitSelection, DEFAULT_CLOCK_ROLE,
-    DurationWindow, FormulaNode, FormulaNodeId, ModelTimeBinding, ModelTimeSource, TemporalClaim,
-    TemporalDeclaration, TemporalDeclarations, TemporalSelection, TemporalTraceFamily,
-    TimeNominalForm, TimeNominalNode, TimeNominalOrigin, TimeSourceKind, TimedPropertyForm,
-    UnaryTemporal,
+    CheckedProtocolTarget, CheckedTemporalClause, ClockUnitSelection, DurationWindow, FormulaNode,
+    FormulaNodeId, ModelTimeBinding, ModelTimeSource, TemporalClaim, TemporalDeclaration,
+    TemporalDeclarations, TemporalSelection, TemporalTraceFamily, TimeNominalForm, TimeNominalNode,
+    TimeNominalOrigin, TimeSourceKind, TimedPropertyForm, UnaryTemporal, DEFAULT_CLOCK_ROLE,
 };
 pub use temporal_clause::{
     PackageClauseForm, PackageClauseRefusal, PackageFormulaNode, PackagePropertyRefusal,
 };
 pub use timed_model::{
-    CheckedTimedPredicate, ClockConstraint, ClockField, ClockGuard, ClockId, ClockOp,
-    ClockParameterRange, ClockReset, ClockResets, CollectionWrite, ConstraintNodes,
+    invariant_site, CheckedTimedPredicate, ClockConstraint, ClockField, ClockGuard, ClockId,
+    ClockOp, ClockParameterRange, ClockReset, ClockResets, CollectionWrite, ConstraintNodes,
     ConstraintTargetNodes, ConvexPart, ElementBinding, GuardNodes, InvariantNodes, PartNodes,
     QuantifiedFamily, ResetNodes, ResetTargetNodes, SlotRef, SlotSelection, StateAlternative,
-    TimeInvariant, TimedClauseNodes, TimedModel, Urgency, Written,
+    TimeInvariant, TimedClauseNodes, TimedModel, TimedSite, Urgency, Written,
 };
 
 /// A checked function.
@@ -661,7 +708,7 @@ struct CheckedFunction {
     /// (`lowering`), independent of this function's position in the
     /// package's function list.
     identity: filament_exact::NodeKey,
-    body: CheckedBody,
+    body: ir::CheckedBody,
     slots: usize,
     /// Compound units the body's checked typing formed; evaluation needs
     /// these identities to read compound conversion sources and targets.
@@ -772,10 +819,73 @@ fn function_state<'a>(
 ) -> FunctionState<'a> {
     FunctionState {
         name: &signature.name,
+        parameters: &signature.parameters,
         body: function.body.root(),
         slots: function.slots,
         formed_units: &function.formed_units,
     }
+}
+
+#[implements("FR-400-AC-2")]
+fn evaluator_functions(
+    functions: &CheckedFunctions,
+) -> filament_checked::model::function::CheckedFunctions {
+    use filament_checked::construct;
+
+    let functions = functions
+        .signatures
+        .as_slice()
+        .iter()
+        .zip(&functions.bodies)
+        .map(|(signature, function)| {
+            let importable = signature
+                .parameters
+                .iter()
+                .map(|(_, parameter)| parameter)
+                .chain([&signature.result])
+                .all(family::is_package_independent);
+            construct::checked_function(
+                function.identity.clone(),
+                signature.name.clone(),
+                signature.parameters.clone(),
+                signature.result.clone(),
+                function.body.evaluator_view().clone(),
+                function.slots,
+                construct::formed_units(function.formed_units.as_slice().to_vec()),
+                signature.callable_by_name,
+                importable,
+            )
+        })
+        .collect();
+    construct::checked_functions(functions)
+}
+
+#[implements("FR-400-AC-2")]
+fn evaluator_dispatch_tables(
+    tables: &[DispatchTable],
+) -> Vec<filament_checked::model::dispatch::DispatchTable> {
+    use filament_checked::construct;
+
+    tables
+        .iter()
+        .map(|table| {
+            let entries = table
+                .entries()
+                .iter()
+                .map(|(receiver, candidate)| {
+                    (
+                        receiver.clone(),
+                        construct::dispatch_candidate(
+                            candidate.body,
+                            candidate.precondition,
+                            candidate.precondition_clauses.clone(),
+                        ),
+                    )
+                })
+                .collect();
+            construct::dispatch_table(entries, table.candidate_count())
+        })
+        .collect()
 }
 
 /// The kind of one resolved declaration reference retained by S3.
@@ -840,8 +950,8 @@ pub(crate) struct PendingDependencyReference {
     pub(crate) target: PendingDependencyTarget,
 }
 
-/// A [`CheckedGraph`]'s occurrences by location, each location's in
-/// [`CheckedGraph::occurrences`] order.
+/// A [`FslCheckedGraph`]'s occurrences by location, each location's in
+/// [`FslCheckedGraph::occurrences`] order.
 type OccurrencesByLocation =
     HashMap<Location, Vec<(filament_exact::NodeKey, filament_exact::Origin)>>;
 
@@ -854,6 +964,21 @@ fn occurrences_by_location(occurrences: &family::OccurrenceMap<Location>) -> Occ
     index
 }
 
+/// Retain producer facts at the same canonical sites as their expression
+/// occurrences. Canonical duplicate ends share the first retained fact.
+#[implements("FR-1048-AC-1", "FR-1048-AC-8")]
+fn relocate_application_rows<T>(
+    rows: BTreeMap<(filament_exact::NodeKey, Location), T>,
+    relocate: impl Fn(&Location) -> Option<Location>,
+) -> BTreeMap<(filament_exact::NodeKey, Location), T> {
+    let mut relocated = BTreeMap::new();
+    for ((node, location), fact) in rows {
+        let location = relocate(&location).unwrap_or(location);
+        relocated.entry((node, location)).or_insert(fact);
+    }
+    relocated
+}
+
 /// S3's stage output (ADR-013 T-1): a package whose every function is
 /// admitted. Its constructor and every field are private to this module
 /// (ADR-011 §4): `package`'s S4 link step (which builds the *different*
@@ -862,30 +987,27 @@ fn occurrences_by_location(occurrences: &family::OccurrenceMap<Location>) -> Occ
 /// conversion function (R-10).
 ///
 /// TC-244 row 1 (FR-087-AC-2): an unchecked `ParsedSource` never becomes a
-/// `CheckedGraph` by any path other than [`PackageDeclarations::check`] --
+/// `FslCheckedGraph` by any path other than [`PackageDeclarations::check`] --
 /// in particular, not by naming this struct's private fields directly from
 /// outside `check`:
 /// ```compile_fail,E0451
-/// use fsl_semantics::check::CheckedGraph;
-/// let forged = CheckedGraph {
-///     scope: todo!(),
-///     functions: Vec::new(),
-///     dispatch_tables: Vec::new(),
-///     occurrences: todo!(),
-/// };
+/// use fsl_semantics::CheckedGraph;
+/// let forged = CheckedGraph { graph_identity: todo!() };
 /// ```
-/// Its pair must compile, so a rename or a move of `CheckedGraph` breaks
+/// Its pair must compile, so a rename or a move of the FSL graph breaks
 /// the build rather than making the block above fail for another reason
 /// (stable rustdoc does not check the error code):
 /// ```no_run
-/// use fsl_semantics::check::CheckedGraph;
+/// use fsl_semantics::CheckedGraph;
 /// fn holds(graph: CheckedGraph) -> CheckedGraph {
 ///     graph
 /// }
 /// ```
 ///
 /// filament:canonical
-pub struct CheckedGraph {
+#[derive(Clone)]
+pub struct FslCheckedGraph {
+    use_captures: std::sync::Arc<lowering::use_capture::Captures>,
     /// Process-local identity shared with standalone expressions checked
     /// against this graph. It is never serialized or used as package identity.
     graph_identity: CheckedGraphIdentity,
@@ -900,11 +1022,14 @@ pub struct CheckedGraph {
     /// structural node id the graph's nodes carry.
     package_name: String,
     scope: Scope,
+    evaluator_scope: filament_checked::model::scope::CheckedScopeView,
     /// Every compound unit retained from this check stage for later checked
     /// subexpression evaluation and standalone clause checking.
     evaluation_units: FormedUnits,
-    functions: CheckedFunctions,
+    functions: std::sync::Arc<CheckedFunctions>,
+    evaluator_functions: filament_checked::model::function::CheckedFunctions,
     dispatch_tables: Vec<DispatchTable>,
+    evaluator_dispatch_tables: Vec<filament_checked::model::dispatch::DispatchTable>,
     /// FR-062-AC-2/FR-065-AC-3: the occurrence-keyed source map (identity,
     /// role, ordinal) -> source [`Location`], for every function
     /// declaration and function-application occurrence this package
@@ -944,7 +1069,7 @@ pub struct CheckedGraph {
     function_check_modes: BTreeMap<usize, CheckMode>,
     /// Producer-retained expression identities, owned by this graph rather
     /// than written into its borrowed checked bodies.
-    checked_node_keys: BTreeMap<usize, lowering::CheckedNodeKeys>,
+    checked_node_keys: std::sync::Arc<BTreeMap<usize, lowering::CheckedNodeKeys>>,
     /// Cross-declaration reference occurrences, captured at their S3
     /// resolution sites and sorted by source position.
     dependency_references: Vec<CheckedDependencyReference>,
@@ -988,6 +1113,9 @@ pub struct CheckedGraph {
     /// FR-096, FR-302: the declaration each function synthesized for
     /// dispatch without form spans was derived from, by function index.
     synthesized_spans: BTreeMap<usize, fsl_foundation::Span>,
+    /// FR-569: the span each source clause function's `declaration`
+    /// occurrence is at, by function index.
+    clause_declaration_spans: BTreeMap<usize, fsl_foundation::Span>,
     /// FR-096-AC-1: the embedding map the spans resolve through, if any.
     embedding: Option<std::sync::Arc<fsl_foundation::source_map::SourceMap>>,
     /// ADR-011 §2.4 `model_selections`: each admitted domain package's
@@ -1028,6 +1156,8 @@ pub struct CheckedGraph {
     /// FR-110: the header-selectable layers the unit's header profiles
     /// resolve to, ascending.
     header_layers: Vec<crate::value::layer::HeaderLayer>,
+    /// Whether the checked source selected FR-1052's certified assurance profile.
+    assurance_profile_selected: bool,
     /// The synthetic domain packages the unit's `object` declarations build
     /// (FR-569), which view admission normalizes in place of a document.
     source_packages: Vec<crate::model::domain_package::DomainPackage>,
@@ -1036,7 +1166,7 @@ pub struct CheckedGraph {
     source_object_identity_fields: BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
     /// FR-110 "Extension selection": the extension definitions the unit
     /// selects, ascending by `(authority, identity)`.
-    extension_selections: Vec<fsl_foundation::selection::DefinitionRef>,
+    extension_selections: Vec<filament_semantic_value::selection::DefinitionRef>,
     /// The selected extensions' definitions as IR's reader holds them, in
     /// the order of `extension_selections`.
     extension_definitions: Vec<filament_contract_model::CheckedExtensionDefinition>,
@@ -1045,19 +1175,22 @@ pub struct CheckedGraph {
     /// FR-230/FR-251: exact checked time-unit scales used for timed clauses.
     time_units: time_units::TimeUnits,
     /// FR-104: every checked state clause, in declaration order.
-    state_clauses: Vec<CheckedStateClause>,
+    state_clauses: std::sync::Arc<Vec<CheckedStateClause>>,
     /// FR-103/FR-702: checked model operation contracts, retained for the
     /// operation run that evaluates their invocation.
-    operation_clauses: Vec<operation_clause::CheckedOperationClause>,
+    operation_clauses: std::sync::Arc<Vec<operation_clause::CheckedOperationClause>>,
     /// FR-366: every checked type-level invariant, in declaration order of
     /// the selected models and their clauses.
-    type_invariants: Vec<CheckedTypeInvariant>,
+    type_invariants: std::sync::Arc<Vec<CheckedTypeInvariant>>,
+    /// FR-400: source-free type-invariant values consumed by evaluators.
+    evaluator_type_invariants:
+        std::sync::Arc<Vec<filament_checked::model::type_invariant::CheckedTypeInvariant>>,
     /// FR-124: the intended terminal states of each selected model, by
     /// alias.
-    terminals: Vec<CheckedTerminal>,
+    terminals: std::sync::Arc<Vec<CheckedTerminal>>,
     /// FR-230: the checked timed model of each time source, in time-source
     /// order.
-    timed_models: Vec<TimedModel>,
+    timed_models: std::sync::Arc<Vec<TimedModel>>,
     /// FR-367 "Member entries": the authored members of each source record,
     /// tuple and union that holds a clock directly.
     source_clock_members: BTreeMap<filament_exact::NodeKey, SourceClockMembers>,
@@ -1068,13 +1201,13 @@ pub struct CheckedGraph {
         BTreeMap<(filament_exact::NodeKey, String, String), filament_exact::NodeKey>,
     clock_declaration_table: crate::model::clock_reference::normalization::ClockDeclarationTable,
     /// FR-135 to FR-137: every checked refinement, in declaration order.
-    refinements: Vec<CheckedRefinement>,
+    refinements: std::sync::Arc<Vec<CheckedRefinement>>,
     /// FR-304: the unit's `abstraction` declarations, in declaration order,
     /// checked into [`Self::abstraction`].
     abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
     /// FR-304: what each `model` alias exports, for the names an
     /// `abstraction` declaration writes.
-    model_names: BTreeMap<String, abstraction::ModelNames>,
+    model_names: PackageTable<abstraction::ModelNames>,
     /// FR-304: the relation the `abstraction` declarations check to, when
     /// the unit holds any.
     abstraction: Option<CheckedAbstractionRelation>,
@@ -1110,9 +1243,9 @@ pub struct CheckedGraph {
     protocol_refusals: Vec<ProtocolCheckRefusal>,
     /// Unit-level state-clause refusals retained by the protocol continuation
     /// path so independent protocols can still be emitted.
-    unit_refusals: Vec<CheckRefusal>,
+    unit_refusals: Vec<SemanticCheckRefusal>,
     /// The source region of the first of `unit_refusals`, once a caller has
-    /// resolved it ([`CheckedGraph::with_unit_refusals`]).
+    /// resolved it ([`FslCheckedGraph::with_unit_refusals`]).
     unit_refusal_region: Option<SourceRegion>,
     /// Checked protocol classes retained for importing refinements (FR-147).
     protocol_classes: BTreeMap<String, refinement::ImportedProtocolClasses>,
@@ -1129,8 +1262,12 @@ pub struct CheckedGraph {
     finite_hyper_nodes: Vec<hyper_clause::CheckedFiniteHyperClause>,
     /// FR-180: every checked model relation emitted as a step-relation claim.
     step_relations: Vec<hyper_clause::CheckedModelRelation>,
+    /// Each step relation's lowering before its implementation references
+    /// are written, aligned with [`Self::step_relations`], so another
+    /// abstraction relation can be bound.
+    step_relation_lowerings: Vec<lowering::LoweredStepRelation>,
     /// FR-165: every checked state-graph claim, in declaration order.
-    state_graph_claims: Vec<CheckedStateGraphClaim>,
+    state_graph_claims: std::sync::Arc<Vec<CheckedStateGraphClaim>>,
     /// FR-1036: source names and declaration spans for emitted synthesis claims.
     synthesis_claims: Vec<CheckedSynthesisClaim>,
     /// FR-754: checked synthesis expressions retained for the bounded runner.
@@ -1143,24 +1280,30 @@ pub struct CheckedGraph {
     /// each checked hybrid claim, in declaration order.
     hybrid_claim_sites: Vec<ClauseSite>,
     /// FR-185: every checked random parameter, reward and workload.
-    probabilistic: CheckedProbabilisticModel,
+    probabilistic: std::sync::Arc<CheckedProbabilisticModel>,
+    /// FR-400: source-free probabilistic evaluator records. Source records
+    /// above remain on the graph for claim regions and reward locations.
+    evaluator_probabilistic: filament_checked::model::probabilistic::CheckedProbabilisticModel,
     /// FSL FR-246: every checked task set and the claims over them.
     task_sets: CheckedTaskSets,
+    /// FR-400: the source-free task records consumed by the evaluator. The
+    /// source checker records above remain for source locations and rulings.
+    evaluator_task_sets: filament_checked::model::task::CheckedTaskSets,
     /// FR-115: every operation a state clause or attempt names, with its
     /// frame node, one per (declaring type, operation name).
     operation_frames: Vec<CheckedOperationFrame>,
     /// Each `model` alias's object types, by artifact id: the table
     /// [`Self::field_domain`] resolves a field selection's alias and type in.
-    model_objects: BTreeMap<String, BTreeMap<Identifier, filament_checked::key::DeclarationKey>>,
+    model_objects: ModelTypeTable,
     /// FR-115, FR-121: each `model` alias's operation owners (object types,
     /// processes and state machines), by artifact id: the table
     /// [`Self::resolve_operation`] resolves an operation selection's alias
     /// and owner in.
-    model_owners: BTreeMap<String, BTreeMap<Identifier, filament_checked::key::DeclarationKey>>,
+    model_owners: ModelTypeTable,
     /// FR-116, FR-121: each `model` alias's top-level declarations that are
     /// not operation owners, by artifact id: the nodes that cannot declare
     /// operations a frame names.
-    model_non_owners: BTreeMap<String, std::collections::BTreeSet<Identifier>>,
+    model_non_owners: PackageTable<std::collections::BTreeSet<Identifier>>,
     /// FR-115: every admitted operation owner's effective identity, by its
     /// declaration key.
     owner_types: BTreeMap<filament_checked::key::DeclarationKey, filament_exact::EffectiveId>,
@@ -1176,7 +1319,7 @@ pub struct CheckedGraph {
     /// artifact id, each with its canonical member type and ordinal, as
     /// [`AdmittedModel::population_domains`] orders them: the table
     /// [`Self::population_domain`] resolves a population in.
-    model_populations: BTreeMap<String, BTreeMap<Identifier, state_clause::PopulationDomain>>,
+    model_populations: PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>>,
     /// FR-380: every `bound` declaration, ascending by label.
     population_bounds: Vec<CheckedPopulationBound>,
     /// FR-304: every admitted population's declaration key, with its
@@ -1212,9 +1355,10 @@ impl CheckedGraphIdentity {
 /// the package is written once however many collections hold it, and the
 /// output is linear in the package. The fields are destructured by name, so a
 /// field added to the struct without a line here does not compile.
-impl DebugWith for CheckedGraph {
+impl DebugWith for FslCheckedGraph {
     fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
-        let CheckedGraph {
+        let FslCheckedGraph {
+            use_captures: _,
             graph_identity: _,
             source,
             sources,
@@ -1222,9 +1366,12 @@ impl DebugWith for CheckedGraph {
             function_sources,
             package_name,
             scope,
+            evaluator_scope,
             evaluation_units,
             functions,
+            evaluator_functions,
             dispatch_tables,
+            evaluator_dispatch_tables,
             occurrences,
             occurrences_by_location: _,
             parameter_spans,
@@ -1243,6 +1390,7 @@ impl DebugWith for CheckedGraph {
             type_spans,
             site_spans,
             synthesized_spans,
+            clause_declaration_spans,
             embedding,
             model_selections,
             selected_views,
@@ -1254,6 +1402,7 @@ impl DebugWith for CheckedGraph {
             model_roots,
             model_root_locations,
             header_layers,
+            assurance_profile_selected,
             source_packages,
             source_object_identity_fields,
             extension_selections,
@@ -1263,6 +1412,7 @@ impl DebugWith for CheckedGraph {
             state_clauses,
             operation_clauses,
             type_invariants,
+            evaluator_type_invariants,
             terminals,
             timed_models,
             source_clock_members,
@@ -1291,6 +1441,7 @@ impl DebugWith for CheckedGraph {
             hyper_nodes,
             finite_hyper_nodes,
             step_relations,
+            step_relation_lowerings: _,
             state_graph_claims,
             synthesis_claims,
             syntheses,
@@ -1298,7 +1449,9 @@ impl DebugWith for CheckedGraph {
             hybrid_claims,
             hybrid_claim_sites,
             probabilistic,
+            evaluator_probabilistic: _,
             task_sets,
+            evaluator_task_sets,
             operation_frames,
             model_objects,
             model_owners,
@@ -1319,9 +1472,12 @@ impl DebugWith for CheckedGraph {
             .field("function_sources", &function_sources)
             .field("package_name", &package_name)
             .field("scope", &With(scope, table))
+            .field("evaluator_scope", &evaluator_scope)
             .field("evaluation_units", &evaluation_units)
             .field("functions", &With(functions, table))
+            .field("evaluator_functions", &evaluator_functions)
             .field("dispatch_tables", &dispatch_tables)
+            .field("evaluator_dispatch_tables", &evaluator_dispatch_tables)
             .field("occurrences", &With(occurrences, table))
             .field(
                 "parameter_spans",
@@ -1365,6 +1521,7 @@ impl DebugWith for CheckedGraph {
             .field("type_spans", &type_spans)
             .field("site_spans", &site_spans)
             .field("synthesized_spans", &synthesized_spans)
+            .field("clause_declaration_spans", &clause_declaration_spans)
             .field("embedding", &embedding)
             .field("model_selections", &model_selections)
             .field("selected_views", &selected_views)
@@ -1385,6 +1542,7 @@ impl DebugWith for CheckedGraph {
             .field("model_roots", &NodeList(model_roots.iter(), table))
             .field("model_root_locations", model_root_locations)
             .field("header_layers", &header_layers)
+            .field("assurance_profile_selected", &assurance_profile_selected)
             .field("source_packages", &source_packages)
             .field(
                 "source_object_identity_fields",
@@ -1397,6 +1555,7 @@ impl DebugWith for CheckedGraph {
             .field("state_clauses", &Seq(state_clauses, table))
             .field("operation_clauses", &Seq(operation_clauses, table))
             .field("type_invariants", &With(type_invariants, table))
+            .field("evaluator_type_invariants", &evaluator_type_invariants)
             .field("terminals", &terminals)
             .field("timed_models", &Seq(timed_models, table))
             .field("source_parameter_nodes", &source_parameter_nodes.len())
@@ -1447,7 +1606,12 @@ impl DebugWith for CheckedGraph {
             .field("hybrid_claims", &hybrid_claims)
             .field("hybrid_claim_sites", &hybrid_claim_sites)
             .field("probabilistic", &probabilistic)
+            .field(
+                "evaluator_probabilistic",
+                &"<source-free evaluator projection>",
+            )
             .field("task_sets", &With(task_sets, table))
+            .field("evaluator_task_sets", &evaluator_task_sets)
             .field("operation_frames", &Seq(operation_frames, table))
             .field("model_objects", &model_objects)
             .field("model_owners", &model_owners)
@@ -1470,7 +1634,7 @@ impl DebugWith for CheckedGraph {
     }
 }
 
-impl fmt::Debug for CheckedGraph {
+impl fmt::Debug for FslCheckedGraph {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         scoped(f, self)
     }
@@ -1490,23 +1654,23 @@ pub struct TemporalClauseNode {
     formula_nodes: Vec<filament_exact::NodeKey>,
     /// Each `holds` atom's checked condition and its slot count, by the
     /// atom's formula node index.
-    conditions: BTreeMap<usize, (CheckedBody, usize)>,
+    conditions: BTreeMap<usize, (ir::CheckedBody, usize)>,
     /// Each aggregate atom's checked expressions and slot counts.
     aggregates: BTreeMap<usize, CheckedAggregateConditions>,
     /// An `on each ... when (g)` activation's checked guard and its slot
     /// count.
-    guard: Option<(CheckedBody, usize)>,
+    guard: Option<(ir::CheckedBody, usize)>,
     /// Each capture's checked initializer and its slot count, in source
     /// order.
-    captures: Vec<(CheckedBody, usize)>,
+    captures: Vec<(ir::CheckedBody, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct CheckedAggregateConditions {
-    value: Option<(CheckedBody, usize)>,
-    filter: Option<(CheckedBody, usize)>,
-    predicate: Option<(CheckedBody, usize)>,
-    threshold: (CheckedBody, usize),
+    value: Option<(ir::CheckedBody, usize)>,
+    filter: Option<(ir::CheckedBody, usize)>,
+    predicate: Option<(ir::CheckedBody, usize)>,
+    threshold: (ir::CheckedBody, usize),
 }
 
 /// Borrowed checked expressions of one temporal aggregate.
@@ -1725,7 +1889,7 @@ pub struct CheckedExpression {
     /// The exact checked graph that established this expression's typing.
     graph_identity: CheckedGraphIdentity,
     parameters: Vec<(String, ValueType)>,
-    root: CheckedBody,
+    root: ir::CheckedBody,
     slots: usize,
     /// Compound units the expression's checked typing formed.
     formed_units: FormedUnits,
@@ -1738,7 +1902,7 @@ impl CheckedExpression {
     ///
     /// Package names and source references alone do not identify a checked
     /// graph instance: the same unit can be checked in distinct contexts.
-    pub fn is_from_graph(&self, graph: &CheckedGraph) -> bool {
+    pub fn is_from_graph(&self, graph: &FslCheckedGraph) -> bool {
         self.graph_identity.matches(&graph.graph_identity)
     }
 
@@ -1772,8 +1936,18 @@ impl CheckedExpression {
     }
 
     /// The checked expression's whole node arena.
-    pub fn body(&self) -> &CheckedBody {
+    pub fn body(&self) -> &ir::CheckedBody {
         &self.root
+    }
+
+    /// Source-free expression projection used by evaluator consumers.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::expression::CheckedExpression {
+        filament_checked::construct::checked_expression(
+            self.parameters.clone(),
+            self.root.evaluator_view().clone(),
+            self.slots,
+        )
     }
 
     /// The evaluation slot count evaluation allocates.
@@ -1795,14 +1969,16 @@ impl CheckedExpression {
     }
 }
 
-/// One admitted function's evaluation-visible state: exactly what
-/// `value::expression`'s evaluator needs (name, checked body, slot count --
-/// FR-068's own Description names these as the accessor surface), without
-/// exposing `CheckedFunction`'s private representation.
+/// One admitted function's evaluation-visible state: what `value::expression`'s
+/// evaluator needs (name, parameters, checked body, slot count, formed units),
+/// read through FR-068's public accessors without exposing `CheckedFunction`'s
+/// private representation.
 #[non_exhaustive]
 pub struct FunctionState<'a> {
     /// The declared name.
     pub name: &'a str,
+    /// The declared parameters, for argument admission.
+    pub parameters: &'a [(String, ValueType)],
     /// The checked body.
     pub body: CheckedNode<'a>,
     /// The evaluation slot count.
@@ -1846,7 +2022,7 @@ impl CallableFunction<'_> {
 /// operation identity both have to match, and operations in a redefinition
 /// family receive no transferred facts.
 fn clause_preconditions<'a>(
-    kind: fsl_forms::StateClauseKind,
+    kind: filament_semantic_value::temporal::StateClauseKind,
     context: &filament_exact::EffectiveId,
     operation: Option<&filament_checked::key::DeclarationKey>,
     redefinition_family: &BTreeSet<filament_checked::key::DeclarationKey>,
@@ -1859,7 +2035,7 @@ fn clause_preconditions<'a>(
     >,
 ) -> &'a [facts::CheckedFacts] {
     match (kind, operation) {
-        (fsl_forms::StateClauseKind::Postcondition, Some(key))
+        (filament_semantic_value::temporal::StateClauseKind::Postcondition, Some(key))
             if !redefinition_family.contains(key) =>
         {
             facts
@@ -2001,23 +2177,28 @@ fn verification_plan_cycle(
 /// The first S3 refusal in one plan's source order. These checks resolve
 /// references that do not require the completed clause graph; the graph
 /// itself is checked separately before clause assembly (FR-753/FSpec FR-192).
-fn verification_plan_claim_exists(package: &PackageDeclarations, name: &str) -> bool {
-    package
+#[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
+fn verification_plan_claim_exists(
+    package: &PackageDeclarations,
+    step: &fsl_forms::VerificationStepForm,
+) -> bool {
+    let name = step.claim.name.as_str();
+    let local = package
         .state_clauses
         .iter()
-        .any(|clause| clause.name == name)
+        .any(|clause| clause.name.as_str() == name)
         || package
             .temporal_clauses
             .iter()
-            .any(|clause| clause.form.name.name == name)
+            .any(|clause| clause.form.name.name.as_str() == name)
         || package
             .state_graph_claims
             .iter()
-            .any(|claim| claim.form.name.name == name)
+            .any(|claim| claim.form.name.name.as_str() == name)
         || package
             .hybrid_claims
             .iter()
-            .any(|claim| claim.form.name.name == name)
+            .any(|claim| claim.form.name.name.as_str() == name)
         || package
             .hyper_clauses
             .iter()
@@ -2025,19 +2206,49 @@ fn verification_plan_claim_exists(package: &PackageDeclarations, name: &str) -> 
         || package
             .refinements
             .iter()
-            .any(|claim| claim.form.name.name == name)
+            .any(|claim| claim.form.name.name.as_str() == name)
         || package
             .probabilistic
             .iter()
             .any(|declaration| match declaration {
-                ProbabilisticDeclaration::Claim(claim) => claim.name.name == name,
+                ProbabilisticDeclaration::Claim(claim) => claim.name.name.as_str() == name,
                 ProbabilisticDeclaration::Random(_)
                 | ProbabilisticDeclaration::Reward(_)
                 | ProbabilisticDeclaration::Delay(_)
                 | ProbabilisticDeclaration::Workload(_) => false,
             })
+        || package
+            .functions
+            .iter()
+            .any(|function| function.name == name);
+    if local {
+        return true;
+    }
+    match &step.claim.segments[..] {
+        [qualifier, imported_name] => package.imports.get(qualifier).is_some_and(|import| {
+            import.graph.state_clause(imported_name).is_some()
+                || import.graph.callable(imported_name).is_some()
+        }),
+        [model_alias, object_name, operation_name] if step.method.name == "model_based_test" => {
+            let object = fsl_forms::NameForm::new(object_name.clone(), step.claim.span);
+            package.models.iter().any(|model| {
+                model.alias() == Some(model_alias.as_str())
+                    && model.object_type_named(&object).is_some_and(|object| {
+                        model.operation_effect_inputs().any(|(_, operation)| {
+                            model.effective_id(&operation.owner).as_ref() == Some(&object)
+                                && crate::model::intake::member_identity_name(
+                                    &operation.owner.node,
+                                    &operation.key.node,
+                                ) == Some(operation_name.as_str())
+                        })
+                    })
+            })
+        }
+        _ => false,
+    }
 }
 
+#[ix_trace_rs::string_edge]
 fn verification_plan_refusal(
     package: &PackageDeclarations,
     plan: &fsl_forms::VerificationPlanForm,
@@ -2053,7 +2264,7 @@ fn verification_plan_refusal(
         }
     }
     for step in &plan.steps {
-        if !verification_plan_claim_exists(package, &step.claim.name) {
+        if !verification_plan_claim_exists(package, step) {
             return Some(CheckCause::MissingQualifiedName(step.claim.clone()));
         }
         if !matches!(
@@ -2083,6 +2294,10 @@ fn verification_plan_refusal(
             });
         }
         if !package.declared_type_spans.contains_key(&step.domain.name)
+            && !package
+                .unit_alias_names
+                .iter()
+                .any(|name| name == &step.domain.name)
             && !package
                 .models
                 .iter()
@@ -2153,8 +2368,11 @@ fn operation_frames<'a>(
     frames
 }
 
-fn invalid_dispatch(location: Location, detail: InvalidDispatchDeclaration) -> CheckRefusal {
-    CheckRefusal {
+fn invalid_dispatch(
+    location: Location,
+    detail: InvalidDispatchDeclaration,
+) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
         location,
         cause: Box::new(CheckCause::InvalidDispatchDeclaration(Box::new(detail))),
     }
@@ -2178,7 +2396,7 @@ fn validate_dispatch_function(
     call_parameters: &[ValueType],
     result: &ValueType,
     role: DispatchFunctionRole,
-) -> Result<(), CheckRefusal> {
+) -> Result<(), SemanticCheckRefusal> {
     let Some(signature) = signatures.get(index) else {
         return Err(invalid_dispatch(
             root(Origin::Expression),
@@ -2233,7 +2451,7 @@ fn resolve_signature(
     scope: &Scope,
     function: &FunctionDeclaration,
     location: &Location,
-) -> Result<check::ResolvedSignature, Vec<CheckRefusal>> {
+) -> Result<check::ResolvedSignature, Vec<SemanticCheckRefusal>> {
     let mut refusals = Vec::new();
     let mut parameters = Vec::with_capacity(function.parameters.len());
     let types = scope.for_declaration(&function.name);
@@ -2295,7 +2513,16 @@ fn temporal_declaration_index(origin: &str) -> Option<usize> {
         .ok()
 }
 
+/// The package-wide `s3.nodes` running total the declarations start from: the
+/// units the synthesis claim bodies already used (NFR-011: the bound is per
+/// checked package).
+#[implements("FR-255-AC-54")]
+const fn seed_nodes_used(synthesis_nodes: u64) -> u64 {
+    synthesis_nodes
+}
+
 impl PackageDeclarations {
+    #[ix_trace_rs::string_edge]
     fn synthesis_domain_type(&self, name: &str) -> Option<ValueType> {
         self.aliases
             .iter()
@@ -2332,7 +2559,7 @@ impl PackageDeclarations {
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
-    ) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_with_cancel(mode, limits, reward_evaluator, &Cancel::new())
     }
 
@@ -2345,7 +2572,7 @@ impl PackageDeclarations {
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
-    ) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_with_protocol_results_and_cancel(mode, limits, reward_evaluator, &Cancel::new())
     }
 
@@ -2355,13 +2582,14 @@ impl PackageDeclarations {
     /// charge, inside a declaration as well as between them. The stop is a
     /// refusal list like a reached work budget; a caller that holds the
     /// handle reads [`Cancel::tripped`] to tell the two apart.
+    #[implements("FR-276-AC-2")]
     pub fn check_with_cancel(
         self,
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
-    ) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
         let mut protocol_refusals = Vec::new();
         let outcome = self.check_retaining_protocols(
             mode,
@@ -2372,7 +2600,7 @@ impl PackageDeclarations {
             false,
             &mut protocol_refusals,
         );
-        let flatten = |results: &[ProtocolCheckRefusal]| -> Vec<CheckRefusal> {
+        let flatten = |results: &[ProtocolCheckRefusal]| -> Vec<SemanticCheckRefusal> {
             results
                 .iter()
                 .flat_map(|result| result.refusals.iter().cloned())
@@ -2395,13 +2623,16 @@ impl PackageDeclarations {
 
     /// [`Self::check_with_protocol_results`] under a caller-owned
     /// [`Cancel`] handle.
+    #[implements("FR-503-AC-5")]
+    #[implements("FR-503-AC-6")]
+    #[implements("FR-276-AC-2")]
     pub fn check_with_protocol_results_and_cancel(
         self,
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
-    ) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_retaining_protocols(
             mode,
             limits,
@@ -2423,7 +2654,7 @@ impl PackageDeclarations {
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
-    ) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_retaining_protocols(
             mode,
             limits,
@@ -2447,6 +2678,13 @@ impl PackageDeclarations {
         clippy::too_many_arguments,
         reason = "one internal pipeline entry whose callers pass the stage flags; a parameter struct is a separate refactor"
     )]
+    #[implements(
+        "FR-503-AC-5",
+        "FR-503-AC-6",
+        "FR-531-AC-65",
+        "FR-1048-AC-1",
+        "FR-1048-AC-8"
+    )]
     fn check_retaining_protocols(
         mut self,
         mode: CheckMode,
@@ -2456,16 +2694,16 @@ impl PackageDeclarations {
         independent_protocols: bool,
         continue_state_clause_refusals: bool,
         protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
-    ) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+    ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
         for plan in &self.verification_plans {
             if let Some(cause) = verification_plan_refusal(&self, plan) {
-                return Err(vec![CheckRefusal {
+                return Err(vec![SemanticCheckRefusal {
                     location: root(Origin::Expression),
                     cause: Box::new(cause),
                 }]);
             }
             if let Some(edges) = verification_plan_cycle(plan) {
-                return Err(vec![CheckRefusal {
+                return Err(vec![SemanticCheckRefusal {
                     location: root(Origin::Expression),
                     cause: Box::new(CheckCause::DefinitionCycle { edges }),
                 }]);
@@ -2477,7 +2715,7 @@ impl PackageDeclarations {
             };
             if let Some(component) = synthesis::first_unbounded_component(&self.types, &domain_type)
             {
-                return Err(vec![CheckRefusal {
+                return Err(vec![SemanticCheckRefusal {
                     location: root(Origin::Expression),
                     cause: Box::new(CheckCause::SynthesisUnboundedDomain {
                         component,
@@ -2551,9 +2789,9 @@ impl PackageDeclarations {
                             let identity = timed.map(|model| &model.selection().identity);
                             let key = (identity, if identity.is_some() { "" } else { alias });
                             if let Some(&first) = seen_time_sources.get(&key) {
-                                return Some(CheckRefusal {
+                                return Some(SemanticCheckRefusal {
                                     location: root(Origin::Expression),
-                                    cause: Box::new(CheckCause::Temporal(Box::new(
+                                    cause: Box::new(CheckCause::Temporal(Edge::new(
                                         TemporalCause::DuplicateTimeSource {
                                             model: source.model.name.clone(),
                                             first,
@@ -2580,17 +2818,17 @@ impl PackageDeclarations {
                                             span: source.model.span,
                                         }
                                     };
-                                    return Some(CheckRefusal {
+                                    return Some(SemanticCheckRefusal {
                                         location: root(Origin::Expression),
-                                        cause: Box::new(CheckCause::Temporal(Box::new(cause))),
+                                        cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
                                     });
                                 };
                                 let target = match units.target(&source.unit.name) {
                                     Ok(Some(target)) => target,
                                     Ok(None) => {
-                                        return Some(CheckRefusal {
+                                        return Some(SemanticCheckRefusal {
                                             location: root(Origin::Expression),
-                                            cause: Box::new(CheckCause::Temporal(Box::new(
+                                            cause: Box::new(CheckCause::Temporal(Edge::new(
                                                 TemporalCause::MalformedTimeUnit {
                                                     name: source.unit.name.clone(),
                                                     span: source.unit.span,
@@ -2599,9 +2837,9 @@ impl PackageDeclarations {
                                         });
                                     }
                                     Err(cause) => {
-                                        return Some(CheckRefusal {
+                                        return Some(SemanticCheckRefusal {
                                             location: root(Origin::Expression),
-                                            cause: Box::new(CheckCause::Temporal(Box::new(
+                                            cause: Box::new(CheckCause::Temporal(Edge::new(
                                                 TemporalCause::TimeQuantity {
                                                     cause: Box::new(cause),
                                                     span: source.unit.span,
@@ -2628,9 +2866,9 @@ impl PackageDeclarations {
                                                     span: operation.span,
                                                 }
                                             };
-                                            return Some(CheckRefusal {
+                                            return Some(SemanticCheckRefusal {
                                                 location: root(Origin::Expression),
-                                                cause: Box::new(CheckCause::Temporal(Box::new(
+                                                cause: Box::new(CheckCause::Temporal(Edge::new(
                                                     cause,
                                                 ))),
                                             });
@@ -2643,10 +2881,10 @@ impl PackageDeclarations {
                                         ) {
                                             Ok(value) => value,
                                             Err(probabilistic::ExactFault::ZeroDenominator) => {
-                                                return Some(CheckRefusal {
+                                                return Some(SemanticCheckRefusal {
                                                     location: root(Origin::Expression),
                                                     cause: Box::new(CheckCause::Temporal(
-                                                        Box::new(TemporalCause::ZeroDenominator {
+                                                        Edge::new(TemporalCause::ZeroDenominator {
                                                             span: period.magnitude.span,
                                                         }),
                                                     )),
@@ -2655,7 +2893,7 @@ impl PackageDeclarations {
                                             Err(probabilistic::ExactFault::AboveCeiling {
                                                 bits,
                                             }) => {
-                                                return Some(CheckRefusal {
+                                                return Some(SemanticCheckRefusal {
                                                     location: root(Origin::Expression),
                                                     cause: Box::new(CheckCause::ResourceExhausted(
                                                         Box::new(StageLimitCause {
@@ -2692,10 +2930,10 @@ impl PackageDeclarations {
                                                 } else {
                                                     period.unit.span
                                                 };
-                                                return Some(CheckRefusal {
+                                                return Some(SemanticCheckRefusal {
                                                     location: root(Origin::Expression),
                                                     cause: Box::new(CheckCause::Temporal(
-                                                        Box::new(TemporalCause::TimeQuantity {
+                                                        Edge::new(TemporalCause::TimeQuantity {
                                                             cause: Box::new(cause),
                                                             span,
                                                         }),
@@ -2706,9 +2944,9 @@ impl PackageDeclarations {
                                         if converted.is_zero()
                                             || converted.numerator().is_negative()
                                         {
-                                            return Some(CheckRefusal {
+                                            return Some(SemanticCheckRefusal {
                                                 location: root(Origin::Expression),
-                                                cause: Box::new(CheckCause::Temporal(Box::new(
+                                                cause: Box::new(CheckCause::Temporal(Edge::new(
                                                     TemporalCause::InvalidTickPeriod {
                                                         span: period.span,
                                                     },
@@ -2737,9 +2975,9 @@ impl PackageDeclarations {
                                 });
                                 return None;
                             }
-                            return Some(CheckRefusal {
+                            return Some(SemanticCheckRefusal {
                                 location: root(Origin::Expression),
-                                cause: Box::new(CheckCause::Temporal(Box::new(
+                                cause: Box::new(CheckCause::Temporal(Edge::new(
                                     TemporalCause::MissingTimedModel {
                                         name: source.model.name.clone(),
                                         span: source.model.span,
@@ -2758,9 +2996,9 @@ impl PackageDeclarations {
                                 // clock-bearing value read whole, or a
                                 // literal with a clock component outside a
                                 // reset.
-                                ClockSite::Expression(used) => Some(CheckRefusal {
+                                ClockSite::Expression(used) => Some(SemanticCheckRefusal {
                                     location: root(Origin::Expression),
-                                    cause: Box::new(CheckCause::Temporal(Box::new(match used {
+                                    cause: Box::new(CheckCause::Temporal(Edge::new(match used {
                                         ClockUse::Literal => TemporalCause::ClockWrite {
                                             span: position.span,
                                         },
@@ -2779,14 +3017,15 @@ impl PackageDeclarations {
                         // checked with the clauses they read (`timed_model`).
                         return None;
                     }
-                    let cause = CheckCause::Temporal(Box::new(TemporalCause::TimedFacetRequired {
-                        construct: form.construct(),
-                        owner: form.owner(timed_model).to_owned(),
-                        selected: selected.clone(),
-                        required,
-                        span: form.span(),
-                    }));
-                    Some(CheckRefusal {
+                    let cause =
+                        CheckCause::Temporal(Edge::new(TemporalCause::TimedFacetRequired {
+                            construct: form.construct(),
+                            owner: form.owner(timed_model).to_owned(),
+                            selected: selected.clone(),
+                            required,
+                            span: form.span(),
+                        }));
+                    Some(SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(cause),
                     })
@@ -2879,11 +3118,11 @@ impl PackageDeclarations {
                     &self.package_name,
                 );
                 for finding in checked.findings {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(match finding {
                             task_set::Finding::Cause(cause) => {
-                                CheckCause::Temporal(Box::new(cause))
+                                CheckCause::Temporal(Edge::new(cause))
                             }
                             task_set::Finding::RationalBits { span, bits } => {
                                 CheckCause::ResourceExhausted(Box::new(StageLimitCause {
@@ -2903,9 +3142,9 @@ impl PackageDeclarations {
                 }
                 checked_task_sets = checked.model;
             } else {
-                refusals.extend(self.task_set_forms.iter().map(|form| CheckRefusal {
+                refusals.extend(self.task_set_forms.iter().map(|form| SemanticCheckRefusal {
                     location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::Temporal(Box::new(
+                    cause: Box::new(CheckCause::Temporal(Edge::new(
                         TemporalCause::TimedFacetRequired {
                             construct: form.construct(),
                             owner: form.owner(),
@@ -2952,7 +3191,7 @@ impl PackageDeclarations {
         for (name, location) in declarations {
             let loci = by_name.get(name).map_or(&[][..], Vec::as_slice);
             if loci.len() > 1 {
-                refusals.push(CheckRefusal {
+                refusals.push(SemanticCheckRefusal {
                     location,
                     cause: Box::new(CheckCause::AmbiguousName {
                         name: name.to_owned(),
@@ -2990,7 +3229,7 @@ impl PackageDeclarations {
                 .iter()
                 .any(|clause| &clause.name == *name)
         }) {
-            return Err(vec![CheckRefusal {
+            return Err(vec![SemanticCheckRefusal {
                 location: root(Origin::Expression),
                 cause: Box::new(CheckCause::MissingName(name.clone())),
             }]);
@@ -3029,6 +3268,7 @@ impl PackageDeclarations {
             self.model_type_aliases.clone(),
         )
         .with_model_records(self.model_records)
+        .with_unit_bounds(&self.models)
         .with_relationships(self.relationships)
         .with_imports(self.imports)
         .with_integer_division(self.integer_division)
@@ -3221,7 +3461,7 @@ impl PackageDeclarations {
                 model.symmetric_object_types(|sub, sup| scope.types().conforms(sub, sup))
             })
             .collect();
-        let mut scope = scope.with_symmetric_objects(symmetric_objects);
+        let scope = scope.with_symmetric_objects(symmetric_objects);
         let dispatch_tables = self.dispatch_tables;
         if let Some(index) = self
             .resolved_signatures
@@ -3255,6 +3495,22 @@ impl PackageDeclarations {
         if !refusals.is_empty() {
             return Err(refusals);
         }
+        let signature_bounds: BTreeMap<String, check::SignatureBounds> = self
+            .functions
+            .iter()
+            .map(|function| {
+                let bounds = check::SignatureBounds {
+                    parameters: function
+                        .parameters
+                        .iter()
+                        .map(|(_, form)| scope.form_bounds(form))
+                        .collect(),
+                    result: scope.form_bounds(&function.result),
+                };
+                (function.name.clone(), bounds)
+            })
+            .collect();
+        let mut scope = scope.with_signature_bounds(signature_bounds);
         let has_ieee_literal = self.functions.iter().any(|function| {
             function.body.contains_ieee_literal()
                 || function
@@ -3277,19 +3533,21 @@ impl PackageDeclarations {
             .select_declared_ieee_profile(&signatures, has_ieee_literal)
             .map_err(|refusal| vec![refusal])?;
         let signatures = Signatures::new(signatures);
-        let plan_populations = NamedScope::of(&self.models, &scope, None);
-        let checked_syntheses = synthesis::check_forms(
+        let (checked_syntheses, synthesis_nodes) = synthesis::check_forms(
             &self.synthesis_forms,
             synthesis::SynthesisCheckContext {
                 scope: &scope,
                 signatures: &signatures,
-                named: &plan_populations,
                 source: &self.source,
                 source_owners: &self.source_owners,
                 package_name: &self.package_name,
                 models: &self.models,
+                probabilistic: &self.probabilistic,
+                time_sources: &self.time_sources,
+                hybrids: &self.hybrids,
                 dispatch_tables: &dispatch_tables,
                 sealing_meter: &mut contract_meter,
+                limits,
             },
         )?;
         let mut seen_operations = std::collections::BTreeSet::new();
@@ -3376,6 +3634,7 @@ impl PackageDeclarations {
         }
         let mut site_spans = self.declared_site_spans;
         let synthesized_spans = self.synthesized_spans;
+        let clause_declaration_spans = self.clause_declaration_spans;
         let embedding = self.embedding;
         let form_spans = self
             .functions
@@ -3436,7 +3695,7 @@ impl PackageDeclarations {
             .filter_map(|clause| {
                 Some((
                     clause.form.name.name.clone(),
-                    CheckedGraph::subject_alias_of(&clause.form.over.value_type.head)?,
+                    FslCheckedGraph::subject_alias_of(&clause.form.over.value_type.head)?,
                 ))
             })
             .collect();
@@ -3486,7 +3745,7 @@ impl PackageDeclarations {
             let selection = model.selection();
             if let Some(existing) = admitted_by_identity.get(&selection.identity) {
                 if !existing.same_package(model) {
-                    return Err(vec![CheckRefusal {
+                    return Err(vec![SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(CheckCause::InternalFault(Box::new(
                             KeyFault::DuplicateModelSelection(selection.identity.clone()),
@@ -3508,7 +3767,7 @@ impl PackageDeclarations {
             match model_root_key(selection) {
                 Ok(key) => model_roots.push(key),
                 Err(fault) => {
-                    return Err(vec![CheckRefusal {
+                    return Err(vec![SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(CheckCause::InternalFault(Box::new(
                             KeyFault::ModelRootKey(fault.to_string()),
@@ -3720,7 +3979,9 @@ impl PackageDeclarations {
         // restoring `CheckingLimits::new`'s documented, package-wide `nodes`
         // bound (see `check::family::check_declaration_body`'s own doc for
         // why this, not a `Cell` or a second call, is the mechanism).
-        let mut nodes_used = 0_u64;
+        // The synthesis claim bodies are checked first and count against the
+        // same package-wide bound (FR-255-AC-54).
+        let mut nodes_used = seed_nodes_used(synthesis_nodes);
         // FR-218 "Requirements": each function's name and keyword, which a
         // `requires temporal` name that resolves to it names.
         let function_kinds: Vec<_> = self
@@ -3843,14 +4104,14 @@ impl PackageDeclarations {
                 }
                 // NFR-011: a reached stage limit stops checking.
                 Err(StageFailure::Limit(limit)) => {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(limit_cause(&limit)),
                     });
                     return Err(refusals);
                 }
                 Err(StageFailure::LimitWithPayload(limit, _)) => {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(limit_cause(&limit)),
                     });
@@ -3858,7 +4119,7 @@ impl PackageDeclarations {
                 }
                 Err(StageFailure::Cancelled(_)) => return Err(refusals),
                 Err(StageFailure::Fault(fault)) => {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
                             fault,
@@ -3904,10 +4165,12 @@ impl PackageDeclarations {
         let mut precondition_reads = Vec::new();
         let clause_order: Vec<usize> = (0..state_clause_forms.len())
             .filter(|index| {
-                state_clause_forms[*index].kind == fsl_forms::StateClauseKind::Precondition
+                state_clause_forms[*index].kind
+                    == filament_semantic_value::temporal::StateClauseKind::Precondition
             })
             .chain((0..state_clause_forms.len()).filter(|index| {
-                state_clause_forms[*index].kind != fsl_forms::StateClauseKind::Precondition
+                state_clause_forms[*index].kind
+                    != filament_semantic_value::temporal::StateClauseKind::Precondition
             }))
             .collect();
         let mut clause_refusals: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
@@ -3976,8 +4239,10 @@ impl PackageDeclarations {
                             refusals.push(refusal);
                             break 'clause;
                         }
-                        if let (fsl_forms::StateClauseKind::Precondition, Some(operation)) =
-                            (clause.kind, &clause.operation)
+                        if let (
+                            filament_semantic_value::temporal::StateClauseKind::Precondition,
+                            Some(operation),
+                        ) = (clause.kind, &clause.operation)
                         {
                             precondition_reads.extend(probabilistic::precondition_reads(
                                 operation,
@@ -3986,8 +4251,10 @@ impl PackageDeclarations {
                                 &probabilistic::PreconditionSite::Clause(clause.name.clone()),
                             ));
                         }
-                        if let (fsl_forms::StateClauseKind::Precondition, Some(operation_key)) =
-                            (clause.kind, &clause.operation_key)
+                        if let (
+                            filament_semantic_value::temporal::StateClauseKind::Precondition,
+                            Some(operation_key),
+                        ) = (clause.kind, &clause.operation_key)
                         {
                             operation_precondition_facts
                                 .entry((clause.context.clone(), operation_key.clone()))
@@ -3997,7 +4264,7 @@ impl PackageDeclarations {
                         typed_clauses.push((index, checked));
                     }
                     Err(StageFailure::Limit(limit)) => {
-                        refusals.push(CheckRefusal {
+                        refusals.push(SemanticCheckRefusal {
                             location,
                             cause: Box::new(limit_cause(&limit)),
                         });
@@ -4006,7 +4273,7 @@ impl PackageDeclarations {
                         }
                     }
                     Err(StageFailure::LimitWithPayload(limit, _)) => {
-                        refusals.push(CheckRefusal {
+                        refusals.push(SemanticCheckRefusal {
                             location,
                             cause: Box::new(limit_cause(&limit)),
                         });
@@ -4018,7 +4285,7 @@ impl PackageDeclarations {
                         stopped_at.get_or_insert(index);
                     }
                     Err(StageFailure::Fault(fault)) => {
-                        refusals.push(CheckRefusal {
+                        refusals.push(SemanticCheckRefusal {
                             location: location.clone(),
                             cause: Box::new(CheckCause::InternalFault(Box::new(
                                 KeyFault::StageFault(fault),
@@ -4120,7 +4387,7 @@ impl PackageDeclarations {
         // declaration, claim or requirement record; its body is kept for
         // evaluation per value.
         let mut type_invariants = Vec::with_capacity(self.type_invariants.len());
-        let function_bodies: Vec<&CheckedBody> =
+        let function_bodies: Vec<&ir::CheckedBody> =
             drafts.iter().map(|(_, body, _)| &body.body).collect();
         for invariant in &self.type_invariants {
             let location = invariant.location();
@@ -4166,6 +4433,10 @@ impl PackageDeclarations {
                 }
             }
         }
+        let evaluator_type_invariants = type_invariants
+            .iter()
+            .map(CheckedTypeInvariant::evaluator_view)
+            .collect();
         // FR-124: each `terminal` declaration, a `when` predicate checked as a
         // Boolean invariant (FR-104). A model with no declaration is checked
         // to `TerminalDeclaration::None`.
@@ -4194,7 +4465,7 @@ impl PackageDeclarations {
                         && model.terminal_object().is_some()
                 })
             {
-                refusals.push(CheckRefusal {
+                refusals.push(SemanticCheckRefusal {
                     location: location.clone(),
                     cause: Box::new(CheckCause::TerminalWithoutObjectType {
                         name: terminal.name.clone(),
@@ -4245,33 +4516,47 @@ impl PackageDeclarations {
                 }
             }
         }
+        // FR-480-AC-22: a record per package under an alias, since two units
+        // may bind one alias to two packages.
         for (alias, kind) in &self.alias_names {
-            if *kind == AliasKind::Model
-                && !terminals.iter().any(|terminal| terminal.model == *alias)
-            {
-                let Some(package) = models
+            if *kind != AliasKind::Model {
+                continue;
+            }
+            let mut packages: Vec<&String> = models
+                .iter()
+                .filter(|model| model.alias() == Some(alias.as_str()))
+                .map(|model| &model.selection().identity)
+                .collect();
+            packages.sort();
+            packages.dedup();
+            if packages.is_empty() && !terminals.iter().any(|terminal| terminal.model == *alias) {
+                refusals.push(SemanticCheckRefusal {
+                    location: Location::root(Origin::Expression),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(
+                        KeyFault::MissingAdmittedModel(alias.clone()),
+                    ))),
+                });
+                return Err(refusals);
+            }
+            for package in packages {
+                if terminals
                     .iter()
-                    .find(|model| model.alias() == Some(alias.as_str()))
-                    .map(|model| model.selection().identity.clone())
-                else {
-                    refusals.push(CheckRefusal {
-                        location: Location::root(Origin::Expression),
-                        cause: Box::new(CheckCause::InternalFault(Box::new(
-                            KeyFault::MissingAdmittedModel(alias.clone()),
-                        ))),
-                    });
-                    return Err(refusals);
-                };
+                    .any(|terminal| terminal.model == *alias && terminal.package == *package)
+                {
+                    continue;
+                }
                 terminals.push(CheckedTerminal {
                     model: alias.clone(),
-                    package,
+                    package: package.clone(),
                     name: None,
                     declaration: TerminalDeclaration::None,
                     occurrence: None,
                 });
             }
         }
-        terminals.sort_by(|left, right| left.model.cmp(&right.model));
+        terminals.sort_by(|left, right| {
+            (&left.model, &left.package).cmp(&(&right.model, &right.package))
+        });
         // FR-230: each timed model's guard parts, time invariants and
         // `urgent when` predicates, each typed as a Boolean over the state.
         let mut timed_models = {
@@ -4353,9 +4638,9 @@ impl PackageDeclarations {
         // The defects of the `refinement_internals` value are reported
         // whatever the support set says and whatever else the stage refuses.
         for (owner, defect) in &internal_lists.defects {
-            refusals.push(CheckRefusal {
+            refusals.push(SemanticCheckRefusal {
                 location: Location::root(Origin::Expression),
-                cause: Box::new(CheckCause::Refinement(Box::new(RefinementRefusal {
+                cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                     refinement: owner.clone().unwrap_or_default(),
                     span: fsl_foundation::Span { start: 0, end: 0 },
                     cause: RefinementCause::InternalList(defect.clone()),
@@ -4452,7 +4737,7 @@ impl PackageDeclarations {
                 check_one_refinement!(index, refinement, &[], false);
             }
         }
-        let deferred: Vec<CheckRefusal> = protocol_refinements
+        let deferred: Vec<SemanticCheckRefusal> = protocol_refinements
             .iter()
             .flat_map(|(_, pending)| pending.refusals().iter().cloned())
             .collect();
@@ -4470,7 +4755,7 @@ impl PackageDeclarations {
                     check_one_refinement!(index, refinement, &[], true);
                 }
             }
-            let prechecked_deferred: Vec<CheckRefusal> = protocol_refinements
+            let prechecked_deferred: Vec<SemanticCheckRefusal> = protocol_refinements
                 .iter()
                 .flat_map(|(_, pending)| pending.refusals().iter().cloned())
                 .collect();
@@ -4517,7 +4802,7 @@ impl PackageDeclarations {
                 Ok(()) => {}
                 Err(model_conformance::StageDenial::Pending(failure)) => {
                     return Err(with_deferred(
-                        vec![CheckRefusal {
+                        vec![SemanticCheckRefusal {
                             location: root(Origin::Expression),
                             cause: Box::new(pending_refusal(failure)),
                         }],
@@ -4526,7 +4811,7 @@ impl PackageDeclarations {
                 }
                 Err(model_conformance::StageDenial::MissingModel(identity)) => {
                     return Err(with_deferred(
-                        vec![CheckRefusal {
+                        vec![SemanticCheckRefusal {
                             location: root(Origin::Expression),
                             cause: Box::new(CheckCause::InternalFault(Box::new(
                                 KeyFault::MissingAdmittedModel(identity),
@@ -4537,7 +4822,7 @@ impl PackageDeclarations {
                 }
                 Err(model_conformance::StageDenial::Incomplete(incomplete)) => {
                     return Err(with_deferred(
-                        vec![CheckRefusal {
+                        vec![SemanticCheckRefusal {
                             location: root(Origin::Expression),
                             cause: Box::new(CheckCause::ModelIncomplete(incomplete)),
                         }],
@@ -4548,7 +4833,7 @@ impl PackageDeclarations {
                     return Err(with_deferred(
                         failures
                             .into_iter()
-                            .map(|failure| CheckRefusal {
+                            .map(|failure| SemanticCheckRefusal {
                                 location: root(Origin::Expression),
                                 cause: Box::new(CheckCause::ModelConformance(Box::new(failure))),
                             })
@@ -4564,7 +4849,7 @@ impl PackageDeclarations {
         if let Some(pending) = pending_types.take().map(std::cell::RefCell::into_inner) {
             if let Err(failure) = pending.complete() {
                 return Err(with_deferred(
-                    vec![CheckRefusal {
+                    vec![SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(type_admission(failure)),
                     }],
@@ -4612,10 +4897,18 @@ impl PackageDeclarations {
                     (
                         clause.name.as_str(),
                         protocol_requirement::UnitDeclarationKind::Other(match clause.kind {
-                            fsl_forms::StateClauseKind::Invariant => "invariant",
-                            fsl_forms::StateClauseKind::Constraint => "constraint",
-                            fsl_forms::StateClauseKind::Precondition => "pre",
-                            fsl_forms::StateClauseKind::Postcondition => "post",
+                            filament_semantic_value::temporal::StateClauseKind::Invariant => {
+                                "invariant"
+                            }
+                            filament_semantic_value::temporal::StateClauseKind::Constraint => {
+                                "constraint"
+                            }
+                            filament_semantic_value::temporal::StateClauseKind::Precondition => {
+                                "pre"
+                            }
+                            filament_semantic_value::temporal::StateClauseKind::Postcondition => {
+                                "post"
+                            }
                         }),
                     )
                 })
@@ -4666,8 +4959,8 @@ impl PackageDeclarations {
             .iter()
             .filter_map(|selection| {
                 Some((
-                    selection.alias.as_str(),
-                    TemporalProfile::from_identity(&selection.identity)?,
+                    selection.selection.alias.as_str(),
+                    TemporalProfile::from_identity(&selection.selection.identity)?,
                 ))
             })
             .collect();
@@ -4682,9 +4975,9 @@ impl PackageDeclarations {
             if loci.len() > 1 {
                 for &span in loci.iter() {
                     if reported_protocol_names.insert((name, span.start, span.end)) {
-                        refusals.push(CheckRefusal {
+                        refusals.push(SemanticCheckRefusal {
                             location: root(Origin::Expression),
-                            cause: Box::new(CheckCause::ProtocolAnchor(Box::new(
+                            cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(
                                 ProtocolAnchorCause::Ambiguous {
                                     name: protocol.name.name.clone(),
                                     loci: loci.clone(),
@@ -4896,7 +5189,7 @@ impl PackageDeclarations {
                 }
                 Err(protocol_refusals) => {
                     protocol_places.push(None);
-                    let mut owned_refusals: Vec<CheckRefusal> = profile_refusals
+                    let mut owned_refusals: Vec<SemanticCheckRefusal> = profile_refusals
                         .into_iter()
                         .map(|(_, refusal)| refusal)
                         .collect();
@@ -4954,7 +5247,7 @@ impl PackageDeclarations {
                     continue;
                 };
                 *refusal.cause =
-                    CheckCause::ProtocolAnchor(Box::new(ProtocolAnchorCause::RefusedDependency {
+                    CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::RefusedDependency {
                         function: function.clone(),
                         refused_dependency: Box::new(RefusedProtocolDependency {
                             declaration: function.clone(),
@@ -5111,7 +5404,7 @@ impl PackageDeclarations {
                 if let Err(fault) =
                     checked.catalog_concrete_protocols(&declarations, &protocol_views)
                 {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
                             fault,
@@ -5278,7 +5571,7 @@ impl PackageDeclarations {
                     }
                 }
                 Err(StageFailure::Limit(limit)) => {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(limit_cause(&limit)),
                     });
@@ -5287,7 +5580,7 @@ impl PackageDeclarations {
                     }
                 }
                 Err(StageFailure::LimitWithPayload(limit, _)) => {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(limit_cause(&limit)),
                     });
@@ -5297,7 +5590,7 @@ impl PackageDeclarations {
                 }
                 Err(StageFailure::Cancelled(_)) => return Err(refusals),
                 Err(StageFailure::Fault(fault)) => {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
                             fault,
@@ -5331,6 +5624,7 @@ impl PackageDeclarations {
             signatures: &signatures,
             dispatch_tables: &dispatch_tables,
             models: &models,
+            clock_reading: &self.clock_reading,
             model_objects: &model_objects,
             object_types: &object_types,
             time_sources: &self.time_sources,
@@ -5360,7 +5654,9 @@ impl PackageDeclarations {
         let probabilistic_model = checked_probabilistic.model;
         // FR-354: each declaration form of a selected extension, checked
         // against the typed-node schema entry of its production.
+        let parser_context = fsl_forms::cst::ParserContext::new();
         let extension_input = extension::ExtensionInput {
+            parser: &parser_context,
             scope: &scope,
             signatures: &signatures,
             held: &self.held_extensions,
@@ -5388,9 +5684,9 @@ impl PackageDeclarations {
                 &probabilistic_input,
                 &mut checked_task_sets,
             ));
-            refusals.extend(causes.into_iter().map(|cause| CheckRefusal {
+            refusals.extend(causes.into_iter().map(|cause| SemanticCheckRefusal {
                 location: root(Origin::Expression),
-                cause: Box::new(CheckCause::Temporal(Box::new(cause))),
+                cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
             }));
         }
         // FR-165: each state-graph claim, checked through the `StateGraph`
@@ -5443,9 +5739,9 @@ impl PackageDeclarations {
                 earlier == name && (graph.is_some() || earlier_graph.is_some())
             });
             if let Some((_, earlier_span, _)) = earlier {
-                refusals.push(CheckRefusal {
+                refusals.push(SemanticCheckRefusal {
                     location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::StateGraph(Box::new(
+                    cause: Box::new(CheckCause::StateGraph(Edge::new(
                         StateGraphCause::AmbiguousName {
                             name: (*name).to_owned(),
                             earlier: *earlier_span,
@@ -5491,7 +5787,7 @@ impl PackageDeclarations {
                     checked_state_graph_claims.push(checked);
                 }
                 Err(StageFailure::Limit(limit)) => {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location,
                         cause: Box::new(limit_cause(&limit)),
                     });
@@ -5500,7 +5796,7 @@ impl PackageDeclarations {
                     }
                 }
                 Err(StageFailure::LimitWithPayload(limit, _)) => {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(limit_cause(&limit)),
                     });
@@ -5510,7 +5806,7 @@ impl PackageDeclarations {
                 }
                 Err(StageFailure::Cancelled(_)) => return Err(refusals),
                 Err(StageFailure::Fault(fault)) => {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
                             fault,
@@ -5633,7 +5929,7 @@ impl PackageDeclarations {
                     }
                 },
                 Err(StageFailure::Limit(limit)) => {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(limit_cause(&limit)),
                     });
@@ -5642,7 +5938,7 @@ impl PackageDeclarations {
                     }
                 }
                 Err(StageFailure::LimitWithPayload(limit, _)) => {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(limit_cause(&limit)),
                     });
@@ -5652,7 +5948,7 @@ impl PackageDeclarations {
                 }
                 Err(StageFailure::Cancelled(_)) => return Err(refusals),
                 Err(StageFailure::Fault(fault)) => {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
                             fault,
@@ -5683,7 +5979,7 @@ impl PackageDeclarations {
             .map(|(signature, body, _)| termination::TerminationSubject {
                 name: &signature.name,
                 parameters: &signature.parameters,
-                measure: body.measure.as_ref().map(CheckedBody::root),
+                measure: body.measure.as_ref().map(ir::CheckedBody::root),
                 calls: &body.calls,
             })
             .collect();
@@ -5755,7 +6051,7 @@ impl PackageDeclarations {
         let evaluation_units = match FormedUnits::identify(&units) {
             Ok(formed) => formed,
             Err(identity) => {
-                refusals.push(CheckRefusal {
+                refusals.push(SemanticCheckRefusal {
                     location: root(Origin::Expression),
                     cause: Box::new(CheckCause::Identity(identity)),
                 });
@@ -5769,7 +6065,7 @@ impl PackageDeclarations {
                 |((_, body, _), location)| match FormedUnits::identify(&body.formed_units) {
                     Ok(formed) => formed,
                     Err(identity) => {
-                        refusals.push(CheckRefusal {
+                        refusals.push(SemanticCheckRefusal {
                             location: location.clone(),
                             cause: Box::new(CheckCause::Identity(identity)),
                         });
@@ -5920,7 +6216,7 @@ impl PackageDeclarations {
             .collect();
         let order = lowering::dependency_order(&function_edges, &protocol_edges, &temporal_edges);
         let mut lower_protocol = |lowering: &mut lowering::Lowering<'_>,
-                                  _refusals: &mut Vec<CheckRefusal>,
+                                  _refusals: &mut Vec<SemanticCheckRefusal>,
                                   index: usize,
                                   cyclic: bool| {
             let Some(protocol) = protocol_list.get(index) else {
@@ -5948,7 +6244,7 @@ impl PackageDeclarations {
             }
         };
         let lower_functions = |lowering: &mut lowering::Lowering<'_>,
-                               refusals: &mut Vec<CheckRefusal>,
+                               refusals: &mut Vec<SemanticCheckRefusal>,
                                group: &lowering::FunctionGroup,
                                in_cycle: bool| {
             let inputs: Vec<lowering::FunctionInput<'_>> = group
@@ -5967,7 +6263,7 @@ impl PackageDeclarations {
                         result: &signature.result,
                         body: body.body.root(),
                         body_slots: &body.slot_names,
-                        measure: body.measure.as_ref().map(CheckedBody::root),
+                        measure: body.measure.as_ref().map(ir::CheckedBody::root),
                         measure_slots: &body.measure_slot_names,
                         population_targets: population_targets
                             .get(index)
@@ -5993,7 +6289,7 @@ impl PackageDeclarations {
                 .collect();
         let lower_temporal =
             |lowering: &mut lowering::Lowering<'_>,
-             refusals: &mut Vec<CheckRefusal>,
+             refusals: &mut Vec<SemanticCheckRefusal>,
              dense: usize,
              lowered_temporal: &mut Vec<Option<lowering::LoweredTemporalClause>>| {
                 let Some((index, checked, conditions)) = checked_temporal.get(dense) else {
@@ -6413,7 +6709,7 @@ impl PackageDeclarations {
         // short of its list is a broken invariant, never a silent drop.
         for (clause, align) in checked_hyper.iter().zip(&hyper_align) {
             if align.len() != clause.align_skip().len() && refusals.is_empty() {
-                refusals.push(CheckRefusal {
+                refusals.push(SemanticCheckRefusal {
                     location: root(Origin::Expression),
                     cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
                         filament_semantic_value::catalog::InternalFault::new(
@@ -6521,7 +6817,6 @@ impl PackageDeclarations {
                                 location,
                                 reference: location,
                             }),
-                        authored_operation_name: form.authored_operation.as_deref(),
                         parameters: &typed.parameters,
                         body: typed.body.root(),
                         body_slots: &typed.slot_names,
@@ -6617,7 +6912,7 @@ impl PackageDeclarations {
                 }
                 let Some(model) = scope.declared_model(&models, relation.name(), alias.as_str())
                 else {
-                    refusals.push(CheckRefusal {
+                    refusals.push(SemanticCheckRefusal {
                         location: hyper_clause::lowering::hyper_location(
                             index,
                             hyper_clause::lowering::Site::Relation(index),
@@ -6633,7 +6928,7 @@ impl PackageDeclarations {
                 };
                 match model_root_key(model.selection()) {
                     Ok(key) => subjects.push((alias.clone(), key)),
-                    Err(_) => refusals.push(CheckRefusal {
+                    Err(_) => refusals.push(SemanticCheckRefusal {
                         location: hyper_clause::lowering::hyper_location(
                             index,
                             hyper_clause::lowering::Site::Relation(index),
@@ -6854,7 +7149,7 @@ impl PackageDeclarations {
                     .and_then(|model| model_root_key(model.selection()).ok());
                 match root {
                     Some(root) => subject_roots.push(root),
-                    None => refusals.push(CheckRefusal {
+                    None => refusals.push(SemanticCheckRefusal {
                         location: hyper_clause::lowering::hyper_location(
                             index,
                             hyper_clause::lowering::Site::Claim,
@@ -6957,6 +7252,24 @@ impl PackageDeclarations {
                     None
                 }
             };
+        // FSpec FR-322 "Clock-reading predicate expression": each timed
+        // model lists the constraints the claims name on its clocks.
+        for claimed in lowering.claim_constraints() {
+            if !timed_models
+                .iter_mut()
+                .any(|model| model.add_claim_constraint(claimed))
+            {
+                refusals.push(SemanticCheckRefusal {
+                    location: root(Origin::Expression),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "S3",
+                            "clock-predicate-constraint-names-a-timed-clock",
+                        ),
+                    )))),
+                });
+            }
+        }
         // FR-447, FSpec FR-481: each checked hybrid model, then each claim
         // over one, after every function their terms may call.
         let mut lowered_hybrids = Vec::with_capacity(checked_hybrid_models.len());
@@ -7042,10 +7355,9 @@ impl PackageDeclarations {
         // every function its predicate may call.
         let mut lowered_terminals = Vec::with_capacity(terminals.len());
         for (index, declaration) in self.terminals.iter().enumerate() {
-            let Some(checked) = terminals
-                .iter()
-                .find(|checked| checked.model == declaration.model)
-            else {
+            let Some(checked) = terminals.iter().find(|checked| {
+                checked.model == declaration.model && checked.package == declaration.package
+            }) else {
                 continue;
             };
             match lowering.terminal(&lowering::TerminalInput {
@@ -7054,7 +7366,11 @@ impl PackageDeclarations {
                 package: &declaration.package,
                 declaration: &checked.declaration,
             }) {
-                Ok(key) => lowered_terminals.push((index, declaration.model.clone(), key)),
+                Ok(key) => lowered_terminals.push((
+                    index,
+                    (declaration.model.clone(), declaration.package.clone()),
+                    key,
+                )),
                 Err(refusal) => {
                     refusals.push(refusal);
                     if cancel.tripped().is_some() {
@@ -7214,13 +7530,11 @@ impl PackageDeclarations {
         }
         // FR-375: each refinement's rows, keyed once its catalog is, each
         // row expression located at its own site. A refinement whose
-        // catalog names a node not written yet, or whose history initial has
-        // no literal form, is not emitted, so its rows are not keyed.
+        // catalog names a node not written yet is not emitted, so its rows
+        // are not keyed.
         let mut refinement_booleans = std::collections::BTreeMap::new();
         for checked in &mut refinements {
-            if (checked.class_catalog.is_some() && checked.class_catalog_keys.is_none())
-                || !checked.history_initials_have_literals()
-            {
+            if checked.class_catalog.is_some() && checked.class_catalog_keys.is_none() {
                 continue;
             }
             for row in checked.rows() {
@@ -7279,11 +7593,12 @@ impl PackageDeclarations {
         let parameter_spans = lowered.parameter_spans;
         let source_parameter_nodes = lowered.source_parameter_nodes;
         let checked_node_keys = lowered.checked_node_keys;
+        let use_captures = lowered.use_captures;
         // Every clause and attempt lowered above (a failed one refused, and
         // `refusals` is empty here); a slot left empty is an internal fault,
         // never a silent omission.
         let unlowered = || {
-            vec![CheckRefusal {
+            vec![SemanticCheckRefusal {
                 location: root(Origin::Expression),
                 cause: Box::new(CheckCause::InternalFault(Box::new(
                     KeyFault::UnkeyableRequirements,
@@ -7343,9 +7658,9 @@ impl PackageDeclarations {
         // conflicting entry refused the lowering above (FR-303).
         let (
             semantic_graph,
-            equality_producer_data,
-            equality_producer_identities,
-            dispatch_producer_decisions,
+            mut equality_producer_data,
+            mut equality_producer_identities,
+            mut dispatch_producer_decisions,
             model_correspondence,
             identities,
             binders,
@@ -7375,7 +7690,7 @@ impl PackageDeclarations {
                     .get(&key)
                     .and_then(|positions| positions.get(*ordinal))
                 else {
-                    return Err(vec![CheckRefusal {
+                    return Err(vec![SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(CheckCause::InternalFault(Box::new(
                             KeyFault::UncheckedProtocolFact,
@@ -7390,7 +7705,7 @@ impl PackageDeclarations {
                     .remove(&(checked.name.clone(), node))
                     .is_none_or(|positions| positions.len() != count)
                 {
-                    return Err(vec![CheckRefusal {
+                    return Err(vec![SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(CheckCause::InternalFault(Box::new(
                             KeyFault::UncheckedProtocolFact,
@@ -7400,7 +7715,7 @@ impl PackageDeclarations {
             }
         }
         if !related_canonical_positions.is_empty() {
-            return Err(vec![CheckRefusal {
+            return Err(vec![SemanticCheckRefusal {
                 location: root(Origin::Expression),
                 cause: Box::new(CheckCause::InternalFault(Box::new(
                     KeyFault::UncheckedProtocolFact,
@@ -7432,6 +7747,14 @@ impl PackageDeclarations {
                 _ => None,
             };
             occurrences.relocate(moved);
+            equality_producer_data = relocate_application_rows(equality_producer_data, moved);
+            for identity in equality_producer_identities.values_mut() {
+                identity.relocate(moved);
+            }
+            equality_producer_identities =
+                relocate_application_rows(equality_producer_identities, moved);
+            dispatch_producer_decisions =
+                relocate_application_rows(dispatch_producer_decisions, moved);
             // Duplicate authored `related by` rows that canonicalize to the
             // same emitted record share one source occurrence, just as the
             // lowering's canonical record array does.
@@ -7464,7 +7787,7 @@ impl PackageDeclarations {
         // node key after the function declarations have been lowered.
         for checked_index in protocol_places.iter().flatten().copied() {
             let Some(checked) = checked_protocols.get_mut(checked_index) else {
-                return Err(vec![CheckRefusal {
+                return Err(vec![SemanticCheckRefusal {
                     location: root(Origin::Expression),
                     cause: Box::new(CheckCause::InternalFault(Box::new(
                         KeyFault::UnkeyableRequirements,
@@ -7474,7 +7797,7 @@ impl PackageDeclarations {
             for pending in std::mem::take(&mut checked.pending_predicate_joins) {
                 let identity = identities.get(pending.function).cloned().flatten();
                 let Some(identity) = identity else {
-                    return Err(vec![CheckRefusal {
+                    return Err(vec![SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(CheckCause::InternalFault(Box::new(
                             KeyFault::UnkeyableRequirements,
@@ -7496,7 +7819,7 @@ impl PackageDeclarations {
         // never an omission.
         let mut requirements = claims::key_claims(claims, &occurrences, &semantic_graph, &binders)
             .map_err(|fault| {
-                vec![CheckRefusal {
+                vec![SemanticCheckRefusal {
                     location: root(Origin::Expression),
                     cause: Box::new(CheckCause::InternalFault(Box::new(fault))),
                 }]
@@ -7526,7 +7849,7 @@ impl PackageDeclarations {
                 let clause_key = &lowered_clause_keys[index];
                 let location = clause_location(index, &form.name);
                 let unkeyable = || {
-                    vec![CheckRefusal {
+                    vec![SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(CheckCause::InternalFault(Box::new(
                             KeyFault::UnkeyableRequirements,
@@ -7600,7 +7923,7 @@ impl PackageDeclarations {
                     bounds: typed.bounds,
                 })
             })
-            .collect::<Result<Vec<_>, Vec<CheckRefusal>>>()?;
+            .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
         // FR-220: each attempt inside a `parallel` classified as a load, a
         // store, a read-modify-write or local over the places its enclosing
         // `parallel` controls share, with its ordering admitted and, under a
@@ -7693,7 +8016,7 @@ impl PackageDeclarations {
         // The sites no declared form spans (slots, conjunct slots, skipped
         // operations) are located at their conjunct or clause.
         for (index, clause) in checked_hyper.iter().enumerate() {
-            use hyper_clause::lowering::{Site, hyper_site};
+            use hyper_clause::lowering::{hyper_site, Site};
             for slot in 0..clause.atom_slots().len() {
                 type_spans.insert(hyper_site(index, Site::Slot(slot)), clause.span());
             }
@@ -7724,7 +8047,7 @@ impl PackageDeclarations {
             }
         }
         for (finite_index, clause) in checked_finite_hyper.iter().enumerate() {
-            use hyper_clause::lowering::{Site, hyper_site};
+            use hyper_clause::lowering::{hyper_site, Site};
             let index = checked_hyper.len() + finite_index;
             type_spans.insert(hyper_site(index, Site::Claim), clause.span());
             type_spans.insert(hyper_site(index, Site::FiniteDomain), clause.span());
@@ -7767,19 +8090,22 @@ impl PackageDeclarations {
         }
         // FR-411: each terminal node's `claim` occurrence, the key a reader of
         // the emitted package finds the declaration's node by.
-        for (index, model, key) in &lowered_terminals {
+        for (index, (model, package), key) in &lowered_terminals {
             let location = lowering::terminal_location(*index, lowering::TerminalSite::Claim);
             let claim = occurrences
                 .first_origin(key, family::OccurrenceRole::Claim, |at| *at == location)
                 .ok_or_else(|| {
-                    vec![CheckRefusal {
+                    vec![SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(CheckCause::InternalFault(Box::new(
                             KeyFault::UnkeyableRequirements,
                         ))),
                     }]
                 })?;
-            if let Some(checked) = terminals.iter_mut().find(|checked| checked.model == *model) {
+            if let Some(checked) = terminals
+                .iter_mut()
+                .find(|checked| checked.model == *model && checked.package == *package)
+            {
                 checked.occurrence =
                     Some(OccurrenceKey::new(claims::wire(key.clone()), claim.clone()));
             }
@@ -7798,7 +8124,7 @@ impl PackageDeclarations {
                         *at == location
                     })
                     .ok_or_else(|| {
-                        vec![CheckRefusal {
+                        vec![SemanticCheckRefusal {
                             location: location.clone(),
                             cause: Box::new(CheckCause::InternalFault(Box::new(
                                 KeyFault::UnkeyableRequirements,
@@ -7808,7 +8134,7 @@ impl PackageDeclarations {
                 Ok(checked
                     .assembled_at(OccurrenceKey::new(claims::wire(lowered.key.clone()), claim)))
             })
-            .collect::<Result<Vec<_>, Vec<CheckRefusal>>>()?;
+            .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
         let finite_hyper_nodes = checked_finite_hyper
             .into_iter()
             .zip(&lowered_finite_hyper)
@@ -7823,7 +8149,7 @@ impl PackageDeclarations {
                         *at == location
                     })
                     .ok_or_else(|| {
-                        vec![CheckRefusal {
+                        vec![SemanticCheckRefusal {
                             location: location.clone(),
                             cause: Box::new(CheckCause::InternalFault(Box::new(
                                 KeyFault::UnkeyableRequirements,
@@ -7835,7 +8161,7 @@ impl PackageDeclarations {
                     OccurrenceKey::new(claims::wire(lowered.key.clone()), claim),
                 ))
             })
-            .collect::<Result<Vec<_>, Vec<CheckRefusal>>>()?;
+            .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
         // FR-410 "Outputs": each state-graph claim carries its `claim`
         // occurrence; FR-165 "Requirement record": its
         // `temporal-satisfaction` record, keyed by that occurrence.
@@ -7848,7 +8174,7 @@ impl PackageDeclarations {
             let location =
                 state_graph_claim::state_graph_location(index, state_graph_claim::Site::Claim);
             let unkeyable = || {
-                vec![CheckRefusal {
+                vec![SemanticCheckRefusal {
                     location: location.clone(),
                     cause: Box::new(CheckCause::InternalFault(Box::new(
                         KeyFault::UnkeyableRequirements,
@@ -7907,7 +8233,7 @@ impl PackageDeclarations {
             let origin = occurrences
                 .first_origin(&key, family::OccurrenceRole::Claim, |at| *at == location)
                 .ok_or_else(|| {
-                    vec![CheckRefusal {
+                    vec![SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(CheckCause::InternalFault(Box::new(
                             KeyFault::UnkeyableRequirements,
@@ -7930,7 +8256,7 @@ impl PackageDeclarations {
             .map(|((index, checked, conditions), lowered)| {
                 let location = lowering::temporal_location(index, lowering::TemporalSite::Claim);
                 let unkeyable = || {
-                    vec![CheckRefusal {
+                    vec![SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(CheckCause::InternalFault(Box::new(
                             KeyFault::UnkeyableRequirements,
@@ -7987,7 +8313,7 @@ impl PackageDeclarations {
                             )
                         })
                         .map_err(|fault| {
-                            vec![CheckRefusal {
+                            vec![SemanticCheckRefusal {
                                 location: location.clone(),
                                 cause: Box::new(CheckCause::InternalFault(Box::new(
                                     KeyFault::StageFault(fault),
@@ -8061,7 +8387,7 @@ impl PackageDeclarations {
                         .collect(),
                 })
             })
-            .collect::<Result<Vec<_>, Vec<CheckRefusal>>>()?;
+            .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
         // FR-447 "The provider request": one `temporal-satisfaction` record
         // per checked hybrid claim, keyed by the claim's `claim` occurrence,
         // carrying the hybrid-dynamics requirement every hybrid claim has
@@ -8070,7 +8396,7 @@ impl PackageDeclarations {
         for (index, lowered) in lowered_hybrid_claims {
             let location = lowering::hybrid_location(lowering::HybridSite::Claim(index));
             let unkeyable = || {
-                vec![CheckRefusal {
+                vec![SemanticCheckRefusal {
                     location: location.clone(),
                     cause: Box::new(CheckCause::InternalFault(Box::new(
                         KeyFault::UnkeyableRequirements,
@@ -8102,7 +8428,7 @@ impl PackageDeclarations {
             let mut domains = std::collections::BTreeMap::new();
             if !bounded {
                 domains.insert(
-                    fsl_foundation::bound::DomainKey::Node {
+                    filament_semantic_value::bound::DomainKey::Node {
                         node: claims::wire(lowered.key.clone()),
                         path: Vec::new(),
                     },
@@ -8143,7 +8469,7 @@ impl PackageDeclarations {
                 name: refinement_origin(checked.name()),
             });
             let unkeyable = || {
-                vec![CheckRefusal {
+                vec![SemanticCheckRefusal {
                     location: location.clone(),
                     cause: Box::new(CheckCause::InternalFault(Box::new(
                         KeyFault::UnkeyableRequirements,
@@ -8240,7 +8566,7 @@ impl PackageDeclarations {
             for ((bound, lowered_attempt), location) in bindings.iter().zip(lowered).zip(locations)
             {
                 let unkeyable = || {
-                    vec![CheckRefusal {
+                    vec![SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(CheckCause::InternalFault(Box::new(
                             KeyFault::UnkeyableRequirements,
@@ -8367,7 +8693,7 @@ impl PackageDeclarations {
                     std::collections::hash_map::Entry::Occupied(existing)
                         if *existing.get() == record => {}
                     std::collections::hash_map::Entry::Occupied(_) => {
-                        return Err(vec![CheckRefusal {
+                        return Err(vec![SemanticCheckRefusal {
                             location: location.clone(),
                             cause: Box::new(CheckCause::InternalFault(Box::new(
                                 KeyFault::UnkeyableRequirements,
@@ -8397,6 +8723,7 @@ impl PackageDeclarations {
                 })
                 .collect(),
         );
+        let evaluator_functions = evaluator_functions(&functions);
         let mut unwritten = Vec::new();
         if !self.emit_unwritten_refinements {
             unwritten.extend(self.refinements.iter().filter_map(|declaration| {
@@ -8409,7 +8736,7 @@ impl PackageDeclarations {
                     .iter()
                     .find(|checked| checked.name() == declaration.form.name.name)
                 else {
-                    return Some(CheckRefusal {
+                    return Some(SemanticCheckRefusal {
                         location: Location::root(Origin::Expression),
                         cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
                             filament_semantic_value::catalog::InternalFault::new(
@@ -8637,7 +8964,7 @@ impl PackageDeclarations {
                 continue;
             };
             let unkeyable = || {
-                vec![CheckRefusal {
+                vec![SemanticCheckRefusal {
                     location: root(Origin::Expression),
                     cause: Box::new(CheckCause::InternalFault(Box::new(
                         KeyFault::UnkeyableRequirements,
@@ -8667,6 +8994,9 @@ impl PackageDeclarations {
             .verification_plans
             .iter()
             .map(|plan| {
+                // FR-480-AC-21: a domain `N::T` is the `T` of the package the
+                // plan's own unit binds `N` to.
+                let unit = self.source_owners.get(&plan.name.name);
                 plan.steps
                     .iter()
                     .map(|step| {
@@ -8676,7 +9006,20 @@ impl PackageDeclarations {
                             .split_once("::")
                             .unwrap_or(("", step.domain.name.as_str()));
                         let object = Identifier::new(object.to_owned()).ok()?;
-                        model_objects.get(alias)?.get(&object).cloned()
+                        let package = scope.model_spellings().package_identity(unit, alias);
+                        model_objects
+                            .read(alias, package)
+                            .and_then(|objects| objects.get(&object))
+                            .cloned()
+                            .or_else(|| {
+                                self.unit_alias_names
+                                    .iter()
+                                    .any(|name| name == &step.domain.name)
+                                    .then(|| filament_checked::key::DeclarationKey {
+                                        package: package_name.clone(),
+                                        node: step.domain.name.clone(),
+                                    })
+                            })
                     })
                     .collect()
             })
@@ -8686,7 +9029,14 @@ impl PackageDeclarations {
             .flat_map(AdmittedModel::source_clock_members)
             .map(|(key, members)| (key.clone(), members.clone()))
             .collect();
-        let mut graph = CheckedGraph {
+        let evaluator_scope = scope.evaluator_view();
+        let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
+        let evaluator_task_sets = crate::evaluator::task_sets(&checked_task_sets);
+        let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
+        let assurance_profile_selected = self.profile_selections.iter().any(|profile| {
+            profile::AssuranceProfile::from_identity(&profile.selection.identity).is_some()
+        });
+        let mut graph = FslCheckedGraph {
             graph_identity: CheckedGraphIdentity::fresh(),
             source,
             sources: self.sources,
@@ -8694,9 +9044,12 @@ impl PackageDeclarations {
             function_sources: self.function_sources,
             package_name,
             scope,
+            evaluator_scope,
             evaluation_units,
-            functions,
+            functions: std::sync::Arc::new(functions),
+            evaluator_functions,
             dispatch_tables,
+            evaluator_dispatch_tables,
             occurrences,
             occurrences_by_location: OccurrencesByLocation::default(),
             parameter_spans,
@@ -8709,7 +9062,8 @@ impl PackageDeclarations {
                 .collect(),
             function_check_modes,
             semantic_graph,
-            checked_node_keys,
+            checked_node_keys: std::sync::Arc::new(checked_node_keys),
+            use_captures: std::sync::Arc::new(use_captures),
             dependency_references,
             equality_producer_data,
             equality_producer_identities,
@@ -8719,6 +9073,7 @@ impl PackageDeclarations {
             type_spans,
             site_spans,
             synthesized_spans,
+            clause_declaration_spans,
             embedding,
             model_selections,
             selected_views: self.selected_views,
@@ -8730,21 +9085,23 @@ impl PackageDeclarations {
             model_roots,
             model_root_locations,
             header_layers,
+            assurance_profile_selected,
             source_packages,
             source_object_identity_fields,
             extension_selections,
             extension_definitions,
             time_sources: self.time_sources,
             time_units: time_units.clone(),
-            state_clauses,
-            operation_clauses,
-            type_invariants,
-            terminals,
-            timed_models,
+            state_clauses: std::sync::Arc::new(state_clauses),
+            operation_clauses: std::sync::Arc::new(operation_clauses),
+            type_invariants: std::sync::Arc::new(type_invariants),
+            evaluator_type_invariants: std::sync::Arc::new(evaluator_type_invariants),
+            terminals: std::sync::Arc::new(terminals),
+            timed_models: std::sync::Arc::new(timed_models),
             source_clock_members,
             source_parameter_nodes,
             clock_declaration_table: Default::default(),
-            refinements,
+            refinements: std::sync::Arc::new(refinements),
             abstractions: self.abstractions,
             guarantee_forms: self.guarantees,
             guarantees: Vec::new(),
@@ -8787,7 +9144,8 @@ impl PackageDeclarations {
             hyper_nodes,
             finite_hyper_nodes,
             step_relations: Vec::new(),
-            state_graph_claims: state_graph_nodes,
+            step_relation_lowerings: Vec::new(),
+            state_graph_claims: std::sync::Arc::new(state_graph_nodes),
             synthesis_claims: checked_syntheses
                 .iter()
                 .zip(&lowered_syntheses)
@@ -8803,8 +9161,10 @@ impl PackageDeclarations {
             hybrid_models: checked_hybrid_models,
             hybrid_claims: checked_hybrid_claim_list,
             hybrid_claim_sites,
-            probabilistic: probabilistic_model,
+            probabilistic: std::sync::Arc::new(probabilistic_model),
+            evaluator_probabilistic,
             task_sets: checked_task_sets,
+            evaluator_task_sets,
             operation_frames,
             model_objects,
             model_owners,
@@ -8827,7 +9187,7 @@ impl PackageDeclarations {
             Err(found) => {
                 return Err(found
                     .into_iter()
-                    .map(|(index, refusal)| CheckRefusal {
+                    .map(|(index, refusal)| SemanticCheckRefusal {
                         location: graph.abstraction_location(index),
                         cause: Box::new(CheckCause::Abstraction(Box::new(refusal))),
                     })
@@ -8836,12 +9196,12 @@ impl PackageDeclarations {
         }
         // FSpec FR-490: the unit's `guarantee` declarations check against the
         // relation and the temporal clauses.
-        match graph.check_declared_guarantees() {
-            Ok(guarantees) => graph.guarantees = guarantees,
+        match graph.derive_guarantees() {
+            Ok(()) => {}
             Err(found) => {
                 return Err(found
                     .into_iter()
-                    .map(|(index, refusal)| CheckRefusal {
+                    .map(|(index, refusal)| SemanticCheckRefusal {
                         location: graph.guarantee_location(index),
                         cause: Box::new(CheckCause::Abstraction(Box::new(
                             AbstractionRefusal::Guarantee(Box::new(refusal)),
@@ -8857,7 +9217,7 @@ impl PackageDeclarations {
             Err(found) => {
                 return Err(found
                     .into_iter()
-                    .map(|(index, refusal)| CheckRefusal {
+                    .map(|(index, refusal)| SemanticCheckRefusal {
                         location: graph.composition_location(index),
                         cause: Box::new(CheckCause::Abstraction(Box::new(
                             AbstractionRefusal::Composition(Box::new(refusal)),
@@ -8866,6 +9226,8 @@ impl PackageDeclarations {
                     .collect());
             }
         }
+        graph.step_relation_lowerings = lowered_relations;
+        let lowered_relations = graph.step_relation_lowerings.clone();
         finish_step_relations(&mut graph, checked_relations, lowered_relations)?;
         // FSpec FR-746 admits no empty checked graph. A type alias is a
         // name for another node and does not itself populate the wire graph,
@@ -8877,7 +9239,7 @@ impl PackageDeclarations {
             && graph.type_nodes.is_empty()
             && graph.model_roots.is_empty()
         {
-            return Err(vec![CheckRefusal {
+            return Err(vec![SemanticCheckRefusal {
                 location: root(Origin::Expression),
                 cause: Box::new(CheckCause::EmptyPackage {
                     package_name: graph.package_name.clone(),
@@ -8897,16 +9259,96 @@ impl PackageDeclarations {
     }
 }
 
+impl FslCheckedGraph {
+    /// Derive each `guarantee` declaration's facts against the relation the
+    /// graph holds.
+    fn derive_guarantees(&mut self) -> Result<(), Vec<(usize, guarantee::GuaranteeRefusal)>> {
+        self.guarantees = self.check_declared_guarantees()?;
+        Ok(())
+    }
+
+    /// Check `bindings` against `shared` ([`Self::check_abstraction`]) and
+    /// make the relation they give, declared at `sites`, its
+    /// abstraction relation: everything checking derives from the relation
+    /// (each guarantee's item refusal and relation node, each step
+    /// relation's claim node, occurrences and requirement records) is derived
+    /// again, by the functions checking uses. The relation is only ever one
+    /// checked against this graph, and no new graph is handed out (FR-087
+    /// R-10). The graph is copied once: the copy replaces `shared`, so
+    /// another holder of the earlier graph keeps it unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Every refusal of the bindings, or an [`AbstractionRefusal`] when a
+    /// derivation refuses; a refusal leaves `shared` as it was.
+    #[implements("FR-306-AC-5")]
+    pub fn bind_abstraction(
+        shared: &mut std::sync::Arc<Self>,
+        bindings: &[AuthoredBinding],
+        sites: Vec<Location>,
+    ) -> Result<(), Vec<AbstractionRefusal>> {
+        let relation = shared.check_abstraction(bindings)?.with_sites(sites);
+        let mut graph = Self::clone(shared);
+        graph.abstraction = Some(relation);
+        graph.derive_guarantees().map_err(|found| {
+            found
+                .into_iter()
+                .map(|(_, refusal)| AbstractionRefusal::Guarantee(Box::new(refusal)))
+                .collect::<Vec<_>>()
+        })?;
+        let relations = graph.retract_step_relations();
+        let lowered_relations = graph.step_relation_lowerings.clone();
+        finish_step_relations(&mut graph, relations, lowered_relations).map_err(|found| {
+            found
+                .into_iter()
+                .map(|refusal| match *refusal.cause {
+                    CheckCause::Abstraction(cause) => *cause,
+                    // Every other refusal of the derivation is an invariant.
+                    _ => AbstractionRefusal::Internal(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "check.abstraction",
+                            "step-relations-derive-for-a-bound-relation",
+                        ),
+                    ),
+                })
+                .collect::<Vec<_>>()
+        })?;
+        graph.occurrences_by_location = occurrences_by_location(&graph.occurrences);
+        *shared = std::sync::Arc::new(graph);
+        Ok(())
+    }
+
+    /// Take out what [`finish_step_relations`] added for each step relation,
+    /// and give the relations back to be finished again.
+    fn retract_step_relations(&mut self) -> Vec<hyper_clause::CheckedModelRelation> {
+        let relations = std::mem::take(&mut self.step_relations);
+        let mut claims = std::collections::HashSet::new();
+        for relation in &relations {
+            if let Some(key) = relation.identity() {
+                self.semantic_graph.remove_finalized(&key);
+                self.occurrences
+                    .retract_last(&key, family::OccurrenceRole::Declaration);
+                self.occurrences
+                    .retract_last(&key, family::OccurrenceRole::Claim);
+            }
+            claims.extend(relation.occurrence().cloned());
+        }
+        self.requirements = std::mem::take(&mut self.requirements).without(&claims);
+        relations
+    }
+}
+
 /// QSL-552: finalize FR-180 claims after the checked abstraction relation is
 /// known, because the implementation reference participates in claim
 /// identity and the abstraction node is keyed from the assembled graph.
+#[implements("FR-306-AC-6")]
 fn finish_step_relations(
-    graph: &mut CheckedGraph,
+    graph: &mut FslCheckedGraph,
     checked: Vec<hyper_clause::CheckedModelRelation>,
     lowered: Vec<lowering::LoweredStepRelation>,
-) -> Result<(), Vec<CheckRefusal>> {
+) -> Result<(), Vec<SemanticCheckRefusal>> {
     if checked.len() != lowered.len() {
-        return Err(vec![CheckRefusal {
+        return Err(vec![SemanticCheckRefusal {
             location: root(Origin::Expression),
             cause: Box::new(CheckCause::InternalFault(Box::new(
                 KeyFault::UnkeyableRequirements,
@@ -8932,7 +9374,7 @@ fn finish_step_relations(
         });
         let abstraction_node = if has_bound_frame {
             let relation = abstraction.ok_or_else(|| {
-                vec![CheckRefusal {
+                vec![SemanticCheckRefusal {
                     location: location.clone(),
                     cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
                         filament_semantic_value::catalog::InternalFault::new(
@@ -8945,16 +9387,11 @@ fn finish_step_relations(
             Some(
                 graph
                     .abstraction_nodes(relation)
-                    .map_err(|_| {
-                        vec![CheckRefusal {
+                    .map_err(|reason| {
+                        vec![SemanticCheckRefusal {
                             location: location.clone(),
-                            cause: Box::new(CheckCause::InternalFault(Box::new(
-                                KeyFault::StageFault(
-                                    filament_semantic_value::catalog::InternalFault::new(
-                                        "S4",
-                                        "step-relation-abstraction-node-keyed",
-                                    ),
-                                ),
+                            cause: Box::new(CheckCause::Abstraction(Box::new(
+                                AbstractionRefusal::of_nodes(reason),
                             ))),
                         }]
                     })?
@@ -8975,7 +9412,7 @@ fn finish_step_relations(
         .map_err(|refusal| vec![refusal])?;
         let key = node.key();
         graph.semantic_graph.insert_finalized(node).map_err(|_| {
-            vec![CheckRefusal {
+            vec![SemanticCheckRefusal {
                 location: location.clone(),
                 cause: Box::new(CheckCause::InternalFault(Box::new(
                     KeyFault::UnkeyableRequirements,
@@ -8996,7 +9433,7 @@ fn finish_step_relations(
             .model_claim()
             .requirements(claims::wire(key.clone()), &[], &[], &[])
             .map_err(|_| {
-                vec![CheckRefusal {
+                vec![SemanticCheckRefusal {
                     location: root(Origin::Expression),
                     cause: Box::new(CheckCause::InternalFault(Box::new(
                         KeyFault::UnkeyableRequirements,
@@ -9011,7 +9448,7 @@ fn finish_step_relations(
         {
             let roots: Vec<_> = code_roots.iter().cloned().map(claims::wire).collect();
             let code_requirements = code_claim.requirements(&roots).map_err(|_| {
-                vec![CheckRefusal {
+                vec![SemanticCheckRefusal {
                     location: root(Origin::Expression),
                     cause: Box::new(CheckCause::InternalFault(Box::new(
                         KeyFault::UnkeyableRequirements,
@@ -9032,7 +9469,7 @@ fn finish_step_relations(
     graph.requirements = std::mem::take(&mut graph.requirements)
         .extended(added)
         .map_err(|_| {
-            vec![CheckRefusal {
+            vec![SemanticCheckRefusal {
                 location: root(Origin::Expression),
                 cause: Box::new(CheckCause::InternalFault(Box::new(
                     KeyFault::UnkeyableRequirements,
@@ -9125,7 +9562,10 @@ fn add_probabilistic_body_model_calls(
     }
 }
 
-fn with_deferred(mut found: Vec<CheckRefusal>, deferred: &[CheckRefusal]) -> Vec<CheckRefusal> {
+fn with_deferred(
+    mut found: Vec<SemanticCheckRefusal>,
+    deferred: &[SemanticCheckRefusal],
+) -> Vec<SemanticCheckRefusal> {
     found.extend_from_slice(deferred);
     found
 }
@@ -9139,14 +9579,15 @@ fn model_object_tables(models: &[AdmittedModel]) -> (ModelTypeTable, TypeIdentit
 
 /// FR-115, FR-121: the same tables over every operation owner (an object
 /// type, a process or a state machine): the tables
-/// [`CheckedGraph::resolve_operation`] and [`CheckedGraph::operation_frame`]
+/// [`FslCheckedGraph::resolve_operation`] and [`FslCheckedGraph::operation_frame`]
 /// read. The artifact id is derived once here, so a selection resolves by
 /// map lookup.
 fn model_owner_tables(models: &[AdmittedModel]) -> (ModelTypeTable, TypeIdentities) {
     type_tables(models, |model| Box::new(model.operation_owners()))
 }
 
-type ModelTypeTable = BTreeMap<String, BTreeMap<Identifier, filament_checked::key::DeclarationKey>>;
+pub(crate) type ModelTypeTable =
+    PackageTable<BTreeMap<Identifier, filament_checked::key::DeclarationKey>>;
 type TypeIdentities = BTreeMap<filament_checked::key::DeclarationKey, filament_exact::EffectiveId>;
 
 /// The tables of the declarations `select` picks from each admitted model.
@@ -9163,7 +9604,7 @@ fn type_tables<'m>(
             > + 'm,
     >,
 ) -> (ModelTypeTable, TypeIdentities) {
-    let mut by_alias = BTreeMap::new();
+    let mut by_alias = ModelTypeTable::default();
     let mut identities = BTreeMap::new();
     for model in models {
         let mut objects = BTreeMap::new();
@@ -9176,12 +9617,14 @@ fn type_tables<'m>(
                 objects.insert(artifact, key.clone());
             }
         }
-        // The source models of a package's several units share one alias (FR-569), so
-        // their declarations join under it instead of the last unit's replacing the rest.
+        // The source models of a package's several units each carry their own
+        // identity but are one model under one alias (FR-569), so the table
+        // joins their declarations under one key instead of the last unit's
+        // replacing the rest. Two units may bind one alias to two packages
+        // (FR-480-AC-20): each package keeps its own declarations.
         if let Some(alias) = model.alias() {
             by_alias
-                .entry(alias.to_owned())
-                .or_insert_with(BTreeMap::new)
+                .entry(alias, &model.selection().identity)
                 .extend(objects);
         }
     }
@@ -9192,21 +9635,21 @@ fn type_tables<'m>(
 /// operation owners, by artifact id.
 fn model_non_owner_tables(
     models: &[AdmittedModel],
-) -> BTreeMap<String, std::collections::BTreeSet<Identifier>> {
-    models
-        .iter()
-        .filter_map(|model| {
-            let alias = model.alias()?;
-            let names = model
-                .non_owner_declarations()
-                .filter_map(|key| {
-                    crate::model::intake::type_identity_segment(&key.package, &key.node)
-                        .and_then(|artifact| Identifier::new(artifact).ok())
-                })
-                .collect();
-            Some((alias.to_owned(), names))
-        })
-        .collect()
+) -> PackageTable<std::collections::BTreeSet<Identifier>> {
+    let mut table: PackageTable<std::collections::BTreeSet<Identifier>> = PackageTable::default();
+    for model in models {
+        let Some(alias) = model.alias() else {
+            continue;
+        };
+        let names = model.non_owner_declarations().filter_map(|key| {
+            crate::model::intake::type_identity_segment(&key.package, &key.node)
+                .and_then(|artifact| Identifier::new(artifact).ok())
+        });
+        table
+            .entry(alias, &model.selection().identity)
+            .extend(names);
+    }
+    table
 }
 
 /// ADR-012 §15.7: each `model` alias's population declarations by artifact
@@ -9215,34 +9658,38 @@ fn model_non_owner_tables(
 /// iterator a requirement record's population domain comes from.
 fn model_population_tables(
     models: &[AdmittedModel],
-) -> BTreeMap<String, BTreeMap<Identifier, state_clause::PopulationDomain>> {
-    models
-        .iter()
-        .filter_map(|model| {
-            let populations = model
-                .population_domains()
-                .filter_map(|(ordinal, population, object)| {
-                    let artifact = crate::model::intake::type_identity_segment(
-                        &population.key.package,
-                        &population.key.node,
-                    )
-                    .and_then(|artifact| Identifier::new(artifact).ok())?;
-                    let maximum = model
-                        .population_bound(&population.key)
-                        .map(|bound| bound.maximum);
-                    Some((
-                        artifact,
-                        state_clause::PopulationDomain {
-                            object,
-                            ordinal,
-                            maximum,
-                        },
-                    ))
-                })
-                .collect();
-            Some((model.alias()?.to_owned(), populations))
-        })
-        .collect()
+) -> PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>> {
+    let mut table: PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>> =
+        PackageTable::default();
+    for model in models {
+        let Some(alias) = model.alias() else {
+            continue;
+        };
+        let populations = model
+            .population_domains()
+            .filter_map(|(ordinal, population, object)| {
+                let artifact = crate::model::intake::type_identity_segment(
+                    &population.key.package,
+                    &population.key.node,
+                )
+                .and_then(|artifact| Identifier::new(artifact).ok())?;
+                let maximum = model
+                    .population_bound(&population.key)
+                    .map(|bound| bound.maximum);
+                Some((
+                    artifact,
+                    state_clause::PopulationDomain {
+                        object,
+                        ordinal,
+                        maximum,
+                    },
+                ))
+            });
+        table
+            .entry(alias, &model.selection().identity)
+            .extend(populations);
+    }
+    table
 }
 
 /// One `bound` declaration as checked (FR-380): the population it bounds
@@ -9575,7 +10022,10 @@ fn population_domain_key(
     object_types: &BTreeMap<filament_checked::key::DeclarationKey, filament_exact::EffectiveId>,
     object_nodes: &BTreeMap<filament_checked::key::DeclarationKey, filament_exact::NodeKey>,
     domain: state_clause::PopulationDomain,
-) -> Result<fsl_foundation::bound::DomainKey, filament_semantic_value::catalog::InternalFault> {
+) -> Result<
+    filament_semantic_value::bound::DomainKey,
+    filament_semantic_value::catalog::InternalFault,
+> {
     let node =
         object_node_of(object_types, object_nodes, domain.object.clone()).ok_or_else(|| {
             filament_semantic_value::catalog::InternalFault::new(
@@ -9591,7 +10041,7 @@ enum ClauseExpressionTarget<'a> {
     Conversion(&'a ValueType),
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// Every checked predicate call, operation-contract reference and
     /// temporal-obligation reference, in source order. Each row retains its
     /// referring declaration, authored name, exact syntax site and resolved
@@ -9717,7 +10167,7 @@ impl CheckedGraph {
         &self.clock_declaration_table
     }
 
-    fn check_clock_declaration_table(&mut self) -> Result<(), Vec<CheckRefusal>> {
+    fn check_clock_declaration_table(&mut self) -> Result<(), Vec<SemanticCheckRefusal>> {
         use crate::model::clock_reference::normalization::{
             ClockDeclarationResolutionError, ClockDeclarationTable, SourceDeclarations,
         };
@@ -9726,7 +10176,7 @@ impl CheckedGraph {
             return Ok(());
         }
         let internal = |fault| {
-            vec![CheckRefusal {
+            vec![SemanticCheckRefusal {
                 location: root(Origin::Expression),
                 cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
                     fault,
@@ -9737,7 +10187,7 @@ impl CheckedGraph {
         let mut entries = Vec::new();
         let mut run_places = Vec::new();
         let mut locations = BTreeMap::new();
-        for model in &self.timed_models {
+        for model in self.timed_models.iter() {
             let Some(index) = self
                 .time_sources
                 .iter()
@@ -9754,7 +10204,7 @@ impl CheckedGraph {
                 name: time_source_origin(index),
             });
             let resolution = |error| {
-                vec![CheckRefusal {
+                vec![SemanticCheckRefusal {
                     location: location.clone(),
                     cause: Box::new(match error {
                         ClockDeclarationResolutionError::Ambiguous(ambiguity) => {
@@ -9779,7 +10229,7 @@ impl CheckedGraph {
         }
         self.clock_declaration_table = ClockDeclarationTable::from_entries(entries)
             .map_err(|collision| {
-                vec![CheckRefusal {
+                vec![SemanticCheckRefusal {
                     location: locations
                         .remove(&collision.second)
                         .unwrap_or_else(|| root(Origin::Expression)),
@@ -9797,6 +10247,32 @@ impl CheckedGraph {
     /// `model_selections`.
     pub fn model_selections(&self) -> &[DomainPackageRef] {
         &self.model_selections
+    }
+
+    /// The identity of the domain package that owns the obligation `claim`
+    /// names, FR-621's certificate `model` (FSpec FR-201, FR-412): the package
+    /// of a temporal clause's `over` object type, else the package's one model
+    /// selection. `None` when the claim names no single owning package: a
+    /// package with no model selection, or several and a claim with no `over`
+    /// object type.
+    pub fn owning_model<'a>(&'a self, claim: &'a filament_exact::NodeKey) -> Option<&'a str> {
+        let over = self
+            .temporal_clauses()
+            .iter()
+            .find(|clause| clause.identity() == *claim)
+            .and_then(|clause| match &clause.clause().over().1 {
+                ValueType::Reference(object_type) => Some(object_type.original().package()),
+                _ => None,
+            });
+        let hybrid = self
+            .hybrid_claim_sites()
+            .iter()
+            .any(|site| &site.identity == claim)
+            .then(|| claim.package());
+        over.or(hybrid).or_else(|| match self.model_selections() {
+            [selection] => Some(selection.identity.as_str()),
+            _ => None,
+        })
     }
 
     /// FR-081/FR-400: the completed effective declaration view for each
@@ -9892,10 +10368,13 @@ impl CheckedGraph {
     /// `model` names it as [`ModelTimeSource::model`] and
     /// [`CheckedTerminal::model`] do: the alias of the `model` declaration
     /// that selects it, or the package identity when no alias names it.
-    /// `None` for a name no selection carries.
+    /// `None` for a name no selection carries, and for an alias two units
+    /// bind to two packages, which names none (FR-480 "Selections and
+    /// imports"): a caller that holds a package identity reads it from its
+    /// own record, such as [`ProbabilisticOperation::key`].
     pub fn model_package_identity(&self, model: &str) -> Option<&str> {
         self.model_names
-            .get(model)
+            .read(model, None)
             .map(abstraction::ModelNames::package)
             .or_else(|| {
                 self.model_selections
@@ -9917,9 +10396,7 @@ impl CheckedGraph {
 
     /// The source selection location that owns each `model_root`, in the
     /// same order as [`Self::model_roots`].
-    pub fn model_root_locations(
-        &self,
-    ) -> &[filament_semantic_value::location::ExpressionLocation] {
+    pub fn model_root_locations(&self) -> &[filament_semantic_value::location::ExpressionLocation] {
         &self.model_root_locations
     }
 
@@ -9930,10 +10407,16 @@ impl CheckedGraph {
         &self.header_layers
     }
 
+    /// Whether the source selected `filament.assurance.certified/v1`.
+    #[implements("FR-1052-AC-17")]
+    pub fn assurance_profile_selected(&self) -> bool {
+        self.assurance_profile_selected
+    }
+
     /// FR-110 "Extension selection": the extension definitions the unit
     /// selects, ascending by `(authority, identity)`. The lock's
     /// `definition_selections` end with these rows.
-    pub fn extension_selections(&self) -> &[fsl_foundation::selection::DefinitionRef] {
+    pub fn extension_selections(&self) -> &[filament_semantic_value::selection::DefinitionRef] {
         &self.extension_selections
     }
 
@@ -9970,6 +10453,28 @@ impl CheckedGraph {
         &self.package_name
     }
 
+    /// The actual checked graphs of this package's admitted direct imports.
+    #[implements("FR-109-AC-16")]
+    pub fn imported_graphs(&self) -> impl Iterator<Item = &Self> {
+        self.scope()
+            .imported_packages()
+            .map(|import| import.graph.as_ref())
+    }
+
+    /// The source unit's checked import selected by its authored qualifier.
+    /// Verification-plan claim resolution uses the qualifier rather than a
+    /// declaration's final name, which may be exported by several libraries.
+    #[implements("FSpec-FR-192-AC-13")]
+    pub fn imported_graph_for_source(
+        &self,
+        source: &fsl_foundation::source::provenance::RawSourceRef,
+        qualifier: &str,
+    ) -> Option<&Self> {
+        self.scope()
+            .imported_for_source(Some(source), qualifier)
+            .map(|import| import.graph.as_ref())
+    }
+
     /// FR-753: the source-ordered verification plans that passed this
     /// package's S3 name, applicability, bound and cycle checks.
     pub fn verification_plans(&self) -> &[fsl_forms::VerificationPlanForm] {
@@ -9986,6 +10491,27 @@ impl CheckedGraph {
     /// FR-092/FR-093: every lowered, keyed node of this package's functions.
     pub fn semantic_graph(&self) -> &SemanticGraph {
         &self.semantic_graph
+    }
+
+    /// Original consuming roots, preserving claim occurrences and raw formula
+    /// preorder repeats. Advancing the cursor requires the caller's allowance.
+    #[implements("FR-531-AC-65")]
+    pub fn use_location_roots(&self) -> SourceUseRoots<'_> {
+        self.use_captures.roots(&self.occurrences)
+    }
+
+    /// Borrow selected original application occurrences for one exact root.
+    /// Setup and every subsequent advance use the same caller-owned budget.
+    #[implements("FR-531-AC-65", "FR-531-AC-67")]
+    pub fn use_locations<B: SourceUseBudget>(
+        &self,
+        declaration: &filament_exact::NodeKey,
+        occurrence: &filament_exact::Origin,
+        slot: filament_contract_model::CheckedUseLocationSlot,
+        budget: &mut B,
+    ) -> Result<SourceUseLocations<'_>, SourceUseRefusal<B::Error>> {
+        self.use_captures
+            .locations(&self.occurrences, declaration, occurrence, slot, budget)
     }
 
     /// FR-952: the mode the function at declaration `index` was checked under.
@@ -10018,7 +10544,7 @@ impl CheckedGraph {
 
     /// ADR-013 O-04: `node`'s `DeclarationKey`, read only from the model
     /// correspondence this package's own checking recorded (FR-088-AC-2).
-    /// Node-id-keyed, never name-keyed (R-06/FR-088-AC-5): `CheckedGraph`
+    /// Node-id-keyed, never name-keyed (R-06/FR-088-AC-5): `FslCheckedGraph`
     /// exposes no accessor that takes a name and returns a node id or
     /// declaration.
     pub fn resolve_declaration(
@@ -10037,6 +10563,7 @@ impl CheckedGraph {
     }
 
     /// FR-192: the domain key already resolved for a checked plan step.
+    #[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
     pub fn verification_plan_domain_key(
         &self,
         plan_index: usize,
@@ -10078,7 +10605,7 @@ impl CheckedGraph {
         expected: Option<&ValueType>,
         mode: CheckMode,
         limits: CheckingLimits,
-    ) -> Result<CheckedExpression, CheckRefusal> {
+    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
         self.check_clause_expression(
             parameters,
             expression,
@@ -10102,7 +10629,7 @@ impl CheckedGraph {
         expected: Option<&ValueType>,
         mode: CheckMode,
         limits: CheckingLimits,
-    ) -> Result<CheckedExpression, CheckRefusal> {
+    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
         self.check_clause_expression(
             parameters,
             expression,
@@ -10126,7 +10653,7 @@ impl CheckedGraph {
         clause_kind: ClauseKind,
         mode: CheckMode,
         limits: CheckingLimits,
-    ) -> Result<CheckedExpression, CheckRefusal> {
+    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
         self.check_clause_expression_inner(
             parameters,
             expression,
@@ -10151,7 +10678,7 @@ impl CheckedGraph {
         clause_kind: ClauseKind,
         mode: CheckMode,
         limits: CheckingLimits,
-    ) -> Result<CheckedExpression, CheckRefusal> {
+    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
         let target = ValueType::Quantity(target_unit);
         self.check_clause_expression_inner(
             parameters,
@@ -10171,8 +10698,10 @@ impl CheckedGraph {
         mode: CheckMode,
         limits: CheckingLimits,
         target: ClauseExpressionTarget<'_>,
-    ) -> Result<CheckedExpression, CheckRefusal> {
+    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
         let location = root(Origin::Expression);
+        // A single-expression entry: one expression per call, so a fresh
+        // counter is the whole bound, not a package total.
         let mut nodes = 0_u64;
         let typer = Typer::new(
             &self.scope,
@@ -10220,9 +10749,11 @@ impl CheckedGraph {
         .with_check_mode(mode)
         .check(root.root())?;
         let formed_units =
-            FormedUnits::identify(&typer.into_formed_units()).map_err(|identity| CheckRefusal {
-                location: location.clone(),
-                cause: Box::new(CheckCause::Identity(identity)),
+            FormedUnits::identify(&typer.into_formed_units()).map_err(|identity| {
+                SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::Identity(identity)),
+                }
             })?;
         Ok(CheckedExpression {
             graph_identity: self.graph_identity.clone(),
@@ -10291,10 +10822,23 @@ impl CheckedGraph {
         &self.probabilistic
     }
 
+    /// The source-free probabilistic model projections consumed by evaluator
+    /// paths.
+    pub fn evaluator_probabilistic_model(
+        &self,
+    ) -> &filament_checked::model::probabilistic::CheckedProbabilisticModel {
+        &self.evaluator_probabilistic
+    }
+
     /// FSL FR-246: the package's checked task sets and the schedulability
     /// and response claims over them.
     pub fn task_sets(&self) -> &CheckedTaskSets {
         &self.task_sets
+    }
+
+    /// The source-free task-set projections consumed by evaluator paths.
+    pub fn evaluator_task_sets(&self) -> &filament_checked::model::task::CheckedTaskSets {
+        &self.evaluator_task_sets
     }
 
     /// FR-103/FR-702: each checked model operation contract, in its source
@@ -10306,6 +10850,13 @@ impl CheckedGraph {
     /// FR-366: every checked type-level invariant.
     pub fn type_invariants(&self) -> &[CheckedTypeInvariant] {
         &self.type_invariants
+    }
+
+    /// The source-free type-invariant values consumed by evaluator paths.
+    pub fn evaluator_type_invariants(
+        &self,
+    ) -> &[filament_checked::model::type_invariant::CheckedTypeInvariant] {
+        &self.evaluator_type_invariants
     }
 
     /// FR-124: the intended terminal states of each selected model, by alias
@@ -10343,19 +10894,46 @@ impl CheckedGraph {
         &self.timed_models
     }
 
-    /// FR-230: the checked timed model of the model alias `model`.
+    /// FR-230: the checked timed model of the model alias `model`; `None`
+    /// when several packages are timed under it (use
+    /// [`Self::timed_model_in`]).
     pub fn timed_model(&self, model: &str) -> Option<&TimedModel> {
+        let mut found = self
+            .timed_models
+            .iter()
+            .filter(|timed| timed.model() == model);
+        let only = found.next()?;
+        found.next().is_none().then_some(only)
+    }
+
+    /// FR-230, FR-480-AC-22: the checked timed model of the model alias
+    /// `model` on the package `package`.
+    #[implements("FR-480-AC-22")]
+    pub fn timed_model_in(&self, model: &str, package: &str) -> Option<&TimedModel> {
         self.timed_models
             .iter()
-            .find(|timed| timed.model() == model)
+            .find(|timed| timed.model() == model && timed.model_node().package() == package)
     }
 
     /// FR-124: the intended terminal states of the model `alias`; `None` when
-    /// no selected model has that alias.
+    /// no selected model has that alias, or when several packages are
+    /// selected under it (use [`Self::terminal_in`]).
     pub fn terminal(&self, alias: &str) -> Option<&CheckedTerminal> {
+        let mut found = self
+            .terminals
+            .iter()
+            .filter(|terminal| terminal.model == alias);
+        let only = found.next()?;
+        found.next().is_none().then_some(only)
+    }
+
+    /// FR-124, FR-480-AC-22: the intended terminal states of the model
+    /// `alias` on the package `package`.
+    #[implements("FR-480-AC-22")]
+    pub fn terminal_in(&self, alias: &str, package: &str) -> Option<&CheckedTerminal> {
         self.terminals
             .iter()
-            .find(|terminal| terminal.model == alias)
+            .find(|terminal| terminal.model == alias && terminal.package == package)
     }
 
     /// FR-135 to FR-137: every checked refinement, in declaration order.
@@ -10408,6 +10986,29 @@ impl CheckedGraph {
         &self.temporal_clauses
     }
 
+    /// Replace, after S3, the guard `a and b` of temporal clause `clause` by
+    /// `b` alone: the guard of a hand-built package (FR-315-AC-58), whose
+    /// definedness obligation `a` discharged and no checked source guard
+    /// leaves open. Test-support only.
+    ///
+    /// # Panics
+    ///
+    /// If there is no such clause, it has no guard, or its guard is no
+    /// conjunction.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn drop_temporal_guard_left_conjunct_after_s3(&mut self, clause: usize) {
+        let (guard, _) = self.temporal_clauses[clause]
+            .guard
+            .as_mut()
+            .expect("a guarded clause");
+        let NodeKind::Connective(filament_checked::node::Connective::And, _, _, right) =
+            *guard.root().kind()
+        else {
+            panic!("the guard is a conjunction");
+        };
+        guard.cut_back_to(right);
+    }
+
     /// FR-113: the checked protocol declared `name`, or `None`.
     pub fn protocol(&self, name: &str) -> Option<&CheckedProtocol> {
         self.protocols.iter().find(|protocol| protocol.name == name)
@@ -10421,7 +11022,7 @@ impl CheckedGraph {
     /// Unit-level state-clause refusals preserved by the protocol
     /// continuation check. Ordinary check operations still return these as
     /// primary refusals.
-    pub fn unit_refusals(&self) -> &[CheckRefusal] {
+    pub fn unit_refusals(&self) -> &[SemanticCheckRefusal] {
         &self.unit_refusals
     }
 
@@ -10442,7 +11043,7 @@ impl CheckedGraph {
     #[must_use]
     pub fn with_unit_refusals(
         mut self,
-        refusals: Vec<CheckRefusal>,
+        refusals: Vec<SemanticCheckRefusal>,
         region: Option<SourceRegion>,
     ) -> Self {
         if !refusals.is_empty() {
@@ -10477,7 +11078,7 @@ impl CheckedGraph {
         object: &Identifier,
         operation: &Identifier,
     ) -> Option<OperationSelection> {
-        let object = self.model_owners.get(model.as_str())?.get(object)?;
+        let object = self.model_owners.read(model.as_str(), None)?.get(object)?;
         Some(OperationSelection {
             object: object.clone(),
             operation: operation.clone(),
@@ -10491,7 +11092,10 @@ impl CheckedGraph {
         object: &Identifier,
         operation: &Identifier,
     ) -> Option<OperationSelection> {
-        let object = self.model_owners.get(source_model::ALIAS)?.get(object)?;
+        let object = self
+            .model_owners
+            .read(source_model::ALIAS, None)?
+            .get(object)?;
         Some(OperationSelection {
             object: object.clone(),
             operation: operation.clone(),
@@ -10534,7 +11138,7 @@ impl CheckedGraph {
     /// `malformed-declaration`.
     pub fn names_non_owner_declaration(&self, model: &Identifier, object: &Identifier) -> bool {
         self.model_non_owners
-            .get(model.as_str())
+            .read(model.as_str(), None)
             .is_some_and(|names| names.contains(object))
     }
 
@@ -10550,7 +11154,7 @@ impl CheckedGraph {
         declaring: filament_exact::EffectiveId,
     ) -> Option<&Identifier> {
         self.model_owners
-            .get(model.as_str())?
+            .read(model.as_str(), None)?
             .iter()
             .find_map(|(artifact, declaration)| {
                 (self.owner_types.get(declaration) == Some(&declaring)).then_some(artifact)
@@ -10571,7 +11175,7 @@ impl CheckedGraph {
             .iter()
             .map(|field| field.name().to_owned())
             .collect();
-        for timed in &self.timed_models {
+        for timed in self.timed_models.iter() {
             for clock in timed.clocks() {
                 if clock.owner() != *owner {
                     continue;
@@ -10614,12 +11218,12 @@ impl CheckedGraph {
         object: &Identifier,
         field: &Identifier,
     ) -> Result<
-        Option<fsl_foundation::bound::DomainKey>,
+        Option<filament_semantic_value::bound::DomainKey>,
         filament_semantic_value::catalog::InternalFault,
     > {
         let Some(context) = self
             .model_objects
-            .get(model.as_str())
+            .read(model.as_str(), None)
             .and_then(|objects| objects.get(object))
             .and_then(|declaration| self.object_types.get(declaration))
         else {
@@ -10643,7 +11247,7 @@ impl CheckedGraph {
             .own_field_ordinal(&declaring, attribute.field().name())
             .ok_or_else(|| fault("field-is-declared-by-its-owner"))?;
         let ordinal = u32::try_from(position).map_err(|_| fault("field-ordinal-past-u32"))?;
-        Ok(Some(fsl_foundation::bound::DomainKey::Node {
+        Ok(Some(filament_semantic_value::bound::DomainKey::Node {
             node: claims::wire(node.clone()),
             path: vec![0, ordinal],
         }))
@@ -10661,12 +11265,12 @@ impl CheckedGraph {
         model: &Identifier,
         population: &Identifier,
     ) -> Result<
-        Option<fsl_foundation::bound::DomainKey>,
+        Option<filament_semantic_value::bound::DomainKey>,
         filament_semantic_value::catalog::InternalFault,
     > {
         let Some(domain) = self
             .model_populations
-            .get(model.as_str())
+            .read(model.as_str(), None)
             .and_then(|populations| populations.get(population))
         else {
             return Ok(None);
@@ -10690,8 +11294,10 @@ impl CheckedGraph {
     pub fn population_key(
         &self,
         domain: state_clause::PopulationDomain,
-    ) -> Result<fsl_foundation::bound::DomainKey, filament_semantic_value::catalog::InternalFault>
-    {
+    ) -> Result<
+        filament_semantic_value::bound::DomainKey,
+        filament_semantic_value::catalog::InternalFault,
+    > {
         population_domain_key(&self.object_types, &self.object_nodes, domain)
     }
 
@@ -10706,7 +11312,7 @@ impl CheckedGraph {
     /// Only [`Self::resolve_operation`] builds a selection; a formatted name
     /// does not select:
     /// ```compile_fail,E0308
-    /// # fn select(graph: &fsl_semantics::check::CheckedGraph) {
+    /// # fn select(graph: &fsl_semantics::CheckedGraph) {
     /// graph.operation_frame(&format!("Config::ConfigVersion::attemptUpdate"));
     /// # }
     /// ```
@@ -10882,6 +11488,18 @@ impl CheckedGraph {
         &self.requirements
     }
 
+    /// The source-free function collection consumed by evaluator code.
+    #[must_use]
+    pub fn evaluator_functions(&self) -> &filament_checked::model::function::CheckedFunctions {
+        &self.evaluator_functions
+    }
+
+    /// The source-free dispatch tables read by evaluator code.
+    #[must_use]
+    pub fn evaluator_dispatch_tables(&self) -> &[filament_checked::model::dispatch::DispatchTable] {
+        &self.evaluator_dispatch_tables
+    }
+
     /// One admitted function's own name, checked body and evaluation slot
     /// count, by its index in the package -- the index a checked
     /// `NodeKind::Call` or dispatch candidate names. The accessor
@@ -10969,6 +11587,12 @@ impl CheckedGraph {
         &self.scope
     }
 
+    /// The bounded, source-free scope projection consumed by evaluators.
+    #[must_use]
+    pub fn evaluator_scope(&self) -> &filament_checked::model::scope::CheckedScopeView {
+        &self.evaluator_scope
+    }
+
     /// The checked dispatch tables `scope`'s dispatch operations index into
     /// -- the accessor the evaluator reads directly, alongside `scope`.
     pub fn dispatch_tables(&self) -> &[DispatchTable] {
@@ -10987,7 +11611,7 @@ fn register_protocol_sites(
     type_spans: &mut BTreeMap<String, fsl_foundation::Span>,
     site_spans: &mut BTreeMap<String, fsl_forms::ExpressionSpans>,
 ) {
-    use lowering::{ProtocolSite, protocol_site};
+    use lowering::{protocol_site, ProtocolSite};
     let name = protocol.name.name.as_str();
     if let fsl_forms::ActivationForm::Each {
         when: Some(guard), ..
@@ -11205,7 +11829,7 @@ fn register_protocol_sites(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{Origin, Role};
     use ix_trace_rs::trace;
@@ -11320,7 +11944,7 @@ mod tests {
             ..PackageDeclarations::new(
                 family::fixtures::fixture_source(),
                 "test-package",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
     }
@@ -11359,7 +11983,7 @@ mod tests {
             ..PackageDeclarations::new(
                 family::fixtures::fixture_source(),
                 "test-package",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(
@@ -11422,7 +12046,7 @@ mod tests {
             ..PackageDeclarations::new(
                 family::fixtures::fixture_source(),
                 "test-package",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(
@@ -11529,7 +12153,7 @@ mod tests {
             ..PackageDeclarations::new(
                 family::fixtures::fixture_source(),
                 "test-package",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(
@@ -11760,7 +12384,7 @@ mod tests {
             ..PackageDeclarations::new(
                 family::fixtures::fixture_source(),
                 "test-package",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(
@@ -11771,7 +12395,7 @@ mod tests {
         .expect_err("index 0 names no function");
         assert!(matches!(
             refusals.as_slice(),
-            [CheckRefusal { cause, .. }] if matches!(
+            [SemanticCheckRefusal { cause, .. }] if matches!(
                 cause.as_ref(),
                 CheckCause::InvalidDispatchDeclaration(box_detail) if matches!(
                     **box_detail,

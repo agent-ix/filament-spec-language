@@ -3,18 +3,22 @@
 //! §15.5's `Retx`, decided by the finite-horizon solver.
 
 use filament_exact::{Cancel, Integer, Rational};
-use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use filament_semantic_value::checking::CheckMode;
+use fsl_analyze::analyze::claim_identity;
+use fsl_analyze::analyze::{
+    analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
+};
 use fsl_analyze::exact_probabilistic::{
-    build_product, decide_bounded_event, witness_scheduler, ActionChoice, EntryChoice,
-    ExactProbLimits, FhResult, MonitorVerdict, ProbBuild, ProbProduct, ProductAction, ProductKind,
-    ProductRefusal, ProductRequest, SchedulerChoice, WitnessError, WitnessScope,
+    build_product, decide_bounded_event, probe_deep_window_keys, witness_scheduler, ActionChoice,
+    EntryChoice, ExactProbLimits, FhResult, MonitorVerdict, ProbBuild, ProbProduct, ProductAction,
+    ProductKind, ProductRefusal, ProductRequest, SchedulerChoice, WitnessError, WitnessScope,
 };
 use fsl_analyze::exact_probabilistic::{
     product_construction_counts, reset_product_construction_counts, ProductStop,
 };
 use fsl_analyze::exact_probabilistic::{DeadlinePhase, MonitorState};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_replay::{OutcomeItem, TerminalValue, UnavailabilityCause};
+use fsl_replay::{NotStochasticState, OutcomeItem, TerminalValue, UnavailabilityCause};
 use fsl_semantics::check::{
     Bound, BoundedMeasure, CheckCause, Event, ProbForm, ProbabilisticCause, TimeTypeMismatchReason,
     Weighting,
@@ -30,7 +34,7 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 
 /// `Retx`: `late` is `delivered`, `send(lost)` needs `x >= guard` and resets
 /// `x`, the invariant `x <= 2 ms` holds until delivery.
-fn retx(guard: &str, reset: bool, declarations: &str, claims: &str) -> World {
+pub(crate) fn retx(guard: &str, reset: bool, declarations: &str, claims: &str) -> World {
     retx_with(
         &[("send", &["late", "x"])],
         guard,
@@ -374,6 +378,26 @@ fn every(guard: &str, reset: bool) -> World {
     retx(guard, reset, "", &every_claims())
 }
 
+/// FR-196-AC-21: a refused timed guard leaves the digital successor relation
+/// undecided instead of treating the guard as disabled.
+#[trace("FR-196-AC-21")]
+#[test]
+fn digital_refused_timed_guard_is_an_undecided_successor() {
+    let document = retx_document(&[("send", &["late", "x"])]);
+    let body = retx_body(
+        " and narrow(self.phase + 3) >= 0",
+        true,
+        "function narrow using v(n: Integer): Int[0, 2] pure { n }\n",
+        &every_claims(),
+    );
+    let world = timed_world::world_with_mode(&document, PROFILES, &body, CheckMode::Kernel);
+
+    assert!(matches!(
+        refusal(&world, "Deadline"),
+        ProductRefusal::UndecidedSuccessor(_)
+    ));
+}
+
 /// FR-204-AC-1 (TC-639 step 1): over every scheduler the minimum is `99/100`
 /// and the maximum `9999/10000`. This is the values half of FR-204-AC-1; the
 /// proved/refuted settlement and the refutation path with its replay are not
@@ -430,6 +454,7 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
         retx_with_source_identity("fr-239-second", second),
     ];
     let mut occurrences = Vec::new();
+    let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
     for world in &worlds {
         let claims = world.package.graph().probabilistic_model().claims();
         assert_eq!(claims.len(), 1);
@@ -449,7 +474,44 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
             matches!(built, Ok(ProbBuild::Built(_))),
             "the timed form builds a product: {built:?}"
         );
-        occurrences.push(claim.occurrence().cloned().expect("package identity"));
+        let identity = claim.occurrence().cloned().expect("package identity");
+        let item = exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(occurrences.len()),
+            ProductRequest {
+                subject: ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                limits: ExactProbLimits::default(),
+            },
+        )
+        .at_claim(
+            &world.package,
+            fsl_route::request::ItemKind::Formula,
+            &identity,
+        );
+        let record = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
+        assert!(
+            matches!(
+                record.terminal().expect("a terminal record").value(),
+                TerminalValue::Proved { .. } | TerminalValue::Refuted
+            ),
+            "the selected timed claim settles exactly: {record:#?}"
+        );
+        assert_eq!(
+            fsl_replay::claim_locus_wire(record.claim.as_ref().expect("result claim"))
+                .expect("result locus"),
+            fsl_replay::claim_locus_wire(&identity).expect("selected claim locus"),
+            "the result locus is the selected claim's identity"
+        );
+        occurrences.push(identity);
     }
     assert_ne!(
         occurrences[0], occurrences[1],
@@ -625,7 +687,10 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
         })
         .map(|(_, post)| {
             system
-                .state_key(post)
+                .state_key(
+                    post,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("an actual model post-state")
                 .1
         })
@@ -709,7 +774,7 @@ fn free_delays_under_a_workload_are_decided_by_minimum_and_maximum() {
 #[test]
 fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
     use filament_exact::{Origin, Role};
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_route::request::{items_with_evidence, EvidenceSelection};
     use fsl_semantics::check::{RequirementMap, RequirementRecord};
 
@@ -745,11 +810,11 @@ fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
     ]
     .into_iter()
     .collect();
-    let registry = crate::probabilistic_request_items::registry();
+    let registry = crate::probabilistic_request_support::registry();
     let items = items_with_evidence(&records, &registry, None, EvidenceSelection::Record);
     let routed: Vec<_> = items
         .iter()
-        .map(crate::probabilistic_request_items::candidate_ids)
+        .map(crate::probabilistic_request_support::candidate_ids)
         .collect();
     assert_eq!(routed, [vec!["en-5".to_owned()], vec!["en-4".to_owned()]]);
 }
@@ -1375,7 +1440,7 @@ fn discrete_delay_applies_over_every_scheduler() {
 
 /// FR-204-AC-16 (TC-2175): a zero-delay cycle is decided with time
 /// divergence instead of refused.
-#[trace("TC-2175", "FR-204-AC-16")]
+#[trace("TC-2175", "FR-204-AC-16", "FR-203-AC-16")]
 #[test]
 fn zero_delay_cycle_is_decided_with_time_divergence() {
     let world = every("", false);
@@ -1395,7 +1460,7 @@ fn zero_delay_cycle_is_decided_with_time_divergence() {
 /// `send` delivers with 9/10 and repeats with 1/10, and at `x = 2 ms` the
 /// component's only exit is `send`, worth `(9/10) / (1 - 1/10) = 1`. So the
 /// minimum and maximum are both 1.
-#[trace("TC-2175", "FR-204-AC-16")]
+#[trace("TC-2175", "FR-204-AC-16", "FR-203-AC-16")]
 #[test]
 fn zero_delay_loop_beside_an_end_component_is_decided() {
     let world = retx_with(
@@ -1433,7 +1498,87 @@ fn time_locked_state_is_terminal() {
             })
         ) && built.outgoing(*state).is_empty()
     });
-    assert!(time_locked.is_some(), "a pending deadline state has no move");
+    assert!(
+        time_locked.is_some(),
+        "a pending deadline state has no move"
+    );
+}
+
+/// FR-203-AC-17: an exact workload result that depends on selecting a free
+/// delay settles the existing `not-stochastic` cause with the digital product
+/// key and typed transition identity.
+#[trace("FR-203-AC-17")]
+#[test]
+fn free_delay_refusal_names_product_key_and_transition() {
+    let world = retx_with(
+        &[("send", &["late", "x"]), ("spin", &[])],
+        "",
+        true,
+        "post Spin using v on M::Call::spin { self.late = pre(self.late) }\n\
+         workload One on M { weight Call::send = 1; weight Call::spin = 1; }\n",
+        &deadline_claim("Under", "under One", ">= 0.99", "eventually"),
+    );
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Under")
+        .expect("the exact workload claim checks");
+    let item = exact_probabilistic_item(
+        fsl_foundation::RequestIndex::new(0),
+        ProductRequest {
+            subject: ModelSubject {
+                simulation: world.request(),
+                proof_bounds: Vec::new(),
+            },
+            claim,
+            limits: ExactProbLimits::default(),
+        },
+    );
+    let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let terminal = record.terminal().expect("unsupported is terminal");
+    let TerminalValue::Unsupported(UnavailabilityCause::NotStochastic { state, identity }) =
+        terminal.value()
+    else {
+        panic!(
+            "the free-delay refusal has its typed cause: {:?}",
+            terminal.value()
+        );
+    };
+    use fsl_eval::simulation::TransitionSystem;
+    let system = world.system();
+    let [initial] = <[_; 1]>::try_from(system.initial()).expect("one initial state");
+    let actions = system.actions(&initial).expect("expands").expect("decided");
+    assert!(actions
+        .iter()
+        .flat_map(|action| &action.draws)
+        .any(|draw| &draw.transition == identity));
+    let NotStochasticState::Product(state) = state else {
+        panic!("EN-5 reports its digital product key");
+    };
+    let product_key: serde_json::Value =
+        serde_json::from_slice(state.as_bytes()).expect("the cause carries canonical key bytes");
+    assert_eq!(product_key[0], "filament.probability-product-key/v1");
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record.probabilistic_counterexample.is_none());
+    let outcome = serde_json::to_value(OutcomeItem::from_terminal(terminal))
+        .expect("the unsupported outcome serializes");
+    assert_eq!(outcome["result"], "unsupported");
+    assert_eq!(outcome["cause"]["kind"], "not-stochastic");
+    assert!(outcome["cause"]["identity"].is_object());
+    let state_text = outcome["cause"]["state"]["key"]
+        .as_str()
+        .expect("the wire state locus contains its key");
+    let decoded = fsl_replay::shared_wire::state_key_from_text(state_text)
+        .expect("the wire key has canonical base64url spelling");
+    assert_eq!(decoded.as_bytes(), state.as_bytes());
 }
 
 /// FR-203-AC-3 / FR-204-AC-3 (TC-639): an exponential delay requested as
@@ -1460,7 +1605,13 @@ fn exponential_delay_exact_item_is_unsupported_without_a_measured_value() {
         },
     );
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
-    let record = analyze_items(&engines, vec![item], &Cancel::new()).remove(0);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
     let terminal = record.terminal().expect("unsupported is terminal");
     assert!(matches!(
         terminal.value(),
@@ -1562,6 +1713,142 @@ fn delay_weighting_and_elapsed_quantiles_check_over_retx() {
     }
 }
 
+/// Retx has no `delay`, so it is a free-delay subject decided by the
+/// reset-position delay-weighted long-run route (FR-204-AC-41, FR-204-AC-44).
+/// Every run ends delivered with `late` constant true in the idle tail, so both
+/// delay-weighted readings are 1 (FSpec FR-407-AC-31) and `<= 0.5` is refuted
+/// by EN-5 with a replayed counterexample of mass 1 and initial ratio 1.
+#[trace("TC-2169", "FR-186-AC-15", "FR-204-AC-44", "FSpec-FR-407-AC-31")]
+#[test]
+fn delay_weighted_long_run_over_retx_is_refuted_by_en5() {
+    let claims = "probabilistic DelayLongRun using ev on M over (c: M::Call) under every scheduler on origin \
+         { long_run_fraction holds(c.late) weighted by delay <= 0.5 }\n";
+    let world = retx(GUARD, true, "", claims);
+    let model = world.package.graph().probabilistic_model();
+    assert!(matches!(
+        &model
+            .claim("DelayLongRun")
+            .expect("FR-186 delay claim checks")
+            .form,
+        ProbForm::LongRunFraction {
+            weight: Some(Weighting::Delay),
+            ..
+        }
+    ));
+    let claim = model.claim("DelayLongRun").expect("delay claim checks");
+    let item = exact_probabilistic_item(
+        fsl_foundation::RequestIndex::new(0),
+        ProductRequest {
+            subject: ModelSubject {
+                simulation: world.request(),
+                proof_bounds: Vec::new(),
+            },
+            claim,
+            limits: ExactProbLimits::default(),
+        },
+    );
+    let record = analyze_items(
+        &Engines::fsl().expect("the linked EN-5 engine is admitted"),
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let terminal = record
+        .terminal()
+        .unwrap_or_else(|| panic!("DelayLongRun (FR-186-AC-15 / FR-407-AC-7): {record:?}"));
+    assert!(
+        matches!(terminal.value(), TerminalValue::Refuted),
+        "{record:?}"
+    );
+    assert_eq!(
+        terminal.backend().map(|backend| backend.as_str()),
+        Some("en-5")
+    );
+    assert_eq!(
+        crate::timed_product_certificate::refuted_ratio_value(&record),
+        ratio(1, 1)
+    );
+}
+
+/// A timed long-run fraction weighted by a reward under every scheduler, whose
+/// walk reaches no undefined read, is a claim form EN-5 does not yet decide:
+/// `unsupported_construct/not-yet-implemented`, never a timed form shape cause.
+#[trace("FR-203-AC-22")]
+#[test]
+fn a_timed_reward_weighted_every_scheduler_long_run_is_not_yet_decided() {
+    let claims = "probabilistic CostLongRun using ev on M over (c: M::Call) under every scheduler on origin \
+         { long_run_fraction holds(c.late) weighted by cost <= 0.5 }\n";
+    let world = retx(GUARD, true, "reward cost on M::Call::send = 1;\n", claims);
+    assert!(matches!(
+        &world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("CostLongRun")
+            .expect("the reward-weighted claim checks")
+            .form,
+        ProbForm::LongRunFraction {
+            weight: Some(Weighting::Reward(_)),
+            ..
+        }
+    ));
+    assert_en5_not_yet(&world, &[("CostLongRun", "FR-203-AC-22")]);
+}
+
+/// Each named claim settles EN-5's `unsupported_construct/not-yet-implemented`
+/// disposition with no terminal, value or witness.
+fn assert_en5_not_yet(world: &World, rows: &[(&str, &str)]) {
+    let model = world.package.graph().probabilistic_model();
+    let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
+    for &(name, ownership) in rows {
+        let claim = model.claim(name).expect("the guarded claim checks");
+        let item = exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            ProductRequest {
+                subject: ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                limits: ExactProbLimits::default(),
+            },
+        );
+        let record = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
+        let Settlement::Disposed(disposed) = &record.settlement else {
+            panic!("{name} ({ownership}): expected an EN-5 disposition, got {record:?}");
+        };
+        assert!(
+            disposed.kind == DispositionKind::Unsupported,
+            "{name} ({ownership}): {:?}",
+            disposed.kind
+        );
+        assert_eq!(
+            disposed.backend.as_ref().map(|backend| backend.as_str()),
+            Some("en-5"),
+            "{name} ({ownership})"
+        );
+        assert_eq!(
+            disposed
+                .diagnostic
+                .as_ref()
+                .map(|diagnostic| diagnostic.code.to_string())
+                .as_deref(),
+            Some("unsupported_construct/not-yet-implemented"),
+            "{name}"
+        );
+        assert!(record.terminal().is_none(), "{name}");
+        assert!(record.exact_probabilistic.is_none(), "{name}");
+        assert!(record.probabilistic_counterexample.is_none(), "{name}");
+    }
+}
+
 /// FR-186-AC-15 (TC-2168): on an untimed Service, `delay` reports the absent
 /// binding while the declared `duration` reward remains resolvable.
 #[trace("TC-2168", "FR-186-AC-15")]
@@ -1615,7 +1902,7 @@ fn timed_form_shape(
     world: &World,
     claim: &str,
 ) -> (
-    Option<fsl_foundation::source::provenance::OccurrenceKey>,
+    Option<filament_semantic_value::provenance::OccurrenceKey>,
     Option<fsl_semantics::check::ClaimMemberPath>,
 ) {
     match refusal(world, claim) {
@@ -1624,40 +1911,11 @@ fn timed_form_shape(
     }
 }
 
-fn formula_root(world: &World, claim: &str) -> filament_exact::NodeKey {
-    use fsl_semantics::check::Statement;
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim(claim)
-        .expect("the claim checks");
-    let Some(Statement::Aggregate(claim)) = claim.statement() else {
-        panic!("a lowered statement");
-    };
-    let find = |members: &[(&'static str, Statement)], name: &str| {
-        members
-            .iter()
-            .find(|(held, _)| *held == name)
-            .map(|(_, value)| value.clone())
-    };
-    let Some(Statement::Aggregate(form)) = find(claim, "form") else {
-        panic!("a form binding");
-    };
-    let Some(Statement::Aggregate(event)) = find(&form, "event") else {
-        panic!("an event binding");
-    };
-    let Some(Statement::Formula { root, .. }) = find(&event, "formula") else {
-        panic!("a formula binding");
-    };
-    root
-}
-
-/// FR-498-AC-8 (TC-1288 step 3): a `TimedFormShape` cause of a claim with an
+/// FR-498-AC-3 (TC-1288 step 3): a `TimedFormShape` cause of a claim with an
 /// identity carries the member path of the part it refuses: `[form]` and no
 /// formulas for a form with no timed reading. An elapsed measure under a
 /// quantile has one (FR-877), so it is no longer refused.
-#[trace("FR-498-AC-8", "TC-1288")]
+#[trace("FR-498-AC-3", "TC-1288")]
 #[test]
 fn a_timed_form_shape_cause_carries_the_claim_member_path() {
     let claims = "probabilistic LongRun using ev on M over (c: M::Call) under every scheduler \
@@ -1680,35 +1938,232 @@ fn a_timed_form_shape_cause_carries_the_claim_member_path() {
     assert!(member.formulas.is_empty());
 }
 
-/// FR-498-AC-8 (TC-1288 step 3): the member path of an event formula names
-/// the formula nodes from the one the `formula` binding references down to
-/// the node whose interval is refused, outermost first; with the refused
-/// operator as the whole event it is that one node.
-#[trace("FR-498-AC-8", "TC-1288")]
+/// A bounded-window formula FR-196's window monitor does not read, a past
+/// operator under a future one, retains a typed refusal at the selected
+/// claim and the formula-member path of the node it refuses. Every nested
+/// future window (same kind, non-punctual, three levels, a temporal `until`
+/// operand) is a window form and builds.
+#[trace("FR-498-AC-3")]
 #[test]
-fn a_timed_form_shape_member_path_names_the_nested_formula_nodes() {
-    let claims = "probabilistic Nested using ev on M over (c: M::Call) under every scheduler \
-                  on origin { probability >= 0.99 \
-                  [ always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late) ] }\n\
-                  probabilistic Whole using ev on M over (c: M::Call) under every scheduler \
-                  on origin { probability >= 0.99 [ eventually[2 ms, 2 ms] holds(c.late) ] }\n";
-    let world = retx(GUARD, true, "", claims);
+fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
+    let cases = [
+        (
+            "OnceInner",
+            "eventually[0 ms, 4 ms] once[0 ms, 1 ms] holds(c.late)",
+            2,
+        ),
+        (
+            "HistoricallyInner",
+            "always[0 ms, 4 ms] eventually[1 ms, 2 ms] historically[0 ms, 1 ms] holds(c.late)",
+            3,
+        ),
+    ];
+    let claims = cases
+        .iter()
+        .map(|(name, formula, _)| {
+            format!(
+                "probabilistic {name} using ev on M over (c: M::Call) under every scheduler \
+                 on origin {{ probability >= 0.5 [ {formula} ] }}\n"
+            )
+        })
+        .collect::<String>();
+    let world = retx(GUARD, true, "", &claims);
 
-    let (_, member) = timed_form_shape(&world, "Nested");
-    let member = member.expect("a member path");
-    assert_eq!(member.body, ["form", "event", "formula"]);
-    assert_eq!(
-        member.formulas.len(),
-        2,
-        "the always node, then its operand"
+    for (name, _, expected_formula_nodes) in cases {
+        let selected_claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(name)
+            .unwrap_or_else(|| panic!("{name} is a checked claim"));
+        let (claim, member) = timed_form_shape(&world, name);
+        assert_eq!(
+            claim,
+            selected_claim.occurrence().cloned(),
+            "{name} refusal retains the selected claim identity"
+        );
+        let member = member.unwrap_or_else(|| panic!("{name} has a formula member path"));
+        assert_eq!(member.body, ["form", "event", "formula"], "{name}");
+
+        let ProbForm::Probability {
+            event: Event::Formula { formula, .. },
+            ..
+        } = &selected_claim.form
+        else {
+            panic!("{name} is a bounded formula claim");
+        };
+        let checked_formula = formula.formula();
+        let nodes = checked_formula.nodes();
+        let mut chain = vec![checked_formula.root().index()];
+        while chain.len() < expected_formula_nodes {
+            let current = *chain.last().expect("the formula path starts at its root");
+            let next = match nodes.get(current) {
+                Some(fsl_semantics::check::FormulaNode::Unary { operand, .. }) => operand.index(),
+                Some(fsl_semantics::check::FormulaNode::Binary { left, .. }) => left.index(),
+                other => panic!("{name} has a temporal node along its expected path: {other:?}"),
+            };
+            chain.push(next);
+        }
+        let expected_member = selected_claim
+            .formula_member_path(&chain)
+            .unwrap_or_else(|| panic!("{name} has keyed nodes along the expected formula path"));
+        assert_eq!(
+            member.formulas, expected_member.formulas,
+            "{name} reports the exact outer-to-rejected formula node keys"
+        );
+    }
+}
+
+/// FR-498-AC-8 (TC-1288 step 3) and FR-204-AC-21: a punctual `eventually`
+/// inside a bounded `always` window settles an exact verdict for the selected
+/// claim, whose wire locus is exactly `{node, occurrence}`. Its FSpec FR-416
+/// pointwise minimum is `0` (FR-204 "Worked example: pointwise values", item
+/// 5: the scheduler attempts at 1 ms, then stutters at 3 ms after a delivery
+/// or attempts at 3 ms after a loss, so no position with `delivered` is at
+/// 2 ms). `>= 0.99` and `>= 0.9` are both refuted on it. The `9/10` this test
+/// asserted before is the minimum when the state is read at every instant.
+#[trace("TC-1288", "FR-498-AC-8", "FR-204-AC-21")]
+#[test]
+fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
+    let claim = |name: &str, bound: &str| {
+        format!(
+            "probabilistic {name} using ev on M over (c: M::Call) under every scheduler \
+             on origin {{ probability {bound} \
+             [ always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late) ] }}\n"
+        )
+    };
+    let claims = format!(
+        "{}{}",
+        claim("Nested", ">= 0.99"),
+        claim("NestedMinimum", ">= 0.9")
     );
-    assert_eq!(member.formulas[0], formula_root(&world, "Nested"));
-    assert_ne!(member.formulas[0], member.formulas[1]);
+    let world = retx(GUARD, true, "", &claims);
 
-    let (_, member) = timed_form_shape(&world, "Whole");
-    let member = member.expect("a member path");
-    assert_eq!(member.body, ["form", "event", "formula"]);
-    assert_eq!(member.formulas, [formula_root(&world, "Whole")]);
+    assert_eq!(
+        exact_initial(
+            &product(&world, "NestedMinimum"),
+            Bound::AtLeast(ratio(9, 10))
+        ),
+        Some(ratio(0, 1))
+    );
+    let minimum = settle_trio(&world, "NestedMinimum", None);
+    assert!(
+        matches!(
+            minimum.terminal().expect("a terminal record").value(),
+            TerminalValue::Refuted
+        ),
+        "{minimum:#?}"
+    );
+    let selected = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Nested")
+        .expect("the claim checks");
+    let identity = selected
+        .occurrence()
+        .expect("the claim has a package identity");
+    let item = exact_probabilistic_item(
+        fsl_foundation::RequestIndex::new(0),
+        ProductRequest {
+            subject: ModelSubject {
+                simulation: world.request(),
+                proof_bounds: Vec::new(),
+            },
+            claim: selected,
+            limits: ExactProbLimits::default(),
+        },
+    )
+    .at_claim(
+        &world.package,
+        fsl_route::request::ItemKind::Formula,
+        identity,
+    );
+    let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
+    let refuted = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert!(
+        matches!(
+            refuted.terminal().expect("a terminal record").value(),
+            TerminalValue::Refuted
+        ),
+        "{refuted:#?}"
+    );
+
+    // The replayed refutation and the record's locus both name the selected
+    // claim.
+    let witness = refuted
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("a replayed witness");
+    assert_eq!(
+        witness.evidence().item,
+        claim_identity(selected).expect("an obligation identity")
+    );
+    let reported = refuted.claim.as_ref().expect("the record names its claim");
+    let locus = fsl_replay::claim_locus_wire(reported).expect("a wire locus");
+    assert_eq!(
+        locus,
+        fsl_replay::claim_locus_wire(identity).expect("a wire locus")
+    );
+    let mut members: Vec<&str> = locus
+        .as_object()
+        .expect("a locus object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    members.sort_unstable();
+    assert_eq!(members, ["node", "occurrence"]);
+    assert_eq!(
+        locus["occurrence"],
+        json!({"role": "claim", "ordinal": identity.origin().ordinal()})
+    );
+}
+
+/// FR-498-AC-8: the minimum of `always[0 ms, 4 ms] eventually[2 ms, 2 ms]
+/// holds(c.late)` over `Retx` is 0, so `>= 0.9` is false. A certificate whose
+/// rows are the checker's own except the initial key, stating `9/10` (the
+/// minimum when the state is read at every instant), is rejected
+/// `InequalityFails` at the initial key.
+#[trace("TC-1288", "FR-498-AC-8")]
+#[test]
+fn the_every_instant_minimum_of_nine_tenths_is_rejected_at_the_initial_key() {
+    let claim = "probabilistic Nested using ev on M over (c: M::Call) under every scheduler \
+                 on origin { probability >= 0.9 \
+                 [ always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late) ] }\n";
+    let world = retx(GUARD, true, "", claim);
+    let forged = std::cell::RefCell::new(Vec::new());
+    let tamper = |certificate: &mut fsl_replay::ExactProbabilityCertificate| {
+        for entry in &mut certificate.values {
+            if timed_world::is_window_origin(entry.state.as_bytes()) {
+                assert_eq!(entry.value, ratio(0, 1), "the true minimum is 0");
+                entry.value = ratio(9, 10);
+                forged.borrow_mut().push(entry.state.clone());
+            }
+        }
+    };
+    let record = settle_trio(&world, "Nested", Some(&tamper));
+    let forged = forged.borrow();
+    let [initial] = forged.as_slice() else {
+        panic!("one initial row: {forged:?}");
+    };
+    let terminal = record.terminal().expect("the claim settles");
+    let fsl_replay::TerminalValue::Inconclusive(
+        fsl_replay::InconclusiveCause::CertificateRejected { rule, at },
+    ) = terminal.value()
+    else {
+        panic!("the certificate is rejected: {:?}", terminal.value());
+    };
+    assert_eq!(*rule, fsl_replay::CertificateRule::InequalityFails);
+    assert_eq!(
+        *at,
+        fsl_replay::CertificateLocus::ProbabilityProductState(initial.clone())
+    );
 }
 
 /// `Trio` of FR-204's worked example over the timed fixture's `Call`: its
@@ -1798,7 +2253,13 @@ fn settle_trio(
         }
         None => fsl_analyze::analyze::exact_probabilistic_item(index, request),
     };
-    fsl_analyze::analyze::analyze_items(&engines, vec![item], &Cancel::new()).remove(0)
+    fsl_analyze::analyze::analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0)
 }
 
 fn exact_value(record: &fsl_analyze::analyze::AnalyzeRecord) -> Rational {
@@ -1889,13 +2350,15 @@ fn assert_forged_initial_values_rejected(
         json!({"numerator": value.numerator().to_string(),
                "denominator": value.denominator().to_string()})
     };
-    let initial_row = document["values"]
+    let initial_rows: Vec<usize> = document["values"]
         .as_array()
         .expect("rows")
         .iter()
-        .position(|row| row["value"] == text(&exact))
-        .expect("the initial state's value");
-    let identity = fsl_replay::probabilistic_claim_identity(
+        .enumerate()
+        .filter_map(|(index, row)| (row["value"] == text(&exact)).then_some(index))
+        .collect();
+    assert!(!initial_rows.is_empty(), "the exact value has initial rows");
+    let identity = claim_identity(
         world
             .package
             .graph()
@@ -1904,46 +2367,48 @@ fn assert_forged_initial_values_rejected(
             .expect("the claim checks"),
     )
     .expect("an identity");
-    for value in forged {
-        let mut altered = document.clone();
-        altered["values"][initial_row]["value"] = text(value);
-        let checked = fsl_replay::check_probability_certificate_document(
-            &world.system(),
-            world.package.graph().probabilistic_model().claims(),
-            &identity,
-            &serde_json::to_vec(&altered).expect("serializes"),
-            fsl_replay::ProbabilityDocumentLimits {
-                states: 4096,
-                edges: 65_536,
-                ..super::long_run_certificate::limits()
-            },
-            &Cancel::new(),
-        );
-        let Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(rejection)) = checked else {
-            panic!("{value:?}: expected a rejection, got {checked:?}");
-        };
-        assert_eq!(
-            rejection.rule,
-            fsl_replay::ProbabilityCertificateRule::InequalityFails,
-            "{value:?}"
-        );
-        let key = {
-            use base64::Engine as _;
-            base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .decode(
-                    altered["values"][initial_row]["state"]
-                        .as_str()
-                        .expect("a state key"),
-                )
-                .expect("base64")
-        };
-        assert_eq!(
-            rejection.at,
-            fsl_replay::ProbabilityCertificateLocus::ProductState(
-                fsl_replay::ProbabilityProductKey::from_canonical_bytes(key)
-            ),
-            "{value:?}"
-        );
+    for initial_row in initial_rows {
+        for value in forged {
+            let mut altered = document.clone();
+            altered["values"][initial_row]["value"] = text(value);
+            let checked = world.checker().check_document(
+                world.package.graph().probabilistic_model().claims(),
+                &identity,
+                &serde_json::to_vec(&altered).expect("serializes"),
+                fsl_replay::ProbabilityDocumentLimits {
+                    states: 4096,
+                    edges: 65_536,
+                    ..crate::long_run_support::limits()
+                },
+                &Cancel::new(),
+            );
+            let Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(rejection)) = checked
+            else {
+                panic!("{value:?}: expected a rejection, got {checked:?}");
+            };
+            assert_eq!(
+                rejection.rule,
+                fsl_replay::ProbabilityCertificateRule::InequalityFails,
+                "{value:?}"
+            );
+            let key = {
+                use base64::Engine as _;
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(
+                        altered["values"][initial_row]["state"]
+                            .as_str()
+                            .expect("a state key"),
+                    )
+                    .expect("base64")
+            };
+            assert_eq!(
+                rejection.at,
+                fsl_replay::ProbabilityCertificateLocus::ProductState(
+                    fsl_replay::ProbabilityProductKey::from_canonical_bytes(key)
+                ),
+                "{value:?}"
+            );
+        }
     }
 }
 
@@ -2035,13 +2500,8 @@ fn tied_operations_are_ordered_without_replacement() {
     );
 }
 
-/// `Pair` of FR-204's worked example over the timed fixture's `Call`. The
-/// operation `fire(which: Boolean)` has the two identities `F1` (`which`
-/// true) and `F2` (`which` false), both guarded by `phase = 0` (`Idle`); `F1`
-/// sets `late` (the hit of the first identity, read as `n1.hit`) and `F2`
-/// `retried`, each setting `phase` 1 (`Done`). `G` sets `inflight` (the flag
-/// `g`) and `phase` 1. `fire` takes `discrete { 2 ms: 1 }` and `G`
-/// `discrete { 2 ms: 1, 3 ms: 1 }` under `Share` (`fire` 4, `G` 1).
+/// Existing single-object form of FR-204's worked example, using a Boolean
+/// operation argument to create two tied fire identities on one receiver.
 fn pair(claims: &str) -> World {
     let mut document: serde_json::Value = serde_json::from_slice(&timed_world::document(
         &["x"],
@@ -2082,7 +2542,6 @@ fn pair(claims: &str) -> World {
     )
 }
 
-/// A claim `name` under `Share` that the first identity's hit (`late`) holds.
 fn pair_claim(name: &str, bound: &str) -> String {
     format!(
         "probabilistic {name} using ev on M over (c: M::Call) under Share on origin \
@@ -2090,14 +2549,95 @@ fn pair_claim(name: &str, bound: &str) -> String {
     )
 }
 
-/// FR-204-AC-19 (TC-3205): the weight of an operation is divided among its
-/// tied identities. Under `Share` the initial state has exactly three race
-/// edges at 2 ms and no other action, with masses `9/20`, `9/20` and `1/10`
-/// (`fire`'s identities carry 2 each against `G`'s 1 when all three tie, 2
-/// each between themselves when `G` draws 3 ms); both claims settle
-/// `proved` at `9/20`, and the certificates of the undivided weight (`17/36`)
-/// and of even ties (`5/12`) are rejected at the initial state.
+/// FR-204-AC-19's literal population shape: two `Node` objects, each with a
+/// `fire` identity, and `G` enabled only for `n1`.
+fn pair_population(claims: &str) -> World {
+    let mut document: serde_json::Value = serde_json::from_slice(&timed_world::scoped_document(
+        &["x"],
+        &[("fire", &["phase", "hit"]), ("G", &["phase", "inflight"])],
+    ))
+    .expect("the timed fixture is JSON");
+    document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Node fields")
+        .push(timed_world::wire_field(
+            "hit",
+            "ix://filament/native/Boolean",
+        ));
+    let document = String::from_utf8(serde_json::to_vec(&document).expect("serializes"))
+        .expect("the timed fixture is UTF-8")
+        .replace("Call", "Node")
+        .into_bytes();
+    timed_world::world_built(
+        &document,
+        PROFILES,
+        &format!(
+            "{}\
+             pre Gfire using v on M::Node::fire {{ self.phase = 0 }}\n\
+             post Pfire using v on M::Node::fire {{ self.phase = 1 and self.hit = true }}\n\
+             pre GG using v on M::Node::G {{ self.phase = 0 and self.inflight }}\n\
+             post PG using v on M::Node::G {{ self.phase = 1 and self.inflight = false }}\n\
+             time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+             delay M::Node::fire ~ discrete {{ 2 ms: 1 }};\n\
+             delay M::Node::G ~ discrete {{ 2 ms: 1, 3 ms: 1 }};\n\
+             workload Share on M {{ weight Node::fire = 4; weight Node::G = 1; }}\n\
+             {claims}",
+            timed_world::DENSE,
+        ),
+        &["n1", "n2"],
+        &["n1"],
+        &json!({"hit": {"boolean": false}}),
+    )
+}
+
+/// FR-204-AC-19 reads the named population without binding one of its members.
+fn pair_population_claim(name: &str, bound: &str) -> String {
+    format!(
+        "probabilistic {name} using ev on M under Share on origin {{ probability {bound} [ \
+         eventually[0 ms, 3 ms] holds(exists(o in allInstances<M::Node>(M::calls) : o.hit)) ] }}\n"
+    )
+}
+
+fn pair_bound_claim(name: &str, bound: &str) -> String {
+    format!(
+        "probabilistic {name} using ev on M over (c: M::Node) under Share on origin {{ \
+         probability {bound} [ eventually[0 ms, 3 ms] holds(c.hit) ] }}\n"
+    )
+}
+
+/// FR-204-AC-19's population predicate is available to a probabilistic claim.
 #[trace("TC-3205", "FR-204-AC-19")]
+#[test]
+fn no_over_population_predicate_is_admitted() {
+    let claim = pair_population_claim("AnyFire", ">= 0.9");
+    let world = pair_population(&claim);
+    let record = settle_trio(&world, "AnyFire", None);
+    assert_eq!(exact_value(&record), ratio(1, 1));
+}
+
+/// FR-204-AC-19 binds one of the two live objects without collapsing its
+/// product root into the other object's root.
+#[trace("TC-3205", "FR-204-AC-19")]
+#[test]
+fn over_claim_builds_one_root_per_population_instance() {
+    let claim = pair_bound_claim("OneNode", ">= 0.45");
+    let world = pair_population(&claim);
+    let built = build(&world, "OneNode");
+    let Ok(ProbBuild::Built(product)) = built else {
+        if let Err(ProductRefusal::NotMarkov(cause)) = &built {
+            panic!(
+                "NotMarkov at {:?} draw {:?} random {:?} yielded {} post states",
+                cause.transition, cause.drawn_transition, cause.random, cause.post_states,
+            );
+        }
+        panic!("expected a product, got a refusal");
+    };
+    assert_eq!(product.initial.len(), 2);
+    assert_ne!(product.initial[0].2, product.initial[1].2);
+}
+
+/// FR-204-AC-19 (TC-3205): the single-object Boolean-parameter fixture has
+/// three race edges and the exact shared-weight probability.
 #[test]
 fn operation_weight_is_shared_among_tied_identities() {
     let world = pair(&format!(
@@ -2105,6 +2645,12 @@ fn operation_weight_is_shared_among_tied_identities() {
         pair_claim("AtLeast", ">= 0.45"),
         pair_claim("AtMost", "<= 0.45")
     ));
+    let system = world.system();
+    let enabled = system
+        .actions(&system.initial_states()[0])
+        .expect("the single-object Pair initial state expands")
+        .expect("the single-object Pair initial state is decided");
+    assert_eq!(enabled.len(), 3);
     let built = product(&world, "AtLeast");
     let start = built.initial[0].2;
     let mut edges: Vec<(u64, Rational)> = Vec::new();
@@ -2139,4 +2685,622 @@ fn operation_weight_is_shared_among_tied_identities() {
         ratio(9, 20),
         &[ratio(17, 36), ratio(5, 12)],
     );
+}
+
+/// The literal two-object form checks per-object operation identities, edge
+/// masses, both exact bounds and checker rejection for every bound root.
+#[trace("TC-3205", "FR-204-AC-19")]
+#[test]
+#[ignore = "QSL-3756: waits on #4490"]
+fn pair_population_weight_is_shared_across_all_binding_roots() {
+    let world = pair_population(&format!(
+        "{}{}",
+        pair_bound_claim("AtLeast", ">= 0.45"),
+        pair_bound_claim("AtMost", "<= 0.45")
+    ));
+    let system = world.system();
+    let enabled = system
+        .actions(&system.initial_states()[0])
+        .expect("the Pair initial state expands")
+        .expect("the Pair initial state is decided");
+    let mut enabled_identities: Vec<(String, String)> = enabled
+        .iter()
+        .map(|action| {
+            let operation: serde_json::Value =
+                serde_json::from_str(&action.identity.operation).expect("an operation identity");
+            (
+                operation["node"]
+                    .as_str()
+                    .expect("an operation node")
+                    .to_owned(),
+                action.identity.receiver.object().as_str().to_owned(),
+            )
+        })
+        .collect();
+    enabled_identities.sort();
+    assert_eq!(
+        enabled_identities,
+        vec![
+            ("ix://test/timed/Node/G".to_owned(), "n1".to_owned()),
+            ("ix://test/timed/Node/fire".to_owned(), "n1".to_owned()),
+            ("ix://test/timed/Node/fire".to_owned(), "n2".to_owned()),
+        ],
+        "the literal Pair model has F1, F2, and G enabled"
+    );
+
+    let built = product(&world, "AtLeast");
+    assert_eq!(built.initial.len(), 2, "one product root per Node binding");
+    for (_, _, start) in &built.initial {
+        let mut edges: Vec<(String, String, u64, Rational)> = Vec::new();
+        for edge in built.edges.iter().filter(|edge| edge.from == *start) {
+            let ProductAction::Identity(identity) = &edge.choice else {
+                panic!("a race edge is an operation identity: {:?}", edge.choice);
+            };
+            let operation: serde_json::Value =
+                serde_json::from_str(&identity.operation).expect("an operation identity");
+            let operation = operation["node"].as_str().expect("an operation node");
+            let (clocks, _) = digital_clocks_of(&built.states[edge.to.index()]);
+            edges.push((
+                operation.to_owned(),
+                identity.receiver.object().as_str().to_owned(),
+                clocks[0],
+                edge.probability.clone(),
+            ));
+        }
+        edges.sort();
+        assert_eq!(
+            edges,
+            vec![
+                (
+                    "ix://test/timed/Node/G".to_owned(),
+                    "n1".to_owned(),
+                    2,
+                    ratio(1, 10),
+                ),
+                (
+                    "ix://test/timed/Node/fire".to_owned(),
+                    "n1".to_owned(),
+                    2,
+                    ratio(9, 20),
+                ),
+                (
+                    "ix://test/timed/Node/fire".to_owned(),
+                    "n2".to_owned(),
+                    2,
+                    ratio(9, 20),
+                ),
+            ]
+        );
+    }
+    for claim in ["AtLeast", "AtMost"] {
+        assert_eq!(
+            exact_value(&settle_trio(&world, claim, None)),
+            ratio(9, 20),
+            "{claim}"
+        );
+    }
+    assert_forged_initial_values_rejected(
+        &world,
+        "AtLeast",
+        ratio(9, 20),
+        &[ratio(17, 36), ratio(5, 12)],
+    );
+}
+
+/// FR-125 "Instancing": an instance is identified by its key alone, so the
+/// identity of a cycle state does not depend on which population listed the
+/// bound key first.
+#[trace("TC-520", "FR-125-AC-9")]
+#[test]
+fn a_cycle_state_identity_names_the_bound_instance_by_key_alone() {
+    let identity = |population: &str, key: &str| {
+        fsl_analyze::exact_probabilistic::ProbKey {
+            binding: Some(fsl_eval::model_subject::ModelInstance {
+                population: filament_checked::key::DeclarationKey {
+                    package: "test/link".to_owned(),
+                    node: population.to_owned(),
+                },
+                key: key.to_owned(),
+            }),
+            activation_binding: None,
+            model: b"state".to_vec(),
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            certificate_state: None,
+        }
+        .digital_cycle_identity()
+    };
+    assert_eq!(identity("first", "m"), identity("second", "m"));
+    assert_ne!(identity("first", "m"), identity("first", "n"));
+}
+
+/// A one-clock subject with no time invariant, so every state is quiescent:
+/// `send` needs `x > 1 ms` (a strict guard, so the region route) and sets
+/// `late`.
+fn quiescent_strict_world(claims: &str) -> World {
+    let document = timed_world::document(&["x"], &[("send", &["late", "x"])]);
+    let body = format!(
+        "{}\
+         pre Send using v on M::Call::send {{ not self.late and self.x > 1 ms }}\n\
+         post Sent using v on M::Call::send {{ self.late = true and self.x = 0 ms }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world(&document, PROFILES, &body)
+}
+
+fn tail_claims() -> String {
+    format!(
+        "{}{}",
+        deadline_claim(
+            "Eventually",
+            "under every scheduler",
+            "<= 0.5",
+            "eventually"
+        ),
+        claim_over(
+            "Always",
+            "under every scheduler",
+            ">= 0.5",
+            "always[0 ms, 4 ms] holds(not c.late)"
+        ),
+    )
+}
+
+fn tail_entries(built: &ProbProduct) -> Vec<&fsl_analyze::exact_probabilistic::ProbEdge> {
+    built
+        .edges
+        .iter()
+        .filter(|edge| matches!(edge.choice, ProductAction::EnterIdleTail))
+        .collect()
+}
+
+/// FR-196 item 1 (FR-196-AC-22): a quiescent state of a plain deadline claim
+/// on the region route takes one `EnterIdleTail` move, probability 1 and
+/// elapsed 0, to a decided `idle-entry` state with no successor, and builds
+/// no `idle-ready` or `idle-delayed` state.
+#[trace("TC-631", "FR-196-AC-22")]
+#[test]
+fn a_quiescent_region_state_enters_the_idle_tail_in_one_move() {
+    let world = quiescent_strict_world(&tail_claims());
+    let built = product(&world, "Eventually");
+    let entries = tail_entries(&built);
+    assert!(!entries.is_empty(), "a quiescent state offers the tail");
+    for edge in entries {
+        assert_eq!(edge.probability, ratio(1, 1));
+        assert_eq!(edge.elapsed, ratio(0, 1));
+        assert!(built.outgoing(edge.to).is_empty(), "entry has no successor");
+        assert!(built.decided.iter().any(|(state, _)| *state == edge.to));
+        let key: serde_json::Value =
+            serde_json::from_slice(&built.states[edge.to.index()].model).expect("a key");
+        assert_eq!(key[4][1][0], "region");
+        assert_eq!(key[4][1][6], "idle-entry");
+        let source: serde_json::Value =
+            serde_json::from_slice(&built.states[edge.from.index()].model).expect("a key");
+        assert_eq!(source[4][1][6], "running");
+        // Every other member is the source's, byte for byte.
+        for member in [1, 2, 3, 4, 5] {
+            assert_eq!(key[4][1][member], source[4][1][member]);
+        }
+    }
+    assert!(built.edges.iter().all(|edge| !matches!(
+        edge.choice,
+        ProductAction::EnterIdleDelay | ProductAction::IdleDelay | ProductAction::IdleObserve
+    )));
+    // The tail is offered beside the other moves of the state.
+    let first = tail_entries(&built)[0].from;
+    assert!(built
+        .outgoing(first)
+        .iter()
+        .any(|edge| matches!(edge.choice, ProductAction::UnitDelay)));
+}
+
+/// FR-196-AC-22: at a pending `eventually` state `B` fails at `q` (else the
+/// monitor accepted), so the tail rejects; at a pending `always` state `B`
+/// holds at `q`, so the tail accepts, on either side of the bound.
+#[trace("TC-631", "FR-196-AC-22")]
+#[test]
+fn the_idle_entry_verdict_follows_the_tail_table() {
+    let world = quiescent_strict_world(&tail_claims());
+    for (claim, verdict) in [
+        ("Eventually", MonitorVerdict::Reject),
+        ("Always", MonitorVerdict::Accept),
+    ] {
+        let built = product(&world, claim);
+        let entries = tail_entries(&built);
+        assert!(!entries.is_empty(), "{claim}");
+        for edge in entries {
+            let found = built
+                .decided
+                .iter()
+                .find(|(state, _)| *state == edge.to)
+                .map(|(_, verdict)| *verdict);
+            assert_eq!(found, Some(verdict), "{claim}");
+        }
+    }
+}
+
+/// FR-196-AC-22 through the real key, for every monitor kind and both sides
+/// the claim's bound picks (`<=` maximises, `>=` minimises): the decided
+/// verdict of each tail entry follows the table. At a reachable pending state
+/// `B` is what the monitor just read, so a pending `eventually` or `until`
+/// rejects on either side and a pending `always` accepts on either side; a
+/// flipped `maximise` is caught where the table's two columns differ, in the
+/// 24 hand rows over the pure functions.
+#[trace("TC-631", "FR-196-AC-22")]
+#[test]
+fn every_tail_shape_decides_as_the_table_through_the_real_key() {
+    let claims: [(&str, &str, &str, MonitorVerdict); 6] = [
+        (
+            "EventuallyMax",
+            "<= 0.5",
+            "eventually[0 ms, 4 ms] holds(c.late)",
+            MonitorVerdict::Reject,
+        ),
+        (
+            "EventuallyMin",
+            ">= 0.5",
+            "eventually[0 ms, 4 ms] holds(c.late)",
+            MonitorVerdict::Reject,
+        ),
+        (
+            "AlwaysMax",
+            "<= 0.5",
+            "always[0 ms, 4 ms] holds(not c.late)",
+            MonitorVerdict::Accept,
+        ),
+        (
+            "AlwaysMin",
+            ">= 0.5",
+            "always[0 ms, 4 ms] holds(not c.late)",
+            MonitorVerdict::Accept,
+        ),
+        (
+            "UntilMax",
+            "<= 0.5",
+            "holds(not c.late) until[0 ms, 4 ms] holds(c.late)",
+            MonitorVerdict::Reject,
+        ),
+        (
+            "UntilMin",
+            ">= 0.5",
+            "holds(not c.late) until[0 ms, 4 ms] holds(c.late)",
+            MonitorVerdict::Reject,
+        ),
+    ];
+    let text = claims
+        .iter()
+        .map(|(name, bound, event, _)| claim_over(name, "under every scheduler", bound, event))
+        .collect::<String>();
+    let world = quiescent_strict_world(&text);
+    for (name, _, _, verdict) in claims {
+        let built = product(&world, name);
+        let entries = tail_entries(&built);
+        assert!(!entries.is_empty(), "{name} offers the tail");
+        for edge in entries {
+            let found = built
+                .decided
+                .iter()
+                .find(|(state, _)| *state == edge.to)
+                .map(|(_, verdict)| *verdict);
+            assert_eq!(found, Some(verdict), "{name}");
+        }
+    }
+}
+
+// --- QSL-3324: nested and gapped windows, FSpec FR-416 pointwise values ------
+//
+// Hand values re-derived for B1 from FR-204 R1-R3 and FSpec FR-416 "Pointwise
+// meaning" over `Retx` (`late` is `delivered`; attempts at time stamps
+// `t1 < t2 < …`, `t1` and every gap in `[1, 2]` ms, at most one attempt per
+// time stamp; after the delivery at `T` the state is quiescent and the
+// positions are stutters at time stamps the scheduler chooses). They agree
+// with FR-204 "Worked example: pointwise values" items 4 to 7.
+
+/// A claim over `Retx` under every scheduler.
+fn every_window(name: &str, bound: &str, formula: &str) -> String {
+    format!(
+        "probabilistic {name} using ev on M over (c: M::Call) under every scheduler \
+         on origin {{ probability {bound} [ {formula} ] }}\n"
+    )
+}
+
+/// The verdict of a settled record: `proved v`, `refuted`, or the debug form.
+fn verdict(record: &fsl_analyze::analyze::AnalyzeRecord) -> String {
+    match record.terminal().map(|terminal| terminal.value()) {
+        Some(TerminalValue::Proved {
+            basis: fsl_replay::ProofBasis::ExactValue { value, .. },
+            ..
+        }) => format!(
+            "proved {}/{}",
+            value.value().numerator().as_big(),
+            value.value().denominator().as_big()
+        ),
+        Some(TerminalValue::Refuted) => "refuted".to_owned(),
+        Some(other) => format!("{other:?}"),
+        None => "no terminal".to_owned(),
+    }
+}
+
+/// FR-204-AC-21's nested `Retx` forms (items 4 and 5):
+/// - `eventually[0, 4] always[1, 1] late` is false only when every position
+///   `i` at most 4 ms has a position with `late` false 1 ms later: lost
+///   attempts at exactly 1, 2, 3, 4 and 5 ms. Minimum `1 - (1/10)^5 =
+///   99999/100000`; maximum `1` (first attempt at 2 ms: no position at 1 ms,
+///   so the inner `always` holds vacuously at position 0).
+/// - `always[0, 4] eventually[2, 2] late` needs a position with `late` at
+///   exactly 2 ms. Minimum `0` (attempt at 1, then a stutter or the next
+///   attempt at 3); maximum `99/100` (attempts at 1 and 2, then stutters at
+///   every whole millisecond up to 6).
+#[trace("TC-639", "FR-204-AC-21")]
+#[test]
+fn nested_retx_windows_take_their_pointwise_extrema() {
+    let eventually_always = "eventually[0 ms, 4 ms] always[1 ms, 1 ms] holds(c.late)";
+    let always_eventually = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
+    let claims = [
+        every_window("EaLow", ">= 0.99", eventually_always),
+        every_window("EaHigh", "<= 0.99", eventually_always),
+        every_window("AeLow", ">= 0.99", always_eventually),
+        every_window("AeHigh", "<= 0.99", always_eventually),
+    ]
+    .concat();
+    let world = retx(GUARD, true, "", &claims);
+    // A window product values its tail-entry states for the claim's own
+    // optimization (FR-196 item 2), so each extremum reads its own claim.
+    for (low, high, min, max) in [
+        ("EaLow", "EaHigh", ratio(99_999, 100_000), ratio(1, 1)),
+        ("AeLow", "AeHigh", ratio(0, 1), ratio(99, 100)),
+    ] {
+        assert_eq!(
+            exact_initial(&product(&world, low), Bound::AtLeast(ratio(1, 2))),
+            Some(min),
+            "{low} minimum"
+        );
+        assert_eq!(
+            exact_initial(&product(&world, high), Bound::AtMost(ratio(1, 2))),
+            Some(max),
+            "{high} maximum"
+        );
+    }
+    let observed = ["EaLow", "AeLow", "AeHigh"]
+        .map(|claim| (claim, verdict(&settle_trio(&world, claim, None))));
+    assert_eq!(
+        observed,
+        [
+            ("EaLow", "proved 99999/100000".to_owned()),
+            ("AeLow", "refuted".to_owned()),
+            ("AeHigh", "proved 99/100".to_owned()),
+        ]
+    );
+}
+
+/// `Gap` of FR-204's worked example (item 7): `a` at a time `s` in `[0, 1]`
+/// ms of the scheduler's choice resets `x`, `b` runs at exactly `s + 2` ms,
+/// and phase 2 is quiescent.
+fn gap(claims: &str) -> World {
+    let document = timed_world::document(&["x"], &[("a", &["phase", "x"]), ("b", &["phase"])]);
+    let body = format!(
+        "{}\
+         pre CanA using v on M::Call::a {{ self.phase = 0 }}\n\
+         post DidA using v on M::Call::a {{ self.phase = 1 and self.x = 0 ms }}\n\
+         pre CanB using v on M::Call::b {{ self.phase = 1 and self.x >= 2 ms }}\n\
+         post DidB using v on M::Call::b {{ self.phase = 2 }}\n\
+         time invariant WaitA when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
+         time invariant WaitB when {{ self.phase = 1 }} {{ self.x <= 2 ms }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world(&document, PROFILES, &body)
+}
+
+/// FR-204-AC-26 (items 6 and 7), over the region MDP with closed constraints:
+/// - `Retx`, `always[0, 4] always[2, 2] holds(false)` holds exactly when no
+///   two positions are 2 ms apart with the first at most 4 ms. Minimum `0`
+///   (first attempt at 2 ms); maximum `1` (dense: gaps of 1.1 ms, stutters
+///   from 10 ms after the delivery). The digital MDP's `9/10` would prove
+///   `<= 0.95`; it is refuted on the maximum `1`.
+/// - `Gap`, `always[1, 2] holds(false)` holds exactly when no position is in
+///   `[1, 2]` ms. Minimum `0` (`s = 0` puts `b` at 2 ms); maximum `1` (`s`
+///   strictly inside `(0, 1)`). `<= 0.5` and `>= 0.5` are both refuted.
+#[trace("TC-639", "FR-204-AC-26")]
+#[test]
+fn gapped_windows_take_their_dense_extrema_over_regions() {
+    let offsets = "always[0 ms, 4 ms] always[2 ms, 2 ms] holds(false)";
+    let retx_world = retx(
+        GUARD,
+        true,
+        "",
+        &(every_window("Offsets", "<= 0.95", offsets)
+            + &every_window("OffsetsMin", ">= 0.5", offsets)),
+    );
+    let window = "always[1 ms, 2 ms] holds(false)";
+    let gap_world = gap(
+        &(every_window("GapMax", "<= 0.5", window) + &every_window("GapMin", ">= 0.5", window))
+    );
+    // Each product values its tail entries for its claim's own optimization
+    // (FR-196 item 2): the minimum from a `>=` claim, the maximum from `<=`.
+    for (world, low, high) in [
+        (&retx_world, "OffsetsMin", "Offsets"),
+        (&gap_world, "GapMin", "GapMax"),
+    ] {
+        assert_eq!(
+            exact_initial(&product(world, low), Bound::AtLeast(ratio(1, 2))),
+            Some(ratio(0, 1)),
+            "{low} minimum"
+        );
+        assert_eq!(
+            exact_initial(&product(world, high), Bound::AtMost(ratio(1, 2))),
+            Some(ratio(1, 1)),
+            "{high} maximum"
+        );
+    }
+    for (world, claim) in [
+        (&retx_world, "Offsets"),
+        (&gap_world, "GapMax"),
+        (&gap_world, "GapMin"),
+    ] {
+        assert_eq!(
+            verdict(&settle_trio(world, claim, None)),
+            "refuted",
+            "{claim}"
+        );
+    }
+}
+
+/// The clock count of a window monitor includes its obligation clocks (FR-922
+/// "The clock count is the model's clocks plus the obligation clocks the claim
+/// adds"). Over `Retx`, `always[0, 4] eventually[2, 2] late` holds two
+/// obligations at position 0 (`always` occurrence 0 and `eventually`
+/// occurrence 1, both started there), so with `exact_prob.max_clocks` at the
+/// model clock plus one the build stops `LimitReached` naming that setting;
+/// with the default bound it builds and gives item 5's extrema.
+#[trace("TC-639", "FR-204-AC-21")]
+#[test]
+fn a_window_monitor_counts_its_obligation_clocks() {
+    let world = retx(
+        GUARD,
+        true,
+        "",
+        &(every_window(
+            "Counted",
+            ">= 0.99",
+            "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)",
+        ) + &every_window(
+            "CountedMax",
+            "<= 0.99",
+            "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)",
+        )),
+    );
+    let limits = ExactProbLimits {
+        max_clocks: 2,
+        ..ExactProbLimits::default()
+    };
+    assert_construction_limit(
+        build_with_limits(&world, "Counted", limits),
+        "exact_prob.max_clocks",
+        2,
+    );
+    assert_eq!(
+        exact_initial(&product(&world, "Counted"), Bound::AtLeast(ratio(1, 2))),
+        Some(ratio(0, 1))
+    );
+    assert_eq!(
+        exact_initial(&product(&world, "CountedMax"), Bound::AtMost(ratio(1, 2))),
+        Some(ratio(99, 100))
+    );
+}
+
+/// FR-196-AC-19, the key half (hand vector from the criterion, not product
+/// output): over `Retx`, `always[0, 4] eventually[2, 2] late` on the region
+/// route. After a first attempt at 1 ms that delivers, the state `q` owes
+/// the `always` started at 0 (elapsed 1 ms), the `eventually` started at 0
+/// (elapsed 1 ms) and the `eventually` started at the delivery (elapsed 0),
+/// so its residual is `["and",["always","0","1","0"],["eventually","1","0","0"],
+/// ["eventually","1","1","0"]]`. The product holds `q` running and its
+/// tail-entry twin with the same residual, and no `idle-ready` or
+/// `idle-delayed` state. Both optimizations' products hold them.
+#[trace("FR-196-AC-19")]
+#[test]
+fn a_window_product_keys_the_residual_and_enters_its_tail_in_one_move() {
+    let formula = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
+    let claims =
+        every_window("Low", ">= 0.99", formula) + &every_window("High", "<= 0.99", formula);
+    let world = retx(GUARD, true, "", &claims);
+    let residual = r#"["window",["and",["always","0","1","0"],["eventually","1","0","0"],["eventually","1","1","0"]]]"#;
+    for claim in ["Low", "High"] {
+        let built = product(&world, claim);
+        let keys: Vec<String> = built
+            .states
+            .iter()
+            .map(|state| {
+                let key = state
+                    .certificate_state
+                    .as_ref()
+                    .expect("a timed state has a certificate key");
+                String::from_utf8(key.as_bytes().to_vec()).expect("a JSON key")
+            })
+            .collect();
+        let with = |tail: &str| {
+            keys.iter()
+                .filter(|key| key.contains(residual) && key.contains(&format!("\"{tail}\"")))
+                .count()
+        };
+        assert!(with("running") >= 1, "{claim}: no running q");
+        assert!(with("idle-entry") >= 1, "{claim}: no tail-entry twin of q");
+        assert!(
+            keys.iter()
+                .all(|key| !key.contains("\"idle-ready\"") && !key.contains("\"idle-delayed\"")),
+            "{claim}: a window product has no idle-ready or idle-delayed state"
+        );
+        assert!(
+            keys.iter().all(|key| !key.contains("\"deadline\"")),
+            "{claim}: no deadline monitor or deadline clock"
+        );
+    }
+}
+
+/// QSL-3996: the builder's own `check_window_key` and `certificate_key` take a
+/// window state whose residual is 100,000 levels deep on a 512 KiB stack. A
+/// residual in normal form keys: the key holds the `["window", residual]`
+/// member written from bytes and the read-back accepts it. A residual out of
+/// order is refused at the read-back, and the refusal returns without the
+/// member having been built or dropped as a `Value`.
+#[trace("FR-356-AC-11", "TC-902")]
+#[test]
+fn a_deep_window_residual_is_keyed_by_the_builder_on_a_small_stack() {
+    const DEPTH: usize = 100_000;
+    let formula = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
+    let world = retx(GUARD, true, "", &every_window("Deep", ">= 0.99", formula));
+    let probe = |sorted: bool| {
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Deep")
+            .expect("the claim checks");
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn_scoped(scope, || {
+                    probe_deep_window_keys(
+                        ProductRequest {
+                            subject: ModelSubject {
+                                simulation: world.request(),
+                                proof_bounds: Vec::new(),
+                            },
+                            claim,
+                            limits: ExactProbLimits::default(),
+                        },
+                        DEPTH,
+                        sorted,
+                        &Cancel::new(),
+                    )
+                    .expect("the probe builds")
+                })
+                .expect("the thread starts")
+                .join()
+                .expect("no overflow or panic on a 512 KiB stack")
+        })
+    };
+
+    let keyed = probe(true);
+    keyed
+        .window_check
+        .expect("a normal-form residual reads back");
+    let key = keyed.key.expect("a normal-form residual keys");
+    assert!(
+        key.windows(keyed.member.len())
+            .any(|part| part == keyed.member.as_slice()),
+        "the key holds the window member"
+    );
+
+    let refused = probe(false);
+    for result in [refused.window_check.map(|()| Vec::new()), refused.key] {
+        let refusal = result.expect_err("a residual out of order is refused");
+        assert!(
+            format!("{refusal:?}").contains("a-window-key-reads-back-in-normal-form"),
+            "{refusal:?}"
+        );
+    }
 }

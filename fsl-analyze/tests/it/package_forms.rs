@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use filament_exact::{LimitKind, Meter, ScalarLimits, Value};
 use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders, ObservationIdentity};
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
-use fsl_semantics::check::{FormulaNode, FormulaNodeId, TemporalClauseNode};
+use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{admit_trace_snapshot, DocumentRef, ObservationLimits};
@@ -30,8 +30,8 @@ use filament_semantic_value::checking::CheckMode;
 #[trace("TC-2958", "FR-940-AC-32")]
 #[test]
 fn package_union_function_call_has_source_charge_logs() {
-    use filament_exact::{Meter, Outcome, Value};
     use filament_eval::FamilyOutcome;
+    use filament_exact::{Meter, Outcome, Value};
     use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
     use fsl_package::{
         admit_checked_package, BarePackage, BareSupply, ReadIdentityRows, V2ReadLimits,
@@ -76,9 +76,8 @@ fn package_union_function_call_has_source_charge_logs() {
         )
         .expect("the package identity supply joins");
     let source = compiled.checked();
-    let name = |function: &str| {
-        QualifiedName::new(vec![function.to_owned()]).expect("function name")
-    };
+    let name =
+        |function: &str| QualifiedName::new(vec![function.to_owned()]).expect("function name");
     let objects = ObjectEnvironment::default();
 
     for (constructor, expected) in [("shape", true), ("emptyShape", false)] {
@@ -125,6 +124,382 @@ fn package_union_function_call_has_source_charge_logs() {
             "ordered semantic charge log for {constructor}"
         );
     }
+}
+
+/// Same-spelled cases remain distinct; ordered ranks and enum primitive
+/// admissions are identical at the exact and first unpaid work boundaries.
+#[trace("TC-2958", "FR-940-AC-63")]
+#[test]
+fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
+    use filament_eval::FamilyOutcome;
+    use filament_exact::Outcome;
+    use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+    use fsl_eval::value::QualifiedName;
+
+    const DECLARATIONS: &str = "ordered enum First { ZED, ALPHA, SHARED }\n\
+        ordered enum Second { SHARED, ALPHA }\n\
+        function pickFirst using v(): First pure { First::SHARED }\n\
+        function pickSecond using v(): Second pure { Second::SHARED }\n\
+        function firstOrdered using v(): Boolean pure { First::ZED < First::ALPHA }\n\
+        function secondOrdered using v(): Boolean pure { Second::SHARED < Second::ALPHA }\n";
+    let (_ws, handoff, mut budget) = handoff_of("enum-member-charge-edges", DECLARATIONS);
+    let bare = BarePackage::new(&handoff.admitted)
+        .with_supply(
+            BareSupply {
+                identities: &handoff.identities,
+                equality: handoff.equality.as_ref(),
+            },
+            &mut budget,
+        )
+        .expect("the authentic enum rows join");
+    let source = handoff.compiled.checked();
+    let objects = ObjectEnvironment::default();
+    let name = |function: &str| QualifiedName::new(vec![function.to_owned()]).unwrap();
+    let mut members = Vec::new();
+    let mut constructor_work = 0;
+    for function in ["pickFirst", "pickSecond", "firstOrdered", "secondOrdered"] {
+        let mut source_meter = Meter::new(UNLIMITED);
+        let mut package_meter = Meter::new(UNLIMITED);
+        let source_result = source
+            .call(&name(function), vec![], &objects, &mut source_meter)
+            .unwrap();
+        let package_result = bare
+            .call(&name(function), vec![], &objects, &mut package_meter)
+            .unwrap();
+        assert_eq!(
+            format!("{:?}", source_result.outcome),
+            format!("{:?}", package_result.outcome)
+        );
+        assert_eq!(source_result.location, package_result.location);
+        assert_eq!(
+            source_meter.admitted_charges(),
+            package_meter.admitted_charges(),
+            "{function}"
+        );
+        assert!(!source_meter.charge_log_truncated());
+        assert!(!package_meter.charge_log_truncated());
+        match (function, source_result.outcome) {
+            (
+                "pickFirst" | "pickSecond",
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Enum(member))),
+            ) => {
+                assert_eq!(member.rank(), if function == "pickFirst" { 2 } else { 0 });
+                members.push(member);
+            }
+            (_, FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))) => {}
+            (_, other) => panic!("{function} returns its declared value: {other:?}"),
+        }
+        if function == "pickFirst" {
+            constructor_work = source_meter.consumed(LimitKind::WorkUnits);
+        }
+    }
+    assert_eq!(members.len(), 2);
+    assert_ne!(members[0].variant(), members[1].variant());
+    assert!(constructor_work > 0);
+    for work_units in [constructor_work - 1, constructor_work] {
+        let limits = ScalarLimits {
+            work_units,
+            ..UNLIMITED
+        };
+        let mut source_meter = Meter::new(limits);
+        let mut package_meter = Meter::new(limits);
+        let source_result = source
+            .call(&name("pickFirst"), vec![], &objects, &mut source_meter)
+            .unwrap();
+        let package_result = bare
+            .call(&name("pickFirst"), vec![], &objects, &mut package_meter)
+            .unwrap();
+        assert_eq!(
+            format!("{:?}", source_result.outcome),
+            format!("{:?}", package_result.outcome)
+        );
+        assert_eq!(
+            source_result.location,
+            (work_units < constructor_work).then(|| {
+                ExpressionLocation::root(ExpressionOwner::Body {
+                    function: "pickFirst".to_owned(),
+                    index: 1,
+                })
+            })
+        );
+        assert_eq!(
+            package_result.location, None,
+            "the atomic body has no location row"
+        );
+        assert_eq!(
+            source_meter.admitted_charges(),
+            package_meter.admitted_charges()
+        );
+        if work_units == constructor_work {
+            assert!(matches!(
+                source_result.outcome,
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Enum(_)))
+            ));
+        } else {
+            assert!(
+                matches!(source_result.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(ref stop)) if stop.limit_kind == LimitKind::WorkUnits)
+            );
+        }
+    }
+}
+
+/// A model union's authentic tuple payload reaches real invariant and
+/// state-graph engines, and its pure functions preserve ordered charges.
+#[trace("TC-2958", "FR-940-AC-30")]
+#[test]
+fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
+    use crate::analyze_cli_support::{analyze, counter_request, label, request_members};
+    use filament_eval::FamilyOutcome;
+    use filament_exact::{Integer, Outcome};
+    use fsl_eval::value::QualifiedName;
+
+    const BODY: &str = "invariant TupleInvariant using v on M::Counter at current {\n\
+        case M::Outcome::FromTuple(M::Slot(self.value, self.value + 1)) { FromTuple(p): p[0] <= p[1]; Empty: false; }\n}\n\
+        possible TupleReach using v over (c: M::Counter) {\n\
+        case M::Outcome::FromTuple(M::Slot(c.value, c.value + 1)) { FromTuple(p): p[1] = 3; Empty: false; }\n}\n\
+        function tupleFirst using v(x: Int[0, 3]): Integer pure { case M::Outcome::FromTuple(M::Slot(x, x + 1)) { FromTuple(p): p[0]; Empty: 0; } }\n\
+        function tupleSecond using v(x: Int[0, 3]): Integer pure { case M::Outcome::FromTuple(M::Slot(x, x + 1)) { FromTuple(p): p[1]; Empty: 0; } }\n";
+    let ws = Workspace::new("model-union-tuple-parity");
+    let items = serde_json::json!([
+        {"claim":"TupleInvariant", "kind":"operation-contract", "backend":"en-1"},
+        {"claim":"TupleReach", "backend":"en-1"}
+    ]);
+    let request = counter_request(&ws, BODY, items.clone());
+    ws.write("model.json", &model_tuple_union_document());
+    let source_run = analyze(&request);
+    let (selected, bytes) = package_selection(&ws, &request_members(Some(items)));
+    let compiled =
+        fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).expect("the handoff recompiles");
+    let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+    let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), limits).unwrap();
+    let mut budget = limits.native_join_limits().budget();
+    let identity_path = ws.path(&format!("{HANDOFF}/identities.json"));
+    let identity_bytes = std::fs::read(&identity_path).unwrap();
+    let identities = ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget).unwrap();
+    assert_eq!(identities.model_unions().len(), 1);
+    assert_eq!(identities.model_tuples().len(), 1);
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: None,
+            },
+            &mut budget,
+        )
+        .unwrap();
+    let objects = ObjectEnvironment::default();
+    for (function, expected) in [("tupleFirst", 1_i64), ("tupleSecond", 2_i64)] {
+        let function = QualifiedName::new(vec![function.to_owned()]).unwrap();
+        let mut source_meter = Meter::new(UNLIMITED);
+        let mut package_meter = Meter::new(UNLIMITED);
+        let arguments = vec![Value::Integer(Integer::one())];
+        let source = compiled
+            .checked()
+            .call(&function, arguments.clone(), &objects, &mut source_meter)
+            .unwrap();
+        let package = bare
+            .call(&function, arguments, &objects, &mut package_meter)
+            .unwrap();
+        assert_eq!(
+            format!("{:?}", source.outcome),
+            format!("{:?}", package.outcome)
+        );
+        assert!(
+            matches!(source.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref value))) if value == &Integer::from(expected))
+        );
+        assert_eq!(
+            source_meter.admitted_charges(),
+            package_meter.admitted_charges()
+        );
+        assert!(!source_meter.charge_log_truncated() && !package_meter.charge_log_truncated());
+    }
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    let request = serde_json::json!({"format":"native-analyze/1", "request":selected});
+    let package_run = analyze(&ws.write("package.json", request.to_string().as_bytes()));
+    for index in 0..2 {
+        assert_eq!(
+            label(&source_run.item(index)),
+            "proved",
+            "{}",
+            source_run.document()
+        );
+        assert_eq!(
+            package_run.item(index),
+            source_run.item(index),
+            "{}",
+            package_run.document()
+        );
+    }
+    assert_eq!(
+        package_run.document()["aggregate"],
+        source_run.document()["aggregate"]
+    );
+    assert_eq!(package_run.exit, source_run.exit);
+    let mut missing: serde_json::Value = serde_json::from_slice(&identity_bytes).unwrap();
+    missing.as_object_mut().unwrap().remove("model_tuples");
+    std::fs::write(identity_path, serde_json::to_vec(&missing).unwrap()).unwrap();
+    let refused = analyze(&ws.path("package.json"));
+    assert_eq!(refused.exit, 20, "{}", refused.document());
+    assert_eq!(refused.document()["items"], serde_json::json!([]));
+}
+
+fn model_tuple_union_document() -> Vec<u8> {
+    use fsl_semantics::model::intake::meaning;
+    use serde_json::json;
+    let mut model: serde_json::Value = serde_json::from_slice(&document(false)).unwrap();
+    let prototype = model["types"][0].clone();
+    let source = model["source"]["identity"].clone();
+    let id = |suffix: &str| format!("ix://{}/{suffix}", crate::counter::PACKAGE);
+    let origin = |line: u64| json!({"source":{"sourceIdentity":source, "path":"model.fspec", "startLine":line, "startColumn":1}});
+    let declaration = |name: &str, kind: &str, extra: serde_json::Value| {
+        let mut node = prototype.clone();
+        node["identity"] = json!(id(name));
+        node["displayName"] = json!(name);
+        node["kind"]["name"] = json!(kind);
+        node.as_object_mut().unwrap().remove("scalar");
+        node["constraints"] = json!([]);
+        for (key, value) in extra.as_object().unwrap() {
+            node[key] = value.clone();
+        }
+        node
+    };
+    let tuple = declaration(
+        "Slot",
+        "tuple",
+        json!({"positions":[
+            {"identity":id("Slot/p0"), "typeRef":"ix://filament/native/Integer", "origin":origin(1)},
+            {"identity":id("Slot/p1"), "typeRef":"ix://filament/native/Integer", "origin":origin(2)}
+        ]}),
+    );
+    let union = declaration(
+        "Outcome",
+        "variant_type",
+        json!({"variants":[
+            {"identity":id("variant/Outcome-FromTuple"), "name":"FromTuple", "payloadType":id("Slot"), "origin":origin(3)},
+            {"identity":id("variant/Outcome-Empty"), "name":"Empty", "origin":origin(4)}
+        ]}),
+    );
+    model["constructs"].as_array_mut().unwrap().extend([
+        json!({"kind":{"module":crate::counter::PACKAGE,"name":"tuple"},"moduleVersion":"1.0.0",
+            "construct":{"identity":"none","shape":"tuple","members":{"positions":"required"},"meaning":meaning::TUPLE_VALUE_TYPE}}),
+        json!({"kind":{"module":crate::counter::PACKAGE,"name":"variant_type"},"moduleVersion":"1.0.0",
+            "construct":{"identity":"none","shape":"enumeration","members":{"variants":"required"},"meaning":meaning::VARIANT_TYPE}}),
+    ]);
+    model["types"]
+        .as_array_mut()
+        .unwrap()
+        .extend([tuple, union]);
+    serde_json::to_vec(&model).unwrap()
+}
+
+/// Source tuples use the same admitted positional operation as model tuples.
+#[trace("TC-2958", "FR-940-AC-60")]
+#[test]
+fn source_tuple_positions_have_source_values_and_charge_logs() {
+    use filament_eval::FamilyOutcome;
+    use filament_exact::{Integer, Outcome};
+    use fsl_eval::value::QualifiedName;
+
+    const DECLARATIONS: &str = "tuple Pair(Integer, Boolean);\n\
+        function sourceFirst using v(x: Int[0, 3]): Integer pure { Pair(x, true)[0] }\n\
+        function sourceFlag using v(x: Int[0, 3]): Boolean pure { Pair(x, true)[1] }\n";
+    let (_ws, handoff, mut budget) = handoff_of("source-tuple-positions", DECLARATIONS);
+    let bare = BarePackage::new(&handoff.admitted)
+        .with_supply(
+            BareSupply {
+                identities: &handoff.identities,
+                equality: handoff.equality.as_ref(),
+            },
+            &mut budget,
+        )
+        .unwrap();
+    let objects = ObjectEnvironment::default();
+    for function in ["sourceFirst", "sourceFlag"] {
+        let name = QualifiedName::new(vec![function.to_owned()]).unwrap();
+        let arguments = vec![Value::Integer(Integer::one())];
+        let mut source_meter = Meter::new(UNLIMITED);
+        let mut package_meter = Meter::new(UNLIMITED);
+        let source = handoff
+            .compiled
+            .checked()
+            .call(&name, arguments.clone(), &objects, &mut source_meter)
+            .unwrap();
+        let package = bare
+            .call(&name, arguments, &objects, &mut package_meter)
+            .unwrap();
+        assert_eq!(
+            format!("{:?}", source.outcome),
+            format!("{:?}", package.outcome)
+        );
+        match (function, source.outcome) {
+            (
+                "sourceFirst",
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))),
+            ) => {
+                assert_eq!(value, Integer::one());
+            }
+            ("sourceFlag", FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))) => {}
+            (_, other) => panic!("{function} returns its selected position: {other:?}"),
+        }
+        assert_eq!(
+            source_meter.admitted_charges(),
+            package_meter.admitted_charges()
+        );
+        assert!(!source_meter.charge_log_truncated() && !package_meter.charge_log_truncated());
+    }
+}
+
+/// Kernel artifacts preserve an actual undefined invariant and an unrelated
+/// enum function through package-only settlement and replay.
+#[trace("TC-2958", "FR-940-AC-59")]
+#[test]
+fn a_kernel_package_reports_an_undefined_invariant_beside_a_holding_enum_function() {
+    use crate::analyze_cli_support::{
+        analyze, counter_request, label, package_selection_named_with_mode, request_members,
+    };
+    const BODY: &str = "ordered enum Flag { SAME, OTHER }\n\
+        function reciprocal using v(x: Int[0, 3]): Integer pure { 1 div x }\n\
+        invariant Undefined using v on M::Counter at current { Flag::SAME = Flag::SAME and reciprocal(self.value) >= 0 }\n\
+        function Holds using v(): Boolean pure { Flag::SAME = Flag::SAME }\n";
+    let ws = Workspace::new("kernel-invariant-enum");
+    let items = serde_json::json!([
+        {"claim":"Undefined", "kind":"operation-contract", "backend":"en-1"},
+        {"claim":"Holds", "kind":"value-validity"}
+    ]);
+    let _ = counter_request(&ws, BODY, items.clone());
+    ws.write(
+        "program.fsl",
+        crate::counter::unit_text_with_profiles(
+            crate::counter::PACKAGE,
+            "profile d = \"filament.value.integer-division.euclidean/v1\";\n",
+            &format!("{CONTRACT}{BODY}"),
+        )
+        .as_bytes(),
+    );
+    let (selected, _) = package_selection_named_with_mode(
+        &ws,
+        &request_members(Some(items)),
+        "analyze-unit",
+        CheckMode::Kernel,
+    );
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    let request = serde_json::json!({"format":"native-analyze/1", "request":selected});
+    let run = analyze(&ws.write("package.json", request.to_string().as_bytes()));
+    let undefined = run.item(0);
+    assert_eq!(label(&undefined), "refuted", "{}", run.document());
+    assert_eq!(
+        undefined["record"]["cause"]["kind"], "undefined-evaluation",
+        "{undefined}"
+    );
+    assert_eq!(
+        undefined["record"]["cause"]["cause"], "division-by-zero",
+        "{undefined}"
+    );
+    assert_eq!(undefined["replay"]["reproduced"], true, "{undefined}");
+    assert_eq!(label(&run.item(1)), "proved", "{}", run.document());
+    assert_eq!(run.exit, 10, "{}", run.document());
 }
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -267,8 +642,11 @@ fn holds_atoms(clause: &TemporalClauseNode) -> Vec<HoldsAtom> {
         .enumerate()
         .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
         .map(|(index, _)| {
-            HoldsAtom::of_source(clause, FormulaNodeId::from_arena_index(index))
-                .expect("a holds atom is a formula use")
+            HoldsAtom::of_source(
+                clause,
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(index),
+            )
+            .expect("a holds atom is a formula use")
         })
         .collect()
 }
@@ -464,7 +842,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
         .temporal_clauses()
         .first()
         .expect("the source declares its timed clause");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         source_clause.identity(),
         source_clause.claim().clone(),
     );
@@ -945,7 +1323,7 @@ fn package_holds_equals_source_holds_where_undefined() {
 
 /// [`objects`] over any checked graph and domain package input.
 fn admitted_objects(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     packages: &fsl_semantics::model::intake::PackageInput,
     value: i64,
 ) -> ObjectEnvironment {
@@ -1210,7 +1588,7 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
     assert_eq!(clauses.len(), 4);
     for source in clauses {
         let mut form = bare
-            .temporal_clause_form(&fsl_foundation::source::provenance::OccurrenceKey::new(
+            .temporal_clause_form(&filament_semantic_value::provenance::OccurrenceKey::new(
                 source.identity(),
                 source.claim().clone(),
             ))
@@ -1386,6 +1764,7 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
                     .evaluate_state_graph_predicate(
                         occurrence,
                         role,
+                        world.types(),
                         &objects,
                         over.clone(),
                         Vec::new(),
@@ -1396,6 +1775,7 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
                     .evaluate_state_graph_predicate(
                         occurrence,
                         role,
+                        world.types(),
                         &objects,
                         over,
                         Vec::new(),
@@ -1438,6 +1818,7 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
             &mut budget,
         )
         .expect("the handoff's supply joins the package");
+    let world = bare.world().expect("the package's declarations read");
     let source: &dyn ModelEvaluator = handoff.compiled.checked();
     let package: &dyn ModelEvaluator = &bare;
     for (name, charges) in [("NeverHolds", false), ("Negative", true)] {
@@ -1458,6 +1839,7 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
                 .evaluate_state_graph_predicate(
                     occurrence,
                     PredicateRole::Target,
+                    world.types(),
                     &objects,
                     over.clone(),
                     Vec::new(),
@@ -1468,6 +1850,7 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
                 .evaluate_state_graph_predicate(
                     occurrence,
                     PredicateRole::Target,
+                    world.types(),
                     &objects,
                     over,
                     Vec::new(),
@@ -1498,13 +1881,20 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
 /// derived through the evaluator port from the package's own nodes, equal the
 /// source route's over the Counter unit's `pre CanInc`, `post Inc` (a
 /// `pre(..)` read), `invariant`, two-atom and guarded clauses.
-#[trace("TC-3034", "FR-940-AC-11")]
+#[trace("TC-3034", "FR-940-AC-11", "FR-940-AC-6")]
 #[test]
 fn the_port_derives_the_package_footprints_the_source_derives() {
     use fsl_eval::simulation::model::ModelEvaluator;
     use fsl_semantics::check::footprint::{derive_atom_reads, derive_guard_reads};
     use fsl_semantics::model::operation::OperationLookup;
-    let (_ws, handoff, mut budget) = handoff("package-forms-footprints");
+    let (_ws, handoff, mut budget) = handoff_of(
+        "package-forms-footprints",
+        "function underBound using v(x: Integer): Boolean pure { x <= 3 }\n\
+         temporal Guarded using t0 over (c: M::Counter) clock \"model-steps\" \
+         on each (q: M::Counter) when (underBound(c.value)) {\
+           always (holds(c.value <= 1) or eventually holds(c.value = 3)) }\n\
+         invariant NotAboveThree using v on M::Counter at current { underBound(self.value) }\n",
+    );
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -1571,10 +1961,15 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
             .iter()
             .enumerate()
             .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
-            .map(|(index, _)| FormulaNodeId::from_arena_index(index));
+            .map(|(index, _)| {
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(index)
+            });
         for id in holds {
             let atom = HoldsAtom::of_source(clause, id).expect("a holds atom is a formula use");
-            let (condition, _) = clause.condition(id).expect("a holds atom has a condition");
+            let source_id = fsl_semantics::check::FormulaNodeId::from_arena_index(id.index());
+            let (condition, _) = clause
+                .condition(source_id)
+                .expect("a holds atom has a condition");
             let expected = derive_atom_reads(graph, &model, clause.clause().over(), condition)
                 .expect("the source atom reads");
             let read = package
@@ -1601,5 +1996,9 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
             guards += 1;
         }
     }
-    assert!(atoms >= 5 && guards >= 1, "{atoms} atoms, {guards} guards");
+    assert_eq!(
+        (atoms, guards),
+        (2, 1),
+        "both atoms and the called guard read"
+    );
 }

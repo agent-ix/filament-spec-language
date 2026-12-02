@@ -12,10 +12,11 @@ use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_forms::build_unit;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_semantics::check::{
-    ApplicationTerm, AssemblyCause, BodyTerm, CheckCause, CheckRefusal, CheckedGraph,
-    PackageDeclarations, SemanticNode,
+    ApplicationTerm, AssemblyCause, BodyTerm, CheckCause, PackageDeclarations,
+    SemanticCheckRefusal, SemanticNode,
 };
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::model_operations::{admit_and_assemble_with_body, tc465_document};
@@ -30,8 +31,10 @@ fn parse(
     fsl_forms::ParsedUnit,
     fsl_foundation::source::provenance::RawSourceRef,
 ) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "native-eq"),
         "native-eq.native",
         text.as_bytes(),
@@ -56,7 +59,7 @@ fn assemble(
     )
 }
 
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     assemble(declarations)
         .unwrap_or_else(|refusal| panic!("assembly succeeds: {refusal:?}"))
         .check(

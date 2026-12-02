@@ -8,32 +8,23 @@ use std::collections::BTreeMap;
 
 use filament_eval::CallFailure;
 use filament_exact::{Meter, NodeKey};
-use fsl_foundation::MemoryModelName;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
 use fsl_package::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
     ProtocolExecutionView, ProtocolNodeId, QueueCapacity,
 };
-use fsl_semantics::check::{ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector};
+use ix_trace_rs::implements;
 
 use super::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
 use crate::simulation::model::{ModelCheckInput, ModelEvaluator, OperationRef, ProtocolDefinition};
 use crate::value::{ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply};
 
-/// A literal invariant read from its admitted repeat, never a caller-issued proof.
-#[derive(Clone, Copy)]
-pub(super) struct PackageLoopInvariant<'a> {
-    repeat: &'a fsl_package::CheckedNodeId,
-    value: bool,
-}
-
-impl<'a> PackageLoopInvariant<'a> {
-    pub(super) fn value(self) -> bool {
-        self.value
-    }
-
-    pub(super) fn repeat(self) -> &'a fsl_package::CheckedNodeId {
-        self.repeat
-    }
+/// Typed checker premises selected from the admitted repeat itself.
+#[derive(Clone)]
+pub(super) struct PackageLoopProof {
+    pub(super) invariant: fsl_package::BareProtocolProof,
+    pub(super) variant: fsl_package::BareProtocolProof,
 }
 
 /// One admitted package control in the normalized execution tree.
@@ -81,7 +72,7 @@ pub struct PackageControl {
     /// The admitted send selected by a receive's `of` member.
     pub(super) from: Option<ProtocolNodeId>,
     /// The attempt's explicit memory ordering.
-    pub ordering: Option<fsl_semantics::check::AccessOrdering>,
+    pub ordering: Option<filament_semantic_value::protocol::AccessOrdering>,
     /// The state clauses selected by the operation call's `contracts` member.
     pub contracts: Vec<fsl_package::CheckedNodeId>,
     /// The FR-531 identities of the selected state clauses.
@@ -90,9 +81,9 @@ pub struct PackageControl {
 
 #[derive(Clone, Debug)]
 pub(super) struct PackageJoin {
-    pub(super) policy: fsl_semantics::check::CheckedJoinPolicy,
+    pub(super) policy: fsl_semantics::source::CheckedJoinPolicy,
     pub(super) joined: Vec<String>,
-    pub(super) outstanding: Option<fsl_semantics::check::CheckedOutstanding>,
+    pub(super) outstanding: Option<fsl_semantics::source::CheckedOutstanding>,
 }
 
 /// An admitted channel and its queue premises, before subject binding.
@@ -135,6 +126,21 @@ pub struct PackageRole {
     pub replicated: bool,
     /// The declared replication maximum, when present.
     pub maximum: Option<u64>,
+    pub(super) binder: Option<fsl_package::CheckedNodeId>,
+    pub(super) lifetime: PackageLifetime,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum PackageLifetime {
+    Workflow,
+    Scope,
+    Until(ProtocolSlot),
+}
+
+pub(super) struct PackageActivation {
+    pub(super) binder: fsl_package::CheckedNodeId,
+    pub(super) record_type: filament_exact::ValueType,
+    pub(super) guard: Option<ProtocolSlot>,
 }
 
 /// A package control's attempt placement under a memory-governed parallel.
@@ -147,7 +153,7 @@ pub struct PackageAttemptContext {
     /// The branch label within that parallel.
     pub branch: String,
     /// The attempt's explicit ordering.
-    pub ordering: Option<fsl_semantics::check::AccessOrdering>,
+    pub ordering: Option<filament_semantic_value::protocol::AccessOrdering>,
 }
 
 /// The package-native protocol program needed by selection and execution.
@@ -157,6 +163,8 @@ pub struct PackageProtocolProgram<'a> {
     pub(super) terminal: PackageTerminal,
     /// Origin captures in authored initialization order.
     pub(super) captures: Vec<PackageCapture>,
+    pub(super) activation: Option<PackageActivation>,
+    pub(super) templates: Vec<super::program::Template<'a>>,
     /// Channels and their admitted queue premises.
     pub(super) channels: Vec<PackageChannel>,
     /// Repeat continuations and bounds read from admitted control members.
@@ -184,7 +192,7 @@ pub struct PackageProtocolProgram<'a> {
     /// The admitted control form used to evaluate package expression slots.
     pub form: ProtocolExecutionView<'a>,
     /// The package evaluator selected by the model-check input.
-    evaluator: &'a dyn ModelEvaluator,
+    pub(super) evaluator: &'a dyn ModelEvaluator,
     /// The admitted `finish` slot, when its constraint is present.
     pub finish: Option<ProtocolSlot>,
     /// The admitted `finish` result binder node.
@@ -212,7 +220,7 @@ pub(super) struct PackageCapture {
     pub(super) initializer: ProtocolSlot,
 }
 
-fn member<'t>(
+pub(super) fn member<'t>(
     term: &'t fsl_package::CheckedTerm,
     name: &str,
 ) -> Option<&'t fsl_package::CheckedTerm> {
@@ -281,11 +289,7 @@ fn channels(
         let overflow = match protocol_view::queue_overflow(queue).map_err(|_| absent())? {
             Overflow::Reject => ChannelOverflow::Reject,
             Overflow::Block => ChannelOverflow::Block,
-            Overflow::Loss(selector) => ChannelOverflow::Loss(match selector {
-                protocol_view::LossSelector::Head => LossSelector::Head,
-                protocol_view::LossSelector::Tail => LossSelector::Tail,
-                protocol_view::LossSelector::New => LossSelector::New,
-            }),
+            Overflow::Loss(selector) => ChannelOverflow::Loss(selector),
         };
         let delivery = match protocol_view::delivery(channel).map_err(|_| absent())? {
             Delivery::Unknown => ChannelDelivery::Unknown,
@@ -415,6 +419,21 @@ impl<'a> PackageProtocolProgram<'a> {
         Self::from_form(input, form, memory)
     }
 
+    #[ix_trace_rs::string_edge]
+    #[implements(
+        "FR-1048-AC-1",
+        "FR-1048-AC-2",
+        "FR-1048-AC-3",
+        "FR-1048-AC-4",
+        "FR-1048-AC-5",
+        "FR-1048-AC-6",
+        "FR-1048-AC-7",
+        "FR-1048-AC-8",
+        "FR-208-AC-1",
+        "FR-208-AC-3",
+        "FR-208-AC-6",
+        "FR-940-AC-6"
+    )]
     fn from_form(
         input: &ModelCheckInput<'a>,
         form: ProtocolExecutionView<'a>,
@@ -427,11 +446,6 @@ impl<'a> PackageProtocolProgram<'a> {
                     name: form.name.clone(),
                 })?;
         let channels = channels(input, &form)?;
-        if !form.protocol.compensations().is_empty() {
-            return Err(PackageProgramRefusal::Unsupported(
-                ControlOperation::Compensate,
-            ));
-        }
         let terminal = match form.protocol.terminal() {
             None => PackageTerminal::None,
             Some(id) => {
@@ -558,33 +572,20 @@ impl<'a> PackageProtocolProgram<'a> {
             let proof = if proof.is_empty() {
                 None
             } else {
-                let invariant = member(body, "proof")
-                    .and_then(|proof| member(proof, "invariant"))
-                    .and_then(|term| match term {
-                        fsl_package::CheckedTerm::Reference { target } => {
-                            (admitted.node_kind(target)
-                                == Some(fsl_package::CheckedNodeKind::Value(
-                                    fsl_package::ValueForm::Literal,
-                                )))
-                            .then(|| admitted.term(target))
-                            .flatten()
-                        }
-                        _ => Some(term),
-                    })
-                    .and_then(|term| term.literal_read())
-                    .and_then(|literal| match literal.value {
-                        fsl_package::CheckedLiteralValue::Boolean(value) => Some(value),
-                        _ => None,
-                    })
-                    .ok_or_else(|| PackageProgramRefusal::RepeatProof {
-                        node: control.node.node_id.clone(),
-                    })?;
-                // Admission owns both typed terms. An invariant item reads
-                // only its invariant, as the source proof product does.
-                Some(super::program::LoopProof::Package(PackageLoopInvariant {
-                    repeat: &control.node.node_id,
-                    value: invariant,
-                }))
+                let select = |kind| {
+                    input
+                        .evaluator
+                        .package_protocol_proof(&control.node.node_id, kind)
+                        .map_err(|_| PackageProgramRefusal::RepeatProof {
+                            node: control.node.node_id.clone(),
+                        })
+                };
+                Some(super::program::LoopProof::Package(Box::new(
+                    PackageLoopProof {
+                        invariant: select(fsl_package::ProtocolProofKind::Invariant)?,
+                        variant: select(fsl_package::ProtocolProofKind::Variant)?,
+                    },
+                )))
             };
             let reference = |name| match member(body, name) {
                 Some(fsl_package::CheckedTerm::Reference { target }) => {
@@ -592,8 +593,9 @@ impl<'a> PackageProtocolProgram<'a> {
                 }
                 _ => Err(absent()),
             };
-            let Some(fsl_package::CheckedTerm::Aggregate { members: maximum, .. }) =
-                member(body, "maximum")
+            let Some(fsl_package::CheckedTerm::Aggregate {
+                members: maximum, ..
+            }) = member(body, "maximum")
             else {
                 return Err(absent());
             };
@@ -607,8 +609,9 @@ impl<'a> PackageProtocolProgram<'a> {
                 },
                 _ => return Err(absent()),
             };
-            let Some(fsl_package::CheckedTerm::Aggregate { members: exhausted, .. }) =
-                member(body, "exhausted")
+            let Some(fsl_package::CheckedTerm::Aggregate {
+                members: exhausted, ..
+            }) = member(body, "exhausted")
             else {
                 return Err(absent());
             };
@@ -708,16 +711,14 @@ impl<'a> PackageProtocolProgram<'a> {
         let mut controls = BTreeMap::new();
         let mut related = BTreeMap::new();
         for control in &form.controls {
-            if control.operation == ControlOperation::Recommend
-                && matches!(member(&control.node.body, "related"), Some(fsl_package::CheckedTerm::Aggregate { members, .. }) if !members.is_empty())
-            {
-                return Err(PackageProgramRefusal::Correlation {
-                    node: control.node.node_id.clone(),
-                });
-            }
             if matches!(
                 control.operation,
-                ControlOperation::Send | ControlOperation::Receive | ControlOperation::Attempt
+                ControlOperation::Send
+                    | ControlOperation::Receive
+                    | ControlOperation::Attempt
+                    | ControlOperation::Recommend
+                    | ControlOperation::Effect
+                    | ControlOperation::Event
             ) {
                 let Some(fsl_package::CheckedTerm::Aggregate { members, .. }) =
                     member(&control.node.body, "related")
@@ -726,16 +727,6 @@ impl<'a> PackageProtocolProgram<'a> {
                         control.node.node_id.clone(),
                     ));
                 };
-                if !members.is_empty()
-                    && memory
-                        .parallels()
-                        .iter()
-                        .any(|parallel| parallel.model.is_weak())
-                {
-                    return Err(PackageProgramRefusal::Correlation {
-                        node: control.node.node_id.clone(),
-                    });
-                }
                 let clauses = admitted
                     .protocol_correlation_clauses(&control.node.node_id)
                     .map_err(|failure| match failure {
@@ -805,11 +796,14 @@ impl<'a> PackageProtocolProgram<'a> {
             };
             let join = match &control.body {
                 ControlBody::Parallel { join, .. } => {
-                    use fsl_semantics::check::{CheckedJoinPolicy, CheckedOutstanding};
+                    use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding};
                     let policy = match join.policy {
                         ParallelJoinPolicy::All => CheckedJoinPolicy::All,
                         ParallelJoinPolicy::Any => CheckedJoinPolicy::Any,
-                        ParallelJoinPolicy::Quorum | ParallelJoinPolicy::Predicate => {
+                        ParallelJoinPolicy::Quorum => CheckedJoinPolicy::Quorum(
+                            join.quorum.ok_or(PackageProgramRefusal::UnknownControl)?,
+                        ),
+                        ParallelJoinPolicy::Predicate => {
                             return Err(PackageProgramRefusal::Unsupported(control.operation));
                         }
                     };
@@ -990,6 +984,54 @@ impl<'a> PackageProtocolProgram<'a> {
                     None,
                     Vec::new(),
                 ),
+                ControlBody::Event { role, binder, .. } => (
+                    Vec::new(),
+                    Vec::new(),
+                    Some((*role).clone()),
+                    Some((*binder).clone()),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Vec::new(),
+                ),
+                ControlBody::Effect {
+                    attempt, binder, ..
+                } => {
+                    let attempt = form
+                        .controls
+                        .iter()
+                        .find(|control| &control.node.node_id == *attempt)
+                        .ok_or(PackageProgramRefusal::UnknownControl)?;
+                    let ControlBody::Attempt { role, .. } = &attempt.body else {
+                        return Err(PackageProgramRefusal::UnknownControl);
+                    };
+                    (
+                        Vec::new(),
+                        Vec::new(),
+                        Some((*role).clone()),
+                        Some((*binder).clone()),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        Vec::new(),
+                    )
+                }
+                ControlBody::Fence { ordering } => (
+                    Vec::new(),
+                    Vec::new(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(*ordering),
+                    Vec::new(),
+                ),
                 ControlBody::Check { .. } => (
                     Vec::new(),
                     Vec::new(),
@@ -1040,6 +1082,7 @@ impl<'a> PackageProtocolProgram<'a> {
                 }
                 _ => return Err(PackageProgramRefusal::Unsupported(control.operation)),
             };
+            let ordering = ordering.map(fsl_semantics::evaluator::access_ordering);
             let constraint = if control.operation == ControlOperation::Repeat
                 || matches!(
                     &control.body,
@@ -1048,6 +1091,8 @@ impl<'a> PackageProtocolProgram<'a> {
                         | ControlBody::Check { .. }
                         | ControlBody::Send { .. }
                         | ControlBody::Receive { .. }
+                        | ControlBody::Effect { .. }
+                        | ControlBody::Event { .. }
                 ) {
                 Some(
                     input
@@ -1175,6 +1220,8 @@ impl<'a> PackageProtocolProgram<'a> {
                     .evaluator
                     .package_protocol_role_model(role.model)
                     .ok_or_else(|| PackageProgramRefusal::MissingIdentity(role.model.clone()))?;
+                let mut binder = None;
+                let mut lifetime = PackageLifetime::Workflow;
                 if role.replicated {
                     let absent =
                         || PackageProgramRefusal::MissingIdentity(role.node.node_id.clone());
@@ -1187,35 +1234,42 @@ impl<'a> PackageProtocolProgram<'a> {
                                 _ => None,
                             })
                     };
-                    match text("lifetime") {
-                        Some("workflow") => {}
-                        Some(lifetime @ ("scope" | "until")) => {
-                            return Err(PackageProgramRefusal::RoleLifetime {
-                                node: role.node.node_id.clone(),
-                                lifetime: lifetime.to_owned(),
-                            })
-                        }
+                    lifetime = match text("lifetime") {
+                        Some("workflow") => PackageLifetime::Workflow,
+                        Some("scope") => PackageLifetime::Scope,
+                        Some("until") => PackageLifetime::Until(
+                            input
+                                .evaluator
+                                .package_protocol_slot(
+                                    &role.node.node_id,
+                                    "replication.until",
+                                    None,
+                                )
+                                .ok_or_else(absent)?,
+                        ),
                         _ => return Err(absent()),
-                    }
+                    };
                     if text("population").is_none_or(str::is_empty) || role.maximum.is_none() {
                         return Err(absent());
                     }
-                    let Some(fsl_package::CheckedTerm::Reference { target: binder }) =
-                        member(replication, "binder")
+                    let Some(fsl_package::CheckedTerm::Reference {
+                        target: role_binder,
+                    }) = member(replication, "binder")
                     else {
                         return Err(absent());
                     };
                     let binder_type = input
                         .evaluator
-                        .package_protocol_parameter_type(binder)
+                        .package_protocol_parameter_type(role_binder)
                         .map_err(|failure| PackageProgramRefusal::ParameterType {
                             package: admitted.name().to_owned(),
-                            node: binder.clone(),
+                            node: role_binder.clone(),
                             failure: Box::new(failure),
                         })?;
                     if binder_type != filament_exact::ValueType::Reference(model_identity.clone()) {
                         return Err(absent());
                     }
+                    binder = Some(role_binder.clone());
                 }
                 Ok(PackageRole {
                     name: role.path.last().cloned().unwrap_or_default(),
@@ -1225,6 +1279,8 @@ impl<'a> PackageProtocolProgram<'a> {
                     model_key,
                     replicated: role.replicated,
                     maximum: role.maximum,
+                    binder,
+                    lifetime,
                 })
             })
             .collect::<Result<Vec<_>, PackageProgramRefusal>>()?;
@@ -1237,6 +1293,35 @@ impl<'a> PackageProtocolProgram<'a> {
                 })
         });
         let finish = finish.transpose()?;
+        let activation = protocol_view::clause_activation_trigger(admitted, &clause.node_id)
+            .map_err(|_| PackageProgramRefusal::MissingIdentity(clause.node_id.clone()))?
+            .map(|binder| {
+                let record_type = input
+                    .evaluator
+                    .package_protocol_activation_record_type(&binder)
+                    .map_err(|failure| PackageProgramRefusal::ParameterType {
+                        package: admitted.name().to_owned(),
+                        node: binder.clone(),
+                        failure: Box::new(failure),
+                    })?;
+                let guard = member(&clause.body, "activation")
+                    .and_then(|activation| member(activation, "guard"))
+                    .map(|_| {
+                        input
+                            .evaluator
+                            .package_protocol_slot(&clause.node_id, "activation.guard", None)
+                            .ok_or_else(|| {
+                                PackageProgramRefusal::MissingIdentity(clause.node_id.clone())
+                            })
+                    })
+                    .transpose()?;
+                Ok::<_, PackageProgramRefusal>(PackageActivation {
+                    binder,
+                    record_type,
+                    guard,
+                })
+            })
+            .transpose()?;
         let over = form.protocol.over().clone();
         let over_key = input
             .evaluator
@@ -1263,10 +1348,12 @@ impl<'a> PackageProtocolProgram<'a> {
                 node: finish_binder.clone(),
                 failure: Box::new(failure),
             })?;
-        Ok(Self {
+        let mut program = Self {
             related,
             terminal,
             captures,
+            activation,
+            templates: Vec::new(),
             channels,
             loops,
             choices,
@@ -1285,7 +1372,9 @@ impl<'a> PackageProtocolProgram<'a> {
             finish_binder,
             finish_binder_key,
             finish_binder_type,
-        })
+        };
+        program.templates = super::program::package_templates(&program, admitted)?;
+        Ok(program)
     }
 
     /// Evaluate one admitted package predicate slot for a control. Controls

@@ -28,20 +28,22 @@ use filament_semantic_value::catalog::{CatalogCode, Category, InternalFault};
 use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::execution::{
-    ExecuteLimits, ExecuteRequest, ExecuteSelection, PrepareLimits, SuppliedBackends, execute,
+    execute, ExecuteLimits, ExecuteRequest, ExecuteSelection, PrepareLimits, SuppliedBackends,
 };
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::diagnostic::{Code, Locus, RefusalRecord};
 use fsl_foundation::source::Source;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::refusal::OfferedSelection;
+use fsl_semantics::model::state::CompositeBounds;
 use fsl_semantics::value::environment_stage::membership_failure_code;
+use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::lifecycle as front_end;
-use super::run_value::{ArgumentDefect, Forms, ReadStop};
+use super::run_value::{unit_bound_defect, ArgumentDefect, Forms, ReadStop};
 use super::{
     AdmittedModels, CheckedUnit, CompileRefusal, DependencyInput, EmittedUnit, ProfileCatalogInput,
     SpineLimits,
@@ -285,6 +287,8 @@ pub enum CallOutcome {
     },
     /// `Outcome::Incomplete(i)`: `incomplete`, exit 22.
     Incomplete(CallIncomplete),
+    /// A semantic family result was incomplete independently of the meter.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// FR-1045: relationship admission was incomplete, retaining the exact
     /// resolver reason documents and carrying no call value.
     RelationshipIncomplete(Vec<serde_json::Value>),
@@ -309,11 +313,7 @@ impl CallIncomplete {
     /// limits retain their counter name; the session limit reports its
     /// qualified setting name.
     pub fn limits_field(&self) -> &'static str {
-        if self.record.limit_kind == filament_exact::LimitKind::LiveOccurrences {
-            self.setting_name()
-        } else {
-            self.record.limit_kind.as_str()
-        }
+        crate::limits::AccountingLimits::limit_field(self.record.limit_kind)
     }
 
     /// The setting that raises this bound at every entry point (FR-255
@@ -350,9 +350,10 @@ impl CallOutcome {
             Self::Completed(_) => Category::Success,
             Self::Refused(refusal) => refusal.category(),
             Self::Undefined { .. } => Category::Undefined,
-            Self::Incomplete(_) | Self::RelationshipIncomplete(_) | Self::RelationshipLimit(_) => {
-                Category::Incomplete
-            }
+            Self::Incomplete(_)
+            | Self::FamilyIncomplete(_)
+            | Self::RelationshipIncomplete(_)
+            | Self::RelationshipLimit(_) => Category::Incomplete,
         }
     }
 }
@@ -375,6 +376,9 @@ pub enum RunRefusal {
     /// The spine compile refused, at its own stage and cause code.
     #[error("{0}")]
     Compile(Box<CompileRefusal>),
+    /// No never-before-issued replay run token remains available.
+    #[error("run-token-exhausted: the process-wide replay run token space is exhausted")]
+    RunTokenExhausted,
     /// `function` is empty, holds an empty segment or a non-identifier
     /// segment, has more than one segment, or names no function of the
     /// compiled package (`missing_declaration`).
@@ -545,6 +549,7 @@ impl RunRefusal {
     /// own stage is `call`, FR-100). A cancel has no stage (FR-286: its
     /// `last_stage` is null whichever stage it stopped), so this is `None`
     /// for [`Self::Cancelled`].
+    #[implements("FR-404-AC-11")]
     pub fn stage(&self) -> Option<&'static str> {
         if self.cancel_cause().is_some() {
             return None;
@@ -552,6 +557,7 @@ impl RunRefusal {
         Some(match self {
             Self::Reference(_) | Self::ReferenceCatalog(_) | Self::SourceEnum(_) => "call",
             Self::Compile(refusal) => refusal.stage().as_str(),
+            Self::RunTokenExhausted => "call",
             Self::MissingDeclaration { .. }
             | Self::UnsupportedResult { .. }
             | Self::UnknownParameter { .. }
@@ -577,6 +583,7 @@ impl RunRefusal {
 
     /// The original cancellation cause, whether the handle stopped a stage,
     /// the call, or a supplied-value phase.
+    #[implements("FR-404-AC-11")]
     pub fn cancel_cause(&self) -> Option<CancelCause> {
         match self {
             Self::ReferenceCatalog(_) | Self::SourceEnum(_) => None,
@@ -592,6 +599,7 @@ impl RunRefusal {
                 | filament_semantic_value::supplied_stop::SuppliedCause::Capacity(_) => None,
             },
             Self::Compile(_)
+            | Self::RunTokenExhausted
             | Self::MissingDeclaration { .. }
             | Self::UnsupportedResult { .. }
             | Self::UnknownParameter { .. }
@@ -615,6 +623,7 @@ impl RunRefusal {
 
     /// The catalog code. For [`Self::Fault`] this is always
     /// `runtime_invariant`.
+    #[implements("FR-404-AC-11")]
     pub fn code(&self) -> Code {
         match self {
             Self::ReferenceCatalog(error) => super::run_value::catalog_error_code(error),
@@ -637,6 +646,7 @@ impl RunRefusal {
             },
             Self::Reference(error) => super::run_value::reference_error_code(error),
             Self::Compile(refusal) => refusal.code(),
+            Self::RunTokenExhausted => Code::RunTokenExhausted,
             Self::RelationshipRequest { .. } => Code::InvalidRequest,
             Self::MissingDeclaration { .. } => Code::MissingDeclaration,
             Self::UnsupportedResult { .. } | Self::UnsupportedParameter { .. } => {
@@ -665,6 +675,7 @@ impl RunRefusal {
 
     /// FR-285: the refusal's ADR-013 O-16 category, read from its code;
     /// [`Self::Fault`] is an internal failure.
+    #[implements("FR-404-AC-11")]
     pub fn category(&self) -> Category {
         self.code().category()
     }
@@ -673,9 +684,10 @@ impl RunRefusal {
     /// object that locates this refusal inside the request and the call, or
     /// `None` for a refusal whose row has none. The command-error envelope and
     /// the outcome diagnostic carry this same object.
+    #[implements("FR-404-AC-11")]
     #[must_use]
     pub fn details(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
-        use serde_json::{Value, json};
+        use serde_json::{json, Value};
         let object = |value: Value| match value {
             Value::Object(members) => Some(members),
             _ => None,
@@ -705,7 +717,13 @@ impl RunRefusal {
                 | fsl_package::SourceEnumCatalogError::MissingIdentityWitness => None,
             },
             Self::Reference(error) => {
-                object(json!({"path": super::run_value::reference_error_pointer(error)}))
+                let mut fields = json!({"path": super::run_value::reference_error_pointer(error)});
+                if let Some((helper, tracking)) = super::run_value::reference_helper_details(error)
+                {
+                    fields["helper"] = json!(helper);
+                    fields["tracking"] = json!(tracking);
+                }
+                object(fields)
             }
             Self::RelationshipRequest { member } => object(json!({"path": member})),
             Self::MissingDeclaration { function } | Self::UnsupportedResult { function } => {
@@ -715,7 +733,13 @@ impl RunRefusal {
             | Self::DuplicateArgument { parameter }
             | Self::UnboundParameter { parameter } => object(json!({"parameter": parameter})),
             Self::Argument { position, defect } => {
-                object(json!({"position": position, "path": defect.path}))
+                let mut details = json!({"position": position, "path": defect.path});
+                if let Some(violated) = &defect.unit_bound {
+                    details["constraint"] = json!(violated.constraint);
+                    details["keyword"] = json!(violated.keyword);
+                    details["bound"] = json!(violated.bound);
+                }
+                object(details)
             }
             Self::UnsupportedParameter { position }
             | Self::WrongValueKind { position }
@@ -763,6 +787,7 @@ impl RunRefusal {
             })),
             Self::SourceNotSupplied { .. } => object(json!({"field": "sources"})),
             Self::Compile(_)
+            | Self::RunTokenExhausted
             | Self::ObjectEnvironment(_)
             | Self::Cancelled(_)
             | Self::Unsupported(_)
@@ -923,6 +948,7 @@ pub fn run_with_profile_catalog_and_integer_division(
     clippy::too_many_arguments,
     reason = "the run inputs and optional request-owned catalog are explicit"
 )]
+#[implements("FR-640-AC-2")]
 fn run_with_optional_profile_catalog(
     source: SourceIdentity,
     package_name: String,
@@ -951,8 +977,9 @@ fn run_with_optional_profile_catalog(
         &PrepareLimits::default(),
         profile_catalog,
         integer_division,
+        CallEmissionPolicy::Complete,
         cancel,
-        |_, _, _| Ok(()),
+        |_, _, _, _| Ok(()),
     )
     .map(|(outcome, ())| outcome)
 }
@@ -966,6 +993,7 @@ fn run_with_optional_profile_catalog(
     clippy::too_many_arguments,
     reason = "run's signature (FR-100) plus the one read of the compile's units"
 )]
+#[implements("FR-640-AC-2")]
 pub(crate) fn run_reading<T>(
     source: SourceIdentity,
     package_name: String,
@@ -996,15 +1024,32 @@ pub(crate) fn run_reading<T>(
         prepare,
         profile_catalog,
         None,
+        CallEmissionPolicy::Complete,
         cancel,
-        read,
+        |checked, emitted, models, _| {
+            let emitted = emitted.ok_or_else(|| {
+                Box::new(RunRefusal::Fault(InternalFault::new(
+                    "call",
+                    "complete-call-retains-emission",
+                )))
+            })?;
+            read(checked, emitted, models)
+        },
     )
+}
+
+/// Whether the caller needs a complete artifact before the source call.
+#[derive(Clone, Copy)]
+pub(crate) enum CallEmissionPolicy {
+    Complete,
+    Requirements,
 }
 
 #[allow(
     clippy::too_many_arguments,
     reason = "run's explicit source, package, evaluation, backend, catalog and law inputs"
 )]
+#[implements("NFR-141-AC-10", "FR-621-AC-31")]
 pub(crate) fn run_reading_with_integer_division<T>(
     source: SourceIdentity,
     package_name: String,
@@ -1019,9 +1064,16 @@ pub(crate) fn run_reading_with_integer_division<T>(
     prepare: &PrepareLimits,
     profile_catalog: Option<ProfileCatalogInput<'_>>,
     integer_division: Option<crate::AdmittedIntegerDivision>,
+    emission_policy: CallEmissionPolicy,
     cancel: &Cancel,
-    read: impl FnOnce(&CheckedUnit, &EmittedUnit, &AdmittedModels) -> Result<T, Box<RunRefusal>>,
+    read: impl FnOnce(
+        &CheckedUnit,
+        Option<&EmittedUnit>,
+        &AdmittedModels,
+        &[fsl_package::TemporalClockSelection],
+    ) -> Result<T, Box<RunRefusal>>,
 ) -> Result<(CallOutcome, T), Box<RunRefusal>> {
+    let parser_context = fsl_cst::ParserContext::new();
     // FR-296: a backend the caller did not supply refuses before any stage.
     backends
         .member(call.backend)
@@ -1040,10 +1092,16 @@ pub(crate) fn run_reading_with_integer_division<T>(
         bytes,
     };
     let parsed = match profile_catalog {
-        Some(catalog) => {
-            front_end::parse_selecting_extensions(&parse_request, catalog, limits.source, cancel)
+        Some(catalog) => front_end::parse_selecting_extensions_context(
+            &parse_request,
+            catalog,
+            limits.source,
+            cancel,
+            &parser_context,
+        ),
+        None => {
+            front_end::parse_with_context(&parse_request, limits.source, cancel, &parser_context)
         }
-        None => front_end::parse(&parse_request, limits.source, cancel),
     }
     .map_err(refusal)?
     .into_value();
@@ -1069,15 +1127,45 @@ pub(crate) fn run_reading_with_integer_division<T>(
     )
     .map_err(refusal)?
     .into_value();
-    let selections = call
-        .clocks
-        .package_selections(&checked, &[&parsed])
-        .map_err(|compile| Box::new(RunRefusal::Compile(compile)))?;
-    let emitted =
-        front_end::package_with_temporal_selections(&checked, &selections, limits.package, cancel)
-            .map_err(refusal)?
-            .into_value();
-    let outcome = run_compiled(
+    let selections = match emission_policy {
+        CallEmissionPolicy::Complete => call.clocks.package_selections(&checked, &[&parsed]),
+        CallEmissionPolicy::Requirements => call
+            .clocks
+            .available_package_selections(&checked, &[&parsed]),
+    }
+    .map_err(|compile| Box::new(RunRefusal::Compile(compile)))?;
+    let (emitted, unavailable) = match front_end::package_with_temporal_selections(
+        &checked,
+        &selections,
+        limits.package,
+        cancel,
+    ) {
+        Ok(emitted) => (Some(emitted.into_value()), None),
+        Err(StageFailure::Refused(compile))
+            if matches!(emission_policy, CallEmissionPolicy::Requirements)
+                && matches!(
+                    compile.as_ref(),
+                    CompileRefusal::Emit(
+                        fsl_package::EmitRefusal::MissingTemporalClockSelection { .. },
+                        _
+                    )
+                ) =>
+        {
+            (None, Some(compile))
+        }
+        Err(failure) => return Err(refusal(failure)),
+    };
+    let artifact = match (emitted.as_ref(), unavailable) {
+        (Some(emitted), _) => Ok(emitted),
+        (None, Some(refusal)) => Err(refusal),
+        (None, None) => {
+            return Err(Box::new(RunRefusal::Fault(InternalFault::new(
+                "call",
+                "emission-or-original-refusal",
+            ))))
+        }
+    };
+    let outcome = run_compiled_with_emission(
         &checked,
         &models,
         CallSources {
@@ -1086,13 +1174,13 @@ pub(crate) fn run_reading_with_integer_division<T>(
             model_limits: limits.model,
         },
         call,
-        &emitted,
+        artifact,
         objects,
         backends,
         prepare,
         cancel,
     )?;
-    let read = read(&checked, &emitted, &models)?;
+    let read = read(&checked, emitted.as_ref(), &models, &selections)?;
     Ok((outcome, read))
 }
 
@@ -1110,12 +1198,40 @@ pub(crate) struct CallSources<'a> {
 /// argument admission and evaluation accounting while reusing the checked
 /// package, emitted package and admitted model set.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-640-AC-2")]
 pub(crate) fn run_compiled(
     checked: &super::CheckedUnit,
     models: &super::AdmittedModels,
     sources: CallSources<'_>,
     call: &Call,
     emitted: &super::EmittedUnit,
+    objects: &ObjectEnvironment,
+    backends: &SuppliedBackends<'_>,
+    prepare: &PrepareLimits,
+    cancel: &Cancel,
+) -> Result<CallOutcome, Box<RunRefusal>> {
+    run_compiled_with_emission(
+        checked,
+        models,
+        sources,
+        call,
+        Ok(emitted),
+        objects,
+        backends,
+        prepare,
+        cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-31")]
+fn run_compiled_with_emission(
+    checked: &super::CheckedUnit,
+    models: &super::AdmittedModels,
+    sources: CallSources<'_>,
+    call: &Call,
+    emitted: Result<&super::EmittedUnit, Box<CompileRefusal>>,
     objects: &ObjectEnvironment,
     backends: &SuppliedBackends<'_>,
     prepare: &PrepareLimits,
@@ -1194,6 +1310,7 @@ pub(crate) fn run_compiled(
                 return Err(Box::new(RunRefusal::RelationshipRequest { member }));
             }
             let producer = selection.producer().clone();
+            let emitted = emitted.map_err(|refusal| Box::new(RunRefusal::Compile(refusal)))?;
             let package_selection = relationship_package_selection(emitted)?;
             let admission = selection.admit(
                 package_selection,
@@ -1422,14 +1539,25 @@ pub(crate) fn with_admitted_call<T>(
     )
     .with_canonical_writer(&encode_value)
     .in_world(own_package, world.as_ref());
-    let supplied = admit_wire_arguments(&forms, selected.parameters, call, &supplied_run)?;
-    let arguments = bind_arguments(selected.parameters, &supplied)?;
+    let read = admit_wire_arguments(&forms, selected.parameters, call, &supplied_run)?;
+    let arguments = bind_arguments(selected.parameters, &read.arguments)?;
     admit_model_arguments(
         models.models(),
         package.graph().scope().types(),
         selected.parameters,
         &arguments,
         objects,
+    )?;
+    admit_unit_bounds(
+        &CompositeBounds::of(models.models().iter().map(|model| &model.view)),
+        package.graph().scope().types(),
+        selected.parameters,
+        &arguments,
+        Some(SuppliedForms {
+            forms: &forms,
+            wire: &call.wire_arguments,
+            canonical: &read.canonical,
+        }),
     )?;
 
     complete(&forms, arguments, objects, &supplied_run)
@@ -1757,6 +1885,7 @@ fn owner_artifact(value: filament_observation::OwnerArtifact) -> &'static str {
 /// FR-650 "Population argument": FR-084 admission binds each population the
 /// call names for a `Population<T>[N]` parameter, with the parameter's
 /// declared maximum, and FR-089 records its identity in the object context.
+#[implements("FSpec-FR-650-AC-4")]
 pub(super) fn bind_snapshot_populations<'a>(
     objects: &ObjectEnvironment,
     views: impl IntoIterator<Item = &'a fsl_semantics::model::normalize::EffectiveView> + Clone,
@@ -1785,6 +1914,7 @@ pub(super) fn bind_snapshot_populations<'a>(
 
 /// Binds one named population from an already admitted snapshot, preserving
 /// the declared maximum of its parameter.
+#[implements("FSpec-FR-650-AC-4")]
 pub(super) fn bind_snapshot_population(
     objects: ObjectEnvironment,
     models: &[fsl_semantics::model::intake::SelectedModel],
@@ -1801,6 +1931,7 @@ pub(super) fn bind_snapshot_population(
     )
 }
 
+#[implements("FSpec-FR-650-AC-4")]
 fn bind_snapshot_population_views<'a>(
     objects: ObjectEnvironment,
     views: impl IntoIterator<Item = &'a fsl_semantics::model::normalize::EffectiveView>,
@@ -1811,8 +1942,8 @@ fn bind_snapshot_population_views<'a>(
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::population::{
-        AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
-        PopulationMember, admit_binding,
+        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
+        PopulationDocument, PopulationMember,
     };
 
     let Some(members) = objects.population_members(named) else {
@@ -1952,14 +2083,18 @@ pub(crate) fn is_identifier(segment: &str) -> bool {
 /// parameter's declared type, after the binding-name checks of FR-100 and in
 /// declared parameter order, stopping at the first defect. Returns every
 /// argument as a typed one.
+#[implements("FR-650-AC-25")]
 pub(crate) fn admit_wire_arguments(
     forms: &Forms<'_>,
     parameters: &[(String, ValueType)],
     call: &Call,
     run: &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
-) -> Result<Vec<CallArgument>, Box<RunRefusal>> {
+) -> Result<ReadArguments, Box<RunRefusal>> {
     if call.wire_arguments.is_empty() {
-        return Ok(call.arguments.clone());
+        return Ok(ReadArguments {
+            arguments: call.arguments.clone(),
+            canonical: BTreeMap::new(),
+        });
     }
     let mut bound = vec![false; parameters.len()];
     let names = call
@@ -1992,6 +2127,7 @@ pub(crate) fn admit_wire_arguments(
         }));
     }
     let mut supplied = call.arguments.clone();
+    let mut canonical = BTreeMap::new();
     for (position, (name, value_type)) in parameters.iter().enumerate() {
         let Some(wire) = call
             .wire_arguments
@@ -2007,7 +2143,12 @@ pub(crate) fn admit_wire_arguments(
         let read = if let Some(selected) = &wire.selected_object {
             forms.read(&serde_json::json!({"reference": {"population": selected.population, "key": selected.key}}), value_type)
         } else if call.canonical_values {
-            forms.read_canonical(&wire.value, value_type, position, run)
+            forms
+                .read_canonical_with_form(&wire.value, value_type, position, run)
+                .map(|(value, form)| {
+                    canonical.insert(name.clone(), form);
+                    value
+                })
         } else {
             match &wire.value {
                 serde_json::Value::Number(number) => match number.as_i64() {
@@ -2016,6 +2157,7 @@ pub(crate) fn admit_wire_arguments(
                         code: Code::InvalidRuntimeInput,
                         cause: "wrong-value-kind",
                         path: String::new(),
+                        unit_bound: None,
                     })),
                 },
                 form => forms.read(form, value_type),
@@ -2045,7 +2187,10 @@ pub(crate) fn admit_wire_arguments(
             value,
         });
     }
-    Ok(supplied)
+    Ok(ReadArguments {
+        arguments: supplied,
+        canonical,
+    })
 }
 
 /// Join each argument to the parameter of the same declared name (refusing
@@ -2196,6 +2341,50 @@ pub(crate) fn argument_value(
             _ => Err(wrong()),
         },
     }
+}
+
+/// A call's arguments as read, with the run form each canonical wire argument
+/// was read as, by parameter name.
+pub(crate) struct ReadArguments {
+    pub(crate) arguments: Vec<CallArgument>,
+    pub(crate) canonical: BTreeMap<String, serde_json::Value>,
+}
+
+/// What a call supplied as wire arguments, and how it was read.
+pub(crate) struct SuppliedForms<'a, 'f> {
+    pub(crate) forms: &'a Forms<'f>,
+    pub(crate) wire: &'a [WireArgument],
+    pub(crate) canonical: &'a BTreeMap<String, serde_json::Value>,
+}
+
+/// Refuse an argument holding a quantity beyond a unit bound on the slot of
+/// a model composite (FSpec FR-154 "Unit bounds"), naming the argument's
+/// position and the path inside its value as the caller wrote it.
+#[implements("FR-650-AC-24")]
+pub(crate) fn admit_unit_bounds(
+    bounds: &CompositeBounds,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    parameters: &[(String, ValueType)],
+    arguments: &[Value],
+    supplied: Option<SuppliedForms<'_, '_>>,
+) -> Result<(), Box<RunRefusal>> {
+    for (position, ((parameter, _), argument)) in parameters.iter().zip(arguments).enumerate() {
+        let wire = supplied.as_ref().and_then(|supplied| {
+            let written = &supplied
+                .wire
+                .iter()
+                .find(|wire| wire.parameter == *parameter)?
+                .value;
+            Some(match supplied.canonical.get(parameter) {
+                Some(read) => (supplied.forms, read, Some(written)),
+                None => (supplied.forms, written, None),
+            })
+        });
+        if let Some(defect) = unit_bound_defect(bounds, types, argument, wire) {
+            return Err(Box::new(RunRefusal::Argument { position, defect }));
+        }
+    }
+    Ok(())
 }
 
 /// Check the parts of model-reference admission that the public call facade
@@ -2577,6 +2766,9 @@ pub(crate) fn convert_outcome_resolving(
                 location,
             })
         }
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Ok(
+            CallOutcome::FamilyIncomplete(fsl_eval::semantic_incomplete::snapshot(cause.as_ref())),
+        ),
         // FR-063: no arm for the probe variant under `--cfg seam_probe`
         // alone -- this crate's own seam over `FamilyOutcome` (mirroring
         // `execute::replay`'s). Do not add a catch-all to make it compile.

@@ -58,8 +58,8 @@ invariant "evaluates nothing" is replaced by this requirement.
 
 ## Outputs
 
-- A `ClauseRole` for every type-level clause: `Invariant`, `Guard` or
-  `Unevaluated`, and for every type its effective invariants.
+- A `ClauseRole` for every type-level clause: `Invariant`, `Guard`,
+  `Contract` or `Unevaluated`, and for every type its effective invariants.
 - A checked package holding the checked invariants, or a refusal.
 - `evaluate_value_invariants`: `Result<ValueInvariantEvaluation, CallFailure>`.
 
@@ -71,9 +71,15 @@ invariant "evaluates nothing" is replaced by this requirement.
   not `quire`. It is kept with its text and source identity, never parsed,
   checked or evaluated (FSpec FR-208-AC-4).
 - A `quire` clause SHALL be classified `Guard` when a transition of a state
-  machine names it as its `guard`, and `Invariant` otherwise. A guard is not
-  an invariant, is not conjoined to any invariant and is not evaluated by this
-  requirement (FSpec FR-208-AC-10).
+  machine names it as its `guard`. A guard is not an invariant, is not
+  conjoined to any invariant and is not evaluated by this requirement (FSpec
+  FR-208-AC-10).
+- A `quire` clause that is no guard SHALL be classified `Contract` when an
+  operation of its owning type names it in `pre` or `post` (FR-103), and
+  `Invariant` otherwise. A `Contract` clause is that operation's `requires` or
+  `ensures`: it is checked and evaluated as FR-103 and FR-702 state, is in no
+  effective-invariant list, and is not parsed, checked or evaluated as an
+  invariant.
 - A state machine specializing another keeps an inherited guard as a guard: a
   clause is `Guard` for the machine that declares it and for every
   specialization that inherits the transition naming it. A subtype
@@ -217,7 +223,7 @@ Evaluation rules:
   `ordering.result-retain`, in that order, as `filament-exact` states.
 - A type none of whose values the observation reaches has no result. A
   well-formed invariant of such a type is checked and reports nothing.
-- A `Guard` and an `Unevaluated` clause have no result.
+- A `Guard`, a `Contract` and an `Unevaluated` clause have no result.
 - The evaluation SHALL be deterministic: the same package, observations and
   meter budget give the same results and the same charge log.
 
@@ -235,6 +241,7 @@ Evaluation rules:
 | FR-366-AC-8 | With a meter that denies the fourth charge, the evaluation of AC-4 returns the one result for `discount` (its three charges: `ordering.operands`, `ordering.arithmetic`, `ordering.result-retain`) and `Incomplete` with `resource_exhausted`/`insufficient-next-charge`: the fourth charge is the `ordering.operands` of the value at `[member history, index 0]`, whose evaluation is not reported, and no later value has a result. A meter that denies the third charge returns no result and `Incomplete`. A `Guard` and an `Unevaluated` clause have no result. | Test (TC-1051) |
 | FR-366-AC-9 | An object-type or process invariant over the object `r2` of an observation `s1` holding the runs `r1` `{attempts: 0}` and `r2` `{attempts: -1}` (TC-235 M16 run 1, the clause `NonNegativeAttempts` as a type-level invariant `self.attempts >= 0` of the process `Fulfilment`) has two results, `Completed(true)` at `(s1, object r1)` and `Completed(false)` at `(s1, object r2)`, each with no steps, and outcome `False`; the state-machine invariant `Extra` of `OrderLifecycle` over TC-1045's `Orders` fixture and its invocation `i1` of `place` (`flags` `{placed: true}`) with the `pre` context `{placed: false, cancelled: false}` and the `post` context `{placed: true, cancelled: true}` has two results, one at `(pre snapshot of i1, invocation i1 binding receiver)` and one at `(post snapshot of i1, invocation i1 binding receiver)`, each `Completed(true)` with no steps, and the snapshots, which hold no `ExpressLifecycle` context, admit though `ExpressLifecycle` specializes `OrderLifecycle` and so inherits `Extra`; a `pre` snapshot with no `OrderLifecycle` context refuses `invalid_model_binding`/`wrong-context`; `evaluate_clause` named `NonNegativeAttempts`, over a unit that declares no state clause of that name, returns `UnknownClause`. | Test (TC-1051) |
 | FR-366-AC-10 | Over step 9's `Pair`, compiled in a unit whose header profile selects `filament.model.complete/v1` and that declares the `pure` functions below: with `total_of(b: Reference<Order>): Integer` whose body is `b.total.amount_minor`, `Peer` as `present(self.buddy) implies total_of(value(self.buddy)) >= 0` refuses `unsupported_construct`/`expression-form` naming `ix://test/orders/Pair/Peer` at `TypeDefinition.clauses[0]`; with `checked(b: Reference<Order>): Boolean` whose body is `total_of(b) >= 0` and `Peer` as `present(self.buddy) implies checked(value(self.buddy))`, the same refusal at the same locus. Each of these compiles: with `linked(b: Option<Reference<Order>>): Boolean` whose body is `present(b)`, `Peer` as `linked(self.buddy) or not linked(self.buddy)`; with `same(a: Reference<Order>, b: Reference<Order>): Boolean` whose body is `a = b`, `Peer` as `present(self.buddy) implies same(value(self.buddy), value(self.buddy))` (identity comparison is not a read); with `wrap(b: Option<Reference<Order>>): Boolean` whose body is `linked(b)`, `Peer` as `wrap(self.buddy) or not wrap(self.buddy)` (pass-through to a non-reading callee). In the same `filament.model.complete/v1` unit, whose `requires` closure admits named predicates (FR-110-AC-8), the same read declared as a named predicate `positive(b: Reference<Order>)` with body `b.total.amount_minor >= 0`, called as `present(self.buddy) implies positive(value(self.buddy))`, refuses the same. | Test (TC-1050) |
+| FR-366-AC-11 | Over K2 plus the `quire` clauses `CanPlace` (`not self.placed`) and `NowPlaced` (`self.placed and not pre(self.placed)`) on `OrderLifecycle`, named by `place` in `pre` and `post`: each is `Contract`, neither is in an effective-invariant list, `NotYetPlaced` stays `Guard`, and the package compiles although `NowPlaced` reads `pre`. | Test (TC-1050) |
 
 ## Dependencies
 

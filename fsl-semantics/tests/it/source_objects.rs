@@ -6,13 +6,13 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AssemblyCause, AssemblyRefusal, CheckCause, CheckedGraph, PackageDeclarations,
-    SourceObjectFault,
+    AssemblyCause, AssemblyRefusal, CheckCause, PackageDeclarations, SourceObjectFault,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::normalize::ModelRefusalCause;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// TC-1408 fixture S's header.
@@ -53,8 +53,10 @@ invariant Sized using P on Order at current { self.size() >= 0 }
 type Refused = (Code, &'static str);
 
 fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1408"),
         "unit.native",
         text.as_bytes(),
@@ -117,7 +119,7 @@ fn offset(text: &str, needle: &str, occurrence: usize, skip: usize) -> usize {
 /// Links dispatch and checks `declarations`, as the compile driver does.
 fn finish(
     mut declarations: PackageDeclarations,
-) -> Result<CheckedGraph, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let pending = declarations.link_dispatch(ModelNormalizationLimits::default())?;
     declarations
         .check(
@@ -397,7 +399,9 @@ fn assemble_model_text(
     text: &str,
     package: DomainPackage,
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1408-d"),
         "unit.native",
         text.as_bytes(),
@@ -759,22 +763,6 @@ fn function_types(graph: &CheckedGraph, name: &str) -> Vec<String> {
     out
 }
 
-/// The receiver type names of a dispatch table's entries.
-fn tables_receivers(table: &fsl_semantics::check::DispatchTable) -> Vec<String> {
-    table
-        .entries()
-        .iter()
-        .map(|(receiver, _)| {
-            format!("{receiver:?}")
-                .rsplit('/')
-                .next()
-                .unwrap_or_default()
-                .trim_end_matches("\" }])")
-                .to_owned()
-        })
-        .collect()
-}
-
 /// A checked expression's node kinds, package identities written `P`.
 fn shape_of(node: fsl_semantics::check::CheckedNode<'_>, out: &mut String) {
     out.push_str(
@@ -787,12 +775,34 @@ fn shape_of(node: fsl_semantics::check::CheckedNode<'_>, out: &mut String) {
     }
 }
 
-/// One dispatch entry without its receiver's package identity: the receiver
-/// type's name, body, precondition and precondition clauses.
-type CandidateShape = (String, usize, Option<usize>, Vec<usize>);
+/// A function a dispatch candidate names, as the function declares itself: its
+/// name and its body's shape, package identities written `P`.
+type Declared = (String, String);
 
-/// The dispatch tables' candidates, by receiver type name.
-fn tables(graph: &CheckedGraph) -> Vec<Vec<CandidateShape>> {
+/// One dispatch entry: the receiver type's name, then its body, effective
+/// precondition and precondition clause functions.
+type CandidateShape<F> = (String, F, Option<F>, Vec<F>);
+
+fn declared(graph: &CheckedGraph, index: usize) -> Declared {
+    let function = graph
+        .function_state(index)
+        .expect("a candidate names a checked function");
+    // S spells a function under its unit's source identity (`assemble`'s
+    // `tc-1408`), D under the domain package's.
+    let name = function
+        .name
+        .replace("ix://tc-1408/", "ix://P/")
+        .replace("ix://test/orders/", "ix://P/");
+    let mut shape = String::new();
+    shape_of(function.body, &mut shape);
+    (name, shape)
+}
+
+/// The dispatch tables' candidates in table order, by receiver type name. No
+/// function index is kept, and each candidate's clauses are ordered by name, so
+/// two packages that hold their functions at different positions compare by what
+/// they declare.
+fn tables(graph: &CheckedGraph) -> Vec<Vec<CandidateShape<Declared>>> {
     graph
         .dispatch_tables()
         .iter()
@@ -808,11 +818,41 @@ fn tables(graph: &CheckedGraph) -> Vec<Vec<CandidateShape>> {
                         .unwrap_or_default()
                         .trim_end_matches("\" }])")
                         .to_owned();
+                    let mut clauses: Vec<_> = candidate
+                        .precondition_clauses
+                        .iter()
+                        .map(|&index| declared(graph, index))
+                        .collect();
+                    clauses.sort();
                     (
                         name,
-                        candidate.body,
-                        candidate.precondition,
-                        candidate.precondition_clauses.clone(),
+                        declared(graph, candidate.body),
+                        candidate.precondition.map(|index| declared(graph, index)),
+                        clauses,
+                    )
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// One part of every function `tables` names.
+fn project(
+    tables: &[Vec<CandidateShape<Declared>>],
+    part: fn(&Declared) -> &String,
+) -> Vec<Vec<CandidateShape<String>>> {
+    let part = |function: &Declared| part(function).clone();
+    tables
+        .iter()
+        .map(|table| {
+            table
+                .iter()
+                .map(|(receiver, body, precondition, clauses)| {
+                    (
+                        receiver.clone(),
+                        part(body),
+                        precondition.as_ref().map(part),
+                        clauses.iter().map(part).collect(),
                     )
                 })
                 .collect()
@@ -834,8 +874,11 @@ fn ac5_extras(qualifier: &str) -> String {
 }
 
 /// FR-569-AC-5 (S-R): a clause on `Sub::size` joins `Sub.size`'s effective
-/// precondition as `Qs2 or Qs` with the own clause first, and S and D link
-/// the same dispatch tables and check the same types.
+/// precondition as `Qs2 or Qs` with the own clause first. S and D link
+/// dispatch tables with the same candidates, bodies and contributing clauses
+/// and check the same types. `Order.size`, whose one contributing clause is
+/// `Qs`, names its own effective-precondition function in S and `Qs`'s
+/// authored function in D.
 #[trace("FR-569-AC-5", "TC-1408")]
 #[test]
 fn the_source_and_model_twins_link_equal_tables_and_check_equal_types() {
@@ -855,45 +898,67 @@ fn the_source_and_model_twins_link_equal_tables_and_check_equal_types() {
     )
     .expect("the model twin checks");
 
-    // Dispatch tables: equal, with `Sub.size` carrying its own clause first.
-    let (source_tables, model_tables) = (tables(&source), tables(&model));
-    assert_eq!(source_tables, model_tables);
-    assert!(source_tables.iter().any(|table| {
-        table
-            .iter()
-            .all(|entry| entry.0 == "Order" || entry.0 == "Sub")
-    }));
-    let precondition_of = |graph: &CheckedGraph, name: &str| -> String {
-        let table = graph
-            .dispatch_tables()
-            .iter()
-            .find(|table| tables_receivers(table).iter().any(|r| r == "Sub"))
-            .expect("the size table");
-        let (_, candidate) = table
-            .entries()
-            .iter()
-            .find(|(receiver, _)| format!("{receiver:?}").contains(&format!("/{name}\"")))
-            .unwrap_or_else(|| panic!("{name} has an entry"));
-        let function = graph
-            .function_state(candidate.precondition.expect("an effective precondition"))
-            .expect("the precondition function");
-        let mut shape = String::new();
-        shape_of(function.body, &mut shape);
-        shape
+    // Dispatch tables, by what each named function declares. The one
+    // difference between the routes is `Order.size`'s effective precondition.
+    let expected = |order_precondition: &str| {
+        vec![vec![
+            (
+                "Order".to_owned(),
+                "ix://P/Order/size".to_owned(),
+                Some(order_precondition.to_owned()),
+                vec!["ix://P/Order/size.precondition".to_owned()],
+            ),
+            (
+                "Sub".to_owned(),
+                "ix://P/Sub/size".to_owned(),
+                Some("ix://P/Sub/size.precondition.effective".to_owned()),
+                vec![
+                    "ix://P/Order/size.precondition".to_owned(),
+                    "ix://P/Sub/size.precondition".to_owned(),
+                ],
+            ),
+        ]]
     };
-    // `Sub.size`'s effective precondition is `Qs2 or Qs`, the own clause
-    // first (`>= 1` is Qs2, `>= 0` is Qs); `Order.size`'s is `Qs` alone.
-    let sub = precondition_of(&source, "Sub");
-    assert!(sub.starts_with("Connective(Or"), "{sub}");
-    assert!(
-        sub.find("Integer(1)").unwrap() < sub.find("Integer(0)").unwrap(),
-        "Qs2 first: {sub}"
-    );
-    assert!(!precondition_of(&source, "Order").contains("Connective"));
-    assert_eq!(sub, precondition_of(&model, "Sub"));
+    let (source_tables, model_tables) = (tables(&source), tables(&model));
+    let name: fn(&Declared) -> &String = |function| &function.0;
     assert_eq!(
-        precondition_of(&source, "Order"),
-        precondition_of(&model, "Order")
+        project(&source_tables, name),
+        expected("ix://P/Order/size.precondition.effective")
+    );
+    assert_eq!(
+        project(&model_tables, name),
+        expected("ix://P/Order/size.precondition")
+    );
+    // Each named function has the same body on both routes.
+    let body: fn(&Declared) -> &String = |function| &function.1;
+    assert_eq!(project(&source_tables, body), project(&model_tables, body));
+    // The bodies are `C` (1) and `B` (7). `Sub.size`'s effective precondition
+    // is `Qs2 or Qs`, the own clause first (`>= 1` is Qs2, `>= 0` is Qs);
+    // `Order.size`'s is `Qs` alone, as is its one contributing clause.
+    let bodies = project(&source_tables, body);
+    let [order, sub] = &bodies[0][..] else {
+        panic!("two candidates: {bodies:?}");
+    };
+    assert!(order.1.contains("Integer(1)"), "C: {}", order.1);
+    assert!(sub.1.contains("Integer(7)"), "B: {}", sub.1);
+    let order_precondition = order.2.as_deref().expect("Order.size has one");
+    assert!(
+        order_precondition.contains("Integer(0)"),
+        "Qs: {order_precondition}"
+    );
+    assert!(
+        !order_precondition.contains("Connective"),
+        "{order_precondition}"
+    );
+    assert_eq!(order.3, [order_precondition]);
+    let sub_precondition = sub.2.as_deref().expect("Sub.size has one");
+    assert!(
+        sub_precondition.starts_with("Connective(Or"),
+        "{sub_precondition}"
+    );
+    assert!(
+        sub_precondition.find("Integer(1)").unwrap() < sub_precondition.find("Integer(0)").unwrap(),
+        "Qs2 first: {sub_precondition}"
     );
 
     // Checked types: equal on the two routes, and the expected ones.
@@ -1172,6 +1237,72 @@ fn a_source_population_is_visible_only_in_the_unit_that_declares_it() {
     let units = [("a", own.as_str()), ("b", stub.as_str())];
     finish(crate::model_operations::try_assemble_units(&units, &[]).expect("assembles"))
         .expect("the declaring unit sees its population");
+}
+
+/// FR-480's package namespace refuses repeated native declaration names
+/// across source units, so a scheme-less source population suffix is unique.
+#[trace("FR-480-AC-2")]
+#[test]
+fn source_populations_with_one_name_across_units_are_ambiguous() {
+    let first = format!("{UNIT_PROFILES}object First {{ population lamps; }}");
+    let second = format!("{UNIT_PROFILES}object Second {{ population lamps; }}");
+    let units = [("a", first.as_str()), ("b", second.as_str())];
+
+    match crate::model_operations::try_assemble_units(&units, &[]) {
+        Err(refusal) => {
+            assert_eq!(refusal.errors.len(), 2, "{refusal:?}");
+            assert!(
+                refusal.errors.iter().all(|error| {
+                    matches!(
+                        &error.cause,
+                        AssemblyCause::AmbiguousTypeName {
+                            name,
+                            candidates,
+                            ..
+                        } if name == "lamps" && candidates.len() == 2
+                    )
+                }),
+                "a duplicate source population name must be ambiguous: {refusal:?}"
+            );
+            let mut observed_spans: Vec<_> = refusal
+                .errors
+                .iter()
+                .map(|error| (error.span.start, error.span.end))
+                .collect();
+            observed_spans.sort_unstable();
+            let mut declaration_spans: Vec<_> = [first.as_str(), second.as_str()]
+                .into_iter()
+                .map(|unit| {
+                    let source = format!("language \"ix:native\" edition \"1-draft\";\n{unit}\n");
+                    let start = source.find("lamps").expect("each unit declares lamps");
+                    (start, start + "lamps".len())
+                })
+                .collect();
+            declaration_spans.sort_unstable();
+            assert_eq!(
+                observed_spans, declaration_spans,
+                "the ambiguity names the lamps declaration in test:a and test:b"
+            );
+        }
+        Ok(declarations) => {
+            let refusals = finish(declarations)
+                .expect_err("two source units cannot admit the same population name");
+            assert!(
+                refusals.iter().any(|refusal| {
+                    refusal.cause.code() == Code::AmbiguousDeclaration
+                        && refusal.cause.catalog_code().is_some_and(|catalog| {
+                            catalog.cause() == "ambiguous-name"
+                        })
+                        && matches!(&*refusal.cause, CheckCause::AmbiguousName { name, .. } if name == "lamps")
+                }),
+                "the duplicate source population name must be ambiguous: {refusals:?}"
+            );
+            let rendered = format!("{refusals:?}");
+            assert!(rendered.contains("lamps"), "{rendered}");
+            assert!(rendered.contains("test:a"), "{rendered}");
+            assert!(rendered.contains("test:b"), "{rendered}");
+        }
+    }
 }
 
 const UNIT_TEMPORAL_PROFILE: &str = "profile t = \"filament.temporal.infinite-trace/v1\";\n";
@@ -1492,12 +1623,14 @@ fn assemble_two_units(
     b: &str,
     models: Vec<fsl_semantics::model::intake::SelectedModel>,
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use fsl_semantics::check::AssemblyLimits;
     let units: Vec<_> = [("a", a), ("b", b)]
         .iter()
         .map(|(identity, text)| {
             let source = format!("{HEADER}{text}\n");
             let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 fsl_foundation::SourceIdentity::new("test", *identity),
                 "unit.native",
                 source.as_bytes(),
@@ -1534,9 +1667,8 @@ fn selected_as_m(package: DomainPackage) -> fsl_semantics::model::intake::Select
 /// A second domain package, `test/other`, whose `Total` is a different
 /// declaration from fixture D's.
 fn other_package() -> DomainPackage {
-    use fsl_semantics::model::domain_package::{
-        DomainPackageRecord, DomainPackageRef, ScalarTypeRecord,
-    };
+    use filament_checked::model::domain_package::DomainPackageRef;
+    use fsl_semantics::model::domain_package::{DomainPackageRecord, ScalarTypeRecord};
     DomainPackage::new(
         DomainPackageRef {
             identity: "test/other".to_owned(),
@@ -2147,7 +2279,7 @@ fn a_source_object_type_name_times_the_source_model() {
 #[trace("FR-230-AC-65", "TC-2361")]
 #[test]
 fn a_selected_models_dense_time_does_not_time_source_clocks() {
-    use fsl_semantics::model::domain_package::DomainPackageRef;
+    use filament_checked::model::domain_package::DomainPackageRef;
     let package = DomainPackage::new(
         DomainPackageRef {
             identity: "test/orders".to_owned(),
@@ -2206,8 +2338,9 @@ fn a_population_prints_only_its_identity_form() {
 #[trace("FR-088-AC-13", "TC-2360", "TC-260")]
 #[test]
 fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::domain_package::{
-        DomainPackageRecord, DomainPackageRef, NativeValueType, RecordValueTypeRecord, ValueTypeRef,
+        DomainPackageRecord, NativeValueType, RecordValueTypeRecord, ValueTypeRef,
     };
     use fsl_semantics::model::spelling::{fsl_spelling, MemberSlot};
     let text = "type Money = Decimal[0, 100; 2, 2; exact];\n\

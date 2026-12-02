@@ -14,16 +14,15 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_exact::{Cancel, Integer};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     TaskAutomaton, TaskProductSystem, TimedSystem, DEFAULT_MAX_CLOCKS,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     check_zone_certificate, explore_task_product, recomputed_member, CertEdge, CertNode,
-    CertificateCheckLimits, CertificateItem, CertificateLocus, CertificateMember, CertificateRule,
-    CertifiedItem, DivergenceWitness, DivergentTarget, QuotientIdentity, QuotientStop,
-    TaskProductQuotient, Zone, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateRequest,
-    ZoneCertificateVerdict,
+    CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRule, CertifiedItem,
+    DivergenceWitness, DivergentTarget, QuotientIdentity, QuotientStop, TaskProductQuotient, Zone,
+    ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use ix_trace_rs::trace;
 
@@ -327,7 +326,8 @@ fn verdict_with(
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>> {
     check_zone_certificate(
         ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::Schedulability {
@@ -335,7 +335,6 @@ fn verdict_with(
             },
         },
         &certificate.obligation,
-        |obligation: &OccurrenceKey| CertificateItem::Schedulability(obligation),
         certificate,
         limits,
         cancel,
@@ -475,7 +474,7 @@ fn a_member_that_differs_from_its_recomputation_is_malformed() {
             "SFp",
             Box::new(|c| {
                 let row = &mut c.task_product.as_mut().unwrap().queue_bounds[0];
-                row.work_lower = crate::zone_search::exact(1, 4000);
+                row.work_lower = crate::zone_support::exact(1, 4000);
             }),
         ),
         (
@@ -612,7 +611,10 @@ fn the_certificate_is_the_reachable_closure() {
         rejected(extra),
         (
             CertificateRule::ExtraEdge,
-            CertificateLocus::ZoneEdge { edge: count as u64 }
+            CertificateLocus::ZoneEdge {
+                edge: count as u64,
+                verdict: None
+            }
         )
     );
     let nodes = built.certificate.nodes.len();
@@ -971,7 +973,7 @@ fn no_release_certificate(world: &World, claim_name: &str) -> Certificate {
     let product = TaskProductSystem::new(timed, claim_name).expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     let (location, _) = automaton.initial().expect("initial").remove(0);
-    let rows = fsl_replay::TaskQueueBound::from_checked_task_set(product.plan().task_set)
+    let rows = fsl_replay::TaskQueueBound::from_evaluator_task_set(product.plan().task_set)
         .expect("queue bounds");
     let source_clocks = automaton.source_clocks();
     let dim = source_clocks + 1;

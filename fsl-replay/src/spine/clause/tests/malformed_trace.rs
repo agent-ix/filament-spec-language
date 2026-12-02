@@ -6,17 +6,18 @@ use super::temporal::{finite, item_json, lasso, report, Unit};
 use super::*;
 use crate::proof_result::SettlementBasis;
 use crate::spine::ClauseRunReport;
+use fsl_semantics::check::Edge;
 
 #[trace("FR-286-AC-9")]
 #[test]
 fn timed_clause_over_snapshots_has_a_specific_item_message() {
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
-    use fsl_semantics::check::{CheckCause, CheckRefusal, TemporalCause};
+    use fsl_semantics::check::{CheckCause, SemanticCheckRefusal, TemporalCause};
 
     let refusal = CompileRefusal::Check {
-        refusals: vec![CheckRefusal {
+        refusals: vec![SemanticCheckRefusal {
             location: ExpressionLocation::root(ExpressionOwner::Expression),
-            cause: Box::new(CheckCause::Temporal(Box::new(
+            cause: Box::new(CheckCause::Temporal(Edge::new(
                 TemporalCause::TimedTraceSubject {
                     span: fsl_foundation::Span { start: 0, end: 1 },
                 },
@@ -25,6 +26,7 @@ fn timed_clause_over_snapshots_has_a_specific_item_message() {
         region: None,
     };
     let report = ClauseRunReport {
+        binding: None,
         basis: SettlementBasis::Unavailable,
         witness: None,
         state_clause_counterexample: None,

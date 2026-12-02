@@ -5,9 +5,10 @@ use filament_checked::key::DeclarationKey;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
 use filament_exact::{Cancel, Integer, Value};
 use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
-    analyze, analyze_item, AnalyzeLimits, AnalyzeRequest, ClaimItem, Diagnostic, Engines,
-    ItemCounterexample, ItemForm, ItemOptions, NegotiatedItem, Payload, ProbabilisticItem,
+    analyze, analyze_item, AnalyzeLimits, AnalyzeRequest, ClaimItem, DeadlineSupply, Diagnostic,
+    Engines, ItemCounterexample, ItemForm, ItemOptions, NegotiatedItem, Payload, ProbabilisticItem,
     ProbabilisticLimits, SourceProvision, SubjectBinding, TemporalItem,
 };
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
@@ -19,7 +20,6 @@ use fsl_eval::execution::{
 use fsl_eval::simulation::model::PopulationUniverse;
 use fsl_eval::value::QualifiedName;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_replay::backends::run_with_backends;
 use fsl_replay::spine::{
@@ -37,6 +37,7 @@ use fsl_route::{Candidate, EvidenceKind, Registry};
 use fsl_semantics::check::{Capability, NegotiationOutcome};
 use fsl_semantics::model::intake::{package_input, PackageInput};
 use fsl_semantics::model::observation::{document_reference, DocumentProvision, DocumentRef};
+use ix_trace_rs::implements;
 
 use crate::fault_backend::FaultInjectingBackend;
 use crate::matrix::{
@@ -357,6 +358,7 @@ impl Prepared {
 }
 
 /// `check` or `package` over the case's unit.
+#[implements("FR-565-AC-2")]
 fn front_end(
     input: &FrontEndInput,
     packaged: bool,
@@ -380,7 +382,14 @@ fn front_end(
             &checked,
         ))));
     }
-    let (checked, _) = prepared.checked()?;
+    let checked = match prepared.check(defaults, &Cancel::new()) {
+        Ok(checked) => checked.into_value(),
+        Err(failure) => {
+            return Ok(Report::Document(Box::new(OutcomeDocument::from_package(
+                &Err(failure),
+            ))));
+        }
+    };
     let limits = match input.limit {
         FrontEndLimit::OutputBytes(bytes) => PackageLimits::default().with_output_bytes(bytes),
         FrontEndLimit::Default | FrontEndLimit::S3Nodes(_) => PackageLimits::default(),
@@ -626,7 +635,7 @@ impl Subject {
                     method: Some(fsl_replay::statistical::StatisticalMethod::Okamoto),
                     seed: Some(parameters.statistical_seed),
                     sampler: Some(
-                        fsl_foundation::selection::DefinitionRef::new(
+                        filament_semantic_value::selection::DefinitionRef::new(
                             parameters.sampler.0,
                             parameters.sampler.1,
                         )
@@ -748,11 +757,13 @@ fn run_analyze(
                 binding: subject.binding(),
                 items: vec![subject.work(item)?],
                 provision: subject.provision(),
+                certification: Default::default(),
+                invocation: None,
             };
             let limits = AnalyzeLimits {
                 accounting: parameters.accounting,
                 deadline: *deadline,
-                ..AnalyzeLimits::unbounded()
+                ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
             };
             match analyze(
                 subject.checked.package(),
@@ -834,7 +845,7 @@ fn run_prove(
             let subject = Subject::new(subject, parameters)?;
             let limits = AnalyzeLimits {
                 accounting: parameters.accounting,
-                ..AnalyzeLimits::unbounded()
+                ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
             };
             let records = provider::run(
                 subject.checked.package(),
@@ -844,6 +855,7 @@ fn run_prove(
                 engines,
                 &limits,
                 cancel,
+                Default::default(),
             );
             let [record] = <[TerminalRecord; 1]>::try_from(records.records)
                 .map_err(|_| CaseError::at(CaseStage::Document))?;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-300: static model-expression decisions under the enclosing S3 context.
 
+use crate::check::Edge;
 use filament_checked::node::NodeKind;
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, IllTypedCause, Presence, ValueType,
@@ -10,12 +11,15 @@ use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_forms::{ClauseKind, TypeForm};
 use fsl_foundation::diagnostic::{StageFailure, Staged};
+use ix_trace_rs::implements;
 
 use super::check::Scope;
 use super::check::UntypedKind;
 use super::ir::{Node, NodeId};
 use super::navigation::Navigable;
-use super::refusal::{AmbiguousMember, CheckCause, CheckRefusal, KeyFault, MemberCandidate};
+use super::refusal::{
+    AmbiguousMember, CheckCause, KeyFault, MemberCandidate, SemanticCheckRefusal,
+};
 use crate::family::{CheckContext, CheckOutcome, FamilyContract, FamilyKind};
 
 /// A located refusal attributed to the model form that produced it.
@@ -23,6 +27,9 @@ use crate::family::{CheckContext, CheckOutcome, FamilyContract, FamilyKind};
 pub struct StateModelRefusal {
     /// The original static question's typed cause, retaining its raw vocabulary.
     pub cause: CheckCause,
+    /// An absent dereferenced model field is classified as a missing name;
+    /// other unknown model members are typing mismatches.
+    pub absent_dereferenced_model_field: bool,
     /// For a call that found no dispatch operation: the receiver's static
     /// type, which the missing operation's family is looked up by (FR-302).
     pub receiver: Option<filament_exact::EffectiveId>,
@@ -34,11 +41,59 @@ impl StateModelRefusal {
         FamilyKind::StateModel
     }
 
+    /// The one decision table of this refusal: the code and cause tag it
+    /// decides itself, or `None` to take the wrapped cause's own.
+    fn decided(&self) -> Option<(fsl_foundation::diagnostic::Code, &'static str)> {
+        use fsl_foundation::diagnostic::Code;
+        match (&self.cause, self.absent_dereferenced_model_field) {
+            (CheckCause::UnknownField { .. }, true) => {
+                Some((Code::MissingDeclaration, "missing-name"))
+            }
+            (CheckCause::UnknownField { .. }, false) => Some((Code::IllTyped, "type-mismatch")),
+            _ => None,
+        }
+    }
+
+    /// The diagnostic code for the wrapped cause and its owning model field.
+    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
+    pub fn code(&self) -> fsl_foundation::diagnostic::Code {
+        self.decided()
+            .map_or_else(|| self.cause.code(), |(code, _)| code)
+    }
+
+    /// One hand-over of [`CheckCause::code`]: the wrapped cause, or the code
+    /// this refusal decides itself.
+    pub(super) fn code_step(&self) -> super::refusal::Step<'_, fsl_foundation::diagnostic::Code> {
+        use super::refusal::Step;
+        match self.decided() {
+            Some((code, _)) => Step::Done(code),
+            None => Step::Next(&self.cause),
+        }
+    }
+
+    /// One hand-over of [`CheckCause::cause`].
+    pub(super) fn cause_step(&self) -> super::refusal::TagStep<'_> {
+        use super::refusal::TagStep;
+        match self.decided() {
+            Some((_, tag)) => TagStep::Done(Some(tag)),
+            None => TagStep::Next(&self.cause),
+        }
+    }
+
+    /// The diagnostic cause tag, when this refusal has one.
+    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
+    pub fn cause_tag(&self) -> Option<&'static str> {
+        self.decided()
+            .map_or_else(|| self.cause.cause(), |(_, tag)| Some(tag))
+    }
+
     /// The published code and cause, attributed only when rendered.
+    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
     pub fn catalog_code(&self) -> Option<CatalogCode> {
+        let code = self.code();
+        let cause = self.cause_tag()?;
         Some(
-            CatalogCode::new(self.cause.code().as_str(), self.cause.cause()?)
-                .with_prefix(self.family().catalog_code_prefix()),
+            CatalogCode::new(code.as_str(), cause).with_prefix(self.family().catalog_code_prefix()),
         )
     }
 }
@@ -121,8 +176,8 @@ fn untyped_cause(untyped: &super::check::UntypedMember) -> CheckCause {
     }))
 }
 
-pub(crate) fn fault(location: &Location) -> CheckRefusal {
-    CheckRefusal {
+pub(crate) fn fault(location: &Location) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
         location: location.clone(),
         cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
             InternalFault::new("S3", "state-model-check-result-shape"),
@@ -218,22 +273,32 @@ pub(crate) struct StateModelFamily;
 impl FamilyContract for StateModelFamily {
     type Form = Request;
     type Checked = Checked;
-    type Cause = CheckRefusal;
+    type Cause = SemanticCheckRefusal;
     type Declarations<'a> = Scope;
     type Claim = ();
 
     #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
     fn check<'a>(
         request: &Request,
         cx: &mut CheckContext<'a, Scope>,
-    ) -> CheckOutcome<Checked, CheckRefusal> {
+    ) -> CheckOutcome<Checked, SemanticCheckRefusal> {
         let scope = cx.declarations();
         let source_owner = cx.source_owner().cloned();
         let location = &request.location;
-        let refuse = |at: &Location, cause| CheckRefusal {
+        let refuse = |at: &Location, cause| SemanticCheckRefusal {
             location: at.clone(),
-            cause: Box::new(CheckCause::StateModel(Box::new(StateModelRefusal {
+            cause: Box::new(CheckCause::StateModel(Edge::new(StateModelRefusal {
                 cause,
+                absent_dereferenced_model_field: false,
+                receiver: None,
+            }))),
+        };
+        let refuse_absent_dereferenced_model_field = |at: &Location, cause| SemanticCheckRefusal {
+            location: at.clone(),
+            cause: Box::new(CheckCause::StateModel(Edge::new(StateModelRefusal {
+                cause,
+                absent_dereferenced_model_field: true,
                 receiver: None,
             }))),
         };
@@ -254,7 +319,7 @@ impl FamilyContract for StateModelFamily {
                 binder_annotation: None,
             }))
         };
-        let checked = (|| -> Result<Checked, CheckRefusal> {
+        let checked = (|| -> Result<Checked, SemanticCheckRefusal> {
             Ok(match &request.form {
                 Form::Target(form) => {
                     let value_type = super::type_form::resolve_type_form(
@@ -298,26 +363,36 @@ impl FamilyContract for StateModelFamily {
                         }
                         (None, []) => {
                             // FR-056-AC-43: a field declared with no checked
-                            // type is refused where it is used.
-                            return Err(
-                                match scope.untyped_member(object, field, UntypedKind::Field) {
-                                    Some(untyped) => refuse(location, untyped_cause(untyped)),
-                                    None => refuse(
-                                        location,
-                                        CheckCause::UnknownField {
-                                            owner: object
-                                                .original()
-                                                .node()
-                                                .rsplit('/')
-                                                .next()
-                                                .unwrap_or(object.original().node())
-                                                .into(),
-                                            field: field.as_str().into(),
-                                            span: *member_span,
-                                        },
-                                    ),
-                                },
-                            );
+                            // type is refused where it is used. Preserve owner,
+                            // spelling and token span for an absent model field;
+                            // StateModel catalog attribution classifies it as a
+                            // missing declaration (FR-363-AC-9).
+                            if let Some(untyped) =
+                                scope.untyped_member(object, field, UntypedKind::Field)
+                            {
+                                return Err(refuse(location, untyped_cause(untyped)));
+                            }
+                            let owner = scope
+                                .object_type_name(source_owner.as_ref(), object)
+                                .ok_or_else(|| fault(location))?;
+                            let unknown_field = CheckCause::UnknownField {
+                                owner: owner.into(),
+                                field: field.as_str().into(),
+                                span: *member_span,
+                            };
+                            if *derefed
+                                && !scope.relationships().declares_role_for(
+                                    scope.types(),
+                                    object.clone(),
+                                    field,
+                                )
+                            {
+                                return Err(refuse_absent_dereferenced_model_field(
+                                    location,
+                                    unknown_field,
+                                ));
+                            }
+                            return Err(refuse(location, unknown_field));
                         }
                         (Some(_), []) if !*field_reads => return Err(mismatch(location)),
                         (Some(attribute), []) => {
@@ -611,15 +686,15 @@ impl FamilyContract for StateModelFamily {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
-    use crate::check::DispatchOperation;
     use crate::check::family::fixtures::{empty_scope, root_location};
+    use crate::check::DispatchOperation;
     use crate::family::{DiagnosticSink, ScopeStack, StageLimits};
     use ix_trace_rs::trace;
 
-    fn check_dispatch_arity(arity: usize) -> Result<Checked, CheckRefusal> {
+    fn check_dispatch_arity(arity: usize) -> Result<Checked, SemanticCheckRefusal> {
         let mut scope = empty_scope();
         let receiver = filament_exact::EffectiveId::new(
             None,
@@ -738,11 +813,9 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].message, "existing diagnostic");
         assert_eq!(entries[1].scope, "enclosing");
-        assert!(
-            entries[1]
-                .message
-                .contains("node limit=37, meter admissions=3")
-        );
+        assert!(entries[1]
+            .message
+            .contains("node limit=37, meter admissions=3"));
         assert_eq!(scopes.path(), "enclosing");
     }
 

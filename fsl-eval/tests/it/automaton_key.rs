@@ -15,13 +15,13 @@
 //! refused until the spec rulings R-5 and R-2.
 
 use filament_exact::{Origin, Role};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     Atom, BuchiPhase, BuchiState, BuchiStates, Configuration, ContextActivation, DistanceBucket,
     HistoryOperand, KeyRefusal, Letter, Monitor, Obligation, Occurrence, PastMemory, PastOperator,
     Polarity, SafetyState, SafetyStates, SafetyTranslation, StateContext, SubjectKind,
     TranslationRefusal, Window,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_semantics::check::ProtocolNodeId;
 use ix_trace_rs::trace;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1404,7 +1404,11 @@ fn reached_on_each_tp3_monitor_states_resolve_to_fr338_keys() {
         let mut reached = BTreeSet::new();
         let mut distinct = BTreeSet::new();
         let mut pending: Vec<_> = (0..4)
-            .map(|bits| monitor.step(initial, Letter::from_bits(bits)).expect("steps"))
+            .map(|bits| {
+                monitor
+                    .step(initial, Letter::from_bits(bits))
+                    .expect("steps")
+            })
             .collect();
         while let Some(from) = pending.pop() {
             if !reached.insert(from) {
@@ -1412,7 +1416,9 @@ fn reached_on_each_tp3_monitor_states_resolve_to_fr338_keys() {
             }
             let configurations = monitor
                 .configurations(from, keys.max_key_bytes())
-                .unwrap_or_else(|error| panic!("{body}: the activation wrapper is no obligation: {error:?}"));
+                .unwrap_or_else(|error| {
+                    panic!("{body}: the activation wrapper is no obligation: {error:?}")
+                });
             let key = keys
                 .key(&configurations)
                 .unwrap_or_else(|error| panic!("{body} state {configurations:?}: {error}"));
@@ -1443,8 +1449,14 @@ fn reached_protocol_tp3_monitor_states_resolve_to_normal_form_keys() {
     for (activation, body) in [
         ("on origin", "holds(p) implies eventually[0,2] holds(q)"),
         ("on origin", "holds(p) implies eventually[1,2] holds(q)"),
-        ("on each (t: Counter)", "holds(p) implies eventually[0,2] holds(q)"),
-        ("on each (t: Counter)", "holds(p) implies eventually[1,2] holds(q)"),
+        (
+            "on each (t: Counter)",
+            "holds(p) implies eventually[0,2] holds(q)",
+        ),
+        (
+            "on each (t: Counter)",
+            "holds(p) implies eventually[1,2] holds(q)",
+        ),
     ] {
         let fixture = fixture(INFINITE, "c: Counter", activation, body);
         let context = StateContext::clause(&fixture.clause, occurrence(0), Vec::new());
@@ -1458,7 +1470,11 @@ fn reached_protocol_tp3_monitor_states_resolve_to_normal_form_keys() {
         // the unexpanded root of the pre-state is no key.
         let mut reached = BTreeSet::new();
         let mut pending: Vec<_> = (0..4)
-            .map(|bits| monitor.step(initial, Letter::from_bits(bits)).expect("steps"))
+            .map(|bits| {
+                monitor
+                    .step(initial, Letter::from_bits(bits))
+                    .expect("steps")
+            })
             .collect();
         while let Some(from) = pending.pop() {
             if !reached.insert(from) {
@@ -1467,11 +1483,12 @@ fn reached_protocol_tp3_monitor_states_resolve_to_normal_form_keys() {
             let configurations = monitor
                 .configurations(from, keys.max_key_bytes())
                 .unwrap_or_else(|error| panic!("{activation} {body}: {error:?}"));
-            let key = keys
-                .key(&configurations)
-                .unwrap_or_else(|error| panic!("{activation} {body} state {configurations:?}: {error}"));
-            keys.admit(key.as_bytes())
-                .unwrap_or_else(|error| panic!("{activation} {body}: the key is normal form: {error}"));
+            let key = keys.key(&configurations).unwrap_or_else(|error| {
+                panic!("{activation} {body} state {configurations:?}: {error}")
+            });
+            keys.admit(key.as_bytes()).unwrap_or_else(|error| {
+                panic!("{activation} {body}: the key is normal form: {error}")
+            });
             for bits in 0..4 {
                 pending.push(monitor.step(from, Letter::from_bits(bits)).expect("steps"));
             }
@@ -1941,7 +1958,7 @@ fn a_timed_clause_is_not_keyed() {
 fn a_model_subject_is_keyed_by_its_checked_property_form() {
     let keyed = |body: &str| {
         let model = crate::temporal_trace::modelled(body);
-        assert!(model.clause.property_form().is_some(), "{body}");
+        assert!(model.source_clause.property_form().is_some(), "{body}");
         let context = StateContext::clause(&model.clause, occurrence(0), Vec::new());
         (
             SafetyStates::clause(&model.clause, &context, SubjectKind::Ordinary).is_ok(),

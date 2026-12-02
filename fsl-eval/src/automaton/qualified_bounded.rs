@@ -3,7 +3,7 @@
 //! FR-338 owns the canonical representation; local numbering never enters it.
 
 use crate::simulation::model::encode::Enc;
-use fsl_semantics::check::{CheckedFormula, FormulaNodeId, TemporalProfile};
+use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
 
 use super::{
     translate_body, AutomatonError, AutomatonStateKey, BoundedKind, BoundedState,
@@ -97,7 +97,7 @@ impl QualifiedBoundedMonitor {
             .ok_or(AutomatonError::Invariant {
                 invariant: "qualified-bounded-viable-root",
             })?;
-        let bytes = fsl_foundation::IdentityLimits::default().input_bytes;
+        let bytes = filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes;
         if monitor.automaton().state_key(initial, bytes)?
             != expected.monitor.automaton().state_key(root, bytes)?
         {
@@ -148,6 +148,12 @@ impl QualifiedBoundedMonitor {
     /// The checked `holds` atom whose truth supplies each observation.
     pub fn atom(&self) -> FormulaNodeId {
         self.translation.atom()
+    }
+
+    /// The horizon: the last counted position the clause reads, so a state at
+    /// a position below it has its step read (ADR-018 UE-6, ADR-028 XV-8).
+    pub fn horizon(&self) -> u64 {
+        self.translation.horizon()
     }
 
     /// Canonical control before the first observation, for an undefined read.
@@ -222,7 +228,7 @@ impl QualifiedBoundedMonitor {
     /// binding, real remaining horizon and pending window debt.
     pub fn key(&self, state: StateId) -> Result<AutomatonStateKey, QualifiedBoundedError> {
         if self.nested_eventually_always {
-            return self.formula_state_key(state).map_err(Into::into);
+            return self.formula_state_key(state);
         }
         Ok(self.translation.key(self.state(state)?)?)
     }
@@ -274,7 +280,8 @@ impl QualifiedBoundedMonitor {
                     .automaton()
                     .state_key(
                         *member,
-                        fsl_foundation::IdentityLimits::default().input_bytes,
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                            .input_bytes,
                     )
                     .map(|key| Enc::text(String::from_utf8_lossy(key.as_bytes()).into_owned()))
             })
@@ -292,7 +299,7 @@ impl QualifiedBoundedMonitor {
         for member in members {
             let configuration = self.monitor.automaton().configuration(
                 *member,
-                fsl_foundation::IdentityLimits::default().input_bytes,
+                filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
             )?;
             let mut outer = 0_u64;
             let mut inner = 0_u64;

@@ -7,7 +7,7 @@
 
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -92,11 +92,8 @@ pub(super) fn subject_item<'a>(
     max_demand_points: u64,
 ) -> AnalyzeItem<'a> {
     item(request_index, move |cancel| {
-        let outcome = schedulability::analyze(
-            &subject,
-            &ScheduleLimits { max_demand_points },
-            cancel,
-        );
+        let outcome =
+            schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
         let value = fsl_replay::settle(&subject, &outcome, cancel);
         let miss = miss_wire(&name, &unit, &subject, &outcome);
         EngineReport::ClosedForm(Box::new(ClosedFormReport {

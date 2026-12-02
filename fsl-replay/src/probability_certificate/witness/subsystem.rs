@@ -4,18 +4,50 @@
 
 use super::*;
 use crate::probability_certificate::document::{long_run, refutation};
+use ix_trace_rs::implements;
 
 /// Bind the evidence to the checked claim, rebuild the workload- or
 /// scheduler-induced chain and check its certificate in the counterexample
 /// role. A token is minted only after the strict refutation comparison and a
 /// final cancellation poll.
+#[implements("FR-203-AC-32")]
 pub(super) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    if let Some(subsystem) = &witness.subsystem {
+        if super::super::document::general_long_run::owns(
+            subsystem.as_bytes(),
+            document_limits,
+            cancel,
+        )? {
+            return super::super::document::general_long_run::replay(
+                system,
+                witness,
+                document_limits,
+                cancel,
+                work,
+            );
+        }
+        if super::super::document::reset_long_run::owns(
+            subsystem.as_bytes(),
+            document_limits,
+            cancel,
+        )? {
+            return super::super::document::reset_long_run::replay(
+                system,
+                witness,
+                document_limits,
+                cancel,
+                work,
+            );
+        }
+    }
     let long_run_claim = matches!(claim.form, ProbForm::LongRunFraction { .. });
     let fair_minimum_ranked = !claim.fairness.is_empty()
         && matches!(claim.scheduler, ProbScheduler::Every)
@@ -86,7 +118,7 @@ pub(super) fn replay(
             }
         ))
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -96,15 +128,30 @@ pub(super) fn replay(
         .subsystem
         .as_ref()
         .ok_or(ProbabilityWitnessError::Refused)?;
-    let binding = claim_binding(system, claim)?;
-    let reference = binding.as_ref().map(|binding| &binding.reference);
-    if reference != witness.binding.as_ref() {
-        return Err(ProbabilityWitnessError::Refused);
-    }
-    let initials = system.initial();
-    let [initial] = initials.as_slice() else {
-        return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
+    let bindings = claim_bindings(system, claim)?;
+    let reference = match witness.binding.as_ref() {
+        Some(reference) => Some(
+            &bindings
+                .iter()
+                .find(|binding| &binding.reference == reference)
+                .ok_or(ProbabilityWitnessError::Refused)?
+                .reference,
+        ),
+        None if bindings.is_empty() => None,
+        None => return Err(ProbabilityWitnessError::Refused),
     };
+    let initials = system.initial();
+    if initials.is_empty() {
+        return Err(ExactProbabilityGraphError::NoInitialState.into());
+    }
+    let mut initial = None;
+    for candidate in &initials {
+        if key_of(system, reference, candidate, limits, cancel)? == witness.initial_key {
+            initial = Some(candidate);
+            break;
+        }
+    }
+    let initial = initial.ok_or(ProbabilityWitnessError::Refused)?;
     if key_of(system, reference, initial, limits, cancel)? != witness.initial_key
         || key_of(system, reference, &witness.initial, limits, cancel)? != witness.initial_key
         || initial.anchor() != witness.initial.anchor()
@@ -139,7 +186,11 @@ pub(super) fn replay(
         return Err(ProbabilityWitnessError::Refused);
     }
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let claims = system.input().probabilistic.claims();
+    let claims = system
+        .input()
+        .source_probabilistic
+        .ok_or(ProbabilityWitnessError::Refused)?
+        .claims();
     let member = |error| match error {
         ProbabilityDocumentError::MalformedMember(member)
         | ProbabilityDocumentError::MissingMember(member) => {
@@ -185,6 +236,7 @@ pub(super) fn replay(
             &long_run_rows,
             document_limits,
             cancel,
+            work,
         )
         .map_err(member)?
         {
@@ -193,7 +245,10 @@ pub(super) fn replay(
                 ExactProbabilityCertificateCheck::Rejected(rejection) => {
                     return Err(ProbabilityWitnessError::CertificateRejected(rejection));
                 }
-                ExactProbabilityCertificateCheck::AcceptedVacuous(_) => {
+                ExactProbabilityCertificateCheck::AcceptedVacuous(_)
+                | ExactProbabilityCertificateCheck::AcceptedInfinite(_)
+                | ExactProbabilityCertificateCheck::NoInitialState
+                | ExactProbabilityCertificateCheck::NoInstance => {
                     return Err(ProbabilityWitnessError::Refused);
                 }
             },
@@ -209,8 +264,10 @@ pub(super) fn replay(
             &witness.item,
             subsystem.as_bytes(),
             &rows,
+            witness.binding.as_ref(),
             document_limits,
             cancel,
+            work,
         )
         .map_err(member)?
         {
@@ -227,7 +284,7 @@ pub(super) fn replay(
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: witness.clone(),
-            mass: rational(1),
+            mass: Some(rational(1)),
             undefined: None,
         },
     )))

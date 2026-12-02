@@ -101,20 +101,50 @@ fn sampled_witnesses_repeat_under_one_seed() {
     let (first, second) = (analyze(&path), analyze(&path));
     let evidence = &first.item(0)["record"]["evidence"];
     assert_eq!(evidence, &second.item(0)["record"]["evidence"]);
-    let sampled = evidence["sampled"].as_array().expect("sampled witnesses");
-    assert_eq!(sampled.len(), 1, "{evidence}");
+    let source = &evidence["paths"][0]["source"];
+    assert_eq!(source["type"], "sampled", "{evidence}");
+    assert_eq!(source["seed"], "7", "{evidence}");
     assert!(
-        sampled[0]["source"]["trace_index"]
+        source["trace_index"]
             .as_str()
             .and_then(|index| index.parse::<u64>().ok())
             .is_some_and(|index| index < 3),
         "{evidence}"
     );
-    assert_eq!(evidence["sampled"][0]["source"]["type"], "sampled");
-    assert_eq!(evidence["sampled"][0]["source"]["seed"], "7");
     assert_eq!(first.item(0)["record"]["seed"], "7");
     assert_eq!(first.item(0)["record"]["witness_samples"], 3);
     assert_eq!(first.item(0)["request"]["temporal"]["witness_samples"], 3);
+}
+
+/// FSpec FR-393: the evidence of each state-graph item run under the default
+/// witness samples is a `GraphEvidence` of the published schema, a sampled
+/// witness carried as its path's `source`.
+#[trace("TC-1588", "FR-628-AC-3", "FSpec-FR-393-AC-2")]
+#[test]
+fn graph_evidence_under_the_default_witness_samples_validates() {
+    let run = run(
+        "sg-default-samples-schema",
+        json!([{"claim": "ReachThree"}, {"claim": "NeverAbove"},
+            {"claim": "BackToZero"}]),
+    );
+    let compiled = crate::provider_schema_support::provider_definition("GraphEvidence");
+    let proved = run.item(0);
+    assert_eq!(label(&proved), "proved", "{proved}");
+    let evidence = &proved["record"]["evidence"];
+    assert_eq!(
+        evidence["paths"][0]["source"]["type"], "sampled",
+        "{evidence}"
+    );
+    crate::provider_schema_support::assert_valid(&compiled, evidence, "the witness evidence");
+    for index in [1, 2] {
+        let refuted = run.item(index);
+        assert_eq!(label(&refuted), "refuted", "{refuted}");
+        crate::provider_schema_support::assert_valid(
+            &compiled,
+            &refuted["counterexample"],
+            "the counterexample",
+        );
+    }
 }
 
 /// FR-628 "Refusals": `witness_samples` on a claim that is not `possible`
@@ -184,6 +214,41 @@ fn a_refuted_unique_path_claim_carries_two_distinct_replaying_paths() {
         "{counterexample}"
     );
     assert_eq!(item["replay"]["reproduced"], true, "{item}");
+}
+
+/// FSpec FR-393: every step of a graph counterexample, in a trap's stem and
+/// in both paths of a path pair, writes `post_state` as `{key}` and nothing
+/// else.
+#[trace("TC-1588", "FSpec-FR-393-AC-1")]
+#[test]
+fn graph_counterexample_steps_name_their_states_by_key_alone() {
+    let trap = run("sg-trap-keys", json!([{"claim": "BackToZero"}])).item(0);
+    let unique = analyze(&staying_counter_request(
+        &Workspace::new("sg-unique-keys"),
+        "unique path Twice using v over (c: M::Counter) \
+         from (c.value = 0) to (c.value = 3);\n",
+        json!([{"claim": "Twice"}]),
+    ))
+    .item(0);
+    assert_eq!(trap["counterexample"]["arm"], "trap", "{trap}");
+    assert_eq!(unique["counterexample"]["arm"], "path-pair", "{unique}");
+    let paths = [
+        &trap["counterexample"]["stem"],
+        &unique["counterexample"]["stem"],
+        &unique["counterexample"]["first"],
+        &unique["counterexample"]["second"],
+    ];
+    let mut checked = 0;
+    for path in paths {
+        // A path pair writes its paths as step lists or as `{steps}`.
+        let steps = path.as_array().or_else(|| path["steps"].as_array());
+        for step in steps.into_iter().flatten() {
+            let post = step["post_state"].as_object().expect("a state locus");
+            assert_eq!(post.keys().collect::<Vec<_>>(), ["key"], "{step}");
+            checked += 1;
+        }
+    }
+    assert!(checked >= 3, "{trap}\n{unique}");
 }
 
 /// FSpec FR-390: negotiation routes a state-graph item only to a backend whose

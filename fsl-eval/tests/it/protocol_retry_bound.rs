@@ -64,6 +64,16 @@ fn fixture_with_recovery_predicate(bound: u64, recovery_predicate: Option<&str>)
 }
 
 fn fixture_for_template(bound: u64, recovery_predicate: Option<&str>, template: &str) -> Fixture {
+    fixture_for_template_with_event(bound, recovery_predicate, template, false)
+}
+
+fn fixture_for_template_with_event(
+    bound: u64,
+    recovery_predicate: Option<&str>,
+    template: &str,
+    targeted_event: bool,
+) -> Fixture {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let recovery_view = recovery_predicate.is_some();
     let mut domain = tc1070::document();
     let total = domain["types"]
@@ -240,7 +250,16 @@ fn fixture_for_template(bound: u64, recovery_predicate: Option<&str>, template: 
         "Partial" => source.replace_range(refund..partial, ""),
         _ => panic!("unknown fixture template {template}"),
     }
+    if targeted_event {
+        source = source.replace("    commit Committed by Service", &format!(
+            "    event Targeted by Service for {template} as (signal: Boolean) {{ true }};\n    commit Committed by Service"
+        )).replace(
+            "finish Closed as (closed: Boolean) { true }",
+            "finish Closed as (closed: Boolean) { closed }",
+        );
+    }
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("qsl-1757", "unit.native"),
         "unit.native",
         source.as_bytes(),
@@ -307,7 +326,7 @@ fn fixture_for_template(bound: u64, recovery_predicate: Option<&str>, template: 
     }
 }
 
-fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
+fn subject(fixture: &Fixture) -> ProtocolSubject<'_> {
     let population = filament_checked::key::DeclarationKey {
         package: tc1070::model::PACKAGE.to_owned(),
         node: tc1070::model::id("nodes"),
@@ -329,13 +348,12 @@ fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
         },
         meter: METER,
     };
-    let model = ModelSystem::new(request.clone()).expect("model subject built");
     let protocol = fixture
         .package
         .graph()
         .protocol("Refunds")
         .expect("checked protocol");
-    let subject = ProtocolSubject {
+    ProtocolSubject {
         model: ModelSubject {
             simulation: request,
             proof_bounds: Vec::new(),
@@ -351,8 +369,134 @@ fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
         }],
         capacities: Vec::new(),
         memory: ResolvedMemory::resolve(protocol, &[]).expect("sc memory selected"),
-    };
+    }
+}
+
+fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
+    let subject = subject(fixture);
+    let model = ModelSystem::new(subject.model.simulation.clone()).expect("model subject built");
     ProtocolSystem::new(model, &subject, Sc).expect("protocol subject built")
+}
+
+/// The package adapter executes the same retry histories, records and
+/// transition footprints as the shared source compensation engine.
+#[test]
+#[trace("FR-1048-AC-2", "FR-1048-AC-3", "TC-3215")]
+fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_source() {
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+
+    let fixture = fixture_for_template_with_event(2, None, "Refund", true);
+    let source = system(&fixture);
+    let emission = fsl_package::emit_checked(&fixture.package, EmitLimits::fixture())
+        .expect("the checked protocol emits");
+    let read = fsl_package::read_evaluation_emission(
+        &fixture.package,
+        &emission,
+        fsl_semantics::library::LibraryName::new("qsl-1757").expect("library name"),
+        &fixture.packages,
+        V2ReadLimits::fixture(),
+        EmitLimits::fixture(),
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("the authentic package admits");
+    let budget = || V2ReadLimits::fixture().native_join_budget();
+    let identities = emission
+        .identity_rows(read.admitted(), &mut budget())
+        .expect("identity witness");
+    let equality = emission
+        .equality_witness(read.admitted(), &mut budget())
+        .expect("equality witness");
+    let bare = BarePackage::new(read.admitted())
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget(),
+        )
+        .expect("the selected witnesses admit");
+    let input = PackageModelInput::of(
+        &bare,
+        &fixture.packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("package model input");
+    let mut native = subject(&fixture);
+    native.model.simulation.input = input.input();
+    native.memory = ResolvedMemory::resolve_package(
+        &bare
+            .protocol_execution_named("Refunds")
+            .expect("protocol projection")
+            .expect("Refunds"),
+        &[],
+    )
+    .expect("native memory selection");
+    assert!(native.model.simulation.source_package().is_none());
+    let model = ModelSystem::new(native.model.simulation.clone()).expect("package model subject");
+    let package =
+        ProtocolSystem::new_package(model, &native, Sc).expect("package protocol subject");
+    let expected = complete_fixture_graph(&source);
+    let actual = complete_fixture_graph(&package);
+    assert!(actual.states.iter().flat_map(|state| &state.steps)
+        .any(|(step, _)| step.kind() == StepKind::Event && step.node() == Some("Main/Targeted")),
+        "the ordinary non-observe event-for executes against its retained template target");
+    assert_eq!(
+        maximum_attempts(&actual, "Refunds::Refund"),
+        2,
+        "both dispatches execute and no third is enabled"
+    );
+    for kind in [
+        StepKind::CAttempt,
+        StepKind::CFail,
+        StepKind::CTimeout,
+        StepKind::CEnd,
+        StepKind::CExpire,
+    ] {
+        assert!(
+            actual
+                .states
+                .iter()
+                .flat_map(|state| &state.steps)
+                .any(|(step, _)| step.kind() == kind),
+            "the package graph includes {kind:?}"
+        );
+    }
+    let graph = |system: &ProtocolSystem<'_, Sc>,
+                 reachable: &fsl_eval::simulation::protocol::Reachable<Sc>| {
+        reachable
+            .states
+            .iter()
+            .map(|state| {
+                let live = state.state.as_ref().expect("the fixture retains states");
+                let mut edges = state
+                    .steps
+                    .iter()
+                    .map(|(transition, next)| {
+                        let id = serde_json::to_string(
+                            &fsl_eval::simulation::protocol::transition_json(transition)
+                                .expect("transition identity"),
+                        )
+                        .unwrap();
+                        let footprint = format!(
+                            "{:?}",
+                            system
+                                .footprint(live, transition)
+                                .expect("transition footprint")
+                        );
+                        (id, reachable.states[*next].key.clone(), footprint)
+                    })
+                    .collect::<Vec<_>>();
+                edges.sort();
+                (state.key.clone(), edges)
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(
+        graph(&source, &expected),
+        graph(&package, &actual),
+        "canonical states, binder lifetimes, transitions and footprints agree"
+    );
 }
 
 fn named_member<'a>(value: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
@@ -482,19 +626,24 @@ fn complete_fixture_graph(
         let key = system
             .canonical_state_key(&state)
             .expect("initial state key");
+        let reconstruction = system
+            .reconstruction(&state)
+            .expect("initial state reconstruction");
         key_bytes += key.as_bytes().len();
         assert!(key_bytes <= MAX_KEY_BYTES, "fixture key budget exceeded");
         known.insert(key.clone(), states.len());
         states.push(ReachedState {
-            state,
+            state: Some(state),
+            reconstruction,
             key,
             steps: Vec::new(),
+            parent: None,
         });
     }
     let mut at = 0;
     while at < states.len() {
         let expansion = system
-            .successors(&states[at].state)
+            .successors(states[at].state.as_ref().expect("fixture retains states"))
             .expect("fixture expands completely");
         for (transition, state) in expansion.successors {
             let key = system
@@ -508,10 +657,15 @@ fn complete_fixture_graph(
                 assert!(key_bytes <= MAX_KEY_BYTES, "fixture key budget exceeded");
                 let index = states.len();
                 known.insert(key.clone(), index);
+                let reconstruction = system
+                    .reconstruction(&state)
+                    .expect("successor state reconstruction");
                 states.push(ReachedState {
-                    state,
+                    state: Some(state),
+                    reconstruction,
                     key,
                     steps: Vec::new(),
+                    parent: None,
                 });
                 index
             };

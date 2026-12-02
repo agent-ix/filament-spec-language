@@ -193,12 +193,7 @@ impl Run<'_, '_> {
         root: ProductStateId,
         edges: &[&RetainedEdge<HyperTransition>],
     ) -> Result<Lifted, ModelCheckRefusal> {
-        let stored = |id: ProductStateId| {
-            run.graph
-                .state(id)
-                .map(|state| &state.state)
-                .ok_or_else(|| fault("a-path-runs-through-retained-states"))
-        };
+        let stored = |id: ProductStateId| run.state_at(id);
         let reorder = |state: &HyperState, positions: &[usize]| {
             HyperState::new(
                 through(&state.components, positions),
@@ -213,9 +208,14 @@ impl Run<'_, '_> {
         let mut steps = Vec::with_capacity(edges.len());
         for edge in edges {
             let target = stored(edge.target)?;
-            let slots = self.slots(&edge.permutation, target.components.len())?;
+            let permutation = run.graph.permutation(edge);
+            let transition = run
+                .graph
+                .transition(edge)
+                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
+            let slots = self.slots(&permutation, target.components.len())?;
             let step = self.renamed_step(
-                &HyperTransition(through(&edge.transition.0, &positions)),
+                &HyperTransition(through(&transition.0, &positions)),
                 &stored_keys.inverse(),
             )?;
             positions = positions
@@ -227,8 +227,8 @@ impl Run<'_, '_> {
                         .ok_or_else(|| fault("a-slot-for-every-component"))
                 })
                 .collect::<Result<_, _>>()?;
-            stored_keys = key_part(&edge.permutation).compose(&stored_keys);
-            let concrete = self.renamed(reorder(target, &positions), &stored_keys.inverse())?;
+            stored_keys = key_part(&permutation).compose(&stored_keys);
+            let concrete = self.renamed(reorder(&target, &positions), &stored_keys.inverse())?;
             steps.push((step, self.state_keys(&concrete)?));
             states.push(concrete);
         }
@@ -252,7 +252,11 @@ impl Run<'_, '_> {
         let mut once = identity.clone();
         let mut once_keys = Permutation::identity();
         for edge in edges {
-            let slots = self.slots(&edge.permutation, components)?;
+            let permutation = edge
+                .permutation
+                .clone()
+                .unwrap_or_else(Permutation::identity);
+            let slots = self.slots(&permutation, components)?;
             once = once
                 .iter()
                 .map(|from| {
@@ -262,7 +266,7 @@ impl Run<'_, '_> {
                         .ok_or_else(|| fault("a-slot-for-every-component"))
                 })
                 .collect::<Result<_, _>>()?;
-            once_keys = key_part(&edge.permutation).compose(&once_keys);
+            once_keys = key_part(&permutation).compose(&once_keys);
         }
         let mut repeats = 1;
         let mut composed = once.clone();

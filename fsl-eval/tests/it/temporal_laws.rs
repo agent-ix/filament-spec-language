@@ -10,7 +10,7 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{
-    EVENT, INFINITE, counter, counters, finite, fixture, lasso, outcome, violated,
+    counter, counters, finite, fixture, lasso, outcome, violated, EVENT, INFINITE,
 };
 
 /// The closed `Counter` trace with `c.level` 1, 1, 1 under event-position
@@ -148,6 +148,7 @@ fn the_derived_forms_carry_previous_next_and_weak_until() {
 /// The S1 diagnostics of a unit with one temporal clause whose formula is
 /// `body`, over a record with a field `next`.
 fn parse_diagnostics(body: &str) -> Vec<fsl_cst::CompleteDiagnostic> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -156,6 +157,7 @@ fn parse_diagnostics(body: &str) -> Vec<fsl_cst::CompleteDiagnostic> {
          temporal C using t0 over (c: Counter) clock \"events\" on origin {{ {body} }}\n"
     );
     fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -227,23 +229,27 @@ mod operator_laws {
     //! (`holds(c.level = 1)`, `holds(c.level = 2)`, `holds(c.level = 3)`, read by text, not by value);
     //! a trace is a vector of 3-bit valuations. Each law builds two clauses as source
     //! text, takes both through S1, S2, the assembler and the temporal check, and compares
-    //! the full `TemporalOutcome` (pending and undefined included) at every represented
-    //! position with `evaluate_at`. The profiles covered are event-position false-extension
-    //! (closed finite traces) and infinite-trace (finite prefixes and lassos). The
-    //! fixed-sample and timestamped finite-window profiles read their positions through
-    //! their own letters and are not covered here.
+    //! the full outcome (pending and undefined included) at every represented position.
+    //! The laws run under event-position, timestamped finite-window, and infinite-trace
+    //! profiles, including closed traces, finite prefixes and lassos where admitted.
+    use filament_checked::model::temporal::FormulaNodeId;
     use filament_exact::Meter;
     use fsl_eval::temporal::{
-        AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalOutcome,
-        TemporalPosition, TemporalRefusal, TemporalTrace, evaluate, evaluate_at,
+        evaluate, evaluate_at, evaluate_finite_window_at, AtomReading, CaptureReading, ClockCover,
+        LetterStop, LowerBoundary, ProgressClosure, ProgressCompleteness, TemporalLetters,
+        TemporalOutcome, TemporalPosition, TemporalRefusal, TemporalTrace, TimestampedObservation,
+        TimestampedTrace, Watermark, WindowCharge, WindowClock, WindowProgress, WindowUnit,
+        WindowVerdict,
     };
     use fsl_proptest_policy as prop;
-    use fsl_semantics::check::{FormulaNode, FormulaNodeId, SCALAR_LIMITS_UNLIMITED};
+    use fsl_semantics::check::{FormulaNode, SCALAR_LIMITS_UNLIMITED};
+    use ix_trace_rs::trace;
     use proptest::prelude::*;
 
-    use crate::temporal_trace::{EVENT, Fixture, INFINITE, fixture};
+    use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};
 
     const OVER: &str = "c: Counter";
+    const FINITE_WINDOW: &str = "filament.temporal.timestamped-event.finite-window/v1";
 
     /// An interval `[low, high]`; `high == None` is `[low, *]`.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -354,6 +360,8 @@ mod operator_laws {
     enum Shape {
         /// Event-position false-extension over a closed finite trace.
         Closed,
+        /// Timestamped finite-window evaluation over a closed trace.
+        FiniteWindow,
         /// Infinite-trace over a finite prefix.
         Prefix,
         /// Infinite-trace over a lasso.
@@ -364,11 +372,12 @@ mod operator_laws {
         fn profile(self) -> &'static str {
             match self {
                 Self::Closed => EVENT,
+                Self::FiniteWindow => FINITE_WINDOW,
                 Self::Prefix | Self::Lasso => INFINITE,
             }
         }
         fn open_spans(self) -> bool {
-            self != Self::Closed
+            matches!(self, Self::Prefix | Self::Lasso)
         }
     }
 
@@ -423,7 +432,9 @@ mod operator_laws {
         fn trace(&self) -> TemporalTrace {
             let len = self.valuations.len() as u64;
             match self.shape {
-                Shape::Closed | Shape::Prefix => TemporalTrace::Finite { len },
+                Shape::Closed | Shape::FiniteWindow | Shape::Prefix => {
+                    TemporalTrace::Finite { len }
+                }
                 Shape::Lasso => TemporalTrace::Lasso {
                     prefix: self.prefix as u64,
                     loop_len: len - self.prefix as u64,
@@ -449,10 +460,37 @@ mod operator_laws {
             .boxed()
     }
 
+    /// The same generated case is evaluated under every profile and trace
+    /// shape that admits it. The formulas stay bounded so the timestamped
+    /// finite-window profile can read them too.
+    fn law_inputs() -> impl Strategy<Value = (Run, F, F, Span)> {
+        runs().prop_flat_map(|run| (Just(run), formula(false), formula(false), span(false)))
+    }
+
+    fn each_profile_shape(
+        run: &Run,
+        mut law: impl FnMut(&Run) -> Result<(), TestCaseError>,
+    ) -> Result<(), TestCaseError> {
+        for shape in [
+            Shape::Closed,
+            Shape::FiniteWindow,
+            Shape::Prefix,
+            Shape::Lasso,
+        ] {
+            let run = Run {
+                shape,
+                ..run.clone()
+            };
+            law(&run)?;
+        }
+        Ok(())
+    }
+
     /// A letter that reads each atom's bit of the position's valuation.
     struct Bits<'a> {
         fixture: &'a Fixture,
         valuations: &'a [u8],
+        atom_reads: usize,
     }
 
     impl TemporalLetters for Bits<'_> {
@@ -462,8 +500,13 @@ mod operator_laws {
             position: TemporalPosition,
             _meter: &mut Meter,
         ) -> Result<AtomReading, LetterStop> {
-            let Some(FormulaNode::Holds { span }) =
-                self.fixture.clause.formula().nodes().get(atom.index())
+            self.atom_reads += 1;
+            let Some(FormulaNode::Holds { span }) = self
+                .fixture
+                .source_clause
+                .formula()
+                .nodes()
+                .get(atom.index())
             else {
                 panic!("the letter reads only holds atoms");
             };
@@ -505,7 +548,12 @@ mod operator_laws {
     }
 
     fn clause(run: &Run, body: &str) -> Fixture {
-        fixture(run.shape.profile(), OVER, "on origin", body)
+        let activation = if run.shape == Shape::FiniteWindow {
+            "on each (q: Counter)"
+        } else {
+            "on origin"
+        };
+        fixture(run.shape.profile(), OVER, activation, body)
     }
 
     /// The outcome of `fixture` at `position`, as a comparable string.
@@ -513,6 +561,7 @@ mod operator_laws {
         let mut letters = Bits {
             fixture,
             valuations: &run.valuations,
+            atom_reads: 0,
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_at(
@@ -524,6 +573,76 @@ mod operator_laws {
         )
     }
 
+    struct NoopWindowCharge;
+
+    impl WindowCharge for NoopWindowCharge {
+        fn charge(&mut self, _unit: WindowUnit) -> Result<(), filament_exact::Incomplete> {
+            Ok(())
+        }
+
+        fn aggregate_window_visit(
+            &mut self,
+            _meter: &mut Meter,
+        ) -> Result<(), filament_exact::Incomplete> {
+            Ok(())
+        }
+    }
+
+    /// Evaluate a timestamped finite-window clause at one generated position.
+    fn at_finite_window(
+        run: &Run,
+        fixture: &Fixture,
+        position: u64,
+    ) -> Result<WindowVerdict, TemporalRefusal> {
+        let last = u64::try_from(run.valuations.len() - 1).expect("a short trace");
+        let trace = TimestampedTrace::admit(
+            fixture.clause.name(),
+            WindowClock {
+                name: "events".to_owned(),
+                profile: FINITE_WINDOW.to_owned(),
+                unit: "ticks".to_owned(),
+                cover: ClockCover::Exact,
+            },
+            (0..run.valuations.len())
+                .map(|index| TimestampedObservation {
+                    stamp: u64::try_from(index).expect("a short trace"),
+                    order_key: None,
+                    observation: format!("position-{index}"),
+                })
+                .collect(),
+            WindowProgress {
+                watermark: Watermark::Inclusive(last),
+                completeness: ProgressCompleteness::Complete { through: last },
+                scope: ProgressClosure::Closed,
+                execution: ProgressClosure::Closed,
+                lower_boundary: LowerBoundary::AuthoritativeOrigin,
+            },
+        )?;
+        let mut letters = Bits {
+            fixture,
+            valuations: &run.valuations,
+            atom_reads: 0,
+        };
+        let mut units = NoopWindowCharge;
+        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        evaluate_finite_window_at(
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause),
+            &trace,
+            usize::try_from(position).expect("a short trace"),
+            &mut letters,
+            &mut units,
+            &mut meter,
+        )
+        .map(|evaluation| evaluation.verdict)
+    }
+
+    fn compare_at(run: &Run, fixture: &Fixture, position: u64) -> String {
+        if run.shape == Shape::FiniteWindow {
+            return format!("{:?}", at_finite_window(run, fixture, position));
+        }
+        show(&at(run, fixture, position))
+    }
+
     fn show(outcome: &Result<TemporalOutcome, TemporalRefusal>) -> String {
         format!("{outcome:?}")
     }
@@ -532,10 +651,10 @@ mod operator_laws {
     fn agree(run: &Run, left: &str, right: &str) -> Result<(), TestCaseError> {
         let (l, r) = (clause(run, left), clause(run, right));
         for position in 0..run.valuations.len() as u64 {
-            let (x, y) = (at(run, &l, position), at(run, &r, position));
+            let (x, y) = (compare_at(run, &l, position), compare_at(run, &r, position));
             prop_assert_eq!(
-                show(&x),
-                show(&y),
+                x,
+                y,
                 "at position {} on {:?} ({:?})\n  left:  {}\n  right: {}",
                 position,
                 run.valuations,
@@ -553,7 +672,7 @@ mod operator_laws {
         law: fn(&Run, &F, &F, Span) -> Result<(), TestCaseError>,
     ) {
         prop::run(name, prop::config(256), &strategy, |(run, x, y, i)| {
-            law(&run, &x, &y, i)
+            each_profile_shape(&run, |run| law(run, &x, &y, i))
         })
         .unwrap();
     }
@@ -718,6 +837,32 @@ mod operator_laws {
         }
     }
 
+    /// Move finite-window activation metadata when comparing a shifted
+    /// interval. The shifted formula is evaluated at the corresponding later
+    /// position; its pending deadline and all other outcome details stay exact.
+    fn shift_anchor(outcome: &str, from: u64, to: u64) -> String {
+        outcome.replace(
+            &format!("at: TemporalPosition({from})"),
+            &format!("at: TemporalPosition({to})"),
+        )
+    }
+
+    /// Rebase a previous-position result's activation and deadline metadata.
+    fn shift_past(outcome: &str, from: u64, to: u64) -> String {
+        let mut shifted = shift_anchor(outcome, from, to);
+        if let Some(start) = shifted.find("deadline: ") {
+            let value_start = start + "deadline: ".len();
+            let value_end = shifted[value_start..]
+                .find(|character: char| !character.is_ascii_digit())
+                .map_or(shifted.len(), |offset| value_start + offset);
+            if let Ok(deadline) = shifted[value_start..value_end].parse::<u64>() {
+                let delta = from - to;
+                shifted.replace_range(value_start..value_end, &(deadline - delta).to_string());
+            }
+        }
+        shifted
+    }
+
     /// A finite prefix's continuation: a loop of one to three further valuations.
     fn extensions() -> impl Strategy<Value = Vec<u8>> {
         proptest::collection::vec(0u8..8, 1..=3)
@@ -867,116 +1012,180 @@ mod operator_laws {
     /// is `not eventually not a`. `plan.rs` implements `always` as exactly this dual, so the two sides
     /// share their code; `always_matches_its_definition` tests the operator against the reference.
     #[test]
+    #[trace(
+        "TC-837",
+        "TC-838",
+        "TC-839",
+        "TC-1295",
+        "FR-327-AC-13",
+        "FR-043-AC-6",
+        "FR-501-AC-1"
+    )]
     fn always_is_not_eventually_not() {
-        suite("always_is_not_eventually_not", inputs(), always_law);
+        suite("always_is_not_eventually_not", law_inputs(), always_law);
     }
 
     /// Provenance: QSL-2060 P2. Consistency check, not a definition test: `a release b` is
     /// `not (not a until not b)`, which is how `plan.rs` implements `release`; see
     /// `release_matches_its_definition` for the test against the reference.
     #[test]
+    #[trace(
+        "TC-837",
+        "TC-838",
+        "TC-839",
+        "TC-1295",
+        "FR-327-AC-12",
+        "FR-043-AC-4",
+        "FR-501-AC-1"
+    )]
     fn release_is_the_dual_of_until() {
-        suite("release_is_the_dual_of_until", inputs(), |r, x, y, i| {
-            release_law_with(r, x, y, i, UntilSpelling::Real)
-        });
+        suite(
+            "release_is_the_dual_of_until",
+            law_inputs(),
+            |r, x, y, i| release_law_with(r, x, y, i, UntilSpelling::Real),
+        );
     }
 
     /// Provenance: QSL-2060 P3. Consistency check, not a definition test: `a triggered b` is
     /// `not (not a since not b)`, which is how `plan.rs` implements `triggered`; see
     /// `triggered_matches_its_definition` for the test against the reference.
     #[test]
+    #[trace(
+        "TC-837",
+        "TC-838",
+        "TC-839",
+        "TC-1295",
+        "FR-327-AC-12",
+        "FR-043-AC-4",
+        "FR-501-AC-1"
+    )]
     fn since_and_triggered_are_dual() {
-        suite("since_and_triggered_are_dual", inputs(), since_law);
+        suite("since_and_triggered_are_dual", law_inputs(), since_law);
     }
 
-    /// Provenance: QSL-2060 P4 (FR-328-AC-3). At position `i >= 1`, `once[1,1] a` is `a` at `i - 1`;
-    /// at position 0, atoms read false before the origin, so for a propositional `a` the value is that
-    /// of `a` with every atom replaced by `false`.
+    /// Provenance: QSL-2060 P4 (FR-328-AC-3). At position `i >= 1`, `once[1,1] a` is `a` at `i - 1`.
+    /// At position 0 the edge follows each profile: event-position and infinite-trace use false
+    /// extension, while timestamped finite-window has an authoritative origin and an empty past.
     #[test]
+    #[trace(
+        "TC-837",
+        "TC-838",
+        "TC-839",
+        "TC-1295",
+        "FR-327-AC-10",
+        "FR-328-AC-3",
+        "FR-043-AC-4",
+        "FR-501-AC-1"
+    )]
     fn once_one_one_is_the_previous_position() {
         prop::run(
             "once_one_one_is_the_previous_position",
             prop::config(256),
-            &inputs(),
+            &law_inputs(),
             |(run, x, _, _)| {
-                let one = Span {
-                    low: 1,
-                    high: Some(1),
-                };
-                let once = clause(&run, &real(&Once(one, b(x.clone()))));
-                let plain = clause(&run, &real(&x));
-                for position in 1..run.valuations.len() as u64 {
-                    let (got, want) = (at(&run, &once, position), at(&run, &plain, position - 1));
-                    // `Violated { at }` names the position evaluated; compare the verdict kind and value.
-                    prop_assert_eq!(
-                        verdict(&got),
-                        verdict(&want),
-                        "once[1,1] ({}) at {} on {:?}",
-                        real(&x),
-                        position,
-                        run.valuations
-                    );
-                }
-                if x.propositional() {
-                    let false_world = clause(&run, &real(&x.atoms_false()));
-                    let (got, want) = (at(&run, &once, 0), at(&run, &false_world, 0));
-                    prop_assert_eq!(
-                        verdict(&got),
-                        verdict(&want),
-                        "once[1,1] ({}) at 0 on {:?}",
-                        real(&x),
-                        run.valuations
-                    );
-                }
-                Ok(())
+                each_profile_shape(&run, |run| {
+                    let one = Span {
+                        low: 1,
+                        high: Some(1),
+                    };
+                    let once = clause(run, &real(&Once(one, b(x.clone()))));
+                    let plain = clause(run, &real(&x));
+                    for position in 1..run.valuations.len() as u64 {
+                        let (got, want) = (
+                            shift_past(&compare_at(run, &once, position), position, position - 1),
+                            compare_at(run, &plain, position - 1),
+                        );
+                        prop_assert_eq!(
+                            got,
+                            want,
+                            "once[1,1] ({}) at {} on {:?} ({:?})",
+                            real(&x),
+                            position,
+                            run.valuations,
+                            run.shape
+                        );
+                    }
+                    if x.propositional() {
+                        // Event-position and infinite-trace use false extension before
+                        // the origin. Timestamped finite-window has an authoritative
+                        // origin and an empty past interval, so `once[1,1]` is false.
+                        let false_world = clause(
+                            run,
+                            &if run.shape == Shape::FiniteWindow {
+                                "false".to_owned()
+                            } else {
+                                real(&x.atoms_false())
+                            },
+                        );
+                        let (got, want) =
+                            (compare_at(run, &once, 0), compare_at(run, &false_world, 0));
+                        prop_assert_eq!(
+                            got,
+                            want,
+                            "once[1,1] ({}) at 0 on {:?} ({:?})",
+                            real(&x),
+                            run.valuations,
+                            run.shape
+                        );
+                    }
+                    Ok(())
+                })
             },
         )
         .unwrap();
     }
 
-    /// The settled value of an outcome, ignoring which position a violation names.
-    fn verdict(outcome: &Result<TemporalOutcome, TemporalRefusal>) -> String {
-        match outcome {
-            Ok(TemporalOutcome::Violated { .. }) => "Violated".into(),
-            other => show(other),
-        }
-    }
-
     /// Provenance: QSL-2060 P5. `eventually[l,u] a` at `i` is `eventually[0,u-l] a` at `i + l`
     /// whenever position `i + l` is represented.
     #[test]
+    #[trace(
+        "TC-837",
+        "TC-838",
+        "TC-839",
+        "TC-1295",
+        "FR-327-AC-1",
+        "FR-328-AC-7",
+        "FR-043-AC-4",
+        "FR-501-AC-1"
+    )]
     fn bounded_intervals_shift() {
         prop::run(
             "bounded_intervals_shift",
             prop::config(256),
-            &inputs(),
+            &law_inputs(),
             |(run, x, _, i)| {
-                let Some(high) = i.high else { return Ok(()) };
-                let shifted = Span {
-                    low: 0,
-                    high: Some(high - i.low),
-                };
-                let wide = clause(&run, &real(&Eventually(i, b(x.clone()))));
-                let narrow = clause(&run, &real(&Eventually(shifted, b(x.clone()))));
-                for position in 0..run.valuations.len() as u64 {
-                    let target = position + u64::from(i.low);
-                    if target >= run.valuations.len() as u64 {
-                        continue;
+                each_profile_shape(&run, |run| {
+                    let Some(high) = i.high else { return Ok(()) };
+                    let shifted = Span {
+                        low: 0,
+                        high: Some(high - i.low),
+                    };
+                    let wide = clause(run, &real(&Eventually(i, b(x.clone()))));
+                    let narrow = clause(run, &real(&Eventually(shifted, b(x.clone()))));
+                    for position in 0..run.valuations.len() as u64 {
+                        let target = position + u64::from(i.low);
+                        if target >= run.valuations.len() as u64 {
+                            continue;
+                        }
+                        let (got, want) = (
+                            shift_anchor(&compare_at(run, &wide, position), position, target),
+                            compare_at(run, &narrow, target),
+                        );
+                        prop_assert_eq!(
+                            got,
+                            want,
+                            "eventually{} ({}) at {} vs eventually{} at {} on {:?} ({:?})",
+                            i.text(),
+                            real(&x),
+                            position,
+                            shifted.text(),
+                            target,
+                            run.valuations,
+                            run.shape
+                        );
                     }
-                    let (got, want) = (at(&run, &wide, position), at(&run, &narrow, target));
-                    prop_assert_eq!(
-                        verdict(&got),
-                        verdict(&want),
-                        "eventually{} ({}) at {} vs eventually{} at {} on {:?}",
-                        i.text(),
-                        real(&x),
-                        position,
-                        shifted.text(),
-                        target,
-                        run.valuations
-                    );
-                }
-                Ok(())
+                    Ok(())
+                })
             },
         )
         .unwrap();
@@ -985,47 +1194,59 @@ mod operator_laws {
     /// Provenance: QSL-2060 P6. `eventually[l,u] a` is `eventually[l,m] a or eventually[m+1,u] a`
     /// and `always[l,u] a` is the same split with `and`, for `l <= m < u`.
     #[test]
+    #[trace(
+        "TC-837",
+        "TC-838",
+        "TC-839",
+        "TC-1295",
+        "FR-327-AC-1",
+        "FR-328-AC-7",
+        "FR-043-AC-4",
+        "FR-501-AC-1"
+    )]
     fn bounded_intervals_split() {
         prop::run(
             "bounded_intervals_split",
             prop::config(256),
-            &(inputs(), 0u8..8),
+            &(law_inputs(), 0u8..8),
             |((run, x, _, i), cut)| {
-                let high = i.high.unwrap_or(i.low + 3);
-                if high <= i.low {
-                    return Ok(());
-                }
-                let m = i.low + cut % (high - i.low);
-                let (head, tail) = (
-                    Span {
+                each_profile_shape(&run, |run| {
+                    let high = i.high.unwrap_or(i.low + 3);
+                    if high <= i.low {
+                        return Ok(());
+                    }
+                    let m = i.low + cut % (high - i.low);
+                    let (head, tail) = (
+                        Span {
+                            low: i.low,
+                            high: Some(m),
+                        },
+                        Span {
+                            low: m + 1,
+                            high: i.high,
+                        },
+                    );
+                    let whole = Span {
                         low: i.low,
-                        high: Some(m),
-                    },
-                    Span {
-                        low: m + 1,
                         high: i.high,
-                    },
-                );
-                let whole = Span {
-                    low: i.low,
-                    high: i.high,
-                };
-                agree(
-                    &run,
-                    &real(&Eventually(whole, b(x.clone()))),
-                    &real(&Or(
-                        b(Eventually(head, b(x.clone()))),
-                        b(Eventually(tail, b(x.clone()))),
-                    )),
-                )?;
-                agree(
-                    &run,
-                    &real(&Always(whole, b(x.clone()))),
-                    &real(&And(
-                        b(Always(head, b(x.clone()))),
-                        b(Always(tail, b(x.clone()))),
-                    )),
-                )
+                    };
+                    agree(
+                        run,
+                        &real(&Eventually(whole, b(x.clone()))),
+                        &real(&Or(
+                            b(Eventually(head, b(x.clone()))),
+                            b(Eventually(tail, b(x.clone()))),
+                        )),
+                    )?;
+                    agree(
+                        run,
+                        &real(&Always(whole, b(x.clone()))),
+                        &real(&And(
+                            b(Always(head, b(x.clone()))),
+                            b(Always(tail, b(x.clone()))),
+                        )),
+                    )
+                })
             },
         )
         .unwrap();
@@ -1034,6 +1255,7 @@ mod operator_laws {
     /// Provenance: QSL-2060 negative (FR-329-AC-9). A lasso under a bounded profile is refused
     /// before any atom is read, whatever the formula.
     #[test]
+    #[trace("TC-839", "FR-329-AC-9")]
     fn lasso_under_a_bounded_profile_is_refused() {
         prop::run(
             "lasso_under_a_bounded_profile_is_refused",
@@ -1044,6 +1266,7 @@ mod operator_laws {
                 let mut letters = Bits {
                     fixture: &fx,
                     valuations: &valuations,
+                    atom_reads: 0,
                 };
                 let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
                 let trace = TemporalTrace::Lasso {
@@ -1060,6 +1283,7 @@ mod operator_laws {
                     real(&f),
                     refused
                 );
+                prop_assert_eq!(letters.atom_reads, 0, "lasso refusal read an atom");
                 Ok(())
             },
         )
@@ -1069,6 +1293,7 @@ mod operator_laws {
     /// Provenance: QSL-2060 negative. With `until` spelled as weak until (the strictness swapped),
     /// the release law fails and shrinks to a small formula on a short trace.
     #[test]
+    #[trace("TC-837", "FR-327-AC-12")]
     fn swapped_until_is_caught() {
         let mut config = prop::config(256);
         config.failure_persistence = None;

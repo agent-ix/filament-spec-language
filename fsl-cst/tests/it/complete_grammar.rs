@@ -9,9 +9,10 @@ use fsl_cst::{
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
-// Independently transcribed from the accepted complete-V1 EBNF. This must not
-// be generated from the implementation grammar: an omitted implementation
-// variant must make this test fail to compile or compare unequal.
+// Independently transcribed from the accepted complete-V1 grammar, including
+// FSL-local forms with owning criteria. This must not be generated from the
+// implementation grammar: an omitted implementation variant must make this
+// test fail to compile or compare unequal.
 const ACCEPTED_PRODUCTIONS: &[Production] = &[
     Production::CompleteUnit,
     Production::ModelUnit,
@@ -68,6 +69,7 @@ const ACCEPTED_PRODUCTIONS: &[Production] = &[
     Production::FunctionDeclaration,
     Production::Predicate,
     Production::Parameter,
+    Production::OperationParameter,
     Production::StateClause,
     Production::OperationBody,
     Production::PopulationBound,
@@ -277,7 +279,9 @@ fn source(declarations: &str) -> String {
 }
 
 fn parse(id: &str, text: &str) -> ParsedSource {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity {
             authority: "test".into(),
             identity: format!("test:{id}"),
@@ -385,6 +389,10 @@ fn corpus() -> Vec<(&'static str, String)> {
         ("guarantee", source("guarantee G of P using A { initial to \"f\"; progress M::T::o decreases \"m\"; progress M::T::p bound 3; environment E by \"s\" fair weak each M::T::o; environment N by \"n\" assumes Pred; }")),
         ("composition", source("compose Sys rule assume-guarantee { component A from P using M; component B from Q using M; guarantee A::G; guarantee B::H; rely B::H on A::G; depends B::H on A::G; supplies fair weak each M::T::o; environment E by \"s\" assumes Pred; }")),
         ("object", source("object Counter extends Base identity (n) { n: Integer; symmetric population counters; operation bump(delta: Integer): Integer redefines Base::bump modifies self.n, Counter.n creates Counter deletes self, delta; }")),
+        (
+            "object_operation_by_parameter",
+            source("object Meter { operation adjust(by: P, step: P, steps: Sequence<P>[0, 3]); }"),
+        ),
         ("sum-case", source("union Shape { Empty, Circle(Integer), Rect(Integer, Integer), } function area using Complete(s: Shape): Integer pure { case s { Circle(r): r; Shape::Rect(w, h): w * h; Empty: 0; } }")),
         (
             "values",
@@ -572,7 +580,13 @@ fn corpus() -> Vec<(&'static str, String)> {
     ]
 }
 
-#[trace("FSpec-TC-180", "FSpec-FR-339-AC-2", "FR-003-AC-14")]
+#[trace(
+    "FSpec-TC-180",
+    "FSpec-FR-339-AC-2",
+    "FR-003-AC-14",
+    "FR-600-AC-1",
+    "FR-569-AC-1"
+)]
 #[test]
 fn every_named_production_has_positive_vectors_and_exact_boundaries() {
     assert_eq!(Production::all(), ACCEPTED_PRODUCTIONS);
@@ -630,7 +644,13 @@ fn every_named_production_has_positive_vectors_and_exact_boundaries() {
     assert!(missing.is_empty(), "uncovered productions: {missing:?}");
 }
 
-#[trace("FSpec-TC-180", "FSpec-FR-339-AC-1", "FSpec-FR-339-AC-2")]
+#[trace(
+    "FSpec-TC-180",
+    "FSpec-FR-339-AC-1",
+    "FSpec-FR-339-AC-2",
+    "FR-091-AC-49",
+    "FR-569-AC-1"
+)]
 #[test]
 fn grammar_combinators_enforce_authored_boundaries_at_the_failing_token() {
     struct Vector {
@@ -679,29 +699,36 @@ fn grammar_combinators_enforce_authored_boundaries_at_the_failing_token() {
             name: "hex32-one-short",
             valid: "function F32 using Complete (): Float32[exact] pure { float32(bits: 0x12345678) }",
             invalid: "function F32 using Complete (): Float32[exact] pure { float32(bits: 0x1234567) }",
-            failure_prefix: "float32(bits: 0x1234567",
-            failure_token: ")",
+            failure_prefix: "function F32 using Complete (): Float32[exact] pure { ",
+            failure_token: "float32(bits: 0x1234567)",
         },
         Vector {
             name: "hex32-one-long",
             valid: "function F32 using Complete (): Float32[exact] pure { float32(bits: 0x12345678) }",
             invalid: "function F32 using Complete (): Float32[exact] pure { float32(bits: 0x123456789) }",
-            failure_prefix: "float32(bits: 0x12345678",
-            failure_token: "9",
+            failure_prefix: "function F32 using Complete (): Float32[exact] pure { ",
+            failure_token: "float32(bits: 0x123456789)",
         },
         Vector {
             name: "hex64-one-short",
             valid: "function F64 using Complete (): Float64[exact] pure { float64(bits: 0x123456789abcdef0) }",
             invalid: "function F64 using Complete (): Float64[exact] pure { float64(bits: 0x123456789abcdef) }",
-            failure_prefix: "float64(bits: 0x123456789abcdef",
-            failure_token: ")",
+            failure_prefix: "function F64 using Complete (): Float64[exact] pure { ",
+            failure_token: "float64(bits: 0x123456789abcdef)",
+        },
+        Vector {
+            name: "hex64-uppercase",
+            valid: "function F64 using Complete (): Float64[exact] pure { float64(bits: 0x3ff0000000000000) }",
+            invalid: "function F64 using Complete (): Float64[exact] pure { float64(bits: 0x3FF0000000000000) }",
+            failure_prefix: "function F64 using Complete (): Float64[exact] pure { ",
+            failure_token: "float64(bits: 0x3FF0000000000000)",
         },
         Vector {
             name: "hex64-one-long",
             valid: "function F64 using Complete (): Float64[exact] pure { float64(bits: 0x123456789abcdef0) }",
             invalid: "function F64 using Complete (): Float64[exact] pure { float64(bits: 0x123456789abcdef01) }",
-            failure_prefix: "float64(bits: 0x123456789abcdef0",
-            failure_token: "1",
+            failure_prefix: "function F64 using Complete (): Float64[exact] pure { ",
+            failure_token: "float64(bits: 0x123456789abcdef01)",
         },
         Vector {
             name: "required-colon",
@@ -716,6 +743,13 @@ fn grammar_combinators_enforce_authored_boundaries_at_the_failing_token() {
             invalid: "record Required { datum: Integer }",
             failure_prefix: "record Required { datum: Integer ",
             failure_token: "}",
+        },
+        Vector {
+            name: "operation-parameter-reserved-word",
+            valid: "object Meter { operation adjust(by: P, step: P, steps: Sequence<P>[0, 3]); }",
+            invalid: "object Meter { operation adjust(using: P, step: P, steps: Sequence<P>[0, 3]); }",
+            failure_prefix: "object Meter { operation adjust(",
+            failure_token: "using",
         },
     ];
 
@@ -849,7 +883,7 @@ fn profile_identity_is_syntactic_and_retained_for_package_resolution() {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     assert_eq!(parsed.selections().profiles[0].identity_span.start, start);
     assert_eq!(
-        parsed.selections().profiles[0].identity,
+        parsed.selections().profiles[0].selection.identity,
         "filament.value.unknown/v1"
     );
     assert_eq!(parsed.cst().render(), unknown.as_bytes());
@@ -864,15 +898,22 @@ fn reserved_member_spellings_do_not_create_phantom_profile_selections() {
     let parsed = parse("member-profile", &text);
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     assert_eq!(parsed.selections().profiles.len(), 1);
-    assert_eq!(parsed.selections().profiles[0].alias, "Complete");
+    assert_eq!(parsed.selections().profiles[0].selection.alias, "Complete");
 }
 
 fn first_diagnostic(id: &str, bytes: &[u8]) -> (CompleteCode, CompleteCause) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let identity = SourceIdentity {
         authority: "test".into(),
         identity: format!("test:{id}"),
     };
-    match fsl_cst::parse(identity, format!("{id}.native"), bytes, Limits::default()) {
+    match fsl_cst::parse(
+        &qsl3309_parser_context,
+        identity,
+        format!("{id}.native"),
+        bytes,
+        Limits::default(),
+    ) {
         Ok(parsed) => {
             for diagnostic in parsed.diagnostics() {
                 assert!(diagnostic.cause.is_cause_of(diagnostic.code), "{id}");
@@ -890,6 +931,7 @@ fn first_diagnostic(id: &str, bytes: &[u8]) -> (CompleteCode, CompleteCause) {
 #[trace("FSpec-TC-047", "FSpec-FR-047-AC-3")]
 #[test]
 fn complete_source_diagnostics_carry_their_catalogued_typed_cause() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let profile = |identity: &str| {
         format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile Complete = \"{identity}\";\nrecord Reading {{ datum: Integer; }}"
@@ -956,6 +998,7 @@ fn complete_source_diagnostics_carry_their_catalogued_typed_cause() {
     for (id, bytes, code, cause) in cases {
         let observed = if id == "unnamed" {
             let refusal = fsl_cst::parse(
+                &qsl3309_parser_context,
                 SourceIdentity {
                     authority: "test".into(),
                     identity: String::new(),
@@ -1153,6 +1196,7 @@ fn every_corpus_unit_formats_idempotently_with_its_tokens_and_tree() {
 #[trace("NFR-141-AC-10")]
 #[test]
 fn default_and_caller_forms_preserve_parser_outputs() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let no_forms = ExtensionForms::default();
     for (id, text) in corpus() {
         let identity = SourceIdentity {
@@ -1160,6 +1204,7 @@ fn default_and_caller_forms_preserve_parser_outputs() {
             identity: format!("test:{id}"),
         };
         let default = fsl_cst::parse(
+            &qsl3309_parser_context,
             identity.clone(),
             format!("{id}.native"),
             text.as_bytes(),
@@ -1167,6 +1212,7 @@ fn default_and_caller_forms_preserve_parser_outputs() {
         )
         .unwrap();
         let with_empty_forms = fsl_cst::parse_with_extensions(
+            &qsl3309_parser_context,
             identity,
             format!("{id}.native"),
             text.as_bytes(),
@@ -1185,12 +1231,17 @@ fn default_and_caller_forms_preserve_parser_outputs() {
             production_tree(&with_empty_forms),
             "{id}"
         );
-        assert_eq!(default.diagnostics(), with_empty_forms.diagnostics(), "{id}");
+        assert_eq!(
+            default.diagnostics(),
+            with_empty_forms.diagnostics(),
+            "{id}"
+        );
     }
 
     let forms = ExtensionForms::new([ExtensionProduction::new("deploy", ["by"])]);
     let text = source("deploy Instance { by: \"team/service\" }");
     let parsed = fsl_cst::parse_with_extensions(
+        &qsl3309_parser_context,
         SourceIdentity {
             authority: "test".into(),
             identity: "test:caller-forms".into(),
@@ -1207,11 +1258,38 @@ fn default_and_caller_forms_preserve_parser_outputs() {
         "{:?}",
         parsed.diagnostics()
     );
+    assert!(parsed
+        .cst()
+        .nodes()
+        .iter()
+        .any(|node| node.production() == Production::ExtensionDeclaration));
+}
+
+#[trace("FR-611-AC-1", "NFR-141-AC-8")]
+#[test]
+fn extension_keyword_expectations_preserve_derived_form_messages() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    let forms = ExtensionForms::new([ExtensionProduction::new("once", ["by"])]);
+    let text = source("temporal T using Complete over (s: Integer) on origin { previous true }");
+    let parsed = fsl_cst::parse_with_extensions(
+        &qsl3309_parser_context,
+        SourceIdentity {
+            authority: "test".into(),
+            identity: "test:extension-keyword-expectation".into(),
+        },
+        "extension-keyword-expectation.native",
+        text.as_bytes(),
+        Limits::default(),
+        &forms,
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap();
+
     assert!(
-        parsed
-            .cst()
-            .nodes()
-            .iter()
-            .any(|node| node.production() == Production::ExtensionDeclaration)
+        parsed.diagnostics().iter().any(|diagnostic| diagnostic
+            .message
+            .contains("strong previous is written `once[1,1] p`")),
+        "{:?}",
+        parsed.diagnostics()
     );
 }

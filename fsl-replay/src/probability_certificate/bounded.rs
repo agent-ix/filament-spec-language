@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Independent bounded product enumeration. Only the monitor's semantic
-//! primitives are shared with EN-5; graph construction and arithmetic are not.
+//! Independent bounded product enumeration and checker-owned monitoring.
 
+use super::bounded_monitor::{BoundedMonitor, Handle, MonitorError, Verdict};
 use super::*;
 use fsl_eval::automaton::{
-    AutomatonStateKey, BoundedState, ContextActivation, ContextBinding, ContextRoot,
-    QualifiedBoundedMonitor, StateContext, StateId,
+    AutomatonStateKey, ContextActivation, ContextBinding, ContextBindingValue, ContextRoot,
+    StateContext,
 };
 use fsl_eval::simulation::model::PredicateReading;
 use fsl_semantics::check::CheckedTemporalFormula;
+use ix_trace_rs::implements;
 
 /// Derive FR-338's monitor context from the assembled claim and its actual
 /// subject binding, retaining the real S3 parameter node and instance key.
+#[implements("FR-1051-AC-25", "FR-338-AC-4")]
 pub fn probabilistic_formula_monitor_context(
     claim: &CheckedProbabilisticClaim,
     binding: Option<&ObjectReference>,
@@ -19,18 +21,20 @@ pub fn probabilistic_formula_monitor_context(
     let profile = fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
         // The checker refuses a non-temporal profile (`not-temporal-profile`,
         // probabilistic/claim.rs), so a checked claim always has one.
+        .map(fsl_semantics::evaluator::temporal_profile)
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let occurrence = claim
         .occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let binding = match (&claim.over, binding) {
         (None, None) => Vec::new(),
-        (Some(over), Some(reference)) => vec![ContextBinding::instance(
-            over.node()
+        (Some(over), Some(reference)) => vec![ContextBinding {
+            parameter: over
+                .node()
                 .ok_or(ExactProbabilityGraphError::ClaimNotBound)?
                 .clone(),
-            reference.object().as_str(),
-        )],
+            value: ContextBindingValue::Instance(reference.object().as_str().to_owned()),
+        }],
         _ => return Err(ExactProbabilityGraphError::UnsupportedBinding),
     };
     Ok(StateContext {
@@ -42,12 +46,9 @@ pub fn probabilistic_formula_monitor_context(
 }
 
 /// A monitor refusal: its state budget is a limit, anything else a refused expansion.
-fn monitor_failure(
-    error: fsl_eval::automaton::QualifiedBoundedError,
-) -> ExactProbabilityGraphError {
-    use fsl_eval::automaton::{AutomatonError, QualifiedBoundedError};
+fn monitor_failure(error: MonitorError) -> ExactProbabilityGraphError {
     match error {
-        QualifiedBoundedError::Automaton(AutomatonError::StateLimit { limit }) => {
+        MonitorError::StateLimit { limit } => {
             ExactProbabilityGraphError::AutomatonStateLimit { limit }
         }
         _ => ExactProbabilityGraphError::ExpansionRefused,
@@ -56,25 +57,24 @@ fn monitor_failure(
 
 #[derive(Clone, Copy)]
 enum Control {
-    Running(StateId),
+    Running(Handle),
     Decided(bool),
 }
 
 impl Control {
-    fn read(
-        monitor: &QualifiedBoundedMonitor,
-        state: StateId,
-    ) -> Result<Self, ExactProbabilityGraphError> {
+    #[implements("FR-1051-AC-25")]
+    fn read(monitor: &BoundedMonitor, state: Handle) -> Result<Self, ExactProbabilityGraphError> {
         match monitor.state(state).map_err(monitor_failure)? {
-            BoundedState::Open { .. } | BoundedState::Idle => Ok(Self::Running(state)),
-            BoundedState::Accept => Ok(Self::Decided(true)),
-            BoundedState::Reject => Ok(Self::Decided(false)),
+            Verdict::Open { .. } => Ok(Self::Running(state)),
+            Verdict::Accept => Ok(Self::Decided(true)),
+            Verdict::Reject => Ok(Self::Decided(false)),
         }
     }
 
+    #[implements("FR-1051-AC-25", "FR-338-AC-4")]
     fn key(
         self,
-        monitor: &QualifiedBoundedMonitor,
+        monitor: &BoundedMonitor,
     ) -> Result<AutomatonStateKey, ExactProbabilityGraphError> {
         match self {
             Self::Running(state) => monitor.key(state),
@@ -83,7 +83,8 @@ impl Control {
         .map_err(monitor_failure)
     }
 
-    fn rank(self, monitor: &QualifiedBoundedMonitor) -> Result<u64, ExactProbabilityGraphError> {
+    #[implements("FR-1051-AC-25")]
+    fn rank(self, monitor: &BoundedMonitor) -> Result<u64, ExactProbabilityGraphError> {
         match self {
             Self::Running(state) => monitor.rank(state).map_err(monitor_failure),
             Self::Decided(_) => Ok(0),
@@ -134,6 +135,7 @@ pub(super) fn enumerate_with_budget(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-1051-AC-25", "FR-201-AC-13")]
 fn enumerate_controlled(
     system: &ModelSystem<'_>,
     formula: &CheckedTemporalFormula,
@@ -177,10 +179,11 @@ fn enumerate_controlled(
     if limits.states == 0 {
         return Err(state_limit(0, 1));
     }
-    let mut monitor = QualifiedBoundedMonitor::new(
+    let evaluator_formula = formula.formula().evaluator_view();
+    let mut monitor = BoundedMonitor::new(
         // The document ceiling counts product states, not internal NFA
         // states. Each newly queued product is checked against it below.
-        formula.formula(),
+        &evaluator_formula,
         context,
         u64::MAX,
     )
@@ -225,11 +228,11 @@ fn enumerate_controlled(
         .start(read(first, failure)?)
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     let first_control = Control::read(&monitor, first_control)?;
-    let key_of = |model: &ModelSimState, control: Control, monitor: &QualifiedBoundedMonitor| {
+    let key_of = |model: &ModelSimState, control: Control, monitor: &BoundedMonitor| {
         if let Some((meter, storage)) = scope.borrow_mut().as_mut() {
             let mut admission =
                 ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
-            let identity = fsl_foundation::IdentityLimits::default();
+            let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
             let encoded = (|| {
                 let bytes =
                     system.state_key_bytes_with_budget(model, identity, &mut admission, cancel)?;
@@ -250,7 +253,10 @@ fn enumerate_controlled(
             return encoded.map_err(|error| admission.refusal(error));
         }
         let (bytes, _) = system
-            .state_key(model)
+            .state_key(
+                model,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         ProbabilityProductKey::for_formula_state(
             binding,
@@ -308,7 +314,7 @@ fn enumerate_controlled(
                 system,
                 &model,
                 workload,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
                 cancel,
             )?
@@ -322,9 +328,9 @@ fn enumerate_controlled(
                 .terminal(running)
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
             let closed = match terminal {
-                BoundedState::Accept => true,
-                BoundedState::Reject => false,
-                BoundedState::Open { .. } | BoundedState::Idle => {
+                Verdict::Accept => true,
+                Verdict::Reject => false,
+                Verdict::Open { .. } => {
                     return Err(ExactProbabilityGraphError::ExpansionRefused.into())
                 }
             };
@@ -393,6 +399,7 @@ fn enumerate_controlled(
     }
     Ok((
         CheckerGraph {
+            initial_states: vec![root.clone()],
             initial: root,
             states,
             scheduler_actions: Default::default(),

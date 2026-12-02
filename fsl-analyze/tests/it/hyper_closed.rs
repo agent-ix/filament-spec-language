@@ -17,7 +17,7 @@ use fsl_route::reductions::Reductions;
 use fsl_semantics::check::{HyperForm, TemporalProfile};
 use ix_trace_rs::trace;
 
-use crate::hyper::refuted;
+use crate::hyper_support::refuted;
 use crate::hyper_world::{Vault, World, KEY};
 
 /// The Secure vault twice, `V` and `N`, started from `h = 1`, `l = 0`.
@@ -168,7 +168,11 @@ fn aligned(body: &str) -> String {
 #[test]
 fn an_event_position_projection_aligned_clause_reaches_a_verdict() {
     let body = "always [0, 2] holds(v.l @ a = v.l @ b)";
-    let held = World::busy(Vault::Busy, &crate::hyper_projected::IDLE, &aligned(body));
+    let held = World::busy(
+        Vault::Busy,
+        &crate::hyper_projected_support::IDLE,
+        &aligned(body),
+    );
     assert_eq!(held.clause.form(), Some(&HyperForm::ProjectionAligned));
     let outcome = held
         .run(ModelCheckLimits::default(), &Cancel::new())
@@ -180,7 +184,7 @@ fn an_event_position_projection_aligned_clause_reaches_a_verdict() {
     assert_eq!(settled(&held, &outcome).0, ResultLabel::Proved);
     let leaky = World::busy(
         Vault::BusyLeaky,
-        &crate::hyper_projected::MID_OPERATION,
+        &crate::hyper_projected_support::MID_OPERATION,
         &aligned(body),
     );
     let outcome = leaky
@@ -404,7 +408,7 @@ fn an_event_position_single_existential_run_that_a_limit_stops_is_not_trapped() 
 /// `wrong-role-mapping` by `over_model` and by the alias path alike; a universe
 /// of another selected model's population is refused by `over_model` and
 /// skipped by the alias path, where one clause ranges over both models.
-#[trace("TC-2243", "FR-173-AC-6")]
+#[trace("TC-2243", "FR-173-AC-6", "FR-921-AC-29")]
 #[test]
 fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skipped() {
     use fsl_analyze::model_check::{alias_provisions, alias_system};
@@ -443,6 +447,47 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
     // The alias path skips the other model's universe: both aliases admit.
     assert!(alias_of(&subject.simulation, "V").is_ok());
     assert!(alias_of(&subject.simulation, "N").is_ok());
+    for alias in ["V", "N"] {
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        use fsl_eval::simulation::TransitionSystem;
+
+        let provisions = alias_provisions(&subject.simulation, &world.clause);
+        let slot = world
+            .clause
+            .aliases()
+            .iter()
+            .position(|candidate| candidate.as_str() == alias)
+            .expect("the clause's alias");
+        let original = alias_system(&subject.simulation, provisions[slot].as_ref(), alias)
+            .expect("the selected subject admits its full multi-model snapshot");
+        let worker = original
+            .scoped_probability_worker(
+                filament_exact::WorkScope::new(subject.simulation.meter),
+                &Cancel::new(),
+            )
+            .expect("the scoped worker preserves authenticated other-model snapshot handling");
+        assert_eq!(worker.populations().len(), original.populations().len());
+        for (actual, expected) in worker.populations().iter().zip(original.populations()) {
+            assert_eq!(actual.key, expected.key);
+            assert_eq!(actual.member_types, expected.member_types);
+            assert_eq!(actual.symmetric, expected.symmetric);
+        }
+        let keys = |system: &ModelSystem<'_>| {
+            system
+                .initial()
+                .iter()
+                .map(|state| {
+                    system
+                        .state_key(state, IdentityLimits::default())
+                        .expect("canonical initial state")
+                        .0
+                })
+                .collect::<Vec<_>>()
+        };
+        let initial = keys(&original);
+        assert!(!initial.is_empty(), "the real snapshot has a selected root");
+        assert_eq!(keys(&worker), initial, "selected subject {alias}");
+    }
     // `over_model` keeps the refusal for it.
     let text = refused(subject.simulation.clone(), None);
     assert!(text.contains("wrong-role-mapping"), "{text}");
@@ -457,4 +502,64 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
         let text = refused(mis_keyed.clone(), alias);
         assert!(text.contains("wrong-role-mapping"), "{alias:?}: {text}");
     }
+}
+
+/// An `align skip` clause reads its `match` and atoms over the projection
+/// (FR-178) and its contract conjunctions on the unprojected states, each at
+/// the visible position it follows (FR-183 "Undefined evaluation"). A guard
+/// with no value at a reached state refutes with the contract clause as the
+/// locus at position 1, where `step(1)` from `(0, 0)` reaches it, and the
+/// counterexample replays and settles `refuted`.
+#[trace("TC-2243", "FR-173-AC-7")]
+#[test]
+fn an_undefined_guard_of_an_align_skip_clause_refutes_and_replays() {
+    let world = World::busy_with_kernel_function(
+        Vault::BusyUndefined,
+        &crate::hyper_projected_support::IDLE,
+        &aligned("always [0, 2] holds(v.l @ a = v.l @ b)"),
+        "function quotient using v(x: Integer): Integer pure { 1 div x }\n",
+    );
+    let outcome = world
+        .run(ModelCheckLimits::default(), &Cancel::new())
+        .expect("the run is not refused");
+    let counterexample = refuted(outcome.clone());
+    let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
+        panic!("expected undefined, got {:?}", counterexample.kind);
+    };
+    assert_eq!(
+        undefined.locus,
+        fsl_replay::HyperLocus::Contract("Guard".to_owned())
+    );
+    assert_eq!(undefined.position, 1);
+    assert_eq!(settled(&world, &outcome).0, ResultLabel::Refuted);
+}
+
+/// FR-183 "Undefined evaluation" and "Projected (HP-6)": an `align skip`
+/// clause whose body atom has no value on the projected tuple (the two vaults
+/// are equal at position 0, so the divisor is zero) refutes with the atom as
+/// the locus at position 0, and the
+/// counterexample replays over the projection and settles `refuted`.
+#[trace("TC-2243", "FR-173-AC-7")]
+#[test]
+fn an_undefined_atom_of_an_align_skip_clause_refutes_over_the_projection() {
+    let world = World::busy_with_kernel_function(
+        Vault::Busy,
+        &crate::hyper_projected_support::IDLE,
+        &aligned("always [0, 2] holds(quotient(v.l @ a - v.l @ b) >= 0)"),
+        "function quotient using v(x: Integer): Integer pure { 1 div x }\n",
+    );
+    let outcome = world
+        .run(ModelCheckLimits::default(), &Cancel::new())
+        .expect("the run is not refused");
+    let counterexample = refuted(outcome.clone());
+    let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
+        panic!("expected undefined, got {:?}", counterexample.kind);
+    };
+    assert!(
+        matches!(undefined.locus, fsl_replay::HyperLocus::Atom(_)),
+        "{:?}",
+        undefined.locus
+    );
+    assert_eq!(undefined.position, 0);
+    assert_eq!(settled(&world, &outcome).0, ResultLabel::Refuted);
 }

@@ -12,12 +12,14 @@ use crate::analyze::document::{ActivatedRoleMember, ActivatedRolePopulation};
 use filament_eval::FamilyOutcome;
 use filament_exact::{FieldValue, Integer, Meter, Outcome, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_forms::ChannelDelivery;
+use filament_semantic_value::protocol::ChannelDelivery;
+use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_semantics::check::ProtocolNodeId;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
-const FORMAT: &str = "filament.protocol-recording/1";
+const FORMAT: &str = fsl_foundation::wire_format::WireFormat::ProtocolRecording.as_str();
 
 /// A verdict for one protocol obligation in a recorded execution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -709,6 +711,7 @@ fn join_tables_of(
         .map_err(|refusal| PrefixRefusal { prefix: 0, refusal })
 }
 
+#[ix_trace_rs::string_edge]
 fn assess_with_input(
     package: &CheckedPackage<'_>,
     selected_protocol: Option<&str>,
@@ -982,7 +985,9 @@ fn validate_population(
         .controls
         .controls
         .iter()
-        .filter(|control| control.kind == fsl_forms::ProtocolNodeKind::Branch)
+        .filter(|control| {
+            control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Branch
+        })
         .flat_map(|control| {
             let node = format!("{}::{}", protocol.name, control.path.join("::"));
             protocol.owners.iter().filter_map(move |owner| {
@@ -1117,7 +1122,8 @@ fn has_fanout_scope(protocol: &CheckedProtocol) -> bool {
     protocol.controls.controls.iter().any(|control| {
         matches!(
             control.kind,
-            fsl_forms::ProtocolNodeKind::Case | fsl_forms::ProtocolNodeKind::Branch
+            filament_semantic_value::protocol::ProtocolNodeKind::Case
+                | filament_semantic_value::protocol::ProtocolNodeKind::Branch
         ) && !fanout_roles_under(
             protocol,
             &format!("{}::{}", protocol.name, control.path.join("::")),
@@ -1126,6 +1132,7 @@ fn has_fanout_scope(protocol: &CheckedProtocol) -> bool {
     })
 }
 
+#[ix_trace_rs::string_edge]
 fn validate_closure_premises(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -1180,7 +1187,8 @@ fn validate_closure_premises(
         for control in &protocol.controls.controls {
             if !matches!(
                 control.kind,
-                fsl_forms::ProtocolNodeKind::Case | fsl_forms::ProtocolNodeKind::Branch
+                filament_semantic_value::protocol::ProtocolNodeKind::Case
+                    | filament_semantic_value::protocol::ProtocolNodeKind::Branch
             ) {
                 continue;
             }
@@ -1748,6 +1756,8 @@ fn validate_identities(document: &RecordingDocument) -> Result<(), RecordingRefu
     Ok(())
 }
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-895-AC-42")]
 fn assess_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
@@ -1979,17 +1989,8 @@ fn assess_obligations(
                 let mut guard_failed = false;
                 let mut guard_pending = false;
                 for group in grouped.values() {
-                    let repeated_choice_is_ambiguous = control_repeat_limit(protocol, control) > 1
-                        && group
-                            .iter()
-                            .map(|(_, observation)| observation.node.as_str())
-                            .collect::<BTreeSet<_>>()
-                            .len()
-                            > 1;
-                    if repeated_choice_is_ambiguous {
-                        guard_pending = true;
-                        continue;
-                    }
+                    // A repeated choice's each recorded case has its own
+                    // guard result at that observation's causal position.
                     for (position, observation) in group {
                         let Some(choice) = choice else {
                             guard_failed = true;
@@ -2103,48 +2104,7 @@ fn assess_obligations(
                     .iter()
                     .find(|repeat| repeat.node == control.node);
                 repeat.map(|repeat| {
-                    let descendants = protocol
-                        .controls
-                        .controls
-                        .iter()
-                        .filter(|child| {
-                            child.path.len() > control.path.len()
-                                && child.path.starts_with(&control.path)
-                        })
-                        .map(|child| format!("{}::{}", protocol.name, child.path.join("::")))
-                        .collect::<BTreeSet<_>>();
-                    let mut counts = BTreeMap::<String, Vec<usize>>::new();
-                    for (position, observation) in document.observations.iter().enumerate() {
-                        if descendants.contains(&observation.node)
-                            && observation.instance == instance
-                        {
-                            counts
-                                .entry(observation.node.clone())
-                                .or_default()
-                                .push(position);
-                        }
-                    }
-                    if counts.is_empty() {
-                        // A closed recording does not show whether the repeat
-                        // guard was false or an iteration was omitted. Without
-                        // an iteration/guard witness, absence is unsettled.
-                        return (RecordingVerdict::Pending, None, Vec::new());
-                    }
-                    let iterations = counts.values().map(Vec::len).max().unwrap_or_default();
-                    let witness = counts.into_values().flatten().collect::<Vec<_>>();
-                    if iterations == 0 {
-                        (RecordingVerdict::Pending, None, witness)
-                    } else if repeat.max.is_some_and(|maximum| {
-                        u64::try_from(iterations).is_ok_and(|count| count > maximum)
-                    }) {
-                        (
-                            RecordingVerdict::Violated,
-                            Some(RecordingCause::Duplicated),
-                            witness,
-                        )
-                    } else {
-                        (RecordingVerdict::Satisfied, None, witness)
-                    }
+                    repeat_control_verdict(protocol, document, control, repeat.max, &instance)
                 })
             } else {
                 None
@@ -2794,22 +2754,22 @@ fn assess_obligations(
             for position in order {
                 if sends.contains(&position) {
                     let capacity = match channel.capacity {
-                        fsl_semantics::check::ChannelCapacity::Literal(value) => {
+                        filament_semantic_value::protocol::ChannelCapacity::Literal(value) => {
                             usize::try_from(value).ok()
                         }
-                        fsl_semantics::check::ChannelCapacity::Symbolic(_) => None,
+                        filament_semantic_value::protocol::ChannelCapacity::Symbolic(_) => None,
                     };
                     if let Some(capacity) = capacity {
                         if queue.len() >= capacity {
                             match channel.overflow {
-                                fsl_semantics::check::ChannelOverflow::Reject
-                                | fsl_semantics::check::ChannelOverflow::Block => {
+                                filament_semantic_value::protocol::ChannelOverflow::Reject
+                                | filament_semantic_value::protocol::ChannelOverflow::Block => {
                                     violated = Some(RecordingCause::Unexpected);
                                     witness.push(position);
                                     break;
                                 }
-                                fsl_semantics::check::ChannelOverflow::Loss(
-                                    fsl_semantics::check::LossSelector::Head,
+                                filament_semantic_value::protocol::ChannelOverflow::Loss(
+                                    filament_semantic_value::protocol::LossSelector::Head,
                                 ) => {
                                     if let Some(oldest) = queue.first().copied() {
                                         dropped.insert(oldest);
@@ -2819,15 +2779,15 @@ fn assess_obligations(
                                         continue;
                                     }
                                 }
-                                fsl_semantics::check::ChannelOverflow::Loss(
-                                    fsl_semantics::check::LossSelector::Tail,
+                                filament_semantic_value::protocol::ChannelOverflow::Loss(
+                                    filament_semantic_value::protocol::LossSelector::Tail,
                                 ) => {
                                     if let Some(newest) = queue.pop() {
                                         dropped.insert(newest);
                                     }
                                 }
-                                fsl_semantics::check::ChannelOverflow::Loss(
-                                    fsl_semantics::check::LossSelector::New,
+                                filament_semantic_value::protocol::ChannelOverflow::Loss(
+                                    filament_semantic_value::protocol::LossSelector::New,
                                 ) => {
                                     dropped.insert(position);
                                     continue;
@@ -2859,7 +2819,7 @@ fn assess_obligations(
             if violated.is_none()
                 && matches!(
                     channel.capacity,
-                    fsl_semantics::check::ChannelCapacity::Symbolic(_)
+                    filament_semantic_value::protocol::ChannelCapacity::Symbolic(_)
                 )
                 && max_occupancy > 0
             {
@@ -2924,7 +2884,7 @@ fn assess_obligations(
             || channel.delivery == ChannelDelivery::Unknown
             || matches!(
                 channel.capacity,
-                fsl_semantics::check::ChannelCapacity::Symbolic(_)
+                filament_semantic_value::protocol::ChannelCapacity::Symbolic(_)
             )
         {
             (RecordingVerdict::Pending, None)
@@ -3057,6 +3017,7 @@ fn assess_obligations(
     obligations
 }
 
+#[ix_trace_rs::string_edge]
 fn add_fanout_control_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -3066,7 +3027,7 @@ fn add_fanout_control_obligations(
     let on_each = protocol.on_each;
     let instances = recording_instances(document);
     for control in &protocol.controls.controls {
-        if control.kind != fsl_forms::ProtocolNodeKind::Branch {
+        if control.kind != filament_semantic_value::protocol::ProtocolNodeKind::Branch {
             continue;
         }
         let node = format!("{}::{}", protocol.name, control.path.join("::"));
@@ -3268,49 +3229,107 @@ pub(crate) fn recording_value(
     value_type: &ValueType,
     types: &filament_semantic_value::declaration::TypeEnvironment,
 ) -> Option<Value> {
-    match (value, value_type) {
-        (serde_json::Value::Bool(value), ValueType::Boolean) => Some(Value::Boolean(*value)),
-        (serde_json::Value::Number(value), ValueType::Integer | ValueType::Int(_)) => value
-            .as_i64()
-            .map(|value| Value::Integer(Integer::from(value)))
-            .or_else(|| {
-                value
-                    .as_u64()
-                    .map(|value| Value::Integer(Integer::from(value)))
-            }),
-        (serde_json::Value::String(value), ValueType::String) => Some(Value::String(value.clone())),
-        (serde_json::Value::Null, ValueType::Option(payload)) => {
-            Some(filament_exact::OptionValue::none((**payload).clone()))
-        }
-        (value, ValueType::Option(payload)) => {
-            let value = recording_value(value, payload, types)?;
-            filament_exact::OptionValue::present((**payload).clone(), value).ok()
-        }
-        (serde_json::Value::Object(values), ValueType::Composite(key)) => {
-            let declaration = types.composite(key.clone())?;
-            let filament_semantic_value::declaration::CompositeShape::Record(fields) =
-                declaration.shape()
-            else {
-                return None;
-            };
-            if values
-                .keys()
-                .any(|name| !fields.iter().any(|field| field.name() == name))
-            {
-                return None;
+    fold(&mut RecordingValue { types }, (value, value_type)).ok()
+}
+
+/// The walk of [`recording_value`] on an explicit heap stack, so a nested
+/// `Option` type or record of any depth reads in constant native stack. A
+/// value that does not read is the walk's error, as `None` was the
+/// recursive body's.
+struct RecordingValue<'t> {
+    types: &'t filament_semantic_value::declaration::TypeEnvironment,
+}
+
+/// What an open node of [`RecordingValue`] builds from its children's
+/// values.
+enum Built<'t> {
+    /// A present `Option` of this payload type.
+    Present(&'t ValueType),
+    /// A record of this declaration, its supplied fields named in order.
+    Record(&'t filament_exact::NodeKey, Vec<&'t str>),
+}
+
+impl<'t> Fold for RecordingValue<'t> {
+    type Node = (&'t serde_json::Value, &'t ValueType);
+    type Frame = Built<'t>;
+    type Out = Value;
+    type Err = ();
+
+    fn enter(
+        &mut self,
+        (value, value_type): (&'t serde_json::Value, &'t ValueType),
+        kids: &mut Kids<'_, '_, (&'t serde_json::Value, &'t ValueType)>,
+    ) -> Result<Entered<Built<'t>, Value>, ()> {
+        let leaf = match (value, value_type) {
+            (serde_json::Value::Bool(value), ValueType::Boolean) => Some(Value::Boolean(*value)),
+            (serde_json::Value::Number(value), ValueType::Integer | ValueType::Int(_)) => value
+                .as_i64()
+                .map(|value| Value::Integer(Integer::from(value)))
+                .or_else(|| {
+                    value
+                        .as_u64()
+                        .map(|value| Value::Integer(Integer::from(value)))
+                }),
+            (serde_json::Value::String(value), ValueType::String) => {
+                Some(Value::String(value.clone()))
             }
-            let mut supplied = Vec::new();
-            for field in fields {
-                let Some(member) = values.get(field.name()) else {
-                    continue;
+            (serde_json::Value::Null, ValueType::Option(payload)) => {
+                Some(filament_exact::OptionValue::none((**payload).clone()))
+            }
+            (value, ValueType::Option(payload)) => {
+                kids.push((value, &**payload));
+                return Ok(Entered::Open(Built::Present(payload)));
+            }
+            (serde_json::Value::Object(values), ValueType::Composite(key)) => {
+                let declaration = self.types.composite(key.clone()).ok_or(())?;
+                let filament_semantic_value::declaration::CompositeShape::Record(fields) =
+                    declaration.shape()
+                else {
+                    return Err(());
                 };
-                let value = recording_value(member, field.value_type(), types)?;
-                supplied.push((field.name(), FieldValue::Present(value)));
+                if values
+                    .keys()
+                    .any(|name| !fields.iter().any(|field| field.name() == name))
+                {
+                    return Err(());
+                }
+                let mut names = Vec::new();
+                for field in fields {
+                    let Some(member) = values.get(field.name()) else {
+                        continue;
+                    };
+                    names.push(field.name());
+                    kids.push((member, field.value_type()));
+                }
+                return Ok(Entered::Open(Built::Record(key, names)));
             }
-            types.record(key.clone(), supplied).ok()
-        }
-        _ => None,
+            _ => None,
+        };
+        leaf.map(Entered::Done).ok_or(())
     }
+
+    fn exit(&mut self, built: Built<'t>, kids: &mut [Value]) -> Result<Value, ()> {
+        match built {
+            Built::Present(payload) => {
+                let value = kids.first_mut().map(take_value).ok_or(())?;
+                filament_exact::OptionValue::present(payload.clone(), value).map_err(|_| ())
+            }
+            Built::Record(key, names) => {
+                let supplied = names
+                    .into_iter()
+                    .zip(kids.iter_mut())
+                    .map(|(name, value)| (name, FieldValue::Present(take_value(value))))
+                    .collect();
+                self.types.record(key.clone(), supplied).map_err(|_| ())
+            }
+        }
+    }
+}
+
+/// Move a finished child's value out of the walk's result stack, which the
+/// walk truncates right after.
+fn take_value(value: &mut Value) -> Value {
+    core::mem::replace(value, Value::Boolean(false))
 }
 
 fn recording_meter() -> Meter {
@@ -3652,6 +3671,8 @@ fn branch_completion(
 
 /// Whether a recorded action has the branch decision required by its checked
 /// control ancestry before it occurs.
+#[ix_trace_rs::string_edge]
+#[implements("FR-895-AC-42")]
 fn observation_enabled(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -3733,11 +3754,12 @@ fn observation_enabled(
             .observations
             .iter()
             .enumerate()
-            .filter(|(_, entry)| {
+            .filter(|(index, entry)| {
                 entry.kind == ObservationKind::Case
                     && entry.node.starts_with(&format!("{choice_name}::"))
                     && entry.instance == observation.instance
                     && entry.role_instance == observation.role_instance
+                    && begun_before(protocol, document, position, *index)
             })
             .collect::<Vec<_>>();
         if selected.is_empty() {
@@ -3793,6 +3815,8 @@ fn observation_enabled(
 /// not ordered before the step is `Some(false)` at once, as is one the step
 /// itself causally precedes: order between two observations present is fixed
 /// when both are, so nothing can repair either.
+#[ix_trace_rs::string_edge]
+#[implements("FR-895-AC-42")]
 fn earlier_steps_precede(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -3838,11 +3862,30 @@ fn earlier_steps_precede(
                 .map_or(occurrence, |(nth, _)| nth + 1);
         }
         if parent.kind.label() == "sequence" {
+            // A choice before a repeat body's nested control belongs to that
+            // step only when the recording identifies its outer iteration.
+            let body_repeat = level.checked_sub(1).and_then(|repeat_level| {
+                let repeat = ancestry[repeat_level];
+                (repeat.kind.label() == "repeat" && repeat.children.first() == Some(&parent.node))
+                    .then_some(repeat_level)
+            });
+            let choice_iteration_unknown = body_repeat.is_some_and(|repeat_level| {
+                repeat_iteration(protocol, document, position, ancestry, repeat_level).is_none()
+            });
             for sibling in parent
                 .children
                 .iter()
                 .take_while(|sibling| **sibling != child.node)
             {
+                let skip_ambiguous_choice = choice_iteration_unknown
+                    && protocol.controls.control(*sibling).is_some_and(|control| {
+                        control.kind.label() == "choice"
+                            && !choice_observations(protocol, document, position, control)
+                                .is_empty()
+                    });
+                if skip_ambiguous_choice {
+                    continue;
+                }
                 collect_predecessors(
                     protocol,
                     document,
@@ -3902,6 +3945,7 @@ fn earlier_steps_precede(
 }
 
 /// A causal predecessor of a step, as an earlier `sequence` sibling supplies it.
+#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
 enum Predecessor {
     /// A step, by qualified node name.
     Node(String),
@@ -3969,39 +4013,78 @@ fn iteration_count(
     position: usize,
     node: ProtocolNodeId,
 ) -> usize {
-    let Some(control) = protocol.controls.control(node) else {
-        return 0;
+    let mut count = IterationCount {
+        protocol,
+        document,
+        position,
     };
-    let counts = |children: &[ProtocolNodeId]| {
-        children
-            .iter()
-            .map(|child| iteration_count(protocol, document, position, *child))
-            .max()
-            .unwrap_or(0)
-    };
-    match control.kind.label() {
-        "send" | "receive" | "event" | "attempt" | "effect" | "commit" => {
-            let name = qualified_name(protocol, control);
-            let instance = &document.observations[position].instance;
-            (0..document.observations.len())
-                .filter(|index| {
-                    let entry = &document.observations[*index];
-                    entry.node == name
-                        && entry.instance == *instance
-                        && begun_before(protocol, document, position, *index)
-                })
-                .count()
-        }
-        "sequence" => counts(&control.children),
-        "choice" => choice_observations(protocol, document, position, control).len(),
-        "parallel" => control
-            .children
-            .iter()
-            .filter_map(|branch| protocol.controls.control(*branch))
-            .map(|branch| counts(&branch.children))
-            .max()
-            .unwrap_or(0),
-        _ => 0,
+    let Ok(iterations) = fold(&mut count, node);
+    iterations
+}
+
+/// The walk of [`iteration_count`]: a `sequence` is the most of its
+/// children's counts, a `parallel` the most of its branches' children's,
+/// and a step or `choice` counts its own occurrences.
+struct IterationCount<'r, 'p> {
+    protocol: &'r CheckedProtocol<'p>,
+    document: &'r RecordingDocument,
+    position: usize,
+}
+
+impl Fold for IterationCount<'_, '_> {
+    type Node = ProtocolNodeId;
+    type Frame = ();
+    type Out = usize;
+    type Err = core::convert::Infallible;
+
+    #[ix_trace_rs::string_edge]
+    fn enter(
+        &mut self,
+        node: ProtocolNodeId,
+        kids: &mut Kids<'_, '_, ProtocolNodeId>,
+    ) -> Result<Entered<(), usize>, Self::Err> {
+        let (protocol, document, position) = (self.protocol, self.document, self.position);
+        let Some(control) = protocol.controls.control(node) else {
+            return Ok(Entered::Done(0));
+        };
+        Ok(match control.kind.label() {
+            "send" | "receive" | "event" | "attempt" | "effect" | "commit" => {
+                let name = qualified_name(protocol, control);
+                let instance = &document.observations[position].instance;
+                Entered::Done(
+                    (0..document.observations.len())
+                        .filter(|index| {
+                            let entry = &document.observations[*index];
+                            entry.node == name
+                                && entry.instance == *instance
+                                && begun_before(protocol, document, position, *index)
+                        })
+                        .count(),
+                )
+            }
+            "sequence" => {
+                kids.extend(control.children.iter().copied());
+                Entered::Open(())
+            }
+            "choice" => {
+                Entered::Done(choice_observations(protocol, document, position, control).len())
+            }
+            "parallel" => {
+                kids.extend(
+                    control
+                        .children
+                        .iter()
+                        .filter_map(|branch| protocol.controls.control(*branch))
+                        .flat_map(|branch| branch.children.iter().copied()),
+                );
+                Entered::Open(())
+            }
+            _ => Entered::Done(0),
+        })
+    }
+
+    fn exit(&mut self, (): (), kids: &mut [usize]) -> Result<usize, Self::Err> {
+        Ok(kids.iter().copied().max().unwrap_or(0))
     }
 }
 
@@ -4019,12 +4102,14 @@ fn last_iteration(
     repeat: &fsl_semantics::check::CheckedControl,
     out: &mut Vec<Predecessor>,
 ) {
-    let Some(body) = repeat.children.first() else {
-        return;
+    let mut walk = Predecessors {
+        protocol,
+        document,
+        position,
+        out,
     };
-    let iterations = iteration_count(protocol, document, position, *body);
-    if iterations > 0 {
-        collect_predecessors(protocol, document, position, *body, Some(iterations), out);
+    if let Some(body) = walk.last_iteration(repeat) {
+        let Ok(()) = fold(&mut walk, body);
     }
 }
 
@@ -4045,102 +4130,13 @@ fn collect_predecessors(
     occurrence: Option<usize>,
     out: &mut Vec<Predecessor>,
 ) {
-    let Some(control) = protocol.controls.control(node) else {
-        return;
+    let mut walk = Predecessors {
+        protocol,
+        document,
+        position,
+        out,
     };
-    let name = qualified_name(protocol, control);
-    let instance = &document.observations[position].instance;
-    let count = |name: &str| {
-        document
-            .observations
-            .iter()
-            .filter(|entry| entry.node == name && entry.instance == *instance)
-            .count()
-    };
-    let step = |name: String| match occurrence {
-        None => Predecessor::Node(name),
-        Some(occurrence) => Predecessor::Last(name, occurrence),
-    };
-    match control.kind.label() {
-        "send" | "receive" | "event" | "attempt" | "effect" | "commit" => out.push(step(name)),
-        "sequence" => {
-            for child in &control.children {
-                collect_predecessors(protocol, document, position, *child, occurrence, out);
-            }
-        }
-        "choice" => match occurrence {
-            None => {
-                let mut taken = false;
-                for case in control
-                    .children
-                    .iter()
-                    .filter_map(|child| protocol.controls.control(*child))
-                {
-                    let case_name = qualified_name(protocol, case);
-                    if count(&case_name) > 0 {
-                        taken = true;
-                        out.push(Predecessor::Node(case_name));
-                        for child in &case.children {
-                            collect_predecessors(protocol, document, position, *child, None, out);
-                        }
-                    }
-                }
-                if !taken {
-                    out.push(Predecessor::Undecided);
-                }
-            }
-            Some(occurrence) => {
-                let taken = choice_observations(protocol, document, position, control);
-                let Some(index) = taken.get(occurrence - 1) else {
-                    out.push(Predecessor::Undecided);
-                    return;
-                };
-                let case_name = document.observations[*index].node.clone();
-                let times = taken[..occurrence]
-                    .iter()
-                    .filter(|other| document.observations[**other].node == case_name)
-                    .count();
-                let case = control
-                    .children
-                    .iter()
-                    .filter_map(|child| protocol.controls.control(*child))
-                    .find(|case| qualified_name(protocol, case) == case_name);
-                out.push(Predecessor::Last(case_name, times));
-                for child in case.iter().flat_map(|case| &case.children) {
-                    collect_predecessors(protocol, document, position, *child, Some(times), out);
-                }
-            }
-        },
-        "parallel" => {
-            // A branch counts only when all its steps were observed causally
-            // before the step: under `outstanding continue` the others may
-            // finish after the join.
-            let branches = parallel_branches(protocol, document, position, control, occurrence);
-            let reached = join_reached(protocol, document, control, &branches);
-            for branch in branches {
-                // A join not yet reached needs every branch's steps; a
-                // reached one needs those that completed before the step.
-                if !reached || branch.done {
-                    out.extend(branch.steps);
-                }
-            }
-        }
-        "repeat" => {
-            last_iteration(protocol, document, position, control, out);
-            let mut exhausted = Vec::new();
-            for child in control.children.iter().skip(1) {
-                collect_predecessors(protocol, document, position, *child, None, &mut exhausted);
-            }
-            let ran = exhausted.iter().any(|step| match step {
-                Predecessor::Node(name) => count(name) > 0,
-                _ => false,
-            });
-            if ran {
-                out.extend(exhausted);
-            }
-        }
-        _ => {}
-    }
+    let Ok(()) = fold(&mut walk, Reach::Node(node, occurrence));
 }
 
 /// One branch of a `parallel`, as the step at some position sees it.
@@ -4153,48 +4149,281 @@ struct BranchSteps {
     done: bool,
 }
 
-/// The branches of the `parallel` `control`, each with its steps and whether
-/// it completed causally before the observation at `position`.
-fn parallel_branches(
-    protocol: &CheckedProtocol,
-    document: &RecordingDocument,
+/// A node of the [`Predecessors`] walk.
+#[derive(Clone, Copy)]
+enum Reach<'r> {
+    /// The predecessors a control supplies, with the iteration of the
+    /// `repeat` the later step runs in or follows.
+    Node(ProtocolNodeId, Option<usize>),
+    /// A case a `choice` took, read without an iteration: its `case`
+    /// observation, then its children's predecessors.
+    Case(&'r fsl_semantics::check::CheckedControl),
+    /// A branch of a `parallel`: its children's predecessors.
+    Branch(&'r fsl_semantics::check::CheckedControl, Option<usize>),
+}
+
+/// What an open node of the [`Predecessors`] walk does after its children.
+enum Gather<'r> {
+    /// Nothing: its children pushed their predecessors in order.
+    Plain,
+    /// A `repeat`: its last iteration's predecessors, then those of its
+    /// `exhausted` path from `exhausted` on `out`, kept only when that path
+    /// ran. `body` is set while the last iteration's walk is still to finish.
+    Repeat { body: bool, exhausted: usize },
+    /// A `parallel`: its branches' steps start at `start` on `out`, and
+    /// `ends` holds where each finished branch's steps end.
+    Parallel {
+        control: &'r fsl_semantics::check::CheckedControl,
+        labels: Vec<String>,
+        start: usize,
+        ends: Vec<usize>,
+    },
+}
+
+/// The walk of [`collect_predecessors`] and [`last_iteration`] on an explicit
+/// heap stack. Every node pushes its predecessors onto `out` in the order the
+/// recursive definition does; a `repeat` and a `parallel` remember where
+/// their parts start on `out` and keep or drop them when they finish.
+struct Predecessors<'r, 'p, 'o> {
+    protocol: &'r CheckedProtocol<'p>,
+    document: &'r RecordingDocument,
     position: usize,
-    control: &fsl_semantics::check::CheckedControl,
-    occurrence: Option<usize>,
-) -> Vec<BranchSteps> {
-    let instance = &document.observations[position].instance;
-    let begun = |name: &str, needed: usize| {
-        (0..document.observations.len())
-            .filter(|index| {
-                let entry = &document.observations[*index];
-                entry.node == name
-                    && entry.instance == *instance
-                    && begun_before(protocol, document, position, *index)
-            })
+    out: &'o mut Vec<Predecessor>,
+}
+
+impl<'r> Predecessors<'r, '_, '_> {
+    /// The node of the last iteration of `repeat` begun causally before the
+    /// step: its body with that iteration, or `None` for zero iterations.
+    fn last_iteration(&self, repeat: &fsl_semantics::check::CheckedControl) -> Option<Reach<'r>> {
+        let body = repeat.children.first()?;
+        let iterations = iteration_count(self.protocol, self.document, self.position, *body);
+        (iterations > 0).then_some(Reach::Node(*body, Some(iterations)))
+    }
+
+    /// How many observations of the step `name` the instance holds.
+    fn count(&self, name: &str) -> usize {
+        let instance = &self.document.observations[self.position].instance;
+        self.document
+            .observations
+            .iter()
+            .filter(|entry| entry.node == name && entry.instance == *instance)
             .count()
-            >= needed
-    };
-    control
-        .children
-        .iter()
-        .filter_map(|child| protocol.controls.control(*child))
-        .map(|branch| {
-            let mut steps = Vec::new();
-            for child in &branch.children {
-                collect_predecessors(protocol, document, position, *child, occurrence, &mut steps);
-            }
-            let done = steps.iter().all(|step| match step {
-                Predecessor::Node(name) => begun(name, 1),
-                Predecessor::Last(name, occurrence) => begun(name, *occurrence),
-                Predecessor::Undecided => false,
-            });
-            BranchSteps {
-                label: branch.name.clone(),
-                steps,
-                done,
-            }
+    }
+
+    /// Whether every step a `parallel` branch supplies was observed causally
+    /// before the step.
+    fn done(&self, steps: &[Predecessor]) -> bool {
+        let (protocol, document, position) = (self.protocol, self.document, self.position);
+        let instance = &document.observations[position].instance;
+        let begun = |name: &str, needed: usize| {
+            (0..document.observations.len())
+                .filter(|index| {
+                    let entry = &document.observations[*index];
+                    entry.node == name
+                        && entry.instance == *instance
+                        && begun_before(protocol, document, position, *index)
+                })
+                .count()
+                >= needed
+        };
+        steps.iter().all(|step| match step {
+            Predecessor::Node(name) => begun(name, 1),
+            Predecessor::Last(name, occurrence) => begun(name, *occurrence),
+            Predecessor::Undecided => false,
         })
-        .collect()
+    }
+}
+
+impl<'r> Fold for Predecessors<'r, '_, '_> {
+    type Node = Reach<'r>;
+    type Frame = Gather<'r>;
+    type Out = ();
+    type Err = core::convert::Infallible;
+
+    #[ix_trace_rs::string_edge]
+    fn enter(
+        &mut self,
+        reach: Reach<'r>,
+        kids: &mut Kids<'_, '_, Reach<'r>>,
+    ) -> Result<Entered<Gather<'r>, ()>, Self::Err> {
+        let protocol = self.protocol;
+        let (node, occurrence) = match reach {
+            Reach::Case(case) => {
+                self.out
+                    .push(Predecessor::Node(qualified_name(protocol, case)));
+                kids.extend(case.children.iter().map(|child| Reach::Node(*child, None)));
+                return Ok(Entered::Open(Gather::Plain));
+            }
+            Reach::Branch(branch, occurrence) => {
+                kids.extend(
+                    branch
+                        .children
+                        .iter()
+                        .map(|child| Reach::Node(*child, occurrence)),
+                );
+                return Ok(Entered::Open(Gather::Plain));
+            }
+            Reach::Node(node, occurrence) => (node, occurrence),
+        };
+        let Some(control) = protocol.controls.control(node) else {
+            return Ok(Entered::Done(()));
+        };
+        Ok(match control.kind.label() {
+            "send" | "receive" | "event" | "attempt" | "effect" | "commit" => {
+                let name = qualified_name(protocol, control);
+                self.out.push(match occurrence {
+                    None => Predecessor::Node(name),
+                    Some(occurrence) => Predecessor::Last(name, occurrence),
+                });
+                Entered::Done(())
+            }
+            "sequence" => {
+                kids.extend(
+                    control
+                        .children
+                        .iter()
+                        .map(|child| Reach::Node(*child, occurrence)),
+                );
+                Entered::Open(Gather::Plain)
+            }
+            "choice" => match occurrence {
+                None => {
+                    let mut taken = false;
+                    for case in control
+                        .children
+                        .iter()
+                        .filter_map(|child| protocol.controls.control(*child))
+                    {
+                        if self.count(&qualified_name(protocol, case)) > 0 {
+                            taken = true;
+                            kids.push(Reach::Case(case));
+                        }
+                    }
+                    if taken {
+                        Entered::Open(Gather::Plain)
+                    } else {
+                        self.out.push(Predecessor::Undecided);
+                        Entered::Done(())
+                    }
+                }
+                Some(occurrence) => {
+                    let document = self.document;
+                    let taken = choice_observations(protocol, document, self.position, control);
+                    let Some(index) = taken.get(occurrence - 1) else {
+                        self.out.push(Predecessor::Undecided);
+                        return Ok(Entered::Done(()));
+                    };
+                    let case_name = document.observations[*index].node.clone();
+                    let times = taken[..occurrence]
+                        .iter()
+                        .filter(|other| document.observations[**other].node == case_name)
+                        .count();
+                    let case = control
+                        .children
+                        .iter()
+                        .filter_map(|child| protocol.controls.control(*child))
+                        .find(|case| qualified_name(protocol, case) == case_name);
+                    self.out.push(Predecessor::Last(case_name, times));
+                    kids.extend(
+                        case.iter()
+                            .flat_map(|case| &case.children)
+                            .map(|child| Reach::Node(*child, Some(times))),
+                    );
+                    Entered::Open(Gather::Plain)
+                }
+            },
+            "parallel" => {
+                // A branch counts only when all its steps were observed
+                // causally before the step: under `outstanding continue` the
+                // others may finish after the join.
+                let mut labels = Vec::new();
+                for branch in control
+                    .children
+                    .iter()
+                    .filter_map(|child| protocol.controls.control(*child))
+                {
+                    labels.push(branch.name.clone());
+                    kids.push(Reach::Branch(branch, occurrence));
+                }
+                Entered::Open(Gather::Parallel {
+                    control,
+                    labels,
+                    start: self.out.len(),
+                    ends: Vec::new(),
+                })
+            }
+            "repeat" => {
+                let body = self.last_iteration(control);
+                kids.extend(body);
+                kids.extend(
+                    control
+                        .children
+                        .iter()
+                        .skip(1)
+                        .map(|child| Reach::Node(*child, None)),
+                );
+                Entered::Open(Gather::Repeat {
+                    body: body.is_some(),
+                    exhausted: self.out.len(),
+                })
+            }
+            _ => Entered::Done(()),
+        })
+    }
+
+    fn after_child(&mut self, gather: &mut Gather<'r>, (): &()) -> Result<Flow, Self::Err> {
+        match gather {
+            Gather::Repeat { body, exhausted } if *body => {
+                *body = false;
+                *exhausted = self.out.len();
+            }
+            Gather::Parallel { ends, .. } => ends.push(self.out.len()),
+            Gather::Plain | Gather::Repeat { .. } => {}
+        }
+        Ok(Flow::Continue)
+    }
+
+    fn exit(&mut self, gather: Gather<'r>, _: &mut [()]) -> Result<(), Self::Err> {
+        match gather {
+            Gather::Plain => {}
+            Gather::Repeat { exhausted, .. } => {
+                let ran = self.out[exhausted..].iter().any(|step| match step {
+                    Predecessor::Node(name) => self.count(name) > 0,
+                    _ => false,
+                });
+                if !ran {
+                    self.out.truncate(exhausted);
+                }
+            }
+            Gather::Parallel {
+                control,
+                labels,
+                start,
+                ends,
+            } => {
+                let mut rest = self.out.split_off(start);
+                let mut branches = Vec::with_capacity(labels.len());
+                for (index, label) in labels.into_iter().enumerate().rev() {
+                    let from = index
+                        .checked_sub(1)
+                        .map_or(start, |previous| ends[previous]);
+                    let steps = rest.split_off(from - start);
+                    let done = self.done(&steps);
+                    branches.push(BranchSteps { label, steps, done });
+                }
+                branches.reverse();
+                let reached = join_reached(self.protocol, self.document, control, &branches);
+                for branch in branches {
+                    // A join not yet reached needs every branch's steps; a
+                    // reached one needs those that completed before the step.
+                    if !reached || branch.done {
+                        self.out.extend(branch.steps);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Whether the join of the `parallel` `control` is reached when the
@@ -4249,12 +4478,131 @@ fn join_reached(
 
 /// Every qualified node name at or below `node`.
 fn subtree_nodes(protocol: &CheckedProtocol, node: ProtocolNodeId, out: &mut BTreeSet<String>) {
-    let Some(control) = protocol.controls.control(node) else {
-        return;
+    let mut pending = vec![node];
+    while let Some(node) = pending.pop() {
+        let Some(control) = protocol.controls.control(node) else {
+            continue;
+        };
+        out.insert(qualified_name(protocol, control));
+        pending.extend(control.children.iter().rev());
+    }
+}
+
+/// Whether this repeat's own main-sequence steps exceed its maximum, grouped
+/// by each enclosing repeat iteration that the recording determines.
+#[ix_trace_rs::string_edge]
+#[implements("FR-895-AC-45")]
+fn repeat_control_verdict(
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+    control: &fsl_semantics::check::CheckedControl,
+    maximum: Option<u64>,
+    instance: &Option<String>,
+) -> (RecordingVerdict, Option<RecordingCause>, Vec<usize>) {
+    let pending = || (RecordingVerdict::Pending, None, Vec::new());
+    let Some(body_id) = control.children.first() else {
+        return pending();
     };
-    out.insert(qualified_name(protocol, control));
-    for child in &control.children {
-        subtree_nodes(protocol, *child, out);
+    let Some(body) = protocol.controls.control(*body_id) else {
+        return pending();
+    };
+    if body.kind.label() != "sequence" {
+        return pending();
+    }
+    let Some(root) = protocol.controls.root() else {
+        return pending();
+    };
+    let mut repeat_path = Vec::new();
+    if !control_path(protocol, root.node, control.node, &mut repeat_path) {
+        return pending();
+    }
+    let enclosing_repeats = repeat_path
+        .iter()
+        .enumerate()
+        .take(repeat_path.len().saturating_sub(1))
+        .filter_map(|(level, ancestor)| {
+            (ancestor.kind.label() == "repeat"
+                && ancestor.children.first() == repeat_path.get(level + 1).map(|child| &child.node))
+            .then_some(level)
+        })
+        .collect::<Vec<_>>();
+    let is_step = |label: &str| {
+        matches!(
+            label,
+            "send" | "receive" | "event" | "attempt" | "effect" | "commit"
+        )
+    };
+    let mut grouped = BTreeMap::<Vec<usize>, BTreeMap<String, Vec<usize>>>::new();
+    for child in &body.children {
+        let Some(counter) = protocol.controls.control(*child) else {
+            continue;
+        };
+        if !is_step(counter.kind.label()) {
+            continue;
+        }
+        let name = qualified_name(protocol, counter);
+        let mut counter_path = Vec::new();
+        if !control_path(protocol, root.node, counter.node, &mut counter_path) {
+            continue;
+        }
+        for (position, observation) in document.observations.iter().enumerate() {
+            if observation.node != name || observation.instance != *instance {
+                continue;
+            }
+            let mut key = Vec::with_capacity(enclosing_repeats.len());
+            let mut determined = true;
+            for level in &enclosing_repeats {
+                if counter_path.get(*level).map(|entry| entry.node)
+                    != repeat_path.get(*level).map(|entry| entry.node)
+                {
+                    determined = false;
+                    break;
+                }
+                let Some(iteration) =
+                    repeat_iteration(protocol, document, position, &counter_path, *level)
+                else {
+                    determined = false;
+                    break;
+                };
+                key.push(iteration);
+            }
+            // Rule 31 makes an unknown enclosing iteration a missed
+            // over-limit finding, never evidence for a duplicated repeat.
+            if determined {
+                grouped
+                    .entry(key)
+                    .or_default()
+                    .entry(name.clone())
+                    .or_default()
+                    .push(position);
+            }
+        }
+    }
+    if grouped.is_empty() {
+        return pending();
+    }
+    let mut witness = grouped
+        .values()
+        .flat_map(|counters| counters.values().flatten().copied())
+        .collect::<Vec<_>>();
+    witness.sort_unstable();
+    witness.dedup();
+    let over_limit = maximum.and_then(|maximum| {
+        grouped
+            .values()
+            .flat_map(|counters| counters.values())
+            .find(|positions| u64::try_from(positions.len()).is_ok_and(|count| count > maximum))
+            .cloned()
+    });
+    if let Some(mut over_limit) = over_limit {
+        over_limit.sort_unstable();
+        (
+            RecordingVerdict::Violated,
+            Some(RecordingCause::Duplicated),
+            over_limit,
+        )
+    } else {
+        (RecordingVerdict::Satisfied, None, witness)
     }
 }
 
@@ -4269,6 +4617,7 @@ fn subtree_nodes(protocol: &CheckedProtocol, node: ProtocolNodeId, out: &mut BTr
 /// is not determined (`None`) when no such step lies at or before the path,
 /// when any of them was not observed at or before the observation, or when
 /// they disagree.
+#[ix_trace_rs::string_edge]
 fn repeat_iteration(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -4322,6 +4671,7 @@ fn repeat_iteration(
 /// runs in counts only when it runs in the same iteration of that `repeat`
 /// as the step does, and is not matched when either iteration is not
 /// determined ([`repeat_iteration`]): a missed violation, never a false one.
+#[ix_trace_rs::string_edge]
 fn after_cancel(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -4488,6 +4838,7 @@ fn predicate_join_tables(
     Ok(tables)
 }
 
+#[ix_trace_rs::string_edge]
 fn control_repeat_limit(
     protocol: &CheckedProtocol,
     target: &fsl_semantics::check::CheckedControl,
@@ -4512,6 +4863,7 @@ fn control_repeat_limit(
         .fold(1, u64::saturating_mul)
 }
 
+#[ix_trace_rs::string_edge]
 fn control_path_enabled(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -4568,6 +4920,7 @@ fn control_path_enabled(
     Some(true)
 }
 
+#[ix_trace_rs::string_edge]
 fn observation_owned_by(protocol: &CheckedProtocol, observation: &Observation) -> bool {
     let node_ids = protocol_node_ids(protocol);
     let Some(node) = node_ids.get(&observation.node).copied() else {
@@ -4632,12 +4985,30 @@ fn control_path<'protocol>(
     if current == target {
         return true;
     }
-    for child in &control.children {
-        if control_path(protocol, *child, target, path) {
+    // A depth-first search on an explicit stack: `next[i]` is the next child
+    // to try of the `i`-th control this call pushed, so the path grows and
+    // shrinks as the recursive search's did.
+    let base = path.len() - 1;
+    let mut next = vec![0];
+    while let Some(&at) = next.last() {
+        let open = path[base + next.len() - 1];
+        let Some(child) = open.children.get(at) else {
+            next.pop();
+            path.pop();
+            continue;
+        };
+        if let Some(slot) = next.last_mut() {
+            *slot += 1;
+        }
+        let Some(control) = protocol.controls.control(*child) else {
+            continue;
+        };
+        path.push(control);
+        if *child == target {
             return true;
         }
+        next.push(0);
     }
-    path.pop();
     false
 }
 
@@ -4706,5 +5077,896 @@ mod tests {
             assert_eq!(refusal.prefix, refused_at);
             assert_eq!(seen.get(), refused_at, "later prefixes are not assessed");
         }
+    }
+}
+
+/// The control-tree walks and the recording value reader against the
+/// recursive bodies they replace, and at a depth that overflows those bodies
+/// on a small stack.
+#[cfg(test)]
+mod walk_tests {
+    use super::super::recording_input::{Obligations, Slots};
+    use super::*;
+    use filament_exact::{NodeKey, PathSegment, Presence};
+    use filament_semantic_value::declaration::{
+        CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+    };
+    use filament_semantic_value::protocol::ProtocolNodeKind;
+    use fsl_semantics::check::{CheckedControl, CheckedControlTree};
+    use ix_trace_rs::trace;
+
+    const SMALL_STACK: usize = 512 * 1024;
+
+    fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(run)
+            .expect("the thread starts")
+            .join()
+            .expect("no overflow or panic on a 512 KiB stack")
+    }
+
+    // The recursive bodies the walks replace, kept as the oracles they are
+    // compared with.
+
+    fn iteration_count_recursive(
+        protocol: &CheckedProtocol,
+        document: &RecordingDocument,
+        position: usize,
+        node: ProtocolNodeId,
+    ) -> usize {
+        let Some(control) = protocol.controls.control(node) else {
+            return 0;
+        };
+        let counts = |children: &[ProtocolNodeId]| {
+            children
+                .iter()
+                .map(|child| iteration_count_recursive(protocol, document, position, *child))
+                .max()
+                .unwrap_or(0)
+        };
+        match control.kind.label() {
+            "send" | "receive" | "event" | "attempt" | "effect" | "commit" => {
+                let name = qualified_name(protocol, control);
+                let instance = &document.observations[position].instance;
+                (0..document.observations.len())
+                    .filter(|index| {
+                        let entry = &document.observations[*index];
+                        entry.node == name
+                            && entry.instance == *instance
+                            && begun_before(protocol, document, position, *index)
+                    })
+                    .count()
+            }
+            "sequence" => counts(&control.children),
+            "choice" => choice_observations(protocol, document, position, control).len(),
+            "parallel" => control
+                .children
+                .iter()
+                .filter_map(|branch| protocol.controls.control(*branch))
+                .map(|branch| counts(&branch.children))
+                .max()
+                .unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    fn last_iteration_recursive(
+        protocol: &CheckedProtocol,
+        document: &RecordingDocument,
+        position: usize,
+        repeat: &CheckedControl,
+        out: &mut Vec<Predecessor>,
+    ) {
+        let Some(body) = repeat.children.first() else {
+            return;
+        };
+        let iterations = iteration_count_recursive(protocol, document, position, *body);
+        if iterations > 0 {
+            collect_predecessors_recursive(
+                protocol,
+                document,
+                position,
+                *body,
+                Some(iterations),
+                out,
+            );
+        }
+    }
+
+    fn collect_predecessors_recursive(
+        protocol: &CheckedProtocol,
+        document: &RecordingDocument,
+        position: usize,
+        node: ProtocolNodeId,
+        occurrence: Option<usize>,
+        out: &mut Vec<Predecessor>,
+    ) {
+        let Some(control) = protocol.controls.control(node) else {
+            return;
+        };
+        let name = qualified_name(protocol, control);
+        let instance = &document.observations[position].instance;
+        let count = |name: &str| {
+            document
+                .observations
+                .iter()
+                .filter(|entry| entry.node == name && entry.instance == *instance)
+                .count()
+        };
+        let step = |name: String| match occurrence {
+            None => Predecessor::Node(name),
+            Some(occurrence) => Predecessor::Last(name, occurrence),
+        };
+        match control.kind.label() {
+            "send" | "receive" | "event" | "attempt" | "effect" | "commit" => out.push(step(name)),
+            "sequence" => {
+                for child in &control.children {
+                    collect_predecessors_recursive(
+                        protocol, document, position, *child, occurrence, out,
+                    );
+                }
+            }
+            "choice" => match occurrence {
+                None => {
+                    let mut taken = false;
+                    for case in control
+                        .children
+                        .iter()
+                        .filter_map(|child| protocol.controls.control(*child))
+                    {
+                        let case_name = qualified_name(protocol, case);
+                        if count(&case_name) > 0 {
+                            taken = true;
+                            out.push(Predecessor::Node(case_name));
+                            for child in &case.children {
+                                collect_predecessors_recursive(
+                                    protocol, document, position, *child, None, out,
+                                );
+                            }
+                        }
+                    }
+                    if !taken {
+                        out.push(Predecessor::Undecided);
+                    }
+                }
+                Some(occurrence) => {
+                    let taken = choice_observations(protocol, document, position, control);
+                    let Some(index) = taken.get(occurrence - 1) else {
+                        out.push(Predecessor::Undecided);
+                        return;
+                    };
+                    let case_name = document.observations[*index].node.clone();
+                    let times = taken[..occurrence]
+                        .iter()
+                        .filter(|other| document.observations[**other].node == case_name)
+                        .count();
+                    let case = control
+                        .children
+                        .iter()
+                        .filter_map(|child| protocol.controls.control(*child))
+                        .find(|case| qualified_name(protocol, case) == case_name);
+                    out.push(Predecessor::Last(case_name, times));
+                    for child in case.iter().flat_map(|case| &case.children) {
+                        collect_predecessors_recursive(
+                            protocol,
+                            document,
+                            position,
+                            *child,
+                            Some(times),
+                            out,
+                        );
+                    }
+                }
+            },
+            "parallel" => {
+                let branches =
+                    parallel_branches_recursive(protocol, document, position, control, occurrence);
+                let reached = join_reached(protocol, document, control, &branches);
+                for branch in branches {
+                    if !reached || branch.done {
+                        out.extend(branch.steps);
+                    }
+                }
+            }
+            "repeat" => {
+                last_iteration_recursive(protocol, document, position, control, out);
+                let mut exhausted = Vec::new();
+                for child in control.children.iter().skip(1) {
+                    collect_predecessors_recursive(
+                        protocol,
+                        document,
+                        position,
+                        *child,
+                        None,
+                        &mut exhausted,
+                    );
+                }
+                let ran = exhausted.iter().any(|step| match step {
+                    Predecessor::Node(name) => count(name) > 0,
+                    _ => false,
+                });
+                if ran {
+                    out.extend(exhausted);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn parallel_branches_recursive(
+        protocol: &CheckedProtocol,
+        document: &RecordingDocument,
+        position: usize,
+        control: &CheckedControl,
+        occurrence: Option<usize>,
+    ) -> Vec<BranchSteps> {
+        let instance = &document.observations[position].instance;
+        let begun = |name: &str, needed: usize| {
+            (0..document.observations.len())
+                .filter(|index| {
+                    let entry = &document.observations[*index];
+                    entry.node == name
+                        && entry.instance == *instance
+                        && begun_before(protocol, document, position, *index)
+                })
+                .count()
+                >= needed
+        };
+        control
+            .children
+            .iter()
+            .filter_map(|child| protocol.controls.control(*child))
+            .map(|branch| {
+                let mut steps = Vec::new();
+                for child in &branch.children {
+                    collect_predecessors_recursive(
+                        protocol, document, position, *child, occurrence, &mut steps,
+                    );
+                }
+                let done = steps.iter().all(|step| match step {
+                    Predecessor::Node(name) => begun(name, 1),
+                    Predecessor::Last(name, occurrence) => begun(name, *occurrence),
+                    Predecessor::Undecided => false,
+                });
+                BranchSteps {
+                    label: branch.name.clone(),
+                    steps,
+                    done,
+                }
+            })
+            .collect()
+    }
+
+    fn subtree_nodes_recursive(
+        protocol: &CheckedProtocol,
+        node: ProtocolNodeId,
+        out: &mut BTreeSet<String>,
+    ) {
+        let Some(control) = protocol.controls.control(node) else {
+            return;
+        };
+        out.insert(qualified_name(protocol, control));
+        for child in &control.children {
+            subtree_nodes_recursive(protocol, *child, out);
+        }
+    }
+
+    fn control_path_recursive<'protocol>(
+        protocol: &'protocol CheckedProtocol,
+        current: ProtocolNodeId,
+        target: ProtocolNodeId,
+        path: &mut Vec<&'protocol CheckedControl>,
+    ) -> bool {
+        let Some(control) = protocol.controls.control(current) else {
+            return false;
+        };
+        path.push(control);
+        if current == target {
+            return true;
+        }
+        for child in &control.children {
+            if control_path_recursive(protocol, *child, target, path) {
+                return true;
+            }
+        }
+        path.pop();
+        false
+    }
+
+    fn recording_value_recursive(
+        value: &serde_json::Value,
+        value_type: &ValueType,
+        types: &TypeEnvironment,
+    ) -> Option<Value> {
+        match (value, value_type) {
+            (serde_json::Value::Bool(value), ValueType::Boolean) => Some(Value::Boolean(*value)),
+            (serde_json::Value::Number(value), ValueType::Integer | ValueType::Int(_)) => value
+                .as_i64()
+                .map(|value| Value::Integer(Integer::from(value)))
+                .or_else(|| {
+                    value
+                        .as_u64()
+                        .map(|value| Value::Integer(Integer::from(value)))
+                }),
+            (serde_json::Value::String(value), ValueType::String) => {
+                Some(Value::String(value.clone()))
+            }
+            (serde_json::Value::Null, ValueType::Option(payload)) => {
+                Some(filament_exact::OptionValue::none((**payload).clone()))
+            }
+            (value, ValueType::Option(payload)) => {
+                let value = recording_value_recursive(value, payload, types)?;
+                filament_exact::OptionValue::present((**payload).clone(), value).ok()
+            }
+            (serde_json::Value::Object(values), ValueType::Composite(key)) => {
+                let declaration = types.composite(key.clone())?;
+                let CompositeShape::Record(fields) = declaration.shape() else {
+                    return None;
+                };
+                if values
+                    .keys()
+                    .any(|name| !fields.iter().any(|field| field.name() == name))
+                {
+                    return None;
+                }
+                let mut supplied = Vec::new();
+                for field in fields {
+                    let Some(member) = values.get(field.name()) else {
+                        continue;
+                    };
+                    let value = recording_value_recursive(member, field.value_type(), types)?;
+                    supplied.push((field.name(), FieldValue::Present(value)));
+                }
+                types.record(key.clone(), supplied).ok()
+            }
+            _ => None,
+        }
+    }
+
+    // Builders.
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("bound fits")).expect("fits")
+        }
+    }
+
+    /// A protocol `P` that holds only the control tree `controls`, whose
+    /// first control is the root.
+    fn protocol(controls: Vec<CheckedControl>) -> CheckedProtocol<'static> {
+        CheckedProtocol {
+            name: "P".to_owned(),
+            on_each: false,
+            obligations: Obligations {
+                compensations: Vec::new(),
+            },
+            controls: CheckedControlTree { controls },
+            roles: Vec::new(),
+            owners: Vec::new(),
+            vias: Vec::new(),
+            edges: Vec::new(),
+            finish: None,
+            slots: Slots {
+                bodies: Vec::new(),
+                choices: Vec::new(),
+                repeats: Vec::new(),
+                binders: Vec::new(),
+                package_binders: Vec::new(),
+            },
+            channels: Vec::new(),
+            requirements: Vec::new(),
+            awaits: Vec::new(),
+            parallels: Vec::new(),
+        }
+    }
+
+    /// A control named `n<node>` (qualified `P::n<node>`).
+    fn control(node: usize, kind: ProtocolNodeKind, children: Vec<usize>) -> CheckedControl {
+        CheckedControl {
+            node: ProtocolNodeId(node),
+            kind,
+            name: format!("n{node}"),
+            path: vec![format!("n{node}")],
+            children: children.into_iter().map(ProtocolNodeId).collect(),
+            observe_only: false,
+        }
+    }
+
+    /// A recording of the named observations, in one instance, causally
+    /// ordered as listed.
+    fn document(observations: &[(&str, String)]) -> RecordingDocument {
+        let observations: Vec<_> = observations
+            .iter()
+            .map(|(kind, node)| serde_json::json!({"kind": kind, "node": node, "role": "r"}))
+            .collect();
+        let order: Vec<usize> = (0..observations.len()).collect();
+        serde_json::from_value(serde_json::json!({
+            "format": "filament.protocol-recording/1",
+            "protocol": "P",
+            "observations": observations,
+            "local_order": {"r": order},
+            "correlations": [],
+            "closure": {"state": "open"}
+        }))
+        .expect("the recording reads")
+    }
+
+    /// A random control of at most `depth` levels, appended to `controls`
+    /// after its parent (tree order). One child reference in about thirty
+    /// names no control.
+    fn random_control(
+        rng: &mut Rng,
+        controls: &mut Vec<CheckedControl>,
+        depth: usize,
+        budget: &mut usize,
+    ) -> usize {
+        let node = controls.len();
+        let leaf = depth == 0 || *budget == 0;
+        *budget = budget.saturating_sub(1);
+        let kind = if leaf {
+            [
+                ProtocolNodeKind::Event,
+                ProtocolNodeKind::Send,
+                ProtocolNodeKind::Fence,
+            ][rng.below(3)]
+        } else {
+            [
+                ProtocolNodeKind::Event,
+                ProtocolNodeKind::Attempt,
+                ProtocolNodeKind::Sequence,
+                ProtocolNodeKind::Sequence,
+                ProtocolNodeKind::Choice,
+                ProtocolNodeKind::Parallel,
+                ProtocolNodeKind::Repeat,
+                ProtocolNodeKind::Await,
+            ][rng.below(8)]
+        };
+        controls.push(control(node, kind, Vec::new()));
+        let mut children = Vec::new();
+        let child = |rng: &mut Rng, controls: &mut Vec<CheckedControl>, budget: &mut usize| {
+            if rng.below(30) == 0 {
+                usize::MAX - rng.below(3)
+            } else {
+                random_control(rng, controls, depth - 1, budget)
+            }
+        };
+        match kind {
+            ProtocolNodeKind::Sequence | ProtocolNodeKind::Await => {
+                for _ in 0..rng.below(4) {
+                    children.push(child(rng, controls, budget));
+                }
+            }
+            ProtocolNodeKind::Choice | ProtocolNodeKind::Parallel => {
+                let inner = if kind == ProtocolNodeKind::Choice {
+                    ProtocolNodeKind::Case
+                } else {
+                    ProtocolNodeKind::Branch
+                };
+                for _ in 0..1 + rng.below(3) {
+                    let at = controls.len();
+                    controls.push(control(at, inner, Vec::new()));
+                    let mut inner_children = Vec::new();
+                    for _ in 0..rng.below(3) {
+                        inner_children.push(child(rng, controls, budget));
+                    }
+                    controls[at].children =
+                        inner_children.into_iter().map(ProtocolNodeId).collect();
+                    children.push(at);
+                }
+            }
+            ProtocolNodeKind::Repeat => {
+                for _ in 0..1 + rng.below(2) {
+                    children.push(child(rng, controls, budget));
+                }
+            }
+            _ => {}
+        }
+        controls[node].children = children.into_iter().map(ProtocolNodeId).collect();
+        node
+    }
+
+    /// Every walk of the control tree equals the recursive body it
+    /// replaces, at every observation and node, on random trees that hold
+    /// every control kind, missing children, choices taken more than once
+    /// and repeats with and without an `exhausted` path.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn the_control_walks_match_the_recursive_bodies() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut nonempty = 0;
+        for _ in 0..600 {
+            let mut controls = Vec::new();
+            let mut budget = 24;
+            let depth = 1 + rng.below(6);
+            random_control(&mut rng, &mut controls, depth, &mut budget);
+            let protocol = protocol(controls);
+            let names: Vec<(&str, String)> = protocol
+                .controls
+                .controls
+                .iter()
+                .filter_map(|control| match control.kind {
+                    ProtocolNodeKind::Event
+                    | ProtocolNodeKind::Send
+                    | ProtocolNodeKind::Attempt => {
+                        Some(("event", qualified_name(&protocol, control)))
+                    }
+                    ProtocolNodeKind::Case => Some(("case", qualified_name(&protocol, control))),
+                    _ => None,
+                })
+                .collect();
+            if names.is_empty() {
+                continue;
+            }
+            let observed: Vec<_> = (0..1 + rng.below(10))
+                .map(|_| names[rng.below(names.len())].clone())
+                .collect();
+            let document = document(&observed);
+            let mut nodes: Vec<ProtocolNodeId> = protocol
+                .controls
+                .controls
+                .iter()
+                .map(|control| control.node)
+                .collect();
+            nodes.push(ProtocolNodeId(usize::MAX));
+            let root = ProtocolNodeId(0);
+            for position in 0..document.observations.len() {
+                for node in &nodes {
+                    assert_eq!(
+                        iteration_count(&protocol, &document, position, *node),
+                        iteration_count_recursive(&protocol, &document, position, *node)
+                    );
+                    for occurrence in [None, Some(1), Some(2), Some(3)] {
+                        let (mut walked, mut recursive) = (Vec::new(), Vec::new());
+                        collect_predecessors(
+                            &protocol,
+                            &document,
+                            position,
+                            *node,
+                            occurrence,
+                            &mut walked,
+                        );
+                        collect_predecessors_recursive(
+                            &protocol,
+                            &document,
+                            position,
+                            *node,
+                            occurrence,
+                            &mut recursive,
+                        );
+                        nonempty += usize::from(!walked.is_empty());
+                        assert_eq!(walked, recursive, "{node:?} {occurrence:?}");
+                    }
+                    if let Some(repeat) = protocol.controls.control(*node) {
+                        let (mut walked, mut recursive) =
+                            (vec![Predecessor::Undecided], vec![Predecessor::Undecided]);
+                        last_iteration(&protocol, &document, position, repeat, &mut walked);
+                        last_iteration_recursive(
+                            &protocol,
+                            &document,
+                            position,
+                            repeat,
+                            &mut recursive,
+                        );
+                        assert_eq!(walked, recursive);
+                    }
+                }
+            }
+            let (mut walked, mut recursive) = (BTreeSet::new(), BTreeSet::new());
+            subtree_nodes(&protocol, root, &mut walked);
+            subtree_nodes_recursive(&protocol, root, &mut recursive);
+            assert_eq!(walked, recursive);
+            for target in &nodes {
+                let (mut walked, mut recursive) = (Vec::new(), Vec::new());
+                let found = control_path(&protocol, root, *target, &mut walked);
+                assert_eq!(
+                    found,
+                    control_path_recursive(&protocol, root, *target, &mut recursive)
+                );
+                let ids = |path: &[&CheckedControl]| {
+                    path.iter().map(|control| control.node).collect::<Vec<_>>()
+                };
+                assert_eq!(ids(&walked), ids(&recursive));
+            }
+        }
+        assert!(nonempty > 1000, "the trees supply predecessors: {nonempty}");
+    }
+
+    /// The depth of the control-tree deep tests. `CheckedControlTree::control`
+    /// finds a node by a linear scan, so a walk over `n` nodes costs `n^2`
+    /// comparisons whatever the walk does; 20,000 levels is far past what the
+    /// recursive bodies survive on 512 KiB and still quick.
+    const TREE_DEPTH: usize = 20_000;
+
+    /// A chain of `TREE_DEPTH` nested `kind` controls around one event, the
+    /// event last; and a recording of that event.
+    fn deep_chain(kind: ProtocolNodeKind) -> (CheckedProtocol<'static>, RecordingDocument) {
+        let tree = deep_tree(|_| kind);
+        let recording = document(&[("event", format!("P::n{TREE_DEPTH}"))]);
+        (tree, recording)
+    }
+
+    /// A 20,000-deep `sequence` chain: the predecessors, the iteration
+    /// count, the subtree and the path to the innermost step walk on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn a_deep_sequence_chain_walks_on_a_small_stack() {
+        on_small_stack(|| {
+            let (tree, recording) = deep_chain(ProtocolNodeKind::Sequence);
+            let root = ProtocolNodeId(0);
+            let mut out = Vec::new();
+            collect_predecessors(&tree, &recording, 0, root, Some(1), &mut out);
+            assert_eq!(out, [Predecessor::Last(format!("P::n{TREE_DEPTH}"), 1)]);
+            assert_eq!(iteration_count(&tree, &recording, 0, root), 1);
+            let mut nodes = BTreeSet::new();
+            subtree_nodes(&tree, root, &mut nodes);
+            assert_eq!(nodes.len(), TREE_DEPTH + 1);
+            let mut path = Vec::new();
+            assert!(control_path(
+                &tree,
+                root,
+                ProtocolNodeId(TREE_DEPTH),
+                &mut path
+            ));
+            assert_eq!(path.len(), TREE_DEPTH + 1);
+            path.clear();
+            assert!(!control_path(
+                &tree,
+                root,
+                ProtocolNodeId(usize::MAX),
+                &mut path
+            ));
+            assert!(path.is_empty());
+        });
+    }
+
+    /// A chain of `TREE_DEPTH` controls, the `node`-th of kind
+    /// `kind(node)` with the one child `node + 1`, ending in an event.
+    fn deep_tree(kind: impl Fn(usize) -> ProtocolNodeKind) -> CheckedProtocol<'static> {
+        let mut controls: Vec<CheckedControl> = (0..TREE_DEPTH)
+            .map(|node| control(node, kind(node), vec![node + 1]))
+            .collect();
+        controls.push(control(TREE_DEPTH, ProtocolNodeKind::Event, Vec::new()));
+        protocol(controls)
+    }
+
+    /// 20,000 nested `repeat`s (each body a `sequence` of an observed step
+    /// and the next `repeat`), `parallel`s (through their branches) and taken
+    /// `choice`s (through their cases) supply their predecessors on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn deep_repeat_parallel_and_choice_nests_walk_on_a_small_stack() {
+        on_small_stack(|| {
+            let step = format!("P::n{TREE_DEPTH}");
+            let recording = document(&[("event", step.clone())]);
+
+            // Repeat, sequence [step, repeat], ..., each body run once.
+            let mut controls: Vec<CheckedControl> = (0..TREE_DEPTH)
+                .map(|node| {
+                    if node % 2 == 0 {
+                        control(node, ProtocolNodeKind::Repeat, vec![node + 1])
+                    } else {
+                        let next = if node + 1 < TREE_DEPTH {
+                            vec![TREE_DEPTH, node + 1]
+                        } else {
+                            vec![TREE_DEPTH]
+                        };
+                        control(node, ProtocolNodeKind::Sequence, next)
+                    }
+                })
+                .collect();
+            controls.push(control(TREE_DEPTH, ProtocolNodeKind::Event, Vec::new()));
+            let repeats = protocol(controls);
+            let mut out = Vec::new();
+            collect_predecessors(&repeats, &recording, 0, ProtocolNodeId(0), None, &mut out);
+            assert_eq!(out.len(), TREE_DEPTH / 2);
+            assert!(out
+                .iter()
+                .all(|step_of| *step_of == Predecessor::Last(step.clone(), 1)));
+
+            // Parallel, branch, parallel, branch, ..., the step.
+            let parallels = deep_tree(|node| {
+                if node % 2 == 0 {
+                    ProtocolNodeKind::Parallel
+                } else {
+                    ProtocolNodeKind::Branch
+                }
+            });
+            let mut out = Vec::new();
+            collect_predecessors(&parallels, &recording, 0, ProtocolNodeId(0), None, &mut out);
+            assert_eq!(out, [Predecessor::Node(step.clone())]);
+
+            // Choice, case, choice, case, ..., the step; every case observed.
+            let choices = deep_tree(|node| {
+                if node % 2 == 0 {
+                    ProtocolNodeKind::Choice
+                } else {
+                    ProtocolNodeKind::Case
+                }
+            });
+            let cases: Vec<_> = (1..TREE_DEPTH)
+                .step_by(2)
+                .map(|case| ("case", format!("P::n{case}")))
+                .collect();
+            let taken = document(&cases);
+            let mut out = Vec::new();
+            collect_predecessors(&choices, &taken, 0, ProtocolNodeId(0), None, &mut out);
+            assert_eq!(out.len(), TREE_DEPTH / 2 + 1);
+            assert_eq!(out.last(), Some(&Predecessor::Node(step)));
+        });
+    }
+
+    fn node_key(seed: usize) -> NodeKey {
+        NodeKey::new("fixture", vec![PathSegment::Text(format!("r{seed}"))], 0)
+            .expect("a fixture node identity is well formed")
+    }
+
+    /// Random JSON for a random type over two records, compared with the
+    /// recursive reader: the value read, or no value, agree.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn recording_values_match_the_recursive_reader() {
+        let field =
+            |name: &str, value_type| FieldDeclaration::new(name, value_type, Presence::Required);
+        let types = TypeEnvironment::new(
+            [
+                CompositeDeclaration::new(
+                    node_key(0),
+                    "A",
+                    CompositeShape::Record(vec![
+                        field("x", ValueType::Integer),
+                        field("y", ValueType::option(ValueType::Composite(node_key(1)))),
+                    ]),
+                ),
+                CompositeDeclaration::new(
+                    node_key(1),
+                    "B",
+                    CompositeShape::Record(vec![
+                        field("s", ValueType::String),
+                        field("b", ValueType::option(ValueType::Boolean)),
+                    ]),
+                ),
+                CompositeDeclaration::new(
+                    node_key(2),
+                    "T",
+                    CompositeShape::Tuple(vec![ValueType::Boolean]),
+                ),
+            ],
+            [],
+        )
+        .expect("the records admit");
+        fn random_type(rng: &mut Rng, depth: usize) -> ValueType {
+            match if depth == 0 {
+                rng.below(4)
+            } else {
+                rng.below(7)
+            } {
+                0 => ValueType::Boolean,
+                1 => ValueType::Integer,
+                2 => ValueType::String,
+                3 => ValueType::Composite(node_key(rng.below(4))),
+                _ => ValueType::option(random_type(rng, depth - 1)),
+            }
+        }
+        fn random_json(rng: &mut Rng, depth: usize) -> serde_json::Value {
+            match if depth == 0 {
+                rng.below(5)
+            } else {
+                rng.below(7)
+            } {
+                0 => serde_json::Value::Null,
+                1 => serde_json::json!(rng.below(2) == 0),
+                2 => serde_json::json!(rng.below(100)),
+                3 => serde_json::json!("text"),
+                4 => serde_json::json!(-3),
+                _ => {
+                    let mut object = serde_json::Map::new();
+                    for name in ["x", "y", "s", "b", "z"] {
+                        if rng.below(3) == 0 {
+                            object.insert(name.to_owned(), random_json(rng, depth - 1));
+                        }
+                    }
+                    serde_json::Value::Object(object)
+                }
+            }
+        }
+        let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+        let mut read = 0;
+        for _ in 0..5000 {
+            let value_type = random_type(&mut rng, 4);
+            let json = random_json(&mut rng, 3);
+            let walked = recording_value(&json, &value_type, &types);
+            let recursive = recording_value_recursive(&json, &value_type, &types);
+            read += usize::from(recursive.is_some());
+            assert_eq!(
+                format!("{walked:?}"),
+                format!("{recursive:?}"),
+                "{json} {value_type:?}"
+            );
+        }
+        assert!(read > 500, "the cases read: {read}");
+    }
+
+    /// The depth of the `Option` chain test. Each present `Option` value
+    /// compares its payload type with the declared one, which is linear in
+    /// the remaining depth (filament-exact `OptionValue::present`), so the
+    /// whole read is quadratic in the depth whatever the walk does.
+    const OPTION_DEPTH: usize = 20_000;
+
+    /// A scalar under 20,000 nested `Option` types reads on a 512 KiB stack:
+    /// the type chain drives the walk without any JSON nesting.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn a_deep_option_type_reads_a_scalar_on_a_small_stack() {
+        on_small_stack(|| {
+            let mut value_type = ValueType::Boolean;
+            for _ in 0..OPTION_DEPTH {
+                value_type = ValueType::option(value_type);
+            }
+            let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+            let value = recording_value(&serde_json::json!(true), &value_type, &types)
+                .expect("a present chain reads");
+            let mut layers = 0;
+            let mut at = &value;
+            while let Value::Option(option) = at {
+                layers += 1;
+                at = option.payload().expect("each layer is present");
+            }
+            assert_eq!(layers, OPTION_DEPTH);
+            assert!(matches!(at, Value::Boolean(true)));
+        });
+    }
+
+    /// The depth of the nested record test. Each record admits its field
+    /// value against the declared type (filament-semantic-value
+    /// `TypeEnvironment::record`), which is linear in the remaining depth, so
+    /// the whole read is quadratic in the depth whatever the walk does.
+    const RECORD_DEPTH: usize = 2_000;
+
+    /// A record nested 2,000 deep through `Option` fields, its JSON built in
+    /// code, reads on a 512 KiB stack; the JSON is taken apart level by level
+    /// afterwards so its own drop does not recurse.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn a_deep_record_reads_on_a_small_stack() {
+        on_small_stack(|| {
+            let records = (0..RECORD_DEPTH).map(|level| {
+                let next = if level + 1 == RECORD_DEPTH {
+                    ValueType::Boolean
+                } else {
+                    ValueType::option(ValueType::Composite(node_key(level + 1)))
+                };
+                CompositeDeclaration::new(
+                    node_key(level),
+                    format!("R{level}"),
+                    CompositeShape::Record(vec![FieldDeclaration::new(
+                        "next",
+                        next,
+                        Presence::Required,
+                    )]),
+                )
+            });
+            let types = TypeEnvironment::new(records, []).expect("the records admit");
+            let mut json = serde_json::json!({"next": true});
+            for _ in 1..RECORD_DEPTH {
+                // Moved in, not `json!`, which serializes its operand by
+                // reference and so recurses through it.
+                let mut object = serde_json::Map::new();
+                object.insert("next".to_owned(), json);
+                json = serde_json::Value::Object(object);
+            }
+            let value = recording_value(&json, &ValueType::Composite(node_key(0)), &types);
+            assert!(value.is_some(), "the nested record reads");
+            while let serde_json::Value::Object(mut object) = json {
+                json = object.remove("next").unwrap_or(serde_json::Value::Null);
+            }
+        });
     }
 }

@@ -8,9 +8,10 @@
 //! and quire-rs among them, is behind this crate's `quire-extraction` feature. Without
 //! that feature the crate is empty.
 //!
-//! This crate is `fsl-replay`'s only code path to quire-rs (ADR-011 §6.1 layer-6 row):
-//! `fsl-replay` names no quire-rs dependency. quire-rs is also built transitively
-//! through FCD's `agent-ix-extraction-frontend` (`model::intake`).
+//! `fsl-replay` runs the extraction only through this crate. It also names quire-rs
+//! itself, for the result types its record reader and writer use (ADR-011 §6.1
+//! layer-6 row). quire-rs is also built transitively through FCD's
+//! `agent-ix-extraction-frontend` (`model::intake`).
 
 #![cfg(feature = "quire-extraction")]
 
@@ -44,6 +45,7 @@ pub const MAX_LINES: usize = 4096;
 
 use fsl_foundation::source_map::{Layout, Segment, SourceMap};
 use fsl_foundation::{Code, Diagnostic, Phase, Source, SourceIdentity, Span};
+use ix_trace_rs::implements;
 
 /// Authored clause selection and the caller-assigned extracted-body identity.
 ///
@@ -416,6 +418,111 @@ pub struct NativeFence {
     pub first_line: usize,
     /// Verified correspondence of this fence's body to the original.
     pub map: SourceMap,
+}
+
+/// One Quire-language fence extracted from an artifact's original bytes.
+#[derive(Debug)]
+pub struct QuireFence {
+    /// The Quire clause heading that owns this fence.
+    pub clause: String,
+    /// First body line in the original document.
+    pub first_line: usize,
+    /// Verified correspondence between body bytes and the original document.
+    pub map: SourceMap,
+}
+
+/// Extract every `quire` fence and verify its body map before returning it.
+///
+/// The original document is passed unchanged to Quire. Each returned map is
+/// verified against that source before a caller can translate diagnostic
+/// offsets. Other clause languages are intentionally omitted.
+#[implements("FR-355-AC-4", "FR-355-AC-5", "FR-355-AC-8")]
+#[ix_trace_rs::string_edge]
+pub fn extract_quire_fences(
+    original: &Source,
+    context: &SemanticContext,
+    package: &str,
+    limits: Limits,
+) -> Result<Vec<QuireFence>, Box<Error>> {
+    let selection = Selection {
+        clause_id: String::new(),
+        package: package.to_owned(),
+        body: SourceIdentity::new(
+            original.identity().authority.clone(),
+            format!("{}#quire", original.identity().identity),
+        ),
+    };
+    if let Err(cause) = preflight::check(original, context, &selection, limits) {
+        return Err(Box::new(Error {
+            original: original.clone(),
+            selection,
+            extraction: None,
+            cause: Cause::Preflight(cause),
+        }));
+    }
+    // Other languages do not participate in Quire extraction; avoid making
+    // their clause-language diagnostics turn an empty Quire result unavailable.
+    if quire_rs::diagrams_from_content(original.text(), Some("quire")).is_empty() {
+        return Ok(Vec::new());
+    }
+    let extraction = extract_clauses(original.text(), context);
+    if extraction.availability.state == AvailabilityState::Unavailable {
+        return Err(Box::new(Error {
+            original: original.clone(),
+            selection,
+            extraction: Some(extraction),
+            cause: Cause::Join(failure(
+                original,
+                Code::InvalidModelBinding,
+                "Quire clause extraction is unavailable",
+            )),
+        }));
+    }
+    let clauses = extraction.clauses.as_deref().unwrap_or(&[]);
+    let mut fences = Vec::new();
+    for clause in clauses.iter().filter(|clause| clause.language == "quire") {
+        let Some(source_span) = &clause.source_span else {
+            return Err(Box::new(Error {
+                original: original.clone(),
+                selection: Selection {
+                    clause_id: clause.clause_id.clone(),
+                    ..selection
+                },
+                extraction: Some(extraction.clone()),
+                cause: Cause::Join(failure(
+                    original,
+                    Code::InvalidSourceMap,
+                    "extracted Quire clause has no original locus",
+                )),
+            }));
+        };
+        let body_selection = Selection {
+            clause_id: clause.clause_id.clone(),
+            package: package.to_owned(),
+            body: SourceIdentity::new(
+                original.identity().authority.clone(),
+                format!("{}#{}", original.identity().identity, clause.clause_id),
+            ),
+        };
+        let map = match body_map(original, &extraction, &body_selection) {
+            Ok((map, "quire")) => map,
+            Ok(_) => continue,
+            Err(cause) => {
+                return Err(Box::new(Error {
+                    original: original.clone(),
+                    selection: body_selection,
+                    extraction: Some(extraction.clone()),
+                    cause: Cause::Join(cause),
+                }));
+            }
+        };
+        fences.push(QuireFence {
+            clause: clause.clause_id.clone(),
+            first_line: source_span.start_line.saturating_add(1),
+            map,
+        });
+    }
+    Ok(fences)
 }
 
 /// Locate every native fence using Quire and verify its source correspondence.

@@ -33,10 +33,11 @@ this union. Scope: FR-088-AC-8.
    `String`/`&str` naming a type (the `Unit` variant's unit name is the one
    string, and it names a unit, not a type).
    The automated scan covers struct fields and enum variant fields under
-   `model` whose name contains `type`. Three raw wire views of a snapshot
-   document's `record` member (`RawRecord`, `RawNode`, and the reader's `Open`,
-   each with a `type_identity` string) are outside this step: they hold the
-   wire `type` string until a checked declaration resolves it by lookup, and
+   `model` whose name contains `type`. Five raw wire views of a snapshot
+   document's `record`, `variant` and `tuple` members (`RawRecord`,
+   `RawVariant`, `RawTuple`, `RawNode`, and the reader's `Open`, each with a
+   `type_identity` string) are outside this step: they hold the wire `type`
+   string until a checked declaration resolves it by lookup, and
    the scan names them. A field type under another name is not covered.
 4. Adverse test: attempt to represent a package-declared field type using
    a bare `NodeKey` directly (bypassing `ValueTypeRef::Package`) and

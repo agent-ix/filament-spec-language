@@ -69,6 +69,7 @@ fn declarations_over(
     alias: &str,
     declarations: &str,
 ) -> PackageDeclarations {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
     let packages = package_input([bytes.as_slice()]).unwrap();
     let source = format!(
@@ -79,6 +80,7 @@ fn declarations_over(
         package = fixture::PACKAGE,
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "child-composite"),
         "child-composite.native",
         source.as_bytes(),
@@ -174,14 +176,12 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
             .iter()
             .position(|node| matches!(node, FormulaNode::Holds { .. }))
             .expect("one holds atom");
-        let atom = clause
-            .body()
-            .node_id(atom_index)
-            .expect("the atom has a stable id");
+        let atom = filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom_index);
+        let evaluator_clause = clause.evaluator_view();
         let mut meter = Meter::new(UNLIMITED);
         let result = package
             .evaluate_hyper_holds(
-                clause,
+                &evaluator_clause,
                 atom,
                 vec![
                     HyperSlot::Bound(Value::Reference(first.clone())),
@@ -207,6 +207,7 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
 }
 
 fn linked_ledger_clause(trace: &str) -> (CheckedPackage, fsl_semantics::check::CheckedHyperClause) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source_document = include_str!("../../../examples/config-version/model.semantic-ir.json")
         .replace("example/config-version", fixture::PACKAGE);
     let document: serde_json::Value =
@@ -224,6 +225,7 @@ fn linked_ledger_clause(trace: &str) -> (CheckedPackage, fsl_semantics::check::C
         package = fixture::PACKAGE,
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "hyper-linked-ledger"),
         "hyper-linked-ledger.native",
         source.as_bytes(),

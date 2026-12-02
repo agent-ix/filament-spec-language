@@ -4,13 +4,15 @@
 
 use std::collections::BTreeMap;
 
+type AdmittedInitial<K, P> = (K, usize, P);
+
 #[cfg(feature = "test-support")]
 thread_local! {
     static KEYED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// How many initial states this thread has handed to the keying step of
-/// [`admit_initial`] so far: the count FR-126-AC-26's tests read.
+/// `admit_initial` so far: the count FR-126-AC-26's tests read.
 #[cfg(feature = "test-support")]
 pub fn keyed_initial_states() -> u64 {
     KEYED.with(std::cell::Cell::get)
@@ -37,12 +39,12 @@ pub(super) enum Refused<E, I> {
 ///
 /// [`Refused::OverBudget`] past the budget, [`Refused::Construction`] with a
 /// source error, or [`Refused::Keying`] with a key error.
-pub(super) fn admit_initial<T, P, E, I>(
+pub(super) fn admit_initial<T, K: Ord, P, E, I>(
     states: impl IntoIterator<Item = Result<T, I>>,
     max_states: usize,
-    mut key: impl FnMut(usize, T) -> Result<(Vec<u8>, P), E>,
-) -> Result<Vec<(Vec<u8>, usize, P)>, Refused<E, I>> {
-    let mut distinct: BTreeMap<Vec<u8>, (usize, P)> = BTreeMap::new();
+    mut key: impl FnMut(usize, T) -> Result<(K, P), E>,
+) -> Result<Vec<AdmittedInitial<K, P>>, Refused<E, I>> {
+    let mut distinct: BTreeMap<K, (usize, P)> = BTreeMap::new();
     for (index, state) in states.into_iter().enumerate() {
         let state = state.map_err(Refused::Construction)?;
         #[cfg(feature = "test-support")]

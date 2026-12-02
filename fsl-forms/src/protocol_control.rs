@@ -10,8 +10,12 @@
 //! spelled, and the checks that decide whether it is admitted are S3's
 //! (FR-218).
 
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::{
+    AccessOrdering, ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector,
+};
 use fsl_cst::{CstNode, CstToken, LosslessCst, Production, TokenKind};
-use fsl_foundation::{MemoryModelName, Span, Spanned};
+use fsl_foundation::{Span, Spanned};
 
 use super::dispatch::FormsRefusal;
 use super::syntax::{
@@ -39,57 +43,6 @@ pub enum ChannelOrdering {
         /// The key expression's exact source text.
         key_text: String,
     },
-}
-
-/// A channel's delivery policy, an authored premise.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ChannelDelivery {
-    /// `delivery unknown`.
-    Unknown,
-    /// `delivery at-most-once`.
-    AtMostOnce,
-    /// `delivery at-least-once`.
-    AtLeastOnce,
-    /// `delivery exactly-once-premise`.
-    ExactlyOncePremise,
-    /// `delivery [lower,upper]`, both bounds inclusive.
-    Between {
-        /// The least number of deliveries for one send.
-        lower: u64,
-        /// The greatest number of deliveries for one send.
-        upper: u64,
-    },
-}
-
-/// A channel's capacity.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ChannelCapacity {
-    /// `capacity 4`.
-    Literal(u64),
-    /// `capacity symbolic(Bound)`: the name stays unresolved.
-    Symbolic(String),
-}
-
-/// Which queued message a channel drops under `overflow loss`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LossSelector {
-    /// `head`: the oldest queued message is dropped.
-    Head,
-    /// `tail`: the newest queued message is dropped.
-    Tail,
-    /// `new`: the arriving message is dropped and the queue is unchanged.
-    New,
-}
-
-/// A channel's overflow policy.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ChannelOverflow {
-    /// `overflow reject`.
-    Reject,
-    /// `overflow block`.
-    Block,
-    /// `overflow loss head`, `overflow loss tail` or `overflow loss new`.
-    Loss(LossSelector),
 }
 
 /// One `channel` member of a protocol, as written (FR-308). The roles, the
@@ -140,34 +93,6 @@ pub enum Outstanding {
     Continue,
     /// `outstanding cancel`.
     Cancel,
-}
-
-/// An attempt's `ordering o` or a `fence`'s ordering (FR-220).
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum AccessOrdering {
-    /// `relaxed`.
-    Relaxed,
-    /// `acquire`.
-    Acquire,
-    /// `release`.
-    Release,
-    /// `acq_rel`.
-    AcqRel,
-    /// `seq_cst`.
-    SeqCst,
-}
-
-impl AccessOrdering {
-    /// The ordering's spelling in source.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Relaxed => "relaxed",
-            Self::Acquire => "acquire",
-            Self::Release => "release",
-            Self::AcqRel => "acq_rel",
-            Self::SeqCst => "seq_cst",
-        }
-    }
 }
 
 /// One `fence Name ordering o;` control as written (FR-220).

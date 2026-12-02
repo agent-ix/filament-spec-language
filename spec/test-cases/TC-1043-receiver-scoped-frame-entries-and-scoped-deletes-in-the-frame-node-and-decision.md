@@ -56,7 +56,8 @@ Meaning in surface text: `bump` is `modifies value`, `modifies self.step`,
 2. Compare the node ids of `own` and `all`, and of `drop` and `noop`. Emit
    package B1, the fixture without `all`, and package B2, B1 with `own`'s
    frame replaced by `{"modifies":["Counter/value"],"creates":[],"deletes":[]}`; compare their
-   `package_id`s. (B2 holds no second operation with an equal frame.)
+   checked-package values while retaining the same package identity and version.
+   (B2 holds no second operation with an equal frame.)
 
    2b. Fixture R: FR-120's `test/counters` package with the operations `noop`
    and `all` above and `same`, whose frame equals `all`'s
@@ -150,7 +151,8 @@ Results:
   entries add no other.
 - Step 2: `own` and `all` have different node ids (W4 and W5 differ in one
   `scope`); `drop` and `noop` have different node ids (W6 and W3 differ only in
-  `deletes_scoped`); B1 and B2 have different `package_id`s.
+  `deletes_scoped`); B1 and B2 have different checked-package values while retaining the same
+   package identity and version.
 - Step 2b: B3 holds one `state`/`frame` node for `all` and `same`, whose body
   is W5, with a `generated` occurrence for `all` and then one for `same`
   (ascending operation name), and two `state`/`operation_anchor` nodes, one

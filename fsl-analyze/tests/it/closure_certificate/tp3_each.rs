@@ -31,14 +31,14 @@ type Reading = fn(i64) -> Option<bool>;
 /// Letters whose atom `i` (the clause's atom order) reads `reads[i]`, and
 /// whose `when` condition, if any, reads `guard`.
 struct ValueLetters {
-    atoms: Vec<fsl_semantics::check::FormulaNodeId>,
+    atoms: Vec<filament_checked::model::temporal::FormulaNodeId>,
     reads: Vec<Reading>,
     guard: Option<Reading>,
 }
 
 impl ValueLetters {
     fn of(clause: &CheckedTemporalClause, reads: Vec<Reading>, guard: Option<Reading>) -> Self {
-        let automaton = translate(clause, 64).expect("the clause translates");
+        let automaton = translate(&clause.evaluator_view(), 64).expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one reading per atom");
         Self {
             atoms: automaton.atoms().to_vec(),
@@ -59,13 +59,16 @@ fn reading(read: Option<bool>) -> AtomReading {
 }
 
 impl ModelLetters for ValueLetters {
-    fn reads(&self, _atom: fsl_semantics::check::FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
     fn atom(
         &self,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         _meter: &mut filament_exact::Meter,
@@ -112,8 +115,8 @@ fn pair(first: Reading, second: Reading) -> Vec<Reading> {
     vec![first, second]
 }
 
-fn one_undefined_at_two(v: i64) -> Option<bool> {
-    (v != 2).then_some(v == 1)
+fn odd_value_reading(v: i64) -> Option<bool> {
+    (v != 2).then_some(true)
 }
 
 fn at_most_one(v: i64) -> Option<bool> {
@@ -133,13 +136,10 @@ fn claim(
     reads: Vec<Reading>,
     guard: Option<Reading>,
 ) -> Invariant {
-    let (package, clause) = package_with_activated_clause(
-        &world.documents.document,
-        &world.body,
-        "C",
-        activation,
-        formula,
-    );
+    let body = world.body.clone() + &crate::counter::clause_text_on("C", activation, formula);
+    let package =
+        crate::counter::package_with_mode(&world.documents.document, &body, world.check_mode);
+    let clause = package.graph().temporal_clauses()[0].clause().clone();
     let letters = ValueLetters::of(&clause, reads, guard);
     world.declared_with(package, clause, Box::new(letters))
 }
@@ -163,8 +163,11 @@ fn walked_before_violation(
     guard: Option<Reading>,
 ) -> ClosureCertificate {
     let keys = claim.monitor_keys(object);
-    let mut monitor = Monitor::bad_prefix(translate(&claim.clause, 64).expect("translates"), 64)
-        .expect("a safety automaton");
+    let mut monitor = Monitor::bad_prefix(
+        translate(&claim.clause.evaluator_view(), 64).expect("translates"),
+        64,
+    )
+    .expect("a safety automaton");
     let when = monitor.automaton().when();
     let mut state = monitor.initial().expect("initial state");
     let mut states = Vec::new();
@@ -414,7 +417,7 @@ fn a_tampered_on_each_tp3_certificate_is_rejected_at_the_tampered_state() {
 /// `Stopped(LimitReached{MaxStates, ..})`, which FR-127 settles `incomplete`;
 /// cancelled with source `Requested` it returns `Stopped(Cancelled{Requested})`,
 /// settled `incomplete`; neither is `Rejected` nor `Accepted`. With the atom
-/// `c.value = 1` read undefined at model state 2 the engine ends the run with
+/// `not odd_value(c.value)` undefined at model state 2 the engine ends the run with
 /// an undefined evaluation and a certificate under the clause's own context
 /// is rejected `BadState` at model state 2 under the rejecting key.
 #[trace("TC-525", "FR-338-AC-30")]
@@ -478,12 +481,16 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
         })
     );
 
+    let body = format!(
+        "function odd_value using v(n: Int[0, 3]): Boolean pure {{ 6 mod (2 - n) >= 0 }}\n{CONTRACT}"
+    );
+    let world = world_with_mode(&body, &[("c", 0)], CheckMode::Kernel);
     let object = world.objects().remove(0);
     let undefined = claim(
         &world,
         EACH,
-        PRIOR_ZERO,
-        pair(one_undefined_at_two, is(0)),
+        "not holds(odd_value(c.value)) implies once[1,1] holds(c.value = 0)",
+        pair(odd_value_reading, is(0)),
         None,
     );
     let ModelCheckOutcome::Violated { counterexample, .. } = undefined.run(&world) else {
@@ -498,7 +505,7 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
         &undefined,
         &object,
         &[0, 1],
-        &[one_undefined_at_two, is(0)],
+        &[odd_value_reading, is(0)],
         None,
     );
     assert_eq!(
@@ -526,20 +533,23 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
         check(&each.request(&world, UNLIMITED), &full),
         TemporalCertificateCheck::Accepted
     );
-    // The same clause under another name is declared by a package of its
-    // own, not by the request's.
-    let (_, other) = package_with_activated_clause(
+    // A distinct clause occurrence is declared by another package, not by
+    // the request's. A display name alone is not an occurrence identity.
+    // The checker names the clause by its claim occurrence (FR-1051 "No
+    // producer objects"), and the request's package lists none there.
+    let (other_package, _) = package_with_activated_clause(
         &world.documents.document,
         &world.body,
         "Other",
         EACH,
-        PRIOR_ZERO,
+        PRIOR_ZERO_AT_TWO,
     );
-    let foreign = ModelCheckItem::Clause {
-        clause: &other,
-        letters: &*each.letters,
-    };
-    let request = each.request_with(&world, foreign, UNLIMITED);
+    let foreign = fsl_replay::node_occurrence(&other_package.graph().temporal_clauses()[0]);
+    let request = each.request_with(
+        &world,
+        fsl_replay::CheckItem::Clause { claim: &foreign },
+        UNLIMITED,
+    );
     match check_closure(
         &request,
         &full,
@@ -547,8 +557,8 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
         &Cancel::new(),
     ) {
         Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Undeclared {
-            name,
-        }))) => assert_eq!(name, "Other"),
+            ..
+        }))) => {}
         other => panic!("expected the clause-root-unresolved refusal, got {other:?}"),
     }
     let record = settle_model_check(

@@ -5,17 +5,19 @@
 //! the vector's.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::node::{EndSide, NodeKind};
 use filament_exact::{Presence, ValueType};
 use filament_semantic_value::declaration::FieldRef;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{CheckCause, CheckRefusal, CheckedGraph, MemberCandidate};
+use fsl_semantics::check::{CheckCause, MemberCandidate, SemanticCheckRefusal};
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
-    OperationEffect, OperationMemberRecord, OperationParameterRecord, PopulationRecord,
-    RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
-    ScalarValueDomain, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, OperationEffect,
+    OperationMemberRecord, OperationParameterRecord, PopulationRecord, RelationshipDirection,
+    RelationshipEnd, RelationshipRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use RelationshipDirection::{Bidirectional, SourceToTarget, TargetToSource, Undirected};
@@ -269,11 +271,11 @@ pub(crate) fn package(extra: &[(&str, &str)]) -> DomainPackage {
 fn check_with(
     extra: &[(&str, &str)],
     declarations: &str,
-) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     crate::relationship_navigation::check_declarations(package(extra), declarations)
 }
 
-fn check(declarations: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     check_with(&[], declarations)
 }
 
@@ -318,7 +320,12 @@ fn assert_admitted(declarations: &str, relationship: &str, role: &str) {
     );
 }
 
-fn assert_refused(declarations: &str, code: Code, cause: &str, path: Vec<usize>) -> CheckRefusal {
+fn assert_refused(
+    declarations: &str,
+    code: Code,
+    cause: &str,
+    path: Vec<usize>,
+) -> SemanticCheckRefusal {
     assert_refusal(check(declarations), declarations, code, cause, path)
 }
 
@@ -482,7 +489,7 @@ fn a_qualified_edge_retains_member_ambiguity() {
         let CheckCause::StateModel(model) = *refusal.cause else {
             panic!("a state model refusal");
         };
-        let CheckCause::AmbiguousMember(ambiguous) = model.cause else {
+        let CheckCause::AmbiguousMember(ambiguous) = model.into_inner().cause else {
             panic!("an ambiguous member refusal");
         };
         assert_eq!(ambiguous.name, edge);

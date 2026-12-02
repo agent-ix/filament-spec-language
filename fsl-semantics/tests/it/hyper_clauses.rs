@@ -13,13 +13,13 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::Span;
 use fsl_semantics::check::{
-    check_hyper_clauses, Capability, CheckCause, CheckRefusal, CheckedHyper, CheckedHyperClause,
+    check_hyper_clauses, Capability, CheckCause, CheckedHyper, CheckedHyperClause,
     CheckedModelRelation, HyperCause, HyperForm, HyperTraceFamily, HyperUnsupported,
-    PackageDeclarations, StepRead, TemporalCause, TemporalProfile,
+    PackageDeclarations, SemanticCheckRefusal, StepRead, TemporalCause, TemporalProfile,
 };
 use fsl_semantics::family::{ClaimExtent, FamilyContract};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -110,14 +110,17 @@ fn assemble_under(
     profile: &str,
     declarations: &str,
 ) -> (String, PackageDeclarations) {
-    let mut packages = std::collections::BTreeMap::new();
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    let mut packages = PackageInput::new();
     let mut selections = String::new();
     for alias in aliases {
         let (identity, document) = model(alias);
         let input = package_input([document.as_slice()]).unwrap();
         assert_eq!(input.len(), 1, "one document");
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
-        packages.extend(input);
+        packages
+            .append(input)
+            .expect("package identities are unique");
     }
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -133,6 +136,7 @@ fn assemble_under(
     )
     .unwrap_or_else(|refusal| panic!("I1 refused: {refusal:?}"));
     let raw = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-597"),
         "unit.native",
         unit.as_bytes(),
@@ -153,7 +157,7 @@ fn assemble_under(
     (unit, package)
 }
 
-type Outcome = Result<CheckedHyper, StageFailure<CheckRefusal>>;
+type Outcome = Result<CheckedHyper, StageFailure<SemanticCheckRefusal>>;
 
 /// The one clause of `declaration` over `aliases`, checked under `profile`,
 /// with the unit text its spans index.
@@ -1360,9 +1364,10 @@ fn a_body_may_use_enum_members_declared_functions_and_let() {
     }
 }
 
-/// The same forms refuse when they are misused: a member of no enum, an enum
-/// compared with an integer, a call of no function or with the wrong
-/// arguments, and a `let` binder used past its body.
+/// The same forms refuse when they are misused: a case a declared enum lacks,
+/// a member whose qualifier names no type, an enum compared with an integer,
+/// a call of no function or with the wrong arguments, and a `let` binder used
+/// past its body.
 #[trace("TC-597", "FR-013-AC-3")]
 #[test]
 fn misused_enum_members_calls_and_let_binders_refuse() {
@@ -1373,6 +1378,10 @@ fn misused_enum_members_calls_and_let_binders_refuse() {
     for (declarations, code) in [
         (
             format!("{PHASE}{}", relation_over("Phase::NONE = Phase::OPEN")),
+            Code::IllTyped,
+        ),
+        (
+            format!("{PHASE}{}", relation_over("Nope::OPEN = Phase::OPEN")),
             Code::MissingDeclaration,
         ),
         (
@@ -1534,8 +1543,9 @@ fn relation_and_hyper_atom_bodies_share_value_typer_refusals() {
     }
 }
 
-/// A `let` may not rebind a binder in scope or a variable of the clause, as
-/// the value typer refuses a `let` that rebinds a parameter.
+/// A `let` may not rebind a binder in scope or a variable of the clause. A
+/// function parameter is neither: the value typer admits a `let` that shadows
+/// it.
 #[trace("TC-597")]
 #[test]
 fn a_let_binder_may_not_shadow_a_binder_or_a_variable() {
@@ -1558,7 +1568,7 @@ fn a_let_binder_may_not_shadow_a_binder_or_a_variable() {
             "{body}: {faults:?}"
         );
     }
-    assert!(!value_typer_admits("", "x: Integer", "let x = 1 in x = 1"));
+    assert!(value_typer_admits("", "x: Integer", "let x = 1 in x = 1"));
     // Two lets in separate operands do not shadow each other.
     body_outcome(&relation_over(
         "(let n = 1 in n = 1) and (let n = true in n)",
@@ -2150,7 +2160,7 @@ fn a_timed_interval_in_a_hyper_clause_refuses_by_how_the_clause_counts() {
          forall trace a of V { eventually[0 ms, 3 ms] holds(v.versionNumber @ a = 0) }";
     let (text, cause) = match check_under(&["V"], INFINITE, body) {
         (text, Err(StageFailure::Refused(refusal))) => match *refusal.cause {
-            CheckCause::Temporal(cause) => (text, *cause),
+            CheckCause::Temporal(cause) => (text, cause.into_inner()),
             other => panic!("a temporal refusal, not {other:?}"),
         },
         (_, other) => panic!("a temporal refusal, not {other:?}"),
@@ -2168,7 +2178,7 @@ fn a_timed_interval_in_a_hyper_clause_refuses_by_how_the_clause_counts() {
 
     let (text, cause) = match check_under(&["V"], "filament.temporal.timed/v1", body) {
         (text, Err(StageFailure::Refused(refusal))) => match *refusal.cause {
-            CheckCause::Temporal(cause) => (text, *cause),
+            CheckCause::Temporal(cause) => (text, cause.into_inner()),
             other => panic!("a temporal refusal, not {other:?}"),
         },
         (_, other) => panic!("a temporal refusal, not {other:?}"),

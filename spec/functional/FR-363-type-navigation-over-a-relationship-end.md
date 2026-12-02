@@ -76,11 +76,14 @@ and by every relationship end navigable from `T` under that role. It resolves
 to the one candidate; otherwise:
 
 - no candidate: `ill_typed`/`type-mismatch` at the form, the refusal an
-  undeclared record field and an undeclared object field both get (FR-300).
-  When a record or model field is absent, the refusal SHALL retain the
-  declared owner's qualified type name, the authored field spelling and the
-  exact authored field-token span, with model-field refusals keeping their
-  `StateModel` attribution and `ill_typed`/`type-mismatch` pair (FR-300).
+  undeclared relationship-end access receives. An absent record field remains
+  `ill_typed`/`type-mismatch` (FR-363-AC-8), while an absent model field is
+  `missing_declaration`/`missing-name` under `StateModel` attribution
+  (FR-363-AC-9, FR-300). Both refusals SHALL retain the declared owner's
+  qualified type name, authored field spelling and exact authored field-token
+  span. For a model object, the owner is the declared qualified type spelling
+  (for example `Config::Account`); a single-segment type remains bare, and the
+  owner is not shortened to the final node-id segment.
 - two or more candidates (a field and an end, or two ends):
   `ambiguous_declaration`/`ambiguous-name` at the form, naming every
   candidate.
@@ -155,6 +158,8 @@ Evaluating a navigation node is outside this requirement.
 | FR-363-AC-5 | A non-`Reference` receiver, and `deref(r).name` over a relationship end, refuse `ill_typed`/`type-mismatch`; every refusal's family is `StateModel` and its catalog code carries the `state-model` prefix. | Test (TC-1031) |
 | FR-363-AC-6 | A checked `Navigate` lowers to one `filament.op.model.navigate` application with the member, argument and `result_type` stated above and no `filament.op.model.deref` node, and IR's v2 reader admits the emitted package. | Test (TC-1032) |
 | FR-363-AC-7 | `r.name` over an unordered unique end `{0,unbounded}` types as `Set<Reference<U>>` with no cardinality bound and over an unordered non-unique one as `Bag<Reference<U>>` with no bound; over an ordered unique end `{0,3}` it types as `OrderedSet<Reference<U>>[0,3]`, over an ordered non-unique `{0,3}` as `Sequence<Reference<U>>[0,3]`, and over an ordered unique `{0,unbounded}` as `OrderedSet<Reference<U>>` with no bound; an ordered `{0,1}` end types as `Option<Reference<U>>`. None of these refuses, and no navigation refusal has code `unsupported_construct`. | Test (TC-1901) |
+| FR-363-AC-8 | For an absent record field read by `s.paid` when `s: Config::Settings`, the `ill_typed`/`type-mismatch` refusal retains owner `Config::Settings`, field `paid`, and exactly the source span of the `paid` token; the span excludes `s.` and the rest of the expression. | Test |
+| FR-363-AC-9 | For an absent model field read by `deref(a).paid` when `a: Reference<Config::Account>`, and for the generated model field form `deref(book).copy` when `book: Reference<Library::Book>`, the refusal is attributed to `StateModel`, has code/cause `missing_declaration`/`missing-name`, and retains the owner, field, and exactly the source span of the field token, excluding `deref(...).`; a model type declared without qualification retains its one-segment spelling (for example `Account`). A genuine expression type mismatch such as `1 + "a"` remains `ill_typed`/`type-mismatch`. | Test |
 
 ## Dependencies
 

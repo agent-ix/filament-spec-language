@@ -17,6 +17,18 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-322
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-391
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-397
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-825
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-375
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-377
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-485
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-397
     type: references
   - target: ix://agent-ix/filament-spec-language/FR-230
@@ -29,12 +41,18 @@ relationships:
     type: references
   - target: ix://agent-ix/filament-spec-language/FR-173
     type: references
+  - target: ix://agent-ix/filament-spec-language/FR-181
+    type: references
   - target: ix://agent-ix/filament-spec-language/FR-174
     type: references
   - target: ix://agent-ix/filament-spec-language/FR-631
     type: references
   - target: ix://agent-ix/filament-spec-language/FR-200
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-201
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-1051
+    type: references
 ---
 # FR-940: Analyze a checked package through one sealed read view over source-built and byte-read packages
 
@@ -47,38 +65,39 @@ exactly two types: `AdmittedPackageRead`, the strict reader's admitted
 read-back of an in-process `CheckedPackage`'s own S4 emission, and the
 `BarePackage` (FR-531) over a `CheckedPackageV2` the strict reader admitted
 from bytes. Both hold an admitted `CheckedPackageV2`; a `CheckedPackage`
-holds none (its emission is an optional `OnceLock<Emission>` of bytes), so it
-reaches analysis only through its admitted read-back. An analyze request that selects a `package` (FR-850)
+holds none (its emission is an optional `OnceLock<Emission>` of bytes), so its
+byte-table facts reach analysis only through its admitted read-back. An analyze request that selects a `package` (FR-850)
 analyzes its `BarePackage` through this view. A request that selects a
-`program` analyzes the compiled `CheckedPackage`: each fact of FR-531's table
-that an engine reads is read from the `AdmittedPackageRead` of its own S4
-emission (`read_evaluation_package`) through the same view, and each
-evaluator that FR-531's capability inventory lists as taking a
-source-checked clause, node or state clause reads that value from the
-compiled package's `CheckedGraph`. No value read from bytes becomes a
-`CheckedPackage`.
+`program` compiles the source and reads the admitted package facts of its own
+S4 emission (`read_evaluation_package`) through the same view. Both selections
+use the shared front end and package evaluator forms specified by "Single
+front-end completion". No value read from bytes becomes a `CheckedPackage`.
+FR-621's complete retained emission graph is the scoped source exception for
+identity conversion, exact declaration identity lookup and automatic untimed
+source witness replay. It supplies no `AnalysisView` or other byte-table
+facts; an item requiring an unavailable fact retains its typed cause.
 
-### Decision: the selected package governs the package route, source analysis keeps its checked graph
+### Decision: one package-backed front end preserves source capabilities
 
-FR-531 states that the model-check evaluators (`evaluate_holds`,
-`evaluate_clause`, `evaluate_value_invariants`, `check_separation`,
-`evaluate_frame` and the others of its inventory's source-checked row) take
-a source-checked value that the bytes do not carry. Requiring every engine
-to read only through the view on both routes would leave the source route
-with no way to call them, so an explicit-state, invariant, weak-memory or
-frame item over a program would settle `unsupported` for a fact the bytes
-lack while its source is in hand. Analysis from source is the primary use of
-`analyze` and is never narrowed. The view therefore governs the route that
-has only bytes: a `package` selection, where the bytes are the whole input.
-The source route keeps the compiled `CheckedGraph` for the evaluators that
-need it and reads every byte-table fact through the view, so the facts both
-routes share still have one value. The package route reaches the same
-evaluators through their package forms ("Package forms of the source-checked
-evaluators" below), so FR-850's equality with the source route holds for
-every item family. An evaluator reads package bytes only when a package is
-selected and the strict reader admitted it; a selection the reader refuses is
-refused by FR-850 "Admission" before any engine runs, and never falls back to
-source.
+Source compilation and package admission are different intakes to one
+analysis front end. A source-checked evaluator argument is a legacy API
+shape, not a reason to retain a second analysis implementation. The
+producer and reader must carry its required facts before that family's
+shared package-backed path can replace its checked-graph builder.
+
+Analysis from source is never narrowed by this replacement. An explicit-state,
+invariant, weak-memory or frame item does not become `unsupported` because
+its package projection is missing. Missing producer or reader coverage is
+unfinished migration work. This does not authorize fabricated package facts,
+admission or a fallback from selected package bytes to source.
+
+Both selections reach the package evaluator forms below with the same
+verdict, record, counterexample and replay required by FR-850. An evaluator
+reads a selected package or the compiled package's own read-back only after
+the strict reader admitted it. A genuine reader refusal stops the run before
+an engine executes; inability to complete whole-unit emission retains the
+separate source-availability contract in "A refused read of the compiled
+package" and AC-61.
 
 ### Decision: a typed read view, not an exception to R-10
 
@@ -145,15 +164,186 @@ and `FR-621`'s outcome document is unchanged.
 
 ## Behavior
 
+### Single front-end completion
+
+The completed analysis front end SHALL resolve and dispatch both `program`
+and `package` selections through one implementation over admitted package
+facts. The shared implementation comprises explicit and default item
+selection, generated occurrence selection, capability negotiation, subject
+construction, evaluator selection and application of the caller's limits.
+The relevant families are value validity and operation contracts, model
+check, protocol, loop proofs, probability, hyper, refinement, timed, hybrid,
+replay, conformance, simulation, schedulability, composition and synthesis.
+An implementation that retains a checked-graph semantic builder for any of
+these analysis families has not completed this migration.
+
+When a `program` selection enters this front end, source intake SHALL compile
+the authored input before producing its admitted package facts. When a
+`package` selection enters it, package intake SHALL admit the supplied bytes
+without compiling source. Both intakes retain the existing `AnalysisView`
+implementations and admission authorities; this requirement grants no new
+constructor, package format or exception to FR-087 R-10.
+
+When an engine consumes a shared package fact, the front end SHALL obtain it
+through `AnalysisView` or that fact's existing admitted package projection.
+When an engine consumes an expression or predicate, both selections SHALL
+use its package evaluator form. A retained public checked-source entry may
+adapt its arguments to that same admitted input; it is not an alternative
+implementation of the analysis decision. Pure representation readers,
+source compilation and evidence checking remain distinct responsibilities.
+FR-621's retained identity graph remains available for its declared identity
+conversion and witness replay. It supplies no engine input fact and is not
+an alternative front end.
+
+When a migration removes a family's checked-graph builder, its package
+producer and reader SHALL carry every fact needed by its currently available
+source items, including the source-only entries of the
+[FR-531 capability inventory](./FR-531-evaluate-from-a-checked-package-read-from-its-bytes-alone.md).
+A missing producer or reader contract prevents that removal; it does not
+authorize an additional `unsupported` result, a default grant, an invented
+source fact or a bytes-to-checked conversion.
+
+When an unrelated declaration prevents whole-unit S4 emission, a migrated
+family SHALL retain the runnable item's source result and the unrelated
+declaration's original typed refusal, as AC-61 requires. That family needs
+genuine package facts admitted by their owning producer and reader contract
+before its checked-graph builder can be removed. A retained identity graph,
+an empty package, omitted evidence or a fabricated admission is not such an
+input. This requirement defines no partial-package wire form. If the current
+package contract cannot represent that input, the family's migration is
+incomplete; the existing source capability is retained. A genuine strict
+reader refusal still follows "A refused read of the compiled package" and
+stops the run before an item executes.
+
+When either intake prepares an engine input, the front end SHALL retain the
+original prepared model, world, clock and reference owners and the caller's
+cumulative native allowance and cancellation. An adapter grants no fresh allowance and does
+not repeat normalization. Compilation, emission and reader admission remain
+charged to their existing stage budgets. Expression evaluation retains
+[FR-531's semantic charge log](./FR-531-evaluate-from-a-checked-package-read-from-its-bytes-alone.md),
+including the first unpaid charge and admitted prefix on denial.
+
+When a diagnostic or evidence record names a consuming use, the front end
+SHALL preserve its admitted occurrence, selected source region and available
+location. Source provision may supply authenticated display text; semantic
+execution of a `package` selection requires no source text. A byte expression
+with no captured location retains `None`, while a checked-source call with
+its genuine location retains that location, as AC-63 requires. Neither
+location is fabricated or erased to make the records appear equal.
+
+When an analysis result is checked, the front end SHALL preserve
+[FR-1051's independent checker boundary](./FR-1051-keep-each-certificate-checker-on-a-declared-trusted-base.md).
+Shared admission and fact readers do not make a replay or synthesis checker
+call its producer's analysis as its oracle. This migration removes duplicate
+front-end decisions, not independent evidence validation.
+
+When a family's source entry is redirected to the shared implementation,
+that family SHALL preserve the existing positive, refusal, incomplete,
+source-deleted, replay and caller-bound cases before its superseded semantic
+builder is removed. The migration adds no package capability by merely
+renaming a pending cause or making the source route return the same
+unsupported result.
+
+A selected payload-bearing model variant SHALL use its authenticated joined
+`model_unions` row as its package model-input form, as the tuple-payload case
+of AC-30 requires. A complete joined union row SHALL satisfy the variant
+form gate alongside the existing payload-free model-enumeration shape.
+Source unions retain their `composite_type/union` form and authenticated
+`source_unions` rows. A missing, foreign or inconsistent row SHALL retain native admission's refusal;
+no unjoined variant or source fallback is admitted by this reading.
+
+After the shared value target selects a finite union parameter domain from
+those authenticated declarations, package value-validity settlement SHALL
+enumerate that domain through the same value checker as the source route.
+It SHALL NOT reject the selected domain merely because it is a union.
+Unsupported payload domains retain the shared target's typed shape refusal.
+
+When a selected model tuple is used as a union payload, the package world SHALL
+retain the shared selected-type projection's witnessed tuple key and exact
+positional types under the invocation's native join allowance.
+
+The package evaluator SHALL use that joined key for tuple values.
+
+When an admitted tuple projection selects a declaration-order position, the
+package expression projector SHALL construct the existing tuple-projection
+evaluator node from that admitted position and the witnessed tuple key.
+
+The package world and expression projection SHALL NOT derive a replacement
+tuple identity from its shape or name.
+
+When locating projected function-body terms, the package projector SHALL
+follow FSpec FR-322's admitted body walk, including its container boundaries.
+An expression reached only inside a union payload remains unlocated because
+that body walk carries no row for it; a missing row for a term within the
+admitted body walk remains a fault, rather than an invented location.
+
+Source enum evaluation SHALL retain its declaration and member identities,
+authored ordered ranks and the source enum-member expression's runtime
+charges on both routes. Two declarations that use the same case spelling SHALL remain
+distinct. A one-short evaluation budget SHALL stop at the same first unpaid
+charge on both routes, with the same admitted prefix. Checked calls retain
+their actual checked root location (FR-090); byte calls retain the captured
+location when present and `None` where the bytes carry none (FR-531 "What the
+bytes do not carry"). Atomic enum-value bodies carry no function-body term
+row under FSpec FR-322, so this rule supplies no invented body origin.
+
+The model runtime SHALL retain the genuine normalized model owners produced
+at its original normalization boundary on the checked-source and
+admitted-package routes, including their effective views, declaration
+identities, reverse lookup, implicit source-package and clock declaration
+data, original normalization limits and cumulative meters.
+
+Prepared inputs, scoped model systems and their reference catalogs SHALL
+borrow or share those same owners, without repeated normalization,
+replacement authority rows, reset meters or fabricated snapshots.
+
+When a checked-source input supplies no prepared owner, the runtime SHALL
+prepare its owners during its ordinary runtime normalization. Re-admitting a
+selected domain package SHALL use the same full domain-package reader as
+compile-time intake, retaining original member names, declared units and
+other normalization provenance needed by selected identity rows. Rebuilding
+only its structural records SHALL NOT discard those admitted facts.
+
+Reference catalogs SHALL authenticate the actual runtime model's selected
+declarations against the checked-source producer or strictly admitted package,
+as appropriate. The checked-source route does not require successful strict
+emission of the entire package to retain model authority. A full canonical
+graph retained only for result identities remains graph authority, never
+admitted execution facts; available sibling items retain their ordinary
+results and an unavailable declaration retains its original typed cause.
+
+Reference restoration for model analysis SHALL select an observation produced
+by the consuming runtime. The shared reference codec SHALL authenticate that
+runtime and observation before using the observation's admitted object
+environment. Sharing prepared model owners or a probability work scope does
+not authenticate another runtime's observation. A codec with model identity
+authority alone remains available for encoding, but SHALL return a typed
+missing-observation refusal when asked to restore a reference.
+
+After validating the complete declaration, universe and native object identity,
+restoration SHALL require that complete reference to be present in the selected
+observation's admitted objects. A key permitted by a model universe, a matching
+object key under another type or universe, or presence only in another state
+does not establish membership. A later state may admit objects absent from the
+initial state; it is the selected observation, not a saved initial population,
+that governs restoration. Failure SHALL retain the offending member's pointer
+and a typed membership cause. This check SHALL use the caller's cumulative
+work/storage budget and original Cancel. Direct-call restoration SHALL retain
+FR-098's existing unresolved-reference policy where the genuine call
+environment explicitly selects it. Restoring an `over` binding additionally
+requires the original explicit population selection and that population's
+actual binding; membership SHALL NOT infer or replace that selection.
+
 - While a `package` is selected, every analysis engine, the default-item
   rule, the claim-name lookup, the subject binding and counterexample replay SHALL read
   the package only through `AnalysisView`, and no engine SHALL take a
   `CheckedPackage` or a `CheckedGraph`.
 - While a `program` is selected, every engine SHALL read each fact of
   FR-531's table through the `AdmittedPackageRead`'s view.
-- While a `program` is selected, an evaluator FR-531's capability inventory
-  lists as taking a source-checked value SHALL take it from the compiled
-  `CheckedPackage`'s `CheckedGraph`.
+- While either selection is analyzed through the shared front end, an
+  evaluator whose legacy entry takes a source-checked value SHALL consume
+  the corresponding admitted package form, as "Single front-end completion"
+  requires. Its producer/reader prerequisites preserve the source capability.
 - While a `program` is selected, FSL SHALL NOT settle an item `unsupported`
   because a fact is absent from FR-531's table or from the package bytes.
 
@@ -207,6 +397,37 @@ and `FR-621`'s outcome document is unchanged.
   settle on the package route with the source route's record, and never
   settle `unsupported` or refuse because a package is selected.
 
+### Bounded probability-event package form
+
+An origin-activated `Probability` event whose formula is a root `holds(P)`
+or a chain of closed step-bounded `eventually`/`always` operators over that
+atom SHALL have a package form under the selected event-position
+false-extension profile. The package form SHALL read the shared formula
+arena and each predicate from the admitted formula and expression nodes,
+retain the owning claim occurrence and binder, and derive the horizon from
+the interval bounds. It SHALL construct neither a source body nor a source
+checked graph. Missing, ambiguous or unsupported profile facts and other
+temporal formula shapes retain an explicit typed pending refusal, never a guessed
+infinite-trace profile. A bounded probability formula's selected temporal
+profile SHALL be retained in `lock.profile_selections`, using the existing
+profile-selection representation; a bounded formula is not reinterpreted as
+an interval-less reachability claim.
+
+This includes FR-196-AC-5 and TC-641's `always[0,3]` undefined-read case:
+package intake SHALL retain that claim so the checker can replay the first
+undefined observation with the unadvanced monitor key. The source and
+package entries SHALL use the same checker-side bounded rule, which still
+rederives its monitor independently of the certificate producer. This
+projection does not admit a new EN-5 theorem or change the checker's
+supported formula fragment.
+
+The other source-decided forms explicitly named by AC-39 are not excluded
+by this bounded-formula restriction: their package forms SHALL retain the
+admitted reachability targets, rewards, measure bounds and fraction weights
+and reach the same existing checker rules as their source forms. A typed
+pending refusal for a missing or ambiguous profile does not authorize
+dropping an otherwise readable AC-39 case.
+
 ### Requirement records
 
 - `AnalysisView` SHALL expose the package's requirement records as Contract
@@ -241,16 +462,19 @@ and `FR-621`'s outcome document is unchanged.
   record's `extent_roots` name (FR-098). No item is rebuilt from the graph,
   none is dropped, and none settles `unsupported` for a fact these rows
   carry.
-- A package-route `operation-contract` item SHALL be built from its row and
-  `OperationContract` record plus the claim/form nodes in the package. Its
-  claim, request index, capability, extent, Boolean result bound, invariant
-  status, operation anchor, model references and populations SHALL equal the
-  source route's `RequirementRecord` and `ContractClaim`; the same request
-  selection, case bound and package subject reach the same contract checker.
-  It SHALL settle with the same item record and exit as source analysis. A
-  package missing this required form is a strict-reader refusal when
-  malformed, never the analysis refusal "requirement record has no package
-  form" and never `unsupported` for a valid record.
+- A source-owned package-route `operation-contract` item SHALL be built from
+  its row and `OperationContract` record plus the claim/form nodes in the
+  package. Its claim, request index, capability, extent, Boolean result
+  bound, invariant status, operation anchor, model references and populations
+  SHALL equal the source route's `RequirementRecord` and `ContractClaim`; the
+  same request selection, case bound and package subject reach the same
+  contract checker. It SHALL settle with the same item record and exit as
+  source analysis. A package missing this required form is a strict-reader
+  refusal when malformed, never the analysis refusal "requirement record has
+  no package form" and never `unsupported` for a valid source-owned record.
+  Generated relation and refinement operation-contract items are not
+  source-owned records and follow "Generated operation-contract items owned
+  by package forms" below.
 
 ### Claim names
 
@@ -373,10 +597,9 @@ route reads them and settles the item with the source route's record.
   role, the FR-475 body slot that references it (`from` or `target`; the
   end predicate of a `unique path` claim is its `target`), on both routes,
   as a temporal clause's
-  `holds` atom is keyed by its clause and formula position. The source route
-  evaluates the checked predicate body of its `CheckedGraph`; the package
-  route evaluates the predicate node's reader projection. Both run the one
-  `fsl-eval` expression evaluator over its two node sources, under the same
+  `holds` atom is keyed by its clause and formula position. Both routes
+  evaluate the predicate node's admitted reader projection through the same
+  `fsl-eval` package expression evaluator, under the same
   meter and charges, so a predicate gives the same value, `Undefined` or
   refusal at every state on both routes. Every consumer of a predicate, the
   state labels of the exploration, the partial-order reduction's atom reads,
@@ -440,11 +663,9 @@ from the `AdmittedPackageRead` of the unit's own S4 emission, on the package
 route from the `BarePackage`. Both are the same bytes, so the engines read
 one value per fact and FR-850's equality holds by construction. S3's
 `CheckedHyperClause` keeps its role in checking and emission (FR-172 to
-FR-174, FR-487, FR-488) and is never read by an analysis engine. The two
-routes still differ in one place only, the body of an atom or conjunct: the
-source route evaluates S3's checked body, the package route the node's
-reader projection, through the one evaluator port, as for a state-graph
-predicate.
+FR-174, FR-487, FR-488) and is never read by an analysis engine. Both routes
+evaluate the atom or conjunct node's admitted reader projection through the
+same package evaluator port, as for a state-graph predicate.
 
 The rebuilt clause is a `CheckedHyperClause` built by
 `CheckedHyperClause::of_package_form`, as a state-graph claim and a temporal
@@ -608,12 +829,11 @@ node key.
   atom slots from the rebuilt clause, never from a `CheckedGraph`.
 - `ModelEvaluator::evaluate_hyper_holds` and `evaluate_step_predicate` SHALL
   be keyed by the clause's occurrence key and the atom index or the
-  (`part`, conjunct index) pair. The package implementation evaluates the
-  atom or conjunct node's reader projection, its slots bound to the slot
-  nodes at their levels. The source implementation evaluates S3's checked
-  body of the clause whose `assembled_occurrence()` is that key, at the atom
-  whose condition S4 lowered to that atom node, never by arena position.
-  Both run the one `fsl-eval` expression evaluator under the same meter and
+  (`part`, conjunct index) pair. Both routes evaluate the atom or conjunct
+  node's admitted reader projection, its slots bound to the slot nodes at
+  their levels. Selection uses the complete clause occurrence and atom or
+  conjunct index, never S3 arena position. Both run the same `fsl-eval`
+  package expression evaluator under the same meter and
   charges ("Package forms of the source-checked evaluators"), so an atom or
   conjunct gives the same value, `Undefined`, refusal or charge log on both
   routes.
@@ -694,8 +914,10 @@ hyper engines produce, and leaves S3 and S4 unchanged.
 ### Package form of an HP-1 model relation
 
 This section governs the model claim of a `claim`/`step_relation` node
-(FR-179), independently of the temporal `hyperproperty` form above. It
-adds no code-claim route (FR-180) or temporal-hyper implementation.
+(FR-179), independently of the temporal `hyperproperty` form above. It adds
+no temporal-hyper implementation. The relation's generated operation-contract
+code claim (FR-180) is specified below under "Generated operation-contract
+items owned by package forms".
 The existing HP-1 engine and FR-163 independent checker retain
 their traversal, tuple order and certificate rules.
 
@@ -770,15 +992,14 @@ the legacy package does not carry.
   subject from the selected package, the request's domain documents,
   initial snapshots and universes, using the existing package model input.
   It SHALL NOT construct a `CheckedPackage`, `CheckedGraph`, source body
-  or source arena from the form. The source route MAY retain its checked
-  relation for source evaluation; the engine and checker SHALL receive a
+  or source arena from the form. The source compiler may retain its checked
+  relation for checking and emission; the engine and checker SHALL receive a
   common relation descriptor holding the form's execution and alias facts
   without requiring a source body.
 - `ModelEvaluator` SHALL provide relation-tuple evaluation keyed by that
   claim occurrence, taking the labelled transitions and typed results,
-  their pre/post object environments and the caller's meter. The source
-  implementation SHALL evaluate the corresponding checked relation body;
-  the package implementation SHALL evaluate the admitted Boolean body
+  their pre/post object environments and the caller's meter. Both routes
+  SHALL evaluate the admitted Boolean body
   through the existing package expression evaluator, binding receiver,
   result and argument slots to the same values, and routing model reads to
   the named execution's pre- or post-environment. Each tuple SHALL give
@@ -806,6 +1027,53 @@ the legacy package does not carry.
   pre/post observation, projection SHALL return `MalformedNode` naming
   the relation node; the item SHALL settle `failed` without a verdict.
   This is a writer defect, never a fabricated value or a successful proof.
+
+### Generated operation-contract items owned by package forms
+
+FSpec FR-825 defines generated operation-contract items owned by a
+`claim`/`step_relation` node or a model-refinement `refinement` node as
+obligations, not source requirement records. The producer SHALL NOT emit a
+`requirement_items` row or `claim`/`operation_contract` record node for either
+kind of generated item. Their item kind remains `operation-contract`.
+Selecting a named refinement with the operation-contract kind selects every generated simulation item of that refinement, in ordinal order, on source and package routes alike.
+
+- For a `claim`/`step_relation` whose every execution has an implementation
+  binding, the package route SHALL resolve the generated code-claim item by
+  the relation's claim occurrence and `operation-contract` kind, distinct
+  from the relation's `temporal-satisfaction` model-claim item (FSpec
+  FR-397). It SHALL obtain the relation's ordered executions and body,
+  selected model subjects, declared invariants, effective operation
+  preconditions, frames and postconditions, and abstraction bindings from
+  the admitted package forms and their referenced package nodes. It SHALL
+  preserve execution order and the owning occurrence when constructing the
+  typed input to the shared contract checker. A relation with an unbound
+  execution SHALL have no generated code-claim item.
+- For a model-refinement `refinement` node, the package route SHALL resolve
+  each generated simulation item of a proof-eligible refinement by the
+  refinement occurrence and occurrence role `generated`: ordinal 0 selects
+  the initial-state rule and ordinal `k + 1` selects the step row at position
+  `k` (FSpec FR-375, FR-377 and FR-485). The input SHALL be read from the
+  admitted refinement form and its selected concrete and abstract package
+  subjects, including the selected mapping, concrete invariants and operation
+  contract facts required by FR-485. For a refinement that is not
+  proof-eligible because it has a hidden field, history field or `any` row,
+  an `operation-contract` selection SHALL resolve at the refinement's
+  `declaration` occurrence and SHALL return the typed not-step-simulatable
+  result; it SHALL NOT add a `generated` occurrence or a StepSimulationRecord
+  (FSpec FR-322-AC-91, FR-485-AC-14 and FR-146-AC-2).
+- Both generated forms SHALL enter the same typed operation-contract
+  selection and checker path used by source analysis; the route SHALL adapt
+  the owner's typed package form, not decode a `requirement_items` row or
+  operation-contract record node. The resulting item identity, inputs,
+  verdict, counterexample or proof evidence, replay result and process exit
+  SHALL equal source analysis for the same valid input and limits. The
+  package route SHALL read no source file, source map or display name as a
+  substitute for package identity and SHALL NOT fall back to source.
+- A missing, malformed or unsupported owner fact SHALL produce the existing
+  typed package refusal before the contract checker runs; it SHALL NOT become
+  a runtime-invariant fault or be reported as a missing source requirement
+  record. Sibling items whose package inputs are admitted SHALL remain
+  available.
 
 ### A refused read of the compiled package
 
@@ -884,7 +1152,7 @@ step.
 | FR-940-AC-14 | For FR-1033-AC-1's `SB` unit and its handoff directory, the protocol clause the package route builds for `SB` from the admitted `protocol` nodes and `protocol_locations` rows equals S3's FR-218 checked clause in every member; the subject built on each route for `subject.protocol` with `roles` `w` and `c` bound to `test/litmus` binds `w` to `M::Cell` and `c` to `M::Core` with the same selection, the same `over` universe and the same resolved model of `SB::Both` (`Sc` with no `memory`, `Tso` with the `tso` entry); a `roles` entry for `w` naming a model the package does not select settles `declined` with `invalid_runtime_input`/`wrong-role-mapping` naming `w` on both routes. A test-only package whose `SB::Both` `parallel` node carries `memory` `tso` makes the package-built clause differ from the source clause, so the comparison can fail. | Test (TC-3050) |
 | FR-940-AC-15 | For FR-397-AC-30's and FR-397-AC-31's bodies, the source form and the package form of the expression evaluator, given the same inputs and remaining budget, write equal outcomes and equal charge logs; a package form that charges every `numeric_equal` node one `compare_ieee` writes a log for `p < q` with entries the source form lacks, so the comparison can fail. | Test (TC-3077) |
 | FR-940-AC-16 | Over AC-4's Counter unit with the hyper clauses `Equal` (`forall trace a of M forall trace b of M { always holds(c.value @ a <= 3 and c.value @ b <= 3) }`, universal, copy-swap symmetric), `Partner` (forall-exists equality), `CanReachThree` (single existential) and a projection-aligned clause with an `align skip` list and a `match` block holding one universal and one existential conjunct, `hyper_clause_form` of each clause's `claim_name` occurrence returns equal records over the `AdmittedPackageRead` and over the `BarePackage` of its handoff directory, and the clause `of_package_form` rebuilds equals S3's checked clause in name, span, profile, aliases, read object parameters, quantifier prefix with fairness sets, atom slots, conjunct count per part, `align skip`, form, copy-group classes and occurrence, and in formula arena, atom indices and copy generators after S3's atoms are renumbered by FR-532's atom index and only S3's formula `Holds` spans are canonicalized to the selected `claim_names` row's `declaration_region` span, preserving comparison of every semantic node kind, operator, level and operand structure; every `PackageHyperHolds.span` and rebuilt formula `Holds` span equals that declaration span; `condition` of every rebuilt atom is `None`. `Equal`'s rebuilt copy group is the class `[a, b]` with the generator `{first: 0, second: 1, atoms: [0]}` (FR-940 "The package normal form"), and that of a clause whose body is `always holds(c.value @ a <= 3)` alone is empty, on both routes. A test-only view that files the existential conjunct under `μ_U` makes the rebuilt clause differ from S3's, so the comparison can fail. | Test (TC-3126) |
-| FR-940-AC-17 | A `program` request and a `package` request over the handoff directory of AC-16's unit, written by its compile request's `handoff` member, with the items `Equal`, `Partner`, `CanReachThree` and the projection-aligned clause, and the same items over the unit with `Equal`'s bound lowered to `c.value @ b <= 2` so it refutes, give equal item records, counterexamples (one trace per copy; for `Partner` the exhausted witness set), copy-by-copy replays with `reproduced` `true` and product-closure certificates accepted by FR-163's checker; `Equal` settles `proved` with certification `certified` on both routes; no record is `unsupported` and no diagnostic is `not-yet-implemented`. Each atom and conjunct evaluated through the `ModelEvaluator` at each explored joint state gives the same value and charge log on both routes. | Test (TC-3127) |
+| FR-940-AC-17 | A `program` request and a `package` request over the handoff directory of AC-16's unit, written by its compile request's `handoff` member, with the items `Equal`, `Partner`, `CanReachThree` and the projection-aligned clause, and the same items over the unit with `Equal`'s bound lowered to `c.value @ b <= 2` so it refutes: `Equal`, `Partner` and the projection-aligned clause give equal item records, counterexamples (one trace per copy; for `Partner` the exhausted witness set), copy-by-copy replays with `reproduced` `true` and product-closure certificates accepted by FR-163's checker; `Equal` settles `proved` with certification `certified` on both routes. `CanReachThree` is a single-existential HP-5 clause with object parameter `c: M::Counter`: the program route settles its item `proved`, while the package route settles `unsupported_construct`/`not-yet-implemented`, exit 21, with no record verdict and no instance, as FR-181-AC-10 requires. Each atom and conjunct evaluated through the `ModelEvaluator` at each explored joint state for the supported items gives the same value and charge log on both routes. | Test (TC-3127) |
 | FR-940-AC-18 | AC-17's `package` request run after the unit's source file is overwritten with bytes that are not a native unit and the handoff directory's `sources/` is deleted settles `Equal` `proved` with the record of AC-17's source request; FR-163's checker run on that route accepts the certificate with no source present. | Test (TC-2958) |
 | FR-940-AC-19 | Three test-only variants of AC-16's unit pass the strict reader and change `Equal` or the projection-aligned clause: `Equal`'s slot node `slot_sc_sb` is renamed `slot_sc_sz` (`z` is declared by no Group); `Equal`'s atom's `c.value` read is rewritten so its operand roots in both `slot_sc_sa` and `slot_sc_sb`; or a conjunct slot of the projection-aligned clause's `match` is renamed `opx_sa`. In each admitted variant, `Equal` (or the projection-aligned clause in the last) settles `failed` with `MalformedNode` naming its `hyperproperty` node key and no verdict, while a sibling `Partner` item settles as in AC-17. The unmodified projection-aligned clause has one atom slot and one conjunct slot at level 0, and its item settles as in AC-17, so a level rule that does not separate atom slots from conjunct slots fails. A separate variant writes `Equal`'s slot node `slot_sc_sb` at level 0 in place of level 1, leaving two atom slot nodes at level 0 and none at level 1. FSpec FR-402 "Reader order" Body step 3.5 refuses this package before `hyper_clause_form` or any item runs: the whole request refuses at the request stage with the reader's `invalid_semantic_graph`, no cause, at `/semantic_graph/nodes/{s}/body/members/1`, where `s` is `slot_sc_sb`'s graph index, `items` `[]`, `last_stage` `null`, exit `20`, compiling no source; no `Partner` item settles. A handoff directory whose package's `Equal` `body` binding references the atom's `expression` node, and one whose `quantifiers` Tuple is removed, each refuse the whole request at the request stage with the reader's code, cause and pointer (`ill_typed`/`operator-ineligible` at the `hyperproperty` node for the first), `items` `[]`, `last_stage` `null`, exit `20`, compiling no source. | Test (TC-3127) |
 | FR-940-AC-20 | AC-4's Counter unit, extended with a record field `pos` and a sequence field `log` and with the function `f`, declares six two-trace universal clauses under the infinite-trace profile. The first three use only forms S3 normalizes through: `Called`, `always holds(f(c.value @ a) = f(c.value @ b))` (call); `Selected`, `always holds(c.pos.x @ a = c.pos.x @ b)` (field select); and `Indexed`, `always holds(c.log[0] @ a = c.log[0] @ b)` (index). Each has the copy-group class `[a, b]` in S3's record and in the clause rebuilt from the package. A `program` request and a `package` request with copy-swap `symmetry` settle each `proved` with basis `reduced`, certification `certified` and equal certificates. `LetBound`, `always holds((let v = c.value @ a in v <= 3) and (let w = c.value @ b in w <= 3))`, and `CaseBound`, the same body with each conjunct a `case` over a union field, have an empty copy group in S3's record and in the rebuilt clause, and settle `proved` with basis `exhaustive` on both routes. `Converted`, `always holds(convert(c.value @ a) = convert(c.value @ b))` with an explicit rational conversion, has an empty copy group in S3's record and the class `[a, b]` in the rebuilt clause, and settles `proved` with basis `reduced` and equal certificates on both routes. A test-only package normal form that treats `filament.op.function.call` as opaque gives `Called` an empty copy group, so the comparison can fail. | Test (TC-3126) |
@@ -895,13 +1163,13 @@ step.
 | FR-940-AC-25 | AC-24's package requests still produce the same proved, refuted, undefined and budget-stopped records after the source unit is overwritten with invalid bytes and the handoff's `sources/` is deleted. With no source present, FR-163's checker accepts the secure certificate, rejects a variant that omits a reachable state with a certificate rejection, refuses variants that omit an applicable edge or alter its typed result as certificate-request input mismatches without a certificate verdict or proof, and under tuple allowance 63 stops at count 64 identifying the first unpaid tuple. Checking twice under 64 accepts twice, with fresh checker counters. | Test |
 | FR-940-AC-26 | Variants of AC-23's package with a duplicate or missing execution parameter level, an argument parameter with the wrong type, or an invalid step-relation body reference refuse the whole request before an engine runs, retaining the strict reader's code, cause and pointer. A test-only projection with a body model read that cannot be assigned to exactly one declared execution returns `MalformedNode` naming the relation node; its item has no verdict and a sibling valid item is unaffected. Neither case loads source or becomes a proved relation. | Test |
 | FR-940-AC-27 | AC-23's two-alias package carries `subject_declaration_order` entries `[A, B]` joining the same alias/root pairs as its first-use `subjects` entries `[B, A]`. The strict reader admits that witness and preserves `[A, B]`. Repeated aliases, unknown aliases, omitted aliases and an alias joined to the other subject's root each refuse with the reader's code, cause and member pointer. Distinct aliases sharing one root remain admitted. Removing only the optional member leaves the legacy package admitted globally, but its HP-1 model item settles `unsupported` with `unknown_required_feature`/`unsupported-feature`, reason `missing-subject-declaration-order`, and the owning package and relation node before exploration, while a sibling state item runs normally and no source is read. | Test |
-| FR-940-AC-28 | A unit with an operation-contract item is analyzed once from source and once from its emitted package. Both routes expose the same requirement row and typed record: claim occurrence and request index, `operation-contract` kind, extent, Boolean bound, invariant marker, operation anchor, model-object references and populations. The package route selects the same `ContractClaim`, uses the same subject and case limit, and settles an item record equal to the source route's with the same process exit. A valid emitted item never refuses with `requirement record has no package form`, is never dropped, and is never `unsupported` due to the record form. A malformed record is refused by admission with FR-825's exact code and pointer before any engine runs. | Test (TC-2958) |
+| FR-940-AC-28 | A unit with a source-owned operation-contract item is analyzed once from source and once from its emitted package. Both routes expose the same requirement row and typed record: claim occurrence and request index, `operation-contract` kind, extent, Boolean bound, invariant marker, operation anchor, model-object references and populations. The package route selects the same `ContractClaim`, uses the same subject and case limit, and settles an item record equal to the source route's with the same process exit. A valid emitted item never refuses with `requirement record has no package form`, is never dropped, and is never `unsupported` due to the record form. A malformed source-owned record is refused by admission with FR-825's exact code and pointer before any engine runs. Generated relation and refinement items are covered by FR-940-AC-53 and FR-940-AC-54 and have no requirement row or operation-contract record node. | Test (TC-2958) |
 | FR-940-AC-29 | For FR-230-AC-63's selected model `Phase { Armed(Clock), Idle }`, with `Phase` reached by the checked package and `time` declared dense in `ms`, the source `program` route and the admitted `package` route resolve to the same `Armed` clock-place identity, supplied on the package route by the joined model-union row. The timed guard `present(self.p.Armed) and value(self.p.Armed) >= 1 ms` yields the same clock amount `1 ms` and data-presence predicate on both routes; the reset `self.p = Phase::Armed(0 ms)` yields the same reset place and exact amount `0 ms`. The package route does not settle `unsupported` for the `Clock` payload and does not create `Value::Clock`. | Test (TC-2958) |
 | FR-940-AC-30 | A selected model declares `tuple Slot(Integer, Integer)` and `union Outcome { FromTuple(Slot), Empty }`, and the checked unit uses `Outcome` in an invariant and a state-graph claim that each reads a different `Slot` position through `FromTuple`. Its handoff carries one joined `model_tuples` row and one joined `model_unions` row. A source `program` request and a `package` request over that handoff settle both items with equal records, witnesses or counterexamples, replay data and charge logs; neither package item refuses or settles `unsupported` because `Outcome`'s payload type is `Slot`. Removing `model_tuples` refuses package admission before any item runs and never falls back to the source declaration. | Test (TC-2958) |
 | FR-940-AC-31 | A checked unit over AC-4's Counter model declares the source union `Reading { Raw(Integer), Wide(Int[0, 9]) }`, the invariant `ReadingInvariant` with `case Reading::Raw(self.value) { Raw(n): n <= 3; Wide(n): n = 0; }`, and the state-graph claim `ReadingReach` with `case Reading::Wide(c.value) { Raw(n): false; Wide(n): n = 3; }`. The source `program` route and a `package` request over the unit's handoff settle both items `proved` with equal item records and the same process exit; neither package item is `unsupported` because the claim contains a payload-bearing source-union case. | Test (TC-2958) |
 | FR-940-AC-32 | A checked unit declares the source union `Shape { Empty, Circle(Boolean) }` and a pure function `isCircle(s: Shape): Boolean` whose `case` body returns the `Circle` Boolean payload or `false` for `Empty`. The source run-call and the admitted package run-call invoke `isCircle` once with `Circle(true)` and once with `Empty`; each returns `true` and `false` respectively, and argument values, results, accounting records and semantic charge logs are equal between routes. The package run-call does not settle `unsupported` for this union-typed parameter. | Test (TC-2958) |
-| FR-940-AC-33 | For a unit with operation-contract items, the package route selects each item's provider from the admitted operation-contract requirement row (FR-825-AC-3) alone, found by the request index and the row key; the row's record identity is never recomputed from a graph traversal, and two requests that differ only in the order of their items select the same row for each item. | Test (TC-3216) |
-| FR-940-AC-34 | For one holding item and one item violated by a case the engine finds, a `program` request and a `package` request over the handoff directory of the same compiled unit give equal verdicts, counterexample cases, replay targets and `reproduced` values, equal evaluation charge logs under the same budget, and the same process exit; the package route builds its contract target from admitted node references and replays it from admitted package forms. | Test (TC-3216) |
+| FR-940-AC-33 | For a unit with source-owned operation-contract items, the package route selects each item's provider from the admitted operation-contract requirement row (FR-825-AC-3) alone, found by the request index and the row key; the row's record identity is never recomputed from a graph traversal, and two requests that differ only in the order of their items select the same row for each item. Generated relation and refinement items select their typed inputs from their owning package forms as specified by FR-940-AC-53 and FR-940-AC-54, without a requirement row. | Test (TC-3216) |
+| FR-940-AC-34 | For one holding item and one item violated by a case the engine finds, a `program` request and a `package` request over the handoff directory of the same compiled unit give equal verdicts, counterexample cases, replay targets and `reproduced` values, equal evaluation charge logs under the same budget, and equal CLI exit codes; the package route builds its contract target from admitted node references and replays it from admitted package forms. | Test (TC-3216) |
 | FR-940-AC-35 | An operation-contract item whose evaluation is undefined at a case settles `failed` on the package route with the source route's outcome, and a sibling item over the same package settles as it does without the undefined item. | Test (TC-3216) |
 | FR-940-AC-36 | After the source file is overwritten with bytes that are not a native unit and the handoff `sources/` is deleted, the package request of AC-34 and AC-35 settles the same records: no source file is read and the source route is not a fallback. | Test (TC-3216) |
 | FR-940-AC-37 | No operation-contract item settles `unsupported` or is refused `unsupported_construct`/`not-yet-implemented` on the package route for a contract evaluator the source route has, and no function of `fsl_replay`, `fsl_eval` or `fsl_analyze` on the contract path takes a `CheckedPackage` or `CheckedGraph` or builds one from admitted bytes (the AC-2 source scan covers each; FR-087 R-10). | Test (TC-3216) |
@@ -916,6 +1184,27 @@ step.
 | FR-940-AC-46 | With the `CounterIdentity` source request of FR-630-AC-11 and the same counter-step model/document, changing `request.items[0].temporal.item_kind` to `deadlock-freedom` leaves the source route's item with diagnostic cause `unknown-claim`; the item omits `certificate`, `counterexample` and `replay`, and exits 20. After compiling and removing `unit.native` and handoff `sources/`, the package route's complete outcome document and exit equal the source route's. | Test (TC-2958) |
 | FR-940-AC-47 | With the `CounterIdentity` source request of FR-630-AC-11 and the same counter-step model/document, changing `request.items[0].temporal.item_kind` to `time-lock-freedom` leaves the source route's item with diagnostic cause `unknown-claim`; the item omits `certificate`, `counterexample` and `replay`, and exits 20. After compiling and removing `unit.native` and handoff `sources/`, the package route's complete outcome document and exit equal the source route's. | Test (TC-2958) |
 | FR-940-AC-48 | With the `CounterIdentity` source request of FR-630-AC-11 and the same counter-step model/document, changing `request.items[0].temporal.item_kind` to `race-freedom` leaves the source route's item with diagnostic cause `unsupported-requested-capability`; the item omits `certificate`, `counterexample` and `replay`, and exits 21. After compiling and removing `unit.native` and handoff `sources/`, the package route's complete outcome document and exit equal the source route's. | Test (TC-2958) |
+| FR-940-AC-49 | For the two-model unit with `terminal Done using v on V when { q(1 - self.l) = 0 }`, `terminal Stop using v on N when { true }`, both selected model identities distinct, both terminal states at `l = 1`, and `possible AlwaysTrue using v over (v: V::Vault) { true }`, the source route's state-graph outcome is `Witnessed` and the strict-read `package` route settles the item `proved`; swapping the `Done` and `Stop` model aliases preserves those respective outcomes. In each fixture the unknown declaration's predicate is undefined at its terminal state and the other declaration intends that state; the package route does not emit `undefined-evaluation`. | Test |
+| FR-940-AC-50 | For the two-model unit with distinct selected model identities, `terminal Done using v on V when { b(self.l) = 0 }`, `function b using v(x: Integer): Int[0, 3] pure { x + 3 }`, initial `V` state `l = 0`, and `possible AlwaysTrue using v over (v: V::Vault) { true }`, the completed exploration retains two edges and reaches `l = 1`, where `b(1) = 4` is outside `Int[0, 3]`; that terminal node is not expanded and is the sole open node, at depth one, with cause `UndecidedSuccessor`. The source `StateGraphRun` and strict-read package `StateGraphRun` both return `WitnessedUnchecked { end: Completed, open: { UndecidedSuccessor } }` and retain exactly one explored witness with path `{ initial: 0, steps: [] }`. The package `analyze` item settles `inconclusive` with cause `well-definedness-unchecked` and sources `[Explored]`; its FR-169 V-6 record has method `explicit-state`, end `Completed`, limits `max_states = 10000000`, `max_transitions = 100000000`, `max_automaton_states = 1048576`, no `max_depth`, seed `0`, `witness_samples = 0`, and `walks_stopped = 0`. | Test |
+| FR-940-AC-51 | For the two-model unit with `terminal Done using v on V when { b(self.l) = 0 }`, both selected model identities distinct, the `V` terminal state at `l = 1`, and `possible Never using v over (v: V::Vault) { false }`, the source route's state-graph outcome is `NoDecision { Completed, open: UndecidedSuccessor }` and the strict-read `package` route settles the item `inconclusive` with `undecided-successor`; the completed exploration retains the unknown terminal node as open. | Test |
+| FR-940-AC-52 | For the two-model unit with `terminal Done using v on V when { q(1 - self.l) = 0 }` and `terminal Stop using v on N when { q(1 - self.l) = 0 }`, both selected model identities distinct, both terminal states at `l = 1`, and `possible Never using v over (v: V::Vault) { false }`, the source route's state-graph outcome is `Undefined` and the strict-read `package` route settles the item `refuted` with `undefined-evaluation`; the item has no witness. | Test |
+| FR-940-AC-53 | For a relation whose executions all have implementation bindings, the `program` and strict-read `package` requests resolve the model-claim and generated code-claim with the relation's same `OccurrenceKey` and respective kinds `temporal-satisfaction` and `operation-contract`, which distinguish their obligation identities; the package code-claim input preserves execution order and uses the relation's admitted body, subjects, invariants, effective preconditions, frames, postconditions and abstraction bindings. Both routes settle equal operation-contract outcomes, evidence and process exits. The emitted package has no `requirement_items` row or `claim`/`operation_contract` node for the generated item. A relation with an unbound execution has no generated code-claim item. | Test |
+| FR-940-AC-54 | For a valid model-refinement package, the initial-state operation-contract item resolves to the refinement's generated occurrence ordinal 0, and each step simulation item resolves to ordinal `k + 1` for step row `k`. The package route reads the refinement form and concrete/abstract subjects, settles the same results and evidence as source analysis, and uses no `requirement_items` row or `claim`/`operation_contract` node for those generated items. | Test |
+| FR-940-AC-55 | Selecting `operation-contract` on a refinement with a hidden field, history field or `any` row resolves one item at that refinement's declaration occurrence. Source and package routes settle the item `unsupported` with reason `no-contract-level-reading`, run no check and record no counterexample, with equal results. The package retains only the declaration occurrence and emits no generated occurrence or FR-146 `StepSimulationRecord` for that refinement (FSpec FR-485-AC-14, FR-146-AC-2). | Test |
+| FR-940-AC-56 | After the source file and package handoff `sources/` are removed, relation and refinement generated operation-contract package requests still settle with their source-route outcomes and process exits. Removing a required owner fact or presenting a malformed owner form yields a typed package refusal before the checker, never a source fallback or runtime-invariant fault. | Test |
+| FR-940-AC-57 | For each ineligible refinement form in FR-940-AC-55 (hidden field, history field and `any` row), source and package selections resolve the same declaration occurrence and settle the same typed not-step-simulatable result, `unsupported` with reason `no-contract-level-reading`, without running a check or recording a counterexample; the package node has only its declaration occurrence and no StepSimulationRecord. | Test |
+| FR-940-AC-58 | On FR-201's Link fixture with two sends, each scheduler's worst loss probability 1/5, an origin `eventually[0,2] holds(delivered)` document is accepted through source and package checker subjects at the hand value `1-(1/5)^2 = 24/25`; increasing every running horizon and its rank by one consistently in every key/row is rejected `Malformed` at `values` on both routes. FR-196-AC-5/TC-641's `always[0,3]` Coin deletion witness reproduces on both subjects at position 1 with mass 1/2 and the same pre-read monitor key; changing its first undefined position to 0 never reproduces. The admitted nested `eventually[0,100] always[0,10]` case retains horizon 110 and a hand value 1 on the deterministic phase-100-through-110 fixture. Temporal formula shapes outside the admitted bounded fragment and a missing or ambiguous profile retain typed pending refusals; the other source-decided claim forms named by AC-39 retain its package parity obligation. | Test |
+| FR-940-AC-59 | A Counter unit declares an ordered enum and an invariant that reads `1 div self.value`, compiled through `native-compile/1` with `check_mode: kernel`. At the initial counter value 0, a package-only EN-1 invariant item is `refuted` with cause `undefined-evaluation`, reason division-by-zero and reproduced replay, while an independent enum-valued Boolean function validity item is `proved`. The request exits 10 after the source file and handoff sources are removed; neither item becomes `unsupported` or an internal failure, and the Kernel artifact is not rechecked under Linked mode. | Test (TC-2958) |
+| FR-940-AC-60 | A checked unit declares the source tuple `Pair(Integer, Boolean)` and pure functions that construct `Pair(x, true)` and read positions 0 and 1. Calls over the checked source and the admitted handoff with `x = 1` return Integer 1 and Boolean true, respectively, with equal semantic charge logs. Both reads use the admitted positional operation and original tuple identity; neither package call refuses the tuple projection. | Test (TC-2958) |
+| FR-940-AC-61 | A genuine model fixture is prepared from checked source without a prebuilt owner and from its strictly admitted package. Each resulting runtime and reference catalog retains the same original normalized model payload, declaration-row and reverse-lookup pointers as its preparation owner, and charging reference work through one retained context advances that owner's cumulative meter as observed by another context without resetting its limits or counters. Scoped model systems reuse the corresponding selected owners; implicit source packages and checked clock declaration data remain available. Both routes preserve the ordinary positive state-graph, HP-1/refinement, probability and task results required by AC-11/17/18/23/24/39. A checked source unit with an available model item and an unrelated temporal declaration missing its clock selection still prepares the model item and its catalog without strict whole-package emission; the item retains its ordinary result, the temporal declaration retains its original typed refusal, and the full canonical identity graph retains its original node order under FR-621-AC-31. No owner is obtained through a dummy snapshot, repeated normalization, copied replacement rows, fresh meter or fabricated admission. | Test |
+| FR-940-AC-62 | On checked-source and admitted-package model routes, a reference restored against its consuming runtime's observation succeeds only for the complete admitted declaration/universe/object triple. Controls reject a universe-permitted but absent key, an equal key belonging to another type or universe, an object present only in another state, and an observation produced by another runtime even when both systems share prepared owners and probability work. A later observation admits an object created after the initial state. An identity-only model codec still encodes references but restoration returns the typed missing-observation cause; malformed declaration/universe/identity, work/storage denial and original cancellation retain their existing typed causes and nested pointers. Explicit `over` population selection remains required, and a genuine direct-call environment with FR-098 unresolved references retains that policy. | Test |
+| FR-940-AC-63 | A checked unit declares ordered enums `First { ZED, ALPHA, SHARED }` and `Second { SHARED, ALPHA }`. Source and admitted-package calls return `First::SHARED` and `Second::SHARED` with distinct member identities and ranks 2 and 0, respectively, and both routes decide `First::ZED < First::ALPHA` and `Second::SHARED < Second::ALPHA` true. Each constructor and ordering call returns equal values and semantic charge logs. For the constructor with source work consumption `U > 0`, both routes succeed at `U` and return the same typed incomplete outcome, first-unpaid charge and admitted charge prefix at `U - 1`. The denied checked call retains its actual root `Body { function: "pickFirst", index: 1 }` at the empty path in the Counter fixture; the byte call returns location `None` because its atomic enum-value body has no captured term row. Neither route's location is erased or fabricated to force equality. | Test (TC-2958) |
+| FR-940-AC-64 | For a checked unit with a named component composition `Sys`, the explicit item `{"claim":"Sys","kind":"composition"}` on the `program` route and on a strict-read `package` handoff gives equal ordered item documents and process exits, including the composition's derived premise slots, assumptions and premise items. Without a registered composition provider, the composition settles `unsupported` on both routes; with the same provider that advertises `composition`, both routes dispatch the same typed request and settle with equal records from its validated answer. The package route keeps that result after the unit source and handoff `sources/` are removed. An explicit `Typo` composition selection settles `invalid-request`/`unknown-claim` on both routes, and a known non-composition selected with kind `composition` settles `invalid-request`/`inapplicable-kind`; in each request, sibling items retain their source-route results. | Test |
+| FR-940-AC-65 | For every analysis family listed in Single front-end completion, the production paths for program and package selections reach the same implementation of item/default/generated-occurrence selection, negotiation, subject construction, evaluator selection and caller-limit application after their respective intakes. No checked-graph semantic builder remains reachable from those analysis paths. Source compilation, admitted representation readers and independent checkers remain separate; public checked-source entries used by analysis adapt to the shared admitted input. | Inspection |
+| FR-940-AC-66 | On AC-61's graph-only-emission fixture, the shared program front end retains the available model item's ordinary result and the unrelated temporal declaration's original typed refusal. A migrated family uses genuinely admitted package facts for that model item; a retained identity graph alone is insufficient. A genuine strict read-back refusal instead stops the whole run with the original code, cause, pointer, category and S4 last stage, no items and the exit specified by A refused read of the compiled package. Neither case becomes a new unsupported result or an internal fault. | Test |
+| FR-940-AC-67 | Through the shared front end, AC-61's source and admitted-package model cases retain their original prepared model, declaration, world, clock and reference owners. Charging one retained context advances the original cumulative allowance observed by its sibling context. AC-63's enum constructor succeeds at its original semantic work U and fails at U - 1 with the same first unpaid charge and admitted prefix on both routes; original cancellation is propagated without a fresh grant or repeated normalization. | Test |
+| FR-940-AC-68 | Through the shared front end, AC-63's checked enum call retains its genuine root Body location and the byte call with no captured term row retains None, with equal values and semantic charge logs. FR-531's consuming-use controls retain their exact selected occurrence and source region. Removing source files does not prevent an admitted package item from executing; unavailable source display text is not replaced by a fabricated span or another consuming occurrence. | Test |
+| FR-940-AC-69 | In the shared front-end production call paths, replay and synthesis evidence checkers retain their FR-1051 boundary: shared admission and fact readers do not delegate the checker's verdict to the producer's analysis or candidate search. Removing source/package front-end duplication does not remove the independent check of the submitted witness or candidate. | Inspection |
 
 ## Dependencies
 

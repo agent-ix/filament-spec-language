@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(
+    dead_code,
+    reason = "shared model fixture support spans split integration test binaries"
+)]
 //! The subjects of ADR-021 §7.5 and §7.6 and FR-156-AC-3 for the
 //! partial-order tests (`crate::partial_order`): a `test/por` domain package
 //! of object types with boolean and bounded-integer fields, references and
@@ -16,15 +20,16 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, Value};
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_analyze::model_check::{ModelCheckRefusal, ModelCheckRequest, check_model};
+use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::automaton::translate;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
-use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
+use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
@@ -33,14 +38,14 @@ use fsl_replay::{
     TemporalCounterexample,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, PackageDeclarations};
+use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
-use serde_json::{Value as Json, json};
+use serde_json::{json, Value as Json};
 
 use crate::counter::UNLIMITED;
-use crate::reduction_world::{ReplayUnit, clause_identity, replay_unit};
+use crate::reduction_world::{clause_identity, replay_unit, ReplayUnit};
 
 const PACKAGE: &str = "test/por";
 const BOOLEAN: &str = "ix://filament/native/Boolean";
@@ -281,6 +286,7 @@ impl Fixture {
         objects: &[Obj],
         universes: &[(&str, &[&str])],
     ) -> Self {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let document = document(types, populations);
         let packages = package_input([document.as_slice()]).unwrap();
         let declared = clauses
@@ -302,6 +308,7 @@ impl Fixture {
             contracts.join("\n"),
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("agent-ix", "por"),
             "por.native",
             text.as_bytes(),
@@ -317,7 +324,7 @@ impl Fixture {
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
         })
         .expect("the operation clauses parse");
         let graph = PackageDeclarations::assemble(
@@ -452,7 +459,8 @@ impl Fixture {
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
         let clause = &self.clauses[index];
-        let nodes = translate(clause, 1 << 20)
+        let evaluator_clause = clause.evaluator_view();
+        let nodes = translate(&evaluator_clause, 1 << 20)
             .expect("the clause translates")
             .atoms()
             .to_vec();
@@ -462,7 +470,11 @@ impl Fixture {
         let reads = nodes
             .iter()
             .map(|atom| {
-                let (condition, _) = node.condition(*atom).expect("a `holds` atom");
+                let (condition, _) = node
+                    .condition(fsl_semantics::check::FormulaNodeId::from_arena_index(
+                        atom.index(),
+                    ))
+                    .expect("a `holds` atom");
                 system.atom_reads(clause.over(), condition)
             })
             .collect();
@@ -506,6 +518,8 @@ impl Fixture {
         };
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(),
@@ -533,7 +547,14 @@ impl Fixture {
                 .into_iter()
                 .find(|(transition, state)| {
                     *transition == step.transition
-                        && system.state_key(state).expect("encodes").0.as_slice()
+                        && system
+                            .state_key(
+                                state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
+                            .expect("encodes")
+                            .0
+                            .as_slice()
                             == step.post_state.as_bytes()
                 })
                 .map(|(_, state)| state)
@@ -1192,19 +1213,17 @@ pub(crate) fn deleting_any_job() -> Fixture {
 fn operation_over(owner: &str, name: &str, params: &[(&str, &str)], frame: &Json) -> Json {
     let mut node = operation(owner, name, None, frame);
     let identity = ident(&format!("{owner}/{name}"));
-    node["params"] = json!(
-        params
-            .iter()
-            .map(|(parameter, of)| {
-                let parameter_identity = format!("{identity}/{parameter}");
-                json!({
-                    "identity": parameter_identity, "name": parameter, "typeRef": type_ref(of),
-                    "presence": "required", "nullable": false, "defaultKind": "none",
-                    "multiplicity": one(), "origin": origin(&parameter_identity),
-                })
+    node["params"] = json!(params
+        .iter()
+        .map(|(parameter, of)| {
+            let parameter_identity = format!("{identity}/{parameter}");
+            json!({
+                "identity": parameter_identity, "name": parameter, "typeRef": type_ref(of),
+                "presence": "required", "nullable": false, "defaultKind": "none",
+                "multiplicity": one(), "origin": origin(&parameter_identity),
             })
-            .collect::<Vec<_>>()
-    );
+        })
+        .collect::<Vec<_>>());
     node
 }
 

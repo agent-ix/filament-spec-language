@@ -2,19 +2,29 @@
 //! Production settlement of an SMT temporal proof through FSL's FR-314 checker.
 
 use filament_exact::Cancel;
-use fsl_foundation::{BackendId, RequestIndex, source::provenance::OccurrenceKey};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::{BackendId, RequestIndex};
+pub use fsl_replay::SolverStatus;
 use fsl_replay::{
-    CertificateCheckLimits, CertificateRequest, ModelCheckItem, SmtProofOutcome,
-    SmtProofSettlement, SubjectIdentity,
+    CertificateCheckLimits, CertificateRequest, CheckedSubject, CrossCheckRun, SmtProofOutcome,
+    SmtProofSettlement, SubjectIdentity, SubjectPackage,
 };
+
+use ix_trace_rs::implements;
 
 use crate::analyze::ClaimItem;
 use crate::analyze::ItemForm;
 use fsl_route::request::ItemKind;
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum TemporalSmtEvidenceValue {
+    Proof(Box<SmtProofSettlement>),
+    NonProof(SolverStatus),
+}
+
 /// The request context that binds CG's solver run to one negotiated analyze
 /// item. Construct this before invoking the solver and pass the same value to
-/// [`settle_temporal_smt_proof`].
+/// [`temporal_smt_outcome_evidence`].
 pub struct BoundSmtProofRequest<'a> {
     request_index: RequestIndex,
     backend: BackendId,
@@ -49,28 +59,33 @@ impl<'a> BoundSmtProofRequest<'a> {
         if temporal.item_kind != ItemKind::Formula {
             return None;
         }
-        let ModelCheckItem::Clause { clause, .. } = certificate_request.item else {
+        let fsl_replay::CheckItem::Clause { claim } = certificate_request.item else {
             return None;
         };
-        let package = certificate_request.subject.simulation.source_package()?;
-        let claim_matches = package.graph().temporal_clauses().iter().any(|node| {
-            node.identity() == *item.claim.node()
-                && node.claim() == item.claim.origin()
-                && node.clause() == clause
-        });
+        let fsl_replay::SubjectPackage::Source { package, .. } =
+            certificate_request.subject.package
+        else {
+            return None;
+        };
+        let claim_matches = *claim == item.claim
+            && package
+                .graph()
+                .temporal_clauses()
+                .iter()
+                .any(|node| fsl_replay::node_occurrence(node) == item.claim);
         if !claim_matches {
             return None;
         }
         let request_index = item.request_index;
         let claim = item.claim.clone();
-        let subject = SubjectIdentity::of(&certificate_request.subject);
+        let subject = SubjectIdentity::of(&certificate_model_subject(&certificate_request.subject));
         Some(Self {
             request_index,
             backend,
             claim,
             subject,
             temporal_clock_selections: certificate_request.temporal_clock_selections.to_vec(),
-            smt_encoding: certificate_request.smt_encoding.clone(),
+            smt_encoding: certificate_request.smt_encoding,
             certificate_request,
         })
     }
@@ -82,10 +97,42 @@ impl<'a> BoundSmtProofRequest<'a> {
     }
 }
 
-/// FR-314 settlement and its opaque association with the request that was
-/// checked. Fields cannot be reassigned independently of the settlement.
+/// The model subject a certificate request's `subject` stands for, as the
+/// producer reads it to bind and join the request item (FR-336-AC-6, FSpec
+/// FR-368): the model input of the package it names, with its binding,
+/// limits and proof bounds. Producer code: the checker reads its own.
+pub(crate) fn certificate_model_subject<'a>(
+    subject: &CheckedSubject<'a>,
+) -> fsl_eval::model_subject::ModelSubject<'a> {
+    let input = match subject.package {
+        SubjectPackage::Source { package, read } => {
+            let mut input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+            input.source_read = read;
+            input
+        }
+        SubjectPackage::Package(owner) => owner.input(),
+    };
+    fsl_eval::model_subject::ModelSubject {
+        simulation: fsl_eval::simulation::model::ModelSimulationRequest {
+            input,
+            packages: subject.binding.packages,
+            normalization: subject.limits.normalization,
+            snapshots: subject.binding.snapshots,
+            initial: subject.binding.initial.clone(),
+            universes: subject.binding.universes.clone(),
+            observation: subject.limits.observation,
+            expansion: subject.limits.expansion,
+            meter: subject.limits.meter,
+            emit: subject.limits.emit,
+        },
+        proof_bounds: subject.proof_bounds.clone(),
+    }
+}
+
+/// One cvc5 temporal SMT outcome, bound to its request and optional FR-314
+/// certificate settlement. The common writer applies its Z3 run exactly once.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SmtProofEvidence {
+pub struct TemporalSmtOutcomeEvidence {
     request_index: RequestIndex,
     backend: BackendId,
     claim: OccurrenceKey,
@@ -93,10 +140,11 @@ pub struct SmtProofEvidence {
     item_kind: ItemKind,
     temporal_clock_selections: Vec<fsl_package::TemporalClockSelection>,
     smt_encoding: fsl_replay::SmtEncodingLimits,
-    settlement: SmtProofSettlement,
+    value: TemporalSmtEvidenceValue,
+    cross_check_runs: Vec<CrossCheckRun>,
 }
 
-impl SmtProofEvidence {
+impl TemporalSmtOutcomeEvidence {
     pub(crate) fn request_index(&self) -> RequestIndex {
         self.request_index
     }
@@ -125,36 +173,66 @@ impl SmtProofEvidence {
         &self.smt_encoding
     }
 
-    pub(crate) fn settlement(&self) -> &SmtProofSettlement {
-        &self.settlement
+    pub(crate) fn settlement(&self) -> Option<&SmtProofSettlement> {
+        match &self.value {
+            TemporalSmtEvidenceValue::Proof(settlement) => Some(&**settlement),
+            TemporalSmtEvidenceValue::NonProof(_) => None,
+        }
+    }
+
+    pub(crate) fn non_proof_status(&self) -> Option<SolverStatus> {
+        match &self.value {
+            TemporalSmtEvidenceValue::Proof(_) => None,
+            TemporalSmtEvidenceValue::NonProof(status) => Some(*status),
+        }
+    }
+
+    pub(crate) fn cross_check_runs(&self) -> &[CrossCheckRun] {
+        &self.cross_check_runs
     }
 }
 
-/// Settle CG's typed temporal SMT evidence and retain FR-621 checker evidence.
+/// Bind one cvc5 temporal SMT outcome to its negotiated request.
 ///
-/// The returned value is ready for the analyze document projection. A checker
-/// identity is present only when FSL verified the certificate.
+/// `outcome` is the raw cvc5 proof outcome or its observed non-proof status.
+/// FSL checks and settles proof outcomes; it maps `Unknown` and
+/// `StoppedAtMemoryLimit` to `SolverInconclusive`, and leaves other non-proof
+/// results to the matching AnalyzeRun record. `cross_check_runs` contains
+/// zero or one Z3 run for this request.
+/// The FR-621 writer interprets no run as `cross-check-absent{z3}` and applies
+/// FR-290-AC-16 once to the request's terminal record.
+///
+/// A checker identity is present only when FSL verified a supplied certificate.
 #[must_use]
-pub fn settle_temporal_smt_proof(
+#[implements("FR-290-AC-16")]
+pub fn temporal_smt_outcome_evidence(
     request: &BoundSmtProofRequest<'_>,
-    outcome: &SmtProofOutcome,
+    outcome: Result<&SmtProofOutcome, SolverStatus>,
+    cross_check_runs: Vec<CrossCheckRun>,
     limits: &CertificateCheckLimits,
     cancel: &Cancel,
-) -> SmtProofEvidence {
-    let settlement = fsl_replay::settle_smt_proof_with_evidence(
-        &request.certificate_request,
-        outcome,
-        limits,
-        cancel,
-    );
-    SmtProofEvidence {
+) -> TemporalSmtOutcomeEvidence {
+    let value = match outcome {
+        Ok(outcome) => {
+            TemporalSmtEvidenceValue::Proof(Box::new(fsl_replay::settle_smt_proof_with_evidence(
+                &request.certificate_request,
+                outcome,
+                None,
+                limits,
+                cancel,
+            )))
+        }
+        Err(status) => TemporalSmtEvidenceValue::NonProof(status),
+    };
+    TemporalSmtOutcomeEvidence {
         request_index: request.request_index,
         backend: request.backend.clone(),
         claim: request.claim.clone(),
         subject: request.subject.clone(),
         item_kind: ItemKind::Formula,
         temporal_clock_selections: request.temporal_clock_selections.clone(),
-        smt_encoding: request.smt_encoding.clone(),
-        settlement,
+        smt_encoding: request.smt_encoding,
+        value,
+        cross_check_runs,
     }
 }

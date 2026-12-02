@@ -6,7 +6,9 @@
 //! of the item's work meter ("Work limit").
 
 use filament_exact::Rational;
-use fsl_semantics::check::{CheckedGraph, CheckedHybridModel, CompareOp, HybridTerm, LogicOp};
+use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm, LogicOp};
+use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::super::expand::{Exp, Expander, RangeRole, TermLocus};
 use super::super::interval::{IValue, Interval, IntervalEvaluator, Tri};
@@ -78,13 +80,14 @@ pub(super) struct ModelX {
     pub(super) modes: Vec<ModeX>,
 }
 
+#[implements("FR-356-AC-5")]
 pub(super) fn conjuncts<'a>(exp: &'a Exp, out: &mut Vec<&'a Exp>) {
-    match exp {
-        Exp::Logic(LogicOp::And, a, b) => {
-            conjuncts(a, out);
-            conjuncts(b, out);
+    let mut pending = vec![exp];
+    while let Some(node) = pending.pop() {
+        match node {
+            Exp::Logic(LogicOp::And, a, b) => pending.extend([&**b, &**a]),
+            other => out.push(other),
         }
-        other => out.push(other),
     }
 }
 
@@ -267,142 +270,218 @@ impl<'g, 'w> Machine<'g, 'w> {
         self.defined_in(exp, bx)
     }
 
+    #[implements("FR-356-AC-5")]
     fn defined_in(&mut self, exp: &Exp, bx: &[Interval]) -> Result<Def, Stop> {
+        /// The explicit work stack: enter a term, or finish one once the
+        /// definedness of its operands is on the result stack.
+        enum Task<'e> {
+            Enter(&'e Exp),
+            Arithmetic(&'e Exp),
+            Compare,
+            LogicAfterLeft(&'e Exp),
+            YesOrMaybe,
+            ConditionalAfterCondition(&'e Exp),
+            ConditionalBoth,
+            Ranged(&'e Exp),
+        }
         let both = |a: Def, b: Def| match (&a, &b) {
             (Def::No(_), _) => a,
             (_, Def::No(_)) => b,
             (Def::Yes, Def::Yes) => Def::Yes,
             _ => Def::Maybe,
         };
-        Ok(match exp {
-            Exp::Variable(_)
-            | Exp::Activation(_)
-            | Exp::Capture(_)
-            | Exp::Parameter(_)
-            | Exp::Number(_)
-            | Exp::Boolean(_) => Def::Yes,
-            Exp::Negate(a) | Exp::Not(a) => self.defined_in(a, bx)?,
-            Exp::Arithmetic(op, a, b, locus) => {
-                let da = self.defined_in(a, bx)?;
-                let db = self.defined_in(b, bx)?;
-                let joined = both(da, db);
-                if let Def::No(_) = joined {
-                    return Ok(joined);
-                }
-                if matches!(op, fsl_semantics::check::ArithmeticOp::Div) {
-                    let divisor = self.raw_num(b, bx)?;
-                    let zero_point = divisor.lower.as_ref().is_some_and(Rational::is_zero)
-                        && divisor.upper.as_ref().is_some_and(Rational::is_zero);
-                    if zero_point {
-                        return Ok(Def::No(Undefined {
-                            locus: locus.clone(),
-                            cause: UndefinedCause::DivisionByZero,
-                        }));
+        let mut work = vec![Task::Enter(exp)];
+        let mut done: Vec<Def> = Vec::new();
+        while let Some(task) = work.pop() {
+            match task {
+                Task::Enter(exp) => match exp {
+                    Exp::Variable(_)
+                    | Exp::Activation(_)
+                    | Exp::Capture(_)
+                    | Exp::Parameter(_)
+                    | Exp::Number(_)
+                    | Exp::Boolean(_) => done.push(Def::Yes),
+                    Exp::Recursive(_) => done.push(Def::Maybe),
+                    Exp::Negate(a) | Exp::Not(a) => work.push(Task::Enter(a)),
+                    Exp::Arithmetic(_, a, b, _) => {
+                        work.push(Task::Arithmetic(exp));
+                        work.push(Task::Enter(b));
+                        work.push(Task::Enter(a));
                     }
-                    if divisor.contains_zero() {
-                        return Ok(Def::Maybe);
+                    Exp::Compare(_, a, b) => {
+                        work.push(Task::Compare);
+                        work.push(Task::Enter(b));
+                        work.push(Task::Enter(a));
                     }
+                    Exp::Logic(_, a, _) => {
+                        work.push(Task::LogicAfterLeft(exp));
+                        work.push(Task::Enter(a));
+                    }
+                    Exp::Conditional(c, ..) => {
+                        work.push(Task::ConditionalAfterCondition(exp));
+                        work.push(Task::Enter(c));
+                    }
+                    Exp::Ranged { value, .. } => {
+                        work.push(Task::Ranged(exp));
+                        work.push(Task::Enter(value));
+                    }
+                },
+                Task::Arithmetic(exp) => {
+                    let Exp::Arithmetic(op, _, b, locus) = exp else {
+                        unreachable!("an arithmetic task")
+                    };
+                    let db = done.pop().expect("a right definedness");
+                    let da = done.pop().expect("a left definedness");
+                    let joined = both(da, db);
+                    if let Def::No(_) = joined {
+                        done.push(joined);
+                        continue;
+                    }
+                    if matches!(op, fsl_semantics::check::ArithmeticOp::Div) {
+                        let divisor = self.raw_num(b, bx)?;
+                        let zero_point = divisor.lower.as_ref().is_some_and(Rational::is_zero)
+                            && divisor.upper.as_ref().is_some_and(Rational::is_zero);
+                        if zero_point {
+                            done.push(Def::No(Undefined {
+                                locus: locus.clone(),
+                                cause: UndefinedCause::DivisionByZero,
+                            }));
+                            continue;
+                        }
+                        if divisor.contains_zero() {
+                            done.push(Def::Maybe);
+                            continue;
+                        }
+                    }
+                    done.push(joined);
                 }
-                joined
-            }
-            Exp::Compare(_, a, b) => {
-                let da = self.defined_in(a, bx)?;
-                let db = self.defined_in(b, bx)?;
-                both(da, db)
-            }
-            Exp::Logic(op, a, b) => {
-                let da = self.defined_in(a, bx)?;
-                match da {
-                    Def::No(_) => return Ok(da),
-                    Def::Maybe => return Ok(Def::Maybe),
-                    Def::Yes => {}
+                Task::Compare => {
+                    let db = done.pop().expect("a right definedness");
+                    let da = done.pop().expect("a left definedness");
+                    done.push(both(da, db));
                 }
-                let ta = self.raw_tri(a, bx)?;
-                let short = matches!(
-                    (op, ta),
-                    (LogicOp::And, Tri::False)
-                        | (LogicOp::Or, Tri::True)
-                        | (LogicOp::Implies, Tri::False)
-                );
-                if short {
-                    Def::Yes
-                } else if ta == Tri::Unknown {
-                    if self.defined_in(b, bx)?.is_yes() {
-                        Def::Yes
+                Task::LogicAfterLeft(exp) => {
+                    let Exp::Logic(op, a, b) = exp else {
+                        unreachable!("a logic task")
+                    };
+                    let da = done.pop().expect("a left definedness");
+                    match da {
+                        Def::No(_) => {
+                            done.push(da);
+                            continue;
+                        }
+                        Def::Maybe => {
+                            done.push(Def::Maybe);
+                            continue;
+                        }
+                        Def::Yes => {}
+                    }
+                    let ta = self.raw_tri(a, bx)?;
+                    let short = matches!(
+                        (op, ta),
+                        (LogicOp::And, Tri::False)
+                            | (LogicOp::Or, Tri::True)
+                            | (LogicOp::Implies, Tri::False)
+                    );
+                    if short {
+                        done.push(Def::Yes);
                     } else {
-                        Def::Maybe
+                        if ta == Tri::Unknown {
+                            work.push(Task::YesOrMaybe);
+                        }
+                        work.push(Task::Enter(b));
                     }
-                } else {
-                    self.defined_in(b, bx)?
                 }
-            }
-            Exp::Conditional(c, a, b, _) => {
-                let dc = self.defined_in(c, bx)?;
-                match dc {
-                    Def::No(_) => return Ok(dc),
-                    Def::Maybe => return Ok(Def::Maybe),
-                    Def::Yes => {}
+                Task::YesOrMaybe => {
+                    let db = done.pop().expect("a right definedness");
+                    done.push(if db.is_yes() { Def::Yes } else { Def::Maybe });
                 }
-                match self.raw_tri(c, bx)? {
-                    Tri::True => self.defined_in(a, bx)?,
-                    Tri::False => self.defined_in(b, bx)?,
-                    Tri::Unknown => {
-                        let da = self.defined_in(a, bx)?;
-                        let db = self.defined_in(b, bx)?;
-                        match (&da, &db) {
-                            (Def::Yes, Def::Yes) => Def::Yes,
-                            (Def::No(_), Def::No(_)) => da,
-                            _ => Def::Maybe,
+                Task::ConditionalAfterCondition(exp) => {
+                    let Exp::Conditional(c, a, b, _) = exp else {
+                        unreachable!("a conditional task")
+                    };
+                    let dc = done.pop().expect("a condition definedness");
+                    match dc {
+                        Def::No(_) => {
+                            done.push(dc);
+                            continue;
+                        }
+                        Def::Maybe => {
+                            done.push(Def::Maybe);
+                            continue;
+                        }
+                        Def::Yes => {}
+                    }
+                    match self.raw_tri(c, bx)? {
+                        Tri::True => work.push(Task::Enter(a)),
+                        Tri::False => work.push(Task::Enter(b)),
+                        Tri::Unknown => {
+                            work.push(Task::ConditionalBoth);
+                            work.push(Task::Enter(b));
+                            work.push(Task::Enter(a));
                         }
                     }
                 }
-            }
-            Exp::Ranged {
-                value,
-                range,
-                role,
-                locus,
-            } => {
-                let dv = self.defined_in(value, bx)?;
-                if let Def::No(_) = dv {
-                    return Ok(dv);
+                Task::ConditionalBoth => {
+                    let db = done.pop().expect("an else definedness");
+                    let da = done.pop().expect("a then definedness");
+                    done.push(match (&da, &db) {
+                        (Def::Yes, Def::Yes) => Def::Yes,
+                        (Def::No(_), Def::No(_)) => da,
+                        _ => Def::Maybe,
+                    });
                 }
-                let found = self.raw_num(value, bx)?;
-                let below = matches!((&range.lower, &found.upper), (Some(l), Some(u)) if u < l);
-                let above = matches!((&range.upper, &found.lower), (Some(u), Some(l)) if l > u);
-                if below || above {
-                    return Ok(Def::No(Undefined {
-                        locus: locus.clone(),
-                        cause: match role {
-                            RangeRole::Parameter {
-                                function,
-                                parameter,
-                            } => UndefinedCause::OutsideParameterRange {
-                                function: *function,
-                                parameter: *parameter,
+                Task::Ranged(exp) => {
+                    let Exp::Ranged {
+                        value,
+                        range,
+                        role,
+                        locus,
+                    } = exp
+                    else {
+                        unreachable!("a ranged task")
+                    };
+                    let dv = done.pop().expect("an operand definedness");
+                    if let Def::No(_) = dv {
+                        done.push(dv);
+                        continue;
+                    }
+                    let found = self.raw_num(value, bx)?;
+                    let below = matches!((&range.lower, &found.upper), (Some(l), Some(u)) if u < l);
+                    let above = matches!((&range.upper, &found.lower), (Some(u), Some(l)) if l > u);
+                    if below || above {
+                        done.push(Def::No(Undefined {
+                            locus: locus.clone(),
+                            cause: match role {
+                                RangeRole::Parameter {
+                                    function,
+                                    parameter,
+                                } => UndefinedCause::OutsideParameterRange {
+                                    function: *function,
+                                    parameter: *parameter,
+                                },
+                                RangeRole::Result { function } => {
+                                    UndefinedCause::OutsideResultRange {
+                                        function: *function,
+                                    }
+                                }
                             },
-                            RangeRole::Result { function } => UndefinedCause::OutsideResultRange {
-                                function: *function,
-                            },
-                        },
-                    }));
-                }
-                let inside = range
-                    .lower
-                    .as_ref()
-                    .is_none_or(|l| found.lower.as_ref().is_some_and(|v| v >= l))
-                    && range
-                        .upper
+                        }));
+                        continue;
+                    }
+                    let inside = range
+                        .lower
                         .as_ref()
-                        .is_none_or(|u| found.upper.as_ref().is_some_and(|v| v <= u));
-                if inside {
-                    dv
-                } else {
-                    Def::Maybe
+                        .is_none_or(|l| found.lower.as_ref().is_some_and(|v| v >= l))
+                        && range
+                            .upper
+                            .as_ref()
+                            .is_none_or(|u| found.upper.as_ref().is_some_and(|v| v <= u));
+                    done.push(if inside { dv } else { Def::Maybe });
                 }
             }
-            Exp::Recursive(_) => Def::Maybe,
-        })
+        }
+        Ok(done.pop().expect("the root's definedness"))
     }
 
     /// `Contract(c, X)` (FSpec FR-652 "Contractor"): `None` when the result
@@ -700,4 +779,32 @@ pub(super) fn advance(bx: &Bx, h: &Rational, rates: &[Interval]) -> Bx {
         .zip(rates)
         .map(|(x, rate)| x.add(&point.mul(rate)))
         .collect()
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::super::super::deep::{and_chain, negate_chain, on_small_stack, sum_chain, DEPTH};
+    use super::*;
+
+    /// TC-902: the conjuncts and the definedness of 100,000-deep terms are
+    /// read on a 512 KiB stack.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn deep_terms_are_read_on_a_small_stack() {
+        on_small_stack(|| {
+            let graph = super::super::super::tests::graph_for_class_walk();
+            let mut work = HybridReplayMeter::new(u64::MAX);
+            let mut machine = Machine::new(&graph, &mut work);
+            let conjunction = and_chain(DEPTH);
+            let mut out = Vec::new();
+            conjuncts(&conjunction, &mut out);
+            assert_eq!(out.len(), DEPTH + 1);
+            for exp in [negate_chain(DEPTH), sum_chain(DEPTH)] {
+                let def = machine.defined(&exp, &[]).expect("a definedness");
+                assert!(def.is_yes());
+            }
+        });
+    }
 }

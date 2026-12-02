@@ -18,7 +18,7 @@ lists those clocks as places (unguarded under a tuple position, guarded by the
 active case under a union case), and that they are read and written only as
 clock places.
 
-Scope: FR-230-AC-63; FR-056-AC-25 (the `Clock` payload half).
+Scope: FR-230-AC-22, FR-230-AC-63; FR-056-AC-25 (the `Clock` payload half).
 
 ## Test Procedure
 

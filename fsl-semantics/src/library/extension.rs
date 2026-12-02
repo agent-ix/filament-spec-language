@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::CheckedExtensionDefinition;
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::Code;
 use ix_trace_rs::string_edge;
 use serde_json::Value;
@@ -341,9 +341,11 @@ pub enum ExtensionRefusal {
     #[error("extension {definition:?} is missing {member}")]
     MissingMember {
         /// The definition.
-        definition: DefinitionRef,
+        definition: Box<DefinitionRef>,
         /// What is missing.
         member: MissingMember,
+        /// RFC 6901 pointer into the exact definition bytes.
+        input_pointer: String,
     },
     /// A schema member FR-467 does not name.
     #[error("extension {definition:?} has an unknown member: {detail}")]
@@ -407,11 +409,14 @@ impl DefinitionCatalog {
         let mut held = Vec::with_capacity(definitions.len());
         for definition in &definitions {
             let (productions, entry_keywords) =
-                read_productions(definition).map_err(|member| ExtensionRefusal::MissingMember {
-                    definition: definition.exact().clone(),
-                    member,
+                read_productions(definition).map_err(|missing| {
+                    ExtensionRefusal::MissingMember {
+                        definition: Box::new(definition.exact().clone()),
+                        member: missing.member,
+                        input_pointer: missing.input_pointer,
+                    }
                 })?;
-            let checked = strict_definition(definition).map_err(|error| {
+            let checked = strict_definition(definition).map_err(|(error, input_pointer)| {
                 let message = error.to_string();
                 // `deny_unknown_fields` is the one failure that is not a
                 // lacking member.
@@ -422,8 +427,9 @@ impl DefinitionCatalog {
                     }
                 } else {
                     ExtensionRefusal::MissingMember {
-                        definition: definition.exact().clone(),
+                        definition: Box::new(definition.exact().clone()),
                         member: MissingMember::SchemaShape(message),
+                        input_pointer,
                     }
                 }
             })?;
@@ -641,13 +647,51 @@ fn check_collisions(held: &[HeldExtension], core: &CoreVocabulary) -> Result<(),
 /// unknown members refused.
 fn strict_definition(
     definition: &Definition,
-) -> Result<CheckedExtensionDefinition, serde_json::Error> {
+) -> Result<CheckedExtensionDefinition, (serde_json::Error, String)> {
     let root = root(definition).unwrap_or(Value::Null);
     let members = serde_json::json!({
         "grammar_schema": root.get("grammar_schema"),
         "typed_node_schema": root.get("typed_node_schema"),
     });
-    serde_json::from_value(members)
+    serde_path_to_error::deserialize(members).map_err(|error| {
+        let input_pointer = serde_path_pointer(&error.path().to_string());
+        (error.into_inner(), input_pointer)
+    })
+}
+
+fn serde_path_pointer(path: &str) -> String {
+    let mut pointer = String::new();
+    for segment in path.split('.') {
+        if segment.is_empty() {
+            continue;
+        }
+        if let Some((key, index)) = segment.split_once('[') {
+            if !key.is_empty() {
+                pointer.push('/');
+                pointer.push_str(&key.replace('~', "~0").replace('/', "~1"));
+            }
+            pointer.push('/');
+            pointer.push_str(index.trim_end_matches(']'));
+        } else {
+            pointer.push('/');
+            pointer.push_str(&segment.replace('~', "~0").replace('/', "~1"));
+        }
+    }
+    pointer
+}
+
+struct MissingMemberAt {
+    member: MissingMember,
+    input_pointer: String,
+}
+
+impl MissingMemberAt {
+    fn new(member: MissingMember, input_pointer: impl Into<String>) -> Self {
+        Self {
+            member,
+            input_pointer: input_pointer.into(),
+        }
+    }
 }
 
 fn root(definition: &Definition) -> Option<Value> {
@@ -676,44 +720,69 @@ fn string_member(value: &Value, key: &str) -> Option<String> {
 /// member is a rule 1 refusal.
 fn read_productions(
     definition: &Definition,
-) -> Result<(Vec<Production>, Vec<String>), MissingMember> {
-    let root = root(definition).ok_or(MissingMember::GrammarSchema)?;
+) -> Result<(Vec<Production>, Vec<String>), MissingMemberAt> {
+    let root = root(definition)
+        .ok_or_else(|| MissingMemberAt::new(MissingMember::GrammarSchema, "/grammar_schema"))?;
     let grammar = root
         .get("grammar_schema")
-        .ok_or(MissingMember::GrammarSchema)?;
-    let typed = root
-        .get("typed_node_schema")
-        .ok_or(MissingMember::TypedNodeSchema)?;
+        .ok_or_else(|| MissingMemberAt::new(MissingMember::GrammarSchema, "/grammar_schema"))?;
+    let typed = root.get("typed_node_schema").ok_or_else(|| {
+        MissingMemberAt::new(MissingMember::TypedNodeSchema, "/typed_node_schema")
+    })?;
     let raw_productions = array_at(grammar, &["productions"]);
     if raw_productions.is_empty() {
-        return Err(MissingMember::Production);
+        let pointer = match grammar.get("productions") {
+            Some(Value::Array(_)) => "/grammar_schema/productions/0",
+            _ => "/grammar_schema/productions",
+        };
+        return Err(MissingMemberAt::new(MissingMember::Production, pointer));
     }
     let entries = array_at(typed, &["nodes"]);
 
     let mut productions = Vec::with_capacity(raw_productions.len());
     for (index, raw) in raw_productions.iter().enumerate() {
-        let keyword =
-            string_member(raw, "keyword").ok_or(MissingMember::ProductionKeyword { index })?;
+        let keyword = string_member(raw, "keyword").ok_or_else(|| {
+            MissingMemberAt::new(
+                MissingMember::ProductionKeyword { index },
+                format!("/grammar_schema/productions/{index}/keyword"),
+            )
+        })?;
         let mut names = Vec::new();
         for (clause_index, name) in array_at(raw, &["clauses"]).iter().enumerate() {
             let name = name
                 .as_str()
                 .filter(|name| !name.is_empty())
-                .ok_or_else(|| MissingMember::ProductionClauseName {
-                    keyword: keyword.clone(),
-                    index: clause_index,
+                .ok_or_else(|| {
+                    MissingMemberAt::new(
+                        MissingMember::ProductionClauseName {
+                            keyword: keyword.clone(),
+                            index: clause_index,
+                        },
+                        format!("/grammar_schema/productions/{index}/clauses/{clause_index}"),
+                    )
                 })?;
             names.push(name.to_owned());
         }
-        let mut matching = entries
+        let matching: Vec<_> = entries
             .iter()
-            .filter(|entry| entry.get("keyword").and_then(Value::as_str) == Some(&keyword));
-        let first = matching.next().ok_or_else(|| MissingMember::NodeEntry {
-            keyword: keyword.clone(),
-        })?;
-        let (node_kind, clauses) = read_entry(&keyword, &names, first)?;
-        for duplicate in matching {
-            read_entry(&keyword, &names, duplicate)?;
+            .enumerate()
+            .filter(|(_, entry)| entry.get("keyword").and_then(Value::as_str) == Some(&keyword))
+            .collect();
+        let Some((first_index, first)) = matching.first().copied() else {
+            let pointer = match typed.get("nodes") {
+                Some(Value::Array(nodes)) => format!("/typed_node_schema/nodes/{}", nodes.len()),
+                _ => "/typed_node_schema/nodes".to_owned(),
+            };
+            return Err(MissingMemberAt::new(
+                MissingMember::NodeEntry {
+                    keyword: keyword.clone(),
+                },
+                pointer,
+            ));
+        };
+        let (node_kind, clauses) = read_entry(&keyword, &names, index, first_index, first)?;
+        for (duplicate_index, duplicate) in matching.into_iter().skip(1) {
+            read_entry(&keyword, &names, index, duplicate_index, duplicate)?;
         }
         productions.push(Production {
             keyword,
@@ -727,14 +796,28 @@ fn read_productions(
             .get("keyword")
             .and_then(Value::as_str)
             .filter(|keyword| !keyword.is_empty())
-            .ok_or(MissingMember::EntryKeyword { index })?;
+            .ok_or_else(|| {
+                MissingMemberAt::new(
+                    MissingMember::EntryKeyword { index },
+                    format!("/typed_node_schema/nodes/{index}/keyword"),
+                )
+            })?;
         if !productions
             .iter()
             .any(|production| production.keyword == keyword)
         {
-            return Err(MissingMember::ProductionForEntry {
-                keyword: keyword.to_owned(),
-            });
+            let pointer = match grammar.get("productions") {
+                Some(Value::Array(productions)) => {
+                    format!("/grammar_schema/productions/{}", productions.len())
+                }
+                _ => "/grammar_schema/productions".to_owned(),
+            };
+            return Err(MissingMemberAt::new(
+                MissingMember::ProductionForEntry {
+                    keyword: keyword.to_owned(),
+                },
+                pointer,
+            ));
         }
         entry_keywords.push(keyword.to_owned());
     }
@@ -746,41 +829,76 @@ fn read_productions(
 fn read_entry(
     keyword: &str,
     names: &[String],
+    production_index: usize,
+    entry_index: usize,
     entry: &Value,
-) -> Result<(String, Vec<Clause>), MissingMember> {
-    let node_kind = string_member(entry, "node_kind").ok_or_else(|| MissingMember::NodeKind {
-        keyword: keyword.to_owned(),
+) -> Result<(String, Vec<Clause>), MissingMemberAt> {
+    let node_kind = string_member(entry, "node_kind").ok_or_else(|| {
+        MissingMemberAt::new(
+            MissingMember::NodeKind {
+                keyword: keyword.to_owned(),
+            },
+            format!("/typed_node_schema/nodes/{entry_index}/node_kind"),
+        )
     })?;
     let entry_clauses = array_at(entry, &["clauses"]);
     let mut clauses = Vec::with_capacity(names.len());
     for name in names {
-        let clause_entry = entry_clauses
+        let Some((clause_index, clause_entry)) = entry_clauses
             .iter()
-            .find(|clause| clause.get("name").and_then(Value::as_str) == Some(name))
-            .ok_or_else(|| MissingMember::ClauseEntry {
-                keyword: keyword.to_owned(),
-                clause: name.clone(),
-            })?;
-        let type_ref =
-            string_member(clause_entry, "type").ok_or_else(|| MissingMember::ClauseType {
-                keyword: keyword.to_owned(),
-                clause: name.clone(),
-            })?;
+            .enumerate()
+            .find(|(_, clause)| clause.get("name").and_then(Value::as_str) == Some(name))
+        else {
+            let pointer = match entry.get("clauses") {
+                Some(Value::Array(clauses)) => format!(
+                    "/typed_node_schema/nodes/{entry_index}/clauses/{}",
+                    clauses.len()
+                ),
+                _ => format!("/typed_node_schema/nodes/{entry_index}/clauses"),
+            };
+            return Err(MissingMemberAt::new(
+                MissingMember::ClauseEntry {
+                    keyword: keyword.to_owned(),
+                    clause: name.clone(),
+                },
+                pointer,
+            ));
+        };
+        let type_ref = string_member(clause_entry, "type").ok_or_else(|| {
+            MissingMemberAt::new(
+                MissingMember::ClauseType {
+                    keyword: keyword.to_owned(),
+                    clause: name.clone(),
+                },
+                format!("/typed_node_schema/nodes/{entry_index}/clauses/{clause_index}/type"),
+            )
+        })?;
         clauses.push(Clause {
             name: name.clone(),
             type_ref,
         });
     }
     for (clause_index, clause) in entry_clauses.iter().enumerate() {
-        let name = string_member(clause, "name").ok_or_else(|| MissingMember::EntryClauseName {
-            keyword: keyword.to_owned(),
-            index: clause_index,
+        let name = string_member(clause, "name").ok_or_else(|| {
+            MissingMemberAt::new(
+                MissingMember::EntryClauseName {
+                    keyword: keyword.to_owned(),
+                    index: clause_index,
+                },
+                format!("/typed_node_schema/nodes/{entry_index}/clauses/{clause_index}/name"),
+            )
         })?;
         if !names.contains(&name) {
-            return Err(MissingMember::UnlistedClause {
-                keyword: keyword.to_owned(),
-                clause: name,
-            });
+            return Err(MissingMemberAt::new(
+                MissingMember::UnlistedClause {
+                    keyword: keyword.to_owned(),
+                    clause: name,
+                },
+                format!(
+                    "/grammar_schema/productions/{production_index}/clauses/{}",
+                    names.len()
+                ),
+            ));
         }
     }
     Ok((node_kind, clauses))

@@ -4,14 +4,14 @@
 //! returns as the test-only digest counter.
 
 use filament_exact::{Cancel, CancelCause, Integer, Value};
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::trace;
 
 use super::world::{self, field, initial, World};
-use super::{sample_counted, SampleStop, SampledBehaviour, Sampling};
+use super::{sample_counted, Draw, DrawValue, SampleStop, SampledBehaviour, Sampling};
 use crate::simulation::choice::{DrawPreimage, TotalAboveDrawRange};
 use crate::simulation::key::plain_digest;
-use crate::simulation::model::probabilistic::{same_rewards, same_values};
+use crate::simulation::model::probabilistic::same_values;
 use crate::simulation::model::{ModelSimState, ModelSystem, TransitionId};
 
 fn sampler() -> DefinitionRef {
@@ -68,7 +68,7 @@ fn one_item_choices_draw_nothing() {
     let behaviour = result.expect("Lone samples");
     assert_eq!(behaviour.steps.len(), 2);
     for step in &behaviour.steps {
-        assert!(step.choices.is_empty());
+        assert!(step.draws.is_empty());
         assert!(step.random.is_empty());
         assert!(matches!(step.transition, TransitionId::Operation(_)));
     }
@@ -107,7 +107,13 @@ fn a_random_parameter_takes_the_first_choice_index() {
     let [step] = &behaviour.steps[..] else {
         panic!("one step: {behaviour:?}");
     };
-    assert_eq!(step.choices, [0]);
+    assert_eq!(
+        step.draws,
+        [Draw {
+            choice: Some(0),
+            value: DrawValue::Item { selected: 0 },
+        }]
+    );
     assert!(same_values(&step.random, &[Value::Boolean(false)]));
     assert_eq!(digests, 1);
 }
@@ -149,7 +155,20 @@ fn follow(
         })
         .expect("the sampled step is one of FR-187's");
     assert_eq!(matched.probability, step.probability);
-    assert!(same_rewards(&matched.rewards, &step.rewards));
+    // The step lists the rewards its operation declares, each with FR-187's
+    // value; every other reward is 0 on the step.
+    for (name, value) in &matched.rewards {
+        match step.rewards.iter().find(|(recorded, _)| recorded == name) {
+            Some((_, recorded)) => assert!(same_values(
+                std::slice::from_ref(recorded),
+                std::slice::from_ref(value)
+            )),
+            None => assert!(same_values(
+                std::slice::from_ref(value),
+                &[Value::Integer(Integer::zero())]
+            )),
+        }
+    }
     matched.post
 }
 
@@ -189,7 +208,11 @@ fn service_samples_reproduce_and_follow_the_step_structure() {
         let pre_phase = integer_of(&field(&state, "phase"));
         state = follow(&system, &world, &state, step);
         phases.push(integer_of(&field(&state, "phase")));
-        let duration = integer_of(&step.rewards[0].1);
+        // Only `attempt` declares `duration`: any other step lists none.
+        let duration = step
+            .rewards
+            .first()
+            .map_or(0, |(_, value)| integer_of(value));
         if pre_phase == 1 {
             // `attempt`: `d` then `ok` drawn, `d` from `{1, 3, 12}`.
             let [d, ok] = &step.random[..] else {
@@ -200,10 +223,12 @@ fn service_samples_reproduce_and_follow_the_step_structure() {
             assert!(matches!(ok, Value::Boolean(_)));
             assert_eq!(duration, d);
             // One enabled operation and identity: the two draws only.
-            assert_eq!(step.choices.len(), 2);
+            let indices: Vec<_> = step.draws.iter().map(|draw| draw.choice).collect();
+            assert_eq!(indices, [Some(0), Some(1)]);
         } else {
             assert!(step.random.is_empty());
-            assert!(step.choices.is_empty());
+            assert!(step.draws.is_empty());
+            assert!(step.rewards.is_empty(), "{:?}", step.rewards);
             assert_eq!(duration, 0);
         }
     }
@@ -244,7 +269,7 @@ fn a_terminal_state_continues_on_stutter_steps() {
     assert_eq!(behaviour.steps.len(), 5);
     let last = behaviour.steps.last().expect("a step");
     assert_eq!(last.transition, TransitionId::Stutter);
-    assert!(last.choices.is_empty());
+    assert!(last.draws.is_empty());
     assert_eq!(
         last.probability,
         filament_exact::Rational::from_integer(Integer::one())
@@ -326,10 +351,12 @@ fn assert_drawn_identity(world: &World, not_markov: &crate::simulation::model::N
     );
 }
 
-/// A terminal state's stutter step carries every reward of the model at 0.
+/// A terminal state's stutter step records no reward: every reward is 0 on
+/// it (FR-187), and a step lists only the rewards its operation declares
+/// (FR-188, FSpec FR-410).
 #[trace("TC-623")]
 #[test]
-fn a_stutter_step_carries_every_reward_at_zero() {
+fn a_stutter_step_records_no_reward() {
     let world = World::new(&world::gate(
         "self.up",
         "self.up = x",
@@ -340,14 +367,7 @@ fn a_stutter_step_carries_every_reward_at_zero() {
     assert_eq!(behaviour.steps.len(), 2);
     for step in &behaviour.steps {
         assert_eq!(step.transition, TransitionId::Stutter);
-        let [(name, value)] = &step.rewards[..] else {
-            panic!("one reward: {:?}", step.rewards);
-        };
-        assert_eq!(name.as_str(), "cost");
-        assert!(same_values(
-            std::slice::from_ref(value),
-            &[Value::Integer(Integer::zero())]
-        ));
+        assert!(step.rewards.is_empty(), "{:?}", step.rewards);
     }
 }
 

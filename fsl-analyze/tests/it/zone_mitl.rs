@@ -307,11 +307,11 @@ fn open_upper_intervals_are_decided_by_zone_search() {
 mod interval_boundaries {
     use super::*;
     use crate::timed_world::{document, unit_text, world, DENSE, PACKAGE};
+    use filament_semantic_value::bound::InvalidTimedInterval;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_analyze::model_check::{check_model, ModelCheckRequest};
     use fsl_eval::model_subject::ModelSubject;
     use fsl_eval::temporal::TemporalOutcome;
-    use fsl_foundation::bound::InvalidTimedInterval;
     use fsl_foundation::diagnostic::Code;
     use fsl_foundation::{SourceIdentity, Span};
     use fsl_replay::{
@@ -589,6 +589,8 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
         let letters = system.clause_letters(node).expect("actual model letters");
         let outcome = check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 subject: ModelSubject {
                     simulation: world.request(),
@@ -614,7 +616,7 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
                 let replayed = evaluate_model_trace(
                     &system,
                     &counterexample,
-                    node.clause(),
+                    &node.clause().evaluator_view(),
                     &letters,
                     system.meter_limits(),
                 )
@@ -651,6 +653,7 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
     #[trace("FR-234-AC-2")]
     #[test]
     fn reversed_and_empty_open_intervals_are_typed_refusals_before_a_verdict() {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         for (interval, reason) in [
             ("[3 ms, 1 ms]", InvalidTimedInterval::Inverted),
             ("(2 ms, 2 ms]", InvalidTimedInterval::EmptyOpenEnd),
@@ -658,6 +661,7 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
             let model = document(&["x"], &[]);
             let text = unit_text(PACKAGE,TIMED,&format!("{DENSE}temporal Bad using tt over (c: M::Call) clock \"model-time\" on origin {{ eventually{interval} holds(c.phase = 1) }}"));
             let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 SourceIdentity::new("test", "zone-interval-refusal"),
                 "zone-interval.native",
                 text.as_bytes(),

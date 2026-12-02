@@ -6,13 +6,14 @@
 //! certificate over that chain and settles `refuted` only after the core's
 //! independent replay reproduces it.
 
-use super::candidate::{CandidateBudget, rational_bytes, sort};
+use super::candidate::{rational_bytes, sort, CandidateBudget};
 use super::*;
 use crate::exact_probabilistic::{
-    ExactProbLimits, ProbStateId, ProductAction, avoiding_policy, bottom_components, induced_chain,
-    policy_action,
+    avoiding_policy, bottom_components, induced_chain, policy_action, ExactProbLimits, ProbStateId,
+    ProductAction,
 };
 use fsl_replay::{ProbabilitySubsystemCertificate, SubsystemBoundKind};
+use ix_trace_rs::implements;
 
 enum Role {
     /// A failing `>=` unwindowed state event: a lower bound on its violation.
@@ -29,9 +30,13 @@ struct Evidence {
     ranks: Option<Vec<(usize, u64)>>,
 }
 
+#[implements("FR-203-AC-31")]
+#[implements("FR-203-AC-32")]
+#[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn refute(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<usize>],
@@ -44,6 +49,8 @@ pub(super) fn refute(
     budget: &mut CandidateBudget<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
+    let work = budget.work_scope().clone();
+    record_work_checkpoint(ExactWorkPhase::WitnessProduction, &work, false);
     let label = |state: usize, at: usize| {
         product
             .labels
@@ -146,7 +153,9 @@ pub(super) fn refute(
     let every = matches!(claim.scheduler, ProbScheduler::Every);
     // Where the optimum is already extreme the solver's choice may be any
     // value-preserving action; keep the witness inside that region so the
-    // undecided bottom component it reaches realizes the extreme.
+    // undecided bottom component it reaches realizes the extreme. Under a
+    // fairness set the caller's policy is already the checked fair one
+    // (FR-200), and another value-preserving action may be unfair.
     let region = |extreme: i64| {
         let extreme = Rational::from_integer(filament_exact::Integer::from(extreme));
         values
@@ -159,7 +168,11 @@ pub(super) fn refute(
         Stop::Document(error) => document_failure(error, subject),
     };
     let selected = match &role {
-        Role::Avoidance(boundary) if every && boundary.accepting == boundary.undecided_accepts => {
+        Role::Avoidance(boundary)
+            if every
+                && claim.fairness.is_empty()
+                && boundary.accepting == boundary.undecided_accepts =>
+        {
             avoiding_policy(
                 product,
                 &region(i64::from(boundary.accepting)),
@@ -232,6 +245,9 @@ pub(super) fn refute(
         |budget: &mut CandidateBudget<'_>, state: usize| state_key(product, binding, budget, state);
     let mut values = Vec::new();
     for (state, value) in &evidence.values {
+        if !reached.get(*state).copied().unwrap_or(false) {
+            continue;
+        }
         if let Err(error) = budget.reserve(rational_bytes(value)) {
             return document_failure(error, subject);
         }
@@ -251,6 +267,9 @@ pub(super) fn refute(
         Some(ranks) => {
             let mut rows = Vec::new();
             for (state, rank) in ranks {
+                if !reached.get(*state).copied().unwrap_or(false) {
+                    continue;
+                }
                 match key(budget, *state) {
                     Ok(state) => rows.push((state, *rank)),
                     Err(error) => return document_failure(error, subject),
@@ -304,15 +323,30 @@ pub(super) fn refute(
         }
         scheduler.sort_by(|a, b| a.0.cmp(&b.0));
     }
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure(error, limits, subject),
+        Err(error) => return graph_failure_at_claim(error, limits, subject, Some(claim)),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let subsystem = match ProbabilitySubsystemCertificate::value_bound(
+    let base = match subsystem_base(
         system,
-        system.input().probabilistic.claims(),
+        claim,
+        product,
         &item,
+        start,
+        &stop,
+        &label,
+        &stutters,
+        document_limits,
+        budget,
+        &mut |budget, state| key(budget, state),
+    ) {
+        Ok(base) => base,
+        Err(error) => return document_failure(error, subject),
+    };
+    let work = budget.work_scope().clone();
+    let subsystem = match ProbabilitySubsystemCertificate::from_value_bound(
+        &base,
         if matches!(role, Role::RewardUpper) {
             SubsystemBoundKind::Upper
         } else {
@@ -322,6 +356,7 @@ pub(super) fn refute(
         ranking.as_deref(),
         document_limits,
         cancel,
+        Some(&work),
     ) {
         Ok(subsystem) => subsystem,
         Err(error) => return document_failure(error, subject),
@@ -330,15 +365,14 @@ pub(super) fn refute(
         Ok(initial_key) => initial_key,
         Err(error) => return document_failure(error, subject),
     };
-    let initials = system.initial();
-    let [first] = initials.as_slice() else {
-        return not_yet();
+    let Some(initial_state) = super::model_initial_state(system, product, start) else {
+        return broken();
     };
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
         instance: None,
-        initial: first.clone(),
+        initial: initial_state,
         initial_key,
         scheduler,
         paths: Vec::new(),
@@ -347,15 +381,26 @@ pub(super) fn refute(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
-    finish_replay(
-        replay_witness(system, &item, &witness, limits, cancel),
+    record_work_checkpoint(ExactWorkPhase::WitnessProduction, &work, true);
+    record_work_checkpoint(ExactWorkPhase::WitnessReplay, &work, false);
+    let report = finish_replay(
+        checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(&work)),
         claim,
         system,
-        &witness,
-        &spelled,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
         limits,
         subject,
-    )
+        cancel,
+    );
+    record_work_checkpoint(
+        ExactWorkPhase::WitnessReplay,
+        &work,
+        matches!(&report, EngineReport::Exact(report) if matches!(report.as_ref(), ExactReport::Refuted(..))),
+    );
+    report
 }
 
 /// Why producing a subsystem counterexample stopped.
@@ -378,6 +423,117 @@ impl From<ProbabilityDocumentError> for Stop {
     }
 }
 
+/// The scheduler objective the claim fixes (FR-198): a workload has one
+/// distribution; every scheduler takes the minimum for `>=` and the maximum
+/// for `<=`.
+fn claim_objective(scheduler: &ProbScheduler, bound: &Bound) -> ProbabilityObjective {
+    match (scheduler, bound) {
+        (ProbScheduler::Workload(_), _) => ProbabilityObjective::Workload,
+        (ProbScheduler::Every, Bound::AtLeast(_)) => ProbabilityObjective::Minimum,
+        (ProbScheduler::Every, Bound::AtMost(_)) => ProbabilityObjective::Maximum,
+    }
+}
+
+/// The base objective of FR-203's counterexample-role certificate, from the
+/// producer's own product: the stopped graph is every state reached from
+/// `start` by a positive edge without leaving a `stop` state, its targets
+/// the accepting stopped states, and for an `until` or `always` event its
+/// failures; an expected reward names its declared reward and unit. The
+/// checker derives the same base from its own graph and compares them.
+#[implements("FR-203-AC-31", "FR-203-AC-38")]
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-39")]
+fn subsystem_base(
+    system: &ModelSystem<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    product: &ProbProduct,
+    item: &fsl_package::ObligationIdentity,
+    start: ProbStateId,
+    stop: &[bool],
+    label: &dyn Fn(usize, usize) -> bool,
+    stutters: &dyn Fn(ProbStateId) -> bool,
+    limits: ProbabilityDocumentLimits,
+    budget: &mut CandidateBudget<'_>,
+    key: &mut dyn FnMut(
+        &mut CandidateBudget<'_>,
+        usize,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
+    let reached = reached(product, start, stop, budget)?;
+    let (bound, event) = match &claim.form {
+        ProbForm::Reach {
+            bound,
+            target: ReachTarget::Until(..),
+        } => (bound, Some(fsl_replay::ProbabilityStateEvent::Until)),
+        ProbForm::Reach {
+            bound,
+            target: ReachTarget::Always(_),
+        } => (bound, Some(fsl_replay::ProbabilityStateEvent::Always)),
+        ProbForm::Reach { bound, .. }
+        | ProbForm::Probability { bound, .. }
+        | ProbForm::ExpectedReward { bound, .. } => (bound, None),
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    // `until`'s target is its second label; every other form's is its first.
+    let success = |id: ProbStateId| match event {
+        Some(fsl_replay::ProbabilityStateEvent::Until) => label(id.index(), 1),
+        Some(fsl_replay::ProbabilityStateEvent::Always) => label(id.index(), 0) && stutters(id),
+        None => label(id.index(), 0),
+    };
+    let failure = |state: usize| match event {
+        Some(fsl_replay::ProbabilityStateEvent::Until) => !label(state, 1) && !label(state, 0),
+        Some(fsl_replay::ProbabilityStateEvent::Always) => !label(state, 0),
+        None => false,
+    };
+    let mut targets = Vec::new();
+    let mut failures = Vec::new();
+    for state in product.ids() {
+        step(budget)?;
+        let index = state.index();
+        if !reached[index] {
+            continue;
+        }
+        if success(state) {
+            targets.push(key(budget, index)?);
+        } else if failure(index) {
+            failures.push(key(budget, index)?);
+        }
+    }
+    sort(&mut targets, |key| key, &mut budget.meter, budget.cancel)?;
+    targets.dedup();
+    sort(&mut failures, |key| key, &mut budget.meter, budget.cancel)?;
+    failures.dedup();
+    let reward = match &claim.form {
+        ProbForm::ExpectedReward { reward, .. } => {
+            let mut storage = 0;
+            let objective = super::reward_admission::reward_objective(
+                system,
+                claim,
+                reward,
+                limits,
+                budget.cancel,
+                &mut storage,
+            )?;
+            Some(objective)
+        }
+        _ => None,
+    };
+    let workload = matches!(claim.scheduler, ProbScheduler::Workload(_));
+    Ok(ProbabilityCertificateDocument {
+        cyclic_dtmc: workload && event.is_none(),
+        identity: item.clone(),
+        targets,
+        event,
+        failures,
+        reward,
+        optimization: claim_objective(&claim.scheduler, bound),
+        timed: None,
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    })
+}
+
 /// Poll cancellation and charge one graph step to the candidate meter.
 fn step(budget: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentError> {
     if let Some(cause) = budget.cancel.tripped() {
@@ -395,6 +551,7 @@ fn step(budget: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentError
 }
 
 /// The states the chain reaches from `start`, stopping at targets.
+#[implements("FR-203-AC-38")]
 fn reached(
     chain: &ProbProduct,
     start: ProbStateId,
@@ -422,6 +579,7 @@ fn reached(
 
 /// Shortest positive-probability distance to a `goal` state over `through`,
 /// by one breadth-first search over predecessor edges.
+#[implements("FR-203-AC-38")]
 fn distances(
     chain: &ProbProduct,
     goal: &[bool],
@@ -666,4 +824,108 @@ fn reward_bound(
         values,
         ranks: None,
     }))
+}
+
+#[cfg(test)]
+mod charge_tests {
+    use super::*;
+    use crate::exact_probabilistic::{ProbEdge, ProbKey, ProductKind};
+    use filament_exact::{Cancel, Integer, Rational};
+    use ix_trace_rs::trace;
+
+    /// `s0 -> {s1, s2}` (both positive), `s1 -> s3`, and `s3 -> s1` with
+    /// probability zero.
+    fn chain() -> ProbProduct {
+        let state = |model| ProbKey {
+            binding: None,
+            model: vec![model],
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            certificate_state: None,
+            activation_binding: None,
+        };
+        let mut product = ProbProduct {
+            states: (0..4).map(state).collect(),
+            kind: ProductKind::Dtmc,
+            edges: Vec::new(),
+            initial: Vec::new(),
+            decided: Vec::new(),
+            labels: vec![Vec::new(); 4],
+            fairness_operations: Vec::new(),
+            fairness: Vec::new(),
+        };
+        let ids: Vec<_> = product.ids().collect();
+        let edge = |from: usize, to: usize, probability: i64| ProbEdge {
+            from: ids[from],
+            choice: ProductAction::TerminalStutter,
+            action: None,
+            draw: None,
+            to: ids[to],
+            probability: Rational::from_integer(Integer::from(probability)),
+            elapsed: Rational::from_integer(Integer::from(0_i64)),
+            rewards: Vec::new(),
+        };
+        product.edges = vec![edge(0, 1, 1), edge(0, 2, 1), edge(1, 3, 1), edge(3, 1, 0)];
+        product
+    }
+
+    /// Run `pass` under `units` work units.
+    fn run<T>(
+        units: u64,
+        pass: impl FnOnce(&ProbProduct, &mut CandidateBudget<'_>) -> Result<T, ProbabilityDocumentError>,
+    ) -> Result<T, ProbabilityDocumentError> {
+        let mut accounting = fsl_replay::AccountingLimits::default().0;
+        accounting.work_units = units;
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000,
+            storage_bytes: 1_000,
+            states: 16,
+            edges: 16,
+            scalar_bits: 128,
+            accounting,
+        };
+        let cancel = Cancel::new();
+        let work = filament_exact::WorkScope::new(accounting);
+        let mut budget = CandidateBudget::new(limits, &work, &cancel);
+        pass(&chain(), &mut budget)
+    }
+
+    fn stops_one_short<T: std::fmt::Debug>(
+        units: u64,
+        pass: impl Fn(&ProbProduct, &mut CandidateBudget<'_>) -> Result<T, ProbabilityDocumentError>,
+    ) {
+        assert!(run(units, &pass).is_ok(), "{units} units");
+        let short = run(units - 1, &pass);
+        assert!(
+            matches!(short, Err(ProbabilityDocumentError::Accounting(_))),
+            "{} units: {short:?}",
+            units - 1
+        );
+    }
+
+    /// `reached` from `s0` stopping at the target `s2`: the four states
+    /// `s0`, `s2`, `s1`, `s3` are taken up and the edges of `s0` (2), `s1`
+    /// (1) and `s3` (1) followed, 8 units; the target's edges are not.
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn the_witness_walk_charges_each_state_and_followed_edge() {
+        stops_one_short(8, |product, budget| {
+            let start = product.ids().next().expect("a start state");
+            let target = [false, false, true, false];
+            reached(product, start, &target, budget)
+        });
+    }
+
+    /// `distances` to the goal `s2`: the four edges are read first, then
+    /// `s2` is taken up and its one predecessor `s0` followed, then `s0` is
+    /// taken up with no predecessor, 4 + 2 + 1 = 7 units.
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn the_distance_search_charges_each_edge_state_and_predecessor() {
+        stops_one_short(7, |product, budget| {
+            let goal = [false, false, true, false];
+            distances(product, &goal, &[true; 4], budget)
+        });
+    }
 }

@@ -6,7 +6,7 @@
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{analyze, counter_request, label, Workspace};
+use crate::analyze_cli_support::{analyze, counter_request, decoded_state, label, Workspace};
 
 const AT_MOST_THREE: &str =
     "invariant AtMostThree using v on M::Counter at current { self.value <= 3 }\n";
@@ -33,7 +33,8 @@ fn a_holding_invariant_is_proved_and_certified_on_en_1() {
 
 /// FR-951-AC-2: the violated invariant is refuted by a finite prefix ending
 /// at `value = 3`, with an empty loop, and the replay reproduces it.
-#[trace("TC-2661", "FR-951-AC-2")]
+#[trace("TC-2661", "FR-951-AC-2", "FR-940-AC-61")]
+#[trace("FSpec-FR-181-AC-21")]
 #[test]
 fn a_violated_invariant_is_refuted_by_a_replayed_finite_prefix() {
     let ws = Workspace::new("invariant-refuted");
@@ -53,8 +54,16 @@ fn a_violated_invariant_is_refuted_by_a_replayed_finite_prefix() {
         .as_array()
         .and_then(|prefix| prefix.last())
         .expect("a non-empty prefix");
+    assert_eq!(
+        last["transition"]["receiver"]["object_type"],
+        json!({"owner_effective_type": null, "original": {
+            "package": "test/counter", "node": "ix://test/counter/Counter"}}),
+        "{last}"
+    );
     assert!(
-        last.to_string().contains("\"3\""),
+        decoded_state(&last["post_state"])
+            .to_string()
+            .contains("\"3\""),
         "the prefix ends at value = 3: {last}"
     );
     assert_eq!(item["replay"]["reproduced"], true, "{item}");

@@ -14,8 +14,8 @@ use fsl_forms::{
     TypeForm,
 };
 
-use super::PackageDeclarations;
 use super::family::fixtures::fixture_source;
+use super::PackageDeclarations;
 
 const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
 
@@ -432,7 +432,7 @@ pub fn declarations(form: Form, levels: usize) -> PackageDeclarations {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
 }

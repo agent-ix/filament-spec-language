@@ -2,24 +2,28 @@
 //! Deterministic breadth-first exploration of a caller-supplied transition
 //! system, in FR-101's canonical order.
 
+use std::any::Any;
 use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
 
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::declaration::TypeEnvironment;
-use fsl_foundation::diagnostic::category_of;
+use fsl_foundation::diagnostic::exit_category_of;
+use ix_trace_rs::implements;
 use quire_canonical::Encode;
 
 use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
-use crate::simulation::key::StateKey;
+use crate::simulation::key::{EncodingRefusal, StateKey};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
-use fsl_foundation::{IdentityLimits, Setting, SettingLimits};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::{Setting, SettingLimits};
 
 /// A finite-branching transition system the engine explores.
 ///
@@ -74,6 +78,48 @@ pub trait TransitionSystem {
     /// the same state to the engine exactly when their encoded key bytes are
     /// equal.
     fn key(&self, state: &Self::State) -> Self::Key;
+
+    /// A compact immutable payload for a retained model-check state, when the
+    /// system can reconstruct it from typed packed data or canonical bytes.
+    /// Opaque transition systems keep the engine's ordinary state representation.
+    fn packed_state(&self, _state: &Self::State) -> Option<PackedPayload> {
+        None
+    }
+
+    /// Restore a state previously returned by [`Self::packed_state`].
+    fn restore_packed_state(
+        &self,
+        _payload: &PackedPayload,
+    ) -> Option<Result<Self::State, ExpansionStop>> {
+        None
+    }
+
+    /// The canonical bytes of [`Self::key`], reusing an immutable identity
+    /// when the system already holds it.
+    ///
+    /// # Errors
+    /// An identity with no canonical encoding or beyond the caller's byte bound.
+    #[implements("FR-101-AC-2")]
+    fn encoded_state_key(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<StateKey, EncodingRefusal> {
+        crate::simulation::key::canonical_state_key(&self.key(state), identity)
+    }
+
+    /// Canonical transition-order bytes under the caller's byte bound.
+    ///
+    /// # Errors
+    /// An identity with no canonical encoding or beyond the caller's byte bound.
+    #[implements("FR-101-AC-1")]
+    fn encoded_transition_key(
+        &self,
+        transition: &Self::TransitionId,
+        identity: IdentityLimits,
+    ) -> Result<Vec<u8>, EncodingRefusal> {
+        crate::simulation::key::canonical_bytes(transition, identity)
+    }
 
     /// Expand `state`: its enabled transitions and its findings, or a stop.
     /// The engine calls this once per expanded state and orders the
@@ -157,6 +203,57 @@ pub trait TransitionSystem {
             .unwrap_or_default()
     }
 }
+
+/// Type-erased, equality-preserving payload used by typed retained explorers.
+#[derive(Clone)]
+pub struct PackedPayload(Arc<dyn ErasedPackedPayload>);
+
+trait ErasedPackedPayload: std::fmt::Debug + Send + Sync {
+    fn as_any(&self) -> &dyn Any;
+    fn equals(&self, other: &dyn ErasedPackedPayload) -> bool;
+}
+
+impl<T> ErasedPackedPayload for T
+where
+    T: Any + Clone + Eq + std::fmt::Debug + Send + Sync,
+{
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn equals(&self, other: &dyn ErasedPackedPayload) -> bool {
+        other.as_any().downcast_ref::<T>() == Some(self)
+    }
+}
+
+impl PackedPayload {
+    /// Erase a concrete packed payload while preserving its value equality.
+    pub fn new<T>(payload: T) -> Self
+    where
+        T: Any + Clone + Eq + std::fmt::Debug + Send + Sync,
+    {
+        Self(Arc::new(payload))
+    }
+
+    /// Read a concrete payload of the expected type.
+    pub fn downcast_ref<T: Any>(&self) -> Option<&T> {
+        self.0.as_any().downcast_ref()
+    }
+}
+
+impl std::fmt::Debug for PackedPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl PartialEq for PackedPayload {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.equals(other.0.as_ref())
+    }
+}
+
+impl Eq for PackedPayload {}
 
 /// The stop a cancelled evaluation of a state's findings carries:
 /// `cancelled`/`caller-cancelled`, the cause of a cancelled run (FR-101).
@@ -310,17 +407,13 @@ impl Outcome {
     }
 }
 
-/// The O-16 category of an expansion stop's cause. `resource_exhausted` is
-/// an exhausted execution budget, incomplete (ADR-014 B-2); every other code
-/// takes the catalog's category, and a code the catalog does not define is
-/// an internal failure: the system stopped for a reason the engine cannot
-/// classify. The only site that reads a stop cause's code spelling.
-#[ix_trace_rs::string_edge]
+/// The O-16 category of an expansion stop's cause: its exit category
+/// (`exit_category_of`: an unsupported code is 21, and `resource_exhausted`,
+/// an exhausted execution budget, is incomplete, ADR-014 B-2), and a code the
+/// catalog does not define is an internal failure: the system stopped for a
+/// reason the engine cannot classify.
 fn stop_category(cause: &CatalogCode) -> Category {
-    if cause.code() == "resource_exhausted" {
-        return Category::Incomplete;
-    }
-    category_of(cause).unwrap_or(Category::InternalFailure)
+    exit_category_of(cause).unwrap_or(Category::InternalFailure)
 }
 
 /// The result of one exploration run: its outcome and the findings of every
@@ -335,9 +428,43 @@ pub struct Exploration<F> {
 
 /// One queued, not-yet-expanded discovered state.
 struct Queued<S> {
-    state: S,
+    state: QueuedState<S>,
     key: StateKey,
     depth: usize,
+}
+
+enum QueuedState<S> {
+    Packed(PackedPayload),
+    Original(S),
+}
+
+impl<S> QueuedState<S> {
+    #[implements("FR-101-AC-21")]
+    fn retain<System>(system: &System, state: S) -> Self
+    where
+        System: TransitionSystem<State = S>,
+    {
+        system
+            .packed_state(&state)
+            .map(Self::Packed)
+            .unwrap_or_else(|| Self::Original(state))
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn restore<System>(self, system: &System) -> Result<S, ExpansionStop>
+    where
+        System: TransitionSystem<State = S>,
+    {
+        match self {
+            Self::Packed(payload) => system.restore_packed_state(&payload).unwrap_or_else(|| {
+                Err(ExpansionStop {
+                    cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                    limit: None,
+                })
+            }),
+            Self::Original(state) => Ok(state),
+        }
+    }
 }
 
 /// `head`, then every still-queued state's key, in queue order.
@@ -392,7 +519,7 @@ pub(crate) fn explore<S: TransitionSystem>(
     let mut queue: VecDeque<Queued<S::State>> = initial
         .into_iter()
         .map(|item| Queued {
-            state: item.state,
+            state: QueuedState::retain(system, item.state),
             key: item.key,
             depth: 0,
         })
@@ -435,6 +562,20 @@ pub(crate) fn explore<S: TransitionSystem>(
                 cause: CANCELLED_CAUSE,
             };
         }
+        let state = match state.restore(system) {
+            Ok(state) => state,
+            Err(stop) => {
+                break Outcome::Stopped {
+                    stats: Stats {
+                        states,
+                        transitions,
+                        depth: depth_reached,
+                    },
+                    frontier: frontier_of(key.clone(), &queue),
+                    cause: stop.cause,
+                };
+            }
+        };
         let (successors, state_findings) = match expand(system, &state, identity)? {
             Expanded::Successors {
                 successors,
@@ -486,7 +627,7 @@ pub(crate) fn explore<S: TransitionSystem>(
             let successor_depth = depth + 1;
             depth_reached = depth_reached.max(successor_depth);
             queue.push_back(Queued {
-                state: successor.state,
+                state: QueuedState::retain(system, successor.state),
                 key: successor.key,
                 depth: successor_depth,
             });
@@ -570,5 +711,120 @@ mod stop_category_tests {
             stop_category(&CatalogCode::new("wrong_snapshot", "x")),
             Category::Refusal
         );
+    }
+
+    /// FR-285-AC-1: a stop whose cause is an unsupported code (such as
+    /// `unsupported_construct`, a write to a collection) is category
+    /// `unsupported`, exit 21, not the record map's `Refusal` (20).
+    #[trace("TC-769", "FR-285-AC-1")]
+    #[test]
+    fn a_stop_for_an_unsupported_code_is_unsupported_exit_21() {
+        for code in [
+            "unsupported_construct",
+            "unsupported_projection",
+            "unknown_required_feature",
+        ] {
+            let category = stop_category(&CatalogCode::new(code, "x"));
+            assert_eq!(category, Category::Unsupported, "{code}");
+            assert_eq!(category.exit_code(), 21, "{code}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod packed_queue_tests {
+    use std::convert::Infallible;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::{explore, Limits, Outcome, PackedPayload, Stats, TransitionSystem};
+    use crate::simulation::{Expansion, ExpansionStop};
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use ix_trace_rs::trace;
+
+    static RESTORES: AtomicUsize = AtomicUsize::new(0);
+
+    struct Chain {
+        packed: bool,
+    }
+
+    impl TransitionSystem for Chain {
+        type State = u64;
+        type TransitionId = u64;
+        type Key = u64;
+        type Finding = ();
+        type InitialError = Infallible;
+
+        fn initial_iter(
+            &self,
+        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
+            std::iter::once(Ok(0))
+        }
+
+        fn key(&self, state: &Self::State) -> Self::Key {
+            *state
+        }
+
+        fn packed_state(&self, state: &Self::State) -> Option<PackedPayload> {
+            self.packed.then(|| PackedPayload::new(*state))
+        }
+
+        fn restore_packed_state(
+            &self,
+            payload: &PackedPayload,
+        ) -> Option<Result<Self::State, ExpansionStop>> {
+            let state = *payload.downcast_ref::<u64>()?;
+            RESTORES.fetch_add(1, Ordering::Relaxed);
+            Some(Ok(state))
+        }
+
+        fn successors(
+            &self,
+            state: &Self::State,
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        {
+            Ok(Expansion {
+                successors: (*state < 2)
+                    .then_some((*state, *state + 1))
+                    .into_iter()
+                    .collect(),
+                findings: Vec::new(),
+            })
+        }
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn packed_queue_restoration_preserves_exploration_results() {
+        let limits = Limits {
+            max_states: 8,
+            max_transitions: 8,
+        };
+        RESTORES.store(0, Ordering::Relaxed);
+        let packed = explore(
+            &Chain { packed: true },
+            limits,
+            IdentityLimits::default(),
+            None,
+            || false,
+        )
+        .expect("packed run explores");
+        assert_eq!(RESTORES.load(Ordering::Relaxed), 3);
+        let original = explore(
+            &Chain { packed: false },
+            limits,
+            IdentityLimits::default(),
+            None,
+            || false,
+        )
+        .expect("ordinary run explores");
+        assert_eq!(
+            packed.outcome,
+            Outcome::Exhaustive(Stats {
+                states: 3,
+                transitions: 2,
+                depth: 2,
+            })
+        );
+        assert_eq!(packed, original);
     }
 }

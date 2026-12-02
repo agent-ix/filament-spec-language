@@ -10,9 +10,11 @@
 //! request indices, and a `proved` result joins only the obligation at its own
 //! index.
 
+use filament_semantic_value::bound::DomainKey;
 use fsl_analyze::model_check::{RequestRefusal, SubjectContext};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{node_occurrence, SubjectIdentity, TerminalRecord};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -21,7 +23,7 @@ use fsl_route::request::ExtentClassification;
 use ix_trace_rs::trace;
 
 use crate::counter::{document, key, subject, UNLIMITED};
-use crate::liveness::{counter, Fixture};
+use crate::liveness_support::{counter, Fixture};
 
 fn reaches_two() -> Fixture {
     counter(
@@ -74,9 +76,8 @@ fn two_universes_are_two_obligations_and_each_result_joins_its_own_index() {
     let at_two = author(&mut request, &two, clause).expect("the clause has a record");
     let at_three = author(&mut request, &three, clause).expect("the clause has a record");
     assert_eq!([at_two.get(), at_three.get()], [0, 1]);
-    // Writing the same obligation again is the same item, whatever order the
-    // universe lists its keys in.
-    let again = over(&fixture, &["b", "a"]);
+    // Writing the same obligation again is the same item.
+    let again = over(&fixture, &["a", "b"]);
     assert_eq!(
         author(&mut request, &again, clause).expect("the clause has a record"),
         at_two
@@ -90,15 +91,12 @@ fn two_universes_are_two_obligations_and_each_result_joins_its_own_index() {
         reductions: fsl_route::reductions::ObligationReductions::default(),
     };
     assert_ne!(obligation(&two), obligation(&three));
+    assert_ne!(obligation(&two), obligation(&over(&fixture, &["b", "a"])));
     // They differ only in the universe: with the same keys the identities
     // are equal, and the identity names the universe it holds.
     assert_eq!(obligation(&two), obligation(&again));
     let population = key("counters");
-    let keys = |identity: &SubjectIdentity| {
-        identity
-            .universe(&population)
-            .map(|keys| keys.iter().cloned().collect::<Vec<_>>())
-    };
+    let keys = |identity: &SubjectIdentity| identity.universe(&population).map(<[String]>::to_vec);
     assert_eq!(
         keys(&identity(&three)),
         Some(vec!["a".to_owned(), "b".to_owned(), "c".to_owned()])
@@ -154,7 +152,10 @@ fn a_proof_bound_or_an_initial_state_changes_the_identity_and_a_foreign_clause_i
     // A provision carrying a package the model does not select is the same
     // subject.
     let mut provision = fixture.documents.packages.clone();
-    provision.insert("unselected/package".to_owned(), b"unselected".to_vec());
+    provision.insert(
+        "unselected/package".to_owned(),
+        std::sync::Arc::new(b"unselected".to_vec()),
+    );
     let mut padded = over(&fixture, &["a", "b"]);
     padded.simulation.packages = &provision;
     assert_eq!(identity(&padded), plain);
@@ -205,11 +206,12 @@ fn bound(node: u8, maximum: u64) -> ProofBound {
 }
 
 /// `fsl_replay::SubjectIdentity::of` is the identity the request path writes
-/// into the item, and listing the initial states, the universe's keys and the
-/// proof bounds in reverse order gives an equal identity with an equal hash.
-#[trace("TC-1190", "FR-336-AC-6")]
+/// into the item. Listing the initial states and the proof bounds in reverse
+/// order gives an equal identity with an equal hash; listing the universe's
+/// keys in another order gives a different identity (FSpec FR-475-AC-3).
+#[trace("TC-1190", "FR-336-AC-6", "FSpec-FR-475-AC-3")]
 #[test]
-fn the_facade_identity_is_the_request_path_identity_whatever_the_listing_order() {
+fn the_identity_keeps_universe_order_and_no_other_listing_order() {
     let mut fixture = reaches_two();
     let second = fixture.documents.start("s1", &[("c", 1)]);
     let [clause] = fixture.package.graph().temporal_clauses() else {
@@ -221,7 +223,7 @@ fn the_facade_identity_is_the_request_path_identity_whatever_the_listing_order()
     let mut forward = over(&fixture, &["a", "b", "c"]);
     forward.simulation.initial = vec![first.clone(), second.clone()];
     forward.proof_bounds = bounds.clone();
-    let mut reverse = over(&fixture, &["c", "b", "a"]);
+    let mut reverse = over(&fixture, &["a", "b", "c"]);
     reverse.simulation.initial = vec![second, first];
     reverse.proof_bounds = bounds.iter().rev().cloned().collect();
 
@@ -247,6 +249,12 @@ fn the_facade_identity_is_the_request_path_identity_whatever_the_listing_order()
             assert_eq!(hash_of(&rebuilt), hash_of(&identity));
         }
     }
+
+    // The universe's order is part of the identity.
+    let mut reordered = over(&fixture, &["c", "b", "a"]);
+    reordered.simulation.initial = forward.simulation.initial.clone();
+    reordered.proof_bounds = bounds.clone();
+    assert_ne!(SubjectIdentity::of(&reordered), identity);
 
     // The order-independence is not an identity that ignores its members.
     let mut other = over(&fixture, &["a", "b", "c"]);

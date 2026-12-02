@@ -19,6 +19,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-390
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-272
+    type: depends_on
 ---
 # FR-075: Compute lowering-target candidates from a registered-backend registry
 
@@ -375,6 +377,26 @@ descriptor that supplies `["discrete"]` explicitly holds a different
 that differ only in absent and explicit `["discrete"]` conflict as
 FR-075-AC-4 states.
 
+### Memory models are checked at descriptor admission
+
+When a supplied `memory_models` member is empty, repeats a model, or belongs
+to a descriptor that does not advertise `temporal-satisfaction`,
+`descriptor_from_manifest` SHALL refuse the registration with
+`invalid_capability`/`invalid-memory-models`, keyed by `BackendId`
+([FSpec FR-272](ix://agent-ix/filament-specification/FR-272)). The refusal SHALL retain respectively `empty`,
+`duplicate-label` with the repeated model's label, or `non-temporal` as its
+typed defect. For a supplied member, the non-temporal check precedes the
+empty and duplicate checks; an absent member remains admitted and advertises
+`sc` only ([FR-226](FR-226-state-the-code-link-preconditions-of-a-weak-memory-verdict.md)).
+
+The conversion SHALL judge `memory_models` after advertised pairs,
+`domains`, `fairness_kinds` and evidence kinds, before reductions and before
+the wrapper's dynamics or `max_cases` checks, preserving the earlier cause
+when more than one member is defective. The refused descriptor SHALL NOT
+be inserted, contribute a candidate, or withdraw an earlier registration
+under its identity. `invalid-dynamics` continues to name dynamics defects;
+this requirement changes no other member's cause.
+
 ### Reading a `backend` member
 
 A candidate's wire form is ADR-013 O-19's `backend` member, the backend
@@ -463,6 +485,7 @@ were added.
 | FR-075-AC-21 | For each FR-390 state-graph form, the request builder carries its exact `StateGraphFormKind` derived from the checked claim's `StateGraphForm`, and the candidate set contains exactly registrations whose typed `state_graph_forms` includes that value, subject to the temporal-dynamics rule; a descriptor with no `state_graph_forms` matches no state-graph form; a temporal-formula item and every other capability kind is unaffected by `state_graph_forms`; two otherwise identical descriptors with different form sets conflict under FR-075-AC-4. | Test (TC-193) |
 | FR-075-AC-22 | `descriptor_from_manifest` admits a temporal descriptor with any nonempty, duplicate-free subset of `possible`, `always-possible` and `unique-path`, admits the member absent as no state-graph forms, and refuses an empty, duplicate or unknown list, a present non-array member, or the member on a descriptor without `temporal-satisfaction` with `invalid_capability`/`invalid-state-graph-forms`, keyed by backend identity, before registry insertion and leaving an earlier registration standing. | Test (TC-193) |
 | FR-075-AC-23 | Over `Engines::fsl()`'s registry, a `schedulability` record with release-backed `false` gives an item with no `task-product` requirement whose unnamed candidate set is `[en-7]`, and naming `en-6` gives the empty set (the item settles `unsupported`); the same record with release-backed `true` carries `task-product`, its matching set is `[en-6, en-7]`, unnamed it narrows to `[en-7]` (FR-962) and never settles `ambiguous-backend`, and naming `en-6` gives `[en-6]`. Swapping the registration order changes none of these sets. | Test (TC-3009) |
+| FR-075-AC-24 | An empty temporal `memory_models`, a temporal list repeating `sc`, and a supplied member on a non-temporal descriptor refuse with `invalid_capability`/`invalid-memory-models`, retaining the backend identity and respectively `Empty`, `DuplicateModel("sc")` and `NonTemporal`; the catalog code and displayed refusal name that same dedicated cause. An absent member remains admitted, an earlier evidence-kind defect wins, an earlier registration stands, and the dynamics wrapper preserves both valid memory models and this refusal. Other member causes are unchanged. | Test |
 
 ## Dependencies
 

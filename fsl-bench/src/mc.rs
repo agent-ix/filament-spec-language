@@ -11,7 +11,7 @@
 //! | `mc/observation` | [`observation`] | [`run_observation`] | unrelated records `R` |
 //! | `reach/workers` | [`protocol`] | [`run_reach`] | parallel branches `b`, workers |
 //! | `key/encode` | [`keys`] | [`run_encode`] | objects `n`, fields `f` |
-//! | `en4/sample` | [`service`] | [`run_sample`] | indifference in ten-thousandths |
+//! | `en4/sample` | [`service`] | [`run_sample`] | indifference in ten-thousandths and workers |
 //!
 //! Every generator builds its [`World`] through the layers' public API. A
 //! refusal of a generated unit is a defect of the generator and is returned
@@ -20,12 +20,19 @@
 //! the probe time them.
 
 use std::cell::Cell;
+
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 
+use fsl_cst::ParserContext;
+use ix_trace_rs::implements;
+
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::model_check::{
-    check_model, check_state_graph, ModelCheckRequest, StateGraphItem, StateGraphRequest,
+    check_model, check_state_graph, FingerprintBits, FingerprintOptions, FingerprintSeed,
+    ModelCheckRequest, StateGraphItem, StateGraphRequest,
 };
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
 use fsl_eval::model_subject::{
@@ -35,10 +42,8 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalOutcome};
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
-use fsl_semantics::check::FormulaNodeId;
 
 type Reads = Result<
     BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
@@ -46,6 +51,9 @@ type Reads = Result<
 >;
 
 use crate::world::{Model, Operation, World, WorldError, BOOLEAN};
+
+/// Solved assignments and their enumerated reference forms, measured per expansion.
+pub mod frame_candidates;
 
 /// Why an axis did not run: the generator and a layer disagree.
 #[derive(Debug)]
@@ -81,6 +89,10 @@ pub struct Work {
     pub samples: u64,
     /// Bytes of one encoded state key, for `key/encode`.
     pub key_bytes: u64,
+    /// Canonical-key occurrences fingerprinted, including repeats.
+    pub fingerprint_key_inputs: u64,
+    /// EN-1 bytes charged for retained state keys and monitor metadata.
+    pub stored_state_bytes: u64,
 }
 
 /// `value` as the count type the engines report.
@@ -187,7 +199,7 @@ impl ModelLetters for FieldLetters {
             .state()
             .populations
             .get(&self.population)
-            .and_then(|objects| objects.get(&instance.key))
+            .and_then(|objects| objects.get(instance.key.as_str()))
             .and_then(|object| object.fields.get(&self.field));
         match value {
             Some(filament_exact::Value::Integer(integer)) => {
@@ -225,14 +237,19 @@ impl ModelLetters for FieldLetters {
 /// # Errors
 ///
 /// [`AxisError`] when a layer refuses the generated unit.
+#[implements("NFR-141-AC-10")]
 pub fn ring_state_graph(
     objects: usize,
     values: usize,
     symmetric: bool,
+    parser: &ParserContext,
 ) -> Result<World, AxisError> {
     let top = values.saturating_sub(1);
     let claim = format!("possible Wraps using v over (c: M::Cell) {{ c.v = {top} }}\n");
-    Ok(World::build(&ring(objects, values, symmetric, &claim))?)
+    Ok(World::build_with_context(
+        &ring(objects, values, symmetric, &claim),
+        parser,
+    )?)
 }
 
 /// `mc/state_graph`: FR-167 `check_state_graph` over the ring, with a
@@ -243,6 +260,14 @@ pub fn ring_state_graph(
 ///
 /// [`AxisError`] when the run does not complete the graph.
 pub fn run_state_graph(world: &World, symmetric: bool) -> Result<Work, AxisError> {
+    run_state_graph_subject(world, symmetric, world.subject())
+}
+
+fn run_state_graph_subject(
+    world: &World,
+    symmetric: bool,
+    subject: fsl_eval::model_subject::ModelSubject<'_>,
+) -> Result<Work, AxisError> {
     let claim = world
         .package
         .graph()
@@ -271,14 +296,18 @@ pub fn run_state_graph(world: &World, symmetric: bool) -> Result<Work, AxisError
     };
     let run = check_state_graph(
         StateGraphRequest {
-            subject: world.subject(),
+            subject,
             temporal_clock_selections: Vec::new(),
             items: vec![StateGraphItem::new(claim)],
             reductions,
             deadlock_freedom: false,
             max_depth: None,
             limits,
+            workers: 1,
             seed: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            retained: None,
         },
         &Cancel::new(),
     )
@@ -301,13 +330,21 @@ pub fn run_state_graph(world: &World, symmetric: bool) -> Result<Work, AxisError
 /// # Errors
 ///
 /// [`AxisError`] when a layer refuses the generated unit.
-pub fn ring_safety(objects: usize, values: usize) -> Result<World, AxisError> {
+#[implements("NFR-141-AC-10")]
+pub fn ring_safety(
+    objects: usize,
+    values: usize,
+    parser: &ParserContext,
+) -> Result<World, AxisError> {
     let top = values.saturating_sub(1);
     let clause = format!(
         "temporal Bounded using t0 over (c: M::Cell) clock \"model-steps\" on origin \
          {{ always holds(c.v <= {top}) }}\n"
     );
-    Ok(World::build(&ring(objects, values, false, &clause))?)
+    Ok(World::build_with_context(
+        &ring(objects, values, false, &clause),
+        parser,
+    )?)
 }
 
 /// What a `check_model` run returns, as counts and the atoms evaluated.
@@ -321,11 +358,41 @@ fn model_work(outcome: &ModelCheckOutcome, atoms: u64) -> Result<(Work, u64), Ax
             },
             atoms,
         )),
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_key_inputs,
+            stats,
+            ..
+        } => Ok((
+            Work {
+                states: stats.product_states,
+                edges: stats.product_edges,
+                fingerprint_key_inputs: *fingerprint_key_inputs,
+                ..Work::default()
+            },
+            atoms,
+        )),
         other => Err(fail("check_model", other)),
     }
 }
 
 fn check_item(world: &World, item: ModelCheckItem<'_>) -> Result<ModelCheckOutcome, AxisError> {
+    check_item_with_fingerprint(world, item, None)
+}
+
+fn check_item_with_fingerprint(
+    world: &World,
+    item: ModelCheckItem<'_>,
+    fingerprint: Option<FingerprintOptions>,
+) -> Result<ModelCheckOutcome, AxisError> {
+    check_item_with_options(world, item, fingerprint, None)
+}
+
+fn check_item_with_options(
+    world: &World,
+    item: ModelCheckItem<'_>,
+    fingerprint: Option<FingerprintOptions>,
+    spill_memory_ceiling_bytes: Option<u64>,
+) -> Result<ModelCheckOutcome, AxisError> {
     check_model(
         ModelCheckRequest {
             workers: 1,
@@ -334,6 +401,8 @@ fn check_item(world: &World, item: ModelCheckItem<'_>) -> Result<ModelCheckOutco
             item,
             max_depth: None,
             limits: ModelCheckLimits::default(),
+            fingerprint,
+            spill_memory_ceiling_bytes,
             smt_encoding: Default::default(),
             smt_run: Default::default(),
             reductions: Default::default(),
@@ -377,15 +446,64 @@ pub fn run_safety(world: &World, deadlock: bool) -> Result<(Work, u64), AxisErro
     model_work(&outcome, letters.evaluations())
 }
 
+/// `mc/safety_fingerprint64`: the same safety work with 64-bit seeded state
+/// identities, recording the key-input count for the collision bound.
+pub fn run_safety_fingerprint64(world: &World) -> Result<(Work, u64), AxisError> {
+    let clause = first_clause(world)?;
+    let letters = FieldLetters::new(world, "Cell", "v", |value| value >= 0);
+    let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("fixed seed is valid");
+    let outcome = check_item_with_fingerprint(
+        world,
+        ModelCheckItem::Clause {
+            clause,
+            letters: &letters,
+        },
+        Some(FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed,
+        }),
+    )?;
+    model_work(&outcome, letters.evaluations())
+}
+
+/// `mc/safety_spill`: the same safety request with the shared spill backend
+/// forced by a small resident frontier and seen-set ceiling.
+pub fn run_safety_spill(world: &World, fingerprinted: bool) -> Result<(Work, u64), AxisError> {
+    let clause = first_clause(world)?;
+    let letters = FieldLetters::new(world, "Cell", "v", |value| value >= 0);
+    let fingerprint = fingerprinted.then(|| FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed: FingerprintSeed::from_hex(&"11".repeat(32)).expect("fixed seed is valid"),
+    });
+    let outcome = check_item_with_options(
+        world,
+        ModelCheckItem::Clause {
+            clause,
+            letters: &letters,
+        },
+        fingerprint,
+        Some(1024),
+    )?;
+    model_work(&outcome, letters.evaluations())
+}
+
 /// The ring with the weak-fair liveness clause `Returns`.
 ///
 /// # Errors
 ///
 /// [`AxisError`] when a layer refuses the generated unit.
-pub fn ring_liveness(objects: usize, values: usize) -> Result<World, AxisError> {
+#[implements("NFR-141-AC-10")]
+pub fn ring_liveness(
+    objects: usize,
+    values: usize,
+    parser: &ParserContext,
+) -> Result<World, AxisError> {
     let clause = "temporal Returns using t0 over (c: M::Cell) clock \"model-steps\" on origin \
          { fair weak each M::Cell::step; always eventually holds(c.v = 0) }\n";
-    Ok(World::build(&ring(objects, values, false, clause))?)
+    Ok(World::build_with_context(
+        &ring(objects, values, false, clause),
+        parser,
+    )?)
 }
 
 /// `mc/liveness`: `check_model` of `always eventually` under weak fairness
@@ -407,6 +525,86 @@ pub fn run_liveness(world: &World) -> Result<(Work, u64), AxisError> {
     model_work(&outcome, letters.evaluations())
 }
 
+/// Run a two-atom safety or liveness clause while collecting engine-owned
+/// counters for one focused measurement.
+#[cfg(feature = "engine-probe")]
+#[ix_trace_rs::string_edge]
+pub fn run_engine_probe(
+    axis: &str,
+    objects: usize,
+    values: usize,
+    parser: &ParserContext,
+) -> Result<fsl_analyze::model_check::ModelCheckProbeSnapshot, AxisError> {
+    use fsl_analyze::model_check::{
+        check_model_with_probe_counters, ModelCheckProbe, ModelCheckRequest,
+    };
+
+    let top = values.saturating_sub(1);
+    let declarations = match axis {
+        "safety" | "safety_spill" | "safety_fingerprint64_spill" => format!(
+            "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
+             {{ always (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
+        ),
+        "safety_fingerprint64" => format!(
+            "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
+             {{ always (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
+        ),
+        "liveness" => format!(
+            "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
+             {{ fair weak each M::Cell::step; always eventually (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
+        ),
+        _ => return Err(fail("engine probe axis", axis)),
+    };
+    let world = World::build_with_context(&ring(objects, values, false, &declarations), parser)?;
+    let clause = first_clause(&world)?;
+    let letters = FieldLetters::new(&world, "Cell", "v", |_| true);
+    let item = ModelCheckItem::Clause {
+        clause,
+        letters: &letters,
+    };
+    let probe = std::sync::Arc::new(ModelCheckProbe::default());
+    let mut subject = world.subject();
+    subject.simulation.input = subject.simulation.input.with_work_observer(probe.clone());
+    let outcome = check_model_with_probe_counters(
+        ModelCheckRequest {
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject,
+            item,
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            fingerprint: if matches!(axis, "safety_fingerprint64" | "safety_fingerprint64_spill") {
+                Some(FingerprintOptions {
+                    bits: FingerprintBits::Bits64,
+                    seed: FingerprintSeed::from_hex(&"11".repeat(32)).expect("fixed seed is valid"),
+                })
+            } else {
+                None
+            },
+            spill_memory_ceiling_bytes: axis.ends_with("_spill").then_some(1024),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            reductions: Default::default(),
+        },
+        &Cancel::new(),
+        &probe,
+    )
+    .map_err(|refusal| fail("check_model engine probe", refusal))?;
+    if !matches!(
+        (&outcome, axis),
+        (
+            ModelCheckOutcome::Holds { .. },
+            "safety" | "safety_spill" | "liveness",
+        ) | (
+            ModelCheckOutcome::FingerprintComplete { .. },
+            "safety_fingerprint64" | "safety_fingerprint64_spill"
+        )
+    ) {
+        return Err(fail("check_model engine probe outcome", outcome));
+    }
+    Ok(probe.snapshot())
+}
+
 /// One object whose operation `scramble` writes `fields` fields `f0 ..` each
 /// over `Int[0, range]`, with no contract: every expansion generates
 /// `(range+1)^fields` candidates and all of them are successors.
@@ -414,7 +612,8 @@ pub fn run_liveness(world: &World) -> Result<(Work, u64), AxisError> {
 /// # Errors
 ///
 /// [`AxisError`] when a layer refuses the generated unit.
-pub fn wide(fields: usize, range: usize) -> Result<World, AxisError> {
+#[implements("NFR-141-AC-10")]
+pub fn wide(fields: usize, range: usize, parser: &ParserContext) -> Result<World, AxisError> {
     let names: Vec<String> = (0..fields).map(|index| format!("f{index}")).collect();
     let zeros: Vec<(String, i64)> = names.iter().map(|name| (name.clone(), 0)).collect();
     let model = Model {
@@ -437,7 +636,7 @@ pub fn wide(fields: usize, range: usize) -> Result<World, AxisError> {
         objects: keyed("c", 1, &zeros),
         unrelated: 0,
     };
-    Ok(World::build(&model)?)
+    Ok(World::build_with_context(&model, parser)?)
 }
 
 /// `mc/frame_candidates`: deadlock-freedom over [`wide`].
@@ -457,12 +656,13 @@ pub fn run_frame_candidates(world: &World) -> Result<Work, AxisError> {
 /// # Errors
 ///
 /// [`AxisError`] when a layer refuses the generated unit.
-pub fn observation(unrelated: usize) -> Result<World, AxisError> {
+#[implements("NFR-141-AC-10")]
+pub fn observation(unrelated: usize, parser: &ParserContext) -> Result<World, AxisError> {
     let mut model = ring(1, 2, false, "");
     model.package = "bench/observation".to_owned();
     model.fields = vec![("v".to_owned(), "ix://bench/observation/Level".to_owned())];
     model.unrelated = unrelated;
-    Ok(World::build(&model)?)
+    Ok(World::build_with_context(&model, parser)?)
 }
 
 /// `mc/observation`: deadlock-freedom over [`observation`], which builds the
@@ -475,6 +675,39 @@ pub fn run_observation(world: &World) -> Result<Work, AxisError> {
     run_frame_candidates(world)
 }
 
+/// The model system and one state for repeated observation measurements.
+/// System construction and its first catalog-backed observation happen
+/// before Criterion starts timing the repeated state observations.
+#[implements("NFR-141-AC-10")]
+pub fn observation_case(
+    world: &World,
+) -> Result<(ModelSystem<'_>, fsl_semantics::model::state::ModelState), AxisError> {
+    let system = ModelSystem::new(world.simulation())
+        .map_err(|failure| fail("ModelSystem::new", failure))?;
+    let initial = system
+        .initial_states()
+        .first()
+        .ok_or_else(|| fail("initial state", "none"))?
+        .clone();
+    let anchor = initial
+        .anchor()
+        .cloned()
+        .ok_or_else(|| fail("initial anchor", "none"))?;
+    let mut state = initial.state().clone();
+    // The package grows with R, but the measured state remains the one Cell.
+    // Omit the unrelated empty populations from the snapshot-derived state.
+    state
+        .populations
+        .retain(|population, _| population == &world.population);
+    let system = system
+        .with_initial_states([(state.clone(), anchor)])
+        .map_err(|failure| fail("ModelSystem::with_initial_states", failure))?;
+    system
+        .observe(&state)
+        .map_err(|failure| fail("observation", failure))?;
+    Ok((system, state))
+}
+
 /// `branches` parallel attempts of `inc` on one `Cell` whose `v` counts to
 /// `branches`, joined `all`: the protocol's reachable states are the
 /// interleavings of the branches.
@@ -482,7 +715,8 @@ pub fn run_observation(world: &World) -> Result<Work, AxisError> {
 /// # Errors
 ///
 /// [`AxisError`] when a layer refuses the generated unit.
-pub fn protocol(branches: usize) -> Result<World, AxisError> {
+#[implements("NFR-141-AC-10")]
+pub fn protocol(branches: usize, parser: &ParserContext) -> Result<World, AxisError> {
     let attempt = |index: usize| {
         format!(
             "branch b{index} attempt A{index} by w on M::Cell::inc contracts [IncPre, IncPost] \
@@ -513,7 +747,7 @@ pub fn protocol(branches: usize) -> Result<World, AxisError> {
         objects: keyed("c", 1, &[("v".to_owned(), 0)]),
         unrelated: 0,
     };
-    Ok(World::build(&model)?)
+    Ok(World::build_with_context(&model, parser)?)
 }
 
 /// `reach/workers`: every reachable state of protocol `P` under `Sc`, each
@@ -565,7 +799,8 @@ pub fn run_reach(world: &World, workers: NonZeroUsize) -> Result<Work, AxisError
 /// # Errors
 ///
 /// [`AxisError`] when a layer refuses the generated unit.
-pub fn keys(objects: usize, fields: usize) -> Result<World, AxisError> {
+#[implements("NFR-141-AC-10")]
+pub fn keys(objects: usize, fields: usize, parser: &ParserContext) -> Result<World, AxisError> {
     let names: Vec<String> = (0..fields).map(|index| format!("f{index}")).collect();
     let values: Vec<(String, i64)> = names
         .iter()
@@ -588,7 +823,7 @@ pub fn keys(objects: usize, fields: usize) -> Result<World, AxisError> {
         objects: keyed("c", objects, &values),
         unrelated: 0,
     };
-    Ok(World::build(&model)?)
+    Ok(World::build_with_context(&model, parser)?)
 }
 
 /// `key/encode`: the canonical state key (`ModelSystem::state_key`) of the
@@ -604,7 +839,10 @@ pub fn run_encode(system: &ModelSystem<'_>) -> Result<Work, AxisError> {
         .first()
         .ok_or_else(|| fail("initial", "the subject has no initial state"))?;
     let (bytes, _) = system
-        .state_key(state)
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|refusal| fail("state_key", refusal))?;
     Ok(Work {
         states: 1,
@@ -621,7 +859,8 @@ pub fn run_encode(system: &ModelSystem<'_>) -> Result<Work, AxisError> {
 /// # Errors
 ///
 /// [`AxisError`] when a layer refuses the generated unit.
-pub fn service(epsilon_ten_thousandths: u32) -> Result<World, AxisError> {
+#[implements("NFR-141-AC-10")]
+pub fn service(epsilon_ten_thousandths: u32, parser: &ParserContext) -> Result<World, AxisError> {
     const PACKAGE: &str = "bench/service";
     let int = |name: &str| format!("ix://{PACKAGE}/{name}");
     let epsilon = format!(
@@ -686,16 +925,17 @@ pub fn service(epsilon_ten_thousandths: u32) -> Result<World, AxisError> {
         )],
         unrelated: 0,
     };
-    Ok(World::build(&model)?)
+    Ok(World::build_with_context(&model, parser)?)
 }
 
-/// `en4/sample`: `check_statistical` of `P95` by the Okamoto method. The
-/// work's `samples` is the counted samples.
+/// `en4/sample`: `check_statistical` of `P95` by the Okamoto method with the
+/// requested sample worker count. The work's `samples` is the counted samples.
 ///
 /// # Errors
 ///
 /// [`AxisError`] when the claim does not complete.
-pub fn run_sample(world: &World) -> Result<Work, AxisError> {
+#[implements("FR-191-AC-6")]
+pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
     let claim = world
         .package
         .graph()
@@ -706,7 +946,7 @@ pub fn run_sample(world: &World) -> Result<Work, AxisError> {
         .map_err(|e| fail("sampler", e))?;
     let outcome = check_statistical(
         StatisticalRequest {
-            workers: 1,
+            workers,
             subject: world.subject(),
             claim,
             method: StatisticalMethod::Okamoto,
@@ -729,9 +969,76 @@ pub fn run_sample(world: &World) -> Result<Work, AxisError> {
     }
 }
 
+/// Run an existing model-check/key axis once with the shared engine probe.
+/// Timing measurements use the ordinary observer-free entry points.
+#[cfg(feature = "engine-probe")]
+#[ix_trace_rs::string_edge]
+pub fn run_identity_probe(
+    axis: &str,
+    objects: usize,
+    values: usize,
+    parser: &ParserContext,
+) -> Result<(Work, fsl_analyze::model_check::ModelCheckProbeSnapshot), AxisError> {
+    use fsl_analyze::model_check::{check_model_with_probe_counters, ModelCheckProbe};
+    let world = match axis {
+        "state_graph" | "state_graph_symmetric" => {
+            ring_state_graph(objects, values, axis == "state_graph_symmetric", parser)?
+        }
+        "liveness" => ring_liveness(objects, values, parser)?,
+        "encode" => keys(objects, values, parser)?,
+        _ => return Err(fail("identity probe axis", axis)),
+    };
+    let probe = std::sync::Arc::new(ModelCheckProbe::default());
+    let mut subject = world.subject();
+    subject.simulation.input = subject.simulation.input.with_work_observer(probe.clone());
+    let work = match axis {
+        "state_graph" | "state_graph_symmetric" => {
+            run_state_graph_subject(&world, axis == "state_graph_symmetric", subject)?
+        }
+        "liveness" => {
+            let letters = FieldLetters::new(&world, "Cell", "v", |value| value == 0);
+            let outcome = check_model_with_probe_counters(
+                ModelCheckRequest {
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    subject,
+                    item: ModelCheckItem::Clause {
+                        clause: first_clause(&world)?,
+                        letters: &letters,
+                    },
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                    reductions: Default::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
+                },
+                &Cancel::new(),
+                &probe,
+            )
+            .map_err(|error| fail("identity probe", error))?;
+            model_work(&outcome, letters.evaluations())?.0
+        }
+        "encode" => {
+            let system = ModelSystem::new(subject.simulation)
+                .map_err(|error| fail("identity probe", error))?;
+            let first = run_encode(&system)?;
+            let second = run_encode(&system)?;
+            if first != second {
+                return Err(fail("identity probe", "warm and cold identities differ"));
+            }
+            second
+        }
+        _ => unreachable!("validated axis"),
+    };
+    Ok((work, probe.snapshot()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
 
     pub(super) fn work(states: u64, edges: u64) -> Work {
         Work {
@@ -741,9 +1048,96 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "engine-probe")]
     #[test]
+    #[trace("FR-101-AC-2")]
+    fn identity_probe_observes_the_actual_explorers_and_warm_key_reuse() {
+        let parser = ParserContext::new();
+        for (axis, n, k, expected) in [
+            ("state_graph", 2, 2, (4, 8)),
+            ("state_graph_symmetric", 3, 3, (18, 54)),
+            ("liveness", 2, 2, (12, 28)),
+        ] {
+            let (work, counts) = run_identity_probe(axis, n, k, &parser).expect("axis completes");
+            assert_eq!(
+                (work.states, work.edges),
+                expected,
+                "{axis}: canonical graph"
+            );
+            assert!(
+                counts.model_expansions > 0,
+                "{axis}: model expansion observed"
+            );
+            assert!(
+                counts.generated_successors > 0,
+                "{axis}: successors observed"
+            );
+            assert!(
+                counts.raw_state_encodes > 0,
+                "{axis}: raw provider observed"
+            );
+            if axis == "liveness" {
+                let initial_writes = u64::try_from(n).expect("one initial state per bound object");
+                let state_writes = counts.raw_state_encodes
+                    + counts.budgeted_state_encodes
+                    + counts.tree_state_encodes;
+                assert!(
+                    state_writes <= counts.generated_successors + initial_writes,
+                    "{state_writes} state writes exceed one per generated successor plus {initial_writes} initial writes"
+                );
+                assert_eq!(
+                    counts.budgeted_state_encodes, 0,
+                    "metadata-only proof passes do not restore and re-encode model states"
+                );
+                assert_eq!(
+                    counts.tree_state_encodes, 0,
+                    "reconstruction reuses the admitted raw identity"
+                );
+            }
+            if axis == "state_graph" {
+                assert!(
+                    counts.raw_state_encodes <= counts.generated_successors + 1,
+                    "at most one initial write and one write per generated successor"
+                );
+                assert_eq!(
+                    counts.budgeted_state_encodes + counts.tree_state_encodes,
+                    0,
+                    "plain graph consumers reuse the raw identity"
+                );
+            }
+            if axis == "state_graph_symmetric" {
+                assert!(
+                    counts.symmetry_object_encodes > 0,
+                    "symmetry object writes observed"
+                );
+            }
+        }
+        let (work, counts) = run_identity_probe("encode", 1, 1, &parser).expect("key encodes");
+        assert!(work.key_bytes > 0);
+        assert_eq!(
+            counts.raw_state_encodes, 1,
+            "two public reads share one raw write"
+        );
+        let world = keys(1, 1, &parser).expect("key fixture builds");
+        let system = ModelSystem::new(world.simulation()).expect("model admits");
+        let state = system.initial().remove(0);
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let expected = quire_canonical::to_vec(
+            &system.key(&state),
+            quire_canonical::Limits::new(identity.input_bytes),
+        )
+        .expect("reference identity encodes");
+        let first = system.state_key(&state, identity).expect("cold identity");
+        let second = system.state_key(&state, identity).expect("warm identity");
+        assert_eq!(first.0, expected, "cold identity preserves canonical bytes");
+        assert_eq!(second, first, "warm identity preserves bytes and state key");
+    }
+
+    #[test]
+    #[trace("NFR-141-AC-10")]
     fn state_graph_smallest_size_explores_the_ring_product() {
-        let world = ring_state_graph(2, 2, false).expect("the ring builds");
+        let parser = ParserContext::new();
+        let world = ring_state_graph(2, 2, false, &parser).expect("the ring builds");
         assert_eq!(run_state_graph(&world, false).expect("runs"), work(4, 8));
     }
 
@@ -754,44 +1148,75 @@ mod tests {
     /// not the 10 orbits of the full group; two objects fix one and reduce
     /// nothing. `ModelSystem::canonicalise` under the full group reaches 10.
     #[test]
+    #[trace("NFR-141-AC-10")]
     fn state_graph_symmetry_quotients_the_ring_product() {
-        let world = ring_state_graph(3, 3, true).expect("the ring builds");
+        let parser = ParserContext::new();
+        let world = ring_state_graph(3, 3, true, &parser).expect("the ring builds");
         assert_eq!(run_state_graph(&world, false).expect("runs"), work(27, 81));
         assert_eq!(run_state_graph(&world, true).expect("runs"), work(18, 54));
     }
 
     #[test]
+    #[trace("FR-126-AC-2")]
     fn safety_smallest_size_holds_over_the_ring_product() {
-        let world = ring_safety(2, 2).expect("the ring builds");
-        assert_eq!(run_safety(&world, false).expect("runs"), (work(4, 8), 18));
+        let parser = ParserContext::new();
+        let world = ring_safety(2, 2, &parser).expect("the ring builds");
+        assert_eq!(run_safety(&world, false).expect("runs"), (work(4, 8), 8));
         assert_eq!(run_safety(&world, true).expect("runs"), (work(4, 8), 0));
     }
 
+    /// Exact spill shares model keys across per-object product states without
+    /// changing the sorted closure certificate.
     #[test]
+    #[trace("FR-126-AC-34", "TC-3245")]
+    fn exact_spill_preserves_multi_instance_closure_certificate() {
+        let parser = ParserContext::new();
+        let world = ring_safety(2, 2, &parser).expect("the ring builds");
+        let clause = first_clause(&world).expect("the world has a clause");
+        let letters = FieldLetters::new(&world, "Cell", "v", |value| value >= 0);
+        let item = ModelCheckItem::Clause {
+            clause,
+            letters: &letters,
+        };
+        let exact = check_item_with_options(&world, item, None, None).expect("exact run");
+        let spilled = check_item_with_options(&world, item, None, Some(1024)).expect("spill run");
+
+        assert_eq!(spilled, exact);
+    }
+
+    #[test]
+    #[trace("NFR-141-AC-10")]
     fn liveness_smallest_size_holds_under_weak_fairness() {
-        let world = ring_liveness(2, 2).expect("the ring builds");
+        let parser = ParserContext::new();
+        let world = ring_liveness(2, 2, &parser).expect("the ring builds");
         assert_eq!(run_liveness(&world).expect("runs"), (work(12, 28), 8));
     }
 
     #[test]
+    #[trace("NFR-141-AC-10")]
     fn frame_candidates_smallest_size_generates_every_assignment() {
+        let parser = ParserContext::new();
         // Two fields over Int[0, 1]: four candidate states, each the
         // successor of every state.
-        let world = wide(2, 1).expect("the model builds");
+        let world = wide(2, 1, &parser).expect("the model builds");
         assert_eq!(run_frame_candidates(&world).expect("runs"), work(4, 16));
     }
 
     #[test]
+    #[trace("NFR-141-AC-10")]
     fn observation_smallest_size_keeps_the_state_count_fixed() {
+        let parser = ParserContext::new();
         for records in [1, 8] {
-            let world = observation(records).expect("the model builds");
+            let world = observation(records, &parser).expect("the model builds");
             assert_eq!(run_observation(&world).expect("runs"), work(2, 2));
         }
     }
 
     #[test]
+    #[trace("NFR-141-AC-10")]
     fn reach_smallest_size_is_the_same_graph_at_every_worker_count() {
-        let world = protocol(2).expect("the protocol builds");
+        let parser = ParserContext::new();
+        let world = protocol(2, &parser).expect("the protocol builds");
         for workers in [1, 2, 4] {
             let limit = NonZeroUsize::new(workers).expect("nonzero");
             assert_eq!(run_reach(&world, limit).expect("runs"), work(7, 7));
@@ -799,8 +1224,10 @@ mod tests {
     }
 
     #[test]
+    #[trace("NFR-141-AC-10")]
     fn encode_smallest_size_keys_one_state() {
-        let world = keys(1, 1).expect("the state builds");
+        let parser = ParserContext::new();
+        let world = keys(1, 1, &parser).expect("the state builds");
         let system = ModelSystem::new(world.simulation()).expect("the subject admits");
         assert_eq!(
             run_encode(&system).expect("runs"),
@@ -810,15 +1237,17 @@ mod tests {
                 ..Work::default()
             }
         );
-        let larger = keys(2, 1).expect("the state builds");
+        let larger = keys(2, 1, &parser).expect("the state builds");
         let system = ModelSystem::new(larger.simulation()).expect("the subject admits");
         assert!(run_encode(&system).expect("runs").key_bytes > 845);
     }
 
     #[test]
+    #[trace("NFR-141-AC-10")]
     fn sample_smallest_size_draws_the_okamoto_sample_count() {
-        let world = service(400).expect("the model builds");
-        let drawn = run_sample(&world).expect("runs").samples;
+        let parser = ParserContext::new();
+        let world = service(400, &parser).expect("the model builds");
+        let drawn = run_sample(&world, 1).expect("runs").samples;
         assert_eq!(drawn, 1_440);
     }
 }
@@ -828,6 +1257,7 @@ mod counter_tests {
     use super::tests::work;
     use super::*;
     use crate::counters::{fingerprint, Counters};
+    use ix_trace_rs::trace;
 
     fn counters(states: u64, edges: u64, encodes: u64, atoms: u64, expansions: u64) -> Counters {
         Counters {
@@ -841,48 +1271,50 @@ mod counter_tests {
     }
 
     #[test]
+    #[trace("NFR-141-AC-10")]
     fn smallest_size_counter_totals_are_fixed() {
-        let ring = ring_state_graph(2, 2, false).expect("builds");
+        let parser = ParserContext::new();
+        let ring = ring_state_graph(2, 2, false, &parser).expect("builds");
         assert_eq!(
             fingerprint(&ring, 0).expect("counts"),
             counters(4, 8, 9, 0, 4)
         );
-        let symmetric = ring_state_graph(3, 3, true).expect("builds");
+        let symmetric = ring_state_graph(3, 3, true, &parser).expect("builds");
         assert_eq!(
             Counters::of_work(run_state_graph(&symmetric, true).expect("runs")),
             Counters::of_work(work(18, 54))
         );
-        let safety = ring_safety(2, 2).expect("builds");
+        let safety = ring_safety(2, 2, &parser).expect("builds");
         let (_, atoms) = run_safety(&safety, false).expect("runs");
         assert_eq!(
             fingerprint(&safety, atoms).expect("counts"),
             counters(4, 8, 9, 18, 4)
         );
-        let liveness = ring_liveness(2, 2).expect("builds");
+        let liveness = ring_liveness(2, 2, &parser).expect("builds");
         let (_, atoms) = run_liveness(&liveness).expect("runs");
         assert_eq!(
             fingerprint(&liveness, atoms).expect("counts"),
             counters(4, 8, 9, 8, 4)
         );
-        let wide = wide(2, 1).expect("builds");
+        let wide = wide(2, 1, &parser).expect("builds");
         assert_eq!(
             fingerprint(&wide, 0).expect("counts"),
             counters(4, 16, 17, 0, 4)
         );
-        let observation = observation(1).expect("builds");
+        let observation = observation(1, &parser).expect("builds");
         assert_eq!(
             fingerprint(&observation, 0).expect("counts"),
             counters(2, 2, 3, 0, 2)
         );
-        let protocol = protocol(2).expect("builds");
+        let protocol = protocol(2, &parser).expect("builds");
         let reached = run_reach(&protocol, NonZeroUsize::MIN).expect("runs");
         assert_eq!(Counters::of_work(reached), Counters::of_work(work(7, 7)));
-        let keyed = keys(1, 1).expect("builds");
+        let keyed = keys(1, 1, &parser).expect("builds");
         assert_eq!(
             fingerprint(&keyed, 0).expect("counts"),
             counters(1, 0, 1, 0, 1)
         );
-        let service = service(400).expect("builds");
+        let service = service(400, &parser).expect("builds");
         assert_eq!(
             fingerprint(&service, 0).expect("counts"),
             counters(7, 17, 18, 0, 7)

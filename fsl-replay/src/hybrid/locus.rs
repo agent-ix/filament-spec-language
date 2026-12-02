@@ -4,7 +4,9 @@
 //! `undefined-evaluation` counterexample cite.
 
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{CheckedGraph, HybridFormula, HybridTerm, HybridTermHome};
+use fsl_semantics::check::{HybridFormula, HybridTerm, HybridTermHome};
+use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use crate::hybrid_replay::{ExpressionLocus, ExpressionSite, TermLocus};
@@ -218,27 +220,6 @@ pub fn hybrid_counterexample_locus(
         ));
     }
     let mut atoms = Vec::new();
-    fn collect_atoms<'a>(
-        formula: &'a HybridFormula,
-        atoms: &mut Vec<&'a fsl_semantics::check::HybridTerm>,
-    ) {
-        match formula {
-            HybridFormula::Holds(term) => atoms.push(term),
-            HybridFormula::Not(inner)
-            | HybridFormula::Always(_, inner)
-            | HybridFormula::Eventually(_, inner)
-            | HybridFormula::Historically(_, inner)
-            | HybridFormula::Once(_, inner) => collect_atoms(inner, atoms),
-            HybridFormula::Logic(_, left, right)
-            | HybridFormula::Until(_, left, right)
-            | HybridFormula::Release(_, left, right)
-            | HybridFormula::Since(_, left, right)
-            | HybridFormula::Triggered(_, left, right) => {
-                collect_atoms(left, atoms);
-                collect_atoms(right, atoms);
-            }
-        }
-    }
     collect_atoms(&checked_claim.formula, &mut atoms);
     for (atom, _) in atoms.iter().enumerate() {
         homes.push((
@@ -294,34 +275,7 @@ pub fn hybrid_term_at_locus<'a>(
             _ => return None,
         },
         ExpressionSite::Capture { capture } => &claim.captures.get(capture)?.value,
-        ExpressionSite::ClaimAtom { atom } => {
-            fn atom_at<'a>(
-                formula: &'a HybridFormula,
-                target: usize,
-                seen: &mut usize,
-            ) -> Option<&'a HybridTerm> {
-                match formula {
-                    HybridFormula::Holds(term) => {
-                        let position = *seen;
-                        *seen += 1;
-                        (position == target).then_some(term)
-                    }
-                    HybridFormula::Not(inner)
-                    | HybridFormula::Always(_, inner)
-                    | HybridFormula::Eventually(_, inner)
-                    | HybridFormula::Historically(_, inner)
-                    | HybridFormula::Once(_, inner) => atom_at(inner, target, seen),
-                    HybridFormula::Logic(_, left, right)
-                    | HybridFormula::Until(_, left, right)
-                    | HybridFormula::Release(_, left, right)
-                    | HybridFormula::Since(_, left, right)
-                    | HybridFormula::Triggered(_, left, right) => {
-                        atom_at(left, target, seen).or_else(|| atom_at(right, target, seen))
-                    }
-                }
-            }
-            atom_at(&claim.formula, atom, &mut 0)?
-        }
+        ExpressionSite::ClaimAtom { atom } => atom_at(&claim.formula, atom, &mut 0)?,
     };
     let mut current = root;
     for position in &locus.term.term {
@@ -345,4 +299,93 @@ pub fn hybrid_term_at_locus<'a>(
         };
     }
     Some(current)
+}
+
+#[implements("FR-356-AC-5")]
+fn collect_atoms<'a>(
+    formula: &'a HybridFormula,
+    atoms: &mut Vec<&'a fsl_semantics::check::HybridTerm>,
+) {
+    let mut pending = vec![formula];
+    while let Some(node) = pending.pop() {
+        match node {
+            HybridFormula::Holds(term) => atoms.push(term),
+            HybridFormula::Not(inner)
+            | HybridFormula::Always(_, inner)
+            | HybridFormula::Eventually(_, inner)
+            | HybridFormula::Historically(_, inner)
+            | HybridFormula::Once(_, inner) => pending.push(inner),
+            HybridFormula::Logic(_, left, right)
+            | HybridFormula::Until(_, left, right)
+            | HybridFormula::Release(_, left, right)
+            | HybridFormula::Since(_, left, right)
+            | HybridFormula::Triggered(_, left, right) => pending.extend([&**right, &**left]),
+        }
+    }
+}
+
+#[implements("FR-356-AC-5")]
+fn atom_at<'a>(
+    formula: &'a HybridFormula,
+    target: usize,
+    seen: &mut usize,
+) -> Option<&'a HybridTerm> {
+    let mut pending = vec![formula];
+    while let Some(node) = pending.pop() {
+        match node {
+            HybridFormula::Holds(term) => {
+                let position = *seen;
+                *seen += 1;
+                if position == target {
+                    return Some(term);
+                }
+            }
+            HybridFormula::Not(inner)
+            | HybridFormula::Always(_, inner)
+            | HybridFormula::Eventually(_, inner)
+            | HybridFormula::Historically(_, inner)
+            | HybridFormula::Once(_, inner) => pending.push(inner),
+            HybridFormula::Logic(_, left, right)
+            | HybridFormula::Until(_, left, right)
+            | HybridFormula::Release(_, left, right)
+            | HybridFormula::Since(_, left, right)
+            | HybridFormula::Triggered(_, left, right) => {
+                pending.extend([&**right, &**left]);
+            }
+        }
+    }
+    None
+}
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+    use crate::hybrid_replay::deep::{on_small_stack, DEPTH};
+
+    /// TC-902: the atoms of a 100,000-deep claim formula are collected in
+    /// order, and the last is found by its position, on a 512 KiB stack.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn atoms_of_a_deep_claim_formula_are_found_on_a_small_stack() {
+        on_small_stack(|| {
+            let atom = |truth| HybridFormula::Holds(HybridTerm::Boolean(truth));
+            let mut formula = atom(true);
+            for _ in 0..DEPTH {
+                formula = HybridFormula::Logic(
+                    fsl_semantics::check::LogicOp::And,
+                    Box::new(formula),
+                    Box::new(atom(false)),
+                );
+            }
+            let mut atoms = Vec::new();
+            collect_atoms(&formula, &mut atoms);
+            assert_eq!(atoms.len(), DEPTH + 1);
+            assert!(matches!(atoms[0], HybridTerm::Boolean(true)));
+            assert!(matches!(
+                atom_at(&formula, DEPTH, &mut 0),
+                Some(HybridTerm::Boolean(false))
+            ));
+        });
+    }
 }

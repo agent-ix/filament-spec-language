@@ -18,11 +18,13 @@ use std::collections::{BTreeMap, VecDeque};
 
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_exact::{Integer, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PopulationUniverse, TerminalClass};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     CallerLimits, CounterexampleKind, IncompleteCause, ModelCheckItem, ModelCheckLimit,
@@ -32,6 +34,7 @@ use fsl_replay::{
 use fsl_route::reductions::Reductions;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
+use serde_json::{json, Value};
 
 use crate::counter::{
     document, document_with_ranged_parameter, instance, package_with_clauses,
@@ -70,14 +73,88 @@ fn world_with(document: Vec<u8>, body: &str, starts: &[&[(&str, i64)]]) -> World
     world_in_mode(document, body, starts, CheckMode::Linked)
 }
 
-fn temporal_worker_fixture(formula: &str) -> crate::liveness::Fixture {
-    crate::liveness::fixture(
-        document(false),
+fn temporal_worker_fixture(formula: &str) -> crate::liveness_support::Fixture {
+    temporal_worker_fixture_with_starts(formula, &[("a", 0), ("b", 0), ("c", 0)])
+}
+
+fn temporal_worker_fixture_with_starts(
+    formula: &str,
+    starts: &[(&'static str, i64)],
+) -> crate::liveness_support::Fixture {
+    // The expected counter path is monotone for each object. The shared
+    // counter document's type-wide `modifies value` frame also permits an
+    // operation on one receiver to change every other counter, so this
+    // fixture scopes the write to the receiver it invokes.
+    crate::liveness_support::fixture(
+        crate::analyze_reach_rulings::receiver_framed_document(),
         CONTRACT,
         "",
         formula,
-        &[("a", 0), ("b", 0), ("c", 0)],
+        starts,
     )
+}
+
+fn large_lasso_worker_fixture(formula: &str) -> crate::liveness_support::Fixture {
+    let mut document: Value =
+        serde_json::from_slice(&crate::analyze_reach_rulings::receiver_framed_document())
+            .expect("receiver-framed counter document");
+    let types = document["types"].as_array_mut().expect("model types");
+    let level = types
+        .iter_mut()
+        .find(|model_type| model_type["identity"] == "ix://test/counter/Level")
+        .expect("counter value type");
+    let upper = level["constraints"]
+        .as_array_mut()
+        .expect("level constraints")
+        .iter_mut()
+        .find(|constraint| constraint["keyword"] == "max")
+        .expect("upper level bound");
+    upper["operands"]["value"] = json!("16");
+
+    let counter = types
+        .iter_mut()
+        .find(|model_type| model_type["identity"] == "ix://test/counter/Counter")
+        .expect("counter object type");
+    let mut phase = counter["fields"][0].clone();
+    let phase_identity = "ix://test/counter/Counter/phase";
+    phase["identity"] = json!(phase_identity);
+    phase["name"] = json!("phase");
+    phase["origin"]["generated"]["generatorIdentity"] = json!(phase_identity);
+    phase["origin"]["generated"]["inputIdentities"] = json!([phase_identity]);
+    counter["fields"]
+        .as_array_mut()
+        .expect("counter fields")
+        .push(phase);
+    let inc = counter["operations"]
+        .as_array_mut()
+        .expect("counter operations")
+        .iter_mut()
+        .find(|operation| operation["name"] == "inc")
+        .expect("counter increment");
+    inc["frame"]["modifies_receiver"]
+        .as_array_mut()
+        .expect("receiver frame")
+        .push(json!(phase_identity));
+
+    let mut fixture = crate::liveness_support::fixture(
+        document.to_string().into_bytes(),
+        CONTRACT,
+        "",
+        formula,
+        &[("a", 0)],
+    );
+    for snapshot in fixture.documents.snapshots.values_mut() {
+        let mut snapshot_document: Value =
+            serde_json::from_slice(snapshot).expect("counter initialization snapshot");
+        for object in snapshot_document["populations"][0]["objects"]
+            .as_array_mut()
+            .expect("counter snapshot objects")
+        {
+            object["fields"]["phase"] = json!({"integer": "0"});
+        }
+        *snapshot = snapshot_document.to_string().into_bytes();
+    }
+    fixture
 }
 
 /// [`world_with`] checked under `mode`: a unit whose divisor may be zero is
@@ -129,12 +206,22 @@ fn run_in(
         package,
         keys,
         item,
-        max_depth,
-        limits,
-        meter,
-        1,
-        Reductions::default(),
+        WorkerConfig {
+            max_depth,
+            limits,
+            meter,
+            workers: 1,
+            reductions: Reductions::default(),
+        },
     )
+}
+
+struct WorkerConfig {
+    max_depth: Option<usize>,
+    limits: ModelCheckLimits,
+    meter: ScalarLimits,
+    workers: usize,
+    reductions: Reductions,
 }
 
 fn run_in_with_workers(
@@ -142,14 +229,19 @@ fn run_in_with_workers(
     package: &CheckedPackage,
     keys: &[&str],
     item: ModelCheckItem<'_>,
-    max_depth: Option<usize>,
-    limits: ModelCheckLimits,
-    meter: ScalarLimits,
-    workers: usize,
-    reductions: Reductions,
+    config: WorkerConfig,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    let WorkerConfig {
+        max_depth,
+        limits,
+        meter,
+        workers,
+        reductions,
+    } = config;
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers,
             temporal_clock_selections: &[],
             subject: subject(
@@ -183,11 +275,13 @@ fn run_with_workers(
         world,
         keys,
         item,
-        max_depth,
-        limits,
-        meter,
-        workers,
-        Reductions::default(),
+        WorkerConfig {
+            max_depth,
+            limits,
+            meter,
+            workers,
+            reductions: Reductions::default(),
+        },
     )
 }
 
@@ -195,27 +289,13 @@ fn run_with_workers_and_reductions(
     world: &World,
     keys: &[&str],
     item: ModelCheckItem<'_>,
-    max_depth: Option<usize>,
-    limits: ModelCheckLimits,
-    meter: ScalarLimits,
-    workers: usize,
-    reductions: Reductions,
+    config: WorkerConfig,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    run_in_with_workers(
-        world,
-        &world.package,
-        keys,
-        item,
-        max_depth,
-        limits,
-        meter,
-        workers,
-        reductions,
-    )
+    run_in_with_workers(world, &world.package, keys, item, config)
 }
 
 fn run_temporal_fixture_with_workers(
-    fixture: &crate::liveness::Fixture,
+    fixture: &crate::liveness_support::Fixture,
     atom: fn(i64) -> Option<bool>,
     limits: ModelCheckLimits,
     workers: usize,
@@ -223,6 +303,8 @@ fn run_temporal_fixture_with_workers(
     let letters = fixture.letters(atom);
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers,
             temporal_clock_selections: &fixture.temporal_clock_selections,
             subject: subject(
@@ -278,7 +360,9 @@ fn certificate_bytes(outcome: &ModelCheckOutcome) -> Vec<u8> {
 #[trace("TC-1417", "FR-126-AC-20")]
 #[test]
 fn workers_preserve_counter_lassos_certificates_and_state_limit() {
-    let violated_fixture = temporal_worker_fixture("always eventually holds(c.value = 0)");
+    // The phase field gives this single-receiver lasso a large reachable
+    // product while preserving its exact value path and terminal entry.
+    let violated_fixture = large_lasso_worker_fixture("always eventually holds(c.value = 0)");
     let mut violation = None;
     for workers in [1, 2, 4, 64] {
         let outcome = run_temporal_fixture_with_workers(
@@ -289,15 +373,21 @@ fn workers_preserve_counter_lassos_certificates_and_state_limit() {
         )
         .expect("the worker request is admitted");
         let counterexample = violated(&outcome).clone();
-        assert_eq!(violated_fixture.values(&counterexample, "a"), [0, 1, 2, 3]);
+        let values = violated_fixture.values(&counterexample, "a");
+        assert_eq!(values, [0, 1, 2, 3], "workers={workers}");
         assert_eq!(
-            counterexample.lasso.as_ref().map(|lasso| lasso.entry),
-            Some(3)
+            counterexample
+                .lasso
+                .as_ref()
+                .map(|lasso| lasso.terminal_stutter),
+            Some(true)
         );
-        assert!(counterexample
+        let entry = counterexample
             .lasso
             .as_ref()
-            .is_some_and(|lasso| lasso.terminal_stutter));
+            .expect("the lasso is recorded")
+            .entry;
+        assert_eq!(entry, 3, "workers={workers}");
         let stats = outcome.stats();
         if let Some((expected, expected_stats)) = &violation {
             assert_eq!(&counterexample, expected, "workers={workers}");
@@ -368,6 +458,34 @@ fn workers_preserve_counter_lassos_certificates_and_state_limit() {
     }
 }
 
+/// The capped per-pass product caches preserve a Counter lasso across worker
+/// batching, including overlapping prefetch windows.
+#[trace("TC-1417", "FR-126-AC-20")]
+#[test]
+fn parallel_counter_lasso_matches_serial_with_bounded_caches() {
+    let fixture = temporal_worker_fixture("always eventually holds(c.value = 0)");
+    let serial = run_temporal_fixture_with_workers(
+        &fixture,
+        |value| Some(value == 0),
+        ModelCheckLimits::default(),
+        1,
+    )
+    .expect("the serial request is admitted");
+    let parallel = run_temporal_fixture_with_workers(
+        &fixture,
+        |value| Some(value == 0),
+        ModelCheckLimits::default(),
+        4,
+    )
+    .expect("the parallel request is admitted");
+
+    let serial_counterexample = violated(&serial);
+    let parallel_counterexample = violated(&parallel);
+    assert_eq!(serial_counterexample, parallel_counterexample);
+    assert!(serial.stats().product_states >= 50);
+    assert_eq!(serial.stats(), parallel.stats());
+}
+
 /// FR-126-AC-20: the model safety and reduced expansion paths return the same
 /// records as the worker count changes.
 #[trace("TC-1417", "FR-126-AC-20")]
@@ -394,19 +512,23 @@ fn model_safety_worker_modes_preserve_results() {
     }
 
     let reduced_world = self::world("", &[&[("a", 0), ("b", 0), ("c", 0)]]);
-    let mut reductions = Reductions::default();
-    reductions.partial_order = true;
+    let reductions = Reductions {
+        partial_order: true,
+        ..Reductions::default()
+    };
     let mut expected_reduced = None;
     for workers in [1, 2, 4, 64] {
         let outcome = run_with_workers_and_reductions(
             &reduced_world,
             &["a", "b", "c"],
             ModelCheckItem::DeadlockFreedom,
-            None,
-            ModelCheckLimits::default(),
-            UNLIMITED,
-            workers,
-            reductions.clone(),
+            WorkerConfig {
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                meter: UNLIMITED,
+                workers,
+                reductions: reductions.clone(),
+            },
         )
         .expect("the reduced worker request is admitted");
         if let Some(expected) = &expected_reduced {
@@ -471,7 +593,14 @@ fn positions(
             .into_iter()
             .find(|(transition, state)| {
                 *transition == step.transition
-                    && system.state_key(state).expect("encodes").0.as_slice()
+                    && system
+                        .state_key(
+                            state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .expect("encodes")
+                        .0
+                        .as_slice()
                         == step.post_state.as_bytes()
             })
             .map(|(_, state)| state)
@@ -626,7 +755,15 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
     let mut seen = std::collections::BTreeSet::new();
     let mut terminals = 0;
     while let Some(state) = queue.pop_front() {
-        if !seen.insert(system.state_key(&state).expect("key").0) {
+        if !seen.insert(
+            system
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .expect("key")
+                .0,
+        ) {
             continue;
         }
         let expansion = system.successors(&state).expect("expands");
@@ -1000,7 +1137,10 @@ fn an_undefined_atom_refutes_at_the_first_position_it_is_undefined() {
     );
     let last = positions(&world, &["c"], counterexample);
     let state_key = system(&world, &["c"])
-        .state_key(last.last().expect("a state"))
+        .state_key(
+            last.last().expect("a state"),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("encodes")
         .1;
     assert_eq!(evaluation.site.state_key, state_key);
@@ -1161,6 +1301,8 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
     candidate_subject.simulation.expansion.max_candidates = 1;
     let candidate_stop = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: candidate_subject,
@@ -1184,6 +1326,8 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
     cancel.cancel(CancelCause::Requested);
     let cancelled = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(
@@ -1272,6 +1416,8 @@ fn raising_the_reached_bound_lets_the_run_continue() {
         candidate_subject.simulation.expansion.max_candidates = max_candidates;
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: candidate_subject,
@@ -1365,6 +1511,8 @@ fn a_cancelled_handle_stops_a_tp1_clause_run_rather_than_refusing() {
     cancel.cancel(CancelCause::Requested);
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(
@@ -1530,6 +1678,8 @@ fn zero_instances_report_no_instance_after_the_requires_bound_pre_check() {
     no_universe.simulation.universes = Vec::new();
     let refusal = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: no_universe,
@@ -1661,6 +1811,8 @@ fn run_with(
     subject.proof_bounds = proof_bounds;
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             subject,
             temporal_clock_selections: &[],

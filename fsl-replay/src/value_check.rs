@@ -41,14 +41,15 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackage};
-use fsl_semantics::check::{Capability, NodeTag};
+use fsl_semantics::check::Capability;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use crate::limits::AccountingLimits;
 use crate::spine::kernel_undefined_reason;
+use ix_trace_rs::implements;
 
 /// The claim form a target selects (FSpec FR-484 "Forms").
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -116,12 +117,22 @@ pub enum ParameterDomain {
     /// A finite enum or union domain, in the checked declaration's order.
     Values(Vec<Value>),
     /// A union whose payload domains are enumerated lazily under `max_cases`.
+    /// Its payload domains are `Boolean` or `Integers` only: `union_domains`
+    /// refuses any other payload (below, in the `position` match), so a union
+    /// domain never nests and the derived `Drop` and `Debug` stay one level
+    /// deep.
     Union(Vec<(filament_exact::UnionMember, Vec<ParameterDomain>)>),
     /// The mathematical `Integer`, which a bound must restrict.
     Unbounded,
     /// A type the arm does not enumerate.
     Unsupported(UnsupportedDomain),
 }
+
+/// The published default for `max_cases` (FSpec FR-483): the function-body
+/// evaluations one assignment may spend when a caller names no case budget
+/// (`evaluate` and `replay`). `fsl-analyze`'s value-validity descriptor
+/// publishes the same value.
+pub const DEFAULT_MAX_CASES: u64 = 1_048_576;
 
 /// One parameter of the claim's function.
 #[derive(Clone, Debug)]
@@ -587,12 +598,13 @@ impl<'p> ValueTarget<'p> {
     ///
     /// An [`InternalFault`] when the evaluator breaks one of its invariants
     /// or `assignment` does not fit the target's parameters.
+    #[implements("FR-255-AC-47")]
     pub fn evaluate(
         &self,
         assignment: &[Value],
         cancel: &Cancel,
     ) -> Result<Verdict, InternalFault> {
-        self.evaluate_with_case_budget(assignment, cancel, u64::MAX)
+        self.evaluate_with_case_budget(assignment, cancel, DEFAULT_MAX_CASES)
             .map(|(verdict, _)| verdict)
     }
 
@@ -805,13 +817,14 @@ impl<'p> ValueTarget<'p> {
     /// # Errors
     ///
     /// As [`Self::evaluate`].
+    #[implements("FR-255-AC-47")]
     pub fn replay(
         &self,
         assignment: &[Value],
         expected: &Violation,
         cancel: &Cancel,
     ) -> Result<Option<ReproducedViolation>, InternalFault> {
-        self.replay_with_case_budget(assignment, expected, cancel, u64::MAX)
+        self.replay_with_case_budget(assignment, expected, cancel, DEFAULT_MAX_CASES)
             .map(|(reproduced, _, _)| reproduced)
     }
 
@@ -850,16 +863,12 @@ impl<'p> ValueTarget<'p> {
         ))
     }
 
-    /// The `{node, occurrence}` the evaluator's `location` stands for: the
-    /// one `expression` occurrence of an operation node the package locates
-    /// there. A `value` node (a literal, or a parameter, which the package
-    /// also records at the body's root) is a leaf, and no evaluation is
-    /// undefined at a leaf, so leaves are not candidates. `None` when no
-    /// candidate or more than one remains, so a locus is never a guess
-    /// (FSpec FR-484: the innermost undefined subexpression).
+    /// The `{node, occurrence}` the evaluator's `location` stands for, as
+    /// [`fsl_eval::value::expression_locus`] reads it for a source package.
+    /// `None` when no candidate or more than one remains.
     fn locus_of(&self, location: &Location) -> Option<OccurrenceKey> {
-        let package = match &self.loci {
-            Loci::Source(package) => *package,
+        match &self.loci {
+            Loci::Source(package) => fsl_eval::value::expression_locus(package, location),
             Loci::Package(applications) => {
                 let mut found: Vec<&OccurrenceKey> = applications
                     .iter()
@@ -868,27 +877,12 @@ impl<'p> ValueTarget<'p> {
                     .collect();
                 found.sort();
                 found.dedup();
-                return match found.as_slice() {
+                match found.as_slice() {
                     [only] => Some((*only).clone()),
                     _ => None,
-                };
+                }
             }
-        };
-        let graph = package.graph();
-        let expression = Role::new("expression");
-        let mut found = graph
-            .occurrences()
-            .filter(|(node, origin, at)| {
-                *at == location
-                    && *origin.role() == expression
-                    && graph
-                        .semantic_graph()
-                        .node(node.clone())
-                        .is_some_and(|n| n.node_tag() != NodeTag::Value)
-            })
-            .map(|(node, origin, _)| OccurrenceKey::new(node.clone(), origin));
-        let only = found.next()?;
-        found.next().is_none().then_some(only)
+        }
     }
 }
 

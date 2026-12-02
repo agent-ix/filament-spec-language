@@ -7,8 +7,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, below_three, bounded, clause, counter_request, counter_request_with, label,
-    litmus_request, request_members, Workspace,
+    analyze, below_three, bounded, clause, counter_request, counter_request_with, decoded_state,
+    label, litmus_request, request_members, Workspace,
 };
 
 /// FR-621-AC-4: every category and record result is a registered kind.
@@ -75,7 +75,12 @@ fn counterexample_values_use_the_fr181_typed_form() {
         &below_three(),
         json!([{"claim": "BelowThree"}]),
     ));
-    let text = run.item(0)["counterexample"].to_string();
+    let item = run.item(0);
+    let last = item["counterexample"]["prefix"]
+        .as_array()
+        .and_then(|prefix| prefix.last())
+        .expect("a last step");
+    let text = decoded_state(&last["post_state"]).to_string();
     assert!(text.contains(r#"{"type":"integer","value":"3"}"#), "{text}");
     assert!(!text.contains(r#"{"integer":"3"}"#), "{text}");
 }
@@ -196,9 +201,8 @@ fn always_possible_refutes_and_witnesses_repeat() {
     }
     let witnessed = first.item(1);
     let mut sources = Vec::new();
-    // The witness is spelled once in the FR-393 evidence; the record's basis and
-    // the evidence paths cite the same source again.
-    sampled_sources(&witnessed["record"]["evidence"]["sampled"], &mut sources);
+    // The record's basis cites the same source again.
+    sampled_sources(&witnessed["record"]["evidence"]["paths"], &mut sources);
     let [source] = sources.as_slice() else {
         panic!("exactly one sampled witness: {witnessed}");
     };
@@ -301,7 +305,7 @@ fn digital_clocks_agree_and_the_clock_budget_stops() {
     // FR-632-AC-3: two calls hold two live clocks, so `max_clocks` 1 stops
     // the run; `max_clocks` 0 is not a positive count and refuses the request.
     let mut snapshot: Value =
-        serde_json::from_slice(&crate::analyze_family_cli::rpc_snapshot()).expect("json");
+        serde_json::from_slice(&crate::analyze_family_support::rpc_snapshot()).expect("json");
     let mut second = snapshot["populations"][0]["objects"][0].clone();
     second["key"] = json!("d");
     snapshot["populations"][0]["objects"]
@@ -311,7 +315,7 @@ fn digital_clocks_agree_and_the_clock_budget_stops() {
     let ws = Workspace::new("cov-zone-two-calls");
     let run = analyze(&crate::analyze_cli_support::request_over(
         &ws,
-        &crate::analyze_family_cli::rpc_unit(4, claim),
+        &crate::analyze_family_support::rpc_unit(4, claim),
         &crate::zone_search::rpc_document(),
         &[snapshot.to_string().into_bytes()],
         json!({"items": [{"claim": "Bound", "temporal": {"limits": {"max_clocks": 1}}}]}),

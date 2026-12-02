@@ -1,18 +1,48 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed inverse of the model owner's canonical state identity.
 
-use super::{ModelKeyBudget, ModelKeyError, ModelSimState, ModelStateProvenance, ModelSystem};
+use super::{ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    ClockPlaceReference, CollectionType, FieldValue, Integer, MapType, Meter, NodeKey, Outcome,
-    Presence, Rational, UnionMember, UnionValue, Value, ValueType,
+    ClockPlaceReference, CollectionType, FieldValue, Integer, IntegerDecimalBudget, MapType, Meter,
+    NodeKey, Outcome, Presence, Rational, Reservation, ReservationDenied, UnionMember, UnionValue,
+    Value, ValueType,
 };
 use filament_semantic_value::declaration::CompositeShape;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::relationship_extent::{RelationshipInstance, RelationshipPositions};
-use fsl_foundation::IdentityLimits;
 use fsl_semantics::model::state::{ModelState, StateObject};
+use ix_trace_rs::implements;
 use quire_canonical::{Node, NodeRef};
 use std::collections::{BTreeMap, BTreeSet};
+
+struct ReconstructionBudget {
+    meter: Meter,
+}
+
+impl Reservation for ReconstructionBudget {
+    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
+
+impl IntegerDecimalBudget for ReconstructionBudget {
+    fn work(&mut self, _units: u64) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
+
+impl ModelKeyBudget for ReconstructionBudget {
+    fn integer(&mut self, _value: &Integer) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
+
+impl ModelRestoreBudget for ReconstructionBudget {
+    fn meter(&mut self) -> &mut Meter {
+        &mut self.meter
+    }
+}
 
 /// Key construction and scalar admission share the actual caller's accounting scope.
 pub trait ModelRestoreBudget: ModelKeyBudget {
@@ -259,6 +289,7 @@ impl Restore<'_, '_, '_> {
             Err(bad())
         }
     }
+    #[ix_trace_rs::string_edge]
     fn value(
         &mut self,
         node: NodeRef<'_>,
@@ -647,6 +678,7 @@ impl Restore<'_, '_, '_> {
             _ => Err(bad()),
         }
     }
+    #[ix_trace_rs::string_edge]
     fn state(&mut self, root: NodeRef<'_>) -> Result<ModelState, ModelRestoreError> {
         let system = self.system;
         let mut field_index = BTreeMap::new();
@@ -861,18 +893,18 @@ impl Restore<'_, '_, '_> {
                 )?;
                 if objects
                     .insert(
-                        reference.object().as_str().to_owned(),
-                        StateObject {
+                        std::sync::Arc::<str>::from(reference.object().as_str()),
+                        std::sync::Arc::new(StateObject {
                             type_identity: object_type,
                             fields: values,
-                        },
+                        }),
                     )
                     .is_some()
                 {
                     return Err(bad());
                 }
             }
-            populations.insert(population, objects);
+            populations.insert(population, std::sync::Arc::new(objects));
         }
         if system
             .universes
@@ -948,6 +980,63 @@ impl Restore<'_, '_, '_> {
     }
 }
 impl ModelSystem<'_> {
+    /// The value of the declared type `expected` that the FR-181 typed JSON
+    /// `value` spells, read by the same typed walk a state key's field values
+    /// are read by, on a heap stack (ADR-030).
+    pub(super) fn restore_typed_value(
+        &self,
+        value: &serde_json::Value,
+        expected: &ValueType,
+    ) -> Result<Value, ModelRestoreError> {
+        let identity = super::identity_limits();
+        let bytes =
+            quire_canonical::to_vec(value, quire_canonical::Limits::new(identity.input_bytes))
+                .map_err(|_| bad())?;
+        let mut budget = ReconstructionBudget {
+            meter: Meter::new(self.meter_limits()),
+        };
+        let cancel = filament_exact::Cancel::new();
+        let document = super::encode::bounded::with_reservation(
+            identity,
+            &mut budget,
+            &cancel,
+            |reservation| {
+                quire_canonical::read_with_reservation(&bytes, identity.input_bytes, reservation)
+            },
+        )?
+        .map_err(|error| read_error(error, identity))?;
+        let mut restore = Restore {
+            system: self,
+            identity,
+            budget: &mut budget,
+            cancel: &cancel,
+            source_bytes: bytes.len(),
+            value_nodes: 0,
+        };
+        restore.value(document.root(), expected)
+    }
+
+    /// Restore state retained by an in-process graph without invoking its
+    /// transition or evaluation callbacks a second time. The values it
+    /// rebuilds are metered under the limits each reading of this system
+    /// starts from.
+    #[implements("FR-126-AC-32")]
+    pub fn restore_state_key_for_reconstruction(
+        &self,
+        bytes: &[u8],
+        identity: IdentityLimits,
+    ) -> Result<ModelSimState, ModelRestoreError> {
+        let mut budget = ReconstructionBudget {
+            meter: Meter::new(self.meter_limits()),
+        };
+        self.restore_state_key_with_budget(
+            bytes,
+            identity,
+            &mut budget,
+            &filament_exact::Cancel::new(),
+        )
+    }
+
     /// Restore a typed state from this owner's canonical key, with explicit
     /// absent provenance. This does not establish reachability or initial evidence.
     ///
@@ -981,10 +1070,7 @@ impl ModelSystem<'_> {
             value_nodes: 0,
         };
         let state = restore.state(document.root())?;
-        let state = ModelSimState {
-            state,
-            provenance: ModelStateProvenance::RestoredFromKey { effect: None },
-        };
+        let state = ModelSimState::restored(state);
         let actual = self.state_key_bytes_with_budget(&state, identity, restore.budget, cancel)?;
         restore.tick(bytes.len())?;
         if actual != bytes {

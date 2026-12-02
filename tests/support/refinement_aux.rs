@@ -14,6 +14,8 @@
     reason = "each test binary uses the part of the fixture it needs"
 )]
 
+use std::sync::Arc;
+
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -25,11 +27,12 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckRefusal, CheckedGraph, CheckedRefinement, PackageDeclarations};
+use fsl_semantics::check::{CheckedRefinement, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use fsl_semantics::model::state::{ModelState, StateObject};
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 use crate::ring_world::ring_queue::{
@@ -56,7 +59,7 @@ pub const UNLIMITED: ScalarLimits = ScalarLimits {
 #[derive(Debug)]
 pub struct Refused {
     /// The refusal.
-    pub refusal: CheckRefusal,
+    pub refusal: SemanticCheckRefusal,
     /// The text of the unit at its region.
     pub at: String,
 }
@@ -682,6 +685,7 @@ impl Unit {
         let packages = self.packages();
         let text = self.text(&packages, body);
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("agent-ix", "refinement-aux"),
             "aux.native",
             text.as_bytes(),
@@ -697,7 +701,11 @@ impl Unit {
         )
         .expect("the model selections admit")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+            fsl_forms::parse_clause_text(
+                &fsl_cst::ParserContext::new(),
+                text,
+                fsl_cst::Limits::default(),
+            )
         })
         .expect("the operation clauses parse");
         let declarations = PackageDeclarations::assemble(
@@ -983,26 +991,31 @@ impl<'u> World<'u> {
         ModelState {
             populations: BTreeMap::from([(
                 ring_queue::key(package, self.unit.population),
-                objects
-                    .iter()
-                    .map(|(key, fields)| {
-                        (
-                            (*key).to_owned(),
-                            StateObject {
-                                type_identity: ring_queue::key(package, owner),
-                                fields: fields
-                                    .iter()
-                                    .map(|(name, value)| {
-                                        (
-                                            ring_queue::key(package, &format!("{owner}/{name}")),
-                                            value.clone(),
-                                        )
-                                    })
-                                    .collect(),
-                            },
-                        )
-                    })
-                    .collect(),
+                Arc::new(
+                    objects
+                        .iter()
+                        .map(|(key, fields)| {
+                            (
+                                Arc::<str>::from(*key),
+                                Arc::new(StateObject {
+                                    type_identity: ring_queue::key(package, owner),
+                                    fields: fields
+                                        .iter()
+                                        .map(|(name, value)| {
+                                            (
+                                                ring_queue::key(
+                                                    package,
+                                                    &format!("{owner}/{name}"),
+                                                ),
+                                                value.clone(),
+                                            )
+                                        })
+                                        .collect(),
+                                }),
+                            )
+                        })
+                        .collect(),
+                ),
             )]),
             extents: Vec::new(),
         }

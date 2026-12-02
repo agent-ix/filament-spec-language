@@ -92,8 +92,10 @@ pub(super) fn compile(declarations: &str) -> (Emission, Value) {
 
 /// [`compile`], with the checked models and claims the emission was made from.
 fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let unit = format!("{HEADER}{declarations}");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "example"),
         "program.native",
         unit.as_bytes(),
@@ -524,6 +526,42 @@ fn braking2_slows_and_recent_emit_initial_entries_resets_activation_and_fairness
         once["body"]["operation"]["member"],
         json!({"kind": "temporal_interval", "interval": {"lower": "0", "upper": "2"}})
     );
+}
+
+/// FR-531-AC-65: a checked hybrid `Each` guard and capture retain distinct
+/// consuming-use roots through strict I2 admission.
+#[trace("FR-531-AC-65")]
+#[test]
+fn hybrid_each_guard_and_capture_use_location_slots_are_admitted() {
+    use filament_contract_model::CheckedUseLocationSlot as Slot;
+
+    let declarations = BRAKING2.replace(
+        "capture v0: Rational[0, 20; 1, 1] = q.v;",
+        "capture v0: Rational[0, 21; 1, 1] = q.v + 1;",
+    );
+    assert_ne!(declarations, BRAKING2, "the capture use is row-bearing");
+    let (emission, _) = compile(&format!("{}{declarations}", braking(FLOW)));
+    let admitted = admitted_package(&emission);
+    let slows = admitted
+        .temporal_clause_names()
+        .expect("admitted hybrid claim names")
+        .iter()
+        .find(|name| name.name.as_ref() == "Slows")
+        .expect("Slows hybrid claim");
+    let rows = admitted
+        .checked_term_data()
+        .and_then(|data| data.use_locations.as_deref())
+        .expect("strict reader admits the use-location sidecar");
+    let slots = rows
+        .iter()
+        .filter(|row| {
+            row.root.declaration == slows.declaration && row.root.occurrence == slows.occurrence
+        })
+        .map(|row| row.root.slot)
+        .collect::<BTreeSet<_>>();
+
+    assert!(slots.contains(&Slot::ActivationGuard));
+    assert!(slots.contains(&Slot::Capture { index: 0 }));
 }
 
 /// FR-447-AC-12 (FSpec FR-481-AC-8, AC-9): every restored hybrid node is
@@ -1185,4 +1223,129 @@ fn equal_hybrid_claim_bodies_keep_both_occurrence_names() {
     }
     assert!(wire.get("temporal_bindings").is_none());
     admitted(&emission);
+}
+
+// ------------------------------------------------- one type reading (F7)
+
+/// The I2-admitted package of `emission`.
+fn admitted_package(
+    emission: &Emission,
+) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
+    admitted_bytes(emission, emission.package.bytes())
+}
+
+/// The I2-admitted package `bytes`, read against `emission`'s lock.
+fn admitted_bytes(
+    emission: &Emission,
+    bytes: &[u8],
+) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
+    let wire = wire(emission);
+    let mut evidence = CheckedPackageEvidence::new();
+    for feature in wire["lock"]["required_features"].as_array().unwrap() {
+        evidence.support_feature(feature.as_str().unwrap());
+    }
+    read_checked_package_v2(
+        bytes,
+        LibraryName::new(emission.package.name()).expect("the package name"),
+        V2ReadLimits::fixture(),
+        &evidence,
+    )
+    .unwrap_or_else(|failure| panic!("the I2 read admits the package: {failure:?}"))
+    .into_value()
+    .admitted
+}
+
+/// The id of the first node of `package` with the form `form`.
+fn node_of_form(
+    package: &filament_contract_model::CheckedPackageV2,
+    form: &str,
+) -> filament_contract_model::CheckedNodeId {
+    package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.semantic_form.as_ref() == form)
+        .unwrap_or_else(|| panic!("a {form} node"))
+        .node_id
+        .clone()
+}
+
+/// Design 10c, the hybrid route against the shared reader (F7): the hybrid
+/// reader's `value_type` on the EMITTED integer-range and rational-range
+/// nodes equals the type the protocol reader and the literal route read from
+/// the same node, and is the declared type. A hybrid route that stopped using
+/// the shared range readers would change one of these.
+#[test]
+fn the_hybrid_route_and_the_reader_routes_read_an_emitted_range_alike() {
+    use crate::checked_v2::hybrid_value_type_of;
+    use crate::reader_protocol_projection::route_types_of;
+    use filament_exact::{Integer, IntegerInterval, RationalDomain, ValueType};
+
+    let source = format!("{}{BRAKING2}", braking(FLOW));
+    let (emission, _wire, _checked) = compile_checked(&source);
+    let package = admitted_package(&emission);
+    let rational = node_of_form(&package, "rational_range");
+    let bound = |low: i64, high: i64| {
+        IntegerInterval::new(Integer::from(low), Integer::from(high)).unwrap()
+    };
+    let expected = ValueType::Rational(RationalDomain::new(bound(0, 20), bound(1, 1)).unwrap());
+    let hybrid = hybrid_value_type_of(&package, &rational).expect("the hybrid route reads it");
+    assert_eq!(hybrid, expected);
+    // The reader route types a node declared by the range: the capture
+    // parameter `v0` is `Rational[0, 20; 1, 1]`.
+    let capture = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.semantic_type == rational && node.semantic_form.as_ref() == "parameter")
+        .expect("the capture parameter typed by the range")
+        .node_id
+        .clone();
+    let read = route_types_of(&package, &emission, Default::default(), &capture);
+    assert_eq!(read.node, Some(expected.clone()));
+    let read = route_types_of(&package, &emission, Default::default(), &rational);
+    assert_eq!(read.literal, Some(expected));
+
+    let (_, integer_package) =
+        package_from_text("function f using v(x: Int[0, 9]): Boolean pure { x = 0 }\n");
+    let integer_emission = emit_checked(&integer_package).expect("the package emits");
+    let package = admitted_package(&integer_emission);
+    let integer = node_of_form(&package, "integer_range");
+    let expected = ValueType::Int(bound(0, 9));
+    assert_eq!(
+        hybrid_value_type_of(&package, &integer).expect("the hybrid route reads it"),
+        expected
+    );
+    let read = route_types_of(&package, &integer_emission, Default::default(), &integer);
+    assert_eq!(read.declared, Some(expected));
+    // The declared-type reader is the shared one; the node's own exact type
+    // and a literal's type are the base `Integer`, which the range bounds.
+}
+
+/// A rational range whose bound member is renamed still reads as a node, and
+/// the hybrid route refuses it as its shape fault: the shared reader's
+/// `Unsupported` as `Fault(SHAPE)`.
+#[test]
+fn a_forged_range_node_is_the_hybrid_shape_fault() {
+    use crate::checked_v2::hybrid_value_type_of;
+
+    let source = format!("{}{BRAKING2}", braking(FLOW));
+    let (emission, _wire, _checked) = compile_checked(&source);
+    let honest = admitted_package(&emission);
+    let rational = node_of_form(&honest, "rational_range");
+    assert!(hybrid_value_type_of(&honest, &rational).is_ok());
+
+    let bytes = String::from_utf8(emission.package.bytes().to_vec())
+        .unwrap()
+        .replace("numerator_min", "numerator_least");
+    let package = admitted_bytes(&emission, bytes.as_bytes());
+    let rational = node_of_form(&package, "rational_range");
+    assert!(matches!(
+        hybrid_value_type_of(&package, &rational),
+        Err(crate::checked_v2::HybridReadError::Fault(fault))
+            if fault == filament_semantic_value::catalog::InternalFault::new(
+                "I2",
+                "admitted-hybrid-shape"
+            )
+    ));
 }

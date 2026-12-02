@@ -64,4 +64,4 @@ record-result function is named `corner`, not `origin`, in
 - Step 6: the syntax error refuses `invalid_syntax` at stage `source`; `inv`
   refuses `ill_typed` at stage `check` (integer `/` with no `Rational`
   expected type); each has exit code 20 and no result document.
-- Step 7: outcome `{"kind": "incomplete", "limit": "work_units"}`, exit 22.
+- Step 7: outcome `{"kind": "incomplete", "limit": "work_units", "value": "0", "setting": "accounting.work_units"}`, exit 22.

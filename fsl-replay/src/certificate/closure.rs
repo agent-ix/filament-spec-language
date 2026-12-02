@@ -99,20 +99,24 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use crate::certificate::check::{
-    admit, admit_read_identities, expansion_halt, finish, poll, stopped, widen, Budgets, Checker,
-    Halt, Step,
+    admit, admit_read_identities, expansion_halt, family_incomplete, finish, poll, stopped, widen,
+    Budgets, Checker, Halt, Step,
 };
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
-use crate::certificate::{CertificateLocus, CertificateRule};
+use crate::certificate::subject::{
+    own_item, own_item_clause, protocol_subject, CheckedSubject, ProtocolCheckSubject,
+};
+use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::model_check::identity::ClauseRootRefusal;
 use crate::model_check::item::{
-    Instance, ItemRefusal, LivenessTranslation, ModelCheckItem, Translation,
+    CheckItem, Instance, ItemRefusal, LivenessTranslation, ModelCheckItem, Translation,
 };
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
 use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember};
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_package::TemporalClockSelection;
+use ix_trace_rs::implements;
 
 /// One product state of a certificate: its model state's
 /// `filament.simulation.state-key/v1` state key and its automaton state's
@@ -131,9 +135,10 @@ impl Serialize for ProductStateRef {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use base64::Engine as _;
         let mut object = serializer.serialize_struct("ProductStateRef", 2)?;
-        let model_state =
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(self.model_state.as_bytes());
-        object.serialize_field("model_state", &model_state)?;
+        object.serialize_field(
+            "model_state",
+            &crate::shared_wire::state_key_text(&self.model_state),
+        )?;
         let octets = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(self.automaton_state.as_bytes());
         object.serialize_field("automaton_state", &octets)?;
@@ -168,6 +173,8 @@ pub enum TemporalCertificateCheck {
     /// A budget or a cancellation stopped the check before it completed:
     /// `LimitReached{limit, value}` or `Cancelled{source}`.
     Stopped(IncompleteCause),
+    /// A clause evaluation produced a semantic family incomplete result.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The check closed, but at `states` distinct reached model states the
     /// memory model cut a step at `bound` (ADR-025 MB-3, MB-4): the reached
     /// set is closed only under the bound, so it is never an acceptance.
@@ -190,16 +197,19 @@ pub enum TemporalCertificateCheck {
 }
 
 /// FR-338's certificate request: the model subject, re-admitted by the
-/// checker itself, and the item.
+/// checker itself from its own model input, and the item, which the checker
+/// rebuilds from the checked package (FR-1051 "No producer objects").
 pub struct CertificateRequest<'a> {
-    /// The model subject (FR-125).
-    pub subject: ModelSubject<'a>,
+    /// The model subject (FR-125): the package handle, binding, limits and
+    /// proof bounds; the checker reads the model input from the package.
+    pub subject: CheckedSubject<'a>,
     /// Explicit clock configurations selected for this subject's checked
     /// temporal declarations. The subject's package was checked with these
     /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).
     pub temporal_clock_selections: &'a [TemporalClockSelection],
-    /// The item.
-    pub item: ModelCheckItem<'a>,
+    /// The item, by its claim occurrence: the checker reads the clause or
+    /// the invariant's name and builds the letters itself.
+    pub item: CheckItem<'a>,
     /// The encoding limits used by the backend for this item's queries
     /// (FR-315); certificate checks rebuild queries under these same limits.
     pub smt_encoding: SmtEncodingLimits,
@@ -251,11 +261,27 @@ pub enum ClosureRefusal {
     /// A refinement whose abstract side is a protocol clause: no abstract
     /// protocol step is decided yet (FR-148)
     /// (`unsupported_construct/not-yet-implemented`).
-    #[error("unsupported_construct/not-yet-implemented: a refinement over an abstract protocol subject is not decided yet")]
+    #[error(
+        "unsupported_construct/not-yet-implemented: a refinement over an abstract protocol subject is not decided yet"
+    )]
     ProtocolAbstractSide,
     /// An invariant of the subject broke.
     #[error("the closure check broke invariant {0:?}")]
     Fault(InternalFault),
+}
+
+impl ClosureRefusal {
+    /// The refusal of a subject that is not simulated. A conflicting identity
+    /// is the admission refusal the engine names (FR-125-AC-9), so the checker
+    /// and the engine name it identically.
+    pub(crate) fn from_not_simulated(refusal: NotSimulated) -> Self {
+        match refusal {
+            NotSimulated::ConflictingIdentity(conflict) => {
+                Self::Admission(Box::new(conflict.admission_failure()))
+            }
+            other => Self::NotSimulated(Box::new(other)),
+        }
+    }
 }
 
 impl From<EncodingRefusal> for ClosureRefusal {
@@ -297,6 +323,7 @@ impl<'c> Proof<'c> {
 /// [`ClosureRefusal`] when the subject does not admit, a root is unbounded,
 /// the item has no translation or no instance, or a state cannot be
 /// encoded. A refusal is never an acceptance.
+#[implements("FR-338-AC-1")]
 pub fn check_closure(
     request: &CertificateRequest<'_>,
     certificate: &ClosureCertificate,
@@ -316,6 +343,7 @@ pub fn check_closure(
 /// [`ClosureRefusal`] as [`check_closure`] returns it, and
 /// [`ClosureRefusal::NotLiveness`] when the item is not a TP-4 clause. A
 /// refusal is never an acceptance.
+#[implements("FR-339-AC-1")]
 pub fn check_components(
     request: &CertificateRequest<'_>,
     certificate: &ComponentCertificate,
@@ -354,6 +382,7 @@ pub fn check_components_over_stutter_closure(
     )
 }
 
+#[implements("FR-338-AC-1", "FR-1051-AC-4")]
 fn check_model(
     request: &CertificateRequest<'_>,
     proof: Proof<'_>,
@@ -361,19 +390,36 @@ fn check_model(
     cancel: &Cancel,
     stutter_closure: bool,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    let simulation = request.subject.simulation.clone();
-    let system = if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
-        admit_read_identities(simulation)
+    // FR-1051 "No producer objects": the subject, the clause, its letters
+    // and the item are the checker's own, read from the checked package.
+    let subject = request.subject.model_subject();
+    let simulation = subject.simulation.clone();
+    let system = if matches!(request.item, CheckItem::DeadlockFreedom) {
+        admit_read_identities(simulation, &subject.proof_bounds)
     } else {
-        admit(simulation)
+        admit(simulation, &subject.proof_bounds)
     }?;
+    let clause = own_item_clause(&request.subject.package, &request.item)?;
+    let letters = clause
+        .as_ref()
+        .map(|clause| clause.letters(&system))
+        .transpose()
+        .map_err(|_| fault("the-checked-clause-has-letters"))?;
+    let item = own_item(
+        &request.item,
+        clause
+            .as_ref()
+            .zip(letters.as_ref())
+            .map(|(clause, letters)| (clause.clause(), letters as &dyn ModelLetters)),
+        &subject.simulation.input,
+    )?;
     check_system(
         &system,
         &system,
         Bounds::default(),
         SubjectKind::Ordinary,
-        &request.subject,
-        &request.item,
+        &subject,
+        &item,
         request.temporal_clock_selections,
         proof,
         limits,
@@ -387,13 +433,13 @@ fn check_model(
 /// item.
 pub struct ProtocolCertificateRequest<'a> {
     /// The protocol subject (FR-205).
-    pub subject: ProtocolSubject<'a>,
+    pub subject: ProtocolCheckSubject<'a>,
     /// Explicit clock configurations selected for this subject's checked
     /// temporal declarations. The subject's package was checked with these
     /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).
     pub temporal_clock_selections: &'a [TemporalClockSelection],
     /// The item.
-    pub item: ModelCheckItem<'a>,
+    pub item: crate::model_check::item::OwnedCheckItem,
     /// The `max_store_buffer` the run used; `None` for the default 4
     /// (FR-225).
     pub max_store_buffer: Option<u64>,
@@ -413,6 +459,7 @@ pub struct ProtocolCertificateRequest<'a> {
 ///
 /// [`ClosureRefusal`] as [`check_closure`] returns it, and
 /// [`ClosureRefusal::Protocol`] when the protocol system does not build.
+#[implements("FR-338-AC-21", "FR-338-AC-22", "FR-338-AC-26")]
 pub fn check_protocol_closure(
     request: &ProtocolCertificateRequest<'_>,
     certificate: &ClosureCertificate,
@@ -431,6 +478,7 @@ pub fn check_protocol_closure(
 ///
 /// [`ClosureRefusal`] as [`check_protocol_closure`] and [`check_components`]
 /// return it.
+#[implements("FR-339-AC-7")]
 pub fn check_protocol_components(
     request: &ProtocolCertificateRequest<'_>,
     certificate: &ComponentCertificate,
@@ -440,14 +488,19 @@ pub fn check_protocol_components(
     check_protocol(request, Proof::components(certificate), limits, cancel)
 }
 
+#[implements("FR-338-AC-31", "FR-339-AC-7")]
 fn check_protocol(
     request: &ProtocolCertificateRequest<'_>,
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    let model = admit(request.subject.model.simulation.clone())?;
-    let input = &request.subject.model.simulation.input;
+    let subject = protocol_subject(&request.subject);
+    let model = admit(
+        subject.model.simulation.clone(),
+        &subject.model.proof_bounds,
+    )?;
+    let input = &subject.model.simulation.input;
     let definition = input
         .protocol_definition(&request.subject.protocol)
         .ok_or_else(|| {
@@ -469,9 +522,9 @@ fn check_protocol(
             input.evaluator,
             BOUND_POSITIONS,
         )
-        .map_err(|refusal| ClosureRefusal::NotSimulated(Box::new(refusal)))?;
+        .map_err(ClosureRefusal::from_not_simulated)?;
     }
-    let subject = &request.subject;
+    let subject = &subject;
     let live_instances = live_instance_bound(request.max_live_instances);
     let instance = source
         .is_some_and(activates_on_each)
@@ -484,18 +537,23 @@ fn check_protocol(
         request.max_messages,
     ) {
         SubjectMemory::Sc => {
-            let system = new_protocol_system(model, subject, Sc, loop_proof_target(request.item))
-                .map_err(ClosureRefusal::Protocol)?
-                .with_max_live_instances(live_instances)
-                .with_cycle_keys(BTreeSet::new());
+            let system = new_protocol_system(
+                model,
+                subject,
+                Sc,
+                loop_proof_target(&request.item.as_ref()),
+            )
+            .map_err(ClosureRefusal::Protocol)?
+            .with_max_live_instances(live_instances)
+            .with_cycle_keys(BTreeSet::new());
             check_protocol_system(
                 &system,
-                system.model(),
                 Bounds {
                     memory: None,
                     instance,
                 },
                 request,
+                subject,
                 proof,
                 limits,
                 cancel,
@@ -506,18 +564,23 @@ fn check_protocol(
                 member: MemoryBoundMember::MaxStoreBuffer,
                 value: tso.max_store_buffer(),
             };
-            let system = new_protocol_system(model, subject, tso, loop_proof_target(request.item))
-                .map_err(ClosureRefusal::Protocol)?
-                .with_max_live_instances(live_instances)
-                .with_cycle_keys(BTreeSet::new());
+            let system = new_protocol_system(
+                model,
+                subject,
+                tso,
+                loop_proof_target(&request.item.as_ref()),
+            )
+            .map_err(ClosureRefusal::Protocol)?
+            .with_max_live_instances(live_instances)
+            .with_cycle_keys(BTreeSet::new());
             check_protocol_system(
                 &system,
-                system.model(),
                 Bounds {
                     memory: Some(bound),
                     instance,
                 },
                 request,
+                subject,
                 proof,
                 limits,
                 cancel,
@@ -528,18 +591,23 @@ fn check_protocol(
                 member: MemoryBoundMember::MaxMessages,
                 value: ra.max_messages(),
             };
-            let system = new_protocol_system(model, subject, ra, loop_proof_target(request.item))
-                .map_err(ClosureRefusal::Protocol)?
-                .with_max_live_instances(live_instances)
-                .with_cycle_keys(BTreeSet::new());
+            let system = new_protocol_system(
+                model,
+                subject,
+                ra,
+                loop_proof_target(&request.item.as_ref()),
+            )
+            .map_err(ClosureRefusal::Protocol)?
+            .with_max_live_instances(live_instances)
+            .with_cycle_keys(BTreeSet::new());
             check_protocol_system(
                 &system,
-                system.model(),
                 Bounds {
                     memory: Some(bound),
                     instance,
                 },
                 request,
+                subject,
                 proof,
                 limits,
                 cancel,
@@ -573,14 +641,14 @@ fn new_protocol_system<'a, M: MemoryModel>(
     }
 }
 
-fn loop_proof_target(item: ModelCheckItem<'_>) -> Option<ProtocolLoopProofTarget> {
+fn loop_proof_target(item: &CheckItem<'_>) -> Option<ProtocolLoopProofTarget> {
     match item {
-        ModelCheckItem::LoopInvariant { repeat } => Some(ProtocolLoopProofTarget {
-            repeat,
+        CheckItem::LoopInvariant { repeat } => Some(ProtocolLoopProofTarget {
+            repeat: *repeat,
             kind: ProtocolLoopProofKind::Invariant,
         }),
-        ModelCheckItem::LoopTermination { repeat } => Some(ProtocolLoopProofTarget {
-            repeat,
+        CheckItem::LoopTermination { repeat } => Some(ProtocolLoopProofTarget {
+            repeat: *repeat,
             kind: ProtocolLoopProofKind::Termination,
         }),
         _ => None,
@@ -590,22 +658,38 @@ fn loop_proof_target(item: ModelCheckItem<'_>) -> Option<ProtocolLoopProofTarget
 /// [`check_system`] over a protocol `system` of `request`: the one place the
 /// request's clock selections reach the clause-identity re-emit of a protocol
 /// certificate check, whatever the memory model.
-fn check_protocol_system<S: SubjectSystem>(
-    system: &S,
-    model: &ModelSystem<'_>,
+#[implements("FR-338-AC-1", "FR-1051-AC-4")]
+fn check_protocol_system<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
     bounds: Bounds,
     request: &ProtocolCertificateRequest<'_>,
+    subject: &ProtocolSubject<'_>,
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
+    let model = system.model();
+    let clause = own_item_clause(&request.subject.model.package, &request.item.as_ref())?;
+    let letters = clause
+        .as_ref()
+        .map(|clause| clause.letters(model))
+        .transpose()
+        .map_err(|_| fault("the-checked-clause-has-letters"))?;
+    let item = own_item(
+        &request.item.as_ref(),
+        clause
+            .as_ref()
+            .zip(letters.as_ref())
+            .map(|(clause, letters)| (clause.clause(), letters as &dyn ModelLetters)),
+        &subject.model.simulation.input,
+    )?;
     check_system(
         system,
         model,
         bounds,
         SubjectKind::Protocol,
-        &request.subject.model,
-        &request.item,
+        &subject.model,
+        &item,
         request.temporal_clock_selections,
         proof,
         limits,
@@ -625,6 +709,7 @@ struct Bounds {
 /// [`check_closure`] over `system`, whose model is `model` and whose memory
 /// and instance bounds are `bounds`.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-338-AC-1", "FR-339-AC-6")]
 fn check_system<S: SubjectSystem>(
     system: &S,
     model: &ModelSystem<'_>,
@@ -655,10 +740,21 @@ fn check_system<S: SubjectSystem>(
             ));
         }
         Err(ItemRefusal::Unbounded(refusal)) => {
-            return Err(ClosureRefusal::NotSimulated(Box::new(refusal)));
+            return Err(ClosureRefusal::from_not_simulated(refusal));
         }
         Err(refusal) => return Err(refusal.into()),
     };
+    // FR-125 Instancing orders the refusals: an unbounded root (above), then
+    // no initial state, then no instance.
+    if system
+        .initial_iter()
+        .next()
+        .transpose()
+        .map_err(|error| ClosureRefusal::Protocol(error.into()))?
+        .is_none()
+    {
+        return Err(ClosureRefusal::NoInitialState);
+    }
     if instances.is_empty() {
         return Err(ClosureRefusal::NoInstance);
     }
@@ -668,15 +764,6 @@ fn check_system<S: SubjectSystem>(
     }
     if proof.components.is_none() && instances.iter().any(liveness) {
         return Err(ClosureRefusal::LivenessNeedsComponents);
-    }
-    if system
-        .initial_iter()
-        .next()
-        .transpose()
-        .map_err(|error| ClosureRefusal::Protocol(error.into()))?
-        .is_none()
-    {
-        return Err(ClosureRefusal::NoInitialState);
     }
 
     // Admission reads at most one entry per product state the state budget
@@ -773,6 +860,23 @@ fn check_system<S: SubjectSystem>(
         }
         (closure, _, _) => Ok(closure),
     }
+}
+
+/// FR-339's partition rule over a product with no reached state: only no
+/// component partitions it. The locus is the first component's first listed
+/// state, or the `components` member when that component lists none.
+fn partition_of_no_state(components: &[Component]) -> TemporalCertificateCheck {
+    let Some(first) = components.first() else {
+        return TemporalCertificateCheck::Accepted;
+    };
+    let at = first.states.first().map_or(
+        CertificateLocus::CertificateMember(CertificateMember::Components),
+        |state| CertificateLocus::ProductState(state.clone()),
+    );
+    TemporalCertificateCheck::Rejected(CertificateRejection {
+        rule: CertificateRule::NotPartition,
+        at,
+    })
 }
 
 fn rejected(rule: CertificateRule, at: ProductStateRef) -> TemporalCertificateCheck {
@@ -929,6 +1033,7 @@ impl<S: SubjectSystem> Check<'_, S> {
     /// FR-339: the partition `components` of the closure the run accepted,
     /// checked over the product graph the run recorded and the clause's
     /// resolved constraints. It reads no fact but the recorded ones.
+    #[implements("FR-339-AC-1", "FR-339-AC-2")]
     fn components(
         &self,
         recording: Recording<S>,
@@ -952,8 +1057,14 @@ impl<S: SubjectSystem> Check<'_, S> {
                 ConstraintError::Protocol(error) => ClosureRefusal::Fairness(error),
                 ConstraintError::Unnumbered => fault("every-recorded-transition-is-numbered"),
             })?;
+        // The negated liveness automaton has no successor for any initial
+        // letter when the claim already holds at every initial state: no
+        // product state is reached, whatever else the closure lists.
+        if recorded.graph.is_empty() {
+            return Ok(partition_of_no_state(components));
+        }
         check_partition(&recorded.graph, components, &constraints, self.cancel)
-            .map_err(|_| fault("a-reached-closure-holds-an-initial-state"))
+            .map_err(|_| fault("the-partitioned-product-holds-a-state"))
     }
 
     fn run(&mut self, instances: &mut [Instance]) -> Step<()> {
@@ -1199,9 +1310,10 @@ impl<S: SubjectSystem> Check<'_, S> {
         };
         let binding = binding.ok_or_else(|| fault("monitored-clause-binding"))?;
         let max_states = self.limits.max_automaton_states;
+        let evaluator_clause = clause.evaluator_view();
         let automaton = match self.subject_kind {
-            SubjectKind::Ordinary => translate(clause, max_states),
-            SubjectKind::Protocol => translate_counted(clause, max_states),
+            SubjectKind::Ordinary => translate(&evaluator_clause, max_states),
+            SubjectKind::Protocol => translate_counted(&evaluator_clause, max_states),
         }
         .map_err(|error| self.automaton_error(error))?;
         // Only a clause that reads a protocol subject's step kinds can hold an
@@ -1480,6 +1592,7 @@ impl<S: SubjectSystem> Check<'_, S> {
 
     /// Read a clause's letter, activation and captures at one model
     /// state. `counted` describes the step into this position.
+    #[implements("FR-090-AC-27")]
     #[allow(clippy::too_many_arguments)]
     fn property_letter(
         &self,
@@ -1513,6 +1626,9 @@ impl<S: SubjectSystem> Check<'_, S> {
                         crate::meter_bound(&self.meter, incomplete.limit_kind),
                     ));
                 }
+                Err(AtomStop::FamilyIncomplete(cause)) => {
+                    return Err(family_incomplete(cause));
+                }
                 Err(AtomStop::Fault(internal)) => {
                     return Err(ClosureRefusal::Fault(internal).into());
                 }
@@ -1541,6 +1657,9 @@ impl<S: SubjectSystem> Check<'_, S> {
                         },
                         crate::meter_bound(&self.meter, incomplete.limit_kind),
                     ));
+                }
+                Err(AtomStop::FamilyIncomplete(cause)) => {
+                    return Err(family_incomplete(cause));
                 }
                 Err(AtomStop::Fault(internal)) => {
                     return Err(ClosureRefusal::Fault(internal).into());
@@ -1656,6 +1775,7 @@ impl<S: SubjectSystem> Check<'_, S> {
     /// The closure of a bounded instance (TP-2): every product state of a
     /// model state, its bounded monitor state and, up to one past the
     /// horizon, its counted distance, from the initial states.
+    #[implements("FR-338-AC-10", "FR-338-AC-28")]
     fn run_bounded(
         &mut self,
         binding: Option<&fsl_eval::model_subject::ModelInstance>,
@@ -1857,11 +1977,12 @@ impl<S: SubjectSystem> Check<'_, S> {
                         counter: incomplete.limit_kind,
                     },
                     crate::meter_bound(&self.meter, incomplete.limit_kind),
-                ))
+                ));
             }
+            Err(AtomStop::FamilyIncomplete(cause)) => return Err(family_incomplete(cause)),
             Err(AtomStop::Fault(internal)) => return Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => {
-                return Err(fault(refused_invariant(&outcome)).into())
+                return Err(fault(refused_invariant(&outcome)).into());
             }
             Err(AtomStop::Unobservable(stop)) => return Err(self.expansion_stop(stop)),
         };
@@ -2101,6 +2222,11 @@ impl<S: SubjectSystem> Check<'_, S> {
                         let at = self.product(translation, state_key, SafetyState::Rejected)?;
                         return Err(Self::reject(CertificateRule::BadState, at));
                     }
+                    ConstraintValue::FamilyIncomplete(cause) => {
+                        return Err(Halt::Check(TemporalCertificateCheck::Stopped(
+                            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                        )));
+                    }
                 }
             }
             SafetyItem::LoopInvariant | SafetyItem::LoopTermination => {
@@ -2221,10 +2347,11 @@ impl<S: SubjectSystem> Check<'_, S> {
 
     /// The `holds` atom `atom` for the bound `instance` at `state`: `None`
     /// when it is undefined.
+    #[implements("FR-090-AC-27")]
     fn atom(
         &self,
         letters: &dyn ModelLetters,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &fsl_eval::model_subject::ModelInstance,
         state: &ModelSimState,
     ) -> Step<Option<bool>> {
@@ -2240,6 +2367,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 },
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             )),
+            Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(cause)),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => Err(fault(refused_invariant(&outcome)).into()),
             Err(AtomStop::Unobservable(stop)) => Err(self.expansion_stop(stop)),
@@ -2250,6 +2378,7 @@ impl<S: SubjectSystem> Check<'_, S> {
     /// value at `state`, where the clause fixes them: position 0 of an `on
     /// origin` clause (`initial`), each position of an `on each` clause. A
     /// capture with no value is a bad state, as an undefined atom is.
+    #[implements("FR-090-AC-27")]
     fn captured(
         &self,
         letters: &dyn ModelLetters,
@@ -2278,6 +2407,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 },
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             )),
+            Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(cause)),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => Err(fault(refused_invariant(&outcome)).into()),
             Err(AtomStop::Unobservable(stop)) => Err(self.expansion_stop(stop)),
@@ -2296,21 +2426,21 @@ fn fault(invariant: &'static str) -> ClosureRefusal {
 #[cfg(test)]
 mod tests {
     use super::{loop_proof_target, ProtocolLoopProofKind, ProtocolLoopProofTarget};
-    use crate::ModelCheckItem;
+    use crate::CheckItem;
     use fsl_semantics::check::ProtocolNodeId;
 
     #[test]
     fn closure_requests_retain_the_repeat_and_obligation_kind() {
         let repeat = ProtocolNodeId(7);
         assert_eq!(
-            loop_proof_target(ModelCheckItem::LoopInvariant { repeat }),
+            loop_proof_target(&CheckItem::LoopInvariant { repeat }),
             Some(ProtocolLoopProofTarget {
                 repeat,
                 kind: ProtocolLoopProofKind::Invariant,
             })
         );
         assert_eq!(
-            loop_proof_target(ModelCheckItem::LoopTermination { repeat }),
+            loop_proof_target(&CheckItem::LoopTermination { repeat }),
             Some(ProtocolLoopProofTarget {
                 repeat,
                 kind: ProtocolLoopProofKind::Termination,

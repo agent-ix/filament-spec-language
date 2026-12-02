@@ -16,7 +16,9 @@ use ix_trace_rs::trace;
 
 use crate::timed_world::{document, world, World, DENSE};
 use crate::zone_liveness::{decide, response, serve};
-use crate::zone_search::{check, claim, proved, rpc, time_lock_item, Certificate, INFINITE};
+use crate::zone_search::{
+    check, claim, proved, rpc, time_lock_item, violated, Certificate, INFINITE,
+};
 
 fn verdict(world: &World, certificate: &Certificate) -> ZoneCertificateVerdict {
     check(world, certificate, CertificateCheckLimits::default()).expect("the check runs")
@@ -205,6 +207,7 @@ fn a_tampered_component_part_is_rejected() {
             CertificateRule::BackwardEdge,
             CertificateLocus::ZoneEdge {
                 edge: u64::try_from(first).expect("a small index"),
+                verdict: None,
             }
         )
     );
@@ -260,7 +263,7 @@ fn a_tampered_component_part_is_rejected() {
 /// `Lock` with a `back` step from `B` to `A` guarded `x < 1 ms`: at `B`
 /// every valuation but `x = 1` may step back and let time diverge at `A`,
 /// while at `x = 1` only `ping`, which resets nothing, stays enabled.
-fn lock_with_back() -> World {
+pub(crate) fn lock_with_back() -> World {
     world(
         &document(
             &["x"],
@@ -524,4 +527,49 @@ fn the_non_zeno_premise_is_recomputed_over_the_zones_a_fair_proof_reads() {
             "{stated:?} stated as {flipped:?}"
         );
     }
+}
+
+/// FR-1051-AC-16, route R-29 (zone liveness): FR-430-AC-4's `Blink` has
+/// `tick`, guarded `x >= 1 ms`, which resets `x` under `x <= 1 ms` so it
+/// fires exactly at `x = 1`, and `fire`, guarded `0 < x < 1 ms`, which sets
+/// `retried`. The claim is `eventually holds(b.retried)`.
+///
+/// Hand derivation: the loop of `tick` steps, each with delay 1, never takes
+/// `fire`. Under `fair strong fire` it is unfair, since `fire` is enabled
+/// inside every delay, so the claim holds, and the certificate's component
+/// of that loop gives the reason `Strong` on constraint 0. Under `fair weak
+/// fire` it is fair, since `fire` is not enabled at any position of the
+/// loop (`x = 0` or `x = 1` there), so the loop is a fair accepting cycle
+/// and the claim is false. The two claims differ only in the fairness
+/// word, so the checker rebuilds the same liveness product, with the same
+/// claim identity; the strong certificate is therefore self-consistent for
+/// the weak claim up to its component reason. The check denies the reason:
+/// `WitnessFails` at component 0, the one that holds the `tick` loop. The
+/// analysis of the weak claim refutes it and never settles it proved.
+#[trace("FR-1051-AC-16")]
+#[test]
+fn r29_a_strong_fairness_certificate_retargeted_to_the_weakly_fair_claim_is_rejected() {
+    let strong = crate::zone_dense::blink("fair strong M::Call::fire;");
+    let weak = crate::zone_dense::blink("fair weak M::Call::fire;");
+    let certificate = proved(decide(&strong));
+    assert_eq!(
+        verdict(&strong, &certificate),
+        ZoneCertificateVerdict::Accepted
+    );
+    assert!(
+        matches!(
+            components(&certificate).reasons.first(),
+            Some(ComponentReason::Strong { .. })
+        ),
+        "{:?}",
+        components(&certificate).reasons
+    );
+    violated(decide(&weak));
+    assert_eq!(
+        verdict(&weak, &certificate),
+        rejected(
+            CertificateRule::WitnessFails,
+            CertificateLocus::ZoneComponent { component: 0 }
+        )
+    );
 }

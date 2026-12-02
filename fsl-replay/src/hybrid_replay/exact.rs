@@ -11,6 +11,7 @@ use fsl_semantics::check::{
     CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridActivation, HybridClock,
     HybridFormula, HybridInterval, LogicOp,
 };
+use ix_trace_rs::implements;
 
 use super::eval::{cells, cells_of, eval, Bi, Cell, Constant, Env, Ev, Evaluate};
 use super::expand::{result_kind, Exp, Expander, ResultKind};
@@ -182,6 +183,54 @@ pub(super) enum Formula {
     },
 }
 
+impl Drop for Formula {
+    fn drop(&mut self) {
+        fsl_foundation::walk::drop_children(self, Self::take_children);
+    }
+}
+
+impl Formula {
+    /// Move the formulas nested directly under `self` onto `out`, leaving
+    /// an atom in their place (the iterative drop of FR-356-AC-8).
+    fn take_children(&mut self, out: &mut Vec<Self>) {
+        let mut take =
+            |child: &mut Box<Self>| out.push(std::mem::replace(&mut **child, Self::Atom(0)));
+        match self {
+            Self::Atom(_) => {}
+            Self::Not(f) | Self::Unary { operand: f, .. } => take(f),
+            Self::Logic(_, a, b)
+            | Self::Binary {
+                left: a, right: b, ..
+            } => {
+                take(a);
+                take(b);
+            }
+        }
+    }
+
+    /// The subformulas of `self` with each one after its operands, left
+    /// before right: a fold reads the results of a node's operands off its
+    /// own stack in that order, with no native recursion (FR-356-AC-5).
+    #[implements("FR-356-AC-5")]
+    pub(super) fn post_order(&self) -> Vec<&Self> {
+        let mut pending = vec![self];
+        let mut reversed = Vec::new();
+        while let Some(node) = pending.pop() {
+            reversed.push(node);
+            match node {
+                Self::Atom(_) => {}
+                Self::Not(f) | Self::Unary { operand: f, .. } => pending.push(f),
+                Self::Logic(_, a, b)
+                | Self::Binary {
+                    left: a, right: b, ..
+                } => pending.extend([a.as_ref(), b.as_ref()]),
+            }
+        }
+        reversed.reverse();
+        reversed
+    }
+}
+
 /// A lasso's period in clock units: from `onset` on, a signal repeats with
 /// `period`.
 #[derive(Clone, Debug)]
@@ -236,80 +285,115 @@ impl Converter<'_, '_> {
     /// repeats on a lasso. On a lasso, an unbounded future window reads a
     /// bounded one that covers a whole period past its operand's onset,
     /// which reads the same positions' values.
+    #[implements("FR-356-AC-5")]
     pub(super) fn convert(
         &mut self,
         formula: &HybridFormula,
     ) -> Result<(Formula, Rational), HybridReplayRefusal> {
-        let onset = || self.period.as_ref().map_or_else(zero, |p| p.onset.clone());
-        Ok(match formula {
-            HybridFormula::Holds(term) => {
-                let exp = self.expander.term(term, self.meter)?;
-                self.atoms.push(exp);
-                (Formula::Atom(self.atoms.len() - 1), onset())
+        /// One step of the explicit work stack: enter a node (schedule its
+        /// operands) or leave it (combine their results).
+        enum Step<'f> {
+            Enter(&'f HybridFormula),
+            Leave(&'f HybridFormula),
+        }
+        let mut work = vec![Step::Enter(formula)];
+        let mut done: Vec<(Formula, Rational)> = Vec::new();
+        while let Some(step) = work.pop() {
+            match step {
+                Step::Enter(node) => match node {
+                    HybridFormula::Holds(term) => {
+                        let exp = self.expander.term(term, self.meter)?;
+                        self.atoms.push(exp);
+                        let onset = self.period.as_ref().map_or_else(zero, |p| p.onset.clone());
+                        done.push((Formula::Atom(self.atoms.len() - 1), onset));
+                    }
+                    HybridFormula::Not(f)
+                    | HybridFormula::Always(_, f)
+                    | HybridFormula::Eventually(_, f)
+                    | HybridFormula::Historically(_, f)
+                    | HybridFormula::Once(_, f) => {
+                        work.push(Step::Leave(node));
+                        work.push(Step::Enter(f));
+                    }
+                    HybridFormula::Logic(_, a, b)
+                    | HybridFormula::Until(_, a, b)
+                    | HybridFormula::Release(_, a, b)
+                    | HybridFormula::Since(_, a, b)
+                    | HybridFormula::Triggered(_, a, b) => {
+                        work.push(Step::Leave(node));
+                        work.push(Step::Enter(b));
+                        work.push(Step::Enter(a));
+                    }
+                },
+                Step::Leave(node) => match node {
+                    HybridFormula::Holds(_) => {}
+                    HybridFormula::Not(_) => {
+                        let (f, onset) = done.pop().expect("an operand result");
+                        done.push((Formula::Not(Box::new(f)), onset));
+                    }
+                    HybridFormula::Logic(op, ..) => {
+                        let (b, onset_b) = done.pop().expect("a right result");
+                        let (a, onset_a) = done.pop().expect("a left result");
+                        done.push((
+                            Formula::Logic(*op, Box::new(a), Box::new(b)),
+                            onset_a.max(onset_b),
+                        ));
+                    }
+                    HybridFormula::Always(i, _)
+                    | HybridFormula::Eventually(i, _)
+                    | HybridFormula::Historically(i, _)
+                    | HybridFormula::Once(i, _) => {
+                        let past = matches!(
+                            node,
+                            HybridFormula::Historically(..) | HybridFormula::Once(..)
+                        );
+                        let universal = matches!(
+                            node,
+                            HybridFormula::Always(..) | HybridFormula::Historically(..)
+                        );
+                        let (operand, inner) = done.pop().expect("an operand result");
+                        let (window, onset) = self.bound(window(i.as_ref()), inner, past);
+                        done.push((
+                            Formula::Unary {
+                                window,
+                                past,
+                                universal,
+                                operand: Box::new(operand),
+                            },
+                            onset,
+                        ));
+                    }
+                    HybridFormula::Until(i, ..)
+                    | HybridFormula::Release(i, ..)
+                    | HybridFormula::Since(i, ..)
+                    | HybridFormula::Triggered(i, ..) => {
+                        let past = matches!(
+                            node,
+                            HybridFormula::Since(..) | HybridFormula::Triggered(..)
+                        );
+                        let dual = matches!(
+                            node,
+                            HybridFormula::Release(..) | HybridFormula::Triggered(..)
+                        );
+                        let (right, onset_b) = done.pop().expect("a right result");
+                        let (left, onset_a) = done.pop().expect("a left result");
+                        let (window, onset) =
+                            self.bound(window(i.as_ref()), onset_a.max(onset_b), past);
+                        done.push((
+                            Formula::Binary {
+                                window,
+                                past,
+                                dual,
+                                left: Box::new(left),
+                                right: Box::new(right),
+                            },
+                            onset,
+                        ));
+                    }
+                },
             }
-            HybridFormula::Not(f) => {
-                let (f, onset) = self.convert(f)?;
-                (Formula::Not(Box::new(f)), onset)
-            }
-            HybridFormula::Logic(op, a, b) => {
-                let (a, onset_a) = self.convert(a)?;
-                let (b, onset_b) = self.convert(b)?;
-                (
-                    Formula::Logic(*op, Box::new(a), Box::new(b)),
-                    onset_a.max(onset_b),
-                )
-            }
-            HybridFormula::Always(i, f)
-            | HybridFormula::Eventually(i, f)
-            | HybridFormula::Historically(i, f)
-            | HybridFormula::Once(i, f) => {
-                let past = matches!(
-                    formula,
-                    HybridFormula::Historically(..) | HybridFormula::Once(..)
-                );
-                let universal = matches!(
-                    formula,
-                    HybridFormula::Always(..) | HybridFormula::Historically(..)
-                );
-                let (operand, inner) = self.convert(f)?;
-                let (window, onset) = self.bound(window(i.as_ref()), inner, past);
-                (
-                    Formula::Unary {
-                        window,
-                        past,
-                        universal,
-                        operand: Box::new(operand),
-                    },
-                    onset,
-                )
-            }
-            HybridFormula::Until(i, a, b)
-            | HybridFormula::Release(i, a, b)
-            | HybridFormula::Since(i, a, b)
-            | HybridFormula::Triggered(i, a, b) => {
-                let past = matches!(
-                    formula,
-                    HybridFormula::Since(..) | HybridFormula::Triggered(..)
-                );
-                let dual = matches!(
-                    formula,
-                    HybridFormula::Release(..) | HybridFormula::Triggered(..)
-                );
-                let (left, onset_a) = self.convert(a)?;
-                let (right, onset_b) = self.convert(b)?;
-                let (window, onset) = self.bound(window(i.as_ref()), onset_a.max(onset_b), past);
-                (
-                    Formula::Binary {
-                        window,
-                        past,
-                        dual,
-                        left: Box::new(left),
-                        right: Box::new(right),
-                    },
-                    onset,
-                )
-            }
-        })
+        }
+        Ok(done.pop().expect("the root's result"))
     }
 
     /// The window an operator reads on a lasso, and its output's onset.
@@ -334,46 +418,42 @@ impl Converter<'_, '_> {
 
 /// The latest clock offset past a position whose state `formula` reads, its
 /// future windows all bounded.
+#[implements("FR-356-AC-5")]
 fn reach(formula: &Formula) -> Rational {
     let positive = |q: Rational| q.max(zero());
-    match formula {
-        Formula::Atom(_) => zero(),
-        Formula::Not(f) => reach(f),
-        Formula::Logic(_, a, b) => reach(a).max(reach(b)),
-        Formula::Unary {
-            window,
-            past,
-            operand,
-            ..
-        } => {
-            if *past {
-                positive(reach(operand).sub(&window.lower))
-            } else {
-                window
-                    .upper
-                    .clone()
-                    .unwrap_or_else(zero)
-                    .add(&reach(operand))
+    let mut done: Vec<Rational> = Vec::new();
+    for node in formula.post_order() {
+        let value = match node {
+            Formula::Atom(_) => zero(),
+            Formula::Not(_) => done.pop().expect("an operand"),
+            Formula::Logic(..) => {
+                let (b, a) = (done.pop().expect("right"), done.pop().expect("left"));
+                a.max(b)
             }
-        }
-        Formula::Binary {
-            window,
-            past,
-            left,
-            right,
-            ..
-        } => {
-            if *past {
-                reach(left).max(positive(reach(right).sub(&window.lower)))
-            } else {
-                window
-                    .upper
-                    .clone()
-                    .unwrap_or_else(zero)
-                    .add(&reach(left).max(reach(right)))
+            Formula::Unary { window, past, .. } => {
+                let operand = done.pop().expect("an operand");
+                if *past {
+                    positive(operand.sub(&window.lower))
+                } else {
+                    window.upper.clone().unwrap_or_else(zero).add(&operand)
+                }
             }
-        }
+            Formula::Binary { window, past, .. } => {
+                let (right, left) = (done.pop().expect("right"), done.pop().expect("left"));
+                if *past {
+                    left.max(positive(right.sub(&window.lower)))
+                } else {
+                    window
+                        .upper
+                        .clone()
+                        .unwrap_or_else(zero)
+                        .add(&left.max(right))
+                }
+            }
+        };
+        done.push(value);
     }
+    done.pop().expect("the root's reach")
 }
 
 /// One known segment of the claim's positions.
@@ -1085,51 +1165,45 @@ impl Claim<'_> {
     }
 }
 
+#[implements("FR-356-AC-5")]
 pub(super) fn signal_of(formula: &Formula, atoms: &[Signal], timeline: &Timeline) -> Signal {
-    match formula {
-        Formula::Atom(i) => atoms[*i].clone(),
-        Formula::Not(f) => Timeline::map(&signal_of(f, atoms, timeline), Tri::not),
-        Formula::Logic(op, a, b) => {
-            let (a, b) = (signal_of(a, atoms, timeline), signal_of(b, atoms, timeline));
-            timeline.combine(&a, &b, |a, b| match op {
-                LogicOp::And => a.and(b),
-                LogicOp::Or => a.or(b),
-                LogicOp::Implies => a.not().or(b),
-            })
-        }
-        Formula::Unary {
-            window,
-            past,
-            universal,
-            operand,
-        } => timeline.unary(
-            &signal_of(operand, atoms, timeline),
-            window,
-            *past,
-            *universal,
-        ),
-        Formula::Binary {
-            window,
-            past,
-            dual,
-            left,
-            right,
-        } => {
-            let (left, right) = (
-                signal_of(left, atoms, timeline),
-                signal_of(right, atoms, timeline),
-            );
-            if *dual {
-                let (left, right) = (
-                    Timeline::map(&left, Tri::not),
-                    Timeline::map(&right, Tri::not),
-                );
-                Timeline::map(&timeline.binary(&left, &right, window, *past), Tri::not)
-            } else {
-                timeline.binary(&left, &right, window, *past)
+    let mut done: Vec<Signal> = Vec::new();
+    for node in formula.post_order() {
+        let value = match node {
+            Formula::Atom(i) => atoms[*i].clone(),
+            Formula::Not(_) => Timeline::map(&done.pop().expect("an operand"), Tri::not),
+            Formula::Logic(op, ..) => {
+                let (b, a) = (done.pop().expect("right"), done.pop().expect("left"));
+                timeline.combine(&a, &b, |a, b| match op {
+                    LogicOp::And => a.and(b),
+                    LogicOp::Or => a.or(b),
+                    LogicOp::Implies => a.not().or(b),
+                })
             }
-        }
+            Formula::Unary {
+                window,
+                past,
+                universal,
+                ..
+            } => timeline.unary(&done.pop().expect("an operand"), window, *past, *universal),
+            Formula::Binary {
+                window, past, dual, ..
+            } => {
+                let (right, left) = (done.pop().expect("right"), done.pop().expect("left"));
+                if *dual {
+                    let (left, right) = (
+                        Timeline::map(&left, Tri::not),
+                        Timeline::map(&right, Tri::not),
+                    );
+                    Timeline::map(&timeline.binary(&left, &right, window, *past), Tri::not)
+                } else {
+                    timeline.binary(&left, &right, window, *past)
+                }
+            }
+        };
+        done.push(value);
     }
+    done.pop().expect("the root's signal")
 }
 
 /// One transition's enabledness at an instant of a dwell (FSpec FR-193
@@ -1158,13 +1232,18 @@ struct Quantified {
 }
 
 /// The conjuncts of `exp`, a tree of `and`.
+#[implements("FR-356-AC-5")]
 fn conjuncts(exp: Exp, out: &mut Vec<Exp>) {
-    match exp {
-        Exp::Logic(LogicOp::And, a, b) => {
-            conjuncts(*a, out);
-            conjuncts(*b, out);
+    let mut pending = vec![exp];
+    while let Some(mut node) = pending.pop() {
+        if let Exp::Logic(LogicOp::And, a, b) = &mut node {
+            let take = |child: &mut Box<Exp>| std::mem::replace(&mut **child, Exp::Boolean(false));
+            let (a, b) = (take(a), take(b));
+            pending.push(b);
+            pending.push(a);
+        } else {
+            out.push(node);
         }
-        other => out.push(other),
     }
 }
 
@@ -1334,14 +1413,14 @@ impl Enabled<'_> {
                 captures: &[],
                 activation: &before,
             };
-            let (satisfied, read) = section.exists(body, &env)?;
+            let (satisfied, read) = section.has_witness(body, &env)?;
             decisions.extend(projection(&read, &mut |work| section.charge_by(work))?);
             if !satisfied {
                 return Ok(false);
             }
         }
         for joint in &quantified.joint {
-            if !joint.exists(&env, at, decisions, &mut *self.meter)? {
+            if !joint.has_witness(&env, at, decisions, &mut *self.meter)? {
                 return Ok(false);
             }
         }
@@ -1464,9 +1543,9 @@ pub(super) fn replay(
     // Every mode the trace visits has a polynomial flow: the last state of a
     // trace without `end` is still dwelled in (FSpec FR-193 "Exact replay").
     let mut flows = BTreeMap::new();
-    for k in 0..=n {
+    for (mode, _) in &points.states[..=n] {
         meter.charge()?;
-        let mode = points.states[k].0;
+        let mode = *mode;
         if flows.contains_key(&mode) {
             continue;
         }
@@ -1718,5 +1797,58 @@ pub(super) mod probe {
             .collect::<Result<Vec<_>, _>>()
             .ok()?;
         Flow::of(rates).map(|flow| flow.solve(start))
+    }
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::super::deep::{and_chain, not_chain, on_small_stack, unary_chain, DEPTH};
+    use super::*;
+
+    /// TC-902: the reach, the signal, the conjuncts and the drop of 100,000
+    /// nested operators are read on a 512 KiB stack.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn reach_signal_and_conjuncts_of_deep_input_finish_on_a_small_stack() {
+        on_small_stack(|| {
+            let depth = i64::try_from(DEPTH).expect("the depth fits");
+            assert_eq!(reach(&not_chain(DEPTH)), zero());
+            assert_eq!(
+                reach(&unary_chain(DEPTH, false)),
+                Rational::from_integer(depth.into())
+            );
+            let timeline = Timeline {
+                spans: Vec::new(),
+                tail: None,
+            };
+            let atoms = vec![Signal::new()];
+            assert!(signal_of(&not_chain(DEPTH), &atoms, &timeline).is_empty());
+            let mut out = Vec::new();
+            conjuncts(and_chain(DEPTH), &mut out);
+            assert_eq!(out.len(), DEPTH + 1);
+        });
+    }
+
+    /// TC-902: a 100,000-deep claim formula converts, in atom order, on a
+    /// 512 KiB stack.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn converting_a_deep_claim_formula_finishes_on_a_small_stack() {
+        on_small_stack(|| {
+            let graph = super::super::tests::graph_for_class_walk();
+            let mut expander = Expander::new(&graph);
+            let mut meter = HybridReplayMeter::new(u64::MAX);
+            let mut formula = HybridFormula::Holds(fsl_semantics::check::HybridTerm::Boolean(true));
+            for _ in 0..DEPTH {
+                formula = HybridFormula::Not(Box::new(formula));
+            }
+            let mut converter = Converter::new(&mut expander, &mut meter);
+            let (converted, onset) = converter.convert(&formula).expect("the formula converts");
+            assert_eq!(onset, zero());
+            assert_eq!(converter.into_atoms().len(), 1);
+            assert_eq!(reach(&converted), zero());
+        });
     }
 }

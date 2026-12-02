@@ -226,8 +226,10 @@ fn worker_settings_change_only_their_own_counts() {
     ] {
         let actual =
             CallerLimits::from_operands([operand]).expect("a single worker setting is accepted");
-        let mut expected = CallerLimits::default();
-        expected.workers = workers;
+        let expected = CallerLimits {
+            workers,
+            ..CallerLimits::default()
+        };
         assert_eq!(actual, expected, "{operand}");
     }
     for name in [
@@ -302,4 +304,32 @@ fn version_accepts_exactly_its_documented_options() {
         let (exit, refusal) = version(&arguments);
         assert_eq!(exit, 20, "{arguments:?}: {refusal}");
     }
+}
+
+/// The CLI settings operation shares the task proof default and keeps quotas independent.
+#[test]
+#[trace("FR-255-AC-27", "FSpec-FR-461-AC-15")]
+fn task_proof_work_settings_preserve_default_equal_and_raised_values() {
+    let bound = |limits: &CallerLimits, setting| {
+        limits
+            .bounds()
+            .into_iter()
+            .find(|(name, _)| *name == setting)
+            .unwrap()
+            .1
+    };
+    let default = CallerLimits::from_operands([]).expect("defaults");
+    assert_eq!(bound(&default, Setting::ZoneCheckMaxCheckWork), 100_000);
+    assert_eq!(
+        bound(&default, Setting::PlanSearchMaxCheckWork),
+        100_000_000
+    );
+    for work in [100_000, 200_000, 100_000_000] {
+        let operand = format!("zone_check.max_check_work={work}");
+        let limits = CallerLimits::from_operands([operand.as_str()]).expect("positive work");
+        assert_eq!(bound(&limits, Setting::ZoneCheckMaxCheckWork), work);
+        assert_eq!(bound(&limits, Setting::PlanSearchMaxCheckWork), 100_000_000);
+    }
+    let refused = CallerLimits::from_operands(["zone_check.max_check_work=0"]).unwrap_err();
+    assert_eq!(refused.operand, "zone_check.max_check_work=0");
 }

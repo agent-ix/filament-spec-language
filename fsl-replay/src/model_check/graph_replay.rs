@@ -1,36 +1,49 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-170's state-graph evidence checks over the admitted `ModelSystem`.
 
-use std::collections::{BTreeMap, VecDeque};
+use fsl_semantics::check::ClockOp;
+use ix_trace_rs::implements;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     ModelSimState, ModelSimulationRequest, ModelSystem, PredicateReading, TerminalClass,
     TimedSystem,
 };
 use fsl_eval::simulation::{StateKey, TransitionSystem};
+use fsl_route::deadlock::ObligationKind;
 use fsl_semantics::check::{
-    CheckedStateGraphClaim, CheckedStatePredicate, PredicateRole, StateGraphForm,
+    CheckedHyperClause, CheckedStateGraphClaim, CheckedStatePredicate, HyperForm, PredicateRole,
+    StateGraphForm, TemporalProfile,
 };
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::zone_certificate::{
-    check_state_graph_certificate, CertificateItem, CertifiedItem, StateGraphCertificateDecision,
-    ZoneCertificateRequest,
+    check_state_graph_certificate, CertifiedItem, StateGraphCertificateDecision,
+    ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use crate::execute::{recompile_with_temporal_selections, request_limits, ReplayRefusal};
 use crate::model_check::counterexample::ModelStep;
+use crate::model_check::graph_evidence_read::{
+    invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
+};
 use crate::model_check::graph_settle::{GraphReplayResult, GraphReplaySettlement};
 use crate::model_check::identity::StateGraphIdentity;
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
-use crate::model_check::replay::ModelTraceSubject;
-use crate::model_check::replay::{fault, refused, ModelTraceRefusal};
-use crate::model_check::state_graph::{GraphEvidence, ModelPath, TrapClosure, WitnessPath};
+use crate::model_check::replay::{
+    fault, handoff_identities_refusal, handoff_join_refusal, refused, ModelTraceRefusal,
+};
+use crate::model_check::replay::{ModelTraceSubject, TimedReplay};
+use crate::model_check::state_graph::{
+    GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
+};
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{DisagreementCause, Verdict};
 use crate::witness::ReplaySource;
+use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
 
 /// Replay a model-graph evidence request through FR-120's `ModelSystem`.
@@ -79,6 +92,8 @@ pub fn replay_model_graph_with_cancel(
 
 /// [`replay_model_graph_with_temporal_selections`] with the caller's
 /// cancellation handle.
+#[implements("FR-170-AC-5", "FR-170-AC-7")]
+#[implements("FR-1051-AC-4")]
 pub fn replay_model_graph_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -91,7 +106,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         return Err(ReplayRefusal::WrongModelGraphSource);
     };
     let envelope = envelope.as_ref();
-    if request.obligation_identity() != envelope.obligation_identity() {
+    if request.obligation_identity() != envelope.claim_triple() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "obligation_identity",
         });
@@ -142,16 +157,9 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             claim,
             temporal_clock_selections,
             cancel,
-            caller.spine.package.emit(),
+            caller.spine.package.emit().with_read(caller.spine.imports),
         )
-        .map_err(|refusal| match refusal {
-            crate::model_check::identity::ClauseRootRefusal::Cancelled(cause) => {
-                ReplayRefusal::Cancelled(cause)
-            }
-            _ => ReplayRefusal::ModelGraphMismatch {
-                member: "claim_identity",
-            },
-        })?;
+        .map_err(claim_root_refusal)?;
         if identity.occurrence() != envelope.occurrence_key() {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
@@ -164,20 +172,23 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             clause,
             temporal_clock_selections,
             cancel,
-            caller.spine.package.emit(),
+            caller.spine.package.emit().with_read(caller.spine.imports),
         )
-        .map_err(|refusal| match refusal {
-            crate::model_check::identity::ClauseRootRefusal::Cancelled(cause) => {
-                ReplayRefusal::Cancelled(cause)
-            }
-            _ => ReplayRefusal::ModelGraphMismatch {
-                member: "claim_identity",
-            },
-        })?;
+        .map_err(claim_root_refusal)?;
         if identity.occurrence() != envelope.occurrence_key() {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
             });
+        }
+    }
+
+    // FSL FR-243: the integer-clock graph does not preserve these forms, so
+    // no evidence for one is read under digital-clock timing.
+    if let (Some(claim), Some(timing)) = (claim, subject.timed.as_ref()) {
+        if timing.digital {
+            if let Some(declined) = crate::NotDigitisable::of_state_graph(claim) {
+                return Err(refused(ModelTraceRefusal::NotDigitisable(declined)));
+            }
         }
     }
 
@@ -192,9 +203,53 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         observation: caller.observation,
         expansion: subject.expansion,
         meter: request.accounting_limits(),
-        emit: caller.spine.package.emit(),
+        emit: caller.spine.package.emit().with_read(caller.spine.imports),
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
+    // The kind is what the replay resolved, never a caller's say-so: a
+    // state-graph claim or a single-existential clause.
+    let expected_kind = if claim.is_some() {
+        ObligationKind::StateGraphAuthored(envelope.occurrence_key().clone())
+    } else {
+        ObligationKind::Authored(envelope.occurrence_key().clone())
+    };
+    admit_subject_part(envelope, &simulation, expected_kind)?;
+    if claim.is_some() {
+        admit_graph_reading(
+            !simulation.input.time_sources.is_empty(),
+            subject.timed.as_ref(),
+            envelope.zone_certificate().is_some(),
+        )?;
+    }
+    let timed_subject = !simulation.input.time_sources.is_empty();
+    let occurrences = OccurrenceTable::Source(package);
+    let evidence = match (claim, hyper_clause) {
+        (Some(claim), _) => read_graph_evidence(
+            envelope.family_payload(),
+            &state_graph_subject(
+                &system,
+                claim,
+                envelope.occurrence_key(),
+                timed_subject,
+                occurrences,
+            ),
+        )?,
+        (None, Some(clause)) => read_graph_evidence(
+            envelope.family_payload(),
+            &single_existential_subject(
+                &system,
+                clause,
+                envelope.occurrence_key(),
+                timed_subject,
+                occurrences,
+            )?,
+        )?,
+        (None, None) => {
+            return Err(ReplayRefusal::ModelGraphMismatch {
+                member: "claim_identity",
+            })
+        }
+    };
     let timed = subject
         .timed
         .as_ref()
@@ -212,10 +267,14 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
                 .ok_or(ReplayRefusal::ModelGraphMismatch {
                     member: "timed_subject",
                 })?;
-            let over = graph_over(&system, claim, envelope.family_payload())?;
-            let (_, decision) = check_state_graph_certificate(
+            let over = graph_over(&system, claim, &evidence)?;
+            let (verdict, decision) = check_state_graph_certificate(
                 ZoneCertificateRequest {
-                    simulation,
+                    subject: crate::checked_subject(&simulation, Vec::new()).ok_or(
+                        ReplayRefusal::ModelGraphMismatch {
+                            member: "zone_subject",
+                        },
+                    )?,
                     model: &reading.model,
                     max_clocks: reading.max_clocks,
                     item: CertifiedItem::StateGraph {
@@ -224,12 +283,6 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
                     },
                 },
                 &certificate.obligation,
-                |obligation| match &obligation.kind {
-                    fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence) => {
-                        CertificateItem::StateGraph(occurrence)
-                    }
-                    _ => CertificateItem::Other,
-                },
                 certificate,
                 crate::CertificateCheckLimits::default(),
                 cancel,
@@ -237,9 +290,15 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             .map_err(|_| ReplayRefusal::ModelGraphMismatch {
                 member: "zone_certificate",
             })?;
-            match decision {
-                Some(StateGraphCertificateDecision::Holds) => Some(true),
-                Some(StateGraphCertificateDecision::Violated) => Some(false),
+            match (verdict, decision) {
+                (_, Some(StateGraphCertificateDecision::Holds)) => Some(true),
+                (_, Some(StateGraphCertificateDecision::Violated)) => Some(false),
+                (ZoneCertificateVerdict::Rejected(rejection), None)
+                    if rejection.rule == crate::CertificateRule::PredicateUndefined
+                        && matches!(evidence, GraphEvidence::Undefined { .. }) =>
+                {
+                    None
+                }
                 _ => {
                     return Err(ReplayRefusal::ModelGraphMismatch {
                         member: "zone_certificate",
@@ -250,15 +309,19 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             (claim, subject.timed.as_ref(), timed.as_ref())
         {
             if timed_replay.digital {
-                Some(digital_state_graph_truth(
-                    &system,
-                    timed,
-                    claim,
-                    envelope.family_payload(),
-                    u64::try_from(model_limits.limits.max_states).unwrap_or(u64::MAX),
-                    u64::try_from(model_limits.limits.max_transitions).unwrap_or(u64::MAX),
-                    cancel,
-                )?)
+                if matches!(evidence, GraphEvidence::Undefined { .. }) {
+                    None
+                } else {
+                    Some(digital_state_graph_truth(
+                        &system,
+                        timed,
+                        claim,
+                        &evidence,
+                        u64::try_from(model_limits.limits.max_states).unwrap_or(u64::MAX),
+                        u64::try_from(model_limits.limits.max_transitions).unwrap_or(u64::MAX),
+                        cancel,
+                    )?)
+                }
             } else {
                 None
             }
@@ -272,7 +335,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             state_graph_truth,
             Loci::Source(package),
             claim,
-            envelope.family_payload(),
+            &evidence,
             model_limits.limits.max_states,
             model_limits.limits.max_transitions,
         )?
@@ -280,8 +343,10 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         super::graph_hyper::replay_evidence(
             &system,
             package,
+            Some(package),
+            None,
             clause,
-            envelope.family_payload(),
+            &evidence,
             model_limits.limits.max_states,
             model_limits.limits.max_transitions,
             model_limits.max_automaton_states,
@@ -311,6 +376,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
 ///
 /// [`ReplayRefusal`] as [`replay_model_graph`] refuses, and a fault when the
 /// bytes or supply the analysis admitted do not admit again.
+#[implements("FR-1051-AC-4")]
 pub fn replay_model_graph_from_package(
     wire: ReplayRequestWire,
     supply: crate::HandoffSupply<'_>,
@@ -323,7 +389,7 @@ pub fn replay_model_graph_from_package(
         return Err(ReplayRefusal::WrongModelGraphSource);
     };
     let envelope = envelope.as_ref();
-    if request.obligation_identity() != envelope.obligation_identity() {
+    if request.obligation_identity() != envelope.claim_triple() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "obligation_identity",
         });
@@ -355,10 +421,10 @@ pub fn replay_model_graph_from_package(
             .map(|artifact| artifact.bytes.len()),
     )?;
     let packages =
-        fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
+        fsl_semantics::model::intake::package_input_shared(request.byte_provision().package_documents())
             .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
-    let read_limits =
-        fsl_package::V2ReadLimits::bounded(crate::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+    // The request's own `i2.*` stage limits bound this read (FR-255).
+    let read_limits = caller.spine.imports;
     let mut budget = read_limits
         .native_join_limits()
         .budget()
@@ -370,7 +436,7 @@ pub fn replay_model_graph_from_package(
         &mut budget,
     )?;
     let identities = fsl_package::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
-        .map_err(|_| fault("handoff-identities-admit"))?;
+        .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
     let equality = supply
         .equality
         .map(|bytes| fsl_package::ReadEqualityRows::read(bytes, &admitted))
@@ -379,15 +445,17 @@ pub fn replay_model_graph_from_package(
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_dependency_artifacts(&dependencies, &mut budget)
         .and_then(|package| {
-            package.with_supply(
-                fsl_package::BareSupply {
-                    identities: &identities,
-                    equality: equality.as_ref(),
-                },
-                &mut budget,
-            )
+            package
+                .with_supply(
+                    fsl_package::BareSupply {
+                        identities: &identities,
+                        equality: equality.as_ref(),
+                    },
+                    &mut budget,
+                )
+                .map_err(fsl_package::DependencyJoinRefusal::from)
         })
-        .map_err(|_| fault("handoff-supply-joins"))?;
+        .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
     let input =
         fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, caller.spine.model)
             .map_err(|_| fault("package-route-input"))?;
@@ -410,9 +478,29 @@ pub fn replay_model_graph_from_package(
         observation: caller.observation,
         expansion: subject.expansion,
         meter: request.accounting_limits(),
-        emit: caller.spine.package.emit(),
+        emit: caller.spine.package.emit().with_read(caller.spine.imports),
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
+    admit_subject_part(
+        envelope,
+        &simulation,
+        ObligationKind::StateGraphAuthored(envelope.occurrence_key().clone()),
+    )?;
+    admit_graph_reading(
+        !input.input().time_sources.is_empty(),
+        subject.timed.as_ref(),
+        envelope.zone_certificate().is_some(),
+    )?;
+    let evidence = read_graph_evidence(
+        envelope.family_payload(),
+        &state_graph_subject(
+            &system,
+            &claim,
+            envelope.occurrence_key(),
+            !input.input().time_sources.is_empty(),
+            OccurrenceTable::Package(&input),
+        ),
+    )?;
     let timed = subject
         .timed
         .as_ref()
@@ -427,13 +515,8 @@ pub fn replay_model_graph_from_package(
             })
         })
         .transpose()?;
-    if timed.is_some() != !input.input().time_sources.is_empty()
-        || (timed.is_none() && envelope.zone_certificate().is_some())
-    {
-        return Err(ReplayRefusal::ModelGraphMismatch { member: "timing" });
-    }
     let state_graph_truth = if let Some(timing) = subject.timed.as_ref() {
-        let over = graph_over(&system, &claim, envelope.family_payload())?;
+        let over = graph_over(&system, &claim, &evidence)?;
         let certificate = envelope
             .zone_certificate()
             .ok_or(ReplayRefusal::ModelGraphMismatch {
@@ -441,7 +524,11 @@ pub fn replay_model_graph_from_package(
             })?;
         let (_, decision) = check_state_graph_certificate(
             ZoneCertificateRequest {
-                simulation,
+                subject: crate::checked_subject(&simulation, Vec::new()).ok_or(
+                    ReplayRefusal::ModelGraphMismatch {
+                        member: "zone_subject",
+                    },
+                )?,
                 model: &timing.model,
                 max_clocks: timing.max_clocks,
                 item: CertifiedItem::StateGraph {
@@ -450,12 +537,6 @@ pub fn replay_model_graph_from_package(
                 },
             },
             &certificate.obligation,
-            |obligation| match &obligation.kind {
-                fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence) => {
-                    CertificateItem::StateGraph(occurrence)
-                }
-                _ => CertificateItem::Other,
-            },
             certificate,
             crate::CertificateCheckLimits::default(),
             &Cancel::new(),
@@ -482,13 +563,132 @@ pub fn replay_model_graph_from_package(
         state_graph_truth,
         Loci::Package(&input),
         &claim,
-        envelope.family_payload(),
+        &evidence,
         model_limits.limits.max_states,
         model_limits.limits.max_transitions,
     )?))
 }
 
+/// The subject a state-graph claim's evidence document is read against.
+fn state_graph_subject<'a, 'p>(
+    system: &'a ModelSystem<'p>,
+    claim: &'a CheckedStateGraphClaim,
+    occurrence: &'a OccurrenceKey,
+    timed: bool,
+    occurrences: OccurrenceTable<'a>,
+) -> EvidenceSubject<'a, 'p> {
+    EvidenceSubject {
+        system,
+        form: EvidenceForm::StateGraph {
+            unique_path: matches!(claim.form(), StateGraphForm::UniquePath { .. }),
+            always_possible: matches!(claim.form(), StateGraphForm::AlwaysPossible { .. }),
+        },
+        claim: occurrence,
+        parameters: claim
+            .over()
+            .map(|over| (over.name.as_str(), over.object.clone()))
+            .into_iter()
+            .collect(),
+        timed,
+        occurrences,
+        operations: OperationIdentities::from_identity_texts(system.operation_identity_texts()),
+    }
+}
+
+/// The subject a single-existential `hyper` claim's evidence document is read
+/// against; any other form carries none.
+fn single_existential_subject<'a, 'p>(
+    system: &'a ModelSystem<'p>,
+    clause: &'a CheckedHyperClause,
+    occurrence: &'a OccurrenceKey,
+    timed: bool,
+    occurrences: OccurrenceTable<'a>,
+) -> Result<EvidenceSubject<'a, 'p>, ReplayRefusal> {
+    if clause.form() != Some(&HyperForm::SingleExistential) {
+        return Err(refused(ModelTraceRefusal::HyperShape {
+            reason: "names a hyper clause that is not HP-5",
+        }));
+    }
+    Ok(EvidenceSubject {
+        system,
+        form: EvidenceForm::SingleExistential {
+            temporal: clause.profile() != TemporalProfile::EventPositionFalseExtension,
+        },
+        claim: occurrence,
+        parameters: clause
+            .parameters()
+            .iter()
+            .map(|parameter| (parameter.name.as_str(), parameter.object.clone()))
+            .collect(),
+        timed,
+        occurrences,
+        operations: OperationIdentities::from_identity_texts(system.operation_identity_texts()),
+    })
+}
+
 pub(super) type Position = (ModelSimState, StateKey);
+
+/// A state-graph envelope's subject part names the claim's occurrence and the
+/// subject the replay rebuilds, so evidence over one subject is never read as
+/// evidence over another. The initial states, universes and packages are
+/// derived here from the replay's own input, apart from the producer's
+/// derivation (FR-1051); proof bounds are no replay input.
+#[implements("FR-170-AC-11")]
+fn admit_subject_part(
+    envelope: &GraphEvidenceEnvelope,
+    simulation: &ModelSimulationRequest<'_>,
+    expected: ObligationKind,
+) -> Result<(), ReplayRefusal> {
+    let part = envelope.subject_obligation();
+    let initial: BTreeSet<_> = simulation
+        .initial
+        .iter()
+        .map(|document| (document.authority.clone(), document.identity.clone()))
+        .collect();
+    let mut universes = BTreeMap::new();
+    for universe in &simulation.universes {
+        universes
+            .entry(universe.population.clone())
+            .or_insert_with(Vec::new)
+            .extend(universe.keys.iter().cloned());
+    }
+    let packages: BTreeSet<_> = simulation
+        .input
+        .model_selections
+        .iter()
+        .map(|selection| selection.identity.clone())
+        .collect();
+    if part.kind != expected
+        || *part.subject.initial_labels() != initial
+        || *part.subject.universes() != universes
+        || *part.subject.packages() != packages
+    {
+        return Err(ReplayRefusal::ModelGraphMismatch {
+            member: "obligation_identity",
+        });
+    }
+    Ok(())
+}
+
+/// FR-170 "Timed subject": the reading a state-graph claim is replayed with,
+/// from source and from package bytes. A timed subject is read with its
+/// clocks, and a zone reading with its certificate.
+#[implements("FR-170-AC-9")]
+fn admit_graph_reading(
+    timed_subject: bool,
+    reading: Option<&TimedReplay>,
+    certificate: bool,
+) -> Result<(), ReplayRefusal> {
+    if reading.is_some() != timed_subject || (!timed_subject && certificate) {
+        return Err(ReplayRefusal::ModelGraphMismatch { member: "timing" });
+    }
+    if reading.is_some_and(|reading| !reading.digital) && !certificate {
+        return Err(ReplayRefusal::ModelGraphMismatch {
+            member: "zone_certificate",
+        });
+    }
+    Ok(())
+}
 
 struct GraphPathReplay {
     positions: Vec<Position>,
@@ -501,13 +701,13 @@ struct GraphPathReplay {
     clippy::too_many_arguments,
     reason = "replay binds the subject, evidence, cancellation, and independent state and transition bounds"
 )]
-pub(super) fn replay_evidence(
+pub(super) fn replay_evidence<S>(
     system: &ModelSystem<'_>,
     timed: Option<&TimedSystem<'_, '_>>,
     state_graph_truth: Option<bool>,
     loci: Loci<'_>,
     claim: &CheckedStateGraphClaim,
-    evidence: &GraphEvidence,
+    evidence: &GraphEvidence<S>,
     max_states: usize,
     max_transitions: usize,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
@@ -532,13 +732,13 @@ pub(super) fn replay_evidence(
     clippy::too_many_arguments,
     reason = "replay binds the subject, evidence, cancellation, and independent state and transition bounds"
 )]
-fn replay_claim_evidence(
+fn replay_claim_evidence<S>(
     system: &ModelSystem<'_>,
     timed: Option<&TimedSystem<'_, '_>>,
     state_graph_truth: Option<bool>,
     loci: Loci<'_>,
     claim: &CheckedStateGraphClaim,
-    evidence: &GraphEvidence,
+    evidence: &GraphEvidence<S>,
     max_states: usize,
     max_transitions: usize,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
@@ -767,6 +967,35 @@ fn replay_claim_evidence(
     Ok(result(settlement, evaluated, closure_nodes, first_target))
 }
 
+/// FSpec FR-393 "Validation": an `undefined` arm's `transition` is one the
+/// subject tests at the stem's last state, enabled there or with a guard that
+/// has no value.
+#[implements("FSpec-FR-393-AC-5")]
+pub(super) fn admit_tested_transition(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    transition: &filament_semantic_value::model_transition::ModelTransition,
+) -> Result<(), ReplayRefusal> {
+    let expansion = system
+        .successors(state)
+        .map_err(|_| fault("state-graph-undefined-guard-expansion"))?;
+    let enabled = expansion
+        .successors
+        .iter()
+        .any(|(found, _)| found == transition);
+    let guarded = expansion
+        .findings
+        .iter()
+        .filter_map(|finding| finding.undefined_contract())
+        .any(|contract| contract.guard_of.as_ref() == Some(transition));
+    if enabled || guarded {
+        Ok(())
+    } else {
+        Err(invalid("/undefined/where/transition"))
+    }
+}
+
+#[implements("FR-170-AC-7", "FR-168-AC-16")]
 fn replay_claim_undefined(
     system: &ModelSystem<'_>,
     loci: Loci<'_>,
@@ -793,6 +1022,10 @@ fn replay_claim_undefined(
                 member: "undefined_locus",
             });
         };
+        let last = positions
+            .last()
+            .ok_or_else(|| fault("undefined-has-initial"))?;
+        admit_tested_transition(system, &last.0, transition)?;
         for (index, (state, _)) in positions.iter().enumerate() {
             let expansion = system
                 .successors(state)
@@ -804,7 +1037,7 @@ fn replay_claim_undefined(
                 .any(|contract| {
                     contract.clause == clause
                         && contract.guard_of.as_ref() == Some(transition)
-                        && contract.cause == undefined.cause
+                        && undefined.has_cause(&contract.cause)
                 });
             if matched {
                 return Ok(index + 1 == positions.len());
@@ -829,7 +1062,7 @@ fn replay_claim_undefined(
                     .terminal_class(state, has_successor)
                     .map_err(|_| fault("state-graph-undefined-terminal"))?
                 {
-                    if model == terminal && cause == undefined.cause {
+                    if model == terminal && undefined.has_cause(&cause) {
                         return Ok(index + 1 == positions.len());
                     }
                 }
@@ -838,13 +1071,16 @@ fn replay_claim_undefined(
                 locus_resolved = true;
                 match system.constraint_value(state, &constraint) {
                     Ok(fsl_eval::simulation::ConstraintValue::Undefined { cause, .. })
-                        if cause == undefined.cause =>
+                        if undefined.has_cause(&cause) =>
                     {
                         return Ok(index + 1 == positions.len());
                     }
                     Ok(fsl_eval::simulation::ConstraintValue::Undefined { .. })
                     | Ok(fsl_eval::simulation::ConstraintValue::Boundary) => return Ok(false),
                     Ok(fsl_eval::simulation::ConstraintValue::Holds) => {}
+                    Ok(fsl_eval::simulation::ConstraintValue::FamilyIncomplete(cause)) => {
+                        return Err(ReplayRefusal::FamilyIncomplete(cause));
+                    }
                     Err(_) => return Err(fault("state-graph-undefined-constraint")),
                 }
             }
@@ -865,7 +1101,7 @@ fn replay_claim_undefined(
                 read_predicate(system, predicate, state, over)?
             {
                 return Ok(index + 1 == positions.len()
-                    && cause == undefined.cause
+                    && undefined.has_cause(&cause)
                     && location == undefined.locus);
             }
         }
@@ -873,35 +1109,27 @@ fn replay_claim_undefined(
     Ok(false)
 }
 
-fn evidence_over(evidence: &GraphEvidence) -> Option<&fsl_eval::model_subject::ModelInstance> {
-    match evidence {
-        GraphEvidence::Witness { over, .. }
-        | GraphEvidence::Trap { over, .. }
-        | GraphEvidence::PathPair { over, .. }
-        | GraphEvidence::Undefined { over, .. } => over.as_ref(),
-    }
-}
-
-fn graph_over(
+fn graph_over<S>(
     system: &ModelSystem<'_>,
     claim: &CheckedStateGraphClaim,
-    evidence: &GraphEvidence,
+    evidence: &GraphEvidence<S>,
 ) -> Result<Option<ObjectReference>, ReplayRefusal> {
-    match (claim.over(), evidence_over(evidence)) {
-        (None, None) => Ok(None),
-        (Some(parameter), Some(instance)) => {
-            let model_instance = system
-                .instances(&filament_exact::ValueType::Reference(
-                    parameter.object.clone(),
-                ))
-                .map_err(|_| refused(ModelTraceRefusal::OverBinding))?
-                .into_iter()
+    match (claim.over(), evidence.over()) {
+        (None, []) => Ok(None),
+        (Some(parameter), [instance]) => {
+            let admitted = super::replay::claim_instances_for_replay(
+                system,
+                &filament_exact::ValueType::Reference(parameter.object.clone()),
+            )?;
+            let model_instance = admitted
+                .as_slice()
+                .iter()
                 .find(|candidate| {
                     candidate.population == instance.population && candidate.key == instance.key
                 })
                 .ok_or_else(|| refused(ModelTraceRefusal::OverBinding))?;
             system
-                .bound_reference(parameter.object.clone(), &model_instance)
+                .written_reference(parameter.object.clone(), model_instance)
                 .map(Some)
                 .map_err(|_| fault("state-graph-over-reference"))
         }
@@ -909,15 +1137,25 @@ fn graph_over(
     }
 }
 
-fn digital_state_graph_truth(
+#[implements("FR-170-AC-10")]
+fn digital_state_graph_truth<S>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedStateGraphClaim,
-    evidence: &GraphEvidence,
+    evidence: &GraphEvidence<S>,
     max_states: u64,
     max_transitions: u64,
     cancel: &Cancel,
 ) -> Result<bool, ReplayRefusal> {
+    // The integer grid stands for dense time only over a closed subject.
+    if crate::probability_certificate::clock_constraints(timed)
+        .iter()
+        .any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
+    {
+        return Err(ReplayRefusal::ModelGraphMismatch {
+            member: "digital_subject",
+        });
+    }
     let graph = crate::explore_digital_state_graph(timed, max_states, max_transitions, cancel)
         .map_err(|_| ReplayRefusal::ModelGraphMismatch {
             member: "digital_state_graph",
@@ -951,25 +1189,16 @@ fn digital_state_graph_truth(
             })
             .collect::<Result<Vec<_>, _>>()
     };
-    let (source, target) = match claim.form() {
-        StateGraphForm::Possible { target } => (None, target),
-        StateGraphForm::AlwaysPossible { from, target } => (Some(from), target),
-        StateGraphForm::UniquePath { from, to } => (Some(from), to),
+    // The only form read here: the others are refused before replay (FR-243).
+    let StateGraphForm::Possible { target } = claim.form() else {
+        return Err(ReplayRefusal::ModelGraphMismatch { member: "timing" });
     };
     let target_values = read_values(target)?;
     let reaches_target = digital_predecessors(&graph, &target_values);
-    if let Some(source) = source {
-        let source_values = read_values(source)?;
-        Ok(source_values
-            .iter()
-            .zip(&reaches_target)
-            .all(|(is_source, reaches)| !is_source || *reaches))
-    } else {
-        Ok(graph
-            .initials
-            .iter()
-            .all(|initial| reaches_target[*initial]))
-    }
+    Ok(graph
+        .initials
+        .iter()
+        .all(|initial| reaches_target[*initial]))
 }
 
 fn digital_predecessors(graph: &crate::DigitalStateGraph, target: &[bool]) -> Vec<bool> {
@@ -1219,7 +1448,10 @@ fn replay_steps(
     steps: &[ModelStep],
 ) -> Result<Vec<Position>, ReplayRefusal> {
     let (bytes, _) = system
-        .state_key(&start)
+        .state_key(
+            &start,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| fault("state-graph-state-key"))?;
     let key = StateKey::from_canonical_bytes(bytes);
     let mut positions = vec![(start, key)];
@@ -1243,7 +1475,10 @@ fn replay_steps(
             }
             enabled = true;
             let (bytes, _) = system
-                .state_key(&next)
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| fault("state-graph-state-key"))?;
             let key = StateKey::from_canonical_bytes(bytes);
             reached.push(key.clone());
@@ -1319,7 +1554,10 @@ fn explore_closure(
     evaluated: &mut Vec<(PredicateRole, bool)>,
 ) -> Result<(u64, Option<StateKey>, Option<ReachedLimit>), ReplayRefusal> {
     let (bytes, _) = system
-        .state_key(initial)
+        .state_key(
+            initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| fault("state-graph-state-key"))?;
     let key = StateKey::from_canonical_bytes(bytes);
     let mut seen = BTreeMap::from([(key.clone(), initial.clone())]);
@@ -1355,7 +1593,10 @@ fn explore_closure(
                 ));
             }
             let (bytes, _) = system
-                .state_key(&next)
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| fault("state-graph-state-key"))?;
             let key = StateKey::from_canonical_bytes(bytes);
             let transition_key = system
@@ -1419,12 +1660,13 @@ pub(super) enum Loci<'a> {
 }
 
 impl Loci<'_> {
-    /// The name of the state clause whose body is at `locus`; only an
-    /// `invariant` when `invariant` is set.
+    /// The name of the state clause whose body is at `locus`; only a state
+    /// constraint, a `constraint` clause (FR-158), when `constraint` is set.
+    #[implements("FR-170-AC-7")]
     fn state_clause_at(
         self,
         locus: &filament_semantic_value::location::ExpressionLocation,
-        invariant: bool,
+        constraint: bool,
     ) -> Option<String> {
         match self {
             Self::Source(package) => package
@@ -1433,11 +1675,15 @@ impl Loci<'_> {
                 .iter()
                 .find(|clause| {
                     clause.body().location() == locus
-                        && (!invariant || clause.kind() == fsl_forms::StateClauseKind::Invariant)
+                        && (!constraint
+                            || clause.kind()
+                                == filament_semantic_value::temporal::StateClauseKind::Constraint)
                 })
                 .map(|clause| clause.name().to_owned()),
             Self::Package(input) => input.state_clauses().iter().find_map(|entry| {
-                if invariant && !entry.invariant {
+                // A constraint is the one clause that is neither an invariant
+                // nor an operation's, as the model system resolves it.
+                if constraint && (entry.invariant || entry.operation.is_some()) {
                     return None;
                 }
                 let body = input
@@ -1467,5 +1713,53 @@ impl Loci<'_> {
         input
             .terminal_at(locus)
             .map_err(|_| fault("state-graph-undefined-terminal-resolution"))
+    }
+}
+
+/// The replay refusal of a claim-root read that did not resolve: a
+/// cancellation stays one, a reached request `i2.*` limit refuses as that
+/// stage limit naming its setting, bound and actual (FR-255 Behavior 1), and
+/// anything else is a claim-identity mismatch.
+fn claim_root_refusal(refusal: crate::model_check::identity::ClauseRootRefusal) -> ReplayRefusal {
+    use crate::model_check::identity::ClauseRootRefusal;
+    match refusal {
+        ClauseRootRefusal::Cancelled(cause) => ReplayRefusal::Cancelled(cause),
+        ClauseRootRefusal::Limit(limit) => ReplayRefusal::Recompile {
+            refusal: Box::new(crate::CompileRefusal::Limit(limit)),
+            pointer: None,
+        },
+        _ => ReplayRefusal::ModelGraphMismatch {
+            member: "claim_identity",
+        },
+    }
+}
+
+#[cfg(test)]
+mod claim_root_refusal_tests {
+    use super::*;
+    use crate::model_check::identity::ClauseRootRefusal;
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::Setting;
+    use ix_trace_rs::trace;
+
+    /// FR-255-AC-1: a claim-root read one byte under the request's
+    /// `i2.input_bytes` refuses the replay as that stage limit, naming the
+    /// setting, the bound and the size reached.
+    #[trace("TC-3242", "FR-255-AC-1")]
+    #[test]
+    fn a_reached_i2_limit_refuses_the_replay_naming_setting_bound_and_actual() {
+        let limit = LimitExceeded::new(Setting::I2InputBytes, 999, 1_000);
+        let ReplayRefusal::Recompile { refusal, pointer } =
+            claim_root_refusal(ClauseRootRefusal::Limit(limit))
+        else {
+            panic!("a stage-limit refusal");
+        };
+        assert_eq!(pointer, None);
+        let crate::CompileRefusal::Limit(named) = *refusal else {
+            panic!("a limit refusal");
+        };
+        assert_eq!(named.setting(), Setting::I2InputBytes);
+        assert_eq!(named.configured_bound(), 999);
+        assert_eq!(named.actual(), 1_000);
     }
 }

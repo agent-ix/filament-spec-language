@@ -4,7 +4,7 @@
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::checked_v2::{CheckedTimedModel, read_checked_package_v2};
+use crate::checked_v2::{read_checked_package_v2, CheckedTimedModel};
 use filament_contract_model::CheckedPackageEvidence;
 use filament_semantic_value::checking::CheckMode;
 
@@ -102,11 +102,9 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
     let wire = wire(&emission);
     let unit_structural_node = serde_json::to_value(&unit_row.structural_node)
         .expect("the selected unit row has a wire structural id");
-    assert!(
-        nodes(&wire)
-            .iter()
-            .any(|node| node["node_id"] == unit_structural_node)
-    );
+    assert!(nodes(&wire)
+        .iter()
+        .any(|node| node["node_id"] == unit_structural_node));
     assert!(
         nodes(&wire)
             .iter()
@@ -784,4 +782,66 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
         Some("/requirement_items"),
         "{refusal:?}"
     );
+}
+
+/// Design 10c, `declared_unit_of` and the T5 unit literal (F7): a declared
+/// unit node reads as the quantity of its producer-issued `DeclaredUnit`
+/// identity row on the reader route and the literal route alike, and, with no
+/// row to select, as the unit its own structural key declares, which is the
+/// same unit.
+#[test]
+fn a_declared_unit_reads_alike_on_the_reader_and_literal_routes() {
+    use crate::reader_protocol_projection::route_types_of;
+    use filament_exact::ValueType;
+
+    let document = package_units_document();
+    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let unit = config_version_unit::unit_text().replace(
+        "profile v = \"filament.model.complete/v1\";\n",
+        "profile v = \"filament.model.complete/v1\";\nprofile t = \"filament.temporal.complete/v1\";\n",
+    );
+    let unit = format!("{unit}time Config dense unit Config::ms;\n");
+    let graph = assemble_with_models(unit.as_bytes(), &packages)
+        .unwrap()
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap();
+    let emission = emit_checked(&CheckedPackage::link(graph)).unwrap();
+    let mut evidence = emission.evidence().clone();
+    evidence
+        .insert_domain_package_document(package_identity(&document), document)
+        .unwrap();
+    let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) =
+        filament_contract_model::CheckedPackageV2::read(
+            emission.package().bytes(),
+            filament_contract_model::CheckedPackageReadLimits::bounded(),
+            &evidence,
+        )
+    else {
+        panic!("the genuine unit package admits");
+    };
+    let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    let rows = emission.identity_rows(&package, &mut budget).unwrap();
+    let (declaration, declared) = rows
+        .declarations()
+        .iter()
+        .find_map(|row| match &row.exact_identity {
+            filament_contract_model::SelectedExactIdentity::DeclaredUnit(unit) => {
+                Some((row.structural_node.clone(), unit.clone()))
+            }
+            _ => None,
+        })
+        .expect("a producer-issued declared unit row");
+    let selected = rows.selected(&package, &mut budget).unwrap();
+    let expected = ValueType::Quantity(declared);
+
+    let read = route_types_of(&package, &emission, selected, &declaration);
+    assert_eq!(read.declared, Some(expected.clone()));
+    assert_eq!(read.literal, Some(expected.clone()));
+    let read = route_types_of(&package, &emission, Default::default(), &declaration);
+    assert_eq!(read.declared, Some(expected.clone()));
+    assert_eq!(read.literal, Some(expected));
 }

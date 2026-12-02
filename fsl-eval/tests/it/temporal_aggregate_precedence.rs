@@ -14,6 +14,7 @@
 //! evaluate. The window, `min_count` and threshold comparison, the
 //! insufficient-data report and its precedence are the evaluator's.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Meter, Rational, Undefined};
 use filament_semantic_value::catalog::Category;
 use fsl_eval::temporal::{
@@ -21,7 +22,7 @@ use fsl_eval::temporal::{
     SampledWindow, TemporalLetters, TemporalOutcome, TemporalPosition, TemporalTrace,
     UndefinedCause, UndefinedEvaluation, WindowTrace, DEFAULT_MAX_WINDOW_VALUES,
 };
-use fsl_semantics::check::{FormulaNode, FormulaNodeId, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::{FormulaNode, SCALAR_LIMITS_UNLIMITED};
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, Fixture, EVENT};
@@ -85,7 +86,13 @@ impl TemporalLetters for Counters<'_> {
     ) -> Result<AtomReading, LetterStop> {
         let at = usize::try_from(position.index()).expect("a small position");
         let level = self.levels[at];
-        match self.fixture.clause.formula().nodes().get(atom.index()) {
+        match self
+            .fixture
+            .source_clause
+            .formula()
+            .nodes()
+            .get(atom.index())
+        {
             Some(FormulaNode::Holds { span }) => {
                 let source = &self.fixture.text[span.start..span.end];
                 let inner = source
@@ -98,7 +105,7 @@ impl TemporalLetters for Counters<'_> {
                 let source = &self.fixture.text[span.start..span.end];
                 let checked = self
                     .fixture
-                    .clause
+                    .source_clause
                     .aggregates()
                     .get(&atom.index())
                     .expect("the aggregate atom has its checked term");
@@ -193,7 +200,8 @@ fn assert_insufficient(
     };
     assert_eq!(short.at, TemporalPosition::new(at));
     assert_eq!(short.data, InsufficientData { count, min_count });
-    let Some(FormulaNode::Aggregate { span }) = fx.clause.formula().nodes().get(short.atom.index())
+    let Some(FormulaNode::Aggregate { span }) =
+        fx.source_clause.formula().nodes().get(short.atom.index())
     else {
         panic!("the short atom is the aggregate node");
     };

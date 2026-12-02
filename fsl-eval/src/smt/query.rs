@@ -22,23 +22,23 @@ use std::ops::Not;
 use filament_exact::Integer;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_package::PackageTerminalDeclaration;
-use fsl_semantics::check::{
+use fsl_semantics::model::clause_observation::Observation;
+use fsl_semantics::source::{
     Activation, CheckedNode, CheckedTemporalClause, FormulaNodeId, TemporalClauseNode,
     TemporalProfile,
 };
-use fsl_semantics::model::clause_observation::Observation;
 
-use crate::automaton::{BoundedKind, bounded_shape, closure_shape, invariant_atom};
+use crate::automaton::{bounded_shape, closure_shape, invariant_atom, BoundedKind};
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
-use crate::smt::SmtEncodingLimits;
 use crate::smt::expression::{Reader, Sym, Views};
 use crate::smt::layout::{StateCopy, StateLayout, StateRef};
 use crate::smt::monitor::MonitorTable;
 use crate::smt::relation::{
-    Application, CopyFacts, StepRelation, applications, check_domains, count_applications,
+    applications, check_domains, count_applications, Application, CopyFacts, StepRelation,
 };
 use crate::smt::script::{Script, Sort, Term};
+use crate::smt::SmtEncodingLimits;
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal, SmtQueryKind};
 
 // A known false object settles the conjunction even if another object's
@@ -60,7 +60,7 @@ fn terminal_conjunction(readings: impl IntoIterator<Item = (Term, Term)>) -> (Te
 
 #[cfg(test)]
 mod terminal_tests {
-    use super::{Term, terminal_conjunction};
+    use super::{terminal_conjunction, Term};
     use ix_trace_rs::trace;
 
     #[trace("TC-519", "FR-124-AC-8", "FR-124-AC-10")]
@@ -136,10 +136,9 @@ impl Atoms<'_, '_> {
         instance: usize,
         copy: &StateCopy,
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
-        let (condition, _): (CheckedNode<'_>, usize) = self
-            .node
-            .condition(atom)
-            .ok_or(SmtEncodingRefusal::fault("an atom with no condition"))?;
+        let (condition, _): (CheckedNode<'_>, usize) =
+            fsl_semantics::source::temporal_condition(self.node, atom.index())
+                .ok_or(SmtEncodingRefusal::fault("an atom with no condition"))?;
         let views = Views::of(StateRef::Copy(copy.clone()));
         Reader::new(
             self.layout,
@@ -321,6 +320,7 @@ pub fn encode_smt_query(
     let mut bounded = None;
     let mut monitor = None;
     if let Some(clause) = clause {
+        let evaluator_clause = clause.evaluator_view();
         // Row 1: item-form.
         let form = clause.property_form().ok_or(Refusal::ItemForm {
             form: "a clause with no recorded property form",
@@ -333,14 +333,23 @@ pub fn encode_smt_query(
         }
         if form == PropertyForm::BoundedMltl {
             let shape = match clause.activation() {
-                Activation::Origin => bounded_shape(clause),
-                Activation::Each { guarded: true } => closure_shape(clause)
+                Activation::Origin => bounded_shape(&evaluator_clause),
+                Activation::Each { .. } => closure_shape(&evaluator_clause)
                     .filter(|(kind, _, _)| matches!(kind, BoundedKind::Eventually)),
-                Activation::Each { guarded: false } => None,
             };
-            bounded = Some(shape.ok_or(Refusal::ItemForm {
-                form: "a TP-2 clause other than a bounded `always` or `eventually` of one state predicate",
-            })?);
+            bounded = Some(
+                shape
+                    .map(|(kind, upper, atom)| {
+                        (
+                            kind,
+                            upper,
+                            FormulaNodeId::from_arena_index(atom.index()),
+                        )
+                    })
+                    .ok_or(Refusal::ItemForm {
+                        form: "a TP-2 clause other than a bounded `always` or `eventually` of one state predicate",
+                    })?,
+            );
         }
         // A TP-1, TP-3 or deadlock-freedom item binds infinite-trace; only a
         // TP-2 item binds false-extension (FR-315 "Internal faults").
@@ -350,7 +359,7 @@ pub fn encode_smt_query(
             ));
         }
         if bounded.is_none() || clause.activation() != Activation::Origin {
-            let invariant = invariant_atom(clause);
+            let invariant = invariant_atom(&evaluator_clause);
             if form == PropertyForm::ReachableInvariant
                 && clause.activation() == Activation::Origin
                 && invariant.is_none()
@@ -358,8 +367,11 @@ pub fn encode_smt_query(
                 return Err(SmtEncodingRefusal::fault("a TP-1 item holds its one atom"));
             }
             if clause.activation() != Activation::Origin || invariant.is_none() {
-                let table =
-                    MonitorTable::of(clause, limits.max_monitor_atoms, limits.max_monitor_states);
+                let table = MonitorTable::of(
+                    &evaluator_clause,
+                    limits.max_monitor_atoms,
+                    limits.max_monitor_states,
+                );
                 if let Err(refusal @ SmtEncodingRefusal::Refused(Refusal::ItemTranslation(_))) =
                     &table
                 {
@@ -415,14 +427,30 @@ pub fn encode_smt_query(
     }
     // Only a TP-2 item is read past the end of a finite behaviour.
     let infinite = bounded.is_none();
-    // Rows 4 to 8: the subject.
+    // Row 4: the subject's admission.
     let system = ModelSystem::new(subject.simulation.clone())
         .map_err(|failure| Refusal::SubjectAdmission(Box::new(failure)))?;
+    // Rows 5 to 8: FR-125's instancing outcomes in its order, from the one
+    // `claim_instances`, before the subject rows that follow them.
+    let claimed = match clause {
+        Some(clause) => {
+            if !matches!(&clause.over().1, filament_exact::ValueType::Reference(_)) {
+                return Err(fault("an `over` that is no reference"));
+            }
+            Some(
+                system
+                    .claim_instances(&clause.over().1)
+                    .map_err(Refusal::from)?,
+            )
+        }
+        None => None,
+    };
+    // Rows 9 to 13: the subject.
     let symbolic = system.symbolic()?;
     let layout = StateLayout::of(&symbolic)?;
-    // Row 9: parameter-domain.
+    // Row 12: parameter-domain.
     check_domains(&symbolic)?;
-    // Row 10: field-domain. The copy-0 reading expands what the query
+    // Row 13: field-domain. The copy-0 reading expands what the query
     // expands, so it finds the refusal before the rows after it.
     let expands = !infinite || clause.is_none();
     let mut apps = None;
@@ -444,21 +472,15 @@ pub fn encode_smt_query(
         apps = Some(built);
     }
 
-    // Rows 11 to 14: the instances.
+    // Row 14: the instances' types.
     let mut instances = Vec::new();
     let mut node = None;
-    if let Some(clause) = clause {
+    if let (Some(clause), Some(found)) = (clause, &claimed) {
         let over = match &clause.over().1 {
             filament_exact::ValueType::Reference(over) => over.clone(),
             _ => return Err(fault("an `over` that is no reference")),
         };
-        let found = system
-            .instances(&clause.over().1)
-            .map_err(Refusal::RequiresBound)?;
-        if found.is_empty() {
-            return Err(Refusal::NoInstance.into());
-        }
-        for instance in &found {
+        for instance in found.as_slice() {
             let position = symbolic
                 .objects
                 .iter()
@@ -524,11 +546,16 @@ pub fn encode_smt_query(
             table: table?,
             indexed: clause.activation() != Activation::Origin || instances.len() > 1,
         },
-        (Some(clause), None) => match (bounded, invariant_atom(clause)) {
-            (Some((shape, upper, atom)), _) => Property::Bounded(shape, upper, atom),
-            (None, Some(atom)) => Property::Invariant(atom),
-            (None, None) => return Err(fault("an item with no property")),
-        },
+        (Some(clause), None) => {
+            let evaluator_clause = clause.evaluator_view();
+            match (bounded, invariant_atom(&evaluator_clause)) {
+                (Some((shape, upper, atom)), _) => Property::Bounded(shape, upper, atom),
+                (None, Some(atom)) => {
+                    Property::Invariant(FormulaNodeId::from_arena_index(atom.index()))
+                }
+                (None, None) => return Err(fault("an item with no property")),
+            }
+        }
     };
     let (Some(apps), Some(first)) = (apps, first) else {
         return Err(fault("applications read before their count"));
@@ -831,7 +858,11 @@ impl Query<'_, '_> {
                     letter.push(self.guard(instance, position)?.0);
                 }
                 for atom in table.atoms() {
-                    letter.push(self.letter_atom(*atom, instance, position)?);
+                    letter.push(self.letter_atom(
+                        FormulaNodeId::from_arena_index(atom.index()),
+                        instance,
+                        position,
+                    )?);
                 }
                 for step in table.moves() {
                     let reads = if table.end_letter() == Some(step.letter) {
@@ -1020,7 +1051,14 @@ impl Query<'_, '_> {
                             disjuncts.push(self.live(position, defined.not()));
                         }
                         for atom in table.atoms() {
-                            let failure = self.atom(*atom, instance, position)?.1.not();
+                            let failure = self
+                                .atom(
+                                    FormulaNodeId::from_arena_index(atom.index()),
+                                    instance,
+                                    position,
+                                )?
+                                .1
+                                .not();
                             disjuncts.push(self.live(position, failure));
                         }
                     }

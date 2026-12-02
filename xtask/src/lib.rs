@@ -13,21 +13,26 @@
 
 pub mod canonical_types;
 pub mod checked_input;
+pub mod clean_clone;
 pub mod conformance;
 pub mod consumer_facades;
 pub mod definition_scan;
 pub mod error;
+pub mod evaluator_imports;
 pub mod examples_check;
 pub mod facade_tests;
 pub mod feature_scope;
 pub mod import_graph;
+pub mod limit_literals;
 pub mod merge_gate_recipe;
+pub mod parity;
 pub mod pin_check;
 pub mod published_fspec;
 pub mod qualification;
 pub use qualification::backend_agreement;
 pub mod qualify;
 pub mod refinement;
+pub mod release;
 pub mod route_lint;
 pub mod seam_probe;
 pub mod string_edge;

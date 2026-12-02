@@ -48,7 +48,8 @@
 //! package's signatures are known, and the clause is emitted as FR-337's
 //! v2 temporal clause node.
 
-use fsl_foundation::source::node_table::{DebugTable, DebugWith, NodeKeyDebug, standalone};
+use crate::check::Edge;
+use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
@@ -57,6 +58,7 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use filament_exact::{Integer, Rational, ValueType};
+use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper, TimedInterval};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation, PropertyForm,
@@ -64,30 +66,29 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::selection::DefinitionRef;
+use filament_semantic_value::temporal::{TemporalNodeId, TemporalOperator};
 use fsl_forms::{
-    ActivationForm, FairnessConstraintForm, FairnessGranularity as FormGranularity,
-    FairnessKind as FormKind, IntervalForm, IntervalUpper, OperatorInterval, ParameterForm,
-    TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm, TemporalNodeId, TemporalOperator,
+    ActivationForm, FairnessConstraintForm, IntervalForm, IntervalUpper, OperatorInterval,
+    ParameterForm, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm,
 };
-use fsl_foundation::bound::{
-    DomainKey, DomainKind, IntervalKey, TemporalInterval, TemporalUpper, TimedInterval,
-    TimedIntervalKey,
-};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{IntervalKey, TimedIntervalKey};
 use fsl_foundation::diagnostic::{LimitExceeded, Locus, StageFailure, Staged};
-use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::{Setting, Span};
+use ix_trace_rs::implements;
 
-use super::Scope;
 use super::check::SourceScope;
 use super::lowering::AdmittedModel;
 use super::profile::TemporalProfile;
-use super::refusal::{CheckCause, CheckRefusal, TemporalCause, TimeUnitCause};
-use super::state_clause::{PopulationDomain, populations_overlapping};
+use super::refusal::{CheckCause, SemanticCheckRefusal, TemporalCause, TimeUnitCause};
+use super::state_clause::{populations_overlapping, PopulationDomain};
+use super::Scope;
 use crate::check::Capability;
+use crate::family::requirements::{classify_domains, ClassifyFailure};
 use crate::family::requirements::{ClaimExtent, Requirements, UnsupportedItem};
-use crate::family::requirements::{ClassifyFailure, classify_domains};
 use crate::family::{CheckContext, CheckOutcome, FamilyContract};
 use crate::model::operation::OperationLookup;
 
@@ -234,6 +235,55 @@ pub enum CheckedInterval {
     Steps(TemporalInterval),
     /// A timed interval in the clause binding's time unit.
     Timed(TimedInterval),
+}
+
+fn evaluator_interval(
+    interval: &CheckedInterval,
+) -> filament_checked::model::temporal::CheckedInterval {
+    use filament_semantic_value::bound::{
+        TemporalUpper as EvaluatorUpper, TimedInterval as EvaluatorTimedInterval,
+    };
+
+    match interval {
+        CheckedInterval::Steps(steps) => {
+            let upper = match steps.upper() {
+                TemporalUpper::Finite(value) => EvaluatorUpper::Finite(value),
+                TemporalUpper::Open => EvaluatorUpper::Open,
+            };
+            let steps = filament_semantic_value::bound::TemporalInterval::new(steps.lower(), upper)
+                .expect("checked FSL temporal interval remains valid in evaluator representation");
+            filament_checked::model::temporal::CheckedInterval::Steps(steps)
+        }
+        CheckedInterval::Timed(timed) => {
+            let timed = match timed.upper() {
+                Some(upper) => EvaluatorTimedInterval::new(
+                    timed.lower().clone(),
+                    timed.lower_closed(),
+                    upper.clone(),
+                    timed.upper_closed(),
+                ),
+                None => {
+                    EvaluatorTimedInterval::unbounded(timed.lower().clone(), timed.lower_closed())
+                }
+            }
+            .expect("checked FSL timed interval remains valid in evaluator representation");
+            filament_checked::model::temporal::CheckedInterval::Timed(timed)
+        }
+    }
+}
+
+fn evaluator_domain_kind(kind: DomainKind) -> filament_semantic_value::bound::DomainKind {
+    use filament_semantic_value::bound::DomainKind as EvaluatorDomainKind;
+
+    match kind {
+        DomainKind::Collection => EvaluatorDomainKind::Collection,
+        DomainKind::Population => EvaluatorDomainKind::Population,
+        DomainKind::Integer => EvaluatorDomainKind::Integer,
+        DomainKind::Recursive => EvaluatorDomainKind::Recursive,
+        DomainKind::Loop => EvaluatorDomainKind::Loop,
+        DomainKind::InfiniteTrace => EvaluatorDomainKind::InfiniteTrace,
+        DomainKind::Quantity => EvaluatorDomainKind::Quantity,
+    }
 }
 
 /// One temporal operator of a checked formula.
@@ -447,6 +497,78 @@ pub struct CheckedFormula {
 }
 
 impl CheckedFormula {
+    /// Build the source-free formula consumed by evaluator model views.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::temporal::CheckedFormula {
+        use filament_checked::model::temporal::FormulaNode as EvaluatorFormulaNode;
+
+        let id = |node: FormulaNodeId| {
+            filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())
+        };
+        let nodes = self
+            .nodes
+            .iter()
+            .map(|node| match node {
+                FormulaNode::Constant(value) => EvaluatorFormulaNode::Constant(*value),
+                FormulaNode::Holds { .. } => EvaluatorFormulaNode::Holds,
+                FormulaNode::Aggregate { .. } => EvaluatorFormulaNode::Aggregate,
+                FormulaNode::Not(operand) => EvaluatorFormulaNode::Not(id(*operand)),
+                FormulaNode::And(left, right) => EvaluatorFormulaNode::And(id(*left), id(*right)),
+                FormulaNode::Or(left, right) => EvaluatorFormulaNode::Or(id(*left), id(*right)),
+                FormulaNode::Implies(left, right) => {
+                    EvaluatorFormulaNode::Implies(id(*left), id(*right))
+                }
+                FormulaNode::Unary {
+                    operator,
+                    interval,
+                    operand,
+                } => EvaluatorFormulaNode::Unary {
+                    operator: match operator {
+                        UnaryTemporal::Eventually => {
+                            filament_checked::model::temporal::UnaryTemporal::Eventually
+                        }
+                        UnaryTemporal::Always => {
+                            filament_checked::model::temporal::UnaryTemporal::Always
+                        }
+                        UnaryTemporal::Once => {
+                            filament_checked::model::temporal::UnaryTemporal::Once
+                        }
+                        UnaryTemporal::Historically => {
+                            filament_checked::model::temporal::UnaryTemporal::Historically
+                        }
+                    },
+                    interval: interval.as_ref().map(evaluator_interval),
+                    operand: id(*operand),
+                },
+                FormulaNode::Binary {
+                    operator,
+                    interval,
+                    left,
+                    right,
+                } => EvaluatorFormulaNode::Binary {
+                    operator: match operator {
+                        BinaryTemporal::Until => {
+                            filament_checked::model::temporal::BinaryTemporal::Until
+                        }
+                        BinaryTemporal::Release => {
+                            filament_checked::model::temporal::BinaryTemporal::Release
+                        }
+                        BinaryTemporal::Since => {
+                            filament_checked::model::temporal::BinaryTemporal::Since
+                        }
+                        BinaryTemporal::Triggered => {
+                            filament_checked::model::temporal::BinaryTemporal::Triggered
+                        }
+                    },
+                    interval: interval.as_ref().map(evaluator_interval),
+                    left: id(*left),
+                    right: id(*right),
+                },
+            })
+            .collect();
+        filament_checked::construct::checked_formula(nodes, id(self.root))
+    }
+
     /// Whether the formula is in the safety fragment (ADR-018 SM-6), whose
     /// violations a finite prefix shows.
     pub fn is_safety(&self) -> bool {
@@ -518,6 +640,34 @@ pub struct TemporalClaim {
 }
 
 impl TemporalClaim {
+    /// Build the span-free claim consumed by evaluator model views.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::temporal::TemporalClaim {
+        let populations = self
+            .populations
+            .iter()
+            .map(|population| {
+                filament_checked::construct::population_domain(
+                    population.object(),
+                    population.ordinal,
+                    population.maximum(),
+                )
+            })
+            .collect();
+        let parameter_domains = self
+            .parameter_domains
+            .iter()
+            .map(|(key, kind)| (key.clone(), evaluator_domain_kind(*kind)))
+            .collect();
+        filament_checked::construct::temporal_claim(
+            parameter_domains,
+            self.infinite_trace,
+            populations,
+            self.fairness.clone(),
+            self.model_subject,
+        )
+    }
+
     /// A `temporal-satisfaction` claim over the unbounded type positions
     /// `parameter_domains` of its parameters, and over its formula when
     /// `infinite_trace`.
@@ -546,7 +696,7 @@ impl TemporalClaim {
     /// covers the `over` object type and for which the unit declares no
     /// maximum, in ascending declaration order (FR-125 Instancing: several may
     /// cover the type). The key of each is
-    /// [`CheckedGraph::population_key`](crate::check::CheckedGraph::population_key).
+    /// [`FslCheckedGraph::population_key`](crate::check::FslCheckedGraph::population_key).
     ///
     /// A population whose member type is a subtype of the `over` type
     /// overlaps it but is not listed here (QSL-1051 owns that gap).
@@ -635,6 +785,26 @@ impl TemporalClaim {
     }
 }
 
+/// The source positions of a clause's written parts that a package keeps none
+/// of: the span of each formula node, in arena order, and of the first `fair`
+/// constraint. The digital-clock route names the part it declines with them
+/// (FR-243). They say where the form was written and are no part of it, so
+/// two clauses that differ only here are equal: a clause rebuilt from a
+/// package equals its source form.
+#[derive(Clone, Default)]
+struct SourceParts {
+    formula_spans: Vec<Span>,
+    first_fairness_span: Option<Span>,
+}
+
+impl PartialEq for SourceParts {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for SourceParts {}
+
 /// A temporal clause checked by [`TemporalTraceFamily::check`] (FR-326
 /// "Outputs").
 #[derive(Clone, Eq, PartialEq)]
@@ -652,6 +822,7 @@ pub struct CheckedTemporalClause {
     horizon: Option<u64>,
     claim: TemporalClaim,
     formula: CheckedFormula,
+    source_parts: SourceParts,
     activation: Activation,
     /// An `on each` activation's trigger binder: its name and resolved type,
     /// which is the `over` parameter's type (FR-337).
@@ -701,6 +872,8 @@ impl DebugWith for CheckedTemporalClause {
             horizon,
             claim,
             formula,
+            // Not part of the form: see [`SourceParts`].
+            source_parts: _,
             activation,
             trigger,
             captures,
@@ -813,6 +986,65 @@ pub struct CheckedProtocolFairness {
 }
 
 impl CheckedTemporalClause {
+    /// Project evaluator-readable temporal data while keeping declaration
+    /// spans, source parts, and aggregate condition maps on the FSL value.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::temporal::CheckedTemporalClause {
+        let activation = match self.activation {
+            Activation::Origin => filament_checked::model::temporal::Activation::Origin,
+            Activation::Each { guarded } => {
+                filament_checked::model::temporal::Activation::Each { guarded }
+            }
+        };
+        let protocol_fairness = self
+            .protocol_fairness
+            .iter()
+            .map(|(fairness, _span)| {
+                use filament_checked::model::protocol::CheckedProtocolTarget as EvaluatorTarget;
+                let target = match &fairness.target {
+                    CheckedProtocolTarget::Root => EvaluatorTarget::Root,
+                    CheckedProtocolTarget::AttemptNode { node } => EvaluatorTarget::AttemptNode {
+                        node: filament_checked::construct::protocol_node_id(node.0),
+                    },
+                    CheckedProtocolTarget::Branch { parallel, branch } => EvaluatorTarget::Branch {
+                        parallel: filament_checked::construct::protocol_node_id(parallel.0),
+                        branch: branch.clone(),
+                    },
+                    CheckedProtocolTarget::CompensationTemplate { index } => {
+                        EvaluatorTarget::CompensationTemplate { index: *index }
+                    }
+                };
+                filament_checked::construct::checked_protocol_fairness(
+                    fairness.protocol.clone(),
+                    target,
+                    fairness.kind,
+                    fairness.granularity,
+                )
+            })
+            .collect();
+        let capture_site = match self.capture_site() {
+            CaptureSite::Never => filament_checked::model::temporal::CaptureSite::Never,
+            CaptureSite::Origin => filament_checked::model::temporal::CaptureSite::Origin,
+            CaptureSite::Activations => filament_checked::model::temporal::CaptureSite::Activations,
+        };
+        filament_checked::construct::checked_temporal_clause(
+            self.name.clone(),
+            self.profile.evaluator_view(),
+            self.over.clone(),
+            self.clock.clone(),
+            self.clock_binding.clone(),
+            self.horizon,
+            self.formula.evaluator_view(),
+            activation,
+            self.trigger.clone(),
+            self.captures.clone(),
+            self.fairness.clone(),
+            protocol_fairness,
+            self.claim.evaluator_view(),
+            capture_site,
+        )
+    }
+
     /// The declared clause name.
     pub fn name(&self) -> &str {
         &self.name
@@ -861,7 +1093,7 @@ impl CheckedTemporalClause {
     /// temporal operator preserves the positions of an infinite trace, so an
     /// unbounded `once` or `historically` is not named.
     pub fn position_counting_operator(&self) -> Option<String> {
-        use fsl_foundation::bound::TemporalUpper;
+        use filament_semantic_value::bound::TemporalUpper;
 
         self.operators.iter().find_map(|operator| {
             let interval = match &operator.interval {
@@ -976,6 +1208,18 @@ impl CheckedTemporalClause {
         matches!(self.activation, Activation::Each { guarded: true }) || !self.captures.is_empty()
     }
 
+    /// The source span of the formula node `id`, `None` for a clause rebuilt
+    /// from a package.
+    pub fn formula_span(&self, id: FormulaNodeId) -> Option<Span> {
+        self.source_parts.formula_spans.get(id.index()).copied()
+    }
+
+    /// The source span of the first `fair` constraint the clause writes,
+    /// `None` when it writes none or was rebuilt from a package.
+    pub fn first_fairness_span(&self) -> Option<Span> {
+        self.source_parts.first_fairness_span
+    }
+
     /// The clause's fairness set, each constraint once, in source order of
     /// first occurrence (FR-123).
     pub fn fairness(&self) -> &[FairnessConstraint] {
@@ -1002,9 +1246,11 @@ impl CheckedTemporalClause {
     /// finite step interval.
     pub fn interval_key(&self, node: TemporalNodeId) -> Option<IntervalKey> {
         match self.interval_of(node)? {
-            CheckedInterval::Steps(interval) => {
-                interval.key(self.profile_ref.clone(), self.clock_binding.clone())
-            }
+            CheckedInterval::Steps(interval) => fsl_foundation::bound::IntervalKey::of(
+                interval,
+                self.profile_ref.clone(),
+                self.clock_binding.clone(),
+            ),
             CheckedInterval::Timed(_) => None,
         }
     }
@@ -1014,9 +1260,11 @@ impl CheckedTemporalClause {
     /// (FR-234-AC-2); `None` when `node` carries no timed interval.
     pub fn timed_interval_key(&self, node: TemporalNodeId) -> Option<TimedIntervalKey> {
         match self.interval_of(node)? {
-            CheckedInterval::Timed(interval) => {
-                Some(interval.key(self.profile_ref.clone(), self.clock_binding.clone()))
-            }
+            CheckedInterval::Timed(interval) => Some(fsl_foundation::bound::TimedIntervalKey::new(
+                interval.clone(),
+                self.profile_ref.clone(),
+                self.clock_binding.clone(),
+            )),
             CheckedInterval::Steps(_) => None,
         }
     }
@@ -1075,14 +1323,14 @@ impl CheckedTemporalClause {
 impl FamilyContract for TemporalTraceFamily {
     type Form = TemporalDeclaration;
     type Checked = CheckedTemporalClause;
-    type Cause = CheckRefusal;
+    type Cause = SemanticCheckRefusal;
     type Declarations<'a> = TemporalDeclarations<'a>;
     type Claim = TemporalClaim;
 
     fn check<'a>(
         form: &TemporalDeclaration,
         cx: &mut CheckContext<'a, TemporalDeclarations<'a>>,
-    ) -> CheckOutcome<CheckedTemporalClause, CheckRefusal> {
+    ) -> CheckOutcome<CheckedTemporalClause, SemanticCheckRefusal> {
         check_clause(form, cx.declarations()).map(Staged::new)
     }
 
@@ -1091,21 +1339,21 @@ impl FamilyContract for TemporalTraceFamily {
     }
 }
 
-fn refuse(cause: TemporalCause) -> StageFailure<CheckRefusal> {
+fn refuse(cause: TemporalCause) -> StageFailure<SemanticCheckRefusal> {
     StageFailure::Refused(refusal(cause))
 }
 
-fn refusal(cause: TemporalCause) -> CheckRefusal {
-    CheckRefusal {
+fn refusal(cause: TemporalCause) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
         // A clause has no expression tree for a `Location` path to walk;
         // `region::DeclarationRegions::refusal_region` reads a `Temporal`
         // cause's own span directly, so this `Location` is never resolved.
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::Temporal(Box::new(cause))),
+        cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
     }
 }
 
-fn fault(invariant: &'static str) -> StageFailure<CheckRefusal> {
+fn fault(invariant: &'static str) -> StageFailure<SemanticCheckRefusal> {
     StageFailure::Fault(InternalFault::new(STAGE, invariant))
 }
 
@@ -1142,13 +1390,11 @@ fn clock_binding(
     form: &str,
     unit: Option<&str>,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    let mut path = vec![
-        filament_exact::PathSegment::Text("clock-binding".to_owned()),
-        filament_exact::PathSegment::Text(form.to_owned()),
-        filament_exact::PathSegment::Text(clock.to_owned()),
-    ];
-    path.extend(unit.map(|unit| filament_exact::PathSegment::Text(unit.to_owned())));
-    NodeKey::new(package, path, 0)
+    super::node_path::node_key(
+        package,
+        super::node_path::clock_binding_path(form, clock, unit)?,
+        0,
+    )
 }
 
 /// A temporal operator's interval built from its form: the validated
@@ -1196,7 +1442,7 @@ pub(crate) fn checked_operators(
     formula: &TemporalFormulaForm,
     reading: &IntervalReading<'_>,
     refusals: &mut Vec<TemporalCause>,
-) -> Result<(Vec<CheckedOperator>, Vec<Span>), StageFailure<CheckRefusal>> {
+) -> Result<(Vec<CheckedOperator>, Vec<Span>), StageFailure<SemanticCheckRefusal>> {
     let bounded = matches!(reading, IntervalReading::Steps { bounded: true });
     let mut operators = Vec::new();
     let mut punctual = Vec::new();
@@ -1313,7 +1559,7 @@ fn aggregate_duration_bound(
     quantity: &fsl_forms::QuantityForm,
     target: &super::time_units::TimeScale,
     declarations: &TemporalDeclarations<'_>,
-) -> Result<Rational, StageFailure<CheckRefusal>> {
+) -> Result<Rational, StageFailure<SemanticCheckRefusal>> {
     let ceiling = declarations.timed.rational_bits;
     let magnitude = super::probabilistic::exact_value(&quantity.magnitude, ceiling).map_err(
         |fault| match fault {
@@ -1353,7 +1599,7 @@ fn aggregate_duration_bound(
 /// that does not convert to the window's unit, is not a duration of the
 /// clause's clock and refuses `ill_typed`/`unit-mismatch` at the bound's
 /// unit; an unknown unit stays a missing name.
-fn window_bound_refusal(cause: TimeUnitCause, span: Span) -> StageFailure<CheckRefusal> {
+fn window_bound_refusal(cause: TimeUnitCause, span: Span) -> StageFailure<SemanticCheckRefusal> {
     match cause {
         TimeUnitCause::NotTimeDimension { .. } | TimeUnitCause::OtherTimeDimension { .. } => {
             refuse(TemporalCause::AggregateWindowKindMismatch { span })
@@ -1372,7 +1618,7 @@ pub(crate) fn located(
     limit: LimitExceeded,
     declarations: &TemporalDeclarations<'_>,
     span: Span,
-) -> StageFailure<CheckRefusal> {
+) -> StageFailure<SemanticCheckRefusal> {
     let region = super::region::region(declarations.source, declarations.embedding, span);
     StageFailure::Limit(limit.at(region.map(Locus::Region)))
 }
@@ -1413,7 +1659,7 @@ pub(crate) fn clause_profile(
 fn check_clause(
     declaration: &TemporalDeclaration,
     declarations: &TemporalDeclarations<'_>,
-) -> Result<CheckedTemporalClause, StageFailure<CheckRefusal>> {
+) -> Result<CheckedTemporalClause, StageFailure<SemanticCheckRefusal>> {
     let form = &declaration.form;
     let profile =
         clause_profile(declarations.selections, &form.profile, declaration.span).map_err(refuse)?;
@@ -1832,6 +2078,15 @@ fn check_clause(
             model_subject,
         },
         formula,
+        source_parts: SourceParts {
+            formula_spans: form
+                .formula
+                .nodes()
+                .iter()
+                .map(TemporalNodeForm::span)
+                .collect(),
+            first_fairness_span: form.fairness.first().map(|constraint| constraint.span),
+        },
         activation,
         trigger,
         captures,
@@ -1872,6 +2127,7 @@ const UNIT_SPELLINGS: [&str; 9] = ["ps", "ns", "us", "µs", "ms", "s", "min", "h
 ///   time unit or a model binding name refuses under the four step-counting
 ///   profiles, and an unwritten clock is the role `default`. A timed clause
 ///   over a trace subject is [`timed::binding`]'s.
+#[ix_trace_rs::string_edge]
 fn clause_clock(
     written: Option<&fsl_forms::ClockForm>,
     profile: TemporalProfile,
@@ -2091,19 +2347,15 @@ pub(crate) fn checked_constraint(
 }
 
 /// `written`'s kind: an unmarked kind is `weak` (ADR-018 FA-6).
+#[implements("FR-129-AC-1")]
 pub(crate) fn checked_kind(written: &FairnessConstraintForm) -> FairnessKind {
-    match written.kind {
-        None | Some(FormKind::Weak) => FairnessKind::Weak,
-        Some(FormKind::Strong) => FairnessKind::Strong,
-    }
+    written.kind.unwrap_or(FairnessKind::Weak)
 }
 
 /// `written`'s granularity: an unmarked granularity is `whole` (FA-6).
+#[implements("FR-123-AC-1", "FR-129-AC-1")]
 pub(crate) fn checked_granularity(written: &FairnessConstraintForm) -> FairnessGranularity {
-    match written.granularity {
-        None | Some(FormGranularity::Whole) => FairnessGranularity::Whole,
-        Some(FormGranularity::Each) => FairnessGranularity::Each,
-    }
+    written.granularity.unwrap_or(FairnessGranularity::Whole)
 }
 
 /// The operation a fairness constraint names, resolved in an admitted
@@ -2313,7 +2565,7 @@ fn in_safety_fragment_with_provision<P: PropertyProvision>(
 pub(crate) fn build_formula(
     form: &TemporalFormulaForm,
     intervals: &BTreeMap<TemporalNodeId, Option<CheckedInterval>>,
-) -> Result<CheckedFormula, StageFailure<CheckRefusal>> {
+) -> Result<CheckedFormula, StageFailure<SemanticCheckRefusal>> {
     let node = |id: &TemporalNodeId| FormulaNodeId(id.index());
     let mut nodes = Vec::with_capacity(form.nodes().len());
     for (id, written) in form.iter() {
@@ -2550,7 +2802,7 @@ fn greatest_reach(
 fn formula_horizon(
     declaration: &TemporalDeclaration,
     declarations: &TemporalDeclarations<'_>,
-) -> Result<u64, StageFailure<CheckRefusal>> {
+) -> Result<u64, StageFailure<SemanticCheckRefusal>> {
     horizon(&declaration.form.formula).map_err(|fault| match fault {
         HorizonFault::Overflow { span, deepest, own } => {
             let limit = LimitExceeded::new(
@@ -2567,7 +2819,10 @@ fn formula_horizon(
 /// Whether `refusal` of the clause `form` is located after its `on each`
 /// activation's binder, in the guard or the body, so that the guard is checked
 /// first (FR-337 "`on each` activation at S3").
-pub(crate) fn refuses_after_activation(form: &TemporalClauseForm, refusal: &CheckRefusal) -> bool {
+pub(crate) fn refuses_after_activation(
+    form: &TemporalClauseForm,
+    refusal: &SemanticCheckRefusal,
+) -> bool {
     let ActivationForm::Each { parameter, .. } = &form.activation else {
         return false;
     };
@@ -2602,7 +2857,7 @@ impl CheckedTemporalClause {
 #[cfg(any(test, feature = "test-support"))]
 pub fn check_clauses(
     package: &crate::check::PackageDeclarations,
-) -> Vec<Result<CheckedTemporalClause, StageFailure<CheckRefusal>>> {
+) -> Vec<Result<CheckedTemporalClause, StageFailure<SemanticCheckRefusal>>> {
     let scope = Scope::new(
         package.types.clone(),
         package.operations.clone(),
@@ -2660,7 +2915,7 @@ pub fn check_clauses(
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
 /// One formula node of a temporal clause as a checked package carries it
@@ -3067,7 +3322,8 @@ impl CheckedFormula {
 /// A bounded package formula's horizon, as [`horizon`] reads it from the
 /// source form. Each operator precedes its operands in the arena; a sum past
 /// `u64` is the work-budget stage limit the source form raises.
-fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClauseRefusal> {
+#[implements("FR-940-AC-39", "FR-940-AC-58")]
+pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClauseRefusal> {
     let rows = nodes.iter().enumerate().filter_map(|(index, node)| {
         let (operands, interval) = match node {
             FormulaNode::Constant(_)
@@ -3192,6 +3448,7 @@ impl CheckedTemporalClause {
                 model_subject,
             },
             formula,
+            source_parts: SourceParts::default(),
             activation: form.activation,
             trigger: form.trigger,
             captures: form.captures,
@@ -3211,7 +3468,7 @@ impl CheckedTemporalClause {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod package_property_budget_tests {
     use super::*;
 
@@ -3679,5 +3936,61 @@ mod package_property_budget_tests {
             denied, locus: Some(actual), configured_bound: 0,
         } if denied == original && actual == locus));
         assert_eq!(prior.consumed(), before);
+    }
+}
+
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod evaluator_projection_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-400-AC-2")]
+    fn evaluator_interval_and_domain_projection_preserves_checked_fields() {
+        use filament_semantic_value::bound::{
+            DomainKind as EvaluatorDomainKind, TemporalInterval as EvaluatorTemporalInterval,
+            TemporalUpper as EvaluatorUpper, TimedInterval as EvaluatorTimedInterval,
+        };
+
+        let steps = TemporalInterval::new(3, TemporalUpper::Finite(8)).unwrap();
+        assert_eq!(
+            evaluator_interval(&CheckedInterval::Steps(steps)),
+            filament_checked::model::temporal::CheckedInterval::Steps(
+                EvaluatorTemporalInterval::new(3, EvaluatorUpper::Finite(8)).unwrap()
+            )
+        );
+
+        let lower = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap();
+        let upper = Rational::new(Integer::from(7_i64), Integer::from(3_i64)).unwrap();
+        let bounded = TimedInterval::new(lower.clone(), false, upper.clone(), true).unwrap();
+        assert_eq!(
+            evaluator_interval(&CheckedInterval::Timed(bounded)),
+            filament_checked::model::temporal::CheckedInterval::Timed(
+                EvaluatorTimedInterval::new(lower.clone(), false, upper.clone(), true).unwrap()
+            )
+        );
+
+        let open = TimedInterval::unbounded(lower.clone(), false).unwrap();
+        assert_eq!(
+            evaluator_interval(&CheckedInterval::Timed(open)),
+            filament_checked::model::temporal::CheckedInterval::Timed(
+                EvaluatorTimedInterval::unbounded(lower, false).unwrap()
+            )
+        );
+
+        for (fsl, evaluator) in [
+            (DomainKind::Collection, EvaluatorDomainKind::Collection),
+            (DomainKind::Population, EvaluatorDomainKind::Population),
+            (DomainKind::Integer, EvaluatorDomainKind::Integer),
+            (DomainKind::Recursive, EvaluatorDomainKind::Recursive),
+            (DomainKind::Loop, EvaluatorDomainKind::Loop),
+            (
+                DomainKind::InfiniteTrace,
+                EvaluatorDomainKind::InfiniteTrace,
+            ),
+            (DomainKind::Quantity, EvaluatorDomainKind::Quantity),
+        ] {
+            assert_eq!(evaluator_domain_kind(fsl), evaluator);
+        }
     }
 }

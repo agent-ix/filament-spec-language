@@ -6,10 +6,10 @@ use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{ExpressionOwner as Origin, OperationClauseKind};
-use fsl_semantics::check::{CheckCause, CheckRefusal};
+use fsl_semantics::check::{CheckCause, SemanticCheckRefusal};
 use fsl_semantics::model::refusal::{MemberPath, MemberRoot};
 use ix_trace_rs::trace;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::model_operations::{
     admit_and_assemble_with_body, config_version_document_with_operations, empty_frame, operation,
@@ -20,29 +20,59 @@ use super::model_operations::{
 /// unit state clause names the operation.
 const UNIT_BODY: &str = "function same using v(a: Boolean): Boolean pure { a }";
 
+fn clause_ref_entries(
+    owner: &str,
+    prefix: &str,
+    entries: &[(&str, &str)],
+    clauses: &mut Vec<Value>,
+) -> Vec<String> {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(position, (language, text))| {
+            let clause_id = format!("{prefix}{position}");
+            let identity = format!("ix://{PACKAGE_IDENTITY}/{owner}/{clause_id}");
+            clauses.push(json!({
+                "identity": identity.clone(),
+                "language": language,
+                "clauseId": clause_id,
+                "text": text,
+                "origin": {"generated": {
+                    "generatorIdentity": identity,
+                    "generatorVersion": "1.0.0",
+                    "inputIdentities": [format!("ix://{PACKAGE_IDENTITY}/{owner}")],
+                }},
+            }));
+            clause_id
+        })
+        .collect()
+}
+
+fn with_clauses(document: Vec<u8>, clauses: Vec<Value>) -> Vec<u8> {
+    let mut document: Value = serde_json::from_slice(&document).expect("valid package JSON");
+    let owner = document["types"]
+        .as_array_mut()
+        .expect("package types")
+        .iter_mut()
+        .find(|node| node["identity"] == format!("ix://{PACKAGE_IDENTITY}/ConfigVersion"))
+        .expect("ConfigVersion type");
+    owner["clauses"] = json!(clauses);
+    serde_json::to_vec(&document).expect("package serializes")
+}
+
 /// Checks a package whose `bump` operation holds `requires` and `ensures`
 /// (`language`, `text`) and no unit clause.
 fn check(
     requires: &[(&str, &str)],
     ensures: &[(&str, &str)],
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
     let mut bump = operation("bump", json!([]), None, empty_frame());
-    let clauses = |entries: &[(&str, &str)]| {
-        entries
-            .iter()
-            .map(|(language, text)| {
-                json!({
-                    "language": language,
-                    "text": text,
-                    "origin": bump["origin"].clone(),
-                })
-            })
-            .collect::<Vec<_>>()
-    };
-    let (pre, post) = (clauses(requires), clauses(ensures));
+    let mut clauses = Vec::new();
+    let pre = clause_ref_entries("ConfigVersion", "Requires", requires, &mut clauses);
+    let post = clause_ref_entries("ConfigVersion", "Ensures", ensures, &mut clauses);
     bump["pre"] = json!(pre);
     bump["post"] = json!(post);
-    let document = config_version_document_with_operations(vec![bump]);
+    let document = with_clauses(config_version_document_with_operations(vec![bump]), clauses);
     admit_and_assemble_with_body(&document, UNIT_BODY)
         .expect("the package assembles")
         .check(
@@ -54,14 +84,14 @@ fn check(
 
 fn check_optional_parameter_clause(
     clause: &str,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
     check_optional_parameter_clause_with_type(clause, "ix://filament/native/Integer")
 }
 
 fn check_optional_parameter_clause_with_type(
     clause: &str,
     type_ref: &str,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<SemanticCheckRefusal>> {
     let mut bump = operation(
         "bump",
         json!([operation_parameter("bump", "amount", type_ref)]),
@@ -69,12 +99,15 @@ fn check_optional_parameter_clause_with_type(
         empty_frame(),
     );
     bump["params"][0]["presence"] = json!("optional");
-    bump["pre"] = json!([{
-        "language": "quire",
-        "text": clause,
-        "origin": bump["origin"].clone(),
-    }]);
-    let document = config_version_document_with_operations(vec![bump]);
+    let mut clauses = Vec::new();
+    let pre = clause_ref_entries(
+        "ConfigVersion",
+        "OptionalRequires",
+        &[("quire", clause)],
+        &mut clauses,
+    );
+    bump["pre"] = json!(pre);
+    let document = with_clauses(config_version_document_with_operations(vec![bump]), clauses);
     admit_and_assemble_with_body(&document, UNIT_BODY)
         .expect("the optional-parameter package assembles")
         .check(

@@ -24,6 +24,7 @@ use fsl_cst::{
 };
 use fsl_foundation::selection::SourceSelections;
 use fsl_foundation::{Code, Span};
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use super::abstraction_declaration;
@@ -220,9 +221,12 @@ impl ParsedUnit {
                 first = false;
             }
             for profile in unit.selections.profiles {
-                if !combined.selections.profiles.iter().any(|existing| {
-                    existing.alias == profile.alias && existing.identity == profile.identity
-                }) {
+                if !combined
+                    .selections
+                    .profiles
+                    .iter()
+                    .any(|existing| existing.selection == profile.selection)
+                {
                     combined.selections.profiles.push(profile);
                 }
             }
@@ -462,7 +466,7 @@ pub enum FormsCause {
     /// all.").
     RecoveringCst,
     /// The source carries a diagnostic and no recovery (for example a
-    /// profile refusal added by `ParsedSource::prepend_diagnostic`). Holds
+    /// profile refusal added by `FormsSource::prepend_diagnostic`). Holds
     /// the first diagnostic's code.
     DiagnosedSource(Code),
     /// A declaration's leading token has no entry in the dispatch table.
@@ -592,6 +596,7 @@ pub fn build_unit(parsed: &ParsedSource) -> Result<ParsedUnit, FormsRefusal> {
 /// Build every clean declaration while retaining refusals of individual
 /// protocol declarations. A diagnostic/recovery outside one delimited
 /// protocol remains a unit-level S2 refusal.
+#[implements("FR-503-AC-4")]
 pub fn build_unit_with_protocol_results(
     parsed: &ParsedSource,
 ) -> Result<(ParsedUnit, Vec<ProtocolFormsRefusal>), FormsRefusal> {
@@ -612,7 +617,7 @@ pub fn build_unit_with_protocol_results(
         };
         let Some(protocol) = protocol_nodes.iter().find(|node| {
             let span = node.span();
-            span.start < diagnostic_span.start && diagnostic_span.start <= span.end
+            span.start <= diagnostic_span.start && diagnostic_span.start <= span.end
         }) else {
             return Err(FormsRefusal {
                 cause: FormsCause::DiagnosedSource(diagnostic.code),
@@ -842,8 +847,8 @@ fn with_declaration_context(
         selections
             .profiles
             .iter()
-            .find(|selection| selection.alias == alias)
-            .map(|selection| selection.identity.as_str().into())
+            .find(|selection| selection.selection.alias == alias)
+            .map(|selection| selection.selection.identity.as_str().into())
     });
     match &mut refusal.cause {
         FormsCause::NoDispatchEntry {

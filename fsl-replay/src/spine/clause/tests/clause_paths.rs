@@ -260,6 +260,7 @@ fn run_item(clause: &str, report: &ClauseRunReport) -> serde_json::Value {
 
 fn report(disposition: ClauseDisposition) -> ClauseRunReport {
     ClauseRunReport {
+        binding: None,
         disposition,
         usage: Default::default(),
         basis: crate::proof_result::SettlementBasis::Unavailable,
@@ -446,6 +447,7 @@ fn a_count_refused_at_compile_is_a_declined_run_item_with_its_cause() {
 fn a_kernel_refusal_record_names_its_cause_on_the_run_item() {
     use filament_semantic_value::catalog::CatalogCode;
     let report = ClauseRunReport {
+        binding: None,
         usage: Default::default(),
         basis: crate::proof_result::SettlementBasis::Unavailable,
         witness: None,

@@ -8,12 +8,13 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Meter, Undefined};
 use fsl_eval::temporal::{
     evaluate, AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalOutcome,
     TemporalPosition, UndefinedCause,
 };
-use fsl_semantics::check::{FormulaNodeId, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{finite, fixture, violated, EVENT};

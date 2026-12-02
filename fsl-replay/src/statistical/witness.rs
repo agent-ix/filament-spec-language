@@ -3,63 +3,31 @@
 //! replay of one sampled witness, and its conversion to an ADR-018
 //! counterexample.
 //!
-//! A witness replays by re-running the sampler, never by trusting its
-//! record. [`fsl_eval::simulation::replay_sampled`] holds the draw checks
-//! (each drawn value in its support, each choice recomputed from the seed,
-//! the trace index, the step and the choice index, the path probability
-//! recomputed exactly). The value check reads the claim again on the
-//! recomputed sample. The layer-A engine owns that reading (ADR-011 layering:
-//! `fsl-replay` is layer 6 and does not depend on `fsl-analyze`), so it
-//! reaches this module through the [`WitnessReader`] seam, as FR-128's
+//! A witness replays from its recorded draws, never by trusting them: the
+//! record checkers [`fsl_eval::simulation::replay_record`] and
+//! [`fsl_eval::simulation::replay_timed_record`] re-derive each recorded draw
+//! at its choice index and replay each step without running the sampler
+//! (each drawn value in its support, each draw re-derived from the seed, the
+//! trace index, the step, the choice index and, for a delay, `q`, the path
+//! probability recomputed exactly). The value check reads the claim again on
+//! the replayed sample. The layer-A engine owns that reading (ADR-011
+//! layering: `fsl-replay` is layer 6 and does not depend on `fsl-analyze`),
+//! so it reaches this module through the [`WitnessReader`] seam, as FR-128's
 //! replay reaches its `holds` atoms through `ModelLetters`.
 
-use filament_exact::{Cancel, Rational};
+use filament_checked::model::task::Workload;
+use filament_exact::Cancel;
+use filament_exact::{Integer, Rational};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_eval::simulation::model::{
-    replay_timed_sample, ClauseOutcome, ModelSystem, TimedSample, TimedSampleDisagreement,
-    TimedSampleReplay, TimedSampleStop, TimedState, TimedSystem, TransitionId,
-};
+use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, TimedSystem, TransitionId};
 use fsl_eval::simulation::{
-    replay_sampled, SampleStop, SampledDisagreement, SampledRecord, SampledReplay,
-    SampledReplayRefusal, SampledStep, TransitionSystem,
+    replay_record, SampleEnd, SampleStop, SampledDisagreement, SampledPosition, SampledRecord,
+    SampledReplay, SampledReplayRefusal, SampledStep, TransitionSystem,
 };
-use fsl_semantics::check::{NegotiationOutcome, Workload};
+use fsl_semantics::check::NegotiationOutcome;
 
 use super::{SampledWitness, StatisticalProvenance, TestProvenance, WitnessValue};
 use crate::model_check::counterexample::{CounterexampleKind, ModelStep, TemporalCounterexample};
-
-/// FR-254/FR-193: recompute a timed statistical witness's ordered timed
-/// steps from its seed, trace index, delay grid and checked sample horizon.
-/// The timed sample is the witness payload, so delay changes are compared
-/// alongside transitions and successor states.
-#[allow(clippy::too_many_arguments)] // each value is an explicit witness replay input
-pub fn replay_timed_sampled_witness(
-    system: &TimedSystem<'_, '_>,
-    initial: &TimedState,
-    workload: &Workload,
-    seed: u64,
-    trace: u64,
-    q: u32,
-    horizon: &Rational,
-    max_sample_steps: u64,
-    witness: &TimedSample,
-) -> Result<TimedSampleReplay, TimedSampleStop> {
-    replay_timed_sample(
-        system,
-        initial,
-        workload,
-        fsl_eval::simulation::ChoicePoint {
-            seed,
-            trace,
-            step: 0,
-            choice: 0,
-        },
-        q,
-        horizon,
-        max_sample_steps,
-        witness,
-    )
-}
 
 /// What the claim reads on one recomputed sample (FR-193 "Replay"): the
 /// value it would keep as a witness, and the sample's steps.
@@ -71,6 +39,20 @@ pub struct WitnessReading {
     pub value: Option<WitnessValue>,
     /// The recomputed sample's steps.
     pub steps: Vec<SampledStep>,
+    /// How the timed run ended after its last position; `None` for an
+    /// untimed sample.
+    pub end: Option<SampleEnd>,
+}
+
+/// What the claim reads on a recorded timed run replayed from its draws
+/// (FSpec FR-410 "Witness replay").
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RecordedReading {
+    /// The record replays: the claim's reading on the replayed run.
+    Reproduced(Box<WitnessReading>),
+    /// A re-derived draw, a replayed step or the run end disagrees with the
+    /// record.
+    Disagrees(SampledDisagreement),
 }
 
 /// Why the claim could not be read on a recomputed sample.
@@ -78,6 +60,8 @@ pub struct WitnessReading {
 pub enum WitnessReadStop {
     /// The sampler stopped.
     Sample(Box<SampleStop>),
+    /// A semantic family stopped while reading the recomputed claim.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The bounded event's automaton would exceed its state limit, at the
     /// value it was set to (FR-126 `ResourceExhausted`).
     AutomatonStates {
@@ -86,38 +70,49 @@ pub enum WitnessReadStop {
     },
     /// A claim predicate's read was refused with no value undefined.
     PredicateRefused(Box<ClauseOutcome>),
-    /// The witness reader does not implement timed claim readings.
+    /// The recorded timed run is one the subject does not admit, or the
+    /// subject stopped while it replayed.
+    Record(Box<SampledReplayRefusal>),
+    /// The witness reader does not implement this timed claim reading: a
+    /// reader with no timed readings, or a timed long-run fraction, whose
+    /// windowless walk the timed record checker does not replay.
     TimedUnsupported,
 }
 
 /// The seam to the layer-A engine that read the claim when the witness was
 /// kept (FR-189 "Per sample").
 pub trait WitnessReader {
-    /// Draw the sample of `test` at `trace` again under `seed` and read the
-    /// claim on it. `steps` is the recorded witness's step count, which
-    /// bounds the walk of a long-run fraction, whose only witness is an
-    /// undefined one.
+    /// Read the claim on `positions`, the positions the replay of
+    /// `witness`, an untimed sample of `test`, reaches (the start first),
+    /// with no sampler (FSpec FR-410 "Witness replay"). The reading takes
+    /// each step from the record; one that needs a step past it disagrees
+    /// with [`SampledDisagreement::End`]. A long-run fraction, whose only
+    /// witness is an undefined one, is read at the record's last position.
     ///
     /// # Errors
     ///
-    /// A [`WitnessReadStop`] when the sample cannot be drawn and read.
-    fn read(
+    /// A [`WitnessReadStop`] when the claim cannot be read.
+    fn read_replayed(
         &mut self,
         test: &TestProvenance,
-        seed: u64,
-        trace: u64,
-        steps: u64,
-    ) -> Result<WitnessReading, WitnessReadStop>;
+        witness: &SampledWitness,
+        positions: &[SampledPosition],
+    ) -> Result<RecordedReading, WitnessReadStop>;
 
-    /// Read a timed sample after its delay draws have replayed (FR-254).
-    /// Implementations that do not read timed claims keep the default refusal.
-    fn read_timed(
+    /// Replay `witness`, a timed sample of `test` at `trace` under `seed`
+    /// with the delay grid `q`, from its recorded draws with the window rule
+    /// of the claim and no sampler, and read the claim on the replayed run
+    /// (FR-254 "Replay of draws", FSpec FR-410 "Witness replay").
+    /// Implementations that do not read timed claims keep the default
+    /// refusal.
+    fn read_recorded(
         &mut self,
         _test: &TestProvenance,
         _seed: u64,
         _trace: u64,
-        _sample: &TimedSample,
-    ) -> Result<WitnessReading, WitnessReadStop> {
+        _q: u32,
+        _witness: &SampledWitness,
+    ) -> Result<RecordedReading, WitnessReadStop> {
         Err(WitnessReadStop::TimedUnsupported)
     }
 }
@@ -142,10 +137,9 @@ pub struct WitnessReplay<'a> {
 /// Where a replayed witness disagrees with its record (FR-193 "Replay").
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SampledParity {
-    /// A recomputed draw, or the path probability, differs.
+    /// A re-derived draw, a replayed step, the run end or the path
+    /// probability differs.
     Draw(SampledDisagreement),
-    /// A timed delay, ordered transition or timed endpoint differs.
-    TimedDraw(TimedSampleDisagreement),
     /// The recomputed sample takes a different number of steps.
     Length {
         /// The recorded step count.
@@ -193,9 +187,6 @@ pub enum SampledWitnessRefusal {
     /// stopped.
     #[error(transparent)]
     Draw(#[from] SampledReplayRefusal),
-    /// A timed sample could not be reproduced from its seed.
-    #[error("timed witness replay stopped: {0}")]
-    TimedSample(#[from] TimedSampleStop),
     /// The claim could not be read on the recomputed sample.
     #[error("the claim could not be read on the recomputed sample: {0:?}")]
     Read(WitnessReadStop),
@@ -226,28 +217,43 @@ const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-i
 
 impl SampledWitnessRefusal {
     /// The catalog code of the refusal. A witness the provenance or subject
-    /// does not place, a timed sample that cannot be regenerated, a value
-    /// outside its support and a `TotalAboveDrawRange` are
-    /// `invalid_runtime_input`/`invalid-value` (FR-193 "Replay"); an
-    /// expansion stop keeps its own code; a cancelled replay, another
-    /// sampler, a non-Markov step and the automaton limit each have their
-    /// own; only an undecided successor or a refused predicate is a broken
-    /// invariant.
-    pub fn catalog_code(&self) -> CatalogCode {
-        match self {
-            Self::UnknownTest { .. } | Self::UnknownInitial { .. } | Self::TimedSample(_) => {
-                INVALID_VALUE
-            }
-            Self::Draw(refusal) => refusal.catalog_code().unwrap_or_else(|| match refusal {
-                SampledReplayRefusal::Sample(stop) => stop_code(stop),
-                SampledReplayRefusal::OutsideSupport { .. } => INVALID_VALUE,
-            }),
+    /// does not place, a record the subject does not admit (a value or delay
+    /// outside its support, a race no sample takes, a malformed reward list,
+    /// a timed witness with no run end) and a `TotalAboveDrawRange` are
+    /// `invalid_runtime_input`/`invalid-value` (FR-193 "Replay", FSpec FR-410
+    /// "Witness replay"); an expansion stop keeps its own code; a cancelled
+    /// replay, another sampler, a non-Markov step and the automaton limit
+    /// each have their own; only an undecided successor, a refused predicate
+    /// or another stop of the timed subject is a broken invariant.
+    pub fn catalog_code(&self) -> Option<CatalogCode> {
+        Some(match self {
+            Self::UnknownTest { .. } | Self::UnknownInitial { .. } => INVALID_VALUE,
+            Self::Draw(refusal) => refusal_code(refusal),
+            Self::Read(WitnessReadStop::Record(refusal)) => refusal_code(refusal),
             Self::Read(WitnessReadStop::Sample(stop)) => stop_code(stop),
+            // This cause can carry a dynamic catalog code and fields. Callers
+            // must preserve the typed stop instead of narrowing it to a code.
+            Self::Read(WitnessReadStop::FamilyIncomplete(_)) => return None,
             Self::Read(WitnessReadStop::AutomatonStates { .. }) => AUTOMATON_STATES,
             Self::Read(WitnessReadStop::PredicateRefused(_)) => BROKEN,
             Self::Read(WitnessReadStop::TimedUnsupported) => UNSUPPORTED,
-        }
+        })
     }
+}
+
+fn refusal_code(refusal: &SampledReplayRefusal) -> CatalogCode {
+    refusal.catalog_code().unwrap_or_else(|| match refusal {
+        SampledReplayRefusal::Sample(stop) => stop_code(stop),
+        SampledReplayRefusal::Timed(fsl_eval::simulation::model::TimedStop::Expansion(stop)) => {
+            stop.cause
+        }
+        SampledReplayRefusal::Timed(_) => BROKEN,
+        SampledReplayRefusal::OutsideSupport { .. }
+        | SampledReplayRefusal::DelayOutsideSupport { .. }
+        | SampledReplayRefusal::NotAdmitted { .. }
+        | SampledReplayRefusal::Rewards { .. }
+        | SampledReplayRefusal::MissingEnd => INVALID_VALUE,
+    })
 }
 
 fn stop_code(stop: &SampleStop) -> CatalogCode {
@@ -259,14 +265,16 @@ fn stop_code(stop: &SampleStop) -> CatalogCode {
         SampleStop::Cancelled(_) => CANCELLED,
         // A replayed step is one the sampler already took, so an undecided
         // successor there is a broken invariant.
-        SampleStop::UndecidedSuccessor => BROKEN,
+        SampleStop::UndecidedSuccessor | SampleStop::UndefinedContract(_) => BROKEN,
     }
 }
 
 /// FR-193 "Replay": replay `witness` over `replay`. The draw checks run
-/// first and refuse a recorded value outside its support; `reader` then
-/// reads the claim on the recomputed sample, whose length and value must be
-/// the record's. The witness and the verdict it came from are not changed.
+/// first, from the recorded draws and without the sampler, and refuse a
+/// recorded value outside its support; `reader` then reads the claim on the
+/// replayed sample, whose length and value must be the record's. Over a
+/// timed subject the reader replays the record itself, through the claim's
+/// window rule. The witness and the verdict it came from are not changed.
 ///
 /// # Errors
 ///
@@ -279,63 +287,54 @@ pub fn replay_sampled_witness(
     reader: &mut dyn WitnessReader,
 ) -> Result<SampledWitnessReplay, SampledWitnessRefusal> {
     let test = test_of(replay.provenance, witness)?;
-    if let Some(horizon) = &replay.provenance.timed_horizon {
+    // A timed claim's reader owns the rule that starts and ends a sample's
+    // window (an `elapsed` window starts at the first `A`), so the record is
+    // replayed through the reader, which checks it draw by draw.
+    // A long-run fraction over a timed subject has no window, and the timed
+    // record checker replays windowed runs only.
+    if replay.provenance.timed_horizon.is_none() && witness.end.is_some() {
+        return Err(SampledWitnessRefusal::Read(
+            WitnessReadStop::TimedUnsupported,
+        ));
+    }
+    if replay.provenance.timed_horizon.is_some() {
         let timed = replay.timed.ok_or(SampledWitnessRefusal::Read(
             WitnessReadStop::TimedUnsupported,
         ))?;
-        let initial = timed
-            .initial()
-            .into_iter()
-            .nth(usize::try_from(test.initial).unwrap_or(usize::MAX))
-            .ok_or(SampledWitnessRefusal::UnknownInitial {
+        if usize::try_from(test.initial)
+            .ok()
+            .is_none_or(|initial| initial >= timed.initial().len())
+        {
+            return Err(SampledWitnessRefusal::UnknownInitial {
                 test: test.index,
                 initial: test.initial,
-            })?;
+            });
+        }
         let q = replay
             .provenance
             .delay_grid_bits
             .ok_or_else(|| SampledWitnessRefusal::Read(WitnessReadStop::TimedUnsupported))?;
-        let max_sample_steps = replay
-            .provenance
-            .max_sample_steps
-            .ok_or_else(|| SampledWitnessRefusal::Read(WitnessReadStop::TimedUnsupported))?;
-        let at = fsl_eval::simulation::ChoicePoint {
-            seed: replay.provenance.seed,
-            trace: witness.trace,
-            step: 0,
-            choice: 0,
+        let reading = match reader
+            .read_recorded(test, replay.provenance.seed, witness.trace, q, witness)
+            .map_err(SampledWitnessRefusal::Read)?
+        {
+            RecordedReading::Reproduced(reading) => *reading,
+            RecordedReading::Disagrees(disagreement) => {
+                return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+                    disagreement,
+                )));
+            }
         };
-        let mut record = fsl_eval::simulation::model::sample_timed(
-            timed,
-            &initial,
-            replay.workload,
-            at,
-            q,
-            horizon,
-            max_sample_steps,
-        )?;
-        record.steps.clone_from(&witness.steps);
-        if let TimedSampleReplay::Disagrees(disagreement) = replay_timed_sample(
-            timed,
-            &initial,
-            replay.workload,
-            at,
-            q,
-            horizon,
-            max_sample_steps,
-            &record,
-        )? {
-            return Ok(SampledWitnessReplay::Inconclusive(
-                SampledParity::TimedDraw(disagreement),
-            ));
-        }
-        let reading = reader
-            .read_timed(test, replay.provenance.seed, witness.trace, &record)
-            .map_err(SampledWitnessRefusal::Read)?;
-        if reading.steps != witness.steps {
-            return Ok(SampledWitnessReplay::Inconclusive(
-                SampledParity::TimedDraw(TimedSampleDisagreement::EndPosition),
-            ));
+        let recomputed = reading
+            .steps
+            .iter()
+            .fold(Rational::from_integer(Integer::one()), |product, step| {
+                product.mul(&step.probability)
+            });
+        if recomputed != witness.path_probability {
+            return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+                SampledDisagreement::PathProbability { recomputed },
+            )));
         }
         if reading.value.as_ref() != Some(&witness.value) {
             return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Value {
@@ -352,7 +351,7 @@ pub fn replay_sampled_witness(
             test: test.index,
             initial: test.initial,
         })?;
-    let drawn = replay_sampled(
+    let drawn = replay_record(
         replay.system,
         replay.workload,
         &start,
@@ -365,15 +364,26 @@ pub fn replay_sampled_witness(
         },
         replay.cancel,
     )?;
-    if let SampledReplay::Disagrees(disagreement) = drawn {
-        return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
-            disagreement,
-        )));
-    }
+    let positions = match drawn {
+        SampledReplay::Reproduced(positions) => positions,
+        SampledReplay::Disagrees(disagreement) => {
+            return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+                disagreement,
+            )));
+        }
+    };
     let recorded = u64::try_from(witness.steps.len()).unwrap_or(u64::MAX);
-    let reading = reader
-        .read(test, replay.provenance.seed, witness.trace, recorded)
-        .map_err(SampledWitnessRefusal::Read)?;
+    let reading = match reader
+        .read_replayed(test, witness, &positions)
+        .map_err(SampledWitnessRefusal::Read)?
+    {
+        RecordedReading::Reproduced(reading) => *reading,
+        RecordedReading::Disagrees(disagreement) => {
+            return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+                disagreement,
+            )));
+        }
+    };
     let replayed = u64::try_from(reading.steps.len()).unwrap_or(u64::MAX);
     if replayed != recorded {
         return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Length {
@@ -461,13 +471,15 @@ impl SampledWitness {
 #[cfg(test)]
 mod tests {
     use filament_exact::{CancelCause, ObjectId, ObjectReference};
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_eval::simulation::model::{NotMarkov, ScheduledIdentity};
-    use fsl_foundation::selection::DefinitionRef;
 
     use super::*;
 
     fn code(stop: SampleStop) -> CatalogCode {
-        SampledWitnessRefusal::Draw(SampledReplayRefusal::Sample(Box::new(stop))).catalog_code()
+        SampledWitnessRefusal::Draw(SampledReplayRefusal::Sample(Box::new(stop)))
+            .catalog_code()
+            .expect("ordinary sample stops have a static catalog code")
     }
 
     /// FR-193 "Replay": each stop of a replay settles under its own code,
@@ -513,13 +525,29 @@ mod tests {
         assert_eq!(code(SampleStop::NotMarkov(not_markov)), NOT_MARKOV);
         assert_eq!(code(SampleStop::UndecidedSuccessor), BROKEN);
         assert_eq!(
-            SampledWitnessRefusal::TimedSample(TimedSampleStop::MaxSampleSteps).catalog_code(),
-            INVALID_VALUE
+            SampledWitnessRefusal::Read(WitnessReadStop::Record(Box::new(
+                SampledReplayRefusal::NotAdmitted { step: 0 }
+            )))
+            .catalog_code(),
+            Some(INVALID_VALUE)
         );
         assert_eq!(
             SampledWitnessRefusal::Read(WitnessReadStop::AutomatonStates { value: 1 })
                 .catalog_code(),
-            AUTOMATON_STATES
+            Some(AUTOMATON_STATES)
+        );
+        assert_eq!(
+            SampledWitnessRefusal::Read(WitnessReadStop::FamilyIncomplete(
+                fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                    code: "unavailable_observation".to_owned(),
+                    cause: "missing-required-valuation".to_owned(),
+                    fields: None,
+                    occurrence_index: Some(2),
+                },
+            ))
+            .catalog_code(),
+            None,
+            "dynamic family causes stay typed instead of narrowing to CatalogCode"
         );
     }
 }

@@ -3,9 +3,9 @@
 
 use fsl_replay::{
     run_with_replay_context, BackendId, Call, CallArgument, CallerLimits, Cancel,
-    CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer, NodeKey,
-    ObjectEnvironment, PluginReplayRefusal, ProofBound, ScalarLimits, SourceIdentity,
-    TerminalValue, Value, WitnessValue,
+    CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer,
+    InvocationDocumentRef, NodeKey, ObjectEnvironment, PluginReplayRefusal, ProofBound,
+    ScalarLimits, SourceIdentity, TerminalValue, Value, WitnessValue,
 };
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
@@ -61,11 +61,22 @@ fn run(source: &str) -> fsl_replay::RunWithReplayContext {
         &BTreeMap::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
+        invocation_ref("source"),
+        invocation_ref("product"),
         &call(),
         &ObjectEnvironment::default(),
         &Cancel::new(),
     )
     .expect("fixture call compiles and runs")
+}
+
+fn invocation_ref(identity: &str) -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "1".to_owned(),
+    }
 }
 
 fn bound_and_assignment() -> (Vec<ProofBound>, Vec<CanonicalAssignment>) {
@@ -91,14 +102,15 @@ fn bound_and_assignment() -> (Vec<ProofBound>, Vec<CanonicalAssignment>) {
     (bounds, assignments)
 }
 
-/// FR-404-AC-5: equal occurrence keys in different packages do not make a
-/// cross-run item valid; each run builds a request with its own bytes/id.
+/// FR-404-AC-5: content edits preserve the package identity pair, while
+/// equal occurrence keys remain bound to their own run tokens.
 #[trace("TC-1173", "FR-404-AC-5")]
 #[test]
-fn package_id_binds_call_members_and_refuses_foreign_run_items() {
+fn run_tokens_bind_call_members_independently_of_package_identity() {
     let first = run(R);
     let second = run(R2);
-    assert_ne!(first.package_id(), second.package_id());
+    assert_eq!(first.package_id(), second.package_id());
+    assert_ne!(first.context().run_token(), second.context().run_token());
     let first_member = &first.requirements().members()[0];
     let second_member = &second.requirements().members()[0];
     assert_eq!(first_member.occurrence(), second_member.occurrence());
@@ -107,7 +119,7 @@ fn package_id_binds_call_members_and_refuses_foreign_run_items() {
     let first_wire = first
         .context()
         .request(
-            first.package_id(),
+            first.context().run_token(),
             first_member.request_index(),
             &bounds,
             &BackendId::new("acme"),
@@ -117,22 +129,22 @@ fn package_id_binds_call_members_and_refuses_foreign_run_items() {
     let second_wire = second
         .context()
         .request(
-            second.package_id(),
+            second.context().run_token(),
             second_member.request_index(),
             &bounds,
             &BackendId::new("acme"),
             assignments.clone(),
         )
         .expect("second run owns its item");
-    assert_eq!(first_wire.package_id(), first.package_id());
-    assert_eq!(second_wire.package_id(), second.package_id());
+    assert_eq!(first_wire.package_id().unwrap(), first.package_id());
+    assert_eq!(second_wire.package_id().unwrap(), second.package_id());
     assert_eq!(first_wire.byte_provision[0].2, R.as_bytes());
     assert_eq!(second_wire.byte_provision[0].2, R2.as_bytes());
 
     let refusal = first
         .context()
         .request(
-            second.package_id(),
+            second.context().run_token(),
             second_member.request_index(),
             &bounds,
             &BackendId::new("acme"),
@@ -143,11 +155,11 @@ fn package_id_binds_call_members_and_refuses_foreign_run_items() {
     assert_eq!(
         refusal,
         PluginReplayRefusal::ForeignRun {
-            received: second.package_id(),
-            run: first.package_id(),
+            received: second.context().run_token(),
+            run: first.context().run_token(),
         }
     );
-    let diagnostic = refusal.diagnostic(second_member.request_index().get() as usize);
+    let diagnostic = refusal.diagnostic(second_member.request_index().get());
     assert_eq!(diagnostic.code(), "invalid-request");
     assert_eq!(diagnostic.cause(), None);
     let record = refusal.record(second_member.request_index(), BackendId::new("acme"));

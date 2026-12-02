@@ -39,6 +39,10 @@ relationships:
     type: references
   - target: ix://agent-ix/filament-spec-language/FR-088
     type: references
+  - target: ix://agent-ix/filament-spec-language/FR-1040
+    type: references
+  - target: ix://agent-ix/filament-specification/FR-829
+    type: references
 ---
 # FR-650: Carry every argument and result kind of a run in the native value grammar
 
@@ -172,6 +176,11 @@ The forms this requirement adds to FR-106's grammar are these:
   for an enumeration. A missing `components` on a case that declares them is
   `missing-member`, `components` on a case that declares none
   `unknown-member`, and a wrong count `invalid-value`.
+- **Clock positions.** FR-106's clock rule applies to the run value form: a
+  record field, tuple position or union payload position that is a clock entry
+  has no entry in `fields` or `components`. A declared component, here and in
+  the two items above, is one that carries data, so a case whose payload
+  positions are all clock entries carries no `components`.
 - **Identity reference.** The payload `{"universe": U, "type": T,
   "object_identity": O}` names an object by its FSpec FR-204 identity
   triple: `U` the UniverseId, `T` the most-specific EffectiveId and `O` the
@@ -200,7 +209,7 @@ The forms this requirement adds to FR-106's grammar are these:
   `duplicate-member` at `/map/<index>/key`. The writer writes the entries
   ascending by the RFC 8785 bytes of each key's run value form, with a
   Decimal key normalized, as FR-106 orders a set, so a map has one written
-  form whatever entry order was supplied. Any traversal of a Map value, a closure walk or a first-reference search, visits the entries' values in FSpec FR-144 canonical key order, mathematical for Int and Decimal keys; a Map key is always scalar (FSpec FR-144) and never holds a reference, as [filament-semantic-value FR-106](ix://agent-ix/filament-semantic-value/FR-106) states.
+  form whatever entry order was supplied. Any traversal of a Map value, a closure walk or a first-reference search, visits the entries' values in FSpec FR-144 canonical key order, mathematical for Int and Decimal keys; a Map key is always scalar (FSpec FR-144). The native `Reference<Clock>` type is a scalar clock-place value and may be a key (FR-1040-AC-11 and FSpec FR-829-AC-9); an object reference is not an eligible key.
 - **Quantity.** A `Quantity<u>` value, and a value of a carried quantity
   `Quantity<u, C>`, is FR-106's Quantity object `{"kind": "quantity",
   "unit": N, "magnitude": M}`. A `Quantity<u>[min, max]` (BoundedQuantity)
@@ -324,6 +333,7 @@ argument's `value` (the empty pointer for the value itself):
 | A required member missing | `invalid_runtime_input`/`missing-member` |
 | A member the form does not define | `invalid_runtime_input`/`unknown-member` |
 | A noncanonical payload text, a zero denominator, an undeclared case, a wrong component count, a value of the right kind outside the declared domain | `invalid_runtime_input`/`invalid-value` |
+| A quantity, held by a record field or tuple position the argument holds, beyond a unit bound on that member (FSpec FR-154 "Unit bounds"); `details` also holds `constraint`, `keyword` and `bound` | `invalid_runtime_input`/`invalid-value` |
 | A repeated member of a set or ordered set | `invalid_runtime_input`/`duplicate-member` |
 | A collection length outside its declared bound | `cardinality_out_of_bound`/`below-minimum` or `above-maximum` |
 | A Reference or Population argument in a call with no `snapshot` | `invalid_runtime_input`/`missing-member`, `details.path` the request pointer of the absent `snapshot` member (below) |
@@ -360,7 +370,7 @@ function's declared result type:
 - a Map with its entries ascending by the RFC 8785 bytes of each key's run
   value form, and a Quantity with its unit name and its normalized Rational
   magnitude;
-- a record with one `fields` entry for every exposed effective field, an
+- a record with one `fields` entry for every exposed effective data field, an
   absent optional field as `{"absent": {}}`;
 - a Reference in the identity-reference form, with the returned reference's
   own universe, most-specific type and object identity, never an input
@@ -481,6 +491,8 @@ function id_opt using v(a: Option<Int[0, 9]>): Option<Int[0, 9]> pure { a }
 | FR-650-AC-21 | A genuine checked-call reference catalog exhausts its original normalization owner's remaining work allowance and returns `NormalizationIncomplete` at `reference.catalog`, retaining the configured limit, prior consumption and denied charge. | Test |
 | FR-650-AC-22 | A checked-package call over a genuine admitted snapshot accepts a canonical reference and returns that same canonical reference; feeding the result into another package call completes unchanged after the original program file is removed. The catalog and writer use the same snapshot admission's retained normalization owners. | Test |
 | FR-650-AC-23 | A call with no models and no snapshot completes with its canonical value when `model.work_units` is zero; canonical output does not introduce model work into that value-only call. | Test |
+| FR-650-AC-24 | A function parameter typed by a model record value type whose field is typed by an alias of `ix://filament/unit/ms` under `max` `3`: an argument holding `3 ms` there completes, and one holding `4 ms` refuses at stage `call` with `invalid_runtime_input`/`invalid-value` and `details` `{"position": 0, "path": "/record/fields/d", "constraint": C, "keyword": "max", "bound": "3"}`, `C` the constraint's identity. | Test (TC-1702) |
+| FR-650-AC-25 | FR-650-AC-24's function run through the command with canonical arguments, over the source and from the compiled package's handoff directory: `3 ms` completes and `4 ms` refuses with `details.path` `/fields/0/value`. A canonical set element, map value, tuple component or variant component beyond the bound refuses at its position in the canonical value the caller wrote. | Test (TC-1702) |
 
 ## Dependencies
 

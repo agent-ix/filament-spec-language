@@ -15,7 +15,7 @@ use fsl_foundation::Setting;
 
 use super::limits::{CounterKind, EvidenceCounter, EvidenceUsage, TemporalEvidenceLimits};
 use super::work::{ClauseWork, ReachFault};
-use fsl_semantics::check::CheckedFormula;
+use filament_checked::model::temporal::CheckedFormula;
 
 /// A counter reached its ceiling: `Incomplete(LimitReached{limit, value,
 /// setting})` of FR-523 "Outputs".

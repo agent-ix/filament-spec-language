@@ -46,6 +46,7 @@ fn nested_let_package(depth: usize) -> CheckedPackage {
 
 /// `source` read and checked with front-end ceilings raised to fit it.
 fn checked_unit(source: &str) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source_limits = fsl_cst::Limits {
         source_bytes: source.len(),
         tokens: source.len(),
@@ -53,6 +54,7 @@ fn checked_unit(source: &str) -> CheckedPackage {
         ..fsl_cst::Limits::default()
     };
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "nested-not.native"),
         "nested-not.native",
         source.as_bytes(),
@@ -181,11 +183,24 @@ fn a_link_refuses_a_dependency_whose_emission_exceeds_the_ceiling() {
 
 /// FR-255-AC-20: the setting names exactly the output-byte field, accepts
 /// zero and `u64::MAX`, and no other setting changes it.
-#[trace("TC-721", "FR-255-AC-20")]
+#[trace("TC-721", "FR-255-AC-20", "FR-255-AC-50")]
 #[test]
 fn emit_output_bytes_sets_only_the_output_byte_bound() {
     let mut limits = EmitLimits::new(7);
-    assert_eq!(limits.bounds(), vec![(Setting::EmitOutputBytes, 7)]);
+    assert_eq!(
+        limits.bounds(),
+        vec![
+            (Setting::EmitOutputBytes, 7),
+            (
+                Setting::EmitUseLocationWorkUnits,
+                fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS
+            ),
+            (
+                Setting::EmitUseLocationStorage,
+                fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE
+            ),
+        ]
+    );
     for bound in [0, u64::MAX] {
         assert!(limits.set_bound(Setting::EmitOutputBytes, bound));
         assert_eq!(limits.output_bytes, bound);
@@ -195,6 +210,24 @@ fn emit_output_bytes_sets_only_the_output_byte_bound() {
     assert_eq!(Setting::EmitOutputBytes.name(), "emit.output_bytes");
     assert_eq!(Setting::EmitOutputBytes.kind(), LimitKind::InputBytes);
     assert_eq!(EmitLimits::new(1).with_output_bytes(9).output_bytes, 9);
+    for setting in [
+        Setting::EmitUseLocationWorkUnits,
+        Setting::EmitUseLocationStorage,
+    ] {
+        let before = limits;
+        assert!(limits.set_bound(setting, 0));
+        assert_eq!(limits.output_bytes, before.output_bytes);
+        if setting == Setting::EmitUseLocationWorkUnits {
+            assert_eq!(limits.use_location_work_units, 0);
+            assert_eq!(limits.use_location_storage, before.use_location_storage);
+        } else {
+            assert_eq!(limits.use_location_storage, 0);
+            assert_eq!(
+                limits.use_location_work_units,
+                before.use_location_work_units
+            );
+        }
+    }
 }
 
 /// QSL-1985: canonical emission cost for a body that holds no term row scales
@@ -292,9 +325,10 @@ fn a_package_with_body_location_rows_is_emitted_at_its_exact_length() {
 
 /// QSL-2849: the source map is written verbatim, so a bound below its bytes
 /// refuses before any typed row is built. Allocations are counted, not time: a
-/// refusal the source map causes (bound N/10) allocates under two thirds of what a
-/// refusal at the final encode (bound `N - 1`) does; the first unpaid byte is
-/// exactly `bound + 1` in both.
+/// refusal the source map causes (bound N/10) allocates within 1% of a refusal
+/// at bound 1, so nothing after the source-map charge ran, and the work it skips
+/// (the gap to a refusal at the final encode, bound `N - 1`) is more than a
+/// quarter of its own cost; the first unpaid byte is exactly `bound + 1` in all.
 #[trace("TC-738", "FR-264-AC-9")]
 #[test]
 fn a_bound_below_the_source_map_refuses_before_the_typed_rows_are_built() {
@@ -319,10 +353,20 @@ fn a_bound_below_the_source_map_refuses_before_the_typed_rows_are_built() {
     // Initialize the measurement machinery before observing the emitter.
     let _ = allocation_counter::measure(|| {});
 
+    let first = allocations(1);
     let early = allocations(bytes / 10);
     let late = allocations(bytes - 1);
+    // A bound of one byte refuses at the first charge, so it is the whole cost
+    // of building the source map. A refusal at N/10 must cost the same: nothing
+    // after the source-map charge ran.
     assert!(
-        early.saturating_mul(3) < late.saturating_mul(2),
+        early.abs_diff(first).saturating_mul(100) < first,
+        "a refusal at the source map stops at its charge: {early} against {first}"
+    );
+    // The work an early refusal skips (typed rows and the final encode) is a
+    // fixed fraction of the emission, not a rounding error.
+    assert!(
+        late.saturating_sub(early).saturating_mul(4) > early,
         "an early refusal skips the typed rows: {early} against {late}"
     );
 }
@@ -438,4 +482,225 @@ fn emitted_byte_count_of(package: &CheckedPackage) -> usize {
         .package()
         .bytes()
         .len()
+}
+
+/// A pure Integer function whose body is `terms` additions of its parameter,
+/// nested on the right.
+fn nested_sum_package(terms: usize) -> CheckedPackage {
+    checked_unit(&format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         function f using v(x: Integer): Integer pure {{ {}x }}\n",
+        "x + ".repeat(terms)
+    ))
+}
+
+/// A refused emission's peak live bytes grow with a sum's length, not with its
+/// square. Every term of a sum is one level deeper than the one before, so
+/// holding a child-index path for each position holds a quadratic number of
+/// indices (over 16,000,000 at 4,000 terms). Four times the terms stays under
+/// five times the peak; allocations are counted, not time or process memory.
+#[test]
+fn a_refused_deep_sum_peaks_in_proportion_to_its_length() {
+    let peak = |terms: usize| {
+        let package = nested_sum_package(terms);
+        let mut outcome = None;
+        let info = allocation_counter::measure(|| {
+            outcome = Some(crate::emit::emit_checked_uncached(
+                &package,
+                &Cancel::new(),
+                EmitLimits::new(1),
+            ));
+        });
+        let limit = limit_of(
+            outcome
+                .expect("emission ran")
+                .expect_err("one byte does not fit"),
+        );
+        assert_eq!(limit.configured_bound(), 1);
+        assert_eq!(limit.actual(), 2);
+        info.bytes_max
+    };
+    let _ = allocation_counter::measure(|| {});
+
+    let (short, long) = (peak(1_000), peak(4_000));
+    assert!(
+        long < short.saturating_mul(5),
+        "peak live bytes grew faster than the sum: {short} at 1,000 terms, {long} at 4,000"
+    );
+}
+
+/// A checked unit selecting a model package that holds a chain of `edges`
+/// operation redefinitions: `edges + 1` object types, each a direct subtype of
+/// the one before, whose one operation redefines its parent's. The effective
+/// view holds one declaration per type and inherited member, so the model
+/// correspondence body grows with the square of `edges`.
+fn redefinition_chain_package(edges: usize) -> (CheckedPackage, Vec<u8>) {
+    use super::tc235_k2::{declaration, domain_document, id, operation};
+
+    let types: Vec<Value> = (0..=edges)
+        .map(|level| {
+            let name = format!("A{level}");
+            let mut redefiner = operation(&name, &format!("op{level}"));
+            let mut supertypes = Vec::new();
+            if let Some(parent) = level.checked_sub(1) {
+                redefiner["redefines"] = json!(id(&format!("A{parent}/op{parent}")));
+                supertypes.push(id(&format!("A{parent}")));
+            }
+            declaration(
+                &name,
+                "thing",
+                json!({
+                    "supertypes": supertypes,
+                    "fields": [], "operations": [redefiner],
+                }),
+            )
+        })
+        .collect();
+    let document = super::wire_bytes(&domain_document(
+        types,
+        // An object type that needs no identity field, so the chain declares
+        // operations and nothing else.
+        vec![json!({
+            "kind": {"module": super::tc235_k2::BUSINESS, "name": "thing"},
+            "moduleVersion": "1.0.0",
+            "construct": {
+                "identity": "none", "shape": "record", "members": {},
+                "meaning": fsl_semantics::model::intake::meaning::OBJECT_TYPE,
+            },
+        })],
+    ))
+    .expect("the chain package encodes");
+    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+        .expect("the chain package is admitted");
+    let unit = "language \"ix:native\" edition \"1-draft\";\n\
+                profile P = \"filament.model.complete/v1\";\n\
+                model M = \"test/orders\";\n\
+                function keep using P(): Boolean pure { true }\n";
+    let mut declarations = super::assemble_with_models(unit.as_bytes(), &packages)
+        .expect("the unit assembles against the chain package");
+    let pending = declarations
+        .link_dispatch(Default::default())
+        .unwrap_or_else(|refusals| panic!("{refusals:?}"));
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
+    (CheckedPackage::link(graph), document)
+}
+
+/// The model correspondence body of a redefinition chain is charged while it
+/// is built: a refused emission's peak live bytes stay near the bound when the
+/// chain, and so the whole body, grows about fourfold. The charge never
+/// exceeds what the package carries: at exactly its length it still emits, byte
+/// for byte as under a larger bound.
+#[trace("TC-738", "FR-264-AC-6", "FR-264-AC-9")]
+#[test]
+fn an_over_limit_model_correspondence_is_refused_before_it_is_built() {
+    const BOUND: u64 = 64 * 1024;
+    let refused = |package: &CheckedPackage, bound: u64| {
+        let mut outcome = None;
+        let info = allocation_counter::measure(|| {
+            outcome = Some(crate::emit::emit_checked_uncached(
+                package,
+                &Cancel::new(),
+                EmitLimits::new(bound),
+            ));
+        });
+        let limit = limit_of(
+            outcome
+                .expect("emission ran")
+                .expect_err("a bound below N refuses"),
+        );
+        assert_eq!(limit.setting(), Setting::EmitOutputBytes);
+        assert_eq!(limit.configured_bound(), bound);
+        assert_eq!(limit.actual(), u128::from(bound) + 1);
+        info
+    };
+    let _ = allocation_counter::measure(|| {});
+
+    let short = redefinition_chain_package(32).0;
+    let long = redefinition_chain_package(64).0;
+    let (short_peak, long_peak) = (
+        refused(&short, BOUND).bytes_max,
+        refused(&long, BOUND).bytes_max,
+    );
+    eprintln!("short_peak={short_peak} long_peak={long_peak}");
+    assert!(
+        long_peak < short_peak.saturating_mul(2),
+        "peak live bytes follow the bound, not the chain: {short_peak} then {long_peak}"
+    );
+
+    let emit = |bound: u64| {
+        crate::emit::emit_checked_uncached(&long, &Cancel::new(), EmitLimits::new(bound))
+    };
+    let larger = emit(u64::MAX).expect("a raised output limit emits");
+    let bytes = u64::try_from(larger.package().bytes().len()).expect("a fixture length");
+    let exact = emit(bytes).expect("a ceiling of exactly N bytes emits");
+    assert_eq!(exact.package().bytes(), larger.package().bytes());
+    let early = refused(&long, bytes / 10).count_total;
+    let late = refused(&long, bytes - 1).count_total;
+    eprintln!("bytes={bytes} early={early} late={late}");
+    assert!(
+        early.saturating_mul(3) < late.saturating_mul(2),
+        "an early refusal skips the rest of the body: {early} against {late}"
+    );
+}
+
+/// A chain package of `N` bytes is emitted at bound `N`, byte for byte as under
+/// a larger bound, and refused at `N - 1` and `0`. The strict reader rebuilds,
+/// from the package emitted at exactly its
+/// length, one declaration per type and one per type and member it declares or
+/// inherits, hidden redefined members included.
+#[trace("TC-738", "FR-264-AC-6", "FR-400-AC-14")]
+#[test]
+fn a_chain_correspondence_emitted_at_its_length_reads_back_every_declaration() {
+    let (package, document) = redefinition_chain_package(2);
+    let emit = |bound: u64| {
+        crate::emit::emit_checked_uncached(&package, &Cancel::new(), EmitLimits::new(bound))
+    };
+    let emitted = emit(u64::MAX).expect("a raised output limit emits");
+    let bytes = u64::try_from(emitted.package().bytes().len()).expect("a fixture length");
+    let emission = emit(bytes).expect("a ceiling of exactly N bytes emits");
+    assert_eq!(emission.package().bytes(), emitted.package().bytes());
+    for bound in [bytes - 1, 0] {
+        let limit = limit_of(emit(bound).expect_err("a ceiling below N refuses"));
+        assert_eq!(limit.setting(), Setting::EmitOutputBytes);
+        assert_eq!(limit.kind(), LimitKind::InputBytes);
+        assert_eq!(limit.configured_bound(), bound);
+        assert_eq!(limit.actual(), u128::from(bound) + 1);
+    }
+
+    let mut read: Vec<(Option<String>, String)> =
+        super::source_objects::read_correspondence(&emission, &document)
+            .into_iter()
+            .map(|preimage| {
+                let owner = preimage
+                    .owner_effective_type
+                    .map(|owner| owner.original().node().to_owned());
+                (owner, preimage.original.node)
+            })
+            .collect();
+    read.sort();
+
+    let id = super::tc235_k2::id;
+    let declared = |name: &str| (None, id(name));
+    let member = |owner: &str, name: &str| (Some(id(owner)), id(name));
+    assert_eq!(
+        read,
+        vec![
+            declared("A0"),
+            declared("A1"),
+            declared("A2"),
+            member("A0", "A0/op0"),
+            member("A1", "A0/op0"),
+            member("A1", "A1/op1"),
+            member("A2", "A0/op0"),
+            member("A2", "A1/op1"),
+            member("A2", "A2/op2"),
+        ]
+    );
 }

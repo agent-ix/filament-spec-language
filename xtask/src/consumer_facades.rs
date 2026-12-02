@@ -4,9 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use arch_lint::walk::{self, Entry, ModuleVisitor, UseLeafKind};
+use ix_trace_rs::implements;
 use serde_json::Value;
 use syn::{Item, UseTree, Visibility};
 
@@ -361,6 +364,7 @@ fn bindings_by_consumer(
     result
 }
 
+#[ix_trace_rs::string_edge]
 fn crate_roots(workspace_root: &Path) -> Result<BTreeMap<String, PathBuf>> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
     let output = Command::new(cargo)
@@ -407,6 +411,7 @@ fn crate_roots(workspace_root: &Path) -> Result<BTreeMap<String, PathBuf>> {
     Ok(roots)
 }
 
+#[ix_trace_rs::string_edge]
 fn public_api(crate_name: &str, root: &Path) -> PublicApi {
     let mut api = PublicApi {
         external_crates: dependency_crates(root),
@@ -493,6 +498,8 @@ fn dependency_crates(root: &Path) -> BTreeSet<String> {
     names
 }
 
+/// Scan the module tree of `crate_name` from the module file `file`, which
+/// is module `module` ("" for the crate root); each file is read once.
 fn scan_module(
     crate_name: &str,
     file: &Path,
@@ -500,80 +507,108 @@ fn scan_module(
     api: &mut PublicApi,
     visited: &mut BTreeSet<PathBuf>,
 ) {
-    let Ok(file) = file.canonicalize() else {
-        return;
+    let mut scan = ApiScan {
+        crate_name,
+        api,
+        visited,
     };
-    if !visited.insert(file.clone()) {
-        return;
-    }
-    let Ok(source) = fs::read_to_string(&file) else {
-        return;
-    };
-    let Ok(parsed) = syn::parse_file(&source) else {
-        return;
-    };
-    let module_path = if module.is_empty() {
-        crate_name.to_owned()
-    } else {
-        format!("{crate_name}::{module}")
-    };
-    api.modules.insert(module_path.clone());
-    if module.is_empty() {
-        api.paths.insert(module_path.clone());
-    }
-    for item in parsed.items {
-        match item {
-            Item::Mod(item) => {
-                let name = item.ident.to_string();
-                let child = if module.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{module}::{name}")
-                };
-                api.modules.insert(format!("{crate_name}::{child}"));
-                if is_public(&item.vis) {
-                    api.paths.insert(format!("{crate_name}::{child}"));
-                }
-                if let Some((_, items)) = item.content {
-                    scan_items(crate_name, &file, child, items, api, visited);
-                } else if let Some(path) = module_file(&file, &name, &item.attrs) {
-                    scan_module(crate_name, &path, child, api, visited);
-                }
-            }
-            other => scan_item(crate_name, &module_path, other, api),
-        }
+    if let Some((root, items)) = scan.open(file, module) {
+        let ControlFlow::Continue(()) = walk::walk_modules(root, items, &mut scan);
     }
 }
 
-fn scan_items(
-    crate_name: &str,
-    file: &Path,
+/// One open module of a crate's public-API scan: the file it is written
+/// in, and its path below the crate ("" for the root).
+struct ApiModule {
+    file: PathBuf,
     module: String,
-    items: Vec<Item>,
-    api: &mut PublicApi,
-    visited: &mut BTreeSet<PathBuf>,
-) {
-    let module_path = format!("{crate_name}::{module}");
-    for item in items {
-        match item {
-            Item::Mod(item) => {
-                let name = item.ident.to_string();
-                let child = format!("{module}::{name}");
-                api.modules.insert(format!("{crate_name}::{child}"));
-                if is_public(&item.vis) {
-                    api.paths.insert(format!("{crate_name}::{child}"));
-                }
-                if let Some((_, items)) = item.content {
-                    scan_items(crate_name, file, child, items, api, visited);
-                } else if let Some(path) = module_file(file, &name, &item.attrs) {
-                    scan_module(crate_name, &path, child, api, visited);
-                }
-            }
-            other => scan_item(crate_name, &module_path, other, api),
+}
+
+/// The public-API scan of one crate's module tree.
+struct ApiScan<'a> {
+    crate_name: &'a str,
+    api: &'a mut PublicApi,
+    visited: &'a mut BTreeSet<PathBuf>,
+}
+
+impl ApiScan<'_> {
+    /// Read the module file `file` as module `module`, once; a file that
+    /// cannot be found, read or parsed is skipped.
+    fn open(&mut self, file: &Path, module: String) -> Option<(ApiModule, Vec<Item>)> {
+        let file = file.canonicalize().ok()?;
+        if !self.visited.insert(file.clone()) {
+            return None;
         }
+        let source = fs::read_to_string(&file).ok()?;
+        let parsed = syn::parse_file(&source).ok()?;
+        let module_path = if module.is_empty() {
+            self.crate_name.to_owned()
+        } else {
+            format!("{}::{module}", self.crate_name)
+        };
+        self.api.modules.insert(module_path.clone());
+        if module.is_empty() {
+            self.api.paths.insert(module_path);
+        }
+        Some((ApiModule { file, module }, parsed.items))
     }
 }
 
+impl ModuleVisitor for ApiScan<'_> {
+    type Ctx = ApiModule;
+    type Stop = std::convert::Infallible;
+
+    /// Record the module item, then scan its inline content or its file.
+    #[implements("FR-356-AC-10")]
+    fn module(
+        &mut self,
+        item: &syn::ItemMod,
+        inline: bool,
+        parent: &mut ApiModule,
+    ) -> ControlFlow<Self::Stop, Entry<ApiModule>> {
+        let name = item.ident.to_string();
+        let child = if parent.module.is_empty() {
+            name.clone()
+        } else {
+            format!("{}::{name}", parent.module)
+        };
+        let crate_name = self.crate_name;
+        self.api.modules.insert(format!("{crate_name}::{child}"));
+        if is_public(&item.vis) {
+            self.api.paths.insert(format!("{crate_name}::{child}"));
+        }
+        ControlFlow::Continue(if inline {
+            Entry::Inline(ApiModule {
+                file: parent.file.clone(),
+                module: child,
+            })
+        } else {
+            match module_file(&parent.file, &name, &item.attrs)
+                .and_then(|path| self.open(&path, child))
+            {
+                Some((module, items)) => Entry::File(module, items),
+                None => Entry::Skip,
+            }
+        })
+    }
+
+    #[implements("FR-356-AC-10")]
+    fn item(&mut self, item: Item, ctx: &mut ApiModule) -> ControlFlow<Self::Stop> {
+        let module_path = if ctx.module.is_empty() {
+            self.crate_name.to_owned()
+        } else {
+            format!("{}::{}", self.crate_name, ctx.module)
+        };
+        scan_item(self.crate_name, &module_path, item, self.api);
+        ControlFlow::Continue(())
+    }
+
+    fn exit_module(&mut self, _: ApiModule, _: Option<&mut ApiModule>) -> ControlFlow<Self::Stop> {
+        ControlFlow::Continue(())
+    }
+}
+
+#[ix_trace_rs::string_edge]
 fn scan_item(crate_name: &str, module: &str, item: Item, api: &mut PublicApi) {
     match item {
         Item::Fn(item) if is_public(&item.vis) => {
@@ -601,7 +636,7 @@ fn scan_item(crate_name: &str, module: &str, item: Item, api: &mut PublicApi) {
         Item::Use(item) => {
             let public = is_public(&item.vis);
             let mut exported = Vec::new();
-            flatten_use(&item.tree, String::new(), &mut exported);
+            flatten_use(&item.tree, &mut exported);
             for (source, alias) in exported {
                 if source.ends_with("::*") {
                     let source_module = source.trim_end_matches("::*");
@@ -656,53 +691,51 @@ fn scan_item(crate_name: &str, module: &str, item: Item, api: &mut PublicApi) {
     }
 }
 
-fn flatten_use(tree: &UseTree, prefix: String, out: &mut Vec<(String, String)>) {
-    match tree {
-        UseTree::Path(path) => {
-            let next = if prefix.is_empty() {
-                path.ident.to_string()
-            } else {
-                format!("{prefix}::{}", path.ident)
-            };
-            flatten_use(&path.tree, next, out);
-        }
-        UseTree::Name(name) => {
-            let ident = name.ident.to_string();
-            let alias = if ident == "self" {
-                prefix.rsplit("::").next().unwrap_or(&prefix).to_owned()
-            } else {
-                ident.clone()
-            };
-            let source = if ident == "self" {
-                prefix
-            } else if prefix.is_empty() {
-                ident
-            } else {
-                format!("{prefix}::{ident}")
-            };
-            out.push((source, alias));
-        }
-        UseTree::Rename(rename) => {
-            let ident = rename.ident.to_string();
-            let source = if prefix.is_empty() {
-                ident
-            } else {
-                format!("{prefix}::{ident}")
-            };
-            out.push((source, rename.rename.to_string()));
-        }
-        UseTree::Glob(_) => out.push((
-            format!("{prefix}::*"),
-            prefix.rsplit("::").next().unwrap_or(&prefix).to_owned(),
-        )),
-        UseTree::Group(group) => {
-            for item in &group.items {
-                flatten_use(item, prefix.clone(), out);
+#[ix_trace_rs::string_edge]
+#[implements("FR-356-AC-10")]
+fn flatten_use(tree: &UseTree, out: &mut Vec<(String, String)>) {
+    for leaf in arch_lint::walk::use_leaves(tree) {
+        let prefix = leaf
+            .prefix
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("::");
+        match leaf.kind {
+            UseLeafKind::Name(name) => {
+                let ident = name.ident.to_string();
+                let alias = if ident == "self" {
+                    prefix.rsplit("::").next().unwrap_or(&prefix).to_owned()
+                } else {
+                    ident.clone()
+                };
+                let source = if ident == "self" {
+                    prefix
+                } else if prefix.is_empty() {
+                    ident
+                } else {
+                    format!("{prefix}::{ident}")
+                };
+                out.push((source, alias));
             }
+            UseLeafKind::Rename(rename) => {
+                let ident = rename.ident.to_string();
+                let source = if prefix.is_empty() {
+                    ident
+                } else {
+                    format!("{prefix}::{ident}")
+                };
+                out.push((source, rename.rename.to_string()));
+            }
+            UseLeafKind::Glob(_) => out.push((
+                format!("{prefix}::*"),
+                prefix.rsplit("::").next().unwrap_or(&prefix).to_owned(),
+            )),
         }
     }
 }
 
+#[ix_trace_rs::string_edge]
 fn module_file(parent: &Path, name: &str, attributes: &[syn::Attribute]) -> Option<PathBuf> {
     for attribute in attributes {
         if attribute.path().is_ident("path") {
@@ -752,38 +785,107 @@ fn accessor_resolves(api: &PublicApi, module: &str, accessor: &str) -> bool {
         .contains(&(module.to_owned(), type_name.to_owned(), member.to_owned()))
 }
 
+/// The public path `path` names: each segment from the first is resolved
+/// in turn under its resolved parent.
+#[implements("FR-356-AC-10")]
 fn resolve_public_path(api: &PublicApi, path: &str) -> Option<String> {
-    let Some((parent, name)) = path.rsplit_once("::") else {
-        return api.paths.contains(path).then(|| path.to_owned());
-    };
-    let parent = resolve_public_path(api, parent)?;
-    let binding = format!("{parent}::{name}");
-    if api.paths.contains(&binding) {
-        Some(binding)
-    } else {
-        let source = api.reexports.get(&binding)?;
-        let target = resolve_internal_path(api, source, &mut BTreeSet::new())?;
-        (api.paths.contains(&target) || is_external_path(api, &target)).then_some(target)
+    let mut segments: Vec<&str> = path.rsplit("::").collect();
+    let first = segments.pop()?;
+    let mut parent = api.paths.contains(first).then(|| first.to_owned())?;
+    while let Some(name) = segments.pop() {
+        let binding = format!("{parent}::{name}");
+        parent = if api.paths.contains(&binding) {
+            binding
+        } else {
+            let source = api.reexports.get(&binding)?;
+            let target = resolve_internal_path(api, source, &mut BTreeSet::new())?;
+            (api.paths.contains(&target) || is_external_path(api, &target)).then_some(target)?
+        };
     }
+    Some(parent)
 }
 
+/// The item path `path` stands for inside the crate, following re-exports
+/// and imports; each path of `visited` is tried once.
+#[implements("FR-356-AC-10")]
 fn resolve_internal_path(
     api: &PublicApi,
     path: &str,
     visited: &mut BTreeSet<String>,
 ) -> Option<String> {
-    if !visited.insert(path.to_owned()) {
-        return None;
+    let mut resolver = InternalPath {
+        api,
+        visited,
+        resolved: None,
+    };
+    match filament_walk::walk(&mut resolver, InternalStep::Resolve(path.to_owned())) {
+        ControlFlow::Continue(()) => resolver.resolved,
+        ControlFlow::Break(()) => None,
     }
-    if api.paths.contains(path) || api.modules.contains(path) || is_external_path(api, path) {
-        return Some(path.to_owned());
+}
+
+/// One step of [`resolve_internal_path`]: resolve a path, or join a name to
+/// the parent path just resolved and resolve that.
+enum InternalStep {
+    Resolve(String),
+    Join(String),
+}
+
+struct InternalPath<'a> {
+    api: &'a PublicApi,
+    visited: &'a mut BTreeSet<String>,
+    /// The path the last finished resolution reached.
+    resolved: Option<String>,
+}
+
+impl filament_walk::Walk for InternalPath<'_> {
+    type Node = InternalStep;
+    type Frame = ();
+    /// A path that resolves to nothing.
+    type Stop = ();
+
+    fn enter(
+        &mut self,
+        step: InternalStep,
+        children: &mut filament_walk::Children<'_, InternalStep>,
+    ) -> ControlFlow<()> {
+        let mut path = match step {
+            InternalStep::Resolve(path) => path,
+            InternalStep::Join(name) => {
+                let Some(parent) = self.resolved.take() else {
+                    return ControlFlow::Break(());
+                };
+                format!("{parent}::{name}")
+            }
+        };
+        loop {
+            if !self.visited.insert(path.clone()) {
+                return ControlFlow::Break(());
+            }
+            let api = self.api;
+            if api.paths.contains(&path)
+                || api.modules.contains(&path)
+                || is_external_path(api, &path)
+            {
+                self.resolved = Some(path);
+                return ControlFlow::Continue(());
+            }
+            if let Some(source) = api.reexports.get(&path).or_else(|| api.imports.get(&path)) {
+                path.clone_from(source);
+                continue;
+            }
+            let Some((parent, name)) = path.rsplit_once("::") else {
+                return ControlFlow::Break(());
+            };
+            children.push(InternalStep::Resolve(parent.to_owned()));
+            children.push(InternalStep::Join(name.to_owned()));
+            return ControlFlow::Continue(());
+        }
     }
-    if let Some(source) = api.reexports.get(path).or_else(|| api.imports.get(path)) {
-        return resolve_internal_path(api, source, visited);
+
+    fn exit(&mut self, (): ()) -> ControlFlow<()> {
+        ControlFlow::Continue(())
     }
-    let (parent, name) = path.rsplit_once("::")?;
-    let parent = resolve_internal_path(api, parent, visited)?;
-    resolve_internal_path(api, &format!("{parent}::{name}"), visited)
 }
 
 fn is_external_path(api: &PublicApi, path: &str) -> bool {
@@ -791,6 +893,7 @@ fn is_external_path(api: &PublicApi, path: &str) -> bool {
         .is_some_and(|(crate_name, _)| api.external_crates.contains(crate_name))
 }
 
+#[ix_trace_rs::string_edge]
 fn resolve_use_path(
     crate_name: &str,
     owner: &str,
@@ -969,5 +1072,43 @@ mod tests {
         assert!(accessor_resolves(&api, "sample::exported::nested", "Item"));
         assert!(!accessor_resolves(&api, "sample::facade::hidden", "Secret"));
         assert!(!accessor_resolves(&api, "sample::owners", "Thing::field"));
+    }
+
+    /// FR-356-AC-10: a public path whose re-export leads through 100,000
+    /// nested parent resolutions (`m0` imports `m1::T`, which imports
+    /// `m2::T`, ...) resolves on a 512 KiB stack to the named terminal.
+    #[test]
+    #[trace("TC-3246", "FR-356-AC-10")]
+    fn a_100000_deep_resolution_chain_runs_on_a_small_stack() {
+        const DEEP: usize = 100_000;
+        let resolved = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut api = PublicApi::default();
+                api.paths.extend(["c".to_owned(), "end".to_owned()]);
+                api.reexports.insert("c::T".to_owned(), "m0::T".to_owned());
+                for index in 0..DEEP {
+                    api.imports
+                        .insert(format!("m{index}"), format!("m{}::T", index + 1));
+                }
+                api.modules.insert(format!("m{DEEP}"));
+                api.reexports
+                    .insert(format!("m{DEEP}::T"), format!("r{}", DEEP - 1));
+                for index in 0..DEEP {
+                    api.modules.insert(format!("r{index}"));
+                    let next = index
+                        .checked_sub(1)
+                        .map_or_else(|| "end".to_owned(), |below| format!("r{below}"));
+                    api.reexports.insert(format!("r{index}::T"), next);
+                }
+                (
+                    resolve_internal_path(&api, "m0::T", &mut BTreeSet::new()),
+                    resolve_public_path(&api, "c::T"),
+                )
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(resolved, (Some("end".to_owned()), Some("end".to_owned())));
     }
 }

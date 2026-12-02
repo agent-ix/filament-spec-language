@@ -10,8 +10,9 @@
 //! It applies its rules in this order and rejects at the first failing
 //! position in index order:
 //!
-//! 1. identity: a certificate that names another refinement is refused
-//!    `stale_dependency`/`content-mismatch` ([`SimulationRefusal::Stale`]);
+//! 1. identity: a certificate that names another refinement than the claim's
+//!    (the request's `refinement`) is refused `stale_dependency`/`content-mismatch`
+//!    ([`SimulationRefusal::Undeclared`]);
 //! 2. `Malformed`, before any recomputation: the lists do not match in
 //!    length, or a position has no state because no initial state and no
 //!    earlier edge reaches it;
@@ -34,29 +35,32 @@
 //! verdict writes its `where` and `cause` as kinds only; FR-127's full
 //! encoding of them is remaining work on QSL-549.
 
-use base64::Engine as _;
 use filament_exact::{Cancel, LimitKind};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::simulation::model::{
-    check_model_bounds, ClauseOutcome, ModelFinding, ModelSimState, ModelSimulationRequest,
-    ModelSystem,
+    check_model_bounds, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{TransitionSystem, BOUND_POSITIONS};
 use fsl_eval::temporal::UndefinedCause;
+use fsl_package::CheckedPackage;
+use fsl_semantics::check::CheckedRefinement;
+use ix_trace_rs::implements;
 use serde::{Serialize, Serializer};
 
 use crate::certificate::check::{
     expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,
 };
 use crate::certificate::closure::{CertificateRejection, ClosureRefusal, TemporalCertificateCheck};
+use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::model_check::counterexample::{UndefinedEvaluation, UndefinedLocus};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
 use crate::refinement::{
-    check_initial, check_step, open_systems, ConcreteStep, EvalFailure, RefinementFailure,
-    RefinementPosition, RefinementSystems, StepRejection, StepVerdict, SubjectRefusal, Taken,
-    Undetermined,
+    check_initial, check_step_for_model, open_systems, ConcreteStep, EvalFailure,
+    PackageRefinement, RefinementFailure, RefinementPosition, RefinementSystems, StepRejection,
+    StepVerdict, SubjectRefusal, Taken, Undetermined,
 };
 
 /// One position of a simulation certificate: a product state EN-1 stored.
@@ -69,7 +73,7 @@ pub struct CertifiedPosition {
     /// different history are different positions.
     pub history: Vec<u8>,
     /// The abstract states it stands for, as canonical keys, in the order
-    /// [`check_step`] gives them.
+    /// `check_step` gives them.
     pub abstract_states: Vec<StateKey>,
     /// The timed abstract clock-block keys, one per candidate and in the
     /// same order; absent for an untimed abstract model.
@@ -130,7 +134,7 @@ pub struct CertifiedEdge {
     pub transition: Option<ModelTransition>,
     /// The index of the post position in `positions`.
     pub post: u64,
-    /// What [`check_step`] returned for the edge.
+    /// What `check_step` returned for the edge.
     pub taken: Taken,
 }
 
@@ -225,12 +229,19 @@ impl EvaluationOutcome {
     }
 }
 
-/// What [`check_step`] gave an edge it did not pass: FR-149's locus
+/// What `check_step` gave an edge it did not pass: FR-149's locus
 /// `verdict` for `StepFails`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FailedStep {
     /// The refinement does not hold at the edge.
     Fails(RefinementFailure),
+    /// This concrete transition has no matching abstract transition.
+    NoAbstractMatch {
+        /// The concrete successor position.
+        position: u64,
+        /// The exact concrete transition left unmatched.
+        transition: ModelTransition,
+    },
     /// A mapping row or step-row argument evaluated undefined.
     Undefined(Box<UndefinedEvaluation>),
     /// The check could not decide.
@@ -265,7 +276,35 @@ impl UndeterminedStep {
 }
 
 impl FailedStep {
+    /// The rejection verdict of what `check_step` gave an edge over the
+    /// concrete `transition`, `None` for the stutter step. No verdict is a
+    /// rejection for `Passes`, `Stopped` or `Fault`, nor for an unmatched step
+    /// that names no transition.
+    #[implements("FR-149-AC-3", "FR-245-AC-8")]
+    pub(crate) fn of(verdict: StepVerdict, transition: Option<&ModelTransition>) -> Option<Self> {
+        Some(match verdict {
+            StepVerdict::Fails(failure) => match *failure {
+                RefinementFailure::NoAbstractMatch { position } => Self::NoAbstractMatch {
+                    position,
+                    transition: transition?.clone(),
+                },
+                failure => Self::Fails(failure),
+            },
+            StepVerdict::Undefined(evaluation) => Self::Undefined(evaluation),
+            StepVerdict::Undetermined(undetermined) => {
+                Self::Undetermined(UndeterminedStep::new(undetermined))
+            }
+            StepVerdict::ProtocolContractUndetermined { .. } => {
+                Self::Undetermined(UndeterminedStep::new(Undetermined::UndecidedSuccessor))
+            }
+            StepVerdict::Passes { .. } | StepVerdict::Stopped(_) | StepVerdict::Fault(_) => {
+                return None;
+            }
+        })
+    }
+
     /// The verdict as the locus writes it (FR-149 "Wire form").
+    #[implements("FR-149-AC-8")]
     fn wire(&self) -> Result<serde_json::Value, String> {
         use serde_json::json;
         let decimal = |value: u64| value.to_string();
@@ -294,9 +333,19 @@ impl FailedStep {
                     StepRejection::Postcondition => json!({"kind": "Postcondition"}),
                 },
             }),
-            Self::Fails(RefinementFailure::NoAbstractMatch { position }) => {
-                json!({"kind": "NoAbstractMatch", "position": decimal(*position)})
+            Self::Fails(RefinementFailure::NoAbstractMatch { .. }) => {
+                return Err(
+                    "an unmatched abstract step must name its concrete transition".to_owned(),
+                );
             }
+            Self::NoAbstractMatch {
+                position,
+                transition,
+            } => json!({
+                "kind": "NoAbstractMatch",
+                "position": decimal(*position),
+                "transition": transition_wire(transition)?,
+            }),
             Self::Fails(RefinementFailure::AbstractClockGuard {
                 position,
                 operation,
@@ -314,6 +363,9 @@ impl FailedStep {
             Self::Fails(RefinementFailure::Undefined { position, .. }) => {
                 json!({"kind": "Undefined", "position": decimal(*position)})
             }
+            Self::Fails(RefinementFailure::UndefinedContract { position, .. }) => {
+                json!({"kind": "UndefinedContract", "position": decimal(*position)})
+            }
             // The liveness half has no certificate, so no step check writes
             // these.
             Self::Fails(
@@ -327,8 +379,7 @@ impl FailedStep {
                 "kind": "UndefinedEvaluation",
                 "where": {
                     "position": decimal(evaluation.site.position),
-                    "state_key": base64::engine::general_purpose::URL_SAFE_NO_PAD
-                        .encode(evaluation.site.state_key.as_bytes()),
+                    "state_key": crate::shared_wire::StateLocus::from(&evaluation.site.state_key),
                     "locus": locus_kind(&evaluation.site.locus)?,
                 },
                 "cause": undefined_cause_kind(&evaluation.cause),
@@ -361,20 +412,18 @@ impl Serialize for FailedStep {
     }
 }
 
-/// FSpec FR-364's encoding of a transition identity: the RFC 8785 identity
-/// document FSpec FR-181 defines.
+/// FSpec FR-364's encoding of a transition identity, written as FR-120 writes
+/// every transition.
+#[implements("FR-120-AC-40")]
 fn transition_wire(transition: &ModelTransition) -> Result<serde_json::Value, String> {
-    let bytes = transition
-        .canonical_bytes(quire_canonical::Limits::new(u64::MAX))
-        .map_err(|refusal| format!("a transition identity encodes: {refusal:?}"))?;
-    serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+    crate::task_source_transition_wire(transition).map_err(|error| error.to_string())
 }
 
 /// The kind of expression an undefined evaluation names.
 fn locus_kind(locus: &UndefinedLocus) -> Result<&'static str, String> {
     Ok(match locus {
         UndefinedLocus::FractionValue => {
-            return Err("fraction-value belongs to probabilistic evidence".to_owned())
+            return Err("fraction-value belongs to probabilistic evidence".to_owned());
         }
         UndefinedLocus::Atom(_) => "atom",
         UndefinedLocus::Activation => "activation",
@@ -398,16 +447,21 @@ fn undefined_cause_kind(cause: &UndefinedCause) -> &'static str {
     }
 }
 
-/// What [`check_simulation_certificate`] checks: the refinement and its
-/// subjects, re-opened by the checker itself.
+/// What [`check_simulation_certificate`] checks: the concrete subject, whose
+/// package declares the refinement the certificate names. The checker opens
+/// the refinement and both subjects from that package itself, never from
+/// objects the producer built (FR-1051 "No producer objects").
 pub struct SimulationCertificateRequest<'a> {
-    /// The checked refinement (FR-135).
-    pub refinement: &'a dyn crate::RefinementRead,
-    /// The concrete subject's request, under the meter the check evaluates
-    /// each clause with.
-    pub concrete: ModelSimulationRequest<'a>,
-    /// The package that holds the abstract model.
-    pub abstract_package: &'a dyn crate::RefinementWorld,
+    /// The concrete subject, under the meter the check evaluates each clause
+    /// with. Its package (source or admitted) holds the refinement and the
+    /// abstract model; the checker reads the subject's model input from
+    /// that package itself (FR-1051 "No producer objects").
+    pub concrete: CheckedSubject<'a>,
+    /// The name of the refinement the claim being settled declares. The
+    /// certificate must name it: a valid certificate of another declared
+    /// refinement settles nothing for this claim. Checker data, not a
+    /// producer object.
+    pub refinement: String,
     /// The abstract subject's initial states: its FR-106 snapshots, or the
     /// mapping's image of the concrete initial states.
     pub abstract_initial: crate::refinement::AbstractInitial,
@@ -417,18 +471,62 @@ pub struct SimulationCertificateRequest<'a> {
 /// the certificate's rules, is at fault.
 #[derive(Debug, thiserror::Error)]
 pub enum SimulationRefusal {
-    /// The certificate names another refinement than the request's.
-    #[error("stale_dependency/content-mismatch: the certificate names refinement {certificate} but the request is for {request}")]
-    Stale {
+    /// The certificate names another refinement than the claim's: the
+    /// checker settles a claim only by that claim's own refinement.
+    #[error(
+        "stale_dependency/content-mismatch: the certificate names refinement {certificate}, the claim's is {declared}"
+    )]
+    Undeclared {
         /// The refinement the certificate names.
         certificate: String,
-        /// The request's refinement.
-        request: String,
+        /// The refinement the claim declares: one name.
+        declared: String,
     },
     /// A subject did not open, the subject has no initial state, a state
     /// has no canonical encoding, or an invariant broke.
     #[error(transparent)]
     Subject(#[from] ClosureRefusal),
+}
+
+/// The refinement the checked package declares under `name`, and the world
+/// that holds its abstract model.
+enum Declared<'a> {
+    Source(&'a CheckedPackage, &'a CheckedRefinement),
+    Package(&'a PackageModelInput<'a>, PackageRefinement<'a>),
+}
+
+/// The refinement of `package` named `name`, or `None`.
+fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Option<Declared<'a>> {
+    use filament_contract_model::CheckedTerm;
+    use fsl_package::AnalysisView;
+    let owner = match *package {
+        SubjectPackage::Source { package, .. } => {
+            return package
+                .graph()
+                .refinements()
+                .iter()
+                .find(|declared| declared.name() == name)
+                .map(|found| Declared::Source(package, found));
+        }
+        SubjectPackage::Package(owner) => owner,
+    };
+    let bare = owner.package();
+    let package = bare.package();
+    package.resolved_graph().nodes.iter().find_map(|node| {
+        let Some(CheckedTerm::Refinement { name: row, .. }) = package.term(&node.node_id) else {
+            return None;
+        };
+        let row: &str = row;
+        if row != name {
+            return None;
+        }
+        AnalysisView::refinement(bare, &node.node_id)
+            .ok()
+            .and_then(|view| {
+                PackageRefinement::read(view, bare, owner, crate::OpenArgumentRows::Refuse).ok()
+            })
+            .map(|refinement| Declared::Package(owner, refinement))
+    })
 }
 
 /// FR-149: check `certificate` for `request`'s refinement under `limits` and
@@ -437,30 +535,40 @@ pub enum SimulationRefusal {
 ///
 /// # Errors
 ///
-/// [`SimulationRefusal`] when the certificate names another refinement, a
-/// subject does not open, a root is unbounded, or the concrete subject has no
-/// initial state. A refusal is never an acceptance.
+/// [`SimulationRefusal`] when the checked package does not declare the
+/// refinement the certificate names, a subject does not open, a root is
+/// unbounded, or the concrete subject has no initial state. A refusal is
+/// never an acceptance.
+#[implements("FR-149-AC-1")]
 pub fn check_simulation_certificate(
     request: &SimulationCertificateRequest<'_>,
     certificate: &SimulationCertificate,
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, SimulationRefusal> {
-    if certificate.refinement != request.refinement.name() {
-        return Err(SimulationRefusal::Stale {
+    if certificate.refinement != request.refinement {
+        return Err(SimulationRefusal::Undeclared {
             certificate: certificate.refinement.clone(),
-            request: request.refinement.name().to_owned(),
+            declared: request.refinement.clone(),
         });
     }
-    let budgets = Budgets::of(&request.concrete);
+    let found = find_declared(&request.concrete.package, &request.refinement)
+        .ok_or_else(|| Checker::Simulation.fault("the-claimed-refinement-is-declared"))?;
+    let (declared, world): (&dyn crate::RefinementRead, &dyn crate::RefinementWorld) = match &found
+    {
+        Declared::Source(package, refinement) => (*refinement, *package),
+        Declared::Package(owner, refinement) => (refinement, *owner),
+    };
+    let concrete_request = request.concrete.simulation();
+    let budgets = Budgets::of(&concrete_request);
     let RefinementSystems {
         concrete,
         abstract_system,
         ..
     } = open_systems(
-        request.refinement,
-        &request.concrete,
-        request.abstract_package,
+        declared,
+        &concrete_request,
+        world,
         request.abstract_initial.clone(),
     )
     .map_err(|refusal| match refusal {
@@ -479,14 +587,13 @@ pub fn check_simulation_certificate(
         }
     })?;
     for system in [&concrete, &abstract_system] {
-        check_model_bounds(system, BOUND_POSITIONS)
-            .map_err(|refusal| ClosureRefusal::NotSimulated(Box::new(refusal)))?;
+        check_model_bounds(system, BOUND_POSITIONS).map_err(ClosureRefusal::from_not_simulated)?;
     }
     if concrete.initial_states().is_empty() {
         return Err(ClosureRefusal::NoInitialState.into());
     }
     let mut run = Run {
-        refinement: request.refinement,
+        refinement: declared,
         concrete: &concrete,
         abstract_system: &abstract_system,
         certificate,
@@ -721,7 +828,10 @@ impl Run<'_, '_> {
         let mut computed = Vec::with_capacity(expansion.successors.len());
         for (transition, state) in expansion.successors {
             let order = Self::encoding(self.concrete.transition_key(&transition))?;
-            let (key, _) = Self::encoding(self.concrete.state_key(&state))?;
+            let (key, _) = Self::encoding(self.concrete.state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ))?;
             computed.push((order, key, Some(transition), state));
         }
         computed.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
@@ -759,7 +869,7 @@ impl Run<'_, '_> {
             }
             self.edges = self.edges.saturating_add(1);
             let number = widen(number);
-            let verdict = check_step(
+            let verdict = check_step_for_model(
                 self.refinement,
                 self.concrete,
                 self.abstract_system,
@@ -781,25 +891,19 @@ impl Run<'_, '_> {
             };
             let (post, taken) = match verdict {
                 StepVerdict::Passes { post, taken } => (post, taken),
-                StepVerdict::Fails(failure) => return Err(failed(FailedStep::Fails(*failure))),
-                StepVerdict::Undefined(evaluation) => {
-                    return Err(failed(FailedStep::Undefined(evaluation)))
-                }
-                StepVerdict::Undetermined(undetermined) => {
-                    if let Some(counter) = Self::meter_counter(&undetermined) {
-                        return Err(self.meter_stop(counter));
-                    }
-                    return Err(failed(FailedStep::Undetermined(UndeterminedStep::new(
-                        undetermined,
-                    ))));
-                }
-                StepVerdict::ProtocolContractUndetermined { .. } => {
-                    return Err(failed(FailedStep::Undetermined(UndeterminedStep::new(
-                        Undetermined::UndecidedSuccessor,
-                    ))));
-                }
                 StepVerdict::Stopped(reached) => return Err(stopped(reached.limit, reached.value)),
                 StepVerdict::Fault(_) => return Err(Self::fault("refinement-step")),
+                failure => {
+                    if let StepVerdict::Undetermined(undetermined) = &failure {
+                        if let Some(counter) = Self::meter_counter(undetermined) {
+                            return Err(self.meter_stop(counter));
+                        }
+                    }
+                    let Some(verdict) = FailedStep::of(failure, transition.as_ref()) else {
+                        return Err(Self::fault("an-unmatched-abstract-step-has-a-transition"));
+                    };
+                    return Err(failed(verdict));
+                }
             };
             let differs = || Self::reject(CertificateRule::PostDiffers, at, Some(number), None);
             let slot = usize::try_from(edge.post).ok().and_then(|post_at| {
@@ -820,5 +924,34 @@ impl Run<'_, '_> {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod written_verdict_tests {
+    use super::FailedStep;
+    use filament_semantic_value::model_transition::ModelTransition;
+    use ix_trace_rs::trace;
+
+    /// FR-120-AC-40: a simulation certificate's verdict writes its transition's
+    /// `operation` as every writer does.
+    #[trace("TC-471", "FR-120-AC-40")]
+    #[test]
+    fn a_verdict_transition_writes_a_name_identity_as_the_name() {
+        let object = r#"{"node":"ix://a/b/C/d","package":"a/b"}"#;
+        for (identity, written) in [(r#""tick""#, "tick"), (object, "ix://a/b/C/d")] {
+            let verdict = FailedStep::NoAbstractMatch {
+                position: 0,
+                transition: ModelTransition::new(
+                    identity.to_owned(),
+                    None,
+                    Vec::new(),
+                    quire_canonical::Limits::new(u64::MAX),
+                )
+                .expect("a canonical transition"),
+            };
+            let wire = serde_json::to_value(&verdict).expect("a verdict spells");
+            assert_eq!(wire["transition"]["operation"], written, "{identity}");
+        }
     }
 }

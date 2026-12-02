@@ -1,0 +1,13 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t = "filament.temporal.timed/v1";
+profile tc = "filament.temporal.complete/v1";
+model M = "catalog/monitor-plan";
+dimension Time;
+unit s : Time = rational(1, 1);
+unit ms : Time = rational(1, 1000) * s;
+unit us : Time = rational(1, 1000000) * s;
+time M dense unit ms;
+temporal C using t over (c: M::ConfigVersion) clock "model-time" on origin {
+  always (holds(c.versionNumber = 2) implies eventually[0 ms, 3 ms] holds(c.versionNumber = 3))
+}

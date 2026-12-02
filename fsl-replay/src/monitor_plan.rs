@@ -3,13 +3,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Integer as ExactInteger, NodeKey, Rational};
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_semantics::check::{
-    Activation, BinaryTemporal, CheckedBody, CheckedFormula, FormulaNode, FormulaNodeId,
+use filament_checked::model::temporal::{
+    Activation, BinaryTemporal, CheckedFormula as EvaluatorFormula, FormulaNode, FormulaNodeId,
     UnaryTemporal,
 };
+use filament_exact::{Integer as ExactInteger, NodeKey, Rational};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::source::{CheckedBody, CheckedFormula};
 
 /// The exact checked subject a monitor plan evaluates.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -204,6 +205,7 @@ impl MonitorAtom {
 pub struct MonitorProgram {
     root: SubformulaId,
     formula: CheckedFormula,
+    evaluator_formula: EvaluatorFormula,
     activation: Activation,
     atoms: Vec<MonitorAtom>,
     guard: Option<(CheckedBody, usize)>,
@@ -215,6 +217,7 @@ impl MonitorProgram {
     pub fn new(
         root: SubformulaId,
         formula: CheckedFormula,
+        evaluator_formula: EvaluatorFormula,
         activation: Activation,
         atoms: Vec<MonitorAtom>,
         guard: Option<(CheckedBody, usize)>,
@@ -222,6 +225,7 @@ impl MonitorProgram {
         Self {
             root,
             formula,
+            evaluator_formula,
             activation,
             atoms,
             guard,
@@ -251,6 +255,10 @@ impl MonitorProgram {
     /// Checked temporal formula topology.
     pub fn formula(&self) -> &CheckedFormula {
         &self.formula
+    }
+    /// Evaluator-readable formula paired to the FSL source formula.
+    pub fn evaluator_formula(&self) -> &EvaluatorFormula {
+        &self.evaluator_formula
     }
     /// Clause activation.
     pub fn activation(&self) -> Activation {
@@ -296,8 +304,8 @@ impl FormulaToken {
         let id = |node: FormulaNodeId| SubformulaId::new(node.index());
         match node {
             FormulaNode::Constant(value) => Self::Constant(*value),
-            FormulaNode::Holds { .. } => Self::Holds(AtomId::new(index)),
-            FormulaNode::Aggregate { .. } => Self::Aggregate,
+            FormulaNode::Holds => Self::Holds(AtomId::new(index)),
+            FormulaNode::Aggregate => Self::Aggregate,
             FormulaNode::Not(operand) => Self::Not(id(*operand)),
             FormulaNode::And(a, b) => Self::And(id(*a), id(*b)),
             FormulaNode::Or(a, b) => Self::Or(id(*a), id(*b)),
@@ -487,7 +495,7 @@ impl TimedMonitorPlan {
             rate_limit: self.rate_limit.clone(),
             root: program.root(),
             topology: program
-                .formula()
+                .evaluator_formula()
                 .nodes()
                 .iter()
                 .enumerate()

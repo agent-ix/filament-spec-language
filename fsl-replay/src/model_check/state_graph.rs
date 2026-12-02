@@ -5,10 +5,10 @@
 //! The engine is `fsl-analyze`'s; the core owns this vocabulary because the
 //! settlement map and the replay of the evidence read it (ADR-029 CB-2).
 
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use crate::identity::{DeclaredDomain, ProfileSelection};
-use crate::witness::FamilyPayload;
 use filament_exact::{NodeKey, ObjectReference, ScalarLimits};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::simulation::SampleProvenance;
@@ -17,13 +17,15 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::BackendId;
 use fsl_foundation::ReductionKind;
 use fsl_package::ObligationIdentity;
+use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::check::PredicateRole;
 use fsl_semantics::check::StateGraphForm;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::certificate::state_graph::StateGraphCertificate;
 use crate::model_check::counterexample::ModelStep;
 use crate::model_check::limits::ReachedLimit;
+use crate::model_check::subject_identity::SubjectIdentity;
 use crate::proof_result::{AppliedReduction, IncompleteCause};
 
 /// A path of the subject's state graph (ADR-022 GX-1): an initial state and
@@ -111,27 +113,43 @@ pub enum WitnessSource {
 
 /// FSpec FR-393's witness source on the wire: numeric provenance values are
 /// decimal strings, never JSON numbers.
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
-enum WitnessSourceWire {
-    Sampled { seed: String, trace_index: String },
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum WitnessSourceWire {
+    /// A seeded walk.
+    Sampled {
+        /// The run's seed.
+        seed: String,
+        /// The walk's index in the run.
+        trace_index: String,
+    },
+    /// A path over the explored graph.
     Explored,
-    Unrolled { depth: String },
+    /// An unrolled witness.
+    Unrolled {
+        /// The depth that produced the path.
+        depth: String,
+    },
+}
+
+impl From<&WitnessSource> for WitnessSourceWire {
+    fn from(source: &WitnessSource) -> Self {
+        match source {
+            WitnessSource::Sampled(provenance) => Self::Sampled {
+                seed: provenance.seed.to_string(),
+                trace_index: provenance.trace.to_string(),
+            },
+            WitnessSource::Explored => Self::Explored,
+            WitnessSource::Unrolled { depth } => Self::Unrolled {
+                depth: depth.to_string(),
+            },
+        }
+    }
 }
 
 impl Serialize for WitnessSource {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Sampled(provenance) => WitnessSourceWire::Sampled {
-                seed: provenance.seed.to_string(),
-                trace_index: provenance.trace.to_string(),
-            },
-            Self::Explored => WitnessSourceWire::Explored,
-            Self::Unrolled { depth } => WitnessSourceWire::Unrolled {
-                depth: depth.to_string(),
-            },
-        }
-        .serialize(serializer)
+        WitnessSourceWire::from(self).serialize(serializer)
     }
 }
 
@@ -164,15 +182,17 @@ pub enum TrapClosure {
     Product,
 }
 
-/// FR-170's typed state-graph evidence carried by a witness envelope.
+/// FR-170's typed state-graph evidence. `S` is how each witness path was
+/// found: [`WitnessSource`] as an engine knows it, or [`WitnessSourceWire`]
+/// as an FSpec FR-393 document records it. Replay reads no source.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum GraphEvidence {
+pub enum GraphEvidence<S = WitnessSource> {
     /// One path for each initial state, with the source of each path.
     Witness {
         /// The paths in initial-state order and how each was found.
-        paths: Vec<(WitnessPath, WitnessSource)>,
-        /// The claim's `over` binding, when it has one.
-        over: Option<fsl_eval::model_subject::ModelInstance>,
+        paths: Vec<(WitnessPath, S)>,
+        /// The instance: see [`GraphEvidence::over`].
+        over: Vec<fsl_eval::model_subject::ModelInstance>,
     },
     /// A stem to a state whose forward closure is claimed to have no target.
     Trap {
@@ -180,8 +200,8 @@ pub enum GraphEvidence {
         stem: ModelPath,
         /// The closure system used by the claim that produced it.
         closure: TrapClosure,
-        /// The claim's `over` binding, when it has one.
-        over: Option<fsl_eval::model_subject::ModelInstance>,
+        /// The instance: see [`GraphEvidence::over`].
+        over: Vec<fsl_eval::model_subject::ModelInstance>,
     },
     /// Two distinct paths from one `from` state to their first `to` state.
     PathPair {
@@ -191,8 +211,8 @@ pub enum GraphEvidence {
         first: Vec<ModelStep>,
         /// The second path from the stem's final state.
         second: Vec<ModelStep>,
-        /// The claim's `over` binding, when it has one.
-        over: Option<fsl_eval::model_subject::ModelInstance>,
+        /// The instance: see [`GraphEvidence::over`].
+        over: Vec<fsl_eval::model_subject::ModelInstance>,
     },
     /// A path to the first state where a claim predicate has no value.
     Undefined {
@@ -200,82 +220,63 @@ pub enum GraphEvidence {
         stem: ModelPath,
         /// The undefined predicate and its location.
         undefined: GraphUndefined,
-        /// The claim's `over` binding, when it has one.
-        over: Option<fsl_eval::model_subject::ModelInstance>,
+        /// The instance: see [`GraphEvidence::over`].
+        over: Vec<fsl_eval::model_subject::ModelInstance>,
     },
 }
 
-impl crate::witness::FamilyPayload for GraphEvidence {
-    fn measured_bytes(&self) -> usize {
-        let path_bytes = |path: &ModelPath| {
-            std::mem::size_of_val(path).saturating_add(
-                path.steps
-                    .len()
-                    .saturating_mul(std::mem::size_of::<ModelStep>()),
-            )
-        };
+impl<S> GraphEvidence<S> {
+    /// The instance the evidence is for: one bound object per object
+    /// parameter, in parameter order, and none for a claim without one. A
+    /// state-graph claim has at most one `over` parameter; an HP-5 clause may
+    /// have several.
+    #[must_use]
+    pub fn over(&self) -> &[fsl_eval::model_subject::ModelInstance] {
         match self {
-            Self::Witness { paths, .. } => {
-                paths
-                    .iter()
-                    .fold(std::mem::size_of_val(self), |total, (path, _)| {
-                        total.saturating_add(match path {
-                            WitnessPath::Path(path) => path_bytes(path),
-                            WitnessPath::Lasso(lasso) => path_bytes(&lasso.path),
-                        })
-                    })
-            }
-            Self::Trap { stem, .. } | Self::Undefined { stem, .. } => {
-                std::mem::size_of_val(self).saturating_add(path_bytes(stem))
-            }
-            Self::PathPair {
-                stem,
-                first,
-                second,
-                ..
-            } => std::mem::size_of_val(self)
-                .saturating_add(path_bytes(stem))
-                .saturating_add(first.len().saturating_mul(std::mem::size_of::<ModelStep>()))
-                .saturating_add(
-                    second
-                        .len()
-                        .saturating_mul(std::mem::size_of::<ModelStep>()),
-                ),
+            Self::Witness { over, .. }
+            | Self::Trap { over, .. }
+            | Self::PathPair { over, .. }
+            | Self::Undefined { over, .. } => over,
         }
     }
 }
 
-/// FR-393's model-graph replay envelope. Its obligation identity names the
-/// subject, claim and instance; unlike backend and input replay envelopes it
-/// has no replay target or nested transcript/input source.
+/// FR-393's model-graph replay envelope. Its obligation identity is the claim
+/// triple and the subject part, and names no instance; unlike backend and
+/// input replay envelopes it has no replay target or nested transcript/input
+/// source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphEvidenceEnvelope {
     obligation_identity: ObligationIdentity,
-    occurrence_key: fsl_foundation::source::provenance::OccurrenceKey,
+    subject_obligation: ItemObligation<SubjectIdentity>,
+    occurrence_key: filament_semantic_value::provenance::OccurrenceKey,
     claim_node: NodeKey,
     profile_selections: Vec<ProfileSelection>,
     run_limits: ScalarLimits,
     declared_domains: Vec<DeclaredDomain>,
     backend: BackendId,
-    family_payload: GraphEvidence,
-    zone_certificate: Option<Box<crate::ZoneCertificate<fsl_route::deadlock::ItemObligation<()>>>>,
+    family_payload: Vec<u8>,
+    zone_certificate: Option<Box<crate::ZoneCertificate<ItemObligation<()>>>>,
 }
 
 impl GraphEvidenceEnvelope {
     /// Build a typed model-graph evidence envelope.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-170-AC-11")]
     pub fn new(
         obligation_identity: ObligationIdentity,
-        occurrence_key: fsl_foundation::source::provenance::OccurrenceKey,
+        subject_obligation: ItemObligation<SubjectIdentity>,
+        occurrence_key: filament_semantic_value::provenance::OccurrenceKey,
         claim_node: NodeKey,
         profile_selections: Vec<ProfileSelection>,
         run_limits: ScalarLimits,
         declared_domains: Vec<DeclaredDomain>,
         backend: BackendId,
-        family_payload: GraphEvidence,
+        family_payload: Vec<u8>,
     ) -> Self {
         Self {
             obligation_identity,
+            subject_obligation,
             occurrence_key,
             claim_node,
             profile_selections,
@@ -291,19 +292,28 @@ impl GraphEvidenceEnvelope {
     #[must_use]
     pub fn with_zone_certificate(
         mut self,
-        certificate: crate::ZoneCertificate<fsl_route::deadlock::ItemObligation<()>>,
+        certificate: crate::ZoneCertificate<ItemObligation<()>>,
     ) -> Self {
         self.zone_certificate = Some(Box::new(certificate));
         self
     }
 
-    /// The obligation identity of the checked subject, claim and instance.
-    pub fn obligation_identity(&self) -> ObligationIdentity {
+    /// The claim triple of the obligation identity: the checked claim node,
+    /// no model, and the ordinal. It names no subject, so two envelopes with
+    /// one triple are one obligation only where their
+    /// [`Self::subject_obligation`] parts are equal too.
+    pub fn claim_triple(&self) -> ObligationIdentity {
         self.obligation_identity.clone()
     }
 
+    /// The subject part of the obligation identity: the model subject, the
+    /// claim's authored occurrence and the item's reductions.
+    pub fn subject_obligation(&self) -> &ItemObligation<SubjectIdentity> {
+        &self.subject_obligation
+    }
+
     /// The claim's checked occurrence key.
-    pub fn occurrence_key(&self) -> &fsl_foundation::source::provenance::OccurrenceKey {
+    pub fn occurrence_key(&self) -> &filament_semantic_value::provenance::OccurrenceKey {
         &self.occurrence_key
     }
 
@@ -332,15 +342,14 @@ impl GraphEvidenceEnvelope {
         &self.backend
     }
 
-    /// The typed evidence payload.
-    pub fn family_payload(&self) -> &GraphEvidence {
+    /// The evidence: the RFC 8785 bytes of its FSpec FR-393 `graph-evidence`
+    /// document, which replay reads and checks.
+    pub fn family_payload(&self) -> &[u8] {
         &self.family_payload
     }
 
     /// The timed-zone certificate, when this is a timed state-graph item.
-    pub fn zone_certificate(
-        &self,
-    ) -> Option<&crate::ZoneCertificate<fsl_route::deadlock::ItemObligation<()>>> {
+    pub fn zone_certificate(&self) -> Option<&crate::ZoneCertificate<ItemObligation<()>>> {
         self.zone_certificate.as_deref()
     }
 
@@ -354,7 +363,7 @@ impl GraphEvidenceEnvelope {
                     .sum::<usize>(),
             )
             .saturating_add(self.backend.as_str().len())
-            .saturating_add(self.family_payload.measured_bytes())
+            .saturating_add(self.family_payload.len())
             .saturating_add(self.zone_certificate.as_ref().map_or(0, |certificate| {
                 certificate.nodes.len() * std::mem::size_of::<crate::CertNode>()
                     + certificate.edges.len() * std::mem::size_of::<crate::CertEdge>()
@@ -369,8 +378,13 @@ pub enum OpenCause {
     /// The node is at the search horizon and has a successor the run did not
     /// follow.
     MaxDepth,
-    /// The node's expansion evaluated a contract conjunction undecided; or,
-    /// in one instance's outcome only, a predicate of that instance read
+    /// The selected state constraint is false at the node, so it is not
+    /// expanded (FR-158).
+    ConstraintBoundary,
+    /// The node's expansion evaluated a contract conjunction undecided; or
+    /// the selected state constraint is undefined at the node; or a refused
+    /// `terminal when` leaves the node, which has no successor, undecided;
+    /// or, in one instance's outcome only, a predicate of that instance read
     /// refused at the node.
     UndecidedSuccessor,
     /// The node was discovered and not expanded when a limit or a
@@ -393,8 +407,8 @@ pub enum RunEnd {
     },
 }
 
-/// FSpec FR-391's `where` and `cause` of an undefined predicate evaluation
-/// (ADR-022 GV-7).
+/// FSpec FR-391's `where` and `cause` of an undefined evaluation of a claim
+/// predicate or of one of the subject's expressions (ADR-022 GV-7).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphUndefined {
     /// The claim predicate that has no value; absent for an undefined
@@ -408,6 +422,16 @@ pub struct GraphUndefined {
     pub locus: Option<Location>,
     /// The catalogued reason.
     pub cause: UndefinedCause,
+}
+
+impl GraphUndefined {
+    /// Whether `found` is this evaluation's cause. FSpec FR-391 writes a cause
+    /// as its catalogued reason only, so two causes agree when their reasons
+    /// do; a family record's `fields` are not on the wire.
+    #[must_use]
+    pub fn has_cause(&self, found: &UndefinedCause) -> bool {
+        crate::outcome::undefined_reason(&self.cause) == crate::outcome::undefined_reason(found)
+    }
 }
 
 /// FR-168's decision for one state-graph item instance, or its item-level
@@ -467,6 +491,16 @@ pub enum StateGraphOutcome {
         /// initial state. `None` for `AlwaysPossible`.
         witnesses: Option<Vec<GraphWitness>>,
     },
+    /// The fingerprinted exploration completed without a decisive witness;
+    /// collisions make its clean closure insufficient for a proof.
+    FingerprintComplete {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact run seed used by HMAC-SHA-256.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
+    },
     /// A selected reduction's preservation table rejects this form before
     /// expansion (FR-169, ADR-021 RV-2).
     ReductionNotPreserving {
@@ -482,7 +516,9 @@ pub enum StateGraphOutcome {
         /// The causes of the run's open nodes.
         open: BTreeSet<OpenCause>,
     },
-    /// A predicate of the claim has no value at an explored node.
+    /// A predicate of the claim, or a guard, the `terminal when` predicate
+    /// or a state constraint of the subject, has no value at an explored node
+    /// (FR-168).
     Undefined {
         /// The canonical path to the first such node in discovery order.
         stem: ModelPath,
@@ -513,4 +549,7 @@ pub struct StateGraphInstanceOutcome {
     /// stopped before they visited a target state (FR-166); 0 for every
     /// other form.
     pub walks_stopped: u64,
+    /// The boundary states of the selected state constraint the exploration
+    /// stored (FR-158); 0 with no constraint, or with no exploration.
+    pub boundary_states: u64,
 }

@@ -169,7 +169,7 @@ pub enum ScalarIdentityMismatch {
 /// `obligation_identity` is recomputed
 /// from the claim's ADR-013 O-09 preimage and a mismatch refuses
 /// [`ReplayRefusal::ScalarIdentity`]. `replay_limits` is `replay.input_bytes`,
-/// as [`crate::replay`] takes it.
+/// as [`crate::replay`](fn@crate::replay) takes it.
 pub fn replay_operator_parity(
     wire: ReplayRequestWire,
     claim: OperatorClaim,

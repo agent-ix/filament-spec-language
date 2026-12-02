@@ -22,6 +22,7 @@ use fsl_analyze::model_check::{
     admit, generators, instance_groups, not_preserving, preserves, unoffered, ModelCheckRefusal,
     SubjectContext, TableForm,
 };
+use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{explore_model, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
     ConstraintValue, Expansion, ExpansionStop, Limits, OfferedReductions, Outcome, Permutation,
@@ -30,11 +31,11 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::ReductionKind;
 use fsl_replay::{
-    settle_model_check, AppliedReduction, CertificateRequest, Certification, CounterexampleKind,
-    IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelTraceSettlement, ModelTraceValue, ProofBasis, ReachedLimit,
-    ReductionCause, ResultLabel, RunStats, SettlementBasis, SymmetryBrokenCause, SymmetryRefusal,
-    TerminalValue, UnavailabilityCause, UndefinedLocus,
+    settle_model_check, AppliedReduction, Certification, CounterexampleKind, IncompleteCause,
+    InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
+    ModelTraceSettlement, ModelTraceValue, ProofBasis, ReachedLimit, ReductionCause, ResultLabel,
+    RunStats, SettlementBasis, SymmetryBrokenCause, SymmetryRefusal, TerminalValue,
+    UnavailabilityCause, UndefinedLocus,
 };
 use fsl_route::model_request::ModelRequest;
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
@@ -142,11 +143,11 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
     let graph = world.package.graph();
     assert_eq!(
         graph.state_clause("Low").expect("Low is checked").kind(),
-        fsl_forms::StateClauseKind::Constraint
+        filament_semantic_value::temporal::StateClauseKind::Constraint
     );
     assert_eq!(
         graph.state_clause("Wide").expect("Wide is checked").kind(),
-        fsl_forms::StateClauseKind::Invariant
+        filament_semantic_value::temporal::StateClauseKind::Invariant
     );
     let outcome = world
         .run(
@@ -338,8 +339,6 @@ fn run(
 #[trace("TC-521", "FR-126-AC-26")]
 #[test]
 fn reductions_respect_max_states_during_initial_admission() {
-    use fsl_eval::simulation::model::generated_initial_states;
-
     let world = cycle(
         true,
         &[[0, 0, 0], [0, 1, 1], [0, 2, 2], [1, 2, 2]],
@@ -348,7 +347,6 @@ fn reductions_respect_max_states_during_initial_admission() {
     for reductions in [partial_order(), symmetry(&[&["b", "c"]])] {
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_states = 1;
-        let before = generated_initial_states();
         let outcome = world
             .run(
                 Some(0),
@@ -372,7 +370,7 @@ fn reductions_respect_max_states_during_initial_admission() {
             ),
             "{outcome:?}"
         );
-        assert_eq!(generated_initial_states() - before, 1);
+        assert_eq!(outcome.stats().generated_model_initial_states, 1);
     }
 }
 
@@ -555,6 +553,36 @@ fn a_full_class_admits_with_its_generators_and_one_instance() {
         run(&world, Some(0), vec![atom(|v| Some(v <= 2))], declared),
         ModelCheckOutcome::HoldsReduced { .. }
     ));
+}
+
+/// FR-151-AC-5 with FSpec FR-361-AC-10 (arch Q9): the instance an orbit is
+/// run for is its first member in the canonical instance order, so a
+/// refutation is bound to the first refuted instance in that order. Over the
+/// universe list `[c, b, a]`, the orbit `[a, b, c]` is bound to `c`, not to
+/// its least key `a`.
+#[trace("TC-567", "FR-151-AC-5", "FSpec-FR-361-AC-10")]
+#[test]
+fn an_orbit_is_bound_to_its_first_member_in_instance_order() {
+    let world = cycle(true, &[[0, 0, 0]], &[infinite("always holds(x.v <= 2)")]);
+    let system = world.system();
+    let declared = symmetry(&[&["a", "b", "c"]]);
+    let group = admit(&system, &declared.symmetry).expect("the declaration admits");
+    let mut bindings = system
+        .instances(&world.clauses[0].over().1)
+        .expect("the clause has instances");
+    bindings.reverse();
+    let instances = instance_groups(Some(&bindings), &group);
+    let [instance] = instances.as_slice() else {
+        panic!("one orbit: {}", instances.len());
+    };
+    assert_eq!(
+        instance
+            .representative
+            .as_ref()
+            .map(|binding| binding.key.as_str()),
+        Some("c")
+    );
+    assert_eq!(instance.orbit, keys(&["a", "b", "c"]));
 }
 
 /// FR-151-AC-2: each malformed declaration refuses `invalid_runtime_input`/
@@ -763,7 +791,13 @@ fn every_state(system: &ModelSystem<'_>) -> Vec<ModelSimState> {
     let mut seen = BTreeMap::new();
     let mut frontier = system.initial();
     while let Some(state) = frontier.pop() {
-        let key = system.state_key(&state).expect("encodes").0;
+        let key = system
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("encodes")
+            .0;
         if seen.contains_key(&key) {
             continue;
         }
@@ -793,13 +827,37 @@ fn canonical_forms_coalesce_the_orbits_of_reachable_states() {
         let mut forms = BTreeSet::new();
         for state in &states {
             let (canonical, permutation) = system.canonicalise(state, &classes).expect("canonical");
-            let key = system.state_key(&canonical).expect("encodes").0;
+            let key = system
+                .state_key(
+                    &canonical,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .expect("encodes")
+                .0;
             let image = system.permute(state, &permutation).expect("permuted");
-            assert_eq!(system.state_key(&image).expect("encodes").0, key);
+            assert_eq!(
+                system
+                    .state_key(
+                        &image,
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                    )
+                    .expect("encodes")
+                    .0,
+                key
+            );
             let (again, identity) = system
                 .canonicalise(&canonical, &classes)
                 .expect("canonical");
-            assert_eq!(system.state_key(&again).expect("encodes").0, key);
+            assert_eq!(
+                system
+                    .state_key(
+                        &again,
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                    )
+                    .expect("encodes")
+                    .0,
+                key
+            );
             assert!(identity.is_identity());
             forms.insert(key);
         }
@@ -854,7 +912,15 @@ fn objects_with_equal_sort_keys_canonicalise_into_their_orbit() {
     let system = world.system();
     let states = system.initial();
     let full = group(&[&["a", "b", "c"]]);
-    let key = |state: &ModelSimState| system.state_key(state).expect("encodes").0;
+    let key = |state: &ModelSimState| {
+        system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("encodes")
+            .0
+    };
     // The starts run over the unlinked key, then the eight value triples.
     let first = &states[16]; // c unlinked, all at 0: a->b, b->a.
     let second = &states[0]; // a unlinked, all at 0: b->c, c->b.
@@ -917,16 +983,40 @@ fn canonicalisation_is_a_function_of_the_state_and_the_group() {
     let (once, first) = system.canonicalise(state, &full).expect("canonical");
     let (twice, second) = system.canonicalise(state, &full).expect("canonical");
     assert_eq!(
-        system.state_key(&once).expect("encodes").0,
-        system.state_key(&twice).expect("encodes").0
+        system
+            .state_key(
+                &once,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .expect("encodes")
+            .0,
+        system
+            .state_key(
+                &twice,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .expect("encodes")
+            .0
     );
     assert_eq!(first, second);
     let (same, identity) = system
         .canonicalise(state, &SymmetryGroup::default())
         .expect("canonical");
     assert_eq!(
-        system.state_key(&same).expect("encodes").0,
-        system.state_key(state).expect("encodes").0
+        system
+            .state_key(
+                &same,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .expect("encodes")
+            .0,
+        system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .expect("encodes")
+            .0
     );
     assert!(identity.is_identity());
 }
@@ -1048,7 +1138,14 @@ fn undefined_absent_and_initially_false_constraints_and_bounds() {
         .pop()
         .expect("a last state");
     assert_eq!(
-        world.system().state_key(&last).expect("encodes").1,
+        world
+            .system()
+            .state_key(
+                &last,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .expect("encodes")
+            .1,
         evaluation.site.state_key
     );
     // The deadlock-freedom item's refutation by the undefined constraint
@@ -1465,12 +1562,14 @@ fn settle(world: &World, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckR
     settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
-        &CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: world.subject(),
-            item: ModelCheckItem::DeadlockFreedom,
-            smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-        },
+        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &world.subject(),
+            &[],
+            &ModelCheckItem::DeadlockFreedom,
+            None,
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         |_| panic!("a reduced outcome settles without a replay"),
     )
@@ -1660,7 +1759,8 @@ fn an_undefined_evaluation_on_a_reduced_run_refutes_with_a_concrete_prefix() {
             }
         );
     }
-    let record = settle(&world, &reduced);
+    let (record, replay_calls) = world.settle_clause_with_replay_count(0, undefined(), &reduced);
+    assert_eq!(replay_calls, 1, "the settlement replay callback runs once");
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(record.label, ResultLabel::Refuted);
     assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
@@ -1758,4 +1858,69 @@ fn reductions_but_the_constraint_enter_the_obligation_identity() {
         panic!("expected a reduction cause, got {outcome:?}");
     };
     assert_eq!(*stats, RunStats::default());
+}
+
+/// FR-151-AC-5: over universe `{a, b, c, d}` with a start holding `a` and `b`
+/// alone, `[[a, b], [c, d]]` admits; the `over` parameter gives one instance,
+/// `a`, with orbit `[a, b]`, and `c` and `d` are excluded keys in no orbit.
+#[trace("TC-3219", "FR-151-AC-5")]
+#[test]
+fn an_excluded_key_is_in_no_orbit() {
+    let two: Vec<_> = start([0, 0, 0]).into_iter().take(2).collect();
+    let world = World::new(
+        shape(true, 2),
+        CYCLE,
+        &[infinite("always holds(x.v <= 2)")],
+        &[two],
+        &["a", "b", "c", "d"],
+    );
+    let system = world.system();
+    let declared = symmetry(&[&["a", "b"], &["c", "d"]]);
+    let group = admit(&system, &declared.symmetry).expect("the declaration admits");
+    let over = world.clauses[0].over().1.clone();
+    let bindings = system.instances(&over).expect("the clause has instances");
+    let instances = instance_groups(Some(&bindings), &group);
+    let [instance] = instances.as_slice() else {
+        panic!("one instance: {}", instances.len());
+    };
+    assert_eq!(
+        instance
+            .representative
+            .as_ref()
+            .map(|binding| binding.key.as_str()),
+        Some("a")
+    );
+    assert_eq!(instance.orbit, keys(&["a", "b"]));
+    assert_eq!(
+        system.excluded_keys(&over).expect("excluded keys"),
+        ["c", "d"]
+    );
+}
+
+/// FR-151 "Instances": a key two populations list is one instance, of the
+/// first. A class of the second population naming it still gives its other
+/// admitted keys an instance, bound to one of them, never to the key that is
+/// no instance of that population.
+#[trace("TC-3219", "FR-151-AC-5")]
+#[test]
+fn a_class_whose_least_key_is_bound_elsewhere_keeps_its_other_instances() {
+    let bound = |population, key: &str| ModelInstance {
+        population,
+        key: key.to_owned(),
+    };
+    let bindings = [bound(counters(), "a"), bound(spares(), "b")];
+    let group = fsl_eval::simulation::SymmetryGroup {
+        classes: vec![class(&spares(), &["a", "b"])],
+    };
+    let listed: Vec<_> = instance_groups(Some(&bindings), &group)
+        .into_iter()
+        .map(|instance| (instance.representative, instance.orbit))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (Some(bindings[0].clone()), keys(&["a"])),
+            (Some(bindings[1].clone()), keys(&["b"])),
+        ]
+    );
 }

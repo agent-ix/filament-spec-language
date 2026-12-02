@@ -21,12 +21,14 @@ pub(crate) mod ring_queue;
 // identities in individual fixtures remain independent of the source package.
 const TEST_PACKAGE_NAME: &str = "fsl-semantics-integration-tests";
 
+mod abstraction_rust_syntax;
 mod aggregate_threshold;
 mod annotated_let;
 mod bare_native_members;
 #[cfg(feature = "test-support")]
 mod business_meanings;
 mod check_mode;
+mod checked_term_privacy;
 #[cfg(feature = "test-support")]
 mod checker_rulings;
 mod child_composite;
@@ -57,7 +59,6 @@ mod model_conformance;
 #[cfg(feature = "test-support")]
 mod model_conformance_boundary;
 #[cfg(feature = "test-support")]
-mod model_dispatch;
 #[cfg(feature = "test-support")]
 mod model_identity_contracts;
 #[cfg(feature = "test-support")]
@@ -88,6 +89,8 @@ mod model_systems_resolve;
 mod model_unit_identity;
 mod model_unit_inheritance;
 mod model_unit_input;
+#[cfg(feature = "test-support")]
+mod model_view_rows;
 mod moved_item_paths;
 mod named_population;
 mod narrowing_conversions;
@@ -120,6 +123,8 @@ mod refinement_populations;
 mod refinement_protocol;
 #[cfg(feature = "test-support")]
 mod refinement_step_simulation;
+#[cfg(feature = "test-support")]
+mod refinement_wire_path;
 #[cfg(feature = "test-support")]
 mod relationship_extents;
 #[cfg(feature = "test-support")]

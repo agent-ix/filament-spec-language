@@ -108,8 +108,8 @@ use super::ir::{DispatchCandidate, DispatchTable};
 use super::lowering::{AdmittedModel, ModelClause};
 use crate::model::accounting::NormalizationMeter;
 use crate::model::dispatch::{
-    DispatchLinkOutcome, FamilySteps, GeneralizationClosure, LinkCheckOutcome,
-    link_dispatch_counted,
+    link_dispatch_counted, DispatchLinkOutcome, FamilySteps, GeneralizationClosure,
+    LinkCheckOutcome,
 };
 use crate::model::domain_package::{DomainPackage, DomainPackageRecord, OperationMemberRecord};
 use crate::model::normalize::{EffectiveView, ModelRefusal, ModelRefusalCause};
@@ -978,7 +978,7 @@ pub fn checked_dispatch_operation(
     source: fsl_foundation::source::provenance::RawSourceRef,
     package_name: String,
     meter: &mut NormalizationMeter,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
     let mut declarations =
         checked_dispatch_core(view, root, clauses, source, package_name, meter, identity)?;
@@ -996,7 +996,7 @@ pub(crate) fn checked_dispatch_core(
     source: fsl_foundation::source::provenance::RawSourceRef,
     package_name: String,
     meter: &mut NormalizationMeter,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
     let mut steps = FamilySteps::new(&root.key, meter.limits().family_steps);
     let domain_package = view.domain_package();
@@ -1329,7 +1329,7 @@ pub fn checked_dispatch_selected_operation(
     root: &DispatchRoot,
     clauses: &OperationClauses,
     source: fsl_foundation::source::provenance::RawSourceRef,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
     let crate::model::intake::SelectedModelsParts {
         entries,
@@ -1368,21 +1368,21 @@ pub fn checked_dispatch_selected_operation(
     Ok(declarations)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use std::collections::BTreeMap;
 
     use ix_trace_rs::trace;
 
     use super::{
-        DispatchBridgeRefusal, OperationClauses, ancestor_closure, effective_terms,
-        rekey_object_types, rename_parameters, substitute_names,
+        ancestor_closure, effective_terms, rekey_object_types, rename_parameters, substitute_names,
+        DispatchBridgeRefusal, OperationClauses,
     };
     use crate::model::dispatch::FamilySteps;
-    use crate::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
-    };
+    use crate::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::EffectiveId;
 
     fn object_type(identity: &str, supertypes: &[&str]) -> DomainPackageRecord {
@@ -2062,10 +2062,12 @@ mod tests {
     }
 
     fn case_source(body: &str) -> Expression {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; function f using v(x: U): Integer pure {{ {body} }}"
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "case"),
             "case.native",
             text.as_bytes(),

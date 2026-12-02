@@ -1087,22 +1087,19 @@ fn a_workload_over_two_types_with_a_shared_supertype_names_the_lineage_type() {
     assert_reads_back_equal(&package, &document, &BTreeMap::new());
 }
 
-/// FSpec FR-640 (FSL FR-740): a workload whose model has two unrelated types
-/// (`Base` and `ConfigVersion`) has no model node whose lineage covers both,
-/// so emission refuses it with the workload's locus rather than writing a
-/// node the reader refuses (QSL-2444 tracks emitting such a workload).
-#[trace("TC-2062", "FR-185-AC-12")]
+/// FSpec FR-640 (FSL FR-740-AC-9): a workload over unrelated selected-package
+/// types references the package root and reads back as S3's checked record.
+#[trace("TC-2062", "FR-740-AC-9")]
 #[test]
-fn a_workload_over_unrelated_types_refuses_with_its_locus_qsl_2444() {
-    use super::abstraction::fixture;
-    let document = crate::emit::tests::wire_bytes(&fixture::document()).expect("serializes");
+fn a_workload_over_unrelated_types_uses_the_selected_model_root() {
+    let document = include_bytes!("../../../../fsl-conformance/cases/mixed-workload-package.json");
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
          model M = {package:?};\n\
-         workload Both on M {{ weight Base::op = 1; weight ConfigVersion::attemptUpdate = 1; }}\n",
-        package = fixture::PACKAGE,
+         workload Both on M {{ weight A::step = 1; weight B::step = 1; }}\n",
+        package = "test/mixed-workload",
     );
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -1112,16 +1109,36 @@ fn a_workload_over_unrelated_types_refuses_with_its_locus_qsl_2444() {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    let refusal = emit_checked(&CheckedPackage::link(graph)).expect_err("emission refuses");
-    assert!(matches!(
-        &refusal,
-        EmitRefusal::ProbabilisticModelNotEmitted {
-            declaration,
-            feature: fsl_semantics::check::ProbabilisticFeature::Workload,
-            region,
-            ..
-        } if declaration == "Both" && region.start() < region.end()
-    ));
+    let package = CheckedPackage::link(graph);
+    let (wire, read) = emit_and_read(&package, document);
+    assert!(matches!(read, Read::Verified { .. }), "{read:?}");
+    assert_reads_back_equal(&package, document, &BTreeMap::new());
+
+    let [workload] = super::owners::node_where(&wire, "probabilistic", "workload")[..] else {
+        panic!("one workload node");
+    };
+    let [root] = super::owners::node_where(&wire, "model", "model_root")[..] else {
+        panic!("one selected model root");
+    };
+    assert_eq!(
+        workload["body"]["members"][0]["value"]["target"],
+        root["node_id"]
+    );
+    let rows = workload["body"]["members"][2]["value"]["members"]
+        .as_array()
+        .expect("the workload rows");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["members"][1]["value"]["value"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["step", "step"]
+    );
+    let declaring = rows
+        .iter()
+        .map(|row| row["members"][0]["value"].to_string())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(declaring.len(), 2, "the equal names have distinct owners");
 }
 
 /// TC-2062 (FR-740-AC-3, FSpec FR-640-AC-3): writing `Steady`'s weight
@@ -1936,11 +1953,7 @@ fn a_delay_beside_a_second_object_type_is_refused_at_the_time_source() {
 #[test]
 fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_root() {
     let (_, package) = delay_package("delay ConfigVersion::attemptUpdate ~ uniform;");
-    emit_checked(&package).expect("the package emits");
-    let nodes = crate::emit::TIMED_GRAPH
-        .with(|held| held.borrow().clone())
-        .expect("the timed nodes were written")
-        .0;
+    let (_, (nodes, _)) = emit_checked_with_typed_graph(&package);
     let [delay] = package.graph().probabilistic_model().delays() else {
         panic!("one checked delay");
     };
@@ -2422,18 +2435,16 @@ fn refusal_of(
     )
 }
 
-/// TC-2062 (FR-185-AC-12): the S4 refusal of a random parameter and a
-/// workload is located at the declaration (its label span in
-/// the unit's text) and names the declaration in words, with no debug
-/// rendering of a span or source reference.
+/// TC-2062 (FR-185-AC-12): the S4 refusal of a random parameter is located at
+/// the declaration (its label span in the unit's text) and names the
+/// declaration in words, with no debug rendering of a span or source
+/// reference.
 #[trace("TC-2062", "FR-185-AC-12")]
 #[test]
 fn probabilistic_refusals_have_locus() {
     use super::abstraction::fixture as abstraction;
     use fsl_semantics::check::ProbabilisticFeature;
     let head = "language \"ix:native\" edition \"1-draft\";\n";
-    let abstraction_document =
-        crate::emit::tests::wire_bytes(&abstraction::document()).expect("serializes");
     // A random parameter over a `String`, which has no support literal kind,
     // is the refusal a random parameter still gets.
     let mut string_model = abstraction::document();
@@ -2448,28 +2459,16 @@ fn probabilistic_refusals_have_locus() {
         })
         .expect("the first parameter of attemptUpdate");
     let string_document = crate::emit::tests::wire_bytes(&string_model).expect("serializes");
-    let cases: [(String, Vec<u8>, ProbabilisticFeature, &str); 2] = [
-        (
-            format!(
-                "{head}profile v = \"filament.model.complete/v1\";\nmodel M = {:?};\n\
+    let cases: [(String, Vec<u8>, ProbabilisticFeature, &str); 1] = [(
+        format!(
+            "{head}profile v = \"filament.model.complete/v1\";\nmodel M = {:?};\n\
                  random ConfigVersion::attemptUpdate(n) ~ {{ \"a\": 1, \"b\": 1 }};\n",
-                abstraction::PACKAGE
-            ),
-            string_document,
-            ProbabilisticFeature::RandomParameter,
-            "attemptUpdate(n)",
+            abstraction::PACKAGE
         ),
-        (
-            format!(
-                "{head}profile v = \"filament.model.complete/v1\";\nmodel M = {:?};\n\
-                 workload Both on M {{ weight Base::op = 1; weight ConfigVersion::attemptUpdate = 1; }}\n",
-                abstraction::PACKAGE
-            ),
-            abstraction_document,
-            ProbabilisticFeature::Workload,
-            "Both",
-        ),
-    ];
+        string_document,
+        ProbabilisticFeature::RandomParameter,
+        "attemptUpdate(n)",
+    )];
     for (source, document, expected, name) in cases {
         let documents: Vec<&[u8]> = if document.is_empty() {
             Vec::new()
@@ -2580,6 +2579,156 @@ fn the_reader_admits_the_reward_clause_kind() {
 /// `body`.
 fn claim_stated(name: &str, confidence: &str, body: &str) -> String {
     format!("probabilistic {name} using ev on Config under Steady on origin {confidence} {body}")
+}
+
+fn projected_bounded_claim(
+    body: &str,
+    profiles: Option<&[fsl_semantics::check::TemporalProfile]>,
+) -> Result<fsl_semantics::check::PackageProbabilityClaimForm, crate::BareClauseRefusal> {
+    let statement = claim_stated("Bounded", "", body);
+    let package = claims_package(&[STEADY, &statement]);
+    let claim = package.graph().probabilistic_model().claims()[0]
+        .occurrence()
+        .unwrap()
+        .clone();
+    let emission = emit_checked(&package).unwrap();
+    let mut document = wire(&emission);
+    if let Some(profiles) = profiles {
+        let mut selections: Vec<CheckedSelection> =
+            serde_json::from_value(document["lock"]["profile_selections"].take()).unwrap();
+        selections.retain(|row| row.role != CheckedSelectionRole::TemporalProfile);
+        selections.extend(profiles.iter().map(|profile| CheckedSelection {
+            role: CheckedSelectionRole::TemporalProfile,
+            definition: profile_definition(*profile),
+        }));
+        document["lock"]["profile_selections"] = serde_json::to_value(selections).unwrap();
+    }
+    let bytes = wire_bytes(&document).unwrap();
+    let mut evidence = read_evidence(&emission);
+    let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
+    evidence
+        .insert_domain_package_document(package_identity(document), document)
+        .unwrap();
+    let limits = V2ReadLimits::fixture();
+    let (admitted, _) = admitted_of(read_v2(&bytes, library(), limits, &evidence));
+    let mut budget = limits.native_join_budget();
+    let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
+    let bare = crate::BarePackage::new(&admitted)
+        .with_supply(
+            crate::BareSupply {
+                identities: &identities,
+                equality: None,
+            },
+            &mut budget,
+        )
+        .unwrap();
+    bare.probability_claim_form(&claim)
+}
+
+#[trace("FR-940-AC-39", "FR-940-AC-58")]
+#[test]
+fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pending() {
+    use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
+    for (formula, horizon) in [
+        ("holds(true)", 0),
+        ("eventually[0,2] holds(true)", 2),
+        ("always[0,3] holds(true)", 3),
+        ("eventually[0,100] always[0,10] holds(true)", 110),
+    ] {
+        let body = format!("{{ probability >= 0.5 [ {formula} ] }}");
+        let form = projected_bounded_claim(&body, None).unwrap();
+        assert_eq!(
+            form.profile.identity(),
+            "filament.temporal.event-position.false-extension/v1"
+        );
+        assert!(
+            matches!(form.form, fsl_semantics::check::PackageProbabilityClaimBody::Formula { horizon: actual, .. } if actual == horizon)
+        );
+        for profiles in [
+            &[][..],
+            &[InfiniteTrace][..],
+            &[EventPositionFalseExtension, InfiniteTrace][..],
+        ] {
+            let projected = projected_bounded_claim(&body, Some(profiles));
+            assert!(
+                matches!(
+                    projected,
+                    Err(crate::BareClauseRefusal::Pending {
+                        fact: "probabilistic-bounded-profile",
+                        ..
+                    })
+                ),
+                "profile selections {profiles:?}: {projected:?}"
+            );
+        }
+    }
+    assert!(matches!(
+        projected_bounded_claim(
+            "{ probability >= 0.5 [ holds(true) until[0,2] holds(false) ] }",
+            None
+        ),
+        Err(crate::BareClauseRefusal::Pending {
+            fact: "probabilistic-bounded-formula",
+            ..
+        })
+    ));
+}
+
+#[trace("FR-940-AC-39")]
+#[test]
+fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles() {
+    use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
+    use fsl_semantics::check::{Event, PackageProbabilityClaimBody, ProbForm};
+    let body = "{ probability >= 0.5 [ steps from holds(true) until holds(false) within 2 <= 1 ] }";
+    let projected = projected_bounded_claim(body, None).unwrap();
+    assert_eq!(
+        projected.profile.identity(),
+        EventPositionFalseExtension.identity()
+    );
+    assert!(
+        matches!(projected.form, PackageProbabilityClaimBody::Projected { form }
+        if matches!(*form, ProbForm::Probability { event: Event::Compare { .. }, .. }))
+    );
+    for profiles in [
+        &[][..],
+        &[InfiniteTrace][..],
+        &[EventPositionFalseExtension, InfiniteTrace][..],
+    ] {
+        assert!(matches!(
+            projected_bounded_claim(body, Some(profiles)),
+            Err(crate::BareClauseRefusal::Pending {
+                fact: "probabilistic-measure-profile",
+                ..
+            })
+        ));
+    }
+}
+
+#[trace("FR-940-AC-39")]
+#[test]
+fn a_long_run_claim_retains_its_selected_event_position_profile() {
+    use fsl_semantics::check::TemporalProfile::{
+        EventPositionFalseExtension, InfiniteTrace, Timed,
+    };
+    let body = "{ long_run_fraction holds(true) >= 0.5 }";
+    let claim = projected_bounded_claim(body, None).unwrap();
+    assert_eq!(
+        claim.profile.identity(),
+        EventPositionFalseExtension.identity()
+    );
+    for profiles in [
+        &[][..],
+        &[Timed][..],
+        &[EventPositionFalseExtension, InfiniteTrace][..],
+    ] {
+        assert!(matches!(
+            projected_bounded_claim(body, Some(profiles)),
+            Err(crate::BareClauseRefusal::Pending {
+                fact: "probabilistic-measure-profile",
+                ..
+            })
+        ));
+    }
 }
 
 /// The path of the claim `name` after its `form` binding, each text segment
@@ -2928,7 +3077,7 @@ fn timed_claims_check(
     declarations: &[&str],
 ) -> (
     Vec<u8>,
-    Result<CheckedPackage, Vec<fsl_semantics::check::CheckRefusal>>,
+    Result<CheckedPackage, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
 ) {
     timed_claims_check_in("time Config dense unit ms;", declarations)
 }
@@ -2939,7 +3088,7 @@ fn timed_claims_check_in(
     declarations: &[&str],
 ) -> (
     Vec<u8>,
-    Result<CheckedPackage, Vec<fsl_semantics::check::CheckRefusal>>,
+    Result<CheckedPackage, Vec<fsl_semantics::check::SemanticCheckRefusal>>,
 ) {
     let (document, unit) = timed_claims_source_in(time_clause, declarations);
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();

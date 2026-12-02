@@ -15,7 +15,7 @@ use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;
 use crate::hyper_world::{self, Vault};
-use crate::relation_claims;
+use crate::relation_claims_support as relation_claims;
 
 #[trace("TC-604", "FR-179-AC-2")]
 #[test]
@@ -53,6 +53,8 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
     };
     let outcome = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             package: &package,
             subjects: vec![ModelSubject {

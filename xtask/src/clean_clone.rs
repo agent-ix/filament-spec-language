@@ -1,0 +1,1104 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! NFR-017 clean-clone gate.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use ix_trace_rs::implements;
+
+use crate::Outcome;
+
+const STEPS: [&str; 5] = [
+    "clone and reject ambient Cargo configuration",
+    "create empty Cargo home and target",
+    "locked workspace build",
+    "verify package sources",
+    "run documented examples",
+];
+
+/// Run NFR-017's clean-clone check for `REPO` at `REV`.
+#[implements("NFR-017-AC-1", "NFR-017-AC-3", "NFR-017-AC-4")]
+pub fn run(workspace_root: &Path) -> Outcome {
+    let repo = std::env::var_os("REPO").unwrap_or_else(|| workspace_root.as_os_str().to_owned());
+    let rev = std::env::var("REV").unwrap_or_else(|_| "HEAD".to_owned());
+    run_at(&repo, &rev, true)
+}
+
+/// Run the clean-clone gate for a selected revision of `repo`.
+pub fn run_at(repo: &std::ffi::OsStr, rev: &str, include_examples: bool) -> Outcome {
+    let tmp_root = std::env::var_os("TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    run_at_in(repo, rev, include_examples, &tmp_root)
+}
+
+#[cfg(test)]
+pub(crate) fn test_tempdir() -> tempfile::TempDir {
+    let override_root = std::env::var_os("TMPDIR").map(PathBuf::from);
+    test_tempdir_at(override_root.as_deref()).unwrap_or_else(|error| panic!("{error}"))
+}
+
+#[cfg(test)]
+fn test_tempdir_at(override_root: Option<&Path>) -> Result<tempfile::TempDir, String> {
+    if let Some(base) = override_root {
+        if base.as_os_str().is_empty() {
+            return Err("TMPDIR is set to an empty path".to_owned());
+        }
+        return tempdir_without_ancestor_cargo_config(base);
+    }
+
+    let mut failures = Vec::new();
+    for base in [Path::new("/tmp"), Path::new("/var/tmp")] {
+        match tempdir_without_ancestor_cargo_config(base) {
+            Ok(root) => return Ok(root),
+            Err(error) => failures.push(error),
+        }
+    }
+
+    Err(format!(
+        "no system temporary directory without an ancestor Cargo config: {}",
+        failures.join("; ")
+    ))
+}
+
+#[cfg(test)]
+fn tempdir_without_ancestor_cargo_config(base: &Path) -> Result<tempfile::TempDir, String> {
+    let base = base.canonicalize().map_err(|error| {
+        format!(
+            "temporary directory {} is unavailable: {error}",
+            base.display()
+        )
+    })?;
+    if !base.is_dir() {
+        return Err(format!(
+            "temporary directory {} is not a directory",
+            base.display()
+        ));
+    }
+    if has_ancestor_cargo_config(&base) {
+        return Err(format!(
+            "temporary directory {} has an ancestor Cargo config",
+            base.display()
+        ));
+    }
+
+    tempfile::tempdir_in(&base).map_err(|error| {
+        format!(
+            "cannot create a temporary directory in {}: {error}",
+            base.display()
+        )
+    })
+}
+
+#[cfg(test)]
+fn has_ancestor_cargo_config(path: &Path) -> bool {
+    let mut dir = Some(path);
+    while let Some(path) = dir {
+        if ["config.toml", "config"]
+            .into_iter()
+            .any(|name| path.join(".cargo").join(name).exists())
+        {
+            return true;
+        }
+        dir = path.parent();
+    }
+    false
+}
+
+#[cfg(test)]
+pub(crate) fn run_at_in_for_test(
+    repo: &std::ffi::OsStr,
+    rev: &str,
+    include_examples: bool,
+    tmp_root: &Path,
+) -> Outcome {
+    run_at_in(repo, rev, include_examples, tmp_root)
+}
+
+#[implements("NFR-017-AC-1", "NFR-017-AC-3", "NFR-017-AC-4")]
+fn run_at_in(
+    repo: &std::ffi::OsStr,
+    rev: &str,
+    include_examples: bool,
+    tmp_root: &Path,
+) -> Outcome {
+    run_at_in_with_examples(repo, rev, include_examples, tmp_root, run_examples)
+}
+
+#[implements("NFR-017-AC-1", "NFR-017-AC-3", "NFR-017-AC-4")]
+fn run_at_in_with_examples<F>(
+    repo: &std::ffi::OsStr,
+    rev: &str,
+    include_examples: bool,
+    tmp_root: &Path,
+    examples_runner: F,
+) -> Outcome
+where
+    F: FnOnce(&Path, &Path, &Path) -> Result<String, String>,
+{
+    let temp = match tempfile::tempdir_in(tmp_root) {
+        Ok(temp) => temp,
+        Err(error) => {
+            return failed(1, format!("cannot create temporary directory: {error}"));
+        }
+    };
+    let clone = temp.path().join("clone");
+    let cargo_home = temp.path().join("cargo-home");
+    let target = temp.path().join("target");
+    let mut lines = Vec::new();
+    let result = (|| {
+        step(&mut lines, 1, || {
+            let repo_text = repo.to_string_lossy();
+            let clone_text = clone.to_string_lossy();
+            let output = command(
+                "git",
+                [
+                    "clone",
+                    "--no-local",
+                    "--",
+                    repo_text.as_ref(),
+                    clone_text.as_ref(),
+                ],
+                None,
+            )?;
+            require_success("git clone", &output)?;
+            let revision = format!("{rev}^{{commit}}");
+            let output = command(
+                "git",
+                [
+                    "-C",
+                    clone_text.as_ref(),
+                    "rev-parse",
+                    "--verify",
+                    "--end-of-options",
+                    &revision,
+                ],
+                None,
+            )?;
+            let revision = require_success("git rev-parse", &output)?;
+            let revision = revision.trim();
+            let output = command(
+                "git",
+                ["-C", clone_text.as_ref(), "checkout", "--detach", revision],
+                None,
+            )?;
+            require_success("git checkout", &output)?;
+            reject_ambient_cargo_config(&clone)?;
+            Ok("passed".to_owned())
+        })?;
+        step(&mut lines, 2, || {
+            std::fs::create_dir(&cargo_home).map_err(|error| error.to_string())?;
+            std::fs::create_dir(&target).map_err(|error| error.to_string())?;
+            Ok("passed (empty Cargo home and target)".to_owned())
+        })?;
+        step(&mut lines, 3, || {
+            let output = cargo(
+                &clone,
+                &cargo_home,
+                &target,
+                ["build", "--locked", "--workspace"],
+            )?;
+            require_success("cargo build --locked --workspace", &output)?;
+            Ok("passed".to_owned())
+        })?;
+        step(&mut lines, 4, || {
+            let output = cargo(
+                &clone,
+                &cargo_home,
+                &target,
+                ["metadata", "--locked", "--format-version", "1"],
+            )?;
+            require_success("cargo metadata --locked", &output)?;
+            check_sources(&clone, &output.stdout)
+        })?;
+        if include_examples {
+            step(&mut lines, 5, || {
+                examples_runner(&clone, &cargo_home, &target)
+            })?;
+        } else {
+            lines.push("step 5 (documented examples): skipped for release check".to_owned());
+        }
+        Ok::<(), String>(())
+    })();
+    let cleaned = temp.close().is_ok();
+    let cleanup = if cleaned { "passed" } else { "failed" };
+    let mut report = lines.join("\n");
+    if !report.is_empty() {
+        report.push('\n');
+    }
+    report.push_str(&format!(
+        "step 7 (temporary directory cleanup): {cleanup}\n"
+    ));
+    match result {
+        Ok(()) if cleaned => Outcome {
+            stdout: report,
+            code: 0,
+        },
+        Ok(()) => {
+            report.push_str("first failing step: 7 (temporary directory cleanup)\n");
+            Outcome {
+                stdout: report,
+                code: 1,
+            }
+        }
+        Err(error) => {
+            report.push_str(&format!("first failing step: {error}\n"));
+            Outcome {
+                stdout: report,
+                code: 1,
+            }
+        }
+    }
+}
+
+fn step<F>(lines: &mut Vec<String>, number: usize, action: F) -> Result<(), String>
+where
+    F: FnOnce() -> Result<String, String>,
+{
+    match action() {
+        Ok(result) => {
+            lines.push(format!("step {number} ({}): {result}", STEPS[number - 1]));
+            Ok(())
+        }
+        Err(error) => {
+            lines.push(format!(
+                "step {number} ({}): failed: {error}",
+                STEPS[number - 1]
+            ));
+            Err(format!("{number} ({})", STEPS[number - 1]))
+        }
+    }
+}
+
+fn command<'a>(
+    program: &str,
+    args: impl IntoIterator<Item = &'a str>,
+    cwd: Option<&Path>,
+) -> Result<Output, String> {
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null());
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    command
+        .output()
+        .map_err(|error| format!("cannot launch {program}: {error}"))
+}
+
+fn cargo<'a>(
+    cwd: &Path,
+    home: &Path,
+    target: &Path,
+    args: impl IntoIterator<Item = &'a str>,
+) -> Result<Output, String> {
+    let mut command = Command::new("cargo");
+    command.args(args).current_dir(cwd).stdin(Stdio::null());
+    command
+        .env("CARGO_HOME", home)
+        .env("CARGO_TARGET_DIR", target);
+    command
+        .output()
+        .map_err(|error| format!("cannot launch cargo: {error}"))
+}
+
+fn require_success(label: &str, output: &Output) -> Result<String, String> {
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(format!(
+            "{label} exited {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+#[implements("NFR-017-AC-1", "NFR-017-AC-3")]
+fn reject_ambient_cargo_config(clone: &Path) -> Result<(), String> {
+    let mut dir = Some(clone);
+    while let Some(path) = dir {
+        for name in ["config.toml", "config"] {
+            let config = path.join(".cargo").join(name);
+            if config.exists() {
+                if path == clone && repository_alias_only(&config)? {
+                    continue;
+                }
+                return Err(format!(
+                    "ambient Cargo configuration at {}",
+                    config.display()
+                ));
+            }
+        }
+        dir = path.parent();
+    }
+    Ok(())
+}
+
+#[implements("NFR-017-AC-1", "NFR-017-AC-3")]
+fn repository_alias_only(path: &Path) -> Result<bool, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let config: toml::Value = toml::from_str(&text)
+        .map_err(|error| format!("cannot parse {}: {error}", path.display()))?;
+    let Some(root) = config.as_table() else {
+        return Ok(false);
+    };
+    if root.len() != 1 {
+        return Ok(false);
+    }
+    let Some(aliases) = root.get("alias").and_then(toml::Value::as_table) else {
+        return Ok(false);
+    };
+    Ok(aliases.len() == 1
+        && aliases.get("xtask").and_then(toml::Value::as_str) == Some("run --locked -p xtask --"))
+}
+
+/// Where Cargo says a package comes from, when step 4 accepts it.
+enum PackageSource<'a> {
+    /// A path package, which must lie inside the clone.
+    Path,
+    CratesIo,
+    AgentIxGit {
+        url: &'a str,
+        revision: &'a str,
+    },
+}
+
+/// Converts the `source` member of one `cargo metadata` package.
+#[implements("NFR-017-AC-1", "NFR-017-AC-3")]
+#[ix_trace_rs::string_edge]
+fn package_source<'a>(name: &str, source: Option<&'a str>) -> Result<PackageSource<'a>, String> {
+    let Some(source) = source else {
+        return Ok(PackageSource::Path);
+    };
+    if source.starts_with("registry+") {
+        if source == "registry+https://github.com/rust-lang/crates.io-index" {
+            return Ok(PackageSource::CratesIo);
+        }
+        return Err(format!("package {name} uses non-crates.io source {source}"));
+    }
+    let url = source
+        .strip_prefix("git+")
+        .and_then(|value| value.split('?').next())
+        .ok_or_else(|| format!("package {name} uses unsupported source {source}"))?;
+    if !url.starts_with("https://github.com/agent-ix/") {
+        return Err(format!("package {name} uses non-agent-ix git source {url}"));
+    }
+    let revision = source
+        .rsplit_once('#')
+        .map_or("unknown revision", |(_, revision)| revision);
+    Ok(PackageSource::AgentIxGit { url, revision })
+}
+
+#[implements("NFR-017-AC-1", "NFR-017-AC-3")]
+fn check_sources(clone: &Path, metadata: &[u8]) -> Result<String, String> {
+    let value: serde_json::Value = serde_json::from_slice(metadata)
+        .map_err(|error| format!("invalid cargo metadata: {error}"))?;
+    let packages = value["packages"]
+        .as_array()
+        .ok_or_else(|| "cargo metadata has no packages array".to_owned())?;
+    let root = clone
+        .canonicalize()
+        .map_err(|error| format!("cannot canonicalize clone: {error}"))?;
+    let mut checked = 0usize;
+    let mut anonymously_checked = std::collections::BTreeSet::new();
+    for package in packages {
+        let name = package["name"]
+            .as_str()
+            .ok_or_else(|| "metadata package has no name".to_owned())?;
+        let manifest = package["manifest_path"]
+            .as_str()
+            .ok_or_else(|| format!("metadata package {name} has no manifest path"))?;
+        match package_source(name, package["source"].as_str())? {
+            PackageSource::Path => {
+                let path = Path::new(manifest)
+                    .canonicalize()
+                    .map_err(|error| format!("cannot resolve {name} manifest: {error}"))?;
+                if !path.starts_with(&root) {
+                    return Err(format!(
+                        "path dependency {name} is outside the clone: {}",
+                        path.display()
+                    ));
+                }
+            }
+            PackageSource::CratesIo => {}
+            PackageSource::AgentIxGit { url, revision } => {
+                if anonymously_checked.insert(url.to_owned()) {
+                    let output = Command::new("git")
+                        .args(["-c", "credential.helper=", "ls-remote", url, "HEAD"])
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                        .env("GIT_TERMINAL_PROMPT", "0")
+                        .stdin(Stdio::null())
+                        .output()
+                        .map_err(|error| format!("cannot check anonymous source {url}: {error}"))?;
+                    if !output.status.success() || output.stdout.is_empty() {
+                        return Err(format!(
+                            "package {name} revision {revision} is not anonymously readable at {url}"
+                        ));
+                    }
+                }
+            }
+        }
+        checked += 1;
+    }
+    check_patch_paths(clone, packages, &root)?;
+    Ok(format!("passed ({checked} package sources)"))
+}
+
+#[implements("NFR-017-AC-1", "NFR-017-AC-3")]
+fn check_patch_paths(
+    clone: &Path,
+    packages: &[serde_json::Value],
+    root: &Path,
+) -> Result<(), String> {
+    let mut manifests = std::collections::BTreeSet::new();
+    for package in packages {
+        if let Some(manifest) = package["manifest_path"].as_str() {
+            manifests.insert(Path::new(manifest).to_path_buf());
+        }
+    }
+    manifests.insert(clone.join("Cargo.toml"));
+    for manifest in manifests {
+        let text = std::fs::read_to_string(&manifest)
+            .map_err(|error| format!("cannot read {}: {error}", manifest.display()))?;
+        let value: toml::Value = toml::from_str(&text)
+            .map_err(|error| format!("cannot parse {}: {error}", manifest.display()))?;
+        let Some(patches) = value.get("patch").and_then(toml::Value::as_table) else {
+            continue;
+        };
+        for patch in patches
+            .values()
+            .filter_map(toml::Value::as_table)
+            .flat_map(toml::Table::values)
+        {
+            let Some(path) = patch.get("path").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let dependency = manifest
+                .parent()
+                .unwrap_or(clone)
+                .join(path)
+                .canonicalize()
+                .map_err(|error| {
+                    format!(
+                        "cannot resolve patch path {path} in {}: {error}",
+                        manifest.display()
+                    )
+                })?;
+            if !dependency.starts_with(root) {
+                return Err(format!(
+                    "patch path is outside the clone: {}",
+                    dependency.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[implements("NFR-017-AC-2", "NFR-017-AC-3")]
+fn run_examples(clone: &Path, home: &Path, target: &Path) -> Result<String, String> {
+    let temp = clone
+        .parent()
+        .ok_or_else(|| "clone has no temporary parent".to_owned())?;
+    let config = temp.join("config-version");
+    let requests_script = clone.join("examples/config-version/requests.sh");
+    if !requests_script.is_file() {
+        return Err(format!(
+            "documented example script is missing: {}",
+            requests_script.display()
+        ));
+    }
+    let output = cargo(
+        clone,
+        home,
+        target,
+        [
+            "run",
+            "--locked",
+            "--example",
+            "config_version_fixtures",
+            "--",
+            config
+                .to_str()
+                .ok_or_else(|| "non-UTF8 temp path".to_owned())?,
+        ],
+    )?;
+    require_success("config_version_fixtures", &output)?;
+    for case in [
+        "healthy-parent",
+        "violating-parent",
+        "dangling-parent",
+        "incomplete-population",
+        "cycle",
+    ] {
+        if !config.join(case).is_dir() {
+            return Err(format!("config_version_fixtures did not write {case}"));
+        }
+    }
+    let output = command(
+        "sh",
+        [
+            requests_script
+                .to_str()
+                .ok_or_else(|| "non-UTF8 requests script path".to_owned())?,
+            config
+                .join("healthy-parent")
+                .to_str()
+                .ok_or_else(|| "non-UTF8 temp path".to_owned())?,
+            "ParentOrder",
+        ],
+        Some(clone),
+    )?;
+    require_success("requests.sh", &output)?;
+    for file in ["run.json", "compile.json"] {
+        if !config.join("healthy-parent").join(file).is_file() {
+            return Err(format!("requests.sh did not write {file}"));
+        }
+    }
+    let package = temp.join("package.json");
+    let output = cargo(
+        clone,
+        home,
+        target,
+        [
+            "run",
+            "--locked",
+            "--example",
+            "emit_checked_v2",
+            "--",
+            "--package-name",
+            "switch",
+            "--model",
+            "examples/switch-transition/switch.semantic-ir.json",
+            "examples/switch-transition/switch.native",
+        ],
+    )?;
+    let stdout = require_success("emit_checked_v2", &output)?;
+    let package_bytes = stdout.into_bytes();
+    read_back_switch_package(
+        &package_bytes,
+        &clone.join("examples/switch-transition/switch.semantic-ir.json"),
+    )?;
+    std::fs::write(&package, package_bytes).map_err(|error| error.to_string())?;
+    let output = cargo(
+        clone,
+        home,
+        target,
+        [
+            "test",
+            "--locked",
+            "--test",
+            "it",
+            "walkthrough_requests_reproduce_the_documented_exit_codes",
+        ],
+    )?;
+    require_success(
+        "walkthrough_requests_reproduce_the_documented_exit_codes",
+        &output,
+    )?;
+    Ok(format!(
+        "passed (fixtures, requests, emitted package {} admitted by the FSL I2 reader, walkthrough run exit codes 0, 10, 20, 22, 10)",
+        package.display()
+    ))
+}
+
+#[implements("NFR-017-AC-2")]
+fn read_back_switch_package(bytes: &[u8], model_path: &Path) -> Result<(), String> {
+    use filament_contract_model::{
+        CheckedPackageBudgetedDispatchResult as Read, CheckedPackageEvidence, NativeJoinBudget,
+    };
+
+    let model = std::fs::read(model_path)
+        .map_err(|error| format!("cannot read switch model {}: {error}", model_path.display()))?;
+    let package: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("emit_checked_v2 output is not package JSON: {error}"))?;
+    let mut evidence = CheckedPackageEvidence::new();
+    for feature in package["lock"]["required_features"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let feature = feature
+            .as_str()
+            .ok_or_else(|| "package required_features contains a non-string".to_owned())?;
+        evidence.support_feature(feature);
+    }
+    evidence
+        .insert_domain_package_document("test/orders", model.into_boxed_slice())
+        .map_err(|error| format!("cannot provide switch model evidence: {error:?}"))?;
+    let extensions = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let mut budget = NativeJoinBudget::new(1 << 24, 1 << 24).with_read_storage_limit(1 << 24);
+    match fsl_package::read_checked_package_with_extensions(
+        bytes,
+        &evidence,
+        &extensions,
+        fsl_package::V2ReadLimits::bounded(1 << 24),
+        &mut budget,
+    ) {
+        Read::AdmittedV2(_) => Ok(()),
+        Read::Refused(refusal) => Err(format!(
+            "FSL I2 reader refused emitted switch package: {:?}",
+            refusal.code
+        )),
+        outcome => Err(format!(
+            "FSL I2 reader did not admit emitted switch package: {outcome:?}"
+        )),
+    }
+}
+
+fn failed(step: usize, message: String) -> Outcome {
+    Outcome {
+        stdout: format!("step {step}: failed: {message}\nfirst failing step: {step}\n"),
+        code: 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::path::PathBuf;
+
+    fn scratch_repo(root: &Path, manifest: &str, lock: &str) -> PathBuf {
+        let repo = root.join("repo");
+        std::fs::create_dir_all(repo.join("src")).expect("repo source directory");
+        std::fs::write(repo.join("Cargo.toml"), manifest).expect("manifest");
+        std::fs::write(repo.join("Cargo.lock"), lock).expect("lockfile");
+        std::fs::write(repo.join("src/lib.rs"), "pub fn fixture() {}\n").expect("library");
+        assert!(command("git", ["init", "--quiet"], Some(&repo))
+            .expect("git init")
+            .status
+            .success());
+        for args in [
+            vec!["config", "user.name", "QSL test"],
+            vec!["config", "user.email", "qsl-test@example.invalid"],
+            vec!["add", "--all"],
+            vec!["commit", "--quiet", "-m", "fixture"],
+        ] {
+            let output = command("git", args, Some(&repo)).expect("git fixture command");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        repo
+    }
+
+    fn base_manifest() -> &'static str {
+        "[package]\nname = \"clean-clone-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+    }
+
+    fn base_lock() -> &'static str {
+        "version = 4\n\n[[package]]\nname = \"clean-clone-fixture\"\nversion = \"0.1.0\"\n"
+    }
+
+    fn assert_tmpdir_empty(path: &Path) {
+        assert!(
+            std::fs::read_dir(path)
+                .expect("gate temp root")
+                .next()
+                .is_none(),
+            "gate left entries under {}",
+            path.display()
+        );
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3")]
+    fn test_tempdir_uses_the_explicit_override() {
+        let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
+        let base = fixture.path().join("chosen-temp-root");
+        std::fs::create_dir(&base).expect("override directory");
+
+        let root = test_tempdir_at(Some(&base)).expect("explicit override is used");
+
+        assert_eq!(
+            root.path().parent(),
+            Some(base.canonicalize().expect("canonical override").as_path()),
+            "test temporary directory must be created under the selected TMPDIR"
+        );
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3")]
+    fn test_tempdir_refuses_an_explicit_override_with_ancestor_cargo_config() {
+        let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
+        let base = fixture.path().join("chosen-temp-root");
+        std::fs::create_dir(&base).expect("override directory");
+        let cargo_config = fixture.path().join(".cargo");
+        std::fs::create_dir(&cargo_config).expect("Cargo config directory");
+        std::fs::write(cargo_config.join("config.toml"), "[net]\noffline = true\n")
+            .expect("Cargo config");
+
+        let error = test_tempdir_at(Some(&base)).expect_err("ancestor config must refuse");
+
+        assert!(
+            error.contains("ancestor Cargo config"),
+            "unexpected override refusal: {error}"
+        );
+    }
+
+    #[test]
+    #[trace("TC-1397")]
+    fn test_tempdir_does_not_fall_back_when_an_explicit_override_is_unusable() {
+        let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
+        let missing = fixture.path().join("missing-temp-root");
+
+        let error = test_tempdir_at(Some(&missing)).expect_err("unusable override must refuse");
+
+        assert!(
+            error.contains(&missing.display().to_string()),
+            "refusal must name the unusable override: {error}"
+        );
+
+        let error = test_tempdir_at(Some(Path::new(""))).expect_err("empty override must refuse");
+
+        assert!(
+            error.contains("TMPDIR is set to an empty path"),
+            "unexpected empty override refusal: {error}"
+        );
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3")]
+    fn clone_under_cargo_config_is_refused() {
+        let root = test_tempdir();
+        let clone = root.path().join("scratch/clone");
+        std::fs::create_dir_all(&clone).expect("clone directory");
+        let config = root.path().join(".cargo");
+        std::fs::create_dir_all(&config).expect("cargo config directory");
+        std::fs::write(config.join("config.toml"), "[net]\noffline = true\n").expect("config");
+        let refusal = reject_ambient_cargo_config(&clone).expect_err("ancestor config refuses");
+        assert!(refusal.contains("ambient Cargo configuration"), "{refusal}");
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-1")]
+    fn repository_xtask_alias_does_not_change_the_clean_build() {
+        let root = test_tempdir();
+        let clone = root.path().join("clone");
+        let config = clone.join(".cargo/config.toml");
+        std::fs::create_dir_all(config.parent().expect("config parent")).expect("config dir");
+        std::fs::write(&config, "[alias]\nxtask = \"run --locked -p xtask --\"\n")
+            .expect("alias config");
+        reject_ambient_cargo_config(&clone).expect("the harmless repository alias is permitted");
+        std::fs::write(&config, "[net]\noffline = true\n").expect("network config");
+        let refusal = reject_ambient_cargo_config(&clone).expect_err("offline config is refused");
+        assert!(refusal.contains("ambient Cargo configuration"), "{refusal}");
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3")]
+    fn metadata_rejects_path_dependency_outside_clone() {
+        let root = test_tempdir();
+        let clone = root.path().join("clone");
+        let outside = root.path().join("outside/Cargo.toml");
+        std::fs::create_dir_all(clone.join("src")).expect("clone");
+        std::fs::create_dir_all(outside.parent().expect("parent")).expect("outside");
+        std::fs::write(
+            &outside,
+            "[package]\nname='outside'\nversion='0.1.0'\nedition='2021'\n",
+        )
+        .expect("manifest");
+        let metadata = serde_json::json!({"packages": [{"name":"outside","manifest_path":outside,"source":null}]});
+        let refusal = check_sources(&clone, metadata.to_string().as_bytes())
+            .expect_err("outside path refuses");
+        assert!(
+            refusal.contains("path dependency outside is outside the clone"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3")]
+    fn metadata_rejects_crates_io_registry_prefix_lookalike() {
+        let root = test_tempdir();
+        let clone = root.path().join("clone");
+        std::fs::create_dir_all(&clone).expect("clone directory");
+        let manifest = clone.join("Cargo.toml");
+        std::fs::write(
+            &manifest,
+            "[package]\nname = \"lookalike-registry\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .expect("manifest");
+        let source = "registry+https://github.com/rust-lang/crates.io-index.evil";
+        let metadata = serde_json::json!({
+            "packages": [{
+                "name": "lookalike-registry",
+                "manifest_path": manifest,
+                "source": source
+            }]
+        });
+
+        let refusal = check_sources(&clone, metadata.to_string().as_bytes())
+            .expect_err("registry URL sharing the crates.io prefix must be refused");
+
+        assert!(
+            refusal.contains(&format!("non-crates.io source {source}")),
+            "unexpected registry refusal: {refusal}"
+        );
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
+    fn missing_locked_dependency_fails_at_step_three_and_cleans_tmpdir() {
+        let root = test_tempdir();
+        let tmpdir = root.path().join("tmpdir");
+        std::fs::create_dir(&tmpdir).expect("gate temp root");
+        let dependency = root.path().join("dependency");
+        std::fs::create_dir_all(dependency.join("src")).expect("dependency source");
+        std::fs::write(
+            dependency.join("Cargo.toml"),
+            "[package]\nname = \"locked-fixture-dependency\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .expect("dependency manifest");
+        std::fs::write(dependency.join("src/lib.rs"), "pub fn fixture() {}\n")
+            .expect("dependency source file");
+        let manifest = format!(
+            "{}\n[dependencies]\nlocked-fixture-dependency = {{ path = {:?} }}\n",
+            base_manifest(),
+            dependency.to_string_lossy()
+        );
+        let repo = scratch_repo(root.path(), &manifest, base_lock());
+
+        let result = run_at_in(repo.as_os_str(), "HEAD", false, &tmpdir);
+
+        assert_eq!(result.code, 1, "{}", result.stdout);
+        assert!(
+            result
+                .stdout
+                .contains("first failing step: 3 (locked workspace build)"),
+            "{}",
+            result.stdout
+        );
+        assert!(result.stdout.contains("--locked"), "{}", result.stdout);
+        assert!(result.stdout.contains("lock"), "{}", result.stdout);
+        assert_tmpdir_empty(&tmpdir);
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
+    fn outside_path_dependency_fails_at_step_four_and_cleans_tmpdir() {
+        let root = test_tempdir();
+        let tmpdir = root.path().join("tmpdir");
+        std::fs::create_dir(&tmpdir).expect("gate temp root");
+        let outside = root.path().join("outside");
+        std::fs::create_dir_all(outside.join("src")).expect("outside dependency");
+        std::fs::write(
+            outside.join("Cargo.toml"),
+            "[package]\nname = \"outside-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .expect("outside manifest");
+        std::fs::write(outside.join("src/lib.rs"), "pub fn fixture() {}\n")
+            .expect("outside source file");
+        let manifest = format!(
+            "{}\n[dependencies]\noutside-fixture = {{ path = {:?} }}\n",
+            base_manifest(),
+            outside.to_string_lossy()
+        );
+        let lock = "version = 4\n\n[[package]]\nname = \"clean-clone-fixture\"\nversion = \"0.1.0\"\ndependencies = [\n \"outside-fixture\",\n]\n\n[[package]]\nname = \"outside-fixture\"\nversion = \"0.1.0\"\n";
+        let repo = scratch_repo(root.path(), &manifest, lock);
+
+        let result = run_at_in(repo.as_os_str(), "HEAD", false, &tmpdir);
+
+        assert_eq!(result.code, 1, "{}", result.stdout);
+        assert!(
+            result
+                .stdout
+                .contains("first failing step: 4 (verify package sources)"),
+            "{}",
+            result.stdout
+        );
+        assert!(
+            result
+                .stdout
+                .contains("path dependency outside-fixture is outside the clone"),
+            "{}",
+            result.stdout
+        );
+        assert_tmpdir_empty(&tmpdir);
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
+    fn missing_requests_script_fails_at_step_five_and_cleans_tmpdir() {
+        let root = test_tempdir();
+        let tmpdir = root.path().join("tmpdir");
+        std::fs::create_dir(&tmpdir).expect("gate temp root");
+        let repo = scratch_repo(root.path(), base_manifest(), base_lock());
+
+        let result = run_at_in(repo.as_os_str(), "HEAD", true, &tmpdir);
+
+        assert_eq!(result.code, 1, "{}", result.stdout);
+        assert!(
+            result
+                .stdout
+                .contains("first failing step: 5 (run documented examples)"),
+            "{}",
+            result.stdout
+        );
+        assert!(
+            result
+                .stdout
+                .contains("documented example script is missing"),
+            "{}",
+            result.stdout
+        );
+        assert_tmpdir_empty(&tmpdir);
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
+    fn ancestor_cargo_config_fails_at_step_one_and_cleans_tmpdir() {
+        let root = test_tempdir();
+        let tmpdir = root.path().join("tmpdir");
+        std::fs::create_dir(&tmpdir).expect("gate temp root");
+        let config = root.path().join(".cargo");
+        std::fs::create_dir(&config).expect("ancestor Cargo config directory");
+        std::fs::write(config.join("config.toml"), "[net]\noffline = true\n")
+            .expect("ancestor Cargo config");
+        let repo = scratch_repo(root.path(), base_manifest(), base_lock());
+
+        let result = run_at_in(repo.as_os_str(), "HEAD", false, &tmpdir);
+
+        assert_eq!(result.code, 1, "{}", result.stdout);
+        assert!(
+            result
+                .stdout
+                .contains("first failing step: 1 (clone and reject ambient Cargo configuration)"),
+            "{}",
+            result.stdout
+        );
+        assert!(
+            result.stdout.contains("ambient Cargo configuration"),
+            "{}",
+            result.stdout
+        );
+        assert_tmpdir_empty(&tmpdir);
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-4")]
+    fn passing_clean_clone_run_cleans_tmpdir() {
+        let root = test_tempdir();
+        let tmpdir = root.path().join("tmpdir");
+        std::fs::create_dir(&tmpdir).expect("gate temp root");
+        let repo = scratch_repo(root.path(), base_manifest(), base_lock());
+
+        let result = run_at_in(repo.as_os_str(), "HEAD", false, &tmpdir);
+
+        assert_eq!(result.code, 0, "{}", result.stdout);
+        assert!(
+            result
+                .stdout
+                .contains("step 3 (locked workspace build): passed"),
+            "{}",
+            result.stdout
+        );
+        assert!(
+            result
+                .stdout
+                .contains("step 4 (verify package sources): passed"),
+            "{}",
+            result.stdout
+        );
+        assert_tmpdir_empty(&tmpdir);
+    }
+
+    #[test]
+    #[trace("TC-1398", "NFR-017-AC-2", "NFR-017-AC-4")]
+    fn gate_invokes_step_five_and_cleans_tmpdir() {
+        let root = test_tempdir();
+        let tmpdir = root.path().join("tmpdir");
+        std::fs::create_dir(&tmpdir).expect("gate temp root");
+        let repo = scratch_repo(root.path(), base_manifest(), base_lock());
+        let examples_called = std::cell::Cell::new(false);
+
+        let result = run_at_in_with_examples(
+            repo.as_os_str(),
+            "HEAD",
+            true,
+            &tmpdir,
+            |clone, home, target| {
+                let temp = clone.parent().expect("clone has temporary parent");
+                assert!(
+                    clone.join(".git").is_dir(),
+                    "step 5 did not receive the clone"
+                );
+                assert!(clone.join("Cargo.toml").is_file(), "clone manifest missing");
+                assert!(home.is_dir(), "step 5 did not receive Cargo home");
+                assert!(target.is_dir(), "step 5 did not receive Cargo target");
+                assert_eq!(home, temp.join("cargo-home"));
+                assert_eq!(target, temp.join("target"));
+                examples_called.set(true);
+                Ok("passed (bounded step-five fixture)".to_owned())
+            },
+        );
+
+        assert!(
+            examples_called.get(),
+            "include_examples did not invoke step 5"
+        );
+        assert_eq!(result.code, 0, "{}", result.stdout);
+        for step in [
+            "step 3 (locked workspace build): passed",
+            "step 4 (verify package sources): passed",
+            "step 5 (run documented examples): passed (bounded step-five fixture)",
+            "step 7 (temporary directory cleanup): passed",
+        ] {
+            assert!(
+                result.stdout.contains(step),
+                "missing {step}: {}",
+                result.stdout
+            );
+        }
+        assert_tmpdir_empty(&tmpdir);
+    }
+
+    #[test]
+    #[trace("TC-1398", "NFR-017-AC-2")]
+    fn run_examples_checks_documented_commands_and_artifacts() {
+        let root = test_tempdir();
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("workspace root");
+        let clone = root.path().join("clone");
+        std::os::unix::fs::symlink(repository, &clone).expect("clean source snapshot");
+        let home = root.path().join("cargo-home");
+        let target = root.path().join("target");
+        std::fs::create_dir(&home).expect("empty Cargo home");
+        std::fs::create_dir(&target).expect("empty Cargo target");
+
+        let report = run_examples(&clone, &home, &target).expect("documented examples pass");
+
+        assert!(
+            report.contains("passed (fixtures, requests, emitted package"),
+            "{report}"
+        );
+        assert!(report.contains("admitted by the FSL I2 reader"), "{report}");
+        assert!(
+            report.contains("walkthrough run exit codes 0, 10, 20, 22, 10"),
+            "{report}"
+        );
+        let config = root.path().join("config-version");
+        for case in [
+            "healthy-parent",
+            "violating-parent",
+            "dangling-parent",
+            "incomplete-population",
+            "cycle",
+        ] {
+            assert!(config.join(case).is_dir(), "missing documented case {case}");
+        }
+        for output in ["run.json", "compile.json"] {
+            assert!(
+                config.join("healthy-parent").join(output).is_file(),
+                "requests.sh did not write {output}"
+            );
+        }
+        assert!(root.path().join("package.json").is_file());
+    }
+}

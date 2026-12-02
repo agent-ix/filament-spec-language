@@ -3,8 +3,8 @@
 
 use filament_checked::node::NodeKind;
 use filament_exact::Value;
-use fsl_semantics::check::CheckedModelRelation;
 use fsl_semantics::model::clause_observation::Observation;
+use fsl_semantics::source::CheckedModelRelation;
 
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::ModelSystem;

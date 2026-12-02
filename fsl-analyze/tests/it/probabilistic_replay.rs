@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed checked-subject replay and EN-5 refutation integration.
 use crate::prob_world::{self, World};
-use filament_exact::{Cancel, CancelCause, Integer, Rational, Value};
+use crate::provider_schema_support::{assert_valid, provider_definition};
+use crate::source_value_support::source_color;
+use filament_exact::{Cancel, CancelCause, Integer, Rational, Undefined, Value};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::simulation::StateKey;
+use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    replay_probabilistic_witness, ExactProbLimits, ExactProbabilityGraphError, IncompleteCause,
-    ModelCheckLimit, ModelCheckLimits, ProbabilisticCounterexample, ProbabilityWitnessError,
-    ProbabilityWitnessReplay, TerminalValue,
+    probabilistic_undefined_wire, probabilistic_wire, CounterexampleWireError, ExactProbLimits,
+    ExactProbabilityGraphError, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
+    ProbabilisticCounterexample, ProbabilisticValueSchema, ProbabilityUndefinedWitness,
+    ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
+use fsl_semantics::check::EnumBinding;
 use ix_trace_rs::trace;
+use serde_json::json;
 
 const CLAIMS: &str = "
 probabilistic TooMuch using inf on M over (m: M::Msg) under every scheduler on origin
@@ -32,6 +40,7 @@ fn evidence(world: &World, claim: &str) -> ProbabilisticCounterexample {
             world.request(claim, ModelCheckLimits::default()),
         )],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
     assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
@@ -48,21 +57,14 @@ fn replay(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    replay_probabilistic_witness(
-        system.source_package().expect("a source-route system"),
-        &system,
-        &witness.item,
-        witness,
-        limits,
-        cancel,
-    )
+    let subject = world.checker();
+    subject.replay_witness(&witness.item, witness, limits, cancel)
 }
 fn mass(result: Result<ProbabilityWitnessReplay, ProbabilityWitnessError>) -> Rational {
     let ProbabilityWitnessReplay::Reproduced(token) = result.expect("replay completes") else {
         panic!("must reproduce")
     };
-    token.mass().clone()
+    token.mass().expect("replayed path-set mass").clone()
 }
 #[trace("TC-637", "FR-202-AC-9")]
 #[test]
@@ -83,6 +85,7 @@ fn real_link_refutations_replay_target_hits_and_terminal_nonreach() {
 }
 #[trace("TC-770", "FR-286-AC-14")]
 #[trace("FSpec-TC-431", "FSpec-FR-413-AC-17")]
+#[trace("TC-471", "FR-120-AC-41")]
 #[test]
 fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
     let world = World::new(&prob_world::link(CLAIMS));
@@ -94,18 +97,32 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
             world.request("TooMuch", ModelCheckLimits::default()),
         )],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     );
     let (terminals, counterexamples) = fsl_analyze::analyze::split_records(records, &world.package);
     let [item] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
     let wire = item.wire.as_ref().expect("a path set is spelled");
-    assert_eq!(wire["type"], "probabilistic");
+    assert!(
+        wire.get("type").is_none(),
+        "FR-413 has no extra discriminator"
+    );
+    assert_valid(
+        &provider_definition("ProbabilisticCounterexample"),
+        wire,
+        "the complete native probabilistic counterexample",
+    );
     assert_eq!(wire["initial_state"], 0);
     assert!(wire["binding"].is_object(), "the over binding");
     assert_eq!(wire["bound"]["comparison"], "less-or-equal");
     assert_eq!(wire["bound"]["type"], "probability");
     assert_eq!(wire["bound"].as_object().unwrap().len(), 3);
+    assert_valid(
+        &provider_definition("ProbabilisticBound"),
+        &wire["bound"],
+        "exact-path counterexample bound",
+    );
     assert_eq!(wire["bound"]["threshold"]["numerator"], "1");
     assert_eq!(wire["bound"]["threshold"]["denominator"], "2");
     assert_eq!(wire["evidence"]["type"], "path-set");
@@ -119,9 +136,20 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
     let entries = wire["scheduler"]["entries"]
         .as_array()
         .expect("every scheduler");
-    assert!(entries
-        .iter()
-        .all(|entry| entry["state"]["key"].is_string() && !entry["choice"]["operation"].is_null()));
+    // FR-120-AC-41: each scheduled identity writes its operation as the
+    // `node` URI, one string.
+    for entry in entries {
+        assert_valid(
+            &provider_definition("TransitionIdentity"),
+            &entry["choice"],
+            "a scheduled identity",
+        );
+    }
+    assert!(entries.iter().all(|entry| entry["state"]["key"].is_string()
+        && matches!(
+            entry["choice"]["operation"].as_str(),
+            Some("ix://test/link/Msg/send_a" | "ix://test/link/Msg/send_b")
+        )));
     let document = fsl_analyze::analyze::analyze_document(&terminals, &counterexamples)
         .expect("the refuted item carries its counterexample");
     let written = serde_json::to_value(&document).expect("serializes");
@@ -395,6 +423,7 @@ fn witness_limits_and_final_acceptance_cancellation_never_yield_tokens() {
                 world.request("TooMuch", ModelCheckLimits::default()),
             )],
             &cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
         )
         .remove(0);
         assert_eq!(
@@ -475,7 +504,7 @@ fn workload_replay_preserves_weight_shares_and_emits_no_scheduler() {
 fn claim_and_package_mismatches_are_refused() {
     let world = World::new(&prob_world::link(CLAIMS));
     let witness = evidence(&world, "TooMuch");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let other = fsl_package::ObligationIdentity::new(
         world
             .claim("TooLittle")
@@ -487,9 +516,7 @@ fn claim_and_package_mismatches_are_refused() {
         0,
     );
     assert!(matches!(
-        replay_probabilistic_witness(
-            system.source_package().expect("a source-route system"),
-            &system,
+        subject.replay_witness(
             &other,
             &witness,
             &ExactProbLimits::default(),
@@ -497,21 +524,8 @@ fn claim_and_package_mismatches_are_refused() {
         ),
         Err(ProbabilityWitnessError::Refused)
     ));
-    let other_world = World::new(&prob_world::link(&CLAIMS.replace("<= 0.5", "<= 0.4")));
-    let other_system = ModelSystem::new(other_world.subject().simulation).unwrap();
-    assert!(matches!(
-        replay_probabilistic_witness(
-            other_system
-                .source_package()
-                .expect("a source-route system"),
-            &system,
-            &witness.item,
-            &witness,
-            &ExactProbLimits::default(),
-            &Cancel::new()
-        ),
-        Err(ProbabilityWitnessError::Refused)
-    ));
+    // A foreign package can no longer be paired with this system: the
+    // subject owns the one package its system was built from (FR-1051).
     let ProbabilityWitnessReplay::Reproduced(token) = replay(
         &world,
         &witness,
@@ -578,7 +592,13 @@ fn replay_parity_and_refusal_settle_inconclusive_without_evidence() {
                 }
             },
         );
-        let record = analyze_items(&engines, vec![item], &Cancel::new()).remove(0);
+        let record = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
         if duplicate {
             assert!(matches!(
                 record.terminal().unwrap().value(),
@@ -704,6 +724,7 @@ fn cancellation_at_the_en5_replay_acceptance_boundary_has_no_evidence() {
                 world.request("TooMuch", ModelCheckLimits::default()),
             )],
             cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
         )
         .remove(0)
     };
@@ -767,6 +788,7 @@ fn merged_draws_expand_into_actual_vectors_with_a_witness_storage_limit() {
         &engines,
         vec![exact_probabilistic_item(RequestIndex::new(0), request)],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
     assert_eq!(
@@ -785,7 +807,7 @@ fn merged_draws_expand_into_actual_vectors_with_a_witness_storage_limit() {
 fn fix_round_poisoned_model_and_ordinal_in_both_copies_are_refused() {
     let world = World::new(&prob_world::link(CLAIMS));
     let original = evidence(&world, "TooMuch");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     for (model, ordinal) in [
         (Some(fsl_package::ModelIdentity::new("wrong-model")), 0),
         (None, 123),
@@ -797,9 +819,7 @@ fn fix_round_poisoned_model_and_ordinal_in_both_copies_are_refused() {
         witness.item = poisoned.clone();
         assert!(
             matches!(
-                replay_probabilistic_witness(
-                    system.source_package().expect("a source-route system"),
-                    &system,
+                subject.replay_witness(
                     &poisoned,
                     &witness,
                     &ExactProbLimits::default(),
@@ -823,6 +843,7 @@ fn fix_round_producer_path_exhaustion_settles_incomplete_without_evidence() {
         &engines,
         vec![exact_probabilistic_item(RequestIndex::new(0), request)],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
     assert_eq!(
@@ -849,7 +870,15 @@ fn fix_round_fanout_checks_state_storage_before_queuing_successors() {
         let mut limits = ExactProbLimits::default();
         limits.model.limits.max_states = maximum;
         limits.model.limits.max_transitions = maximum;
-        assert!(matches!(replay(&world,&witness,&limits,&Cancel::new()),Err(ProbabilityWitnessError::Graph(ExactProbabilityGraphError::LimitReached))),"state admission must stop before another fanout edge can exhaust the transition budget");
+        assert!(
+            matches!(
+                replay(&world, &witness, &limits, &Cancel::new()),
+                Err(ProbabilityWitnessError::Graph(
+                    ExactProbabilityGraphError::LimitReached
+                ))
+            ),
+            "state admission must stop before another fanout edge can exhaust the transition budget"
+        );
     }
 }
 
@@ -946,6 +975,192 @@ fn a_fair_every_scheduler_refutation_replays_through_the_fairness_check() {
     }
 }
 
+/// FR-413-AC-5: a fair maximum's zero-valued state uses a uniform randomized
+/// policy, and every randomized wire entry spells its transition identities
+/// in scheduler-row order with exact probabilities totaling one.
+#[trace("TC-364", "FR-413-AC-5")]
+#[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
+#[trace("TC-471", "FR-120-AC-41")]
+#[test]
+fn a_fair_maximum_spells_randomized_scheduler_identity_alternatives() {
+    let bool_type = prob_world::BOOLEAN.to_owned();
+    let model = prob_world::Model {
+        package: "test/fair-randomized-identities",
+        object: "W",
+        population: "ws",
+        key: "w",
+        integers: Vec::new(),
+        fields: vec![
+            ("start", bool_type.clone()),
+            ("goal", bool_type.clone()),
+            ("zero", bool_type.clone()),
+        ],
+        operations: vec![
+            prob_world::Operation {
+                name: "branch",
+                parameters: vec![("success", bool_type)],
+                modifies: vec!["start", "goal", "zero"],
+                deletes: false,
+            },
+            prob_world::Operation {
+                name: "take_a",
+                parameters: Vec::new(),
+                modifies: vec!["zero"],
+                deletes: false,
+            },
+            prob_world::Operation {
+                name: "take_b",
+                parameters: Vec::new(),
+                modifies: vec!["zero"],
+                deletes: false,
+            },
+        ],
+        body: "\
+            pre BranchAtStart using v on M::W::branch { self.start }\n\
+            post Branched using v on M::W::branch { self.start = false and self.goal = success and self.zero = not success }\n\
+            random W::branch(success) ~ { true: 1, false: 1 };\n\
+            pre TakeAAtZero using v on M::W::take_a { self.zero }\n\
+            post TookAAtZero using v on M::W::take_a { self.zero }\n\
+            pre TakeBAtZero using v on M::W::take_b { self.zero }\n\
+            post TookBAtZero using v on M::W::take_b { self.zero }\n\
+            terminal Done using v on M when { self.goal };\n\
+            probabilistic FairMaximum using inf on M over (w: M::W) under every scheduler fair strong W::take_a on origin { probability <= rational(1, 4) [ eventually holds(w.goal) ] }\n"
+            .to_owned(),
+        initial: json!({
+            "start": {"boolean": true},
+            "goal": {"boolean": false},
+            "zero": {"boolean": false},
+        }),
+    };
+    let world = World::new(&model);
+    let record = analyze_items(
+        &Engines::fsl().expect("the exact engine is admitted"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request("FairMaximum", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert_eq!(
+        record.terminal().expect("the fair maximum settles").value(),
+        &TerminalValue::Refuted
+    );
+    let token = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the fair refutation has a reproduced witness");
+    let evidence = token.evidence();
+    let randomized_states = evidence
+        .scheduler
+        .iter()
+        .filter_map(|(state, choice)| {
+            matches!(
+                choice,
+                fsl_replay::ProbabilisticSchedulerChoice::Randomized(_)
+            )
+            .then_some(state)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        randomized_states.len(),
+        1,
+        "the zero-valued branch is randomized"
+    );
+    assert_ne!(
+        randomized_states[0], &evidence.initial_key,
+        "the randomized entry is the reached non-target state, not the positive initial state"
+    );
+    let wire = token
+        .wire
+        .as_ref()
+        .expect("the counterexample has its FR-413 wire spelling");
+    let entries = wire["scheduler"]["entries"]
+        .as_array()
+        .expect("the witness scheduler entries are written");
+    let randomized = entries
+        .iter()
+        .filter(|entry| entry["choice"]["type"] == "randomized")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        randomized.len(),
+        1,
+        "the zero-valued state has one random entry"
+    );
+
+    for entry in randomized {
+        let alternatives = entry["choice"]["choices"]
+            .as_array()
+            .expect("a randomized choice contains ordered alternatives");
+        assert_eq!(alternatives.len(), 2);
+        let transition_nodes = alternatives
+            .iter()
+            .map(|alternative| {
+                let choice = &alternative["choice"];
+                assert_eq!(choice["type"], "transition");
+                // FR-120-AC-41 / FSpec FR-181: a scheduled identity writes
+                // its operation as the declaration's `node` URI, one string.
+                assert_valid(
+                    &provider_definition("TransitionIdentity"),
+                    choice,
+                    "a scheduled identity",
+                );
+                choice["operation"]
+                    .as_str()
+                    .expect("the transition operation identity is spelled as its node URI")
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            transition_nodes,
+            [
+                "ix://test/fair-randomized-identities/W/take_a",
+                "ix://test/fair-randomized-identities/W/take_b",
+            ],
+            "alternatives retain the model's canonical transition-row order"
+        );
+        let probabilities = alternatives
+            .iter()
+            .map(|alternative| {
+                let probability = &alternative["probability"];
+                Rational::new(
+                    Integer::from(
+                        probability["numerator"]
+                            .as_str()
+                            .expect("exact numerator")
+                            .parse::<i64>()
+                            .expect("small numerator"),
+                    ),
+                    Integer::from(
+                        probability["denominator"]
+                            .as_str()
+                            .expect("exact denominator")
+                            .parse::<i64>()
+                            .expect("small denominator"),
+                    ),
+                )
+                .expect("an exact rational probability")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(probabilities, [ratio(1, 2), ratio(1, 2)]);
+        let total = probabilities
+            .iter()
+            .fold(ratio(0, 1), |sum, probability| sum.add(probability));
+        assert_eq!(total, ratio(1, 1));
+    }
+
+    assert!(matches!(
+        world.checker().replay_witness(
+            &evidence.item,
+            evidence,
+            &ExactProbLimits::default(),
+            &Cancel::new()
+        ),
+        Ok(ProbabilityWitnessReplay::Reproduced(_))
+    ));
+}
+
 /// FR-413-AC-5: a witness the fairness walk cannot cover (no entry at a
 /// reached state) is not a fair witness and settles `inconclusive`,
 /// `replay-parity`, not a refusal.
@@ -971,10 +1186,230 @@ fn an_unfair_witness_settles_inconclusive_replay_parity() {
             witness.scheduler.remove(0);
         },
     );
-    let record = analyze_items(&engines, vec![item], &Cancel::new()).remove(0);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
     assert!(matches!(
         record.terminal().unwrap().value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayParity(_))
     ));
     assert!(record.probabilistic_counterexample.is_none());
+}
+
+/// A probabilistic counterexample whose draw and scheduled argument are source
+/// `enum` values writes both in FR-181's typed enum form, as a path set and as
+/// an undefined path. This proves the spelling of `probabilistic_wire` and
+/// `probabilistic_undefined_wire` only: the values are substituted into the
+/// witness of a claim over a domain package's object, and no production path is
+/// known to carry a source `enum` through that claim. The analyzer itself writes
+/// a source `enum` for a source object's operation, in the tests below.
+#[test]
+fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples() {
+    let world = World::new(&prob_world::link(&format!(
+        "enum Color {{ red, blue }}\n{CLAIMS}"
+    )));
+    let mut witness = evidence(&world, "TooMuch");
+    witness.paths.truncate(1);
+    let step = witness
+        .paths
+        .first_mut()
+        .and_then(|path| path.steps.first_mut())
+        .expect("a witness step");
+    step.draw = Some(vec![source_color(&world.package, "red")]);
+    let mut identity = step.action.clone().expect("an identity step");
+    identity.arguments = vec![source_color(&world.package, "blue")];
+    let at = StateKey::from_canonical_bytes(b"at".to_vec());
+    let scheduler = [(at.clone(), identity)];
+    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let state_key = |state: &ModelSimState| {
+        system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .ok()
+            .map(|(_, key)| key)
+    };
+    let bound =
+        fsl_replay::shared_wire::ProbabilisticBound::from(&fsl_replay::statistical::VerdictBound {
+            form: fsl_replay::statistical::ClaimForm::Probability,
+            comparison: fsl_replay::statistical::BoundComparison::LessOrEqual,
+            threshold: ratio(1, 2),
+            level: None,
+        });
+    let scope = world.package.graph().scope();
+    let color = |member: &str| {
+        json!({"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
+            "member": member})
+    };
+    let unspelled = Err(CounterexampleWireError::Unspelled("probabilistic value"));
+
+    let path_set = |enums: &[EnumBinding]| {
+        probabilistic_wire(
+            &witness,
+            &bound,
+            &ProbabilisticValueSchema::new(scope.types(), scope.variant_types(), enums),
+            &state_key,
+            &scheduler,
+        )
+    };
+    let written = path_set(scope.enums()).expect("the source enum values are spelled");
+    assert_eq!(
+        written["evidence"]["paths"][0][0]["random"],
+        json!([color("red")])
+    );
+    assert_eq!(
+        written["scheduler"]["entries"][0]["choice"]["arguments"],
+        json!([color("blue")])
+    );
+    assert_eq!(path_set(&[]), unspelled);
+
+    let undefined = ProbabilityUndefinedWitness {
+        path: witness.clone(),
+        evaluation: UndefinedEvaluation {
+            site: UndefinedSite {
+                position: 0,
+                state_key: at,
+                locus: UndefinedLocus::FractionValue,
+                transition: None,
+                time: None,
+            },
+            cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
+        },
+        product_state: witness.initial_key.clone(),
+    };
+    let claim = world
+        .claim("TooMuch")
+        .occurrence()
+        .expect("the claim has an occurrence");
+    let undefined_path = |enums: &[EnumBinding]| {
+        probabilistic_undefined_wire(
+            &undefined,
+            claim,
+            &bound,
+            &ProbabilisticValueSchema::new(scope.types(), scope.variant_types(), enums),
+            &state_key,
+            &scheduler,
+        )
+    };
+    let written = undefined_path(scope.enums()).expect("the source enum values are spelled");
+    assert_eq!(
+        written["evidence"]["path"][0]["random"],
+        json!([color("red")])
+    );
+    assert_eq!(
+        written["scheduler"]["entries"][0]["choice"]["arguments"],
+        json!([color("blue")])
+    );
+    assert_eq!(undefined_path(&[]), unspelled);
+}
+
+/// The counterexample the analyzer writes for the claim `Seen` over a coin no
+/// step changes, beside an object of the unit's own type `Lamp` whose one
+/// operation is scheduled with the source `enum` member `Color::red` and draws
+/// `Color::blue`. `profile` is the claim's temporal profile and `measure` its
+/// bounded measure.
+fn source_object_wire(profile: &str, measure: &str) -> serde_json::Value {
+    let mut world = World::new(&prob_world::coin(&format!(
+        "enum Color {{ red, blue }}\n\
+         object Lamp {{ lit: Boolean; population lamps; \
+         operation paint(c: Color, tint: Color) modifies self.lit; }}\n\
+         pre Dark using v on Lamp::paint {{ not self.lit and tint = Color::red }}\n\
+         post Lit using v on Lamp::paint {{ self.lit }}\n\
+         pre Never using v on M::Coin::drop {{ false }}\n\
+         random Lamp::paint(c) ~ {{ Color::blue: 1 }};\n\
+         probabilistic Seen using {profile} on M over (c: M::Coin) \
+         under every scheduler on origin\n{{ {measure} }}\n"
+    )));
+    world.add_source_object("lamps", "Lamp", "l", &json!({"lit": {"boolean": false}}));
+    let record = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request("Seen", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    record
+        .probabilistic_counterexample
+        .as_ref()
+        .unwrap_or_else(|| panic!("a counterexample: {:?}", record.settlement))
+        .wire
+        .clone()
+        .expect("the source enum values are spelled")
+}
+
+/// The one-member value list holding the source `enum` member `member`.
+fn color_list(member: &str) -> serde_json::Value {
+    json!([{"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
+        "member": member}])
+}
+
+/// A refuted reachability claim writes a source object operation's source
+/// `enum` draw in FR-181's typed enum form.
+#[test]
+fn a_source_enum_draw_is_spelled_in_a_reachability_counterexample() {
+    let wire = source_object_wire("inf", "probability >= 0.5 [ eventually holds(c.v = 1) ]");
+    assert_eq!(
+        wire["evidence"]["paths"][0][0]["random"],
+        color_list("blue")
+    );
+}
+
+/// A refuted mean claim writes a source object operation's source `enum`
+/// scheduled argument in FR-181's typed enum form. Its evidence is a subsystem
+/// certificate with no path, so it writes no draw.
+#[test]
+fn a_source_enum_argument_is_spelled_in_a_mean_counterexample() {
+    let wire = source_object_wire("ev", "mean of (fraction holds(c.v = 1) over [0, 1]) >= 0.5");
+    assert_eq!(
+        wire["scheduler"]["entries"][0]["choice"]["arguments"],
+        color_list("red")
+    );
+}
+
+/// A claim refuted by an undefined read writes the source `enum` draw on its
+/// path in FR-181's typed enum form. `paint` takes a coin by reference and its
+/// postcondition removes every coin, so the claim's read of `c.v` is undefined
+/// after that one step.
+#[test]
+fn a_source_enum_draw_is_spelled_in_an_undefined_counterexample() {
+    let mut world = World::new(&prob_world::coin(
+        "enum Color { red, blue }\n\
+         object Lamp { lit: Boolean; population lamps; \
+         operation paint(c: Color, coin: Reference<M::Coin>) modifies self.lit deletes coin; }\n\
+         pre Dark using v on Lamp::paint { not self.lit }\n\
+         post Lit using v on Lamp::paint \
+         { self.lit and count(o in M::coins where true) = 0 }\n\
+         pre Never using v on M::Coin::drop { false }\n\
+         random Lamp::paint(c) ~ { Color::blue: 1 };\n\
+         probabilistic Seen using ev on M over (c: M::Coin) under every scheduler on origin\n\
+         { probability >= 0.5 [ always[0,1] holds(c.v = 0) ] }\n",
+    ));
+    world.add_source_object("lamps", "Lamp", "l", &json!({"lit": {"boolean": false}}));
+    let record = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request("Seen", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let wire = record
+        .probabilistic_counterexample
+        .as_ref()
+        .unwrap_or_else(|| panic!("a counterexample: {:?}", record.settlement))
+        .wire
+        .clone()
+        .expect("the source enum values are spelled");
+    assert_eq!(wire["evidence"]["type"], "undefined-path");
+    assert_eq!(wire["evidence"]["path"][0]["random"], color_list("blue"));
 }

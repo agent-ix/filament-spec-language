@@ -9,6 +9,12 @@ description = "ADR-011 §6.1 layer 3: semantic values, the model and library lay
 
 [features]
 default = []
+# Unit-test modules with the 100,000-depth stress cases run under this
+# feature; the default variant excludes those modules.
+test-heavy = []
+# Allocation measurement is isolated to its integration-test target so its
+# global allocator does not conflict with the library's failing allocator.
+allocation-counter-tests = ["dep:allocation-counter"]
 # Test-only fixtures and views (`ReaderAuthority::fixture`,
 # `DeclarationKey::fixture`, `DomainPackageRef::fixture{,_with_version}`,
 # `check::family::fixtures`, `model::refusal::fixtures` and the items widened
@@ -24,6 +30,7 @@ test-support = []
 # `model::intake` alone. The root crate's `tests/it/family_outcome_layering.rs`
 # (TC-390) asserts that this table names no other workspace crate.
 [dependencies]
+allocation-counter = { version = "0.8.1", optional = true }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-foundation = { path = "../fsl-foundation" }
@@ -38,6 +45,7 @@ filament-contract-model = { workspace = true }
 # ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1).
 filament-walk = { workspace = true }
 serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value"] }
+serde_path_to_error = "0.1.20"
 # ADR-013 §2 (ADR-013:113): the one RFC 8785 implementation. Every FSL
 # normalized identity encodes through it.
 # `std` for `model::key`'s `WriteSink` over `io::sink`.
@@ -47,16 +55,20 @@ thiserror = "2.0.20"
 # FSpec FR-450 "Rust spellings": the identifier syntax of a `guarantee` declaration's Rust strings.
 unicode-ident = "1.0.24"
 unicode-normalization = "0.1.25"
-agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "a92d60e650c37fec5800ed5952f579cd3cc8d064" }
-agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "a92d60e650c37fec5800ed5952f579cd3cc8d064" }
+agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "4dedd425e00b9ac70f4a96260d9506a41ba3aaba" }
+agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "4dedd425e00b9ac70f4a96260d9506a41ba3aaba" }
 # `model::intake::lift_document` calls FCD's `lift`, which always writes its
 # document to a required output path (FR-099); this is that scratch
 # directory, not test-only.
 tempfile = "3.27.0"
 
 [dev-dependencies]
-filament-specification = { workspace = true }
+# Tests run S1 directly (FR-091-AC-20). Shipped code reaches S1 only through
+# `fsl_forms::cst`: layer 3 has no layer-1 dependency (ADR-011 §6.1).
 fsl-cst = { path = "../fsl-cst" }
+# `tests/it/model_dispatch.rs` bounds the heap a long redefinition chain's
+# normalization takes per declaration (FR-083).
+filament-specification = { workspace = true }
 # The owner's audited allocator fixture isolates denial to the current test thread.
 fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "f5c913bd4fc8880b45e02e3918e02360c530320c" }
 # `tests/it/{ieee_profiles,quantities}.rs` build expected big-integer values.
@@ -82,6 +94,11 @@ proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+
+[[test]]
+name = "it_model_dispatch"
+path = "tests/it/model_dispatch.rs"
+required-features = ["allocation-counter-tests"]
 
 [lints.rust]
 unsafe_code = "forbid"

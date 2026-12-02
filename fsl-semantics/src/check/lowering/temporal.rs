@@ -25,26 +25,31 @@
 use std::collections::BTreeMap;
 
 use filament_checked::node::{CheckedLiteral, NodeKind};
+use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use filament_exact::{Identifier, Integer, NodeKey, Rational, Value, ValueType};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use ix_trace_rs::implements;
 
-use super::{Binder, Binders, Lowering, fault, require_admitted};
+use super::use_capture::{CapturedLeaf, FormulaPart};
+use super::{fault, require_admitted, Binder, Binders, Lowering};
 use crate::check::family::OccurrenceRole;
 use crate::check::ir::CheckedNode;
 use crate::check::node_key::{
     Binding, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MemberTerm,
     NodeTag, Operation, OperationLaw, Operator,
 };
-use crate::check::refusal::{CheckRefusal, KeyFault};
-use crate::check::temporal_clause::condition::{Family, TypedCondition, TypedConditions, family};
+use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
+use crate::check::temporal_clause::condition::{family, Family, TypedCondition, TypedConditions};
 use crate::check::temporal_clause::{
     AggregateKind, AggregateWindow, BinaryTemporal, CheckedAggregate, CheckedFairnessMember,
     CheckedFormula, CheckedInterval, CheckedTemporalClause, DurationWindow, FormulaNode,
     FormulaNodeId, TimeNominalOrigin, UnaryTemporal,
 };
 use crate::value::member::{FairnessTarget, Member, TimedMember};
+
+type CapturedAggregate = (MemberTerm, Vec<(FormulaPart, Option<usize>)>);
 
 /// The stage name this module's faults report.
 const STAGE: &str = "lowering.temporal";
@@ -220,7 +225,7 @@ impl Lowering<'_> {
         target: FairnessTarget,
         boolean: &NodeKey,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let key = self.insert(
             location,
             NodeTag::Temporal,
@@ -248,10 +253,11 @@ impl Lowering<'_> {
     /// Lower and key the temporal clause `input`, recording its one `claim`
     /// occurrence at its declared name, an `expression` occurrence of each
     /// formula and fairness node, and the `over` parameter's occurrences.
+    #[implements("FR-531-AC-65")]
     pub(crate) fn temporal_clause(
         &mut self,
         input: &TemporalClauseInput<'_>,
-    ) -> Result<LoweredTemporalClause, CheckRefusal> {
+    ) -> Result<LoweredTemporalClause, SemanticCheckRefusal> {
         let clause = input.clause;
         let at = |site| temporal_location(input.index, site);
         let claim = at(TemporalSite::Claim);
@@ -291,6 +297,7 @@ impl Lowering<'_> {
         let guard_scope = scope.clone();
         let first_capture = scope.len();
         let mut capture_terms = Vec::with_capacity(clause.captures().len());
+        let mut use_roots = Vec::new();
         for (index, (name, declared)) in clause.captures().enumerate() {
             let at_name = at(TemporalSite::Capture(index));
             let initializer = input
@@ -299,12 +306,19 @@ impl Lowering<'_> {
                 .get(index)
                 .ok_or_else(|| stage_fault(&at_name, "capture-initializer-typed"))?;
             let mut binders = Binders::new(&initializer.slot_names, &scope);
-            let term = self.expression(initializer.body.root(), &mut binders)?;
+            let term = self.captured_expression(initializer.body.root(), &mut binders)?;
+            use_roots.push((
+                UseSlot::Capture {
+                    index: u64::try_from(index)
+                        .map_err(|_| stage_fault(&at_name, "capture-index-fits"))?,
+                },
+                term.edge,
+            ));
             let declared = self.binder_type(declared, None, &at_name)?;
             let level = first_capture + index;
             let capture = self.parameter(name, level, declared.clone(), &at_name)?;
             self.record(declared.clone(), OccurrenceRole::Type, at_name);
-            capture_terms.push(GroupMember::Binding(Binding::new(name, term)));
+            capture_terms.push(GroupMember::Binding(Binding::new(name, term.term)));
             parameters.push(capture.clone());
             scope.push(Binder {
                 slot: level,
@@ -346,7 +360,7 @@ impl Lowering<'_> {
                 },
             );
         }
-        let (formula, formula_nodes) = self.temporal_formula_nodes(
+        let (formula, formula_nodes, formula_capture) = self.captured_temporal_formula_nodes(
             &FormulaInput {
                 formula: clause.formula(),
                 node_site: &|node| temporal_location(input.index, TemporalSite::Node(node)),
@@ -462,8 +476,9 @@ impl Lowering<'_> {
                 )));
                 if let Some(guard) = &input.conditions.guard {
                     let mut binders = Binders::new(&guard.slot_names, &guard_scope);
-                    let term = self.expression(guard.body.root(), &mut binders)?;
-                    activation.push(GroupMember::Binding(Binding::new("guard", term)));
+                    let term = self.captured_expression(guard.body.root(), &mut binders)?;
+                    use_roots.push((UseSlot::ActivationGuard, term.edge));
+                    activation.push(GroupMember::Binding(Binding::new("guard", term.term)));
                 }
             }
         }
@@ -494,7 +509,9 @@ impl Lowering<'_> {
                 ],
             ),
         )?;
-        self.record(key.clone(), OccurrenceRole::Claim, claim);
+        let claim_record =
+            self.selected_record(key.clone().into(), OccurrenceRole::Claim, &claim)?;
+        self.capture_owner(claim_record, use_roots, Some(formula_capture), &claim)?;
         Ok(LoweredTemporalClause {
             key,
             over,
@@ -504,32 +521,22 @@ impl Lowering<'_> {
         })
     }
 
-    /// Key every node of `input`'s formula, each operand before its
-    /// operator, and return the root's key. The arena puts an operator
-    /// before its operands, so one reverse pass keys every operand first.
-    pub(super) fn temporal_formula(
+    /// Key source formula operands before their operators, retaining each
+    /// original selected occurrence and ordered edge alongside the keys.
+    #[implements("FR-531-AC-65")]
+    pub(super) fn captured_temporal_formula_nodes(
         &mut self,
         input: &FormulaInput<'_, '_>,
         boolean: NodeKey,
         scope: &[Binder],
-    ) -> Result<NodeKey, CheckRefusal> {
-        self.temporal_formula_nodes(input, boolean, scope)
-            .map(|(root, _)| root)
-    }
-
-    /// [`Self::temporal_formula`], also returning the key of every node by
-    /// its node index.
-    pub(super) fn temporal_formula_nodes(
-        &mut self,
-        input: &FormulaInput<'_, '_>,
-        boolean: NodeKey,
-        scope: &[Binder],
-    ) -> Result<(NodeKey, Vec<NodeKey>), CheckRefusal> {
+    ) -> Result<(NodeKey, Vec<NodeKey>, usize), SemanticCheckRefusal> {
         let formula = input.formula;
         let mut keys: Vec<Option<NodeKey>> = vec![None; formula.nodes().len()];
+        let mut captures = vec![None; formula.nodes().len()];
         for (index, node) in formula.nodes().iter().enumerate().rev() {
             let location = (input.node_site)(index);
-            let operand = |id: FormulaNodeId| -> Result<MemberTerm, CheckRefusal> {
+            let mut parts = Vec::new();
+            let operand = |id: FormulaNodeId| -> Result<MemberTerm, SemanticCheckRefusal> {
                 keys.get(id.index())
                     .cloned()
                     .flatten()
@@ -545,11 +552,12 @@ impl Lowering<'_> {
                         .get(&index)
                         .ok_or_else(|| stage_fault(&location, "holds-condition-typed"))?;
                     let mut binders = Binders::new(condition.slot_names, scope);
-                    let operand = self.expression(condition.root, &mut binders)?;
+                    let operand = self.captured_expression(condition.root, &mut binders)?;
+                    parts.push((FormulaPart::Holds, operand.edge));
                     (
                         "filament.op.temporal.holds",
                         None,
-                        vec![MemberTerm::Leaf(operand)],
+                        vec![MemberTerm::Leaf(operand.term)],
                     )
                 }
                 FormulaNode::Aggregate { .. } => {
@@ -557,11 +565,10 @@ impl Lowering<'_> {
                         .aggregates
                         .get(&index)
                         .ok_or_else(|| stage_fault(&location, "aggregate-term-typed"))?;
-                    (
-                        "filament.op.temporal.aggregate",
-                        None,
-                        vec![self.aggregate_argument(aggregate, scope, &location)?],
-                    )
+                    let (argument, captured_parts) =
+                        self.aggregate_argument(aggregate, scope, &location)?;
+                    parts = captured_parts;
+                    ("filament.op.temporal.aggregate", None, vec![argument])
                 }
                 FormulaNode::Not(only) => ("filament.op.temporal.not", None, vec![operand(*only)?]),
                 FormulaNode::And(left, right) => (
@@ -621,7 +628,20 @@ impl Lowering<'_> {
                     arguments,
                 ),
             )?;
-            self.record(key.clone(), OccurrenceRole::Expression, location);
+            let selected =
+                self.selected_record(key.clone().into(), OccurrenceRole::Expression, &location)?;
+            let children = node
+                .operands()
+                .map(|id| {
+                    captures
+                        .get(id.index())
+                        .copied()
+                        .flatten()
+                        .ok_or_else(|| stage_fault(&location, "operand-capture-keyed-first"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let capture = self.captured_edge(Some(selected), children, parts, &location)?;
+            captures[index] = Some(capture);
             if let Some(slot) = keys.get_mut(index) {
                 *slot = Some(key);
             }
@@ -631,7 +651,12 @@ impl Lowering<'_> {
             .cloned()
             .flatten()
             .ok_or_else(|| stage_fault(input.root_site, "formula-root-keyed"))?;
-        Ok((root, keys.into_iter().flatten().collect()))
+        let capture = captures
+            .get(formula.root().index())
+            .copied()
+            .flatten()
+            .ok_or_else(|| stage_fault(input.root_site, "formula-root-captured"))?;
+        Ok((root, keys.into_iter().flatten().collect(), capture))
     }
 
     /// FR-337-AC-15, FSpec FR-370 "Window aggregate atom": the one argument
@@ -643,25 +668,33 @@ impl Lowering<'_> {
     /// in the clause's binder scope and bound as a reference to its node; a
     /// literal threshold is bound as a literal of the aggregate's result
     /// family.
+    #[implements("FR-531-AC-65")]
     fn aggregate_argument(
         &mut self,
         aggregate: &FormulaAggregate<'_>,
         scope: &[Binder],
         location: &Location,
-    ) -> Result<MemberTerm, CheckRefusal> {
+    ) -> Result<CapturedAggregate, SemanticCheckRefusal> {
         let term = aggregate.term;
+        let mut parts = Vec::new();
         let mut members = vec![("kind", self.text_literal(term.kind.spelling(), location)?)];
         if let AggregateKind::Quantile(level) = &term.kind {
             members.push(("q", self.rational_literal(level, location)?));
         }
         if let Some(predicate) = &aggregate.predicate {
-            members.push(("predicate", self.condition_term(predicate, scope)?));
+            let value = self.captured_condition_term(predicate, scope)?;
+            parts.push((FormulaPart::Predicate, value.edge));
+            members.push(("predicate", value.term));
         }
         if let Some(value) = &aggregate.value {
-            members.push(("value", self.condition_term(value, scope)?));
+            let value = self.captured_condition_term(value, scope)?;
+            parts.push((FormulaPart::Value, value.edge));
+            members.push(("value", value.term));
         }
         if let Some(filter) = &aggregate.filter {
-            members.push(("filter", self.condition_term(filter, scope)?));
+            let value = self.captured_condition_term(filter, scope)?;
+            parts.push((FormulaPart::Filter, value.edge));
+            members.push(("filter", value.term));
         }
         let (window_kind, lower, upper) = match &term.window {
             AggregateWindow::Positions { lower, upper } => (
@@ -704,16 +737,20 @@ impl Lowering<'_> {
             self.text_literal(comparison_spelling(term.comparison), location)?,
         ));
         let threshold = match self.threshold_literal(aggregate, location)? {
-            Some(literal) => literal,
-            None => self.condition_term(&aggregate.threshold, scope)?,
+            Some(literal) => CapturedLeaf::atomic(literal),
+            None => self.captured_condition_term(&aggregate.threshold, scope)?,
         };
-        members.push(("threshold", threshold));
-        Ok(MemberTerm::Group(GroupTerm::new(
-            members
-                .into_iter()
-                .map(|(name, value)| GroupMember::Binding(Binding::new(name, value)))
-                .collect(),
-        )))
+        parts.push((FormulaPart::Threshold, threshold.edge));
+        members.push(("threshold", threshold.term));
+        Ok((
+            MemberTerm::Group(GroupTerm::new(
+                members
+                    .into_iter()
+                    .map(|(name, value)| GroupMember::Binding(Binding::new(name, value)))
+                    .collect(),
+            )),
+            parts,
+        ))
     }
 
     /// A threshold written as a literal, as a literal of the aggregate's
@@ -725,7 +762,7 @@ impl Lowering<'_> {
         &mut self,
         aggregate: &FormulaAggregate<'_>,
         location: &Location,
-    ) -> Result<Option<LeafTerm>, CheckRefusal> {
+    ) -> Result<Option<LeafTerm>, SemanticCheckRefusal> {
         let root = aggregate.threshold.root;
         let NodeKind::Literal(CheckedLiteral(literal)) = root.kind() else {
             return Ok(None);
@@ -760,13 +797,14 @@ impl Lowering<'_> {
     }
 
     /// `condition` lowered in the clause's binder scope `scope`.
-    fn condition_term(
+    #[implements("FR-531-AC-65")]
+    fn captured_condition_term(
         &mut self,
         condition: &FormulaCondition<'_>,
         scope: &[Binder],
-    ) -> Result<LeafTerm, CheckRefusal> {
+    ) -> Result<CapturedLeaf, SemanticCheckRefusal> {
         let mut binders = Binders::new(condition.slot_names, scope);
-        self.expression(condition.root, &mut binders)
+        self.captured_expression(condition.root, &mut binders)
     }
 
     /// An exact rational literal typed at the builtin `Rational` node.
@@ -774,7 +812,7 @@ impl Lowering<'_> {
         &mut self,
         value: &Rational,
         location: &Location,
-    ) -> Result<LeafTerm, CheckRefusal> {
+    ) -> Result<LeafTerm, SemanticCheckRefusal> {
         let rational = self.scalar("rational", location)?;
         Ok(LeafTerm::literal(
             rational,
@@ -815,7 +853,7 @@ const fn binary_identity(operator: BinaryTemporal) -> &'static str {
 }
 
 /// A broken invariant of this lowering, never a refusal of the input.
-pub(super) fn stage_fault(location: &Location, invariant: &'static str) -> CheckRefusal {
+pub(super) fn stage_fault(location: &Location, invariant: &'static str) -> SemanticCheckRefusal {
     fault(
         location,
         KeyFault::StageFault(filament_semantic_value::catalog::InternalFault::new(
@@ -845,7 +883,7 @@ fn temporal_interval(
 }
 
 /// A timed interval in its rational wire form.
-fn timed_member(interval: &fsl_foundation::bound::TimedInterval) -> Member {
+fn timed_member(interval: &filament_semantic_value::bound::TimedInterval) -> Member {
     Member::TimedInterval(Box::new(TimedMember {
         lower: interval.lower().clone(),
         lower_closed: interval.lower_closed(),
@@ -854,7 +892,7 @@ fn timed_member(interval: &fsl_foundation::bound::TimedInterval) -> Member {
     }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tick_interval_tests {
     use filament_exact::{Integer, Rational};
 
@@ -866,7 +904,7 @@ mod tick_interval_tests {
 
     fn timed(lower: Rational, upper: Rational, upper_closed: bool) -> CheckedInterval {
         CheckedInterval::Timed(
-            fsl_foundation::bound::TimedInterval::new(lower, true, upper, upper_closed)
+            filament_semantic_value::bound::TimedInterval::new(lower, true, upper, upper_closed)
                 .expect("a valid interval"),
         )
     }
@@ -877,9 +915,9 @@ mod tick_interval_tests {
     #[ix_trace_rs::trace("TC-524", "FR-337-AC-24")]
     #[test]
     fn a_tick_interval_is_a_step_interval_and_a_timed_one_is_a_fault() {
-        let step = fsl_foundation::bound::TemporalInterval::new(
+        let step = filament_semantic_value::bound::TemporalInterval::new(
             0,
-            fsl_foundation::bound::TemporalUpper::Finite(5),
+            filament_semantic_value::bound::TemporalUpper::Finite(5),
         )
         .expect("an ordered interval");
         assert!(matches!(

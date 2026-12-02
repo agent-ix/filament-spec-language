@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(
+    dead_code,
+    reason = "shared model fixture support spans split integration test binaries"
+)]
 //! ADR-027 §7's worked example as a fixture: the `test/fill` domain package
 //! (population `cells` of `Cell`, fields `v` and `w: Int[0, 3]`, operations
 //! `inc`, `setTwo`, `bump`, `flag` and `nudge(peer: Cell)` modifying their
@@ -20,9 +24,10 @@ use fsl_eval::simulation::model::{
     TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    MemoryModel, ProtocolState, ProtocolSystem, Ra, Reachable, ReachedState, ResolvedMemory, Sc,
-    StepKind, Tso,
+    MemoryModel, ProtocolState, ProtocolSystem, ProtocolTransition, Ra, Reachable, ResolvedMemory,
+    Sc, StepKind, Tso,
 };
+use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::SubjectSystem;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
@@ -462,7 +467,7 @@ pub(crate) fn package_over_with_mode(
 /// located at, when it has a source region.
 pub(crate) fn check_refusals(
     body: &str,
-) -> Vec<(fsl_semantics::check::CheckRefusal, Option<String>)> {
+) -> Vec<(fsl_semantics::check::SemanticCheckRefusal, Option<String>)> {
     let declarations = declarations_over(document(), "package", "", body);
     let regions = declarations.regions();
     let text = unit_text_with("", body);
@@ -494,9 +499,11 @@ fn declarations_over(
     profiles: &str,
     body: &str,
 ) -> PackageDeclarations {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = unit_text_with(profiles, body);
     let packages = package_input([document.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
         "counter.native",
         text.as_bytes(),
@@ -516,7 +523,7 @@ fn declarations_over(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .expect("the operation clauses parse");
     PackageDeclarations::assemble(
@@ -533,10 +540,12 @@ fn declarations_over(
 /// Runtime fixtures use this when they exercise interpreter behavior that
 /// the finite-global wire profile does not emit.
 pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document();
     let text = unit_text_with(PROTOCOL_PROFILE, body);
     let packages = package_input([document.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
         "counter.native",
         text.as_bytes(),
@@ -556,7 +565,7 @@ pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedP
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .expect("the operation clauses parse");
     let mut declarations = PackageDeclarations::assemble(
@@ -569,7 +578,7 @@ pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedP
     .expect("the unit assembles");
     declarations
         .profile_selections
-        .retain(|selection| selection.alias != "pp");
+        .retain(|selection| selection.selection.alias != "pp");
     declarations.protocol_profile = None;
     let graph = declarations
         .with_unwritten_refinements()
@@ -814,9 +823,12 @@ pub(crate) fn compiled_with(
     )
 }
 
-/// One reachable state of a protocol system: the state, its canonical state
-/// key, and each successor's transition and index.
-pub(crate) type Reached<M = Sc> = ReachedState<M>;
+/// One materialized reachable state for tests that inspect protocol payloads.
+pub(crate) struct Reached<M: MemoryModel = Sc> {
+    pub state: ProtocolState<M>,
+    pub key: StateKey,
+    pub steps: Vec<(ProtocolTransition, usize)>,
+}
 
 /// The terminal class of `state` (FR-124, ADR-027 PD-1, PD-2, AE-4), read
 /// from its bounded expansion.
@@ -870,7 +882,19 @@ pub(crate) fn reachable_with_workers<M: Explored>(
     worker_limit: NonZeroUsize,
 ) -> (Vec<Reached<M>>, usize) {
     let reached = M::reach(system, worker_limit);
-    (reached.states, reached.workers)
+    let states = reached
+        .states
+        .iter()
+        .enumerate()
+        .map(|(index, node)| Reached {
+            state: reached
+                .state_at(system, index)
+                .expect("the retained protocol path replays"),
+            key: node.key.clone(),
+            steps: node.steps.clone(),
+        })
+        .collect();
+    (states, reached.workers)
 }
 
 /// Every maximal behaviour's projection onto its event steps (ADR-027

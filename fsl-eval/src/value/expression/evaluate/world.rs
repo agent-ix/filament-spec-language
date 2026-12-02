@@ -7,12 +7,14 @@
 //! declarations the identity rows and nodes give, and nothing from a source
 //! scope. The machine reads declarations only through this type.
 
+use filament_checked::model::dispatch::DispatchOperation;
+use filament_checked::model::scope::CheckedScopeView as Scope;
 use filament_checked::node::RecordField;
 use filament_exact::{EffectiveId, NodeKey};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use fsl_package::BareWorld;
-use fsl_semantics::check::{CheckedGraph, DispatchOperation, Scope};
+use fsl_semantics::CheckedGraph;
 
 /// The declarations one body evaluates against.
 #[derive(Clone, Copy)]
@@ -24,6 +26,12 @@ pub(crate) enum World<'a> {
     },
     /// A package read from its bytes alone.
     Bytes(&'a BareWorld),
+    /// A package read from its bytes, evaluated against the model system's
+    /// admitted type environment while retaining the package's enum metadata.
+    BytesWithTypes {
+        world: &'a BareWorld,
+        types: &'a TypeEnvironment,
+    },
 }
 
 impl<'a> World<'a> {
@@ -32,16 +40,25 @@ impl<'a> World<'a> {
         match self {
             Self::Checked { scope, .. } => scope.types(),
             Self::Bytes(world) => world.types(),
+            Self::BytesWithTypes { types, .. } => types,
         }
     }
 
     /// The position of `field` among the fields of the record `declaration`.
     pub(crate) fn record_slot(self, declaration: NodeKey, field: &RecordField) -> Option<usize> {
         match self {
-            Self::Checked { scope, .. } => scope.record_slot(declaration, field),
+            Self::Checked { scope, .. } => scope.record_slot(&declaration, field),
             Self::Bytes(world) => {
                 let CompositeShape::Record(fields) = world.types().composite(declaration)?.shape()
                 else {
+                    return None;
+                };
+                fields
+                    .iter()
+                    .position(|candidate| candidate.name() == field.name())
+            }
+            Self::BytesWithTypes { types, .. } => {
+                let CompositeShape::Record(fields) = types.composite(declaration)?.shape() else {
                     return None;
                 };
                 fields
@@ -54,8 +71,8 @@ impl<'a> World<'a> {
     /// Whether the package selects the IEEE profile.
     pub(crate) fn has_ieee_profile(self) -> bool {
         match self {
-            Self::Checked { scope, .. } => scope.ieee_profile().is_some(),
-            Self::Bytes(world) => world.has_ieee_profile(),
+            Self::Checked { scope, .. } => scope.has_ieee_profile(),
+            Self::Bytes(world) | Self::BytesWithTypes { world, .. } => world.has_ieee_profile(),
         }
     }
 
@@ -63,7 +80,7 @@ impl<'a> World<'a> {
     pub(crate) fn enum_member_index(self) -> &'a EnumMemberIndex {
         match self {
             Self::Checked { scope, .. } => scope.enum_member_index(),
-            Self::Bytes(world) => world.enum_members(),
+            Self::Bytes(world) | Self::BytesWithTypes { world, .. } => world.enum_members(),
         }
     }
 
@@ -72,7 +89,7 @@ impl<'a> World<'a> {
     pub(crate) fn graph(self) -> Option<&'a CheckedGraph> {
         match self {
             Self::Checked { graph, .. } => Some(graph),
-            Self::Bytes(_) => None,
+            Self::Bytes(_) | Self::BytesWithTypes { .. } => None,
         }
     }
 
@@ -81,7 +98,7 @@ impl<'a> World<'a> {
     pub(crate) fn dispatch_operations(self) -> &'a [DispatchOperation] {
         match self {
             Self::Checked { scope, .. } => scope.dispatch_operations(),
-            Self::Bytes(_) => &[],
+            Self::Bytes(_) | Self::BytesWithTypes { .. } => &[],
         }
     }
 
@@ -91,15 +108,16 @@ impl<'a> World<'a> {
             Self::Checked { graph, .. } => graph
                 .object_type_key(object_type)
                 .map(|key| key.node.clone()),
-            Self::Bytes(_) => None,
+            Self::Bytes(_) | Self::BytesWithTypes { .. } => None,
         }
     }
 
     /// The checked graph of the import exporting `callee`.
     pub(crate) fn imported(self, callee: &NodeKey) -> Option<&'a CheckedGraph> {
         match self {
+            // Imported graph resolution remains source-backed checker metadata.
             Self::Checked { graph, .. } => graph.scope().imported_graph(callee),
-            Self::Bytes(_) => None,
+            Self::Bytes(_) | Self::BytesWithTypes { .. } => None,
         }
     }
 }

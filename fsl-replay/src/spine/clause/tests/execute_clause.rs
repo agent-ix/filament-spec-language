@@ -288,9 +288,20 @@ impl PreparedEntries for RefusesPrepared {
         let entry = self
             .0
             .iter()
-            .find(|(listed, _)| &listed.name == clause)
+            .find(|(listed, _)| listed.name() == Some(clause))
             .expect("the clause was selected");
         Err(CallFailure::Unsupported(entry.1.clone()))
+    }
+
+    fn evaluate_expression(
+        &self,
+        _expression: &fsl_semantics::check::CheckedExpression,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &CallLimits,
+        _cancel: &Cancel,
+    ) -> Result<filament_eval::Evaluation, CallFailure> {
+        unreachable!("only clauses are selected")
     }
 }
 

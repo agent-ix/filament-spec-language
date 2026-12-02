@@ -6,16 +6,20 @@
 //! binding. Packages, units and snapshots are bytes; no closure, letters or
 //! verdict is supplied.
 
-use filament_exact::{Cancel, Origin, Role};
+use filament_exact::{Cancel, Integer, Origin, Role};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, Category};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
-    analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, ClauseLimits, Counterexample, Engines,
-    ItemCounterexample, ItemForm, ItemOptions, NegotiatedItem, SubjectBinding, TemporalItem,
+    analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, ClauseLimits, Counterexample,
+    DeadlineSupply, Engines, ItemCounterexample, ItemForm, ItemOptions, NegotiatedItem,
+    SubjectBinding, TemporalItem,
 };
 use fsl_analyze::provider;
 use fsl_eval::simulation::Limits;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     DeclineCode, IncompleteCause, ModelCheckLimit, ProofRefusalCause, TerminalRecord,
@@ -26,7 +30,7 @@ use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::CONTRACT;
+use crate::counter::{CONTRACT, UNLIMITED};
 use crate::model_world::{self, Clause, Domain, World, INFINITE};
 
 fn world(domain: Domain) -> World {
@@ -87,9 +91,11 @@ fn through_analyze_with_counterexamples(
             binding,
             provision: world.provision.clone(),
             items: vec![item],
+            certification: Default::default(),
+            invocation: None,
         },
         &Engines::fsl().expect("the layer-A manifests register"),
-        &AnalyzeLimits::unbounded(),
+        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
     .expect("the binding is admitted")
@@ -113,8 +119,9 @@ fn through_run_with_counterexamples(
         &world.provision,
         &[item],
         &Engines::fsl().expect("the layer-A manifests register"),
-        &AnalyzeLimits::unbounded(),
+        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
+        Default::default(),
     );
     let mut records = results.records;
     assert_eq!(records.len(), 1);
@@ -209,6 +216,172 @@ fn an_unbounded_extent_clause_settles_unsupported_through_the_provider_entry() {
             ))
         );
     }
+}
+
+/// FR-281-AC-22 (TC-763 step 10): EN-1 uses an integer-range proof bound for
+/// the unbounded field root without changing the item's unbounded extent; the
+/// same item without that bound is declined before any state is explored.
+#[trace("TC-763", "FR-281-AC-22")]
+#[test]
+fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
+    use fsl_eval::simulation::model::ModelSystem;
+
+    let mut domain = model_world::counter();
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&domain.document).expect("the model package is JSON");
+    let object = document["types"]
+        .as_array_mut()
+        .expect("the package has types")
+        .iter_mut()
+        .find(|item| item["identity"] == "ix://test/counter/Counter")
+        .expect("the Counter declaration is present");
+    object["fields"][0]["typeRef"] = json!("ix://filament/native/Integer");
+    domain.document = document.to_string().into_bytes();
+    let world = World::new(
+        domain,
+        CONTRACT,
+        INFINITE,
+        &[Clause {
+            activation: "on each (q: M::Counter)",
+            formula: "always holds(c.value <= 3)",
+        }],
+        &[("c", json!({"value": {"integer": "0"}}))],
+    );
+
+    let subject = world.subject(&["c"], UNLIMITED);
+    let system = ModelSystem::new(subject.simulation).expect("the model subject admits");
+    let (node, path, _) = system
+        .rooted_domains()
+        .into_iter()
+        .find(|(_, _, value_type)| matches!(value_type, filament_exact::ValueType::Integer))
+        .expect("the modified field is an unbounded integer root");
+    let proof_bound = ProofBound::new(
+        DomainKey::Node { node, path },
+        Some(DomainKind::Integer),
+        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(3_i64))
+            .expect("the proof range is nonempty"),
+    )
+    .expect("integer fields take integer-range proof bounds");
+
+    let mut bounded = work(&world, "en-1", ClauseLimits::default());
+    bounded.item.extent = fsl_route::request::ExtentClassification::Unbounded {
+        finite_bound_available: true,
+    };
+    let Some(ItemForm::Temporal(temporal)) = bounded.item.form.as_mut() else {
+        panic!("the clause has a temporal item form");
+    };
+    temporal.proof_bounds.push(proof_bound);
+
+    let mut direct_subject = world.subject(&["c"], UNLIMITED);
+    direct_subject.proof_bounds = temporal.proof_bounds.clone();
+    let direct_system = ModelSystem::new(direct_subject.simulation.clone())
+        .expect("the bounded model subject admits")
+        .with_proof_bounds(&direct_subject.proof_bounds);
+    let direct_clause = &world.package.graph().temporal_clauses()[0];
+    let direct_letters = direct_system
+        .clause_letters(direct_clause)
+        .expect("the bounded subject reads the clause");
+    let direct = fsl_analyze::model_check::check_model(
+        fsl_analyze::model_check::ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            subject: direct_subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: fsl_replay::ModelCheckItem::Clause {
+                clause: direct_clause.clause(),
+                letters: &direct_letters,
+            },
+            max_depth: None,
+            limits: fsl_replay::ModelCheckLimits::default(),
+            reductions: Default::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(direct, Ok(fsl_replay::ModelCheckOutcome::Holds { .. })),
+        "the bounded EN-1 model check should hold: {direct:?}"
+    );
+    let proved = through_analyze(&world, bounded.clone());
+    assert!(
+        matches!(proved.value(), TerminalValue::Proved { .. }),
+        "the bounded analyze EN-1 search must settle a verdict: {:?}, diagnostic: {:?}",
+        proved.value(),
+        proved.diagnostic()
+    );
+    assert_eq!(proved.backend().map(BackendId::as_str), Some("en-1"));
+    let provider_result = through_run(&world, bounded);
+    assert!(
+        matches!(provider_result.value(), TerminalValue::Proved { .. }),
+        "the bounded provider EN-1 search must settle a verdict: {:?}",
+        provider_result.value()
+    );
+
+    let mut unbounded = work(&world, "en-1", ClauseLimits::default());
+    unbounded.item.extent = fsl_route::request::ExtentClassification::Unbounded {
+        finite_bound_available: true,
+    };
+    let unsupported = through_analyze(&world, unbounded.clone());
+    assert_eq!(
+        unsupported.value(),
+        &TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+    );
+    assert_eq!(
+        unsupported.diagnostic(),
+        Some(CatalogCode::new(
+            "unsupported_projection",
+            "unbounded-extent"
+        ))
+    );
+    let unbounded_subject = world.subject(&["c"], UNLIMITED);
+    let unbounded_system = ModelSystem::new(unbounded_subject.simulation.clone())
+        .expect("the unbounded model subject admits");
+    let unbounded_letters = unbounded_system
+        .clause_letters(direct_clause)
+        .expect("the unbounded subject reads the clause");
+    let refusal = fsl_analyze::model_check::check_model(
+        fsl_analyze::model_check::ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            subject: unbounded_subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: fsl_replay::ModelCheckItem::Clause {
+                clause: direct_clause.clause(),
+                letters: &unbounded_letters,
+            },
+            max_depth: None,
+            limits: fsl_replay::ModelCheckLimits::default(),
+            reductions: Default::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(
+            refusal,
+            Err(fsl_analyze::model_check::ModelCheckRefusal::RequiresBound(
+                _
+            ))
+        ),
+        "the unbounded EN-1 subject must be refused before search: {refusal:?}"
+    );
+
+    let unsupported_provider = through_run(&world, unbounded);
+    assert_eq!(
+        unsupported_provider.value(),
+        &TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+    );
+    assert_eq!(
+        unsupported_provider.diagnostic(),
+        Some(CatalogCode::new(
+            "unsupported_projection",
+            "unbounded-extent"
+        ))
+    );
 }
 
 /// A clause negotiated to EN-4 is not run: EN-4 does not advertise its

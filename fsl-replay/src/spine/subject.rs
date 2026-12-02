@@ -2,7 +2,7 @@
 //! FR-510: component-wise static comparison of a successful spine check.
 
 use fsl_forms::{DeclarationForm, ParsedForm};
-use fsl_foundation::selection::{ModelSelection, ProfileSelection};
+use fsl_foundation::selection::{AuthoredProfileSelection, ModelSelection};
 use fsl_foundation::source::Source;
 use fsl_semantics::model::intake::{PackageInput, SelectedModels};
 use fsl_semantics::value::HeaderLayer;
@@ -160,13 +160,13 @@ pub(super) struct StaticSubjectInput<'a> {
     pub(super) source: &'a Source,
     pub(super) libraries: &'a [Source],
     pub(super) edition: Option<&'a str>,
-    pub(super) selected_profiles: &'a [ProfileSelection],
+    pub(super) selected_profiles: &'a [AuthoredProfileSelection],
     pub(super) model_selections: &'a [ModelSelection],
     pub(super) forms: &'a [ParsedForm],
     pub(super) selected_models: &'a SelectedModels,
     pub(super) package_input: &'a PackageInput,
     pub(super) resolved_libraries: &'a [String],
-    pub(super) graph: &'a fsl_semantics::check::CheckedGraph,
+    pub(super) graph: &'a fsl_semantics::CheckedGraph,
 }
 
 /// The resource configuration and stage usage of the successful check that
@@ -207,9 +207,9 @@ impl StaticSubject {
         let profiles: Vec<_> = selected_profiles
             .iter()
             .map(|profile| ProfileComponent {
-                alias: profile.alias.clone(),
-                identity: profile.identity.clone(),
-                closure: profile_closure(&profile.identity),
+                alias: profile.selection.alias.clone(),
+                identity: profile.selection.identity.clone(),
+                closure: profile_closure(&profile.selection.identity),
             })
             .collect();
         let profiles_by_alias: std::collections::BTreeMap<_, _> = profiles
@@ -254,7 +254,7 @@ impl StaticSubject {
                 alias: selection.alias.clone(),
                 package: identity,
                 version: version.to_owned(),
-                content,
+                content: content.as_ref().clone(),
             });
         }
 

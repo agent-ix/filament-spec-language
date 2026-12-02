@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(
+    dead_code,
+    reason = "shared analyzer fixture support spans split integration test binaries"
+)]
 //! The state-graph tests' worlds: a one-type domain package whose fields are
 //! bounded integers and whose operations take no parameter, a native unit
 //! selecting it with a contract and state-graph claims, and the snapshots,
@@ -230,6 +234,12 @@ impl World {
         Self::with_profiles(model, "", body, starts)
     }
 
+    /// A world for fixtures whose function bodies deliberately retain
+    /// runtime definedness or range refusals while clauses remain linked.
+    pub(crate) fn kernel(model: Model, body: &str, starts: &[&[Object<'_>]]) -> Self {
+        Self::build(model, DIVISION_PROFILE, body, starts, CheckMode::Kernel)
+    }
+
     /// As [`Self::new`], with `profiles` (header `profile` lines) after the
     /// value profile.
     pub(crate) fn with_profiles(
@@ -250,6 +260,7 @@ impl World {
         starts: &[&[Object<'_>]],
         mode: CheckMode,
     ) -> Self {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let document = model.document();
         let packages = package_input([document.as_slice()]).unwrap();
         let text = format!(
@@ -259,6 +270,7 @@ impl World {
             model.alias, model.package
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("agent-ix", "graph"),
             "graph.native",
             text.as_bytes(),
@@ -274,7 +286,7 @@ impl World {
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
         })
         .expect("the operation clauses parse");
         let mut declarations = PackageDeclarations::assemble(
@@ -353,6 +365,20 @@ impl World {
         }
     }
 
+    /// The binding `analyze` takes over this world's subject, with the
+    /// universe `keys` of its population.
+    pub(crate) fn binding(&self, keys: &[&str]) -> fsl_analyze::analyze::SubjectBinding<'_> {
+        fsl_analyze::analyze::SubjectBinding {
+            packages: &self.packages,
+            snapshots: &self.snapshots,
+            initial: self.initial.clone(),
+            universes: vec![PopulationUniverse {
+                population: self.model.key(self.model.population),
+                keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+            }],
+        }
+    }
+
     /// The subject over the world's initial snapshots with universe `keys`.
     pub(crate) fn subject(&self, keys: &[&str], meter: ScalarLimits) -> ModelSubject<'_> {
         ModelSubject {
@@ -386,6 +412,35 @@ impl World {
         fsl_analyze::analyze::SourceProvision::single(self.package.graph().source(), &self.source)
     }
 
+    pub(crate) fn source_bytes(&self) -> &[u8] {
+        &self.source
+    }
+
+    pub(crate) fn document_bytes(&self) -> &[u8] {
+        &self.document
+    }
+
+    pub(crate) fn snapshot_bytes(
+        &self,
+    ) -> impl Iterator<Item = (&fsl_semantics::model::observation::DocumentRef, &Vec<u8>)> {
+        self.snapshots.iter()
+    }
+
+    pub(crate) fn model_trace_subject(&self, keys: &[&str]) -> fsl_replay::ModelTraceSubject {
+        fsl_replay::ModelTraceSubject {
+            timed: None,
+            initial: self.initial.clone(),
+            universes: vec![PopulationUniverse {
+                population: self.model.key(self.model.population),
+                keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+            }],
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            stutter_closure: false,
+        }
+    }
+
     /// Recompile and replay one state-graph witness through FR-170.
     pub(crate) fn replay_witness(
         &self,
@@ -399,7 +454,7 @@ impl World {
             claim,
             GraphEvidence::Witness {
                 paths: vec![(WitnessPath::Path(path), source)],
-                over,
+                over: over.into_iter().collect(),
             },
             keys,
             ReplayLimits::default(),
@@ -416,6 +471,49 @@ impl World {
         keys: &[&str],
         limits: ReplayLimits,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
+        let document = crate::fixture_ids::evidence_document(
+            &self.package,
+            self.subject(keys, UNLIMITED).simulation,
+            claim,
+            &evidence,
+        );
+        self.replay_document(claim, document, keys, limits)
+    }
+
+    /// Recompile and replay the evidence document `document` as written, so
+    /// a test can hand the reader bytes no writer produced.
+    pub(crate) fn replay_document(
+        &self,
+        claim: &CheckedStateGraphClaim,
+        document: Vec<u8>,
+        keys: &[&str],
+        limits: ReplayLimits,
+    ) -> Result<GraphReplayResult, ReplayRefusal> {
+        let occurrence = claim
+            .occurrence()
+            .expect("a checked claim has an occurrence");
+        self.replay_envelope(
+            occurrence,
+            fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+            keys,
+            document,
+            keys,
+            limits,
+        )
+    }
+
+    /// Recompile and replay `document` in an envelope that names `occurrence`
+    /// with the obligation `kind` and the subject over `identity_keys`, while
+    /// the replayed subject is over `keys`.
+    pub(crate) fn replay_envelope(
+        &self,
+        occurrence: &filament_semantic_value::provenance::OccurrenceKey,
+        kind: fsl_route::deadlock::ObligationKind,
+        identity_keys: &[&str],
+        document: Vec<u8>,
+        keys: &[&str],
+        limits: ReplayLimits,
+    ) -> Result<GraphReplayResult, ReplayRefusal> {
         let original_source = self.package.graph().source();
         let byte_provision = vec![(
             original_source.authority().to_owned(),
@@ -425,26 +523,43 @@ impl World {
         let mut documents = vec![self.document.clone()];
         documents.extend(self.snapshots.values().cloned());
         let obligation = crate::fixture_ids::obligation_identity();
-        let occurrence = claim
-            .occurrence()
-            .expect("a checked claim has an occurrence");
         let envelope = GraphEvidenceEnvelope::new(
             obligation.clone(),
+            fsl_route::deadlock::ItemObligation {
+                subject: fsl_replay::SubjectIdentity::of(&self.subject(identity_keys, UNLIMITED)),
+                kind,
+                reductions: Default::default(),
+            },
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),
             UNLIMITED,
             Vec::new(),
             BackendId::new("fsl-en-1"),
-            evidence,
+            document,
         );
-        let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&self.package);
+        let mut temporal_clock_selections =
+            crate::fill::tcb_01_event_position_selection(&self.package);
+        for hyper in self.package.graph().hyper_clauses() {
+            // FR-640: a hyper clause is configured per quantified trace.
+            for quantifier in hyper.quantifiers() {
+                let mut selection = fsl_package::TemporalClockSelection::new(
+                    self.package.graph().source().clone(),
+                    hyper.span(),
+                    fsl_package::ClockConfiguration::EventPosition {
+                        sequence_authority: "test-hyper-events".into(),
+                    },
+                );
+                selection.trace = Some(quantifier.variable.as_str().into());
+                temporal_clock_selections.push(selection);
+            }
+        }
         let emission = fsl_package::emit_checked_with_temporal_selections(
             &self.package,
             &temporal_clock_selections,
             fsl_package::EmitLimits::fixture(),
         )
-        .expect("the original checked graph package emits");
+        .unwrap_or_else(|error| panic!("the original checked graph package emits: {error:?}"));
         let wire = ReplayRequestWire {
             certificate: None,
             package: fsl_replay::ReplayPackage::read(
@@ -456,6 +571,8 @@ impl World {
             dependencies: Vec::new(),
             replay_target: RequestTargetWire::default(),
             source: ReplaySource::ModelGraph(Box::new(envelope)),
+            invocation: None,
+            source_invocation: None,
             obligation_identity: obligation,
             backend: "fsl-en-1".to_owned(),
             state_environment: StateEnvironment::new(Vec::new()),
@@ -529,6 +646,8 @@ impl World {
         limits: ModelCheckLimits,
     ) -> StateGraphRequest<'w> {
         StateGraphRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: self.subject(keys, UNLIMITED),
             temporal_clock_selections: crate::fill::tcb_01_event_position_selection(&self.package),
             items,
@@ -536,7 +655,9 @@ impl World {
             deadlock_freedom: false,
             max_depth: None,
             limits,
+            workers: 1,
             seed: None,
+            retained: None,
         }
     }
 
@@ -602,22 +723,6 @@ pub(crate) fn temporal_config_world() -> World {
     World::with_profiles(config_version(), profile, &body, &[&objects])
 }
 
-/// The same temporal and hyper bindings under an order-only transition and
-/// claim, for identity read-back tests without equality-decision metadata.
-pub(crate) fn temporal_config_world_ordered() -> World {
-    let profile = "profile t = \"filament.temporal.event-position.false-extension/v1\";\n";
-    let contract = "post Advance using v on Config::ConfigVersion::attemptUpdate { \
-                    self.versionNumber > pre(self.versionNumber) }\n";
-    let temporal = "temporal TemporalProgress using t over (c: Config::ConfigVersion) \
-                    clock \"model-steps\" on origin { eventually[0,2] holds(true) }\n";
-    let hyper = "hyper HyperProgress using t over behaviours (c: Config::ConfigVersion) \
-                 exists trace a of Config { always [0, 2] holds(true) }\n";
-    let claim = "possible ReachesTwo using v over (c: Config::ConfigVersion) \
-                 { c.versionNumber < 2 }\n";
-    let body = format!("{contract}{claim}{temporal}{hyper}");
-    let objects: [Object<'_>; 1] = [("a", &[("versionNumber", 0)])];
-    World::with_profiles(config_version(), profile, &body, &[&objects])
-}
 pub(crate) const REACHES_THREE: &str =
     "possible ReachesThree using v over (c: Config::ConfigVersion) { c.versionNumber = 3 }\n";
 /// FR-166-AC-5's and FR-168-AC-5's target with no value at `versionNumber`
@@ -645,10 +750,69 @@ pub(crate) fn config_kernel_world_over(
 ) -> World {
     config_world_over_model_mode(
         config_version(),
+        "",
         extra,
         &format!("{QUOTIENT}{claims}"),
         keys,
         starts,
+        CheckMode::Kernel,
+    )
+}
+
+/// The header line by which a unit selects the integer-division law itself,
+/// so that replay recompiles it from its source.
+const DIVISION_PROFILE: &str = "profile d = \"filament.value.integer-division.truncating/v1\";\n";
+
+/// As [`config_kernel_world_over`], in a unit with [`DIVISION_PROFILE`].
+pub(crate) fn config_replayable_kernel_world(
+    extra: &str,
+    claims: &str,
+    keys: &[&str],
+    starts: &[Vec<i64>],
+) -> World {
+    config_world_over_model_mode(
+        config_version(),
+        DIVISION_PROFILE,
+        extra,
+        &format!("{QUOTIENT}{claims}"),
+        keys,
+        starts,
+        CheckMode::Kernel,
+    )
+}
+
+/// One counter `c`, initially 0, over `Int[0, 3]` with `inc` below 3,
+/// checked under Kernel in a unit with [`DIVISION_PROFILE`]: `aliases` (more
+/// `model` lines for the counter), then the functions `remainder`, undefined
+/// at 0, and `narrow`, refused at 3, the contract and `body`.
+pub(crate) fn counter_kernel_world(aliases: &str, body: &str) -> World {
+    let model = Model {
+        package: "test/counter",
+        alias: "C",
+        object: "Counter",
+        population: "counters",
+        symmetric: false,
+        fields: vec![Field {
+            name: "value",
+            range: Some((0, 3)),
+        }],
+        operations: vec![Operation {
+            name: "inc",
+            modifies: &["value"],
+        }],
+    };
+    let body = format!(
+        "{aliases}function remainder using v(divisor: Integer): Integer pure {{ 6 mod divisor }}\n\
+         function narrow using v(n: Integer): Int[0, 2] pure {{ n }}\n\
+         pre CanInc using v on C::Counter::inc {{ self.value < 3 }}\n\
+         post Inc using v on C::Counter::inc {{ self.value = pre(self.value) + 1 }}\n{body}"
+    );
+    let counter: [Object<'_>; 1] = [("c", &[("value", 0)])];
+    World::build(
+        model,
+        DIVISION_PROFILE,
+        &body,
+        &[&counter],
         CheckMode::Kernel,
     )
 }
@@ -714,11 +878,12 @@ fn config_world_over_model(
     keys: &[&str],
     starts: &[Vec<i64>],
 ) -> World {
-    config_world_over_model_mode(model, extra, claims, keys, starts, CheckMode::Linked)
+    config_world_over_model_mode(model, "", extra, claims, keys, starts, CheckMode::Linked)
 }
 
 fn config_world_over_model_mode(
     model: Model,
+    profiles: &str,
     extra: &str,
     claims: &str,
     keys: &[&str],
@@ -746,7 +911,7 @@ fn config_world_over_model_mode(
     let starts: Vec<&[Object<'_>]> = objects.iter().map(Vec::as_slice).collect();
     World::build(
         model,
-        "",
+        profiles,
         &format!("{CONFIG_CONTRACT}{extra}{claims}"),
         &starts,
         mode,

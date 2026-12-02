@@ -128,6 +128,8 @@ pub enum ClauseRefusal {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ClauseIncomplete {
+    /// A family reported semantic incomplete details rather than a meter denial.
+    Family(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// An accounting limit was exhausted during evaluation; the value names
     /// the counter that raises it.
     Accounting(CallIncomplete),
@@ -341,6 +343,9 @@ fn settle(disposition: ClauseDisposition) -> ClauseEvaluation {
         ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => {
             ClauseEvaluation::Incomplete(ClauseIncomplete::Accounting(incomplete))
         }
+        ClauseDisposition::Evaluate(CallOutcome::FamilyIncomplete(cause)) => {
+            ClauseEvaluation::Incomplete(ClauseIncomplete::Family(cause))
+        }
         ClauseDisposition::Evaluate(
             CallOutcome::RelationshipIncomplete(_) | CallOutcome::RelationshipLimit(_),
         ) => ClauseEvaluation::Incomplete(ClauseIncomplete::Stopped {
@@ -438,7 +443,9 @@ fn settle(disposition: ClauseDisposition) -> ClauseEvaluation {
                 coded(stage, category, code, "")
             }
         }
-        ClauseDisposition::UnknownLanguage { .. }
+        ClauseDisposition::UseSource { .. }
+        | ClauseDisposition::ConsumingSlot { .. }
+        | ClauseDisposition::UnknownLanguage { .. }
         | ClauseDisposition::ExtractionClauseCount { .. }
         | ClauseDisposition::NotAPredicate { .. }
         | ClauseDisposition::FrameViolation(_)

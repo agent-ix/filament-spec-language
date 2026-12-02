@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 
 use filament_exact::Rational;
 use fsl_semantics::check::{ArithmeticOp, CompareOp, LogicOp};
+use ix_trace_rs::implements;
 
 use super::expand::{Exp, RangeRole, TermLocus};
 use super::poly::{Poly, RatFunc};
@@ -182,29 +183,26 @@ pub(crate) fn eval(
 }
 
 /// [`eval`] in the arithmetic `A`, at the point `at`.
+#[implements("FR-356-AC-5")]
 pub(crate) fn eval_in<A: Algebra, P: Probe<A>>(
     exp: &Exp,
     env: &Env<'_, A>,
     at: &P,
     decisions: &mut Vec<A::Poly>,
 ) -> Result<Ev<A::Value>, ExactGap> {
-    macro_rules! number {
-        ($e:expr) => {
-            match eval_in::<A, P>($e, env, at, decisions)? {
-                Ev::Number(value) => value,
-                undefined @ Ev::Undefined { .. } => return Ok(undefined),
-                Ev::Boolean(_) => return Err(ExactGap::IllKindedTerm),
-            }
-        };
-    }
-    macro_rules! truth {
-        ($e:expr) => {
-            match eval_in::<A, P>($e, env, at, decisions)? {
-                Ev::Boolean(value) => value,
-                undefined @ Ev::Undefined { .. } => return Ok(undefined),
-                Ev::Number(_) => return Err(ExactGap::IllKindedTerm),
-            }
-        };
+    /// The explicit work stack: enter a term, check the kind of the result
+    /// an operand left, or finish a term from its operands' results.
+    enum Task<'e> {
+        Enter(&'e Exp),
+        CheckNumber,
+        CheckTruth,
+        Negate,
+        Arithmetic(&'e Exp),
+        Compare(CompareOp),
+        Not,
+        LogicAfterLeft(&'e Exp),
+        ConditionalAfterCondition(&'e Exp),
+        Ranged(&'e Exp),
     }
     let sign = |value: &A::Value, decisions: &mut Vec<A::Poly>| {
         let poly = A::sign_poly(value);
@@ -212,103 +210,193 @@ pub(crate) fn eval_in<A: Algebra, P: Probe<A>>(
         decisions.push(poly);
         sign
     };
-    Ok(match exp {
-        Exp::Variable(i) => Ev::Number(A::variable(
-            env.variables.get(*i).ok_or(ExactGap::IllKindedTerm)?,
-        )),
-        Exp::Activation(i) => Ev::Number(A::variable(
-            env.activation.get(*i).ok_or(ExactGap::IllKindedTerm)?,
-        )),
-        Exp::Capture(i) => match env.captures.get(*i).ok_or(ExactGap::IllKindedTerm)? {
-            Constant::Number(value) => Ev::Number(A::constant(value)),
-            Constant::Boolean(value) => Ev::Boolean(*value),
-        },
-        Exp::Parameter(_) | Exp::Recursive(_) => return Err(ExactGap::RecursiveCall),
-        Exp::Number(value) => Ev::Number(A::constant(value)),
-        Exp::Boolean(value) => Ev::Boolean(*value),
-        Exp::Negate(a) => Ev::Number(A::neg(&number!(a))),
-        Exp::Arithmetic(op, a, b, locus) => {
-            let (a, b) = (number!(a), number!(b));
-            Ev::Number(match op {
-                ArithmeticOp::Add => A::add(&a, &b),
-                ArithmeticOp::Sub => A::sub(&a, &b),
-                ArithmeticOp::Mul => A::mul(&a, &b),
-                ArithmeticOp::Div => {
-                    let divisor = A::numerator(&b);
-                    let zero = at.sign(&divisor) == Ordering::Equal;
-                    decisions.push(divisor);
-                    if zero {
-                        return Ok(Ev::Undefined {
-                            locus: locus.clone(),
-                            cause: UndefinedCause::DivisionByZero,
-                        });
-                    }
-                    A::div(&a, &b)
+    macro_rules! number {
+        ($done:expr) => {
+            match $done.pop() {
+                Some(Ev::Number(value)) => value,
+                _ => return Err(ExactGap::IllKindedTerm),
+            }
+        };
+    }
+    macro_rules! truth {
+        ($done:expr) => {
+            match $done.pop() {
+                Some(Ev::Boolean(value)) => value,
+                _ => return Err(ExactGap::IllKindedTerm),
+            }
+        };
+    }
+    let mut work = vec![Task::Enter(exp)];
+    let mut done: Vec<Ev<A::Value>> = Vec::new();
+    while let Some(task) = work.pop() {
+        match task {
+            Task::Enter(exp) => match exp {
+                Exp::Variable(i) => done.push(Ev::Number(A::variable(
+                    env.variables.get(*i).ok_or(ExactGap::IllKindedTerm)?,
+                ))),
+                Exp::Activation(i) => done.push(Ev::Number(A::variable(
+                    env.activation.get(*i).ok_or(ExactGap::IllKindedTerm)?,
+                ))),
+                Exp::Capture(i) => {
+                    done.push(match env.captures.get(*i).ok_or(ExactGap::IllKindedTerm)? {
+                        Constant::Number(value) => Ev::Number(A::constant(value)),
+                        Constant::Boolean(value) => Ev::Boolean(*value),
+                    });
                 }
-            })
-        }
-        Exp::Compare(op, a, b) => {
-            let difference = A::sub(&number!(a), &number!(b));
-            let s = sign(&difference, decisions);
-            Ev::Boolean(match op {
-                CompareOp::Eq => s == Ordering::Equal,
-                CompareOp::Ne => s != Ordering::Equal,
-                CompareOp::Lt => s == Ordering::Less,
-                CompareOp::Le => s != Ordering::Greater,
-                CompareOp::Gt => s == Ordering::Greater,
-                CompareOp::Ge => s != Ordering::Less,
-            })
-        }
-        Exp::Not(a) => Ev::Boolean(!truth!(a)),
-        Exp::Logic(op, a, b) => {
-            let left = truth!(a);
-            match (op, left) {
-                (LogicOp::And, false) => Ev::Boolean(false),
-                (LogicOp::Or, true) | (LogicOp::Implies, false) => Ev::Boolean(true),
-                (LogicOp::And | LogicOp::Or | LogicOp::Implies, _) => Ev::Boolean(truth!(b)),
+                Exp::Parameter(_) | Exp::Recursive(_) => return Err(ExactGap::RecursiveCall),
+                Exp::Number(value) => done.push(Ev::Number(A::constant(value))),
+                Exp::Boolean(value) => done.push(Ev::Boolean(*value)),
+                Exp::Negate(a) => {
+                    work.push(Task::Negate);
+                    work.push(Task::CheckNumber);
+                    work.push(Task::Enter(a));
+                }
+                Exp::Arithmetic(_, a, b, _) => {
+                    work.push(Task::Arithmetic(exp));
+                    work.push(Task::CheckNumber);
+                    work.push(Task::Enter(b));
+                    work.push(Task::CheckNumber);
+                    work.push(Task::Enter(a));
+                }
+                Exp::Compare(op, a, b) => {
+                    work.push(Task::Compare(*op));
+                    work.push(Task::CheckNumber);
+                    work.push(Task::Enter(b));
+                    work.push(Task::CheckNumber);
+                    work.push(Task::Enter(a));
+                }
+                Exp::Not(a) => {
+                    work.push(Task::Not);
+                    work.push(Task::CheckTruth);
+                    work.push(Task::Enter(a));
+                }
+                Exp::Logic(_, a, _) => {
+                    work.push(Task::LogicAfterLeft(exp));
+                    work.push(Task::CheckTruth);
+                    work.push(Task::Enter(a));
+                }
+                Exp::Conditional(c, ..) => {
+                    work.push(Task::ConditionalAfterCondition(exp));
+                    work.push(Task::CheckTruth);
+                    work.push(Task::Enter(c));
+                }
+                Exp::Ranged { value, .. } => {
+                    work.push(Task::Ranged(exp));
+                    work.push(Task::CheckNumber);
+                    work.push(Task::Enter(value));
+                }
+            },
+            Task::CheckNumber => match done.last() {
+                Some(Ev::Number(_)) => {}
+                _ => return Err(ExactGap::IllKindedTerm),
+            },
+            Task::CheckTruth => match done.last() {
+                Some(Ev::Boolean(_)) => {}
+                _ => return Err(ExactGap::IllKindedTerm),
+            },
+            Task::Negate => {
+                let a = number!(done);
+                done.push(Ev::Number(A::neg(&a)));
             }
-        }
-        Exp::Conditional(c, a, b, _) => {
-            if truth!(c) {
-                eval_in::<A, P>(a, env, at, decisions)?
-            } else {
-                eval_in::<A, P>(b, env, at, decisions)?
+            Task::Arithmetic(exp) => {
+                let Exp::Arithmetic(op, _, _, locus) = exp else {
+                    unreachable!("an arithmetic task")
+                };
+                let (b, a) = (number!(done), number!(done));
+                let value = match op {
+                    ArithmeticOp::Add => A::add(&a, &b),
+                    ArithmeticOp::Sub => A::sub(&a, &b),
+                    ArithmeticOp::Mul => A::mul(&a, &b),
+                    ArithmeticOp::Div => {
+                        let divisor = A::numerator(&b);
+                        let zero = at.sign(&divisor) == Ordering::Equal;
+                        decisions.push(divisor);
+                        if zero {
+                            return Ok(Ev::Undefined {
+                                locus: locus.clone(),
+                                cause: UndefinedCause::DivisionByZero,
+                            });
+                        }
+                        A::div(&a, &b)
+                    }
+                };
+                done.push(Ev::Number(value));
             }
-        }
-        Exp::Ranged {
-            value,
-            range,
-            role,
-            locus,
-        } => {
-            let value = number!(value);
-            let mut inside = true;
-            if let Some(lower) = &range.lower {
-                inside &= sign(&A::sub(&value, &A::constant(lower)), decisions) != Ordering::Less;
+            Task::Compare(op) => {
+                let (b, a) = (number!(done), number!(done));
+                let difference = A::sub(&a, &b);
+                let s = sign(&difference, decisions);
+                done.push(Ev::Boolean(match op {
+                    CompareOp::Eq => s == Ordering::Equal,
+                    CompareOp::Ne => s != Ordering::Equal,
+                    CompareOp::Lt => s == Ordering::Less,
+                    CompareOp::Le => s != Ordering::Greater,
+                    CompareOp::Gt => s == Ordering::Greater,
+                    CompareOp::Ge => s != Ordering::Less,
+                }));
             }
-            if let Some(upper) = &range.upper {
-                inside &= sign(&A::sub(&A::constant(upper), &value), decisions) != Ordering::Less;
+            Task::Not => {
+                let a = truth!(done);
+                done.push(Ev::Boolean(!a));
             }
-            if !inside {
-                return Ok(Ev::Undefined {
-                    locus: locus.clone(),
-                    cause: match role {
-                        RangeRole::Parameter {
-                            function,
-                            parameter,
-                        } => UndefinedCause::OutsideParameterRange {
-                            function: *function,
-                            parameter: *parameter,
+            Task::LogicAfterLeft(exp) => {
+                let Exp::Logic(op, _, b) = exp else {
+                    unreachable!("a logic task")
+                };
+                match (op, truth!(done)) {
+                    (LogicOp::And, false) => done.push(Ev::Boolean(false)),
+                    (LogicOp::Or, true) | (LogicOp::Implies, false) => done.push(Ev::Boolean(true)),
+                    (LogicOp::And | LogicOp::Or | LogicOp::Implies, _) => {
+                        work.push(Task::CheckTruth);
+                        work.push(Task::Enter(b));
+                    }
+                }
+            }
+            Task::ConditionalAfterCondition(exp) => {
+                let Exp::Conditional(_, a, b, _) = exp else {
+                    unreachable!("a conditional task")
+                };
+                work.push(Task::Enter(if truth!(done) { a } else { b }));
+            }
+            Task::Ranged(exp) => {
+                let Exp::Ranged {
+                    range, role, locus, ..
+                } = exp
+                else {
+                    unreachable!("a ranged task")
+                };
+                let value = number!(done);
+                let mut inside = true;
+                if let Some(lower) = &range.lower {
+                    inside &=
+                        sign(&A::sub(&value, &A::constant(lower)), decisions) != Ordering::Less;
+                }
+                if let Some(upper) = &range.upper {
+                    inside &=
+                        sign(&A::sub(&A::constant(upper), &value), decisions) != Ordering::Less;
+                }
+                if !inside {
+                    return Ok(Ev::Undefined {
+                        locus: locus.clone(),
+                        cause: match role {
+                            RangeRole::Parameter {
+                                function,
+                                parameter,
+                            } => UndefinedCause::OutsideParameterRange {
+                                function: *function,
+                                parameter: *parameter,
+                            },
+                            RangeRole::Result { function } => UndefinedCause::OutsideResultRange {
+                                function: *function,
+                            },
                         },
-                        RangeRole::Result { function } => UndefinedCause::OutsideResultRange {
-                            function: *function,
-                        },
-                    },
-                });
+                    });
+                }
+                done.push(Ev::Number(value));
             }
-            Ev::Number(value)
         }
-    })
+    }
+    Ok(done.pop().expect("the root's value"))
 }
 
 /// A stretch of a segment over which every evaluated expression takes one
@@ -450,4 +538,45 @@ pub(crate) fn cells_of(
     }
     done.sort_by(|x, y| x.low.cmp(&y.low).then(y.point.cmp(&x.point)));
     Ok(done)
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::super::deep::{negate_chain, on_small_stack, sum_chain, DEPTH};
+    use super::*;
+
+    /// TC-902: a 100,000-deep negation and a 100,000-deep sum evaluate on a
+    /// 512 KiB stack to their exact values.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn deep_terms_evaluate_on_a_small_stack() {
+        on_small_stack(|| {
+            let env = Env {
+                variables: &[],
+                captures: &[],
+                activation: &[],
+            };
+            let at = ExactReal::Rational(Rational::from_integer(0_i64.into()));
+            let mut decisions = Vec::new();
+            let Ok(Ev::Number(value)) = eval(&negate_chain(DEPTH), &env, &at, &mut decisions)
+            else {
+                panic!("a number")
+            };
+            // An even count of negations leaves 1.
+            assert_eq!(
+                value,
+                RatFunc::constant(Rational::from_integer(1_i64.into()))
+            );
+            let Ok(Ev::Number(sum)) = eval(&sum_chain(DEPTH), &env, &at, &mut decisions) else {
+                panic!("a number")
+            };
+            let expected = i64::try_from(DEPTH + 1).expect("the sum fits");
+            assert_eq!(
+                sum,
+                RatFunc::constant(Rational::from_integer(expected.into()))
+            );
+        });
+    }
 }

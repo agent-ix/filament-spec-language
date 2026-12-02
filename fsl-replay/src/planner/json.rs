@@ -296,33 +296,73 @@ pub(crate) fn canonical_text(value: &Value) -> String {
 }
 
 fn write_canonical(value: &Value, out: &mut String) {
-    match value {
-        Value::Object(members) => {
-            let mut names: Vec<&String> = members.keys().collect();
-            names.sort();
-            out.push('{');
-            for (index, name) in names.into_iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                out.push_str(&Value::String(name.clone()).to_string());
-                out.push(':');
-                if let Some(member) = members.get(name) {
-                    write_canonical(member, out);
+    /// What is left to write: a value, or the punctuation after one.
+    enum Piece<'a> {
+        Value(&'a Value),
+        Text(&'static str),
+        Name(&'a String),
+    }
+    // Written from an explicit heap stack, so a value of any depth runs on a
+    // small native stack.
+    let mut pending = vec![Piece::Value(value)];
+    while let Some(piece) = pending.pop() {
+        match piece {
+            Piece::Text(text) => out.push_str(text),
+            Piece::Name(name) => out.push_str(&Value::String(name.clone()).to_string()),
+            Piece::Value(Value::Object(members)) => {
+                let mut names: Vec<&String> = members.keys().collect();
+                names.sort();
+                out.push('{');
+                pending.push(Piece::Text("}"));
+                for (index, name) in names.into_iter().enumerate().rev() {
+                    if let Some(member) = members.get(name) {
+                        pending.push(Piece::Value(member));
+                    }
+                    pending.push(Piece::Text(":"));
+                    pending.push(Piece::Name(name));
+                    if index > 0 {
+                        pending.push(Piece::Text(","));
+                    }
                 }
             }
-            out.push('}');
-        }
-        Value::Array(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
+            Piece::Value(Value::Array(items)) => {
+                out.push('[');
+                pending.push(Piece::Text("]"));
+                for (index, item) in items.iter().enumerate().rev() {
+                    pending.push(Piece::Value(item));
+                    if index > 0 {
+                        pending.push(Piece::Text(","));
+                    }
                 }
-                write_canonical(item, out);
             }
-            out.push(']');
+            Piece::Value(scalar) => out.push_str(&scalar.to_string()),
         }
-        scalar => out.push_str(&scalar.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: a value nested 100,000 deep is written on a 512 KiB stack.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn canonical_text_writes_a_deep_value_on_a_small_stack() {
+        const LEVELS: usize = 100_000;
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut value = Value::Null;
+                for _ in 0..LEVELS {
+                    value = Value::Array(vec![value]);
+                }
+                let text = canonical_text(&value);
+                assert_eq!(text.len(), 2 * LEVELS + "null".len());
+                fsl_foundation::node_wire::discard_node_json(value);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the writer does not overflow the stack");
     }
 }

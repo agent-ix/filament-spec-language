@@ -12,6 +12,7 @@
 //! typed over the operation's parameters and must be an integer or a
 //! quantity.
 
+use crate::check::Edge;
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use std::collections::BTreeMap;
 
@@ -25,20 +26,21 @@ use fsl_forms::{
     ClauseKind, DelayDistributionForm, DelayForm, ExpressionForm, NameForm, QuantityForm,
     RandomForm, RewardForm, WorkloadForm,
 };
-use fsl_foundation::Span;
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
-use super::super::AdmittedModel;
-use super::super::check::{Scope, Signatures, Typer, bind_parameters};
+use super::super::check::{bind_parameters, Scope, Signatures, Typer};
 use super::super::facts::Definedness;
 use super::super::ir::{CheckedBody, CheckedNode, DispatchTable};
-use super::super::refusal::{CheckCause, CheckRefusal, KeyFault};
+use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::super::state_clause::ClauseOperation;
 use super::super::temporal_clause::{ModelTimeSource, TimeSourceKind};
 use super::super::time_units::TimeUnits;
+use super::super::AdmittedModel;
 use super::claim::CheckedProbabilisticClaim;
 use super::{
-    DelayFault, ProbabilisticCause, ProbabilisticDeclaration, WeightOwner, exact, refusal,
+    exact, refusal, DelayFault, ProbabilisticCause, ProbabilisticDeclaration, WeightOwner,
 };
 use crate::family::CheckContext;
 use crate::model::operation::{OperationDeclaration, OperationLookup};
@@ -161,11 +163,19 @@ pub struct Workload {
     declared: usize,
     name: String,
     model: String,
+    /// The identity of the package the `model` alias is bound to in the
+    /// workload's own unit (FR-480 "Selections and imports").
+    package: String,
     model_key: Option<DeclarationKey>,
     weights: Vec<(ProbabilisticOperation, Rational)>,
 }
 
 impl Workload {
+    /// The identity of the domain package the workload's model is.
+    pub fn package(&self) -> &str {
+        &self.package
+    }
+
     /// The location of the declaration, whose region is the declaration's
     /// label span.
     pub fn declaration_location(&self) -> Location {
@@ -309,6 +319,11 @@ impl Reward {
     /// The checked expression.
     pub fn expression(&self) -> CheckedNode<'_> {
         self.body.root()
+    }
+
+    /// Source-free checked body used by evaluator model projections.
+    pub fn evaluator_body(&self) -> &filament_checked::CheckedBody {
+        self.body.evaluator_view()
     }
 
     /// The evaluation slot count.
@@ -458,9 +473,10 @@ impl CheckedProbabilisticModel {
 
     /// Retain an admitted package eventuality in this model so every product
     /// and independent certificate check reads the same owning claim slice.
+    #[implements("FR-940-AC-39")]
     pub fn push_package_claim(&mut self, form: super::claim::PackageProbabilityClaimForm) {
         self.claims
-            .push(CheckedProbabilisticClaim::of_package_eventual(form));
+            .push(CheckedProbabilisticClaim::of_package_claim(form));
     }
 
     /// The checked claims, to assemble into a package (FR-498).
@@ -738,8 +754,10 @@ pub(crate) struct ProbabilisticInput<'a> {
     pub(crate) signatures: &'a Signatures,
     pub(crate) dispatch_tables: &'a [DispatchTable],
     pub(crate) models: &'a [AdmittedModel],
+    /// The unit's clock-reading declarations, whose calls read clocks.
+    pub(crate) clock_reading: &'a [super::super::assemble::ClockReadingDeclaration],
     /// Each `model` alias's object types, by artifact id.
-    pub(crate) model_objects: &'a BTreeMap<String, BTreeMap<Identifier, DeclarationKey>>,
+    pub(crate) model_objects: &'a super::super::ModelTypeTable,
     /// Each object type's effective identity, by its declaration key.
     pub(crate) object_types: &'a BTreeMap<DeclarationKey, EffectiveId>,
     /// The checked time source of each timed model.
@@ -749,7 +767,7 @@ pub(crate) struct ProbabilisticInput<'a> {
     /// Every read of an operation parameter by a checked precondition.
     pub(crate) preconditions: &'a [PreconditionRead],
     /// Every header profile selection of the unit.
-    pub(crate) profiles: &'a [fsl_foundation::selection::ProfileSelection],
+    pub(crate) profiles: &'a [fsl_foundation::selection::AuthoredProfileSelection],
     pub(crate) limits: CheckingLimits,
     /// The source unit each declaration of the unit was written in, by its
     /// position: a source object type is visible only in the unit that declares
@@ -811,6 +829,35 @@ impl<'a> ProbabilisticInput<'a> {
         self.time_sources.iter().find(|source| source.times(model))
     }
 
+    /// The object types of the model `alias` as the unit `seen` reads them:
+    /// of the package that unit binds `alias` to (FR-480 "Selections and
+    /// imports"), or of the only package that binds it when the unit binds
+    /// none.
+    fn objects_of(
+        &self,
+        alias: &str,
+        seen: Seen<'_>,
+    ) -> Option<&'a BTreeMap<Identifier, DeclarationKey>> {
+        let package = self.scope.model_spellings().package_identity(seen.0, alias);
+        self.model_objects.read(alias, package)
+    }
+
+    /// The identity of the package the unit `seen` reads its model alias
+    /// `alias` as.
+    fn package_identity(&self, alias: &str, seen: Seen<'_>) -> String {
+        self.scope
+            .model_spellings()
+            .package_identity(seen.0, alias)
+            .map(str::to_owned)
+            .or_else(|| {
+                self.objects_of(alias, seen)?
+                    .values()
+                    .next()
+                    .map(|key| key.package.clone())
+            })
+            .unwrap_or_default()
+    }
+
     /// The operation `written` names: in the model `model` only when given,
     /// else in every selected model.
     pub(crate) fn operation(
@@ -828,13 +875,13 @@ impl<'a> ProbabilisticInput<'a> {
         let object = Identifier::new(object).map_err(|_| Unresolved::Missing)?;
         let candidates: Vec<(&String, &DeclarationKey)> = self
             .model_objects
-            .iter()
+            .aliases()
             .filter(|(candidate, _)| {
                 alias.is_none_or(|alias| candidate.as_str() == alias)
                     && model.is_none_or(|model| candidate.as_str() == model)
             })
-            .filter_map(|(candidate, objects)| {
-                let key = objects.get(&object)?;
+            .filter_map(|(candidate, _)| {
+                let key = self.objects_of(candidate, seen)?.get(&object)?;
                 self.visible(seen, key).then_some((candidate, key))
             })
             .collect();
@@ -843,7 +890,7 @@ impl<'a> ProbabilisticInput<'a> {
             [found] => found,
             _ => return Err(Unresolved::Ambiguous),
         };
-        let objects = self.model_objects.get(alias).ok_or(Unresolved::Missing)?;
+        let objects = self.objects_of(alias, seen).ok_or(Unresolved::Missing)?;
         let context = self
             .object_types
             .get(key)
@@ -869,7 +916,10 @@ impl<'a> ProbabilisticInput<'a> {
         let key = self
             .models
             .iter()
-            .filter(|candidate| candidate.alias() == Some(alias.as_str()))
+            .filter(|candidate| {
+                candidate.alias() == Some(alias.as_str())
+                    && self.scope.model_spellings().reads(seen.0, candidate)
+            })
             .find_map(|candidate| candidate.operation_key(&resolved))
             .ok_or(Unresolved::Missing)?;
         Ok((
@@ -894,13 +944,12 @@ impl<'a> ProbabilisticInput<'a> {
         written: &str,
         declaration: usize,
     ) -> Option<(String, Option<DeclarationKey>)> {
-        if self.model_objects.contains_key(written) {
+        if self.model_objects.contains_alias(written) {
             return Some((written.to_owned(), None));
         }
         let object = Identifier::new(written).ok()?;
         let key = self
-            .model_objects
-            .get(super::super::source_model::ALIAS)?
+            .objects_of(super::super::source_model::ALIAS, self.seen_by(declaration))?
             .get(&object)?;
         if !self.visible(self.seen_by(declaration), key) {
             return None;
@@ -917,8 +966,9 @@ impl<'a> ProbabilisticInput<'a> {
         &self,
         alias: &str,
         only: Option<&DeclarationKey>,
+        seen: Seen<'_>,
     ) -> Vec<(EffectiveId, &'a str, String)> {
-        let Some(objects) = self.model_objects.get(alias) else {
+        let Some(objects) = self.objects_of(alias, seen) else {
             return Vec::new();
         };
         let mut operations = Vec::new();
@@ -981,11 +1031,16 @@ impl<'a> ProbabilisticInput<'a> {
     /// names as its model (FSpec FR-640). When several types qualify, the one
     /// conforming to the fewest of the model's types, then the first in key
     /// order. `None` when the model's operations share no such type.
-    fn workload_model(&self, alias: &str, only: Option<&DeclarationKey>) -> Option<DeclarationKey> {
-        let objects = self.model_objects.get(alias)?;
+    fn workload_model(
+        &self,
+        alias: &str,
+        only: Option<&DeclarationKey>,
+        seen: Seen<'_>,
+    ) -> Option<DeclarationKey> {
+        let objects = self.objects_of(alias, seen)?;
         let types = self.scope.types();
         let declaring: Vec<EffectiveId> = self
-            .model_operations(alias, only)
+            .model_operations(alias, only, seen)
             .into_iter()
             .map(|(declaring, _, _)| declaring)
             .collect();
@@ -1016,6 +1071,7 @@ impl<'a> ProbabilisticInput<'a> {
         &'t self,
         nodes: &'t mut u64,
         cx: &'t mut CheckContext<'_, Scope>,
+        seen: Seen<'_>,
     ) -> Typer<'t>
     where
         'a: 't,
@@ -1028,7 +1084,15 @@ impl<'a> ProbabilisticInput<'a> {
             ClauseKind::Body,
         )
         .with_cancel(Some(self.cancel))
+        .with_source_owner(seen.source().cloned())
         .with_context(cx.reborrow(self.scope))
+    }
+}
+
+impl<'a> Seen<'a> {
+    /// The source unit in which this probabilistic declaration was written.
+    pub(crate) fn source(self) -> Option<&'a fsl_foundation::source::provenance::RawSourceRef> {
+        self.0
     }
 }
 
@@ -1054,7 +1118,7 @@ fn weight(
     location: Location,
     zero_is_valid: bool,
     owner: impl FnOnce() -> WeightOwner,
-) -> Result<Rational, CheckRefusal> {
+) -> Result<Rational, SemanticCheckRefusal> {
     let span = value.span;
     let rational = exact::value(value, ceiling)
         .map_err(|fault| super::exact_refusal(fault, ceiling, span, location))?;
@@ -1085,8 +1149,8 @@ pub(super) fn literal(node: CheckedNode<'_>) -> Option<CheckedLiteral> {
 }
 
 /// A broken invariant of this check, never a refusal of the input.
-fn fault(location: Location, invariant: &'static str) -> CheckRefusal {
-    CheckRefusal {
+fn fault(location: Location, invariant: &'static str) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
         location,
         cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
             filament_semantic_value::catalog::InternalFault::new("S3", invariant),
@@ -1098,7 +1162,7 @@ fn fault(location: Location, invariant: &'static str) -> CheckRefusal {
 pub(crate) struct Checked {
     pub(crate) model: CheckedProbabilisticModel,
     pub(crate) formed_units: UnitTable,
-    pub(crate) refusals: Vec<CheckRefusal>,
+    pub(crate) refusals: Vec<SemanticCheckRefusal>,
 }
 
 /// Checks the `random`, `reward` and `workload` declarations of
@@ -1160,7 +1224,7 @@ pub(super) struct Pass<'i, 'a> {
     delays: Vec<DeclarationKey>,
     /// Compound units formed by reward typing, retained until lowering.
     formed_units: UnitTable,
-    pub(super) refusals: Vec<CheckRefusal>,
+    pub(super) refusals: Vec<SemanticCheckRefusal>,
 }
 
 impl Pass<'_, '_> {
@@ -1168,6 +1232,7 @@ impl Pass<'_, '_> {
         self.refusals.push(refusal(cause));
     }
 
+    #[implements("FR-480-AC-20")]
     fn random(
         &mut self,
         index: usize,
@@ -1211,7 +1276,7 @@ impl Pass<'_, '_> {
         }
         self.distributions
             .push((operation.clone(), parameter.to_owned()));
-        let mut refusals: Vec<CheckRefusal> = Vec::new();
+        let mut refusals: Vec<SemanticCheckRefusal> = Vec::new();
         let mut support: Vec<(CheckedLiteral, Rational)> = Vec::with_capacity(form.support.len());
         let mut seen: Vec<CheckedLiteral> = Vec::with_capacity(form.support.len());
         for (pair_index, pair) in form.support.iter().enumerate() {
@@ -1230,10 +1295,10 @@ impl Pass<'_, '_> {
             );
             let value_span = pair.value.spans.at(&[]).unwrap_or(pair.span);
             let location = site_location(index, Site::Value(pair_index));
-            let typed =
-                self.input
-                    .typer(nodes, cx)
-                    .check_as(&pair.value.expression, value_type, &location);
+            let typed = self
+                .input
+                .typer(nodes, cx, self.input.seen_by(index))
+                .check_as(&pair.value.expression, value_type, &location);
             let value = match typed {
                 Ok(body) => literal(body.root()),
                 Err(refusal) if refusal.cause.code() == Code::IllTyped => None,
@@ -1294,7 +1359,7 @@ impl Pass<'_, '_> {
         &self,
         index: usize,
         support: Vec<(CheckedLiteral, Rational)>,
-    ) -> Result<Vec<SupportValue>, CheckRefusal> {
+    ) -> Result<Vec<SupportValue>, SemanticCheckRefusal> {
         let location = site_location(index, Site::Declaration);
         let ceiling = self.input.limits.rational_bits();
         let mut total = Rational::from_integer(filament_exact::Integer::zero());
@@ -1330,6 +1395,7 @@ impl Pass<'_, '_> {
             .collect()
     }
 
+    #[implements("FR-480-AC-20")]
     fn reward(
         &mut self,
         index: usize,
@@ -1366,7 +1432,14 @@ impl Pass<'_, '_> {
         }
         let parameters = declaration.parameters().to_vec();
         let location = site_location(index, Site::Reward);
-        match self.typed_reward(form, &parameters, &location, cx, nodes) {
+        match self.typed_reward(
+            form,
+            &parameters,
+            &location,
+            self.input.seen_by(index),
+            cx,
+            nodes,
+        ) {
             Ok((body, slots, slot_names)) => {
                 let typed = body.root().value_type();
                 // A `BoundedQuantity` reward type is a conservative refusal:
@@ -1402,15 +1475,17 @@ impl Pass<'_, '_> {
 
     /// The reward's expression typed over the operation's parameters, with
     /// its definedness checked.
+    #[implements("FR-480-AC-20")]
     fn typed_reward(
         &mut self,
         form: &RewardForm,
         parameters: &[(String, ValueType)],
         location: &Location,
+        seen: Seen<'_>,
         cx: &mut CheckContext<'_, Scope>,
         nodes: &mut u64,
-    ) -> Result<(CheckedBody, usize, Vec<String>), CheckRefusal> {
-        let mut typer = self.input.typer(nodes, cx);
+    ) -> Result<(CheckedBody, usize, Vec<String>), SemanticCheckRefusal> {
+        let mut typer = self.input.typer(nodes, cx, seen);
         bind_parameters(&mut typer, parameters, location)?;
         let body = typer.infer(&form.expression.expression, None, location)?;
         let slots = typer.slots();
@@ -1476,8 +1551,8 @@ impl Pass<'_, '_> {
         index: usize,
         form: &DelayForm,
         source: &ModelTimeSource,
-        malformed: &dyn Fn(DelayFault, Span) -> CheckRefusal,
-    ) -> Result<DelayDistribution, CheckRefusal> {
+        malformed: &dyn Fn(DelayFault, Span) -> SemanticCheckRefusal,
+    ) -> Result<DelayDistribution, SemanticCheckRefusal> {
         let ceiling = self.input.limits.rational_bits();
         let location = site_location(index, Site::Declaration);
         let exact = |value: &fsl_forms::ExactValueForm| {
@@ -1490,13 +1565,13 @@ impl Pass<'_, '_> {
             .ok()
             .flatten()
             .ok_or_else(|| fault(location.clone(), "delay-time-source-unit-is-a-time-unit"))?;
-        let quantity = |written: &QuantityForm| -> Result<Rational, CheckRefusal> {
+        let quantity = |written: &QuantityForm| -> Result<Rational, SemanticCheckRefusal> {
             let magnitude = exact(&written.magnitude)?;
             units
                 .convert(&magnitude, &written.unit.name, &target)
-                .map_err(|cause| CheckRefusal {
+                .map_err(|cause| SemanticCheckRefusal {
                     location: location.clone(),
-                    cause: Box::new(CheckCause::Temporal(Box::new(
+                    cause: Box::new(CheckCause::Temporal(Edge::new(
                         super::super::TemporalCause::TimeQuantity {
                             cause: Box::new(cause),
                             span: written.unit.span,
@@ -1577,10 +1652,11 @@ impl Pass<'_, '_> {
             });
         };
         let model = alias.as_str();
-        let weighable = only
-            .as_ref()
-            .map(|only| self.input.model_operations(model, Some(only)));
-        let mut refusals: Vec<CheckRefusal> = Vec::new();
+        let weighable = only.as_ref().map(|only| {
+            self.input
+                .model_operations(model, Some(only), self.input.seen_by(index))
+        });
+        let mut refusals: Vec<SemanticCheckRefusal> = Vec::new();
         let mut weighted: Vec<DeclarationKey> = Vec::new();
         let mut weights: Vec<(ProbabilisticOperation, Rational)> = Vec::new();
         for (position, written) in form.weights.iter().enumerate() {
@@ -1638,7 +1714,10 @@ impl Pass<'_, '_> {
                 Err(refused) => refusals.push(refused),
             }
         }
-        for (declaring, name, spelled) in self.input.model_operations(model, only.as_ref()) {
+        for (declaring, name, spelled) in
+            self.input
+                .model_operations(model, only.as_ref(), self.input.seen_by(index))
+        {
             let covered = form.weights.iter().any(|written| {
                 self.input
                     .operation(&written.operation, Some(model), self.input.seen_by(index))
@@ -1662,7 +1741,12 @@ impl Pass<'_, '_> {
             declared: index,
             name: workload.to_owned(),
             model: model.to_owned(),
-            model_key: self.input.workload_model(model, only.as_ref()),
+            package: self
+                .input
+                .package_identity(model, self.input.seen_by(index)),
+            model_key: self
+                .input
+                .workload_model(model, only.as_ref(), self.input.seen_by(index)),
             weights,
         });
     }
@@ -1677,7 +1761,7 @@ impl Pass<'_, '_> {
                     && parameter.as_str() == read.parameter.as_str()
             });
             if random {
-                self.refusals.push(CheckRefusal {
+                self.refusals.push(SemanticCheckRefusal {
                     location: read.location.clone(),
                     cause: Box::new(CheckCause::Probabilistic(Box::new(
                         ProbabilisticCause::RandomReadInPrecondition {
@@ -1697,7 +1781,7 @@ fn expression_span(expression: &ExpressionForm, fallback: Span) -> Span {
     expression.spans.at(&[]).unwrap_or(fallback)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod declaring_key_tests {
     use super::*;
     use filament_exact::OriginalDeclarationKey;

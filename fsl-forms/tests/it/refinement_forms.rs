@@ -5,10 +5,11 @@
 //! `build_unit` (TC-889). S2 resolves no name.
 
 use filament_exact::Integer;
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_forms::{
     build_unit, AbstractSideForm, ArgumentForm, DeclarationForm, ExactNumberKind, ExprNode,
-    FairnessGranularity, FairnessKind, FairnessSide, FormsCause, HistoryLiteralForm, ParsedUnit,
-    RefinementForm, RefinementRowForm, StepClassKeyword, StepSourceForm, StepTargetForm,
+    FairnessSide, FormsCause, HistoryLiteralForm, ParsedUnit, RefinementForm, RefinementRowForm,
+    StepClassKeyword, StepSourceForm, StepTargetForm,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
@@ -39,7 +40,9 @@ const CAS_REFINES_COUNTER: &str =
      }";
 
 fn parse(text: &str) -> fsl_cst::ParsedSource {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

@@ -8,9 +8,8 @@ use filament_exact::Rational;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{
-    CheckedGraph, CheckedHybridClaim, HybridTerm, ModeIndex, PackageDeclarations,
-};
+use fsl_semantics::check::{CheckedHybridClaim, HybridTerm, ModeIndex, PackageDeclarations};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use super::expand::Expander;
@@ -94,8 +93,10 @@ impl std::ops::Deref for Unit {
 }
 
 fn check(declarations: &str) -> Unit {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{FUNCTIONS}{declarations}");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -125,6 +126,10 @@ fn check(declarations: &str) -> Unit {
         .map(str::to_owned)
         .collect();
     Unit { graph, claims }
+}
+
+pub(super) fn graph_for_class_walk() -> CheckedGraph {
+    check(&braking(FLOW, "v >= 0")).graph
 }
 
 fn braking_unit(flow: &str, guard: &str) -> Unit {

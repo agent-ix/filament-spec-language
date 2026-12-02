@@ -2,20 +2,82 @@
 //! Model-refinement execution over original admitted package rows.
 
 use filament_checked::key::DeclarationKey;
-use filament_contract_model::{CheckedNodeId, CheckedTerm, RefinementKey, RefinementStepTarget};
+use filament_contract_model::{CheckedNodeId, RefinementKey, RefinementStepTarget};
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput, RowReading, StateObservation};
+use fsl_eval::simulation::ExpansionStop;
 use fsl_package::{
     BarePackage, BareWorld, ReaderProtocolProjection, RefinementRowRefusal, RefinementView,
 };
 use fsl_semantics::check::{AbstractSide, AbstractStepClass, HistoryRow, StepClass};
+use ix_trace_rs::implements;
 
 use super::read::{
     self, FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, StepMapping,
 };
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy)]
+struct FieldKeyRef<'a>(&'a DeclarationKey);
+
+impl Ord for FieldKeyRef<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        record_hidden_field_key_comparison();
+        self.0.cmp(other.0)
+    }
+}
+
+impl PartialOrd for FieldKeyRef<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for FieldKeyRef<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for FieldKeyRef<'_> {}
+
+fn hidden_field_keys<'a>(
+    declared_keys: Vec<DeclarationKey>,
+    mapped_keys: impl IntoIterator<Item = &'a DeclarationKey>,
+) -> Vec<DeclarationKey> {
+    let mapped_keys: BTreeSet<_> = mapped_keys.into_iter().map(FieldKeyRef).collect();
+    declared_keys
+        .into_iter()
+        .filter(|key| !mapped_keys.contains(&FieldKeyRef(key)))
+        .collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    static HIDDEN_FIELD_KEY_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn record_hidden_field_key_comparison() {
+    HIDDEN_FIELD_KEY_COMPARISONS.with(|count| count.set(count.get().saturating_add(1)));
+}
+
+#[cfg(not(test))]
+#[inline(always)]
+fn record_hidden_field_key_comparison() {}
+
+#[cfg(test)]
+fn reset_hidden_field_key_comparisons() {
+    HIDDEN_FIELD_KEY_COMPARISONS.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+fn hidden_field_key_comparisons() -> usize {
+    HIDDEN_FIELD_KEY_COMPARISONS.with(std::cell::Cell::get)
+}
 
 /// Why no package refinement execution definition could be published.
 #[derive(Debug, thiserror::Error)]
@@ -113,7 +175,7 @@ struct OperationTarget<'a> {
     key: DeclarationKey,
     target_type: DeclarationKey,
     receiver: Expression<'a>,
-    arguments: Vec<Expression<'a>>,
+    arguments: Vec<Option<Expression<'a>>>,
     binds_result: bool,
 }
 
@@ -131,6 +193,7 @@ impl StepMapping for Step<'_> {
     fn class(&self) -> &StepClass {
         &self.class
     }
+    #[implements("FR-940-AC-54")]
     fn target(&self) -> MappingTarget<'_> {
         match &self.target {
             Target::Operation(operation) => MappingTarget::Abstract {
@@ -140,7 +203,11 @@ impl StepMapping for Step<'_> {
                 arguments: operation
                     .arguments
                     .iter()
-                    .map(|argument| Some(argument as &dyn MappingExpression))
+                    .map(|argument| {
+                        argument
+                            .as_ref()
+                            .map(|argument| argument as &dyn MappingExpression)
+                    })
                     .collect(),
                 binds_result: operation.binds_result,
             },
@@ -175,28 +242,11 @@ fn object_key(
     package: &BarePackage<'_>,
     node: &CheckedNodeId,
 ) -> Result<DeclarationKey, PackageRefinementRefusal> {
-    let row = package
-        .identities()
-        .and_then(|identities| {
-            identities
-                .declaration_rows()
-                .find(|row| row.structural_node == *node)
-        })
+    package
+        .object_declaration_key(node)
         .ok_or(PackageRefinementRefusal::Unsupported(
             "selected object identity",
-        ))?;
-    if !matches!(
-        &row.exact_identity,
-        filament_contract_model::SelectedExactIdentity::Object(_)
-    ) {
-        return Err(PackageRefinementRefusal::Unsupported(
-            "selected object identity",
-        ));
-    }
-    Ok(DeclarationKey {
-        package: row.selected_document.to_string(),
-        node: row.original_identity.to_string(),
-    })
+        ))
 }
 
 fn operation<'a>(
@@ -206,37 +256,21 @@ fn operation<'a>(
 ) -> Result<&'a fsl_semantics::model::domain_package::OperationMemberRecord, PackageRefinementRefusal>
 {
     let unsupported = || PackageRefinementRefusal::Unsupported("selected operation declaration");
-    let CheckedTerm::OperationAnchorBody(body) =
-        package.package().term(node).ok_or_else(unsupported)?
-    else {
-        return Err(unsupported());
-    };
-    let CheckedTerm::Binding { value: context, .. } = &body.members[0] else {
-        return Err(unsupported());
-    };
-    let CheckedTerm::Reference { target: context } = context.as_ref() else {
-        return Err(unsupported());
-    };
+    let (context, name) = package.operation_anchor(node).ok_or_else(unsupported)?;
     let owner = object_key(package, context)?;
-    let CheckedTerm::Binding { value, .. } = &body.members[1] else {
-        return Err(unsupported());
-    };
-    let value = match value.as_ref() {
-        CheckedTerm::Reference { target } => {
-            package.package().term(target).ok_or_else(unsupported)?
-        }
-        value => value,
-    };
-    let Some(literal) = value.literal_read() else {
-        return Err(unsupported());
-    };
-    let filament_contract_model::CheckedLiteralValue::Text(name) = literal.value else {
-        return Err(unsupported());
-    };
     input
         .refinement_model()
-        .operation_declaration(&owner, name)
+        .operation_declaration(&owner, &name)
         .ok_or_else(unsupported)
+}
+
+/// Whether a step row may leave an abstract argument open.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpenArgumentRows {
+    /// An open argument is an unsupported form.
+    Refuse,
+    /// An open argument reads as an unmapped argument.
+    Admit,
 }
 
 impl<'a> PackageRefinement<'a> {
@@ -244,10 +278,12 @@ impl<'a> PackageRefinement<'a> {
     ///
     /// # Errors
     /// Names unsupported row forms, unavailable original identities or projection failures.
+    #[implements("FR-940-AC-54")]
     pub fn read(
         view: RefinementView<'a>,
         package: &BarePackage<'_>,
         input: &'a PackageModelInput<'_>,
+        open_arguments: OpenArgumentRows,
     ) -> Result<Self, PackageRefinementRefusal> {
         let unsupported = |fact| PackageRefinementRefusal::Unsupported(fact);
         let region = view
@@ -319,10 +355,7 @@ impl<'a> PackageRefinement<'a> {
                     },
                 });
             }
-            let hidden = declared_keys
-                .into_iter()
-                .filter(|key| !fields.iter().any(|field| field.key == *key))
-                .collect();
+            let hidden = hidden_field_keys(declared_keys, fields.iter().map(|field| &field.key));
             objects.push(Object {
                 abstract_type,
                 concrete_type,
@@ -349,28 +382,32 @@ impl<'a> PackageRefinement<'a> {
                 } => {
                     let abstract_operation = operation(package, input, local(target)?)?;
                     let target_type = object_key(package, local(target_type)?)?;
-                    if concrete.parameters.len() != abstract_operation.parameters.len()
-                        || arguments.len() != abstract_operation.parameters.len()
-                    {
+                    if arguments.len() != abstract_operation.parameters.len() {
                         return Err(unsupported("step argument arity"));
                     }
                     let arguments = arguments
                         .iter()
-                        .map(|argument| {
-                            let filament_contract_model::RefinementStepArgument::Term(term) =
-                                argument
-                            else {
-                                return Err(unsupported("open step arguments"));
-                            };
-                            Ok(Expression {
-                                world,
-                                projection: package.project_refinement_step_argument(
-                                    term,
-                                    receiver,
-                                    step_region,
+                        .zip(&abstract_operation.parameters)
+                        .map(|(argument, _)| match argument {
+                            filament_contract_model::RefinementStepArgument::Term(term) => {
+                                Ok(Some(Expression {
                                     world,
-                                )?,
-                            })
+                                    projection: package.project_refinement_step_argument(
+                                        term,
+                                        receiver,
+                                        step_region,
+                                        world,
+                                    )?,
+                                }))
+                            }
+                            filament_contract_model::RefinementStepArgument::Open(_)
+                                if open_arguments == OpenArgumentRows::Admit =>
+                            {
+                                Ok(None)
+                            }
+                            filament_contract_model::RefinementStepArgument::Open(_) => {
+                                Err(unsupported("open step arguments"))
+                            }
                         })
                         .collect::<Result<Vec<_>, PackageRefinementRefusal>>()?;
                     Target::Operation(Box::new(OperationTarget {
@@ -487,5 +524,62 @@ impl RefinementRead for PackageRefinement<'_> {
     }
     fn abstract_operation_fairness(&self) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
         Box::new(std::iter::empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn declaration_key(index: usize) -> DeclarationKey {
+        DeclarationKey {
+            package: "test/refinement".to_owned(),
+            node: format!("Abstract/field-{index:04}"),
+        }
+    }
+
+    #[trace("NFR-141-AC-26")]
+    #[test]
+    fn hidden_field_key_comparisons_are_bounded_and_preserve_declaration_order() {
+        for count in [512, 1_024, 2_048] {
+            let declared: Vec<_> = (0..count).map(declaration_key).collect();
+            let mapped: Vec<_> = (0..count)
+                .filter(|index| index % 2 == 0)
+                .rev()
+                .map(|index| &declared[index])
+                .collect();
+            let expected: Vec<_> = (0..count)
+                .filter(|index| index % 2 == 1)
+                .map(declaration_key)
+                .collect();
+
+            reset_hidden_field_key_comparisons();
+            let actual = hidden_field_keys(declared.clone(), mapped.iter().copied());
+            let indexed_comparisons = hidden_field_key_comparisons();
+            let log_bound = usize::BITS as usize - mapped.len().leading_zeros() as usize;
+            let comparison_bound = 8 * (declared.len() + mapped.len()) * log_bound;
+            let mapped_count = mapped.len();
+            let nested_scan_comparisons =
+                mapped_count * (mapped_count + 1) / 2 + mapped_count * mapped_count;
+
+            assert_eq!(actual, expected, "hidden keys at N = {count}");
+            assert!(
+                indexed_comparisons > 0,
+                "index operations compare keys at N = {count}"
+            );
+            assert!(
+                indexed_comparisons <= comparison_bound,
+                "the ordered index makes {indexed_comparisons} comparisons, bound {comparison_bound}, at N = {count}"
+            );
+            assert!(
+                nested_scan_comparisons > count * mapped_count / 2,
+                "the reverse-order nested-scan fixture requires {nested_scan_comparisons} comparisons at N = {count}"
+            );
+            assert!(
+                nested_scan_comparisons > comparison_bound,
+                "the reverse-order nested-scan fixture requires {nested_scan_comparisons} comparisons, exceeding the indexed bound {comparison_bound} at N = {count}"
+            );
+        }
     }
 }

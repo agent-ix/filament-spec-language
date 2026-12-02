@@ -79,7 +79,8 @@ use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedHyperClause, CheckedModelRelation, FormulaNodeId, HyperForm};
+use fsl_semantics::check::{CheckedHyperClause, CheckedModelRelation, HyperForm};
+use ix_trace_rs::implements;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::execute::ReplayRefusal;
@@ -101,6 +102,8 @@ use crate::model_check::replay::{
 pub struct HyperReplay<'a, 's> {
     /// The recompiled clause.
     pub clause: &'a CheckedHyperClause,
+    /// Span-free evaluator projection of the checked clause.
+    pub evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
     /// The `ModelSystem` of each trace variable's subject, in quantifier
     /// order.
     pub systems: Vec<&'a ModelSystem<'s>>,
@@ -332,7 +335,9 @@ pub fn replay_model_relation_input(
 /// is not a step (`HyperShape`); an `initial` outside its subject, a step
 /// that is not enabled, a post-state key no successor has, a loop that does
 /// not close and a stutter step at a state that is not terminal, as FR-128
-/// does; an `Undefined` counterexample of an `align skip` clause,
+/// does; an `Undefined` counterexample of an `align skip` clause under the
+/// infinite-trace profile (an event-position one is read over its projection,
+/// of any step counts, by `closed_undefined`),
 /// `HyperProjected`; a `Projected` counterexample with a mark that does not
 /// agree with the `align skip` list, unequal visible counts or a step that is a
 /// stutter (`HyperShape`); a joint step at which `μ_U` is false
@@ -357,6 +362,25 @@ pub fn replay_hyper_trace_tuple(
         return Err(shape_error(
             "marks its steps other than as its kind does: every step of a projected one and none of any other",
         ));
+    }
+    let closed_profile = replay.clause.profile()
+        == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension;
+    if let HyperCounterexampleKind::Undefined(claimed) = &counterexample.kind {
+        // An event-position clause is read over tuples of closed finite
+        // executions of any lengths, `align skip` or not, with the producer's
+        // own reading (ADR-023 HV-8); a lasso clause marks no step.
+        if closed_profile {
+            return closed_undefined(replay, counterexample, claimed);
+        }
+        if counterexample
+            .traces
+            .iter()
+            .any(|trace| !trace.marks.is_empty())
+        {
+            return Err(shape_error(
+                "marks its steps other than as its kind does: every step of a projected one and none of any other",
+            ));
+        }
     }
     if counterexample.kind == HyperCounterexampleKind::Projected {
         return projected(replay, counterexample);
@@ -422,7 +446,9 @@ pub fn check_match_witness(
             "marks its steps other than as its kind does: every step of a projected one and none of any other",
         ));
     }
-    if let Err(refusal) = shape(replay, &counterexample) {
+    if let Err(refusal) =
+        shape(replay, &counterexample).and_then(|()| instance_of_clause(replay, &witness.instance))
+    {
         return MatchWitnessCheck::Refused(refusal);
     }
     let executed = match execute(replay, &counterexample) {
@@ -441,6 +467,60 @@ pub fn check_match_witness(
         )),
         Err(refusal) => MatchWitnessCheck::Refused(refusal),
     }
+}
+
+/// FR-183: `instance` binds each object parameter of the clause once, in
+/// parameter order, to an instance of that parameter (FR-125 "Instancing").
+#[implements("FR-183-AC-13")]
+fn instance_of_clause(
+    replay: &HyperReplay<'_, '_>,
+    instance: &[(String, String)],
+) -> Result<(), ReplayRefusal> {
+    let parameters = replay.clause.parameters();
+    if instance.len() != parameters.len()
+        || parameters
+            .iter()
+            .zip(instance)
+            .any(|(parameter, (name, _))| parameter.name != *name)
+    {
+        return Err(shape_error(
+            "does not bind each object parameter once, in parameter order",
+        ));
+    }
+    for (parameter, (_, key)) in parameters.iter().zip(instance) {
+        let system = replay
+            .clause
+            .quantifiers()
+            .iter()
+            .zip(&replay.systems)
+            .find_map(|(quantifier, system)| {
+                (quantifier.alias == parameter.alias).then_some(*system)
+            })
+            .ok_or_else(|| fault("a-parameter-alias-has-a-trace"))?;
+        let listed = system
+            .claim_instances(&filament_exact::ValueType::Reference(
+                parameter.object.clone(),
+            ))
+            .map_err(|refusal| match refusal {
+                fsl_eval::simulation::model::NoClaimInstances::NotSimulated(refusal) => {
+                    refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)))
+                }
+                fsl_eval::simulation::model::NoClaimInstances::NoInitialState
+                | fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+                    shape_error("binds a parameter to a key that is not one of its instances")
+                }
+            })?;
+        if !listed
+            .as_slice()
+            .iter()
+            .any(|instance| instance.key == *key)
+        {
+            return Err(shape_error(
+                "binds a parameter to a key that is not one of its instances",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The reason a lockstep or witness counterexample of an `align skip` clause
@@ -560,7 +640,7 @@ fn about_clause(
     if counterexample.instance != bound {
         return Err(shape_error("names an instance other than the request's"));
     }
-    Ok(())
+    instance_of_clause(replay, &counterexample.instance)
 }
 
 /// Every trace re-executed: one position per state, for each trace variable.
@@ -785,7 +865,7 @@ struct Reexecuted<'a> {
 impl TupleLetters for Reexecuted<'_> {
     fn atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
         meter: &mut Meter,
@@ -882,8 +962,13 @@ fn lockstep(
         executed,
     };
     let mut meter = Meter::new(replay.meter).with_cancel(replay.cancel.clone());
-    let outcome = evaluate_tuple(replay.clause, &components, &mut letters, &mut meter)
-        .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
+    let outcome = evaluate_tuple(
+        &replay.evaluator_clause,
+        &components,
+        &mut letters,
+        &mut meter,
+    )
+    .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
     Ok(match outcome {
         TemporalOutcome::Violated { at } => ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Truth(false),
@@ -909,16 +994,23 @@ fn witness_exhausted(
     if universal_lasso(replay, counterexample, executed, loop_entry)?.is_none() {
         return Ok(no_value());
     }
-    let clause = replay.clause;
+    let evaluator_clause = &replay.evaluator_clause;
     let mut product = WitnessProduct::new(WitnessInputs {
         systems: replay.systems.clone(),
-        universal: clause.universals(),
+        universal: evaluator_clause
+            .quantifiers()
+            .iter()
+            .filter(|quantifier| {
+                quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+            })
+            .count(),
         instance: replay.instance,
-        body: clause.body(),
-        profile: clause.profile(),
+        body: evaluator_clause.formula(),
+        profile: evaluator_clause.profile(),
         letters: replay.letters,
-        universal_match: (!clause.mu_universal().is_empty()).then_some(replay.matcher),
-        existential_match: (!clause.mu_existential().is_empty()).then_some(replay.matcher),
+        universal_match: (!evaluator_clause.mu_universal().is_empty()).then_some(replay.matcher),
+        existential_match: (!evaluator_clause.mu_existential().is_empty())
+            .then_some(replay.matcher),
         max_automaton_states: u64::MAX,
         max_witness_set: replay.max_witness_set,
         meter: replay.meter,
@@ -1052,18 +1144,24 @@ fn drops_a_member(finding: &HyperFinding) -> bool {
         HyperFinding::MatchUndefined { .. }
         | HyperFinding::MatchRefused
         | HyperFinding::ExistentialMatchUndefined { .. }
-        | HyperFinding::MemberContract => true,
+        | HyperFinding::MemberContract
+        | HyperFinding::MemberUndefined { .. } => true,
     }
 }
 
 /// The replay of a witness product that halted: a set that would pass
 /// `max_witness_set` stops it at that limit and states the count it reached
 /// (FR-183, FR-184), any other halt completes no value.
+#[implements("FR-090-AC-27")]
 fn halted(
     replay: &HyperReplay<'_, '_>,
     product: &WitnessProduct<'_, '_>,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     match product.take_halt() {
+        Some(Halt::Atom(AtomStop::FamilyIncomplete(cause)))
+        | Some(Halt::ConstraintFamilyIncomplete(cause)) => {
+            Ok(ModelTraceSettlement::FamilyIncomplete(cause))
+        }
         Some(Halt::WitnessSet(count)) => Ok(ModelTraceSettlement::Stopped {
             reached: ReachedLimit {
                 limit: ModelCheckLimit::MaxWitnessSet,
@@ -1148,8 +1246,8 @@ fn undefined(
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     let steps = counterexample.steps();
     let automaton = translate_negation(
-        replay.clause.body(),
-        replay.clause.profile(),
+        replay.evaluator_clause.formula(),
+        replay.evaluator_clause.profile(),
         u64::MAX,
         None,
     )
@@ -1207,7 +1305,9 @@ fn undefined(
                 Ok(AtomReading::Undefined(cause)) => {
                     found = Some(Found {
                         position: joint,
-                        locus: HyperLocus::Atom(*atom),
+                        locus: HyperLocus::Atom(
+                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                        ),
                         components: (0..executed.len()).collect(),
                         transition: None,
                         cause,
@@ -1252,6 +1352,314 @@ fn undefined(
     } else {
         ModelTraceSettlement::Inconclusive(disagreement(Category::Violation))
     })
+}
+
+/// FR-183 "Undefined evaluation" over a tuple of closed finite executions of
+/// an event-position clause (ADR-023 HV-8): the executions, of any lengths,
+/// are re-executed and read for the first expression with no value by the
+/// replay's own reading ([`first_closed_undefined`]), and its evaluation must
+/// be the claimed one.
+#[implements("FR-173-AC-7")]
+fn closed_undefined(
+    replay: &HyperReplay<'_, '_>,
+    counterexample: &HyperCounterexample,
+    claimed: &HyperUndefined,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    let clause = replay.clause;
+    about_clause(replay, counterexample, clause.quantifiers().len())?;
+    let aligned = !clause.align_skip().is_empty();
+    if counterexample
+        .traces
+        .iter()
+        .any(|trace| trace.marks.is_empty() == aligned && !trace.steps.is_empty())
+    {
+        return Err(shape_error(
+            "marks its steps other than as the clause's `align skip` list does: every step of an aligned clause and none of any other",
+        ));
+    }
+    let visible = if aligned {
+        visible_steps(replay, counterexample)?
+    } else {
+        Vec::new()
+    };
+    let Some(executed) = execute(replay, counterexample)? else {
+        return Ok(no_value());
+    };
+    let mut executions = Vec::with_capacity(executed.len());
+    for (component, (trace, positions)) in counterexample.traces.iter().zip(&executed).enumerate() {
+        let mut steps = Vec::with_capacity(trace.steps.len());
+        for (index, step) in trace.steps.iter().enumerate() {
+            match step {
+                HyperStep::Model(step) => steps.push(ClosedStep {
+                    transition: step.transition.clone(),
+                    post_state: step.post_state.clone(),
+                    skipped: aligned
+                        && visible
+                            .get(component)
+                            .is_some_and(|taken| !taken.contains(&index)),
+                }),
+                HyperStep::TerminalStutter => {
+                    return Err(shape_error(
+                        "holds a stutter step in a closed finite trace, which a terminal state does not extend",
+                    ));
+                }
+            }
+        }
+        executions.push(ClosedExecution {
+            initial: usize::try_from(trace.initial).unwrap_or(usize::MAX),
+            states: positions
+                .iter()
+                .map(|position| position.state.clone())
+                .collect(),
+            steps,
+        });
+    }
+    let inputs = ClosedInputs {
+        clause: &replay.evaluator_clause,
+        instance: replay.instance,
+        letters: replay.letters,
+        matcher: replay.matcher,
+        meter: replay.meter,
+        cancel: replay.cancel,
+    };
+    let tuple: Vec<&ClosedExecution> = executions.iter().collect();
+    let Some(found) = first_closed_undefined(&inputs, &replay.systems, &tuple)? else {
+        return Ok(ModelTraceSettlement::Inconclusive(disagreement(
+            Category::Success,
+        )));
+    };
+    let found = match found {
+        ClosedFirst::Undefined(found) => *found,
+        ClosedFirst::Unmatched => {
+            return Err(refused(ModelTraceRefusal::HyperUnmatched {
+                joint: counterexample.trace_position,
+            }));
+        }
+        ClosedFirst::NoValue => return Ok(no_value()),
+        ClosedFirst::FamilyIncomplete(cause) => {
+            return Ok(ModelTraceSettlement::FamilyIncomplete(cause));
+        }
+    };
+    let quantifiers = clause.quantifiers();
+    let mut state_keys = Vec::with_capacity(found.components.len());
+    let mut variables = Vec::with_capacity(found.components.len());
+    for component in &found.components {
+        let (Some(execution), Some(system), Some(quantifier)) = (
+            executions.get(*component),
+            replay.systems.get(*component),
+            quantifiers.get(*component),
+        ) else {
+            return Err(fault("an-undefined-component-is-traced"));
+        };
+        let Some(key) = closed_found_key(system, aligned, execution, &found)? else {
+            return Err(fault("an-undefined-position-is-a-state"));
+        };
+        state_keys.push(key);
+        variables.push((
+            quantifier.variable.clone(),
+            quantifier.alias.as_str().to_owned(),
+        ));
+    }
+    let evaluated = HyperUndefined {
+        state_keys,
+        variables,
+        ..found.undefined
+    };
+    Ok(if evaluated == *claimed {
+        ModelTraceSettlement::Reproduced {
+            value: ModelTraceValue::HyperUndefined(evaluated),
+            trace_position: Some(claimed.position),
+        }
+    } else {
+        ModelTraceSettlement::Inconclusive(disagreement(Category::Violation))
+    })
+}
+
+/// The first expression with no value the replay reads over a tuple of
+/// closed executions (ADR-023 HV-8), with the state it was read at.
+struct ClosedFound {
+    /// The evaluation as the payload spells it, its state keys and variables
+    /// not yet read.
+    undefined: HyperUndefined,
+    /// The components whose states it reads.
+    components: Vec<usize>,
+    /// The index among all of an execution's states, skipped steps included,
+    /// of the state a contract conjunction was read at; `None` for a `match`
+    /// or an atom, which read the visible positions.
+    state: Option<usize>,
+}
+
+/// What the replay's own closed reading settles when it finds something.
+enum ClosedFirst {
+    /// The first expression with no value.
+    Undefined(Box<ClosedFound>),
+    /// `μ` is false at a joint step: the tuple is outside the clause's scope.
+    Unmatched,
+    /// The reading stopped before it found a value.
+    NoValue,
+    /// A semantic family incomplete result.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+}
+
+/// FR-183 "Undefined evaluation" over closed executions, re-derived by the
+/// replay (FR-1051: the producer reads the first finding with its own code):
+/// at each joint position in increasing order the `match` over the step
+/// entering it, then the body's atoms, then the contract conjunctions of the
+/// states it holds, by component and then by state (ADR-018 UE-4, UE-6;
+/// FR-177). The `match` and atoms are read by the S-5 closed tuple judgement;
+/// a contract conjunction at a position before the one that judgement names is
+/// read first. An `align skip` clause reads its contract conjunctions on the
+/// unprojected states, each at the visible position it follows. `None` when
+/// every expression the tuple reads has a value.
+///
+/// # Errors
+///
+/// [`ReplayRefusal`] when the evaluation faults or a state's expansion fails
+/// internally.
+#[implements("FR-173-AC-7")]
+fn first_closed_undefined(
+    inputs: &ClosedInputs<'_>,
+    systems: &[&ModelSystem<'_>],
+    executions: &[&ClosedExecution],
+) -> Result<Option<ClosedFirst>, ReplayRefusal> {
+    let judged = match judge_closed_tuple(inputs, executions) {
+        ClosedVerdict::Undefined(found) => Some(ClosedFound {
+            // The state keys and variables are read once the components'
+            // states are known.
+            undefined: HyperUndefined {
+                position: found.position,
+                state_keys: Vec::new(),
+                variables: Vec::new(),
+                locus: found.locus.into(),
+                transition: found.transition,
+                cause: found.cause,
+            },
+            components: found.components,
+            state: found.state,
+        }),
+        ClosedVerdict::UniversalUnmatched | ClosedVerdict::ExistentialUnmatched => {
+            return Ok(Some(ClosedFirst::Unmatched));
+        }
+        ClosedVerdict::Fault(_) => return Err(fault("the-closed-tuple-evaluates")),
+        ClosedVerdict::MatchUndetermined { .. } | ClosedVerdict::Incomplete { .. } => {
+            return Ok(Some(ClosedFirst::NoValue));
+        }
+        ClosedVerdict::FamilyIncomplete(cause) => {
+            return Ok(Some(ClosedFirst::FamilyIncomplete(cause)));
+        }
+        ClosedVerdict::Holds | ClosedVerdict::Violated { .. } => None,
+    };
+    let evaluator_clause = inputs.clause;
+    let Some(depth) = closed_horizon(evaluator_clause.formula()) else {
+        return Err(fault("the-closed-tuple-evaluates"));
+    };
+    let limit = judged
+        .as_ref()
+        .map_or(depth, |found| found.undefined.position.min(depth));
+    let visible: Vec<Vec<u64>> = executions
+        .iter()
+        .map(|execution| {
+            let mut at = 0_u64;
+            let mut positions = vec![at];
+            for step in &execution.steps {
+                at += u64::from(!step.skipped);
+                positions.push(at);
+            }
+            positions
+        })
+        .collect();
+    for position in 0..limit {
+        let mut any = false;
+        for (component, execution) in executions.iter().enumerate() {
+            for (index, state) in execution.states.iter().enumerate() {
+                match visible[component].get(index) {
+                    Some(at) if *at == position => {}
+                    Some(at) if *at > position => break,
+                    _ => continue,
+                }
+                any = true;
+                let Some(system) = systems.get(component) else {
+                    return Err(fault("the-closed-tuple-evaluates"));
+                };
+                let Ok(expansion) = expand(*system, state)? else {
+                    return Ok(Some(ClosedFirst::NoValue));
+                };
+                if let Some(contract) = expansion
+                    .findings
+                    .iter()
+                    .find_map(fsl_eval::simulation::model::ModelFinding::undefined_contract)
+                {
+                    return Ok(Some(ClosedFirst::Undefined(Box::new(ClosedFound {
+                        undefined: HyperUndefined {
+                            position,
+                            state_keys: Vec::new(),
+                            variables: Vec::new(),
+                            locus: HyperLocus::Contract(contract.clause),
+                            transition: contract.guard_of,
+                            cause: contract.cause,
+                        },
+                        components: vec![component],
+                        state: Some(index),
+                    }))));
+                }
+            }
+        }
+        if !any {
+            break;
+        }
+    }
+    Ok(judged.map(|found| ClosedFirst::Undefined(Box::new(found))))
+}
+
+/// The state key of the state `found` names in `execution`, re-derived by the
+/// replay (FR-1051): a contract conjunction's own unprojected state, otherwise
+/// the state at the joint position, read over the visible positions of an
+/// `align skip` clause (ADR-023 PA-2): position 0 is the initial state and
+/// each visible step enters the next. `None` when the execution has no such
+/// state.
+///
+/// # Errors
+///
+/// [`ReplayRefusal`] when the state has no canonical key.
+#[implements("FR-173-AC-7")]
+fn closed_found_key(
+    system: &ModelSystem<'_>,
+    aligned: bool,
+    execution: &ClosedExecution,
+    found: &ClosedFound,
+) -> Result<Option<fsl_eval::simulation::StateKey>, ReplayRefusal> {
+    let index = match found.state {
+        Some(index) => Some(index),
+        None => {
+            let Ok(position) = usize::try_from(found.undefined.position) else {
+                return Ok(None);
+            };
+            if aligned {
+                std::iter::once(0)
+                    .chain(
+                        execution
+                            .steps
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, step)| !step.skipped)
+                            .map(|(at, _)| at + 1),
+                    )
+                    .nth(position)
+            } else {
+                Some(position)
+            }
+        }
+    };
+    let Some(state) = index.and_then(|index| execution.states.get(index)) else {
+        return Ok(None);
+    };
+    system
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .map(|(_, key)| Some(key))
+        .map_err(|_| fault("an-undefined-position-is-a-state"))
 }
 
 /// `found` as the payload spells it: the joint position, the state keys of the
@@ -1357,7 +1765,7 @@ fn projected(
         };
         let mut meter = Meter::new(replay.meter).with_cancel(replay.cancel.clone());
         evaluate_projected_prefix(
-            replay.clause,
+            &replay.evaluator_clause,
             u64::try_from(len).unwrap_or(u64::MAX),
             &mut letters,
             &mut meter,
@@ -1413,7 +1821,12 @@ fn visible_steps(
             .clause
             .align_skip()
             .iter()
-            .filter_map(|key| system.operation_text_of(key))
+            .filter_map(|key| {
+                system.operation_text_of(&filament_checked::model::operation::OperationKey {
+                    declaring: key.declaring.clone(),
+                    operation: key.operation.clone(),
+                })
+            })
             .collect();
         let mut steps = Vec::new();
         for (index, (step, mark)) in trace.steps.iter().zip(&trace.marks).enumerate() {
@@ -1448,7 +1861,7 @@ struct ProjectedLetters<'a> {
 impl TupleLetters for ProjectedLetters<'_> {
     fn atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
         meter: &mut Meter,
@@ -1502,7 +1915,7 @@ fn closed(
         clause.quantifiers().len()
     };
     about_clause(replay, counterexample, traced)?;
-    let Some(horizon) = closed_horizon(clause.body()) else {
+    let Some(horizon) = closed_horizon(replay.evaluator_clause.formula()) else {
         return Err(fault("a-body-has-a-horizon"));
     };
     let aligned = !clause.align_skip().is_empty();
@@ -1580,7 +1993,7 @@ fn closed(
         });
     }
     let inputs = ClosedInputs {
-        clause,
+        clause: &replay.evaluator_clause,
         instance: replay.instance,
         letters: replay.letters,
         matcher: replay.matcher,
@@ -1610,9 +2023,10 @@ fn closed(
                 }));
             }
             ClosedVerdict::Fault(_) => return Err(fault("the-closed-tuple-evaluates")),
-            ClosedVerdict::MatchUndetermined
-            | ClosedVerdict::Undefined
-            | ClosedVerdict::Incomplete(_) => no_value(),
+            ClosedVerdict::MatchUndetermined { .. }
+            | ClosedVerdict::Undefined(_)
+            | ClosedVerdict::Incomplete { .. } => no_value(),
+            ClosedVerdict::FamilyIncomplete(cause) => ModelTraceSettlement::FamilyIncomplete(cause),
         });
     }
     let mut lists = Vec::new();
@@ -1659,7 +2073,7 @@ fn closed(
             PartnerSearch::Stopped(ClosedVerdict::Fault(_)) => {
                 return Err(fault("the-closed-tuple-evaluates"));
             }
-            PartnerSearch::Stopped(_) => no_value(),
+            PartnerSearch::Stopped(_) | PartnerSearch::Undefined { .. } => no_value(),
             PartnerSearch::Cancelled => no_value(),
         },
     )

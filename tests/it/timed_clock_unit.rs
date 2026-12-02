@@ -76,6 +76,7 @@ fn refusal(output: &Output) -> Value {
 /// configuration the request path builds from `clocks` (FR-640, FR-933).
 fn interval_key(text: &str, clock_unit: &str) -> TimedIntervalKey {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

@@ -86,11 +86,11 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::task::{Arrival, ClockOp, SchedulingPolicy, Task, Wcet};
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::{ClockOp, SchedulingPolicy, Wcet};
 
-use super::task_product::source_clock_maxima;
+use super::task_product::{fixed_work, source_clock_maxima};
 use super::{
     CriticalityMode, ModelSimState, PlaceConstraint, TaskProductClock, TaskProductClockKind,
     TaskProductState, TaskProductSystem, TaskTransitionAction, TimedStop,
@@ -691,28 +691,25 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         let mut jitters: BTreeMap<(usize, u64), usize> = BTreeMap::new();
         let mut services: BTreeMap<(usize, u64), usize> = BTreeMap::new();
         for aux in plan.auxiliary_clocks() {
-            let task = &plan.task_set.tasks[aux.task_index];
+            let task = &plan.task_set.tasks()[aux.task_index];
             let ceiling = match aux.kind {
-                TaskProductClockKind::Arrival => match &task.arrival {
-                    fsl_semantics::check::Arrival::Periodic { period } => period.clone(),
-                    fsl_semantics::check::Arrival::Sporadic { min_interarrival } => {
-                        min_interarrival.clone()
-                    }
+                TaskProductClockKind::Arrival => match &task.arrival() {
+                    Arrival::Periodic { period } => period.clone(),
+                    Arrival::Sporadic { min_interarrival } => min_interarrival.clone(),
                 },
-                TaskProductClockKind::Jitter => task.jitter.clone(),
-                TaskProductClockKind::Deadline => task.deadline.clone(),
+                TaskProductClockKind::Jitter => task.jitter().clone(),
+                TaskProductClockKind::Deadline => task.deadline().clone(),
                 TaskProductClockKind::Service => {
-                    let work = task
-                        .fixed_work()
+                    let work = fixed_work(task)
                         .cloned()
-                        .unwrap_or_else(|| match &task.wcet {
+                        .unwrap_or_else(|| match &task.wcet() {
                             Wcet::Single(work) => work.clone(),
                             Wcet::Dual { hi, .. } => hi.clone(),
                         });
-                    if work > task.deadline {
+                    if work > *task.deadline() {
                         work
                     } else {
-                        task.deadline.clone()
+                        task.deadline().clone()
                     }
                 }
             };
@@ -817,9 +814,9 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         let plan = self.product.plan();
         let dual = plan
             .task_set
-            .tasks
+            .tasks()
             .iter()
-            .any(|task| matches!(task.wcet, Wcet::Dual { .. }));
+            .any(|task| matches!(task.wcet(), Wcet::Dual { .. }));
         if dual && !plan.mode_switches.is_empty() {
             return Err(CertificationRefusal::DualWcetModeSwitch);
         }
@@ -828,9 +825,9 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         }
         let jittered = plan
             .task_set
-            .tasks
+            .tasks()
             .iter()
-            .any(|task| !task.jitter.is_zero());
+            .any(|task| !task.jitter().is_zero());
         if jittered {
             return Err(CertificationRefusal::Jitter);
         }
@@ -838,11 +835,11 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             plan.policy,
             SchedulingPolicy::FixedPriority | SchedulingPolicy::Amc
         ) {
-            let tasks = &plan.task_set.tasks;
+            let tasks = &plan.task_set.tasks();
             for (index, task) in tasks.iter().enumerate() {
                 if tasks[..index]
                     .iter()
-                    .any(|other| other.priority == task.priority)
+                    .any(|other| other.priority() == task.priority())
                 {
                     return Err(CertificationRefusal::EqualPriorities);
                 }
@@ -873,9 +870,9 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 if left_task == right_task {
                     continue;
                 }
-                let constant = plan.task_set.tasks[*left_task]
-                    .deadline
-                    .sub(&plan.task_set.tasks[*right_task].deadline);
+                let constant = plan.task_set.tasks()[*left_task]
+                    .deadline()
+                    .sub(plan.task_set.tasks()[*right_task].deadline());
                 for strict in [true, false] {
                     found.push(AutomatonDiagonal {
                         left: *left,
@@ -899,7 +896,10 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         let tasks = self.product.plan().tasks.len();
         let mut found = Vec::new();
         for state in self.product.source().initial() {
-            let (_, source_key) = self.product.source().system().state_key(state.discrete())?;
+            let (_, source_key) = self.product.source().system().state_key(
+                state.discrete(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )?;
             let location = TaskLocation {
                 source: state.discrete().clone(),
                 source_key,
@@ -949,8 +949,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     }
 
     fn work(&self, job: &LiveJob) -> Rational {
-        self.product.plan().task_set.tasks[job.task_index]
-            .fixed_work()
+        fixed_work(&self.product.plan().task_set.tasks()[job.task_index])
             .cloned()
             .unwrap_or_else(zero)
     }
@@ -987,24 +986,24 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 continue;
             }
             live[clock] = true;
-            let task = &plan.task_set.tasks[task_index];
-            if let fsl_semantics::check::Arrival::Periodic { period } = &task.arrival {
+            let task = &plan.task_set.tasks()[task_index];
+            if let Arrival::Periodic { period } = &task.arrival() {
                 invariant.push(ClockAtom::upper(clock, false, period.clone()));
             }
         }
         for job in &location.control.jobs {
             let clocks = self.job_clocks(job)?;
-            let task = &plan.task_set.tasks[job.task_index];
+            let task = &plan.task_set.tasks()[job.task_index];
             live[clocks.deadline] = true;
             invariant.push(ClockAtom::upper(
                 clocks.deadline,
                 false,
-                task.deadline.clone(),
+                task.deadline().clone(),
             ));
             if job.phase == JobPhase::Pending {
                 if let Some(jitter) = clocks.jitter {
                     live[jitter] = true;
-                    invariant.push(ClockAtom::upper(jitter, false, task.jitter.clone()));
+                    invariant.push(ClockAtom::upper(jitter, false, task.jitter().clone()));
                 }
             }
             if job.started {
@@ -1107,11 +1106,10 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         &self,
         state: &TaskProductState,
     ) -> Result<(TaskLocation, Vec<Rational>), TaskAutomatonRefusal> {
-        let (_, source_key) = self
-            .product
-            .source()
-            .system()
-            .state_key(state.source().discrete())?;
+        let (_, source_key) = self.product.source().system().state_key(
+            state.source().discrete(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )?;
         let mut order: Vec<usize> = (0..state.jobs().len()).collect();
         order.sort_by(|left, right| {
             let (left, right) = (&state.jobs()[*left], &state.jobs()[*right]);
@@ -1201,17 +1199,17 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     ) -> TaskTemplate {
         let plan = self.product.plan();
         let job = &control.jobs[position];
-        let task = &plan.task_set.tasks[job.task_index];
+        let task = &plan.task_set.tasks()[job.task_index];
         TaskTemplate {
             action,
-            task_set: plan.task_set.name.clone(),
-            task: task.name.clone(),
+            task_set: plan.task_set.name().to_owned(),
+            task: task.name().to_owned(),
             task_index: job.task_index,
             job_rank: control.rank(position),
             slot: job.slot,
             release: release.clone(),
             source_transition: source_transition.cloned(),
-            priority: task.priority,
+            priority: task.priority(),
         }
     }
 
@@ -1264,7 +1262,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             let mut seen: Vec<usize> = Vec::new();
             for release in plan.releases_for_operation(step.operation()) {
                 let Some(task_index) = plan.tasks.iter().position(|bound| {
-                    plan.task_set.tasks[bound.task_index].name == release.task.name
+                    plan.task_set.tasks()[bound.task_index].name() == release.task.name()
                 }) else {
                     continue;
                 };
@@ -1272,7 +1270,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                     return Err(TaskAutomatonRefusal::DuplicateRelease);
                 }
                 seen.push(task_index);
-                let task = &plan.task_set.tasks[task_index];
+                let task = &plan.task_set.tasks()[task_index];
                 let Some(arrival) = self.arrival_clock(task_index) else {
                     continue;
                 };
@@ -1353,7 +1351,10 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             if control.mode == CriticalityMode::Lo && plan.switches_mode_on(step.operation()) {
                 control.mode = CriticalityMode::Hi;
             }
-            let (_, source_key) = self.product.source().system().state_key(step.post())?;
+            let (_, source_key) = self.product.source().system().state_key(
+                step.post(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )?;
             let target = TaskLocation {
                 source: step.post().clone(),
                 source_key,
@@ -1412,12 +1413,12 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             });
         }
         let (left_task, right_task) = (
-            &plan.task_set.tasks[left.task_index],
-            &plan.task_set.tasks[right.task_index],
+            &plan.task_set.tasks()[left.task_index],
+            &plan.task_set.tasks()[right.task_index],
         );
         Ok(match plan.policy {
             SchedulingPolicy::FixedPriority | SchedulingPolicy::Amc => {
-                if left_task.priority < right_task.priority {
+                if left_task.priority() < right_task.priority() {
                     Guard::truth()
                 } else {
                     Guard::falsity()
@@ -1430,8 +1431,8 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 );
                 // Absolute deadline is `now - d + D`, so the left job's is
                 // earlier exactly when `d_l - d_r > D_l - D_r`.
-                let constant = left_task.deadline.sub(&right_task.deadline);
-                let ties_to_left = left_task.name < right_task.name;
+                let constant = left_task.deadline().sub(right_task.deadline());
+                let ties_to_left = left_task.name() < right_task.name();
                 Guard::conjunction(vec![ClockAtom {
                     left: right_clock,
                     right: left_clock,
@@ -1493,8 +1494,8 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         let mut miss_raw = Vec::new();
         for job in &control.jobs {
             let clocks = self.job_clocks(job)?;
-            let task = &self.product.plan().task_set.tasks[job.task_index];
-            let mut atoms = vec![ClockAtom::lower(clocks.deadline, false, &task.deadline)];
+            let task = &self.product.plan().task_set.tasks()[job.task_index];
+            let mut atoms = vec![ClockAtom::lower(clocks.deadline, false, task.deadline())];
             if job.phase == JobPhase::Running {
                 atoms.push(ClockAtom::upper(clocks.service, true, self.work(job)));
             }
@@ -1689,13 +1690,13 @@ fn place_atoms(constraint: &PlaceConstraint) -> Vec<ClockAtom> {
 
 /// The activation spacing a task's next release needs: exactly its period
 /// for a periodic task, at least its minimum interarrival for a sporadic one.
-fn spacing_guard(task: &fsl_semantics::check::Task, arrival: usize) -> Guard {
-    match &task.arrival {
-        fsl_semantics::check::Arrival::Periodic { period } => Guard::conjunction(vec![
+fn spacing_guard(task: &Task, arrival: usize) -> Guard {
+    match &task.arrival() {
+        Arrival::Periodic { period } => Guard::conjunction(vec![
             ClockAtom::upper(arrival, false, period.clone()),
             ClockAtom::lower(arrival, false, period),
         ]),
-        fsl_semantics::check::Arrival::Sporadic { min_interarrival } => {
+        Arrival::Sporadic { min_interarrival } => {
             Guard::conjunction(vec![ClockAtom::lower(arrival, false, min_interarrival)])
         }
     }

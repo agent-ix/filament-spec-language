@@ -10,11 +10,20 @@
 //! intervals. The reading is exact: each end point is a rational and keeps
 //! whether it is included.
 
+use crate::simulation::model::{ModelKeyBudget, ModelKeyError};
+use crate::simulation::EncodingRefusal;
+use filament_exact::Cancel;
 use filament_exact::{Integer, NonZeroInteger, Rational};
+use std::convert::Infallible;
 
-use fsl_semantics::check::{ClockOp, DelayDistribution};
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::task::ClockOp;
+use fsl_semantics::source::{ClockConstraint, ConvexPart, PlaceStep, Written};
+use ix_trace_rs::implements;
 
-use super::{zero, GuardedStep, PlaceConstraint, TimedState, TimedStop, TimedSystem};
+use super::{
+    clock_op_holds, zero, GuardedStep, PlaceConstraint, TimedState, TimedStop, TimedSystem,
+};
 use crate::simulation::model::TerminalClass;
 
 /// An interval of delays, `lower` to `upper`, each end with whether it is
@@ -45,6 +54,62 @@ impl DelayInterval {
             lower: (zero(), true),
             upper: None,
         }
+    }
+
+    /// `[lower, upper]`.
+    pub(crate) fn closed(lower: Rational, upper: Rational) -> Self {
+        Self {
+            lower: (lower, true),
+            upper: Some((upper, true)),
+        }
+    }
+
+    /// An interval with each end and whether it is included.
+    #[cfg(test)]
+    pub(crate) fn between(lower: (Rational, bool), upper: Option<(Rational, bool)>) -> Self {
+        Self { lower, upper }
+    }
+
+    /// Whether the interval has positive length.
+    pub(crate) fn has_length(&self) -> bool {
+        self.upper
+            .as_ref()
+            .is_none_or(|(upper, _)| *upper > self.lower.0)
+    }
+
+    /// The union of the non-empty `intervals`, in time order, as intervals
+    /// that share no delay. Two that meet at an end join only when one of
+    /// them includes it, so an excluded delay stays excluded.
+    #[implements("FSpec-FR-420-AC-2")]
+    pub(crate) fn union(mut intervals: Vec<Self>) -> Vec<Self> {
+        intervals.sort_by(|left, right| {
+            let by_value = left.lower.0.cmp(&right.lower.0);
+            by_value.then(right.lower.1.cmp(&left.lower.1))
+        });
+        let mut joined: Vec<Self> = Vec::with_capacity(intervals.len());
+        for next in intervals {
+            let Some(last) = joined.last_mut() else {
+                joined.push(next);
+                continue;
+            };
+            let Some((end, end_closed)) = &last.upper else {
+                continue;
+            };
+            let meets =
+                next.lower.0 < *end || (next.lower.0 == *end && (*end_closed || next.lower.1));
+            if !meets {
+                joined.push(next);
+                continue;
+            }
+            let further = match &next.upper {
+                None => true,
+                Some((upper, closed)) => upper > end || (upper == end && *closed),
+            };
+            if further {
+                last.upper = next.upper;
+            }
+        }
+        joined
     }
 
     /// The least delay, and whether it is included.
@@ -217,7 +282,7 @@ impl TimedSystem<'_, '_> {
                 .find(|delay| {
                     let operation = delay.operation();
                     self.system
-                        .operation_text(operation.declaring(), operation.name())
+                        .operation_text(operation.declaring().clone(), operation.name())
                         == Some(transition.operation())
                 })
                 .map(|delay| delay.distribution().clone());
@@ -266,7 +331,7 @@ impl TimedSystem<'_, '_> {
                 return DelayInterval::none();
             };
             let holding = match fixed {
-                Some(value) if constraint.op.holds(value, &constraint.bound) => {
+                Some(value) if clock_op_holds(constraint.op, value, &constraint.bound) => {
                     DelayInterval::all()
                 }
                 Some(_) => DelayInterval::none(),
@@ -388,7 +453,10 @@ impl TimedSystem<'_, '_> {
     fn key(&self, state: &TimedState) -> Result<(Vec<u8>, super::ClockValuation), TimedStop> {
         let (bytes, _) = self
             .system
-            .state_key(&state.discrete)
+            .state_key(
+                &state.discrete,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| crate::simulation::model::walk::stop(crate::simulation::model::BROKEN))?;
         Ok((bytes, state.clocks.clone()))
     }
@@ -410,38 +478,125 @@ impl TimedSystem<'_, '_> {
         Ok(covers(&intervals, delay))
     }
 
+    /// Every atomic clock constraint of the model: each guard part's, those
+    /// of each quantifier family below it (FR-230 "Family parts"), and each
+    /// time invariant's bounds. Empty for a model with no clocks.
+    #[implements("FR-236-AC-3")]
+    pub(in crate::simulation::model) fn compared_constraints(&self) -> Vec<&ClockConstraint> {
+        infallible(self.compared_constraints_in(&mut LegacyFunding))
+    }
+
+    /// Every original guard/family/invariant clock constraint, in the same
+    /// order as the legacy walk, funded by the caller before traversal/storage.
+    /// No constraints are deduplicated or selected from certificate rows.
+    ///
+    /// # Errors
+    /// Original cancellation and caller work/storage denial, size overflow or
+    /// allocation failure. No partial constraint vector is returned.
+    #[implements("FR-236-AC-3", "FSpec-FR-725-AC-16")]
+    pub fn compared_constraints_with_budget(
+        &self,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<Vec<&ClockConstraint>, ModelKeyError> {
+        self.compared_constraints_in(&mut CallerFunding { budget, cancel })
+    }
+
+    #[implements("FR-236-AC-3", "FSpec-FR-725-AC-16")]
+    fn compared_constraints_in<A: SourceFunding>(
+        &self,
+        funding: &mut A,
+    ) -> Result<Vec<&ClockConstraint>, A::Error> {
+        funding.work(1)?;
+        let Some(model) = self.timed_model() else {
+            return Ok(Vec::new());
+        };
+        collect_constraints(
+            model.guards().iter().map(|guard| guard.parts()),
+            model
+                .invariants()
+                .iter()
+                .map(|invariant| invariant.bounds()),
+            funding,
+        )
+    }
+
+    /// Raise each clock field's entry of `largest`, indexed as the model's
+    /// clock fields are, to the entry of every field a collection write carries its value into
+    /// (FR-230 "Collection-valued writes"), directly or through further
+    /// writes: the value is compared with that field's constants after the
+    /// write. Every engine's per-field bound or cap is read through this.
+    #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
+    pub fn raise_by_carries<T: Clone + Ord>(&self, largest: &mut [T]) {
+        infallible(self.raise_by_carries_in(largest, &mut LegacyFunding));
+    }
+
+    /// Raise u64 per-field clock bounds through the original conservative carry
+    /// relation. This delegates the same closure as `raise_by_carries`; it does
+    /// not establish canonical clock membership or a smaller dependency mask.
+    /// Every source visit, capacity, name/path comparison and closure scan uses
+    /// the original caller. u64 raises copy no heap-owned generic value.
+    ///
+    /// # Errors
+    /// Original cancellation and caller work/storage denial, size overflow or
+    /// allocation failure. A later stop may leave completed monotone raises;
+    /// callers must discard the unfinished profile on error.
+    #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
+    pub fn raise_clock_caps_with_budget(
+        &self,
+        largest: &mut [u64],
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<(), ModelKeyError> {
+        self.raise_by_carries_in(largest, &mut CallerFunding { budget, cancel })
+    }
+
+    #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
+    fn raise_by_carries_in<T: Clone + Ord, A: SourceFunding>(
+        &self,
+        largest: &mut [T],
+        funding: &mut A,
+    ) -> Result<(), A::Error> {
+        funding.work(1)?;
+        let Some(model) = self.timed_model() else {
+            return Ok(());
+        };
+        let moves = carry_moves(
+            || {
+                model
+                    .clock_fields()
+                    .map(|(id, field)| (id.index(), field.path()))
+            },
+            model.resets().iter().map(|resets| {
+                resets
+                    .writes()
+                    .iter()
+                    .map(|write| (write.field(), write.written()))
+            }),
+            funding,
+        )?;
+        raise_caps(largest, &moves, funding)
+    }
+
     /// The largest constant any guard, time invariant or reset of the model
     /// compares a clock with (FR-236 "Timed lasso").
+    #[implements("FR-236-AC-3")]
     pub fn max_constant(&self) -> Rational {
         let Some(model) = self.timed_model() else {
             return zero();
         };
-        let guards = model
-            .guards()
-            .iter()
-            .flat_map(|guard| guard.parts())
-            .flat_map(|part| part.clocks())
-            .map(|constraint| constraint.bound().clone());
-        let invariants = model
-            .invariants()
-            .iter()
-            .flat_map(|invariant| invariant.bounds())
+        let compared = self
+            .compared_constraints()
+            .into_iter()
             .map(|constraint| constraint.bound().clone());
         let resets = model
             .resets()
             .iter()
             .flat_map(|resets| resets.resets())
             .map(|reset| reset.value().clone());
-        guards.chain(invariants).chain(resets).fold(
-            zero(),
-            |max, value| {
-                if value > max {
-                    value
-                } else {
-                    max
-                }
-            },
-        )
+        compared
+            .chain(resets)
+            .fold(zero(), |max, value| if value > max { value } else { max })
     }
 
     /// FR-232 "Fairness over time": whether the loop of `behaviour` from
@@ -692,9 +847,745 @@ fn past(value: &Rational, ceiling: &Rational, total: &Rational) -> Rational {
     value.add(&total.mul(&count))
 }
 
+/// Funding hooks for this one original source walk and carry closure. The
+/// admitted implementation borrows the caller; the legacy wrapper is infallible.
+trait SourceFunding {
+    type Error;
+    fn work(&mut self, units: usize) -> Result<(), Self::Error>;
+    fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error>;
+}
+
+struct LegacyFunding;
+impl SourceFunding for LegacyFunding {
+    type Error = Infallible;
+    fn work(&mut self, _: usize) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error> {
+        values.push(value);
+        Ok(())
+    }
+}
+
+struct CallerFunding<'a> {
+    budget: &'a mut dyn ModelKeyBudget,
+    cancel: &'a Cancel,
+}
+impl CallerFunding<'_> {
+    fn poll(&self) -> Result<(), ModelKeyError> {
+        self.cancel.poll();
+        match self.cancel.tripped() {
+            Some(cause) => Err(ModelKeyError::Cancelled(cause)),
+            None => Ok(()),
+        }
+    }
+    fn reserve(&mut self, bytes: usize) -> Result<(), ModelKeyError> {
+        self.poll()?;
+        let result = self.budget.reserve(bytes);
+        self.poll()?;
+        result.map_err(|_| ModelKeyError::Denied)
+    }
+}
+impl SourceFunding for CallerFunding<'_> {
+    type Error = ModelKeyError;
+    fn work(&mut self, units: usize) -> Result<(), Self::Error> {
+        self.poll()?;
+        let result = self
+            .budget
+            .work(u64::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?);
+        self.poll()?;
+        result.map_err(|_| ModelKeyError::Denied)
+    }
+    fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error> {
+        self.work(1)?;
+        let needed = values
+            .len()
+            .checked_add(1)
+            .ok_or(ModelKeyError::SizeOverflow)?;
+        if needed > values.capacity() {
+            let target = values
+                .capacity()
+                .checked_mul(2)
+                .map_or(needed, |doubled| needed.max(doubled));
+            let bytes = target
+                .checked_mul(std::mem::size_of::<T>())
+                .ok_or(ModelKeyError::SizeOverflow)?;
+            self.reserve(bytes)?;
+            values
+                .try_reserve_exact(target - values.len())
+                .map_err(|_| {
+                    ModelKeyError::Encoding(EncodingRefusal::Allocation { requested: bytes })
+                })?;
+        }
+        values.push(value);
+        Ok(())
+    }
+}
+
+fn infallible<T>(result: Result<T, Infallible>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(never) => match never {},
+    }
+}
+
+/// Preserve the original breadth-first family order and final invariant order.
+#[implements("FR-236-AC-3", "FSpec-FR-725-AC-16")]
+fn collect_constraints<'a, A: SourceFunding>(
+    guards: impl Iterator<Item = &'a [ConvexPart]>,
+    invariants: impl Iterator<Item = &'a [ClockConstraint]>,
+    funding: &mut A,
+) -> Result<Vec<&'a ClockConstraint>, A::Error> {
+    let mut parts = Vec::new();
+    for guard in guards {
+        funding.work(1)?;
+        for part in guard {
+            funding.push(&mut parts, part)?;
+        }
+    }
+    let mut found = Vec::new();
+    let mut next = 0;
+    while next < parts.len() {
+        funding.work(1)?;
+        let part = parts[next];
+        next += 1;
+        for constraint in part.clocks() {
+            funding.push(&mut found, constraint)?;
+        }
+        for family in part.families() {
+            funding.work(1)?;
+            for part in family.parts() {
+                funding.push(&mut parts, part)?;
+            }
+        }
+    }
+    for bounds in invariants {
+        funding.work(1)?;
+        for constraint in bounds {
+            funding.push(&mut found, constraint)?;
+        }
+    }
+    Ok(found)
+}
+
+/// `(into, from)`: a write moves a value of `from` into `into`. This is the
+/// existing conservative path relation, including duplicate provenance reads.
+#[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
+fn carry_moves<
+    'a,
+    A: SourceFunding,
+    I: Iterator<Item = (usize, &'a [PlaceStep])>,
+    W: Iterator<Item = (&'a str, &'a Written)>,
+>(
+    clocks: impl Fn() -> I,
+    writes: impl Iterator<Item = W>,
+    funding: &mut A,
+) -> Result<Vec<(usize, usize)>, A::Error> {
+    let mut moves = Vec::new();
+    for group in writes {
+        funding.work(1)?;
+        for (target, written) in group {
+            funding.work(1)?;
+            let mut read = Vec::new();
+            fields_read_in(written, &mut read, funding)?;
+            for (into, path) in clocks() {
+                funding.work(1)?;
+                let Some(below) = below_slot(path, target, funding)? else {
+                    continue;
+                };
+                for source in &read {
+                    funding.work(1)?;
+                    for (from, path) in clocks() {
+                        funding.work(1)?;
+                        let Some(from_below) = below_slot(path, source, funding)? else {
+                            continue;
+                        };
+                        if same_place(below, from_below, funding)? {
+                            funding.push(&mut moves, (into, from))?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(moves)
+}
+
+/// Entries only rise to another entry, so this original least fixed point ends.
+/// Admitted callers instantiate T as u64; generic legacy clones retain their
+/// existing allocation policy without estimating arbitrary Clone storage.
+#[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
+fn raise_caps<T: Clone + Ord, A: SourceFunding>(
+    largest: &mut [T],
+    moves: &[(usize, usize)],
+    funding: &mut A,
+) -> Result<(), A::Error> {
+    let mut raised = true;
+    while raised {
+        funding.work(1)?;
+        raised = false;
+        for &(into, from) in moves {
+            funding.work(1)?;
+            let (Some(after), Some(before)) = (largest.get(into), largest.get(from)) else {
+                continue;
+            };
+            if after > before {
+                funding.work(1)?;
+                let after = after.clone();
+                if let Some(entry) = largest.get_mut(from) {
+                    *entry = after;
+                    raised = true;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The receiver's collection fields `written` carries elements from, in
+/// pre-order. Both callers use the same explicit heap stack at any depth.
+#[cfg(test)]
+fn fields_read<'w>(written: &'w Written, read: &mut Vec<&'w str>) {
+    infallible(fields_read_in(written, read, &mut LegacyFunding));
+}
+
+/// The receiver's collection fields `written` carries elements from. An
+/// explicit funded stack preserves the old literal/source/body read order.
+#[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
+#[implements("FR-356-AC-11")]
+fn fields_read_in<'w, A: SourceFunding>(
+    written: &'w Written,
+    read: &mut Vec<&'w str>,
+    funding: &mut A,
+) -> Result<(), A::Error> {
+    let mut pending = Vec::new();
+    funding.push(&mut pending, written)?;
+    while let Some(written) = pending.pop() {
+        funding.work(1)?;
+        match written {
+            Written::Field { field, .. } => funding.push(read, field.as_str())?,
+            Written::Element(_) | Written::Fresh(_) => {}
+            Written::Literal { occurrences, .. } => {
+                for occurrence in occurrences.iter().rev() {
+                    funding.push(&mut pending, occurrence)?;
+                }
+            }
+            Written::Filter(source) | Written::Flatten(source) | Written::Convert(source) => {
+                funding.push(&mut pending, source.as_ref())?
+            }
+            Written::Map { source, body } => {
+                funding.push(&mut pending, body.as_ref())?;
+                funding.push(&mut pending, source.as_ref())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn name_equal<A: SourceFunding>(
+    left: &str,
+    right: &str,
+    funding: &mut A,
+) -> Result<bool, A::Error> {
+    funding.work(left.len().min(right.len()).saturating_add(1))?;
+    Ok(left == right)
+}
+
+/// The steps of a clock's path below a slot of the original named collection.
+#[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
+fn below_slot<'p, A: SourceFunding>(
+    path: &'p [PlaceStep],
+    collection: &str,
+    funding: &mut A,
+) -> Result<Option<&'p [PlaceStep]>, A::Error> {
+    funding.work(1)?;
+    match path {
+        [PlaceStep::Field(head), PlaceStep::Slot(_), below @ ..]
+            if name_equal(head, collection, funding)? =>
+        {
+            Ok(Some(below))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Collection shapes do not affect this existing conservative cap relation;
+/// original field/union names and path positions still distinguish places.
+#[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
+fn same_place<A: SourceFunding>(
+    left: &[PlaceStep],
+    right: &[PlaceStep],
+    funding: &mut A,
+) -> Result<bool, A::Error> {
+    funding.work(1)?;
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (left, right) in left.iter().zip(right) {
+        funding.work(1)?;
+        let equal = match (left, right) {
+            (PlaceStep::Slot(_), PlaceStep::Slot(_)) => true,
+            (PlaceStep::Field(left), PlaceStep::Field(right))
+            | (PlaceStep::Union(left), PlaceStep::Union(right)) => {
+                name_equal(left, right, funding)?
+            }
+            (PlaceStep::Field(_), PlaceStep::Union(_) | PlaceStep::Slot(_))
+            | (PlaceStep::Union(_), PlaceStep::Field(_) | PlaceStep::Slot(_))
+            | (PlaceStep::Slot(_), PlaceStep::Field(_) | PlaceStep::Union(_)) => false,
+        };
+        if !equal {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Denial {
+        Work,
+        Storage,
+    }
+
+    struct Admission {
+        work: u64,
+        storage: usize,
+        work_limit: u64,
+        storage_limit: usize,
+        denial: Option<Denial>,
+        cancel_after_storage: Option<Cancel>,
+        integers: usize,
+    }
+    impl Default for Admission {
+        fn default() -> Self {
+            Self {
+                work: 0,
+                storage: 0,
+                work_limit: u64::MAX,
+                storage_limit: usize::MAX,
+                denial: None,
+                cancel_after_storage: None,
+                integers: 0,
+            }
+        }
+    }
+    impl filament_exact::Reservation for Admission {
+        fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+            let next = self
+                .storage
+                .checked_add(bytes)
+                .ok_or(filament_exact::ReservationDenied)?;
+            if next > self.storage_limit {
+                self.denial = Some(Denial::Storage);
+                return Err(filament_exact::ReservationDenied);
+            }
+            self.storage = next;
+            Ok(())
+        }
+    }
+    impl filament_exact::IntegerDecimalBudget for Admission {
+        fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+            if self.storage > 0 {
+                if let Some(cancel) = self.cancel_after_storage.as_ref() {
+                    cancel.cancel(filament_exact::CancelCause::Requested);
+                }
+            }
+            let next = self
+                .work
+                .checked_add(units)
+                .ok_or(filament_exact::ReservationDenied)?;
+            if next > self.work_limit {
+                self.denial = Some(Denial::Work);
+                return Err(filament_exact::ReservationDenied);
+            }
+            self.work = next;
+            Ok(())
+        }
+    }
+    impl ModelKeyBudget for Admission {
+        fn integer(&mut self, _: &Integer) -> Result<(), filament_exact::ReservationDenied> {
+            self.integers += 1;
+            Ok(())
+        }
+    }
+
+    fn constraint(clock: usize, bound: i64) -> ClockConstraint {
+        ClockConstraint::from_parts(
+            fsl_semantics::source::ClockId::from_index(clock),
+            Vec::new(),
+            Vec::new(),
+            None,
+            fsl_semantics::source::ClockOp::GreaterOrEqual,
+            exact(bound),
+            fsl_foundation::Span { start: 0, end: 0 },
+            None,
+        )
+    }
+
+    fn part(clocks: Vec<ClockConstraint>) -> ConvexPart {
+        ConvexPart::from_parts(
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            false,
+            clocks,
+            Vec::new(),
+        )
+        .unwrap()
+    }
+
+    #[trace("FR-236-AC-3", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn admitted_compared_constraints_preserve_original_order_and_cumulative_funding() {
+        let guards = [
+            vec![
+                part(vec![constraint(2, 3), constraint(0, 1)]),
+                part(vec![constraint(1, 2)]),
+            ],
+            vec![part(vec![constraint(3, 4)])],
+        ];
+        let invariant = [constraint(4, 5)];
+        let legacy = infallible(collect_constraints(
+            guards.iter().map(Vec::as_slice),
+            std::iter::once(invariant.as_slice()),
+            &mut LegacyFunding,
+        ));
+        let cancel = Cancel::new();
+        let mut budget = Admission::default();
+        let actual = collect_constraints(
+            guards.iter().map(Vec::as_slice),
+            std::iter::once(invariant.as_slice()),
+            &mut CallerFunding {
+                budget: &mut budget,
+                cancel: &cancel,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            actual
+                .iter()
+                .map(|constraint| constraint.clock().index())
+                .collect::<Vec<_>>(),
+            vec![2, 0, 1, 3, 4]
+        );
+        assert_eq!(actual, legacy);
+        assert!(
+            std::ptr::eq(actual[0], &guards[0][0].clocks()[0]),
+            "constraints borrow the original source atom"
+        );
+        let first_storage = budget.storage;
+        let first_work = budget.work;
+        assert!(first_storage > 0 && first_work > 0);
+        collect_constraints(
+            guards.iter().map(Vec::as_slice),
+            std::iter::once(invariant.as_slice()),
+            &mut CallerFunding {
+                budget: &mut budget,
+                cancel: &cancel,
+            },
+        )
+        .unwrap();
+        assert_eq!(budget.storage, first_storage * 2);
+        assert_eq!(budget.work, first_work * 2);
+        assert_eq!(
+            budget.integers, 0,
+            "enumeration borrows bounds without rendering or cloning their scalar values"
+        );
+        let mut denied = Admission {
+            storage_limit: 0,
+            ..Admission::default()
+        };
+        assert_eq!(
+            collect_constraints(
+                guards.iter().map(Vec::as_slice),
+                std::iter::once(invariant.as_slice()),
+                &mut CallerFunding {
+                    budget: &mut denied,
+                    cancel: &cancel
+                }
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert_eq!(denied.denial, Some(Denial::Storage));
+        assert_eq!(denied.storage, 0);
+    }
+
+    fn shape(ordered: bool) -> fsl_semantics::check::CollectionShape {
+        fsl_semantics::check::CollectionShape {
+            ordered,
+            unique: !ordered,
+            min: 0,
+            max: Some(8),
+            map: false,
+        }
+    }
+    fn clock_path(collection: &str, ordered: bool) -> Vec<PlaceStep> {
+        vec![
+            PlaceStep::Field(collection.into()),
+            PlaceStep::Slot(shape(ordered)),
+            PlaceStep::Union("active".into()),
+            PlaceStep::Field("x".into()),
+            PlaceStep::Slot(shape(ordered)),
+        ]
+    }
+    fn carried(field: &str) -> Written {
+        Written::Field {
+            field: field.into(),
+            pre: true,
+        }
+    }
+
+    #[trace("FR-196-AC-20", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn admitted_carry_caps_share_the_conservative_original_relation_and_fixed_point() {
+        let clocks = [
+            clock_path("a", true),
+            clock_path("b", false),
+            clock_path("c", true),
+            clock_path("unrelated", true),
+        ];
+        let writes = [
+            ("b", carried("a")),
+            (
+                "c",
+                Written::Map {
+                    source: Box::new(Written::Filter(Box::new(carried("a")))),
+                    body: Box::new(Written::Literal {
+                        kind: filament_exact::CollectionKind::Sequence,
+                        occurrences: vec![
+                            Written::Fresh(Vec::new()),
+                            Written::Element("e".into()),
+                            Written::Convert(Box::new(carried("b"))),
+                            carried("a"),
+                        ],
+                    }),
+                },
+            ),
+        ];
+        let clock_rows = || {
+            clocks
+                .iter()
+                .enumerate()
+                .map(|(index, path)| (index, path.as_slice()))
+        };
+        let legacy = infallible(carry_moves(
+            clock_rows,
+            std::iter::once(writes.iter().map(|(field, written)| (*field, written))),
+            &mut LegacyFunding,
+        ));
+        let cancel = Cancel::new();
+        let mut budget = Admission::default();
+        let moves = carry_moves(
+            clock_rows,
+            std::iter::once(writes.iter().map(|(field, written)| (*field, written))),
+            &mut CallerFunding {
+                budget: &mut budget,
+                cancel: &cancel,
+            },
+        )
+        .unwrap();
+        assert_eq!(moves, vec![(1, 0), (2, 0), (2, 1), (2, 0)]);
+        assert_eq!(moves,legacy,"duplicate reads and differing collection shapes retain the original conservative edges");
+        let mut caps = [0_u64, 1, 9, 2];
+        let mut legacy_caps = caps;
+        infallible(raise_caps(&mut legacy_caps, &legacy, &mut LegacyFunding));
+        raise_caps(
+            &mut caps,
+            &moves,
+            &mut CallerFunding {
+                budget: &mut budget,
+                cancel: &cancel,
+            },
+        )
+        .unwrap();
+        assert_eq!(caps, [9, 9, 9, 2]);
+        assert_eq!(caps, legacy_caps);
+        let before = budget.storage;
+        raise_caps(
+            &mut caps,
+            &moves,
+            &mut CallerFunding {
+                budget: &mut budget,
+                cancel: &cancel,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            budget.storage, before,
+            "u64 closure copies require no guessed generic Clone allocation"
+        );
+        assert_eq!(budget.integers, 0);
+        let mut read = Vec::new();
+        fields_read_in(
+            &writes[1].1,
+            &mut read,
+            &mut CallerFunding {
+                budget: &mut budget,
+                cancel: &cancel,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            read,
+            vec!["a", "b", "a"],
+            "fresh/element nodes carry no receiver field, and source precedes body"
+        );
+    }
+
+    #[trace("FR-196-AC-20", "FR-236-AC-3", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn native_source_walk_and_cap_closure_stop_before_unpaid_work_with_original_cancellation() {
+        let cancel = Cancel::new();
+        let paths = [clock_path("a", true), clock_path("b", true)];
+        let write = carried("a");
+        let clocks = || {
+            paths
+                .iter()
+                .enumerate()
+                .map(|(index, path)| (index, path.as_slice()))
+        };
+        let mut denied = Admission {
+            work_limit: 0,
+            ..Admission::default()
+        };
+        assert_eq!(
+            carry_moves(
+                clocks,
+                std::iter::once(std::iter::once(("b", &write))),
+                &mut CallerFunding {
+                    budget: &mut denied,
+                    cancel: &cancel
+                }
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert_eq!(denied.denial, Some(Denial::Work));
+        assert_eq!(denied.storage, 0);
+        let mut caps = [0_u64, 7];
+        let mut denied = Admission {
+            work_limit: 2,
+            ..Admission::default()
+        };
+        assert_eq!(
+            raise_caps(
+                &mut caps,
+                &[(1, 0)],
+                &mut CallerFunding {
+                    budget: &mut denied,
+                    cancel: &cancel
+                }
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert_eq!(
+            caps,
+            [0, 7],
+            "the copy is refused before mutating an unpaid source cap"
+        );
+        let cancelled = Cancel::new();
+        cancelled.cancel(filament_exact::CancelCause::Deadline);
+        assert_eq!(
+            raise_caps(
+                &mut caps,
+                &[(1, 0)],
+                &mut CallerFunding {
+                    budget: &mut Admission::default(),
+                    cancel: &cancelled
+                }
+            ),
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        );
+        let cancelled = Cancel::new();
+        let mut budget = Admission {
+            cancel_after_storage: Some(cancelled.clone()),
+            ..Admission::default()
+        };
+        assert_eq!(
+            carry_moves(
+                clocks,
+                std::iter::once(std::iter::once(("b", &write))),
+                &mut CallerFunding {
+                    budget: &mut budget,
+                    cancel: &cancelled
+                }
+            ),
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
+        );
+        let guards = [vec![part(vec![constraint(0, 1)])]];
+        let mut denied = Admission {
+            work_limit: 0,
+            ..Admission::default()
+        };
+        assert_eq!(
+            collect_constraints(
+                guards.iter().map(Vec::as_slice),
+                std::iter::empty(),
+                &mut CallerFunding {
+                    budget: &mut denied,
+                    cancel: &cancel
+                }
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert_eq!(denied.storage, 0);
+    }
+
+    #[trace("FR-196-AC-20", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn native_carry_path_names_are_funded_before_utf8_comparison() {
+        let cancel = Cancel::new();
+        let mut denied = Admission {
+            work_limit: 4,
+            ..Admission::default()
+        };
+        let path = [PlaceStep::Field("λ".into())];
+        assert_eq!(
+            same_place(
+                &path,
+                &path,
+                &mut CallerFunding {
+                    budget: &mut denied,
+                    cancel: &cancel
+                }
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert_eq!(
+            denied.work, 2,
+            "length and pair visits precede the denied three-byte comparison bound"
+        );
+        assert_eq!(denied.denial, Some(Denial::Work));
+        assert_eq!(denied.storage, 0);
+        let mut admitted = Admission::default();
+        assert!(same_place(
+            &[PlaceStep::Slot(shape(true))],
+            &[PlaceStep::Slot(shape(false))],
+            &mut CallerFunding {
+                budget: &mut admitted,
+                cancel: &cancel
+            }
+        )
+        .unwrap());
+        assert!(!same_place(
+            &[PlaceStep::Field("x".into())],
+            &[PlaceStep::Union("x".into())],
+            &mut CallerFunding {
+                budget: &mut admitted,
+                cancel: &cancel
+            }
+        )
+        .unwrap());
+    }
 
     fn exact(value: i64) -> Rational {
         Rational::from_integer(Integer::from(value))
@@ -732,5 +1623,119 @@ mod tests {
         assert!(DelayInterval::of(&exact(4), ClockOp::Equal, &exact(3))
             .meet(&DelayInterval::all())
             .is_empty());
+    }
+}
+
+#[cfg(test)]
+mod fields_read_tests {
+    use super::{fields_read, Written};
+    use filament_exact::CollectionKind;
+    use ix_trace_rs::trace;
+
+    /// The recursive body [`fields_read`] replaced.
+    fn recursive<'w>(written: &'w Written, read: &mut Vec<&'w str>) {
+        match written {
+            Written::Field { field, .. } => read.push(field),
+            Written::Element(_) | Written::Fresh(_) => {}
+            Written::Literal { occurrences, .. } => {
+                for occurrence in occurrences {
+                    recursive(occurrence, read);
+                }
+            }
+            Written::Filter(source) | Written::Flatten(source) | Written::Convert(source) => {
+                recursive(source, read);
+            }
+            Written::Map { source, body } => {
+                recursive(source, read);
+                recursive(body, read);
+            }
+        }
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % bound
+        }
+    }
+
+    fn random(rng: &mut Rng, depth: usize) -> Written {
+        let choice = if depth == 0 {
+            rng.below(3)
+        } else {
+            rng.below(8)
+        };
+        let inner = |rng: &mut Rng| Box::new(random(rng, depth.saturating_sub(1)));
+        match choice {
+            0 => Written::Field {
+                field: format!("f{}", rng.below(9)),
+                pre: rng.below(2) == 0,
+            },
+            1 => Written::Element("e".to_owned()),
+            2 => Written::Fresh(Vec::new()),
+            3 => Written::Literal {
+                kind: CollectionKind::Sequence,
+                occurrences: (0..rng.below(4)).map(|_| random(rng, depth - 1)).collect(),
+            },
+            4 => Written::Filter(inner(rng)),
+            5 => Written::Flatten(inner(rng)),
+            6 => Written::Convert(inner(rng)),
+            _ => Written::Map {
+                source: inner(rng),
+                body: inner(rng),
+            },
+        }
+    }
+
+    /// The fields read, in order, equal the recursive body's on random
+    /// writes.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn fields_read_matches_the_recursive_body() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for _ in 0..2000 {
+            let depth = 1 + usize::try_from(rng.below(7)).expect("small");
+            let written = random(&mut rng, depth);
+            let (mut expected, mut actual) = (Vec::new(), Vec::new());
+            recursive(&written, &mut expected);
+            fields_read(&written, &mut actual);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    /// A field under 100,000 nested `flatten`s and `map` sources is read on a
+    /// 512 KiB stack; `Written` drops without recursion, so the test leaves
+    /// it to drop at the end.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn fields_read_takes_a_100000_deep_write_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut written = Written::Field {
+                    field: "deep".to_owned(),
+                    pre: true,
+                };
+                for level in 0..100_000 {
+                    written = if level % 2 == 0 {
+                        Written::Flatten(Box::new(written))
+                    } else {
+                        Written::Map {
+                            source: Box::new(written),
+                            body: Box::new(Written::Element("e".to_owned())),
+                        }
+                    };
+                }
+                let mut read = Vec::new();
+                fields_read(&written, &mut read);
+                assert_eq!(read, ["deep"]);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("no stack overflow on a 512 KiB stack");
     }
 }

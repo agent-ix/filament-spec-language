@@ -3,7 +3,7 @@
 //! (ADR-011 §7.3 X-2).
 //!
 //! Module order, per ADR-011 §6.1's F row: [`backend`] < [`json_number`] < [`serde_object`] <
-//! [`setting`] < [`wire_format`] < [`source`] (with
+//! [`setting`] < [`budget`] < [`wire_format`] < [`source`] (with
 //! [`source_map`]) < [`selection`] < [`bound`] < [`diagnostic`]. Every module here depends only on
 //! `filament-exact` (K) and external crates -- no module imports the FSL root
 //! crate or a SEAM module (ADR-011 §6.1's leaf-of-FSL-workspace rule for
@@ -22,18 +22,21 @@ extern crate alloc;
 
 pub mod backend;
 pub mod bound;
+#[cfg(target_has_atomic = "64")]
+pub mod budget;
 pub mod canonical_json;
+pub mod consequent;
 pub mod diagnostic;
 pub mod identity_limits;
 pub mod intake_limits;
 pub mod json_number;
-pub mod memory;
 mod node_identity;
 pub mod node_wire;
 pub mod reduction;
 pub mod request_index;
 pub mod scalar_wire;
 pub mod selection;
+pub mod semantic_incomplete;
 pub mod serde_object;
 pub mod setting;
 pub mod source;
@@ -42,6 +45,7 @@ pub mod source_map;
 /// to, which targets without them (such as `thumbv7em-none-eabi`) cannot hold.
 #[cfg(target_has_atomic = "64")]
 pub mod tally;
+pub mod walk;
 pub mod wire_format;
 pub mod witness;
 
@@ -63,13 +67,12 @@ pub const CATALOG_PAIRS: &[diagnostic::CatalogCode] = &[
     diagnostic::CatalogCode::new("stage_limit_exceeded", "rational-bits-exceeded"),
     diagnostic::CatalogCode::new("wrong_snapshot", "wrong-anchor"),
 ];
-pub use identity_limits::{IdentityLimits, DEFAULT_IDENTITY_INPUT_BYTES};
 pub use intake_limits::{IntakeLimits, DEFAULT_INTAKE_INPUT_BYTES, DEFAULT_SEQUENCE_MAXIMUM};
-pub use memory::MemoryModelName;
 pub use reduction::ReductionKind;
 pub use request_index::RequestIndex;
 pub use setting::{
-    AccountingSetting, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
+    AccountingSetting, CountKind, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
+    DEFAULT_I2_READ_STORAGE_BYTES,
 };
 pub use source::{
     LocatedSpan, Position, Source, SourceCoordinates, SourceIdentity, SourceLabel, SourcePoint,

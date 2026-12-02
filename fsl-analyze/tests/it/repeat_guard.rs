@@ -3,19 +3,19 @@
 //! reads a body binder would require post-test semantics, which the current
 //! checked-package writer refuses explicitly.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::memory::MemoryModelName;
 use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{MemorySelection, ProtocolSystem, StepKind, Tso};
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::MemoryModelName;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
-use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::litmus::{attempt, contracts, field, package, protocol, Documents};
-use crate::weak_memory::select;
+use crate::weak_memory_support::select;
 
 const PRETEST_CLAIM: &str = "temporal NoLoad using t0 over (k: M::Core) clock \"model-steps\" \
     on origin { always holds(k.r1 = 3) }\n";
@@ -106,6 +106,8 @@ fn a_guard_over_an_entry_binder_is_pre_test_and_skips_the_body() {
     let fixture = Fixture::entry_guard();
     let outcome = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: fixture.subject(),

@@ -23,8 +23,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, analyze_with_providers, assert_no_nested_node_ids, counter_snapshot, label,
-    package_selection, request_members, Workspace,
+    analyze, analyze_with_providers, assert_no_nested_node_ids, counter_snapshot, decoded_state,
+    label, package_selection, request_members, Workspace,
 };
 use crate::counter::{clause_text, document};
 
@@ -1059,10 +1059,20 @@ fn a_refuted_premise_keeps_its_own_record() {
     // The counterexample ends in a state with `value = 3`.
     let value =
         |state: &str| format!(r#""name":"value","value":{{"type":"integer","value":"{state}"}}"#);
-    let counterexample = capped["counterexample"].to_string();
-    let last = counterexample.rfind(r#""name":"value""#).expect("a value");
+    let steps = |part: &str| {
+        capped["counterexample"][part]
+            .as_array()
+            .into_iter()
+            .flatten()
+    };
+    let last = steps("prefix")
+        .chain(steps("loop"))
+        .last()
+        .expect("a last step");
     assert!(
-        counterexample[last..].starts_with(&value("3")),
+        decoded_state(&last["post_state"])
+            .to_string()
+            .contains(&value("3")),
         "the final state holds value = 3: {capped}"
     );
     assert_eq!(run.exit, 21, "{document}");
@@ -1295,6 +1305,60 @@ fn a_declared_interface_mismatch_the_provider_names_refutes_the_composition() {
     assert_eq!(run.exit, 10, "{document}");
 }
 
+/// FR-1044-AC-14, FR-940-AC-64: the package route independently recomputes
+/// the declared interface mismatch and admits the same provider witness as
+/// the source route, using only the byte-read handoff after source removal.
+#[trace("FR-1044-AC-14", "FR-940-AC-64")]
+#[test]
+fn a_package_provider_mismatch_matches_the_source_route() {
+    let ws = Workspace::new("compose-ac14-package-parity");
+    let path = request_for(
+        &ws,
+        &system(),
+        BOUNDED,
+        Some(json!([provided("SysAbsent"), provided("Sys")])),
+    );
+    let handoff = package_handoff(&ws, &path);
+
+    let source_seen = Seen::default();
+    let by_source = analyze_with_providers(
+        &path,
+        vec![composition_provider(
+            &source_seen,
+            mismatch_answer(|found| found),
+        )],
+    );
+    let package_seen = Seen::default();
+    std::fs::remove_file(ws.path("program.fsl")).expect("the unit source is removed");
+    let by_package = analyze_with_providers(
+        &handoff,
+        vec![composition_provider(
+            &package_seen,
+            mismatch_answer(|found| found),
+        )],
+    );
+
+    let source_document = by_source.document();
+    let package_document = by_package.document();
+    assert_eq!(package_document["items"], source_document["items"]);
+    assert_eq!(by_package.exit, by_source.exit);
+    assert_eq!(
+        label(&package_document["items"][0]),
+        "refuted",
+        "{package_document}"
+    );
+    assert_eq!(
+        package_document["items"][0]["counterexample"]["counterexample"]["type"],
+        "interface-mismatch",
+        "{package_document}"
+    );
+    assert_eq!(
+        package_seen.lock().expect("provider calls").as_slice(),
+        source_seen.lock().expect("provider calls").as_slice(),
+        "both routes send the same provider request"
+    );
+}
+
 /// FR-1044-AC-14, the recomputation seam: `SysMixed` has `weaker` at slot 3
 /// and `absent` at slot 4, and FSpec FR-492's reason-major order names the
 /// `absent` one. A provider's `weaker` witness at slot 3 is refused, and its
@@ -1493,32 +1557,6 @@ fn package_handoff(ws: &Workspace, path: &std::path::Path) -> PathBuf {
     )
 }
 
-/// Asserts the public `package` handoff of a composition unit is settled
-/// whole as unsupported, exit 21, with no item: the well-formed request meets
-/// a family the package route cannot read yet, typed
-/// `unsupported_construct`/`not-yet-implemented`, whose message names the
-/// family at `detail`. Nothing settles, so the package route's own
-/// resolution of a composition is not exercised (QSL-2739: package-consumer
-/// API).
-fn assert_package_pending(run: &crate::analyze_cli_support::Run, detail: &str) {
-    let document = run.document();
-    let diagnostics = document["diagnostics"].as_array().expect("diagnostics");
-    assert_eq!(run.exit, 21, "{document}");
-    assert_eq!(document["category"], "unsupported", "{document}");
-    assert_eq!(document["items"], json!([]), "{document}");
-    assert!(document["last_stage"].is_null(), "{document}");
-    assert_eq!(diagnostics.len(), 1, "{document}");
-    let diagnostic = &diagnostics[0];
-    assert_eq!(diagnostic["code"], "unsupported_construct", "{diagnostic}");
-    assert_eq!(diagnostic["cause"], "not-yet-implemented", "{diagnostic}");
-    assert!(
-        diagnostic["message"]
-            .as_str()
-            .is_some_and(|message| message.contains(detail)),
-        "{diagnostic}"
-    );
-}
-
 /// FR-1044-AC-10, FR-940: a `package` handoff of a unit with composition
 /// declarations, requested with no `items`, writes the source request's
 /// items, records and exit: every composition not under `assume-guarantee`
@@ -1542,25 +1580,120 @@ fn the_package_default_items_settle_every_composition_as_the_source_does() {
     assert_eq!(by_package.exit, by_source.exit);
 }
 
-/// FR-940: the package route has no path yet for an explicit item naming a
-/// composition (QSL-2917): an authenticated named composition names the
-/// missing owning-work permission; an unresolved name
-/// remains an unnamed claim. Neither selection settles `unknown-claim`.
+/// FR-940-AC-64: an explicit package item naming a composition has the same
+/// ordered outcomes as the source route and is independent of retained source
+/// bytes.
+#[trace("FR-940-AC-64", "FR-1044-AC-1")]
 #[test]
-fn a_package_item_naming_a_composition_is_refused() {
-    // Each compile writes its own handoff directory, so each name gets its
-    // own workspace.
-    for (name, detail) in [
-        ("Sys", "items[0] composition owning execution is pending missing native before-work permission"),
-        ("Typo", "items[0] names the unnamed-claim family, which has no package form yet"),
-    ] {
-        let ws = Workspace::new(&format!("compose-package-named-{name}"));
-        let path = request_for(&ws, &system(), BOUNDED, Some(json!([composition(name)])));
-        assert_package_pending(
-            &analyze(&package_handoff(&ws, &path)),
-            detail,
-        );
-    }
+fn an_explicit_package_composition_matches_the_source_after_source_removal() {
+    let ws = Workspace::new("compose-package-named");
+    let path = request_for(
+        &ws,
+        &system(),
+        BOUNDED,
+        Some(json!([composition("Sys"), {"claim": "Local"}])),
+    );
+    let handoff = package_handoff(&ws, &path);
+    let by_source = analyze(&path);
+    assert_eq!(label(&by_source.document()["items"][0]), "unsupported");
+    assert_eq!(
+        by_source.document()["items"][0]["request"]["kind"],
+        "composition"
+    );
+    assert_eq!(
+        roles(&by_source.document()["items"][0]),
+        ["component-guarantee"; 2]
+    );
+    assert_eq!(
+        by_source.document()["items"][0]["request"]["assumptions"],
+        json!([[], []])
+    );
+    assert_eq!(by_source.document()["items"][1]["claim_name"], "Local");
+    assert_eq!(by_source.document()["items"][2]["claim_name"], "Bounded");
+    assert_eq!(by_source.document()["items"][3]["claim_name"], "Capped");
+
+    std::fs::remove_file(ws.path("program.fsl")).expect("the unit source is removed");
+    std::fs::remove_dir_all(ws.path("handoff/sources"))
+        .expect("the handoff source directory is removed");
+    let by_package = analyze(&handoff);
+    assert_eq!(
+        by_package.document()["items"],
+        by_source.document()["items"]
+    );
+    assert_eq!(by_package.exit, by_source.exit);
+}
+
+/// FR-940-AC-64: the package route preserves the source route's distinct
+/// unknown-name and inapplicable-kind results while settling its sibling.
+#[trace("FR-940-AC-64", "FR-1044-AC-3")]
+#[test]
+fn package_composition_name_refusals_match_the_source() {
+    let ws = Workspace::new("compose-package-name-refusals");
+    let path = request_for(
+        &ws,
+        &system(),
+        BOUNDED,
+        Some(json!([
+            composition("Typo"),
+            {"claim": "Local", "kind": "composition"},
+            composition("Sys")
+        ])),
+    );
+    let handoff = package_handoff(&ws, &path);
+    let by_source = analyze(&path);
+    let by_package = analyze(&handoff);
+    assert_eq!(
+        by_package.document()["items"],
+        by_source.document()["items"]
+    );
+    assert_eq!(by_package.exit, by_source.exit);
+    let package_document = by_package.document();
+    let items = package_document["items"].as_array().expect("items");
+    assert_eq!(cause(&items[0]), "unknown-claim", "{}", items[0]);
+    assert_eq!(cause(&items[1]), "inapplicable-kind", "{}", items[1]);
+    assert_eq!(label(&items[2]), "unsupported", "{}", items[2]);
+    assert!(items.iter().any(|item| item["claim_name"] == "Bounded"));
+    assert!(items.iter().any(|item| item["claim_name"] == "Capped"));
+}
+
+/// FR-940-AC-64: both routes negotiate the same typed composition request
+/// with a registered provider and settle its validated unknown answer.
+#[trace("FR-940-AC-64", "FR-1044-AC-3")]
+#[test]
+fn a_package_named_composition_uses_the_same_provider_request() {
+    let ws = Workspace::new("compose-package-named-provider");
+    let path = request_for(&ws, &system(), BOUNDED, Some(json!([provided("Sys")])));
+    let handoff = package_handoff(&ws, &path);
+    let by_source_seen = Seen::default();
+    let by_source = analyze_with_providers(
+        &path,
+        vec![composition_provider(
+            &by_source_seen,
+            fixed(ProviderVerdict::Unknown),
+        )],
+    );
+    let by_package_seen = Seen::default();
+    let by_package = analyze_with_providers(
+        &handoff,
+        vec![composition_provider(
+            &by_package_seen,
+            fixed(ProviderVerdict::Unknown),
+        )],
+    );
+    let source_calls = by_source_seen.lock().expect("provider calls").clone();
+    let package_calls = by_package_seen.lock().expect("provider calls").clone();
+    assert_eq!(source_calls.len(), 1, "the source route dispatches once");
+    assert_eq!(package_calls.len(), 1, "the package route dispatches once");
+    assert_eq!(
+        package_calls, source_calls,
+        "both routes send the same request"
+    );
+    assert_eq!(
+        by_package.document()["items"],
+        by_source.document()["items"]
+    );
+    assert_eq!(by_package.exit, by_source.exit);
+    assert_eq!(label(&by_package.document()["items"][0]), "inconclusive");
 }
 
 /// FR-940: a name the package carries a row for still resolves beside a composition; only the unresolved names are

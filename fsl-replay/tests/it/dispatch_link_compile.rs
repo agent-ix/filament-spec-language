@@ -402,7 +402,9 @@ fn execution_point_refuses_unknown_clause_keys_and_mismatched_operation_names() 
         CompileRefusal::Check { refusals, region } => {
             assert!(matches!(
                 refusals[0].cause.as_ref(),
-                CheckCause::ExecutionPointBinding(_)
+                CheckCause::ExecutionPointBinding(
+                    fsl_semantics::check::ExecutionPointRefusal::OperationMismatch
+                )
             ));
             let source = unit(&document, declaration).0;
             let name_start = source.find("Before").unwrap() as u64;
@@ -731,17 +733,36 @@ fn a_candidates_precondition_is_the_units_pre_clauses_not_the_domain_requires() 
     let mut size = query("ConfigVersion", "size", &[], None);
     let mut sub_size = query("Sub", "size", &[], Some("ConfigVersion"));
     for operation in [&mut size, &mut sub_size] {
-        let clause = json!({
-            "language": "quire",
-            "text": "false",
-            "origin": operation["origin"].clone(),
-        });
-        operation["pre"] = json!([clause]);
+        operation["pre"] = json!(["sizeRequires"]);
     }
     let document = package(
         vec![size, query("ConfigVersion", "probe", &[], None)],
         &[("Sub", "ConfigVersion", vec![sub_size])],
     );
+    // FR-103: each owning type declares the clause its operation's `pre` names.
+    let mut envelope: Value = serde_json::from_slice(&document).expect("the package parses");
+    for name in ["ConfigVersion", "Sub"] {
+        let owner = format!("ix://{PACKAGE}/{name}");
+        let identity = format!("{owner}/sizeRequires");
+        let node = envelope["types"]
+            .as_array_mut()
+            .expect("types")
+            .iter_mut()
+            .find(|node| node["identity"] == owner)
+            .expect("the owning type is declared");
+        node["clauses"] = json!([{
+            "identity": identity,
+            "clauseId": "sizeRequires",
+            "language": "quire",
+            "text": "false",
+            "origin": {"generated": {
+                "generatorIdentity": identity,
+                "generatorVersion": "1.0.0",
+                "inputIdentities": [identity],
+            }},
+        }]);
+    }
+    let document = serde_json::to_vec(&envelope).expect("valid JSON");
     let declarations = "body sizeA using v on Config::ConfigVersion::size() { 1 }\n\
          body sizeB using v on Config::Sub::size() { 2 }\n\
          pre preA1 using v on Config::ConfigVersion::size { true }\n\
@@ -1343,6 +1364,25 @@ fn run_pre(
     name: &str,
     receiver: EffectiveId,
 ) -> (FamilyOutcome<Quire>, u64) {
+    let observations = pre_observations(checked, name, receiver);
+    let mut meter = Meter::new(fsl_replay::spine::default_accounting(1_000_000));
+    let evaluation = checked
+        .package()
+        .evaluate_clause(
+            &QualifiedName::unqualified(name).unwrap(),
+            &observations,
+            &mut meter,
+        )
+        .unwrap_or_else(|failure| panic!("{name} evaluates, got {failure:?}"))
+        .evaluation;
+    (evaluation.outcome, meter.consumed(LimitKind::WorkUnits))
+}
+
+fn pre_observations(
+    checked: &CheckedUnit,
+    name: &str,
+    receiver: EffectiveId,
+) -> AdmittedObservations {
     let package = checked.package();
     let graph = package.graph();
     let clause = graph.state_clause(name).expect("the clause");
@@ -1364,7 +1404,7 @@ fn run_pre(
         )
         .expect("a closed environment"),
     );
-    let observations = AdmittedObservations {
+    AdmittedObservations {
         usage: AdmissionUsage::default(),
         clause: clause.identity(),
         current: None,
@@ -1389,17 +1429,69 @@ fn run_pre(
         result: None,
         created: Vec::new(),
         deleted: Vec::new(),
-    };
-    let mut meter = Meter::new(fsl_replay::spine::default_accounting(1_000_000));
-    let evaluation = package
-        .evaluate_clause(
-            &QualifiedName::unqualified(name).unwrap(),
+    }
+}
+
+#[trace("TC-1269", "FR-107-AC-22", "FR-107-AC-23", "FR-109-AC-16")]
+#[test]
+fn observed_dispatch_records_the_actual_effective_precondition_and_body() {
+    use fsl_eval::value::{ConsequentContextKind, ConsequentObservationLimits, ConsequentState};
+    let document = package(
+        vec![
+            query("ConfigVersion", "size", &[], None),
+            query("ConfigVersion", "probe", &[], None),
+        ],
+        &[],
+    );
+    let declarations = "body sizeA using v on Config::ConfigVersion::size() { if true implies true then 1 else 0 }\npre before using v on Config::ConfigVersion::size { false implies true }\npre c using v on Config::ConfigVersion::probe { self.size() > 0 }\n";
+    let checked = compiled(&document, declarations, SpineLimits::default());
+    let receiver = checked
+        .package()
+        .graph()
+        .state_clause("c")
+        .unwrap()
+        .context();
+    let (ordinary, work) = run_pre(&checked, "c", receiver.clone());
+    assert!(matches!(
+        ordinary,
+        FamilyOutcome::Evaluated(Outcome::Completed(Quire::Boolean(true)))
+    ));
+    let observations = pre_observations(&checked, "c", receiver);
+    let mut meter = Meter::new(spine::default_accounting(1_000_000));
+    let observed = checked
+        .package()
+        .evaluate_clause_observed(
+            &QualifiedName::unqualified("c").unwrap(),
             &observations,
             &mut meter,
+            ConsequentObservationLimits {
+                retained_bytes: 1_000_000,
+                work_units: 100_000,
+            },
         )
-        .unwrap_or_else(|failure| panic!("{name} evaluates, got {failure:?}"))
-        .evaluation;
-    (evaluation.outcome, meter.consumed(LimitKind::WorkUnits))
+        .expect("observed native dispatch");
+    assert!(matches!(
+        observed.evaluation.outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Quire::Boolean(true)))
+    ));
+    assert_eq!(meter.consumed(LimitKind::WorkUnits), work);
+    let observation = observed.consequent_observation().unwrap();
+    let events = observation.events().expect("complete native observation");
+    assert_eq!(
+        events.iter().map(|event| event.state).collect::<Vec<_>>(),
+        [ConsequentState::Skipped, ConsequentState::Entered]
+    );
+    assert_ne!(events[0].context, events[1].context);
+    for event in events {
+        let context =
+            &observation.contexts()[event.context.expect("actual dispatched body context")];
+        assert!(matches!(&context.kind, ConsequentContextKind::Call { .. }));
+        assert!(checked
+            .package()
+            .graph()
+            .occurrence_region(event.implication.node().clone(), event.implication.origin())
+            .is_some());
+    }
 }
 
 /// [`run_pre`]'s completed Boolean.
@@ -1550,6 +1642,18 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
         &emitted,
         &models,
         fsl_replay::CallerLimits::default(),
+        fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "a1".to_owned(),
+        },
+        fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "a1".to_owned(),
+        },
     );
     let graph = checked.package().graph();
     let (synthesized, inc): (Vec<_>, Vec<_>) = graph

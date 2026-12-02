@@ -5,6 +5,8 @@
 //! hand-written Alethe refutations of its queries; and FR-146's settlement of
 //! the per-step simulation records and the safety half from them (TC-551).
 
+mod false_claim;
+
 use filament_exact::Cancel;
 use fsl_eval::smt::{
     RefinementCertificateRequest, RefinementQueryKind, Refusal, SmtEncodingRefusal,
@@ -23,7 +25,7 @@ use crate::refinement_fixture::{
     cas_refines_counter, cas_refines_counter_add, mutated, Variant, World,
 };
 use crate::refinement_proofs::{
-    assertions, certificate, encode, operands, part, row_of, with_request,
+    assertions, certificate, encode, operands, part, row_of, smt_request, with_request,
 };
 
 fn check(
@@ -31,7 +33,7 @@ fn check(
     certificate: &RefinementSmtCertificate,
 ) -> Result<SmtProofCheck, CertificateRejection> {
     check_refinement_smt_proof(
-        request,
+        &smt_request(request),
         certificate,
         &CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -290,7 +292,12 @@ fn a_refinement_check_stops_at_its_byte_budget() {
         }));
         for _ in 0..2 {
             assert_eq!(
-                check_refinement_smt_proof(request, &certificate, &limits, &Cancel::new()),
+                check_refinement_smt_proof(
+                    &smt_request(request),
+                    &certificate,
+                    &limits,
+                    &Cancel::new()
+                ),
                 stopped
             );
         }
@@ -298,7 +305,7 @@ fn a_refinement_check_stops_at_its_byte_budget() {
         cancel.cancel(filament_exact::CancelCause::Requested);
         assert_eq!(
             check_refinement_smt_proof(
-                request,
+                &smt_request(request),
                 &certificate,
                 &CertificateCheckLimits::default(),
                 &cancel
@@ -330,7 +337,7 @@ fn polynomial_normalization_stops_at_the_certificate_edge_budget() {
                 max_certificate_edges,
                 ..CertificateCheckLimits::default()
             };
-            check_refinement_smt_proof(request, &certificate, &limits, &Cancel::new())
+            check_refinement_smt_proof(&smt_request(request), &certificate, &limits, &Cancel::new())
         };
         assert_eq!(verified(full_budget), Ok(SmtProofCheck::Verified));
 
@@ -639,7 +646,8 @@ fn step_records_are_certified_only_by_a_verified_certificate() {
             (Some(&valid), Certification::Certified),
             (None, Certification::Uncertified),
         ] {
-            let checked = certify_step_records(request, certificate, 7, &limits, &cancel);
+            let checked =
+                certify_step_records(&smt_request(request), certificate, 7, &limits, &cancel);
             let settled = settle_step_records(&holds, &checked, &[], no_replay);
             assert_eq!(values(&settled), vec![proved(certification); 8]);
             assert!(settled
@@ -657,7 +665,7 @@ fn step_records_are_certified_only_by_a_verified_certificate() {
         let mut unencodable = certificate(request, 8);
         unencodable.steps[bump] = part("anything".to_owned(), "(not a proof".to_owned());
         let checked = certify_step_records(
-            request,
+            &smt_request(request),
             Some(&unencodable),
             8,
             &CertificateCheckLimits::default(),
@@ -979,7 +987,7 @@ fn a_refused_initial_query_rejects_the_initial_record() {
                 .collect(),
         };
         let checked = certify_step_records(
-            request,
+            &smt_request(request),
             Some(&certificate),
             7,
             &CertificateCheckLimits::default(),

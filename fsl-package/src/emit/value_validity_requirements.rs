@@ -10,15 +10,16 @@ use filament_contract_model::{
     RequirementExtent, RequirementItemRow, RequirementRecord as WireRecord, ValueValidityRecord,
 };
 use filament_exact::{NodeKey, PathSegment};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::StructuralIds;
-use fsl_semantics::check::{Capability, CheckedGraph, NodeTag, RequirementRecord};
+use fsl_semantics::check::{Capability, NodeTag, RequirementRecord};
 use fsl_semantics::family::ClaimExtent;
+use fsl_semantics::CheckedGraph;
 
 use super::{
-    EmitRefusal, GRAPH_V2, OmissionCause, OmittedNode, admitted_key, body_reference_targets,
-    checked_literal_json, checked_occurrence, claim_aggregate, claim_binding, claim_literal,
-    encoding, node_id, push_scalar_type, source_artifact,
+    body_reference_targets, checked_literal_json, checked_occurrence, claim_aggregate,
+    claim_binding, claim_literal, encoding, node_id, push_scalar_type, source_artifact,
+    EmitRefusal, OmissionCause, OmittedNode, GRAPH_V2,
 };
 
 mod frames;
@@ -99,8 +100,10 @@ fn record_names_of(
     let mut names = Vec::new();
     if let ClaimExtent::Unbounded(domains) = source.requirements().extent() {
         names.extend(domains.iter().map(|(key, _)| match key {
-            fsl_foundation::bound::DomainKey::Node { node, .. } => node.clone(),
-            fsl_foundation::bound::DomainKey::Population { member_type, .. } => member_type.clone(),
+            filament_semantic_value::bound::DomainKey::Node { node, .. } => node.clone(),
+            filament_semantic_value::bound::DomainKey::Population { member_type, .. } => {
+                member_type.clone()
+            }
         }));
     }
     let mut owner = None;
@@ -281,7 +284,7 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
             operands.push(PathSegment::Text(domains.len().to_string()));
             for (domain, kind) in domains.iter() {
                 match domain {
-                    fsl_foundation::bound::DomainKey::Node { node, path } => {
+                    filament_semantic_value::bound::DomainKey::Node { node, path } => {
                         operands.push(PathSegment::Text("node".to_owned()));
                         operands.push(PathSegment::Node(node.clone()));
                         operands.push(PathSegment::Text(path.len().to_string()));
@@ -290,7 +293,7 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
                                 .map(|index| PathSegment::Text(index.to_string())),
                         );
                     }
-                    fsl_foundation::bound::DomainKey::Population {
+                    filament_semantic_value::bound::DomainKey::Population {
                         member_type,
                         ordinal,
                     } => {
@@ -562,7 +565,6 @@ pub(super) fn append(
     source_map: &mut Vec<CheckedSourceMapEntry>,
     regions: &impl Fn(&OccurrenceKey) -> Option<fsl_foundation::source::provenance::SourceRegion>,
     omitted: &Omitted,
-    meter: &mut super::OutputMeter,
 ) -> Result<Appended, EmitRefusal> {
     let mut records = HashMap::new();
     let mut operation_records = HashMap::new();
@@ -585,12 +587,12 @@ pub(super) fn append(
         });
     }
     let renumbering = if has_value_validity {
-        ordinals::renumber(ids, graph, nodes, source_map, omitted, meter)?
+        ordinals::renumber(ids, graph, nodes, source_map, omitted)?
     } else {
         ordinals::Renumbering::default()
     };
     let frames = if has_value_validity {
-        frames::derive(ids, graph, nodes, source_map, omitted, &renumbering, meter)?
+        frames::derive(ids, graph, nodes, source_map, omitted, &renumbering)?
     } else {
         frames::Frames::default()
     };
@@ -714,14 +716,14 @@ pub(super) fn append(
             .iter()
             .map(|key| node_id(ids, key))
             .collect::<Vec<_>>();
-        let mut objects = graph
+        let mut object_keys = graph
             .item_object_nodes(claim)
             .ok_or(EmitRefusal::SourceMapInvariant)?
             .map_err(|_| EmitRefusal::SourceMapInvariant)?
-            .iter()
-            .map(|key| node_id(ids, key))
+            .into_iter()
+            .map(|key| (node_id(ids, &key), key))
             .collect::<Vec<_>>();
-        objects.sort();
+        object_keys.sort_by(|(left, _), (right, _)| left.cmp(right));
         let mut operands = vec![
             PathSegment::Node(owner_key.clone()),
             PathSegment::Node(claim.node().clone()),
@@ -746,8 +748,10 @@ pub(super) fn append(
         operands.push(PathSegment::Text("roots".to_owned()));
         operands.extend(source.extent_roots().iter().cloned().map(PathSegment::Node));
         operands.push(PathSegment::Text("objects".to_owned()));
-        for object in &objects {
-            operands.push(PathSegment::Node(admitted_key(object)?));
+        let mut objects = Vec::with_capacity(object_keys.len());
+        for (object, key) in object_keys {
+            operands.push(PathSegment::Node(key));
+            objects.push(object);
         }
         let key = fsl_semantics::check::derived_node_key(
             graph.package_name(),
@@ -941,6 +945,10 @@ pub(super) fn rows(
             Capability::Composition => CapabilityKind::Composition,
             Capability::ProbabilisticSatisfaction => CapabilityKind::ProbabilisticSatisfaction,
             Capability::Schedulability => CapabilityKind::Schedulability,
+            // Not a seam: `Capability::applies_to_declaration` is the one
+            // the probe reports; the crates above this one must compile.
+            #[cfg(seam_probe)]
+            Capability::__SeamProbe => unreachable!("never constructed outside the probe build"),
         };
         let claim_id =
             emitted
@@ -974,7 +982,7 @@ pub(super) fn rows(
                     .iter()
                     .map(|(key, kind)| {
                         let key = match key {
-                            fsl_foundation::bound::DomainKey::Node { node, path } => {
+                            filament_semantic_value::bound::DomainKey::Node { node, path } => {
                                 DomainKey::Node {
                                     node: emitted
                                         .get(node)
@@ -983,7 +991,7 @@ pub(super) fn rows(
                                     path: path.clone(),
                                 }
                             }
-                            fsl_foundation::bound::DomainKey::Population {
+                            filament_semantic_value::bound::DomainKey::Population {
                                 member_type,
                                 ordinal,
                             } => DomainKey::Population {
@@ -1122,14 +1130,26 @@ pub(super) type CarriedRows = (
     Vec<RequirementItemRow>,
     Vec<PathConditionFrame>,
     BTreeMap<CheckedNodeId, ordinals::Mapping>,
+    ordinals::Synthetics,
 );
 
+/// A carried value-validity record whose occurrence (or its conversion's) moved:
+/// its node's old and new id and the occurrences its body now holds.
+struct MovedRecord {
+    old: CheckedNodeId,
+    new: CheckedNodeId,
+    occurrence: u64,
+    conversion: Option<u64>,
+}
+
 /// Move each record, conversion and row naming a renumbered expression
-/// occurrence to its new ordinal.
+/// occurrence to its new ordinal. The records that moved are returned: their
+/// nodes carry the occurrence in the body and in the identity path
+/// (FSpec FR-322, FR-825), so they follow with `rename_moved_records`.
 fn relabel_rows(
     rows: &mut [RequirementItemRow],
     renumbered: &BTreeMap<CheckedNodeId, ordinals::Mapping>,
-) {
+) -> Result<Vec<MovedRecord>, EmitRefusal> {
     let moved = |id: &CheckedNodeId, old: u64| -> u64 {
         renumbered
             .get(id)
@@ -1141,28 +1161,127 @@ fn relabel_rows(
             })
             .unwrap_or(old)
     };
+    let mut records = Vec::new();
     for row in rows {
         if row.occurrence.role == CheckedOccurrenceRole::Expression {
             row.occurrence.ordinal = moved(&row.claim, row.occurrence.ordinal);
         }
         if let Some(WireRecord::ValueValidity(record)) = &mut row.record {
+            let before = (record.occurrence, record.conversion.as_ref().map(|c| c.1));
             record.occurrence = moved(&record.application, record.occurrence);
             if let Some((narrow, occurrence)) = &mut record.conversion {
                 *occurrence = moved(narrow, *occurrence);
             }
+            let after = (record.occurrence, record.conversion.as_ref().map(|c| c.1));
+            if before != after {
+                let old = record.node.clone();
+                record.node = record_id_with(&old, after.0, after.1)?;
+                records.push(MovedRecord {
+                    old,
+                    new: record.node.clone(),
+                    occurrence: after.0,
+                    conversion: after.1,
+                });
+            }
         }
     }
+    Ok(records)
+}
+
+/// A record node's id with its occurrence, and its conversion's, replaced. The
+/// id path is `value_validity`, the owner and claim nodes, the occurrence,
+/// `bound`, the result bound, `conversion` (with the narrowing node and its
+/// occurrence when there is one), then the rest.
+fn record_id_with(
+    id: &CheckedNodeId,
+    occurrence: u64,
+    conversion: Option<u64>,
+) -> Result<CheckedNodeId, EmitRefusal> {
+    use filament_contract_model::CheckedNodePathSegment as Segment;
+    let shape =
+        || EmitRefusal::RequirementRowCarry("a record's identity path has an unknown shape");
+    let is_name = |segment: &Segment, text: &str| matches!(segment, Segment::Name(name) if name.as_ref() == text);
+    let mut id = id.clone();
+    let bound = id
+        .path
+        .iter()
+        .position(|segment| is_name(segment, "bound"))
+        .filter(|&at| at > 0)
+        .ok_or_else(shape)?;
+    id.path[bound - 1] = Segment::Name(occurrence.to_string().into());
+    if let Some(conversion) = conversion {
+        let at = id
+            .path
+            .iter()
+            .position(|segment| is_name(segment, "conversion"))
+            .ok_or_else(shape)?;
+        let slot = id.path.get_mut(at + 2).ok_or_else(shape)?;
+        *slot = Segment::Name(conversion.to_string().into());
+    }
+    Ok(id)
+}
+
+/// Rename the record nodes `relabel_rows` moved, and put the occurrence in their
+/// bodies: the node ids, their `occurrence` bindings (and the conversion's) and
+/// the source-map entries that name them.
+fn rename_moved_records(
+    moved: &[MovedRecord],
+    nodes: &mut [CheckedSemanticNodeV2],
+    source_map: &mut [CheckedSourceMapEntry],
+) -> Result<(), EmitRefusal> {
+    let by_old: BTreeMap<&CheckedNodeId, &MovedRecord> =
+        moved.iter().map(|record| (&record.old, record)).collect();
+    let refuse = |reason| EmitRefusal::RequirementRowCarry(reason);
+    for node in nodes.iter_mut() {
+        let Some(record) = by_old.get(&node.node_id) else {
+            continue;
+        };
+        node.node_id = record.new.clone();
+        let CheckedTerm::Aggregate { members, .. } = &mut node.body else {
+            return Err(refuse("a carried record body is no aggregate"));
+        };
+        let set = |term: Option<&mut CheckedTerm>, value: u64| -> Result<(), EmitRefusal> {
+            let Some(CheckedTerm::Binding { value: bound, .. }) = term else {
+                return Err(refuse("a carried record has no occurrence binding"));
+            };
+            let CheckedTerm::Literal { value: literal, .. } = bound.as_mut() else {
+                return Err(refuse("a carried record occurrence is no literal"));
+            };
+            *literal = checked_literal_json(&value)?;
+            Ok(())
+        };
+        set(members.get_mut(2), record.occurrence)?;
+        if let Some(conversion) = record.conversion {
+            let Some(CheckedTerm::Binding { value, .. }) = members.get_mut(4) else {
+                return Err(refuse("a carried record has no conversion binding"));
+            };
+            let CheckedTerm::Aggregate { members, .. } = value.as_mut() else {
+                return Err(refuse("a carried record conversion is no aggregate"));
+            };
+            set(members.get_mut(1), conversion)?;
+        }
+    }
+    for entry in source_map.iter_mut() {
+        if let Some(record) = by_old.get(&entry.node_id) {
+            entry.node_id = record.new.clone();
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn carry_rows(
     base: &filament_contract_model::CheckedPackageV2,
     nodes: &mut [CheckedSemanticNodeV2],
-    source_map: &mut [CheckedSourceMapEntry],
-    meter: &mut super::OutputMeter,
+    source_map: &mut Vec<CheckedSourceMapEntry>,
 ) -> Result<CarriedRows, EmitRefusal> {
     let rows = base.requirement_items();
     if rows.is_empty() {
-        return Ok((Vec::new(), Vec::new(), BTreeMap::new()));
+        return Ok((
+            Vec::new(),
+            Vec::new(),
+            BTreeMap::new(),
+            ordinals::Synthetics::new(),
+        ));
     }
     let base_nodes = &base.resolved_graph().nodes;
     let finals = nodes
@@ -1233,14 +1352,14 @@ pub(super) fn carry_rows(
     }
     // A rekey of declaration-less functions reorders the owner walk, and the
     // expression occurrences follow it (FSpec FR-322).
-    let renumbered = ordinals::rewalk(
+    let (renumbered, synthetics) = ordinals::rewalk(
         &base.resolved_graph().nodes,
         base.source_map(),
         nodes,
         source_map,
-        meter,
     )?;
-    relabel_rows(&mut rows, &renumbered);
+    let moved = relabel_rows(&mut rows, &renumbered)?;
+    rename_moved_records(&moved, nodes, source_map)?;
     // A rename changes the structural key of every node holding the renamed
     // node as an operand (a call of a rekeyed entry), so the rows are put in
     // package order again by their final claim keys.
@@ -1259,9 +1378,9 @@ pub(super) fn carry_rows(
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
     let mut rows = package_order(keyed);
-    frames = rederived_frames(frames, &mut rows, nodes, source_map, meter)?;
+    frames = rederived_frames(frames, &mut rows, nodes, source_map)?;
     renumber_records(&rows, nodes, source_map)?;
-    Ok((rows, frames, renumbered))
+    Ok((rows, frames, renumbered, synthetics))
 }
 
 /// The frame table re-derived from the final `nodes` by the reader's walk
@@ -1273,7 +1392,6 @@ fn rederived_frames(
     rows: &mut [RequirementItemRow],
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut [CheckedSourceMapEntry],
-    meter: &mut super::OutputMeter,
 ) -> Result<Vec<PathConditionFrame>, EmitRefusal> {
     let guarded: Vec<&ValueValidityRecord> = rows
         .iter()
@@ -1295,7 +1413,7 @@ fn rederived_frames(
             occurrence: record.occurrence,
         })
         .collect();
-    let (table, terminals) = frames::rederive(nodes, source_map, &carried, meter)?;
+    let (table, terminals) = frames::rederive(nodes, source_map, &carried)?;
     let refuse = |reason| EmitRefusal::RequirementRowCarry(reason);
     let mut new_ids = vec![usize::MAX; frames.len()];
     for (record, terminal) in guarded.iter().zip(&terminals) {
@@ -1423,7 +1541,7 @@ fn reorder_frames(
 /// name them. Re-sorted rows can reorder one owner's records, so each record
 /// node's occurrence and its `generated` source-map entry take the ordinal of
 /// its row's place among its owner's rows.
-fn renumber_records(
+pub(super) fn renumber_records(
     rows: &[RequirementItemRow],
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut [CheckedSourceMapEntry],

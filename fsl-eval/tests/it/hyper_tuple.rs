@@ -8,6 +8,7 @@
 //! (FR-487); these tests' letter still reads each atom from its source text
 //! over the components' observations, as it did before the lowering.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, LimitKind, Meter, ScalarLimits, Undefined};
 use fsl_eval::smt::{MonitorTable, SmtEncodingLimits};
 use fsl_eval::temporal::{
@@ -17,7 +18,7 @@ use fsl_eval::temporal::{
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_hyper_clauses, CheckCause, CheckedHyper, CheckedHyperClause, FormulaNode, FormulaNodeId,
+    check_hyper_clauses, CheckCause, CheckedHyper, CheckedHyperClause, FormulaNode,
     PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -35,7 +36,8 @@ const INFINITE: &str = "filament.temporal.infinite-trace/v1";
 /// clause `H` over two traces `a` and `b` of `M`, and its checked clause.
 struct Fixture {
     text: String,
-    clause: CheckedHyperClause,
+    clause: filament_checked::model::hyper::CheckedHyperClause,
+    source_clause: CheckedHyperClause,
 }
 
 fn fixture(body: &str) -> Fixture {
@@ -51,7 +53,11 @@ fn fixture_with(operations: Vec<serde_json::Value>, alignment: &str, body: &str)
         Some(Ok(CheckedHyper::Behaviours(clause))) if checked.is_empty() => *clause,
         other => panic!("{body}: one checked hyper clause, not {other:?}"),
     };
-    Fixture { text, clause }
+    Fixture {
+        text,
+        clause: clause.evaluator_view(),
+        source_clause: clause,
+    }
 }
 
 fn fixture_package(
@@ -59,6 +65,7 @@ fn fixture_package(
     alignment: &str,
     body: &str,
 ) -> (String, PackageDeclarations) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = counters_document(operations, false);
     let packages = package_input([document.as_slice()]).unwrap();
     let text = format!(
@@ -71,6 +78,7 @@ fn fixture_package(
          forall trace a of M forall trace b of M {alignment} {{ {body} }}\n",
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -182,7 +190,7 @@ impl TupleLetters for Letters<'_> {
             components.iter().map(|c| c.stutter).collect(),
         ));
         let Some(FormulaNode::Holds { span }) =
-            self.fixture.clause.body().nodes().get(atom.index())
+            self.fixture.source_clause.body().nodes().get(atom.index())
         else {
             panic!("the letter reads only holds atoms");
         };
@@ -744,7 +752,7 @@ fn a_hyper_body_is_tabulated_through_the_formula_constructor() {
     );
     let limits = SmtEncodingLimits::default();
     let table = MonitorTable::over(
-        fixture.clause.body(),
+        fixture.clause.formula(),
         fixture.clause.profile(),
         limits.max_monitor_atoms,
         limits.max_monitor_states,

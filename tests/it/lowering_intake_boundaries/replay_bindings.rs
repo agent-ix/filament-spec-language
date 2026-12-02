@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use super::{identity, source};
 use filament_semantic_value::call::InputRefusal;
 use fsl_replay::{
-    CanonicalAssignment, DependencyInput, EnvelopeSource, EvaluatedValue, Identifier,
-    InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire,
-    ReplayResult, RequestTargetWire, StateEnvironment, WitnessValue, call_site, replay,
+    call_site, replay, CanonicalAssignment, DependencyInput, EnvelopeSource, EvaluatedValue,
+    Identifier, InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal,
+    ReplayRequestWire, ReplayResult, RequestTargetWire, StateEnvironment, WitnessValue,
 };
 use ix_trace_rs::trace;
 
@@ -21,6 +21,7 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
     let text = source(PROGRAM);
     let selected = qualified(function);
     let located = call_site(
+        &fsl_cst::ParserContext::new(),
         identity(),
         fsl_replay::CallSiteUnit::new(
             "replay-boundaries".to_owned(),
@@ -55,6 +56,18 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(selected, located.site.declaration.clone()),
         source: EnvelopeSource::Input(assignments).into(),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "boundary-producer".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
@@ -174,6 +187,7 @@ fn omitting_a_located_parameter_is_a_typed_unbound_refusal() {
 fn another_declared_functions_parameter_cannot_bind_the_selected_predicate() {
     let text = source(PROGRAM);
     let foreign = call_site(
+        &fsl_cst::ParserContext::new(),
         identity(),
         fsl_replay::CallSiteUnit::new(
             "replay-boundaries".to_owned(),

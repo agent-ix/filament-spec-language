@@ -5,9 +5,7 @@
 use base64::Engine as _;
 use fsl_eval::model_subject::RoleBinding;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::protocol::{
-    send_record_json, transition_json, ProtocolSystem, Sc, StepKind,
-};
+use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, StepKind};
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -25,14 +23,24 @@ pub(crate) fn order_steps(kinds: &[StepKind]) -> Vec<Value> {
 
 /// [`order_steps`] over `package`, which declares the protocol `Flow`.
 fn order_steps_over(package: &fsl_package::CheckedPackage, kinds: &[StepKind]) -> Vec<Value> {
+    order_steps_with_roles(package, &["Buyer", "Seller"], kinds)
+}
+
+/// [`order_steps_over`] with the static roles `roles` bound.
+fn order_steps_with_roles(
+    package: &fsl_package::CheckedPackage,
+    roles: &[&str],
+    kinds: &[StepKind],
+) -> Vec<Value> {
     let documents = crate::litmus::Documents::new();
     let mut subject = documents.subject(package, "Flow", &[]);
-    subject.roles = ["Buyer", "Seller"]
+    subject.roles = roles
+        .iter()
         .map(|role| RoleBinding {
-            role: role.to_owned(),
+            role: (*role).to_owned(),
             model: crate::litmus::PACKAGE.to_owned(),
         })
-        .to_vec();
+        .collect();
     let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
     let system = ProtocolSystem::new(model, &subject, Sc).expect("the protocol system builds");
     let mut state = system
@@ -50,12 +58,14 @@ fn order_steps_over(package: &fsl_package::CheckedPackage, kinds: &[StepKind]) -
             .expect("the step is enabled");
         let key = system.canonical_state_key(&post).expect("the key encodes");
         let mut step = json!({
-            "transition": transition_json(&transition).expect("the identity is spelled"),
+            "transition": fsl_replay::shared_wire::protocol_transition_wire(&transition)
+                .expect("the identity is spelled"),
             "post_state": {"key": base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .encode(key.as_bytes())},
         });
         if let Some(record) = transition.send_record() {
-            step["send_record"] = send_record_json(record).expect("the record is spelled");
+            step["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(record)
+                .expect("the record is spelled");
         }
         steps.push(step);
         state = post;
@@ -69,9 +79,82 @@ pub(crate) fn trace_document(identity: &str, steps: &[Value]) -> Value {
         "prefix": steps})
 }
 
+/// FR-286-AC-41: a supplied step that holds an object reference in the
+/// engine's text spelling is not refused at read; it is stale at its position
+/// and the item settles `declined` `invalid-input`, `invalid-value` there.
+#[trace("TC-2066", "FR-286-AC-41")]
+#[test]
+fn a_supplied_step_holding_the_engine_text_is_stale_at_its_position() {
+    fn engine_text(value: &mut Value) -> bool {
+        match value {
+            Value::Object(members) => {
+                if members.get("type") == Some(&json!("reference")) {
+                    let hex = members["identity"].as_str().expect("identity").to_owned();
+                    let bytes: Vec<u8> = (0..hex.len())
+                        .step_by(2)
+                        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex"))
+                        .collect();
+                    members["identity"] = json!(String::from_utf8(bytes).expect("utf-8 key"));
+                    return true;
+                }
+                members.values_mut().any(engine_text)
+            }
+            Value::Array(elements) => elements.iter_mut().any(engine_text),
+            _ => false,
+        }
+    }
+    let body = order_protocol(true).replace(
+        "role Buyer on M::Cell;",
+        "role Buyer each M::Cell from cells max 2 lifetime workflow;",
+    );
+    let package = crate::litmus::package_called("analyze-unit", &body);
+    let steps = order_steps_with_roles(
+        &package,
+        &["Seller"],
+        &[
+            StepKind::Spawn,
+            StepKind::Send,
+            StepKind::Receive,
+            StepKind::Finish,
+        ],
+    );
+    let mut changed = steps.clone();
+    let position = changed
+        .iter_mut()
+        .position(engine_text)
+        .expect("a step of the replicated order protocol holds an object reference");
+    let item = replay_item_over(
+        "engine-text",
+        &body,
+        &trace_document("engine-text", &changed),
+    )
+    .item(0);
+    assert_eq!(label(&item), "declined", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "invalid-input", "{item}");
+    assert_eq!(
+        item["record"]["diagnostic"]["cause"], "invalid-value",
+        "{item}"
+    );
+    assert_eq!(
+        item["record"]["diagnostic"]["detail"]["position"], position,
+        "{item}"
+    );
+    let good = replay_item_over("hex-text", &body, &trace_document("hex-text", &steps)).item(0);
+    assert_eq!(label(&good), "proved", "{good}");
+}
+
 /// The analyze outcome of one `finite-replay` item over the order protocol
 /// and the trace document `trace`.
 fn replay_item(identity: &str, trace: &Value) -> crate::analyze_cli_support::Run {
+    let (ws, path) = prepare_replay_item(identity, trace);
+    let run = analyze(&path);
+    drop(ws);
+    run
+}
+
+/// Write [`replay_item`]'s request and trace; returns the workspace and the
+/// request path so a test can prepare multiple requests before analyzing them.
+fn prepare_replay_item(identity: &str, trace: &Value) -> (Workspace, std::path::PathBuf) {
     let ws = Workspace::new(&format!("protocol-trace-{identity}"));
     let path = litmus_request(
         &ws,
@@ -87,7 +170,52 @@ fn replay_item(identity: &str, trace: &Value) -> crate::analyze_cli_support::Run
         .expect("documents")
         .push(json!({"file": "trace.json"}));
     ws.write("analyze.json", document.to_string().as_bytes());
-    analyze(&path)
+    (ws, path)
+}
+
+/// Reusing a trace identity for separate requests must keep each request's
+/// input files isolated until its analyze call reads them.
+#[trace("TC-2621", "FR-941-AC-2")]
+#[test]
+fn replay_requests_with_the_same_trace_identity_keep_their_own_files() {
+    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    let mut missing_post_state = steps.clone();
+    missing_post_state[2]
+        .as_object_mut()
+        .expect("a step")
+        .remove("post_state");
+    let mut missing_send_record = vec![steps[1].clone(), steps[0].clone()];
+    missing_send_record[1]
+        .as_object_mut()
+        .expect("a step")
+        .remove("send_record");
+
+    let first_trace = trace_document("shared", &missing_post_state);
+    let second_trace = trace_document("shared", &missing_send_record);
+    let (_first_workspace, first_path) = prepare_replay_item("shared", &first_trace);
+    let (_second_workspace, second_path) = prepare_replay_item("shared", &second_trace);
+
+    let first_item = analyze(&first_path).item(0);
+    assert_eq!(label(&first_item), "declined", "{first_item}");
+    assert_eq!(
+        first_item["record"]["diagnostic"]["detail"]["position"], 2,
+        "{first_item}"
+    );
+    assert_eq!(
+        first_item["record"]["diagnostic"]["detail"]["path"], "/prefix/2/post_state",
+        "{first_item}"
+    );
+
+    let second_item = analyze(&second_path).item(0);
+    assert_eq!(label(&second_item), "declined", "{second_item}");
+    assert_eq!(
+        second_item["record"]["diagnostic"]["detail"]["position"], 1,
+        "{second_item}"
+    );
+    assert_eq!(
+        second_item["record"]["diagnostic"]["detail"]["path"], "/prefix/1/send_record",
+        "{second_item}"
+    );
 }
 
 /// FR-636-AC-3: a supplied trace of `Placed`, `Got` and `Ship` settles
@@ -332,6 +460,33 @@ fn a_trace_is_read_before_it_is_replayed() {
     );
 }
 
+/// FR-941-AC-6: a `post_state.key` that is not the canonical unpadded
+/// base64url of any octets is a shape defect of the trace document, read
+/// before replay. `AB` has non-zero unused trailing bits.
+#[trace("TC-2621", "FR-941-AC-6")]
+#[test]
+fn a_non_canonical_post_state_key_is_invalid_value_at_its_member() {
+    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    let declined = |identity: &str, steps: &[Value], position: u64, path: &str| {
+        let item = replay_item(identity, &trace_document(identity, steps)).item(0);
+        assert_eq!(label(&item), "declined", "{identity}: {item}");
+        assert_eq!(item["record"]["cause"]["kind"], "invalid-input", "{item}");
+        let diagnostic = &item["record"]["diagnostic"];
+        assert_eq!(diagnostic["code"], "invalid_runtime_input", "{item}");
+        assert_eq!(diagnostic["cause"], "invalid-value", "{item}");
+        assert_eq!(diagnostic["detail"]["position"], position, "{item}");
+        assert_eq!(diagnostic["detail"]["path"], path, "{item}");
+    };
+
+    let mut changed = steps.clone();
+    changed[1]["post_state"]["key"] = json!("AB");
+    declined("bad-key", &changed, 1, "/prefix/1/post_state/key");
+
+    let mut late = vec![steps[1].clone(), steps[0].clone(), steps[2].clone()];
+    late[2]["post_state"]["key"] = json!("AB");
+    declined("late-bad-key", &late, 2, "/prefix/2/post_state/key");
+}
+
 /// FR-941-AC-3: a well-formed trace beginning with `Got` declines
 /// `invalid-value` at position 0.
 #[trace("TC-2621", "FR-941-AC-3")]
@@ -506,11 +661,23 @@ fn undefined_receive_unit() -> String {
 /// The in-process `finite-replay` item over the Kernel-checked `body` and
 /// the trace document `trace`: the settled outcome items.
 fn kernel_replay_items(body: &str, identity: &str, trace: &Value) -> Vec<Value> {
+    kernel_replay_items_without(body, identity, trace, None)
+}
+
+/// [`kernel_replay_items`] over a subject whose universes omit the population
+/// `unbounded`, which leaves it without a bound.
+fn kernel_replay_items_without(
+    body: &str,
+    identity: &str,
+    trace: &Value,
+    unbounded: Option<&str>,
+) -> Vec<Value> {
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_analyze::analyze::document::{settle_run, AnalyzeRun, ResolvedClaim, ResolvedItem};
+    use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::{
         AnalyzeLimits, ClaimItem, Engines, ItemOptions, SourceProvision, SubjectBinding,
     };
-    use fsl_foundation::source::provenance::OccurrenceKey;
     use fsl_foundation::RequestIndex;
     use fsl_route::request::ExtentClassification;
     use fsl_semantics::check::Capability;
@@ -567,12 +734,19 @@ fn kernel_replay_items(body: &str, identity: &str, trace: &Value) -> Vec<Value> 
         fsl_analyze::analyze::document::SubjectSelection::default_over(&documents.snapshots);
     let settled = settle_run(
         AnalyzeRun {
+            selections: &[],
             package: &package,
             binding: SubjectBinding {
                 packages: &documents.packages,
                 snapshots: &documents.snapshots,
                 initial: vec![documents.initial.clone()],
-                universes: documents.universes(),
+                universes: documents
+                    .universes()
+                    .into_iter()
+                    .filter(|universe| {
+                        unbounded.is_none_or(|name| universe.population != crate::litmus::key(name))
+                    })
+                    .collect(),
             },
             provision: SourceProvision::single(
                 package.graph().source(),
@@ -586,13 +760,41 @@ fn kernel_replay_items(body: &str, identity: &str, trace: &Value) -> Vec<Value> 
                 unrouted: false,
             }))],
             engines: &engines,
-            limits: AnalyzeLimits::unbounded(),
+            limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            certification: Default::default(),
+            invocation: None,
         },
         &crate::analyze_cli_support::Fr290,
         &filament_exact::Cancel::new(),
     )
     .expect("a settled run");
     settled.items
+}
+
+/// FR-125-AC-13 (FR-941 over FR-125 "Instancing"): the `over` population of a
+/// finite-replay protocol that has no universe is refused `requires-bound`
+/// before any step replays, the way every other route reads it: the item takes
+/// `analyze`'s requires-bound row (`unbounded-extent`, FSpec FR-785), never the
+/// broken-invariant fault it settled before. No admission before the
+/// instancing refuses first: the subject admits (`ModelSystem::new`) and the
+/// trace is read.
+#[trace("TC-2621", "FR-125-AC-13")]
+#[test]
+fn a_finite_replay_over_a_population_with_no_universe_requires_a_bound() {
+    let body = order_protocol(true);
+    let items = kernel_replay_items_without(
+        &body,
+        "no-universe",
+        &trace_document("no-universe", &[]),
+        Some("cores"),
+    );
+    let item = &items[0];
+    let diagnostic = &item["record"]["diagnostic"];
+    assert_eq!(
+        (diagnostic["code"].as_str(), diagnostic["cause"].as_str()),
+        (Some("unsupported_projection"), Some("unbounded-extent")),
+        "{item}"
+    );
 }
 
 /// FR-941-AC-5: a protocol expression undefined at a replayed state refutes

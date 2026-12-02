@@ -5,8 +5,9 @@
 //! parsed source.
 use std::collections::BTreeSet;
 
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_cst::CompleteCause;
-use fsl_foundation::selection::{DefinitionRef, MAX_SELECTED_DEFINITIONS};
+use fsl_foundation::selection::MAX_SELECTED_DEFINITIONS;
 use fsl_foundation::Code;
 use ix_trace_rs::trace;
 

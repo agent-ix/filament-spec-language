@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 
 use super::*;
+use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Reservation, ReservationDenied, Sink, Writer};
 
 pub(super) struct Admission<'a> {
@@ -62,9 +63,11 @@ impl Reservation for Reserve<'_, '_> {
 
 struct Events<'a> {
     document: &'a ProbabilityCertificateDocument,
+    positive_infinity_values: &'a [ProbabilityProductKey],
     cyclic_mdp: bool,
     fair_mdp: bool,
     fairness: &'a [super::fairness::Record],
+    role: CertificateRole,
     text: Text<'a>,
 }
 
@@ -207,7 +210,94 @@ impl<'a> Text<'a> {
     }
 }
 
+impl Events<'_> {
+    fn rational<S: Sink + ?Sized>(
+        &self,
+        value: &Rational,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), Error> {
+        writer.begin_object()?;
+        writer.name("numerator")?;
+        self.text.integer(value.numerator(), writer)?;
+        writer.name("denominator")?;
+        self.text.integer(value.denominator(), writer)?;
+        writer.end_object()
+    }
+
+    fn value_row<S: Sink + ?Sized>(
+        &self,
+        state: &ProbabilityProductKey,
+        value: Option<&Rational>,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), Error> {
+        self.text.poll()?;
+        writer.begin_object()?;
+        writer.name("state")?;
+        self.text.key(state, writer, false)?;
+        writer.name("value")?;
+        if let Some(value) = value {
+            self.rational(value, writer)?;
+        } else {
+            writer.begin_object()?;
+            writer.name("positive_infinity")?;
+            writer.bool(true)?;
+            writer.end_object()?;
+        }
+        writer.end_object()
+    }
+
+    fn text<S: Sink + ?Sized>(&self, text: &str, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        self.text.poll()?;
+        self.text.string_bytes(writer, text.len(), false)?;
+        writer.string(text)
+    }
+
+    /// The `chain` member of a refutation document (FR-922 "Behavior").
+    fn chain<S: Sink + ?Sized>(
+        &self,
+        chain: &TimedChain,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), Error> {
+        writer.name("chain")?;
+        writer.begin_object()?;
+        writer.name("initial")?;
+        writer.integer(i128::from(chain.initial))?;
+        writer.name("value")?;
+        self.rational(&chain.value, writer)?;
+        writer.name("states")?;
+        writer.begin_array()?;
+        for state in &chain.states {
+            self.text.poll()?;
+            writer.begin_object()?;
+            writer.name("state")?;
+            self.text(&state.state, writer)?;
+            writer.name("delay")?;
+            self.rational(&state.delay, writer)?;
+            writer.name("action")?;
+            self.text(&state.action, writer)?;
+            writer.name("branches")?;
+            writer.begin_array()?;
+            for branch in &state.branches {
+                writer.begin_object()?;
+                writer.name("target")?;
+                writer.integer(i128::from(branch.target))?;
+                writer.name("probability")?;
+                self.rational(&branch.probability, writer)?;
+                writer.end_object()?;
+            }
+            writer.end_array()?;
+            writer.name("goal")?;
+            writer.bool(state.goal)?;
+            writer.end_object()?;
+        }
+        writer.end_array()?;
+        writer.end_object()
+    }
+}
+
 impl Encode for Events<'_> {
+    #[implements("FR-203-AC-32", "FR-204-AC-21", "FR-877-AC-6", "FR-921-AC-21")]
+    #[implements("FR-877-AC-3", "FR-877-AC-18")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.text.poll()?;
         writer.begin_object()?;
@@ -320,41 +410,89 @@ impl Encode for Events<'_> {
                 TimedProbabilityForm::BoundedWindow => "bounded-window",
                 TimedProbabilityForm::ExpectedElapsed => "expected-elapsed",
                 TimedProbabilityForm::ElapsedQuantile => "elapsed-quantile",
+                TimedProbabilityForm::BoundedMeasure => "bounded-measure",
+                TimedProbabilityForm::TimeWindowMeasure => "time-window-measure",
             })?;
+            if let Some(chain) = &timed.chain {
+                self.chain(chain, writer)?;
+            }
             writer.end_object()?;
         }
         writer.end_object()?;
         writer.name("kind")?;
         // FR-877: a `>=` quantile is decided by the transform's maximum and
         // certified by an `upper` document.
-        writer.string(
-            if self.document.optimization == ProbabilityObjective::Maximum
-                && self
-                    .document
-                    .timed
-                    .as_ref()
-                    .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile)
-            {
-                "upper"
-            } else {
-                "exact"
-            },
-        )?;
+        let vacuous_elapsed_quantile = self.document.values.is_empty()
+            && self.document.ranking.is_empty()
+            && self.document.targets.is_empty()
+            && self
+                .document
+                .timed
+                .as_ref()
+                .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile);
+        writer.string(if vacuous_elapsed_quantile {
+            "conditional"
+        } else if self.role == CertificateRole::Claim
+            && matches!(
+                self.document.optimization,
+                ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum
+            )
+            && self
+                .document
+                .timed
+                .as_ref()
+                .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile)
+        {
+            "upper"
+        } else {
+            "exact"
+        })?;
+        if vacuous_elapsed_quantile {
+            writer.name("conditional")?;
+            writer.begin_object()?;
+            writer.name("mode")?;
+            writer.string("vacuous")?;
+            writer.end_object()?;
+        }
         writer.name("values")?;
         writer.begin_array()?;
-        for row in &self.document.values {
-            self.text.poll()?;
-            writer.begin_object()?;
-            writer.name("state")?;
-            self.text.key(&row.state, writer, false)?;
-            writer.name("value")?;
-            writer.begin_object()?;
-            writer.name("numerator")?;
-            self.text.integer(row.value.numerator(), writer)?;
-            writer.name("denominator")?;
-            self.text.integer(row.value.denominator(), writer)?;
-            writer.end_object()?;
-            writer.end_object()?;
+        if self
+            .document
+            .values
+            .windows(2)
+            .any(|rows| rows[0].state >= rows[1].state)
+            || self
+                .positive_infinity_values
+                .windows(2)
+                .any(|keys| keys[0] >= keys[1])
+        {
+            return Err(Error::Serialize("noncanonical exact value rows".to_owned()));
+        }
+        let mut finite = self.document.values.iter().peekable();
+        let mut infinite = self.positive_infinity_values.iter().peekable();
+        while finite.peek().is_some() || infinite.peek().is_some() {
+            match (finite.peek(), infinite.peek()) {
+                (Some(row), Some(key)) if row.state == **key => {
+                    return Err(Error::Serialize("duplicate exact value row".to_owned()));
+                }
+                (Some(row), Some(key)) if row.state < **key => {
+                    self.value_row(&row.state, Some(&row.value), writer)?;
+                    finite.next();
+                }
+                (Some(_), Some(key)) => {
+                    self.value_row(key, None, writer)?;
+                    infinite.next();
+                }
+                (Some(row), None) => {
+                    self.value_row(&row.state, Some(&row.value), writer)?;
+                    finite.next();
+                }
+                (None, Some(key)) => {
+                    self.value_row(key, None, writer)?;
+                    infinite.next();
+                }
+                (None, None) => break,
+            }
         }
         writer.end_array()?;
         writer.name("ranking")?;
@@ -409,9 +547,10 @@ pub(super) fn encode_profile(
     cancel: &Cancel,
     cyclic_mdp: bool,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    encode_fair_profile(document, limits, cancel, cyclic_mdp, false, &[])
+    encode_fair_profile(document, limits, cancel, cyclic_mdp, false, &[], &[])
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 pub(super) fn encode_fair_profile(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
@@ -419,6 +558,30 @@ pub(super) fn encode_fair_profile(
     cyclic_mdp: bool,
     fair_mdp: bool,
     fairness: &[super::fairness::Record],
+    positive_infinity_values: &[ProbabilityProductKey],
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    encode_role_profile(
+        document,
+        limits,
+        cancel,
+        cyclic_mdp,
+        fair_mdp,
+        fairness,
+        positive_infinity_values,
+        CertificateRole::Claim,
+    )
+}
+
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
+fn encode_role_profile(
+    document: &ProbabilityCertificateDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    cyclic_mdp: bool,
+    fair_mdp: bool,
+    fairness: &[super::fairness::Record],
+    positive_infinity_values: &[ProbabilityProductKey],
+    role: CertificateRole,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     poll(cancel)?;
     if document.event.is_none() && !document.failures.is_empty() {
@@ -427,6 +590,23 @@ pub(super) fn encode_fair_profile(
     if document.reward.is_some() && document.event.is_some() {
         return Err(ProbabilityDocumentError::Malformed);
     }
+    if !positive_infinity_values.is_empty()
+        && (document.reward.is_none() || document.timed.is_some() || fair_mdp)
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+    if positive_infinity_values
+        .windows(2)
+        .any(|pair| pair[0] >= pair[1])
+        || positive_infinity_values.iter().any(|key| {
+            document
+                .values
+                .binary_search_by(|row| row.state.cmp(key))
+                .is_ok()
+        })
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
     if (cyclic_mdp || document.cyclic_dtmc) && !document.failures.is_empty() {
         return Err(ProbabilityDocumentError::Malformed);
     }
@@ -434,7 +614,12 @@ pub(super) fn encode_fair_profile(
         .targets
         .len()
         .max(document.failures.len())
-        .max(document.values.len())
+        .max(
+            document
+                .values
+                .len()
+                .saturating_add(positive_infinity_values.len()),
+        )
         .max(document.ranking.len());
     if rows > limits.states {
         return Err(exceeded(
@@ -445,9 +630,11 @@ pub(super) fn encode_fair_profile(
     }
     let events = Events {
         document,
+        positive_infinity_values,
         cyclic_mdp,
         fair_mdp,
         fairness,
+        role,
         text: Text {
             limits,
             cancel,
@@ -540,12 +727,43 @@ pub(super) fn encode_admitted(
     Ok(output)
 }
 
+#[implements("FR-201-AC-9")]
 pub(super) fn write(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let bytes = encode(document, limits, cancel)?;
+    read_probability_certificate(&bytes, limits, cancel)?;
+    Ok(bytes)
+}
+
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
+pub(super) fn write_elapsed_quantile_subsystem(
+    document: &ProbabilityCertificateDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    if !document
+        .timed
+        .as_ref()
+        .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile)
+        || document.values.is_empty()
+        || document.policy.is_some()
+        || !document.ranking.is_empty()
+    {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    let bytes = encode_role_profile(
+        document,
+        limits,
+        cancel,
+        false,
+        false,
+        &[],
+        &[],
+        CertificateRole::Counterpart,
+    )?;
     read_probability_certificate(&bytes, limits, cancel)?;
     Ok(bytes)
 }
@@ -564,6 +782,8 @@ mod tests {
         for (bytes, storage_bytes) in [(3, 1_000_000), (1_000_000, 0)] {
             let events = Events {
                 document: &document,
+                positive_infinity_values: &[],
+                role: CertificateRole::Claim,
                 cyclic_mdp: false,
                 fair_mdp: false,
                 fairness: &[],
@@ -668,6 +888,8 @@ mod tests {
         let cap = 1 + 2 * (encoded_key + 2);
         let events = Events {
             document: &document,
+            positive_infinity_values: &[],
+            role: CertificateRole::Claim,
             cyclic_mdp: false,
             fair_mdp: false,
             fairness: &[],
@@ -709,6 +931,8 @@ mod tests {
         ] {
             let events = Events {
                 document: &document,
+                positive_infinity_values: &[],
+                role: CertificateRole::Claim,
                 cyclic_mdp: false,
                 fair_mdp: false,
                 fairness: &[],

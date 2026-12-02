@@ -11,9 +11,8 @@
 //! `["activation"]` acceptance set is derived from the phase and is never a
 //! member of a key.
 
-use filament_semantic_value::fairness::PropertyForm;
-use fsl_foundation::IdentityLimits;
-use fsl_semantics::check::{Activation, CheckedTemporalClause, TemporalProfile};
+use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use quire_canonical::{Node, NodeRef};
 
 use super::key::{
@@ -114,13 +113,9 @@ impl BuchiStates {
             ContextActivation::Infinite => (BuchiForm::Origin, Activation::Origin),
             ContextActivation::Origin => return Err(not_translated()),
         };
-        let form_agrees = clause
-            .property_form()
-            .is_none_or(|form| form == PropertyForm::Liveness);
         if clause.profile() != TemporalProfile::InfiniteTrace
             || context.profile != clause.profile()
             || clause.activation() != activation
-            || !form_agrees
         {
             return Err(not_translated());
         }

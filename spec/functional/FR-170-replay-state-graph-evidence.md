@@ -56,9 +56,14 @@ evaluator, does not count.
 - FR-098's request: package reference, byte provision (the subject's
   initial snapshot documents by their `identity`) and limits, with the subject's
   universes.
-- A `GraphEvidenceEnvelope` whose obligation identity binds the subject,
-  the claim and its instance, and whose checked claim occurrence selects the
-  declaration after recompilation. It has no generic replay target or nested
+- A `GraphEvidenceEnvelope` whose obligation identity binds the model
+  subject, the claim kind, its predicates and the `over` parameter, and no
+  instance (FSpec FR-475; the envelope names its instance separately), and whose checked claim occurrence selects the
+  declaration after recompilation. The envelope carries that identity as the
+  claim triple (checked claim node, no model, ordinal) and a subject part,
+  an `ItemObligation<SubjectIdentity>`: the subject's identity projection
+  (FR-336), the claim's authored occurrence and the item's reductions (FSpec
+  FR-393). It has no generic replay target or nested
   backend/input transcript source:
 
 ```rust
@@ -130,6 +135,27 @@ pub enum GraphEvidence {
 - The executor SHALL evaluate predicates under the evidence's `over`
   binding through the one clause evaluator (FR-107).
 
+- If a state-graph claim's envelope has a subject part that names another
+  claim occurrence or kind, or initial states, universes or domain packages
+  other than the replayed subject's, a universe's key order included, then
+  the executor SHALL refuse the envelope naming `obligation_identity` and
+  settle no result. Proof bounds are no replay input, so replay does not
+  compare them.
+- If a single-existential clause's envelope has a subject part that names
+  another clause occurrence, a kind other than the one the replay resolved for
+  the clause (`Authored`), or initial states, universes or domain packages
+  other than the replayed subject's, then the executor SHALL refuse the
+  envelope naming `obligation_identity` and settle no result. The kind is what
+  replay resolved, never an input.
+- The envelope's family payload is FSpec FR-393's `graph-evidence` document in
+  its RFC 8785 encoding. The executor SHALL read it against the subject it
+  rebuilt (the claim's object parameters, the initial states and whether the
+  subject is timed, none taken from the producer) and SHALL refuse a document
+  that breaks a rule of FR-393 "Validation" naming the offending member as
+  `invalid_runtime_input` with cause `invalid-value`, before any replay runs.
+  An undefined cause is read as its catalogued reason, and two causes agree
+  when their reasons do.
+
 ### Witness
 
 - If the `Witness` arm does not hold exactly one path per initial state of
@@ -194,15 +220,32 @@ pub enum GraphEvidence {
   re-execute the stem and evaluate at its last state the expression
   `where.locus` names: the guard of the transition `where.transition` names,
   enabled-tested there; the `terminal when` predicate, when no transition is
-  enabled there; or the state constraint whose clause `where.locus` names,
-  resolved in the recompiled package, which the executor reads from the locus
-  and never from the request. An `Undefined` value with
-  the payload's cause SHALL settle `reproduced-with-evaluated-witness`;
+  enabled there and FR-124 classifies the state undefined; or the state
+  constraint whose clause `where.locus` names, resolved in the recompiled
+  package, which the executor reads from the locus and never from the
+  request. An `Undefined` value with the payload's cause SHALL settle
+  `reproduced-with-evaluated-witness`;
   any other value, or an undefined evaluation at an earlier state of the
   stem, SHALL settle `inconclusive`, `Verdicts`. For a state constraint the
   executor SHALL also evaluate the constraint at every earlier state of the
   stem, and a constraint false at one (a boundary state, which the engine
   never expands) SHALL settle `inconclusive`, `Verdicts`.
+
+### Timed subject
+
+These rules bind a replay of a state-graph claim from source and from package
+bytes alike. Each refusal is `stale_dependency`/`content-mismatch` and settles
+no result.
+
+- The executor SHALL take a timed reading exactly when the subject is timed:
+  evidence over a timed subject read without its clocks, or a timed reading or
+  zone certificate over an untimed subject, SHALL refuse.
+- A zone reading SHALL carry the envelope's zone certificate (FR-245), which
+  the executor checks.
+- A `digital-clocks` reading SHALL be replayed only over a closed subject
+  (FR-243): a strict clock constraint of a guard or time invariant SHALL
+  refuse. A replay from package bytes reads no digital-clock reading and
+  refuses one.
 
 ### Engine independence
 
@@ -221,10 +264,13 @@ pub enum GraphEvidence {
 | FR-170-AC-2 | `ReachesThree`'s trap replays by exploring 9 nodes and reproduces; §7.2's `CanStillWin` trap re-executes `play, lose`, explores the closure `{Lost}`, and reproduces. §7.3's path pair reproduces. | Test (TC-595) |
 | FR-170-AC-3 | Disagreements settle `inconclusive`, `Verdicts`: a `ReachesTwo` witness truncated to end at `(1, 0)`; a `CanStillWin` trap whose stem ends at `Mid` (its closure reaches `Won`); a path pair whose two sequences are equal; the `CanStillWin` trap in an envelope for its `from (x.phase != Lost)` variant, both claims in one unit (the stem's last state fails `from`). | Test (TC-595) |
 | FR-170-AC-4 | A `ModelGraph` request has no generic replay target and resolves the claim from its envelope identity. Refusals settle no result: a witness step replaced by a transition that is not enabled; a witness with no path for one of two initial states; an `initial` index of 1 over a one-snapshot subject. `ReachesThree`'s trap replayed with `max_states` 2 returns the replay result stopped at `max_states`, value 2. Replaying one envelope twice gives equal results. | Test (TC-595) |
-| FR-170-AC-5 | FR-168-AC-5's `Undefined` evidence replays to `reproduced-with-evaluated-witness`; the same stem with its last step removed settles `inconclusive`, `Verdicts`, and so does the evidence with `where.locus` naming another expression, with the same cause. Over the same subject, `always possible PDiv using v over (c: Config::ConfigVersion) from (c.versionNumber >= 1) { 2 div (2 - c.versionNumber) = 2 }` for `c = a`, a claim with two predicates, returns `Undefined` evidence with the same stem whose `where.predicate` names the body; it replays to `reproduced-with-evaluated-witness`, and the same evidence with `where.predicate` naming the `from` predicate `c.versionNumber >= 1`, same cause, settles `inconclusive`, `Verdicts`. | Test (TC-612) |
+| FR-170-AC-5 | FR-168-AC-5's `Undefined` evidence replays to `reproduced-with-evaluated-witness`; the same stem with its last step removed settles `inconclusive`, `Verdicts`, and so does the evidence with `where.locus` naming another expression, with the same cause. Over the same subject, `always possible PDiv using v over (c: Config::ConfigVersion) from (c.versionNumber >= 1) { quotient(2 - c.versionNumber) = 2 }` for `c = a`, calling FR-168-AC-5's `quotient`, a claim with two predicates, returns `Undefined` evidence with the same stem whose `where.predicate` names the body; it replays to `reproduced-with-evaluated-witness`, and the same evidence with `where.predicate` naming the `from` predicate `c.versionNumber >= 1`, same cause, settles `inconclusive`, `Verdicts`. | Test (TC-612) |
 | FR-170-AC-6 | A `Witness` arm holding a `WitnessPath::Lasso` over §7.1's subject whose loop is `upd(a)` from `(2, 0)` back to `(2, 0)`, for `possible c.versionNumber = 2`, replays the loop by FR-128's rules; the same lasso with its loop entry moved so the loop does not close refuses as FR-128 refuses. A `Trap` with `TrapClosure::Product` is routed to FR-181's product replay and never explored as a state-graph closure. | Test (TC-595) |
 | FR-170-AC-7 | FR-168-AC-11's guard evidence, FR-168-AC-12's terminal-predicate evidence and FR-168-AC-13's state-constraint evidence each replay to `reproduced-with-evaluated-witness`, and FR-168-AC-13's evidence does so through a request that selects `Half` and through one that selects no constraint, since the replay reads `Half` from `where.locus`; the guard evidence with `where.transition` naming another transition, or with its stem's last step removed, settles `inconclusive`, `Verdicts`. FR-168-AC-13's evidence with its stem's last step removed, which ends at `va = 1` where `Half` is defined, and with its cause changed to another reason, each settle `inconclusive`, `Verdicts`. | Test (TC-612) |
 | FR-170-AC-8 | Over ADR-022 §7.2's game model, `CanStillWin`'s trap at `Lost` replays by exploring its forward closure `{Lost}`, which holds no target node, reports node count 1, reproduces, and FR-169 settles it `refuted`, `closed-scope` (V-10) with no certificate checked. The same trap with its stem ending at `Mid`, whose forward closure reaches `Won`, settles `inconclusive`, `Verdicts`, and its replay result names `Won`'s state key as the first target node. | Test (TC-595) |
+| FR-170-AC-9 | Over a timed subject, a state-graph replay with no timed reading, and a zone reading whose envelope carries no zone certificate, each refuse `stale_dependency`/`content-mismatch`, from source and from package bytes. | Test (TC-595) |
+| FR-170-AC-10 | A `digital-clocks` reading of a timed subject with a strict clock constraint in a guard or time invariant refuses `stale_dependency`/`content-mismatch` and settles no result, and a replay from package bytes refuses a `digital-clocks` reading of any subject it reads. | Test (TC-595) |
+| FR-170-AC-11 | The envelope of a state-graph claim carries a subject part holding the subject's identity projection, the claim's occurrence and the item's reductions; two envelopes with equal evidence whose subjects differ only in a universe's key order have different identities (FSpec FR-393-AC-4). Replay of an envelope whose subject part names another claim kind, another universe order or other initial states than the replayed subject refuses naming `obligation_identity` and settles no result, whether the envelope is a state-graph claim's or a single-existential clause's. | Test (TC-595) |
 
 ## Dependencies
 

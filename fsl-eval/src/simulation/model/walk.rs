@@ -9,7 +9,10 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::object_environment::PlacePresences;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::model::state::ModelState;
-use std::collections::BTreeSet;
+use ix_trace_rs::implements;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use super::footprints::Enforcement;
 use super::{
@@ -34,15 +37,25 @@ pub(super) const fn exhausted(limit: ExpansionLimit) -> ExpansionStop {
 
 /// The candidates one expansion has generated, against its bound
 /// (FR-120 "Post-states", ADR-016 G-4).
-pub(crate) struct Budget {
+///
+/// This is not an FR-255 allowance and is not `fsl_foundation::budget::Budget`
+/// (QSL-3573): it counts the candidates of ONE expansion and starts at zero
+/// for each, where the shared `Budget` is cumulative over a whole item; its
+/// stop is an [`ExpansionStop`] that the expansion callers settle as an
+/// incomplete case (FR-752), not a `LimitExceeded`; and it also carries the
+/// request's shared evaluation meter and cancel handle for the lazy visitor.
+/// Its bound is the `expansion.max_candidates` the caller's limits give; it
+/// adds no limit of its own.
+pub(crate) struct CandidateCount {
     used: u64,
     max: Option<u64>,
     cancel: Option<filament_exact::Cancel>,
     request_meter: Option<std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>>,
     work_meter: Option<filament_exact::Meter>,
+    diagnostic_stop: Option<super::DiagnosticStopSlot>,
 }
 
-impl Budget {
+impl CandidateCount {
     /// A budget of `max` candidates, none used.
     pub(super) const fn new(max: u64) -> Self {
         Self {
@@ -51,49 +64,78 @@ impl Budget {
             cancel: None,
             request_meter: None,
             work_meter: None,
+            diagnostic_stop: None,
         }
     }
 
     /// A lazy visitor retains at most one invocation's outcome collection.
     /// Its caller gates invocation work; raw frame/result trials charge
     /// evaluation work and poll cancellation independently of plan work.
+    #[implements("FR-226-AC-13")]
     pub(super) fn visiting(
         cancel: Option<&filament_exact::Cancel>,
         system: &ModelSystem<'_>,
     ) -> Self {
         Self {
             used: 0,
-            max: None,
-            cancel: cancel.cloned(),
+            max: system
+                .diagnostic_budget
+                .as_ref()
+                .map(|_| system.limits.max_candidates),
+            cancel: system.evaluation_cancel(cancel),
             request_meter: Some(system.shared_meter.clone()),
             work_meter: None,
+            diagnostic_stop: system
+                .diagnostic_budget
+                .as_ref()
+                .map(|accounting| accounting.stopped.clone()),
         }
     }
 
+    #[implements("FR-226-AC-13")]
     fn account_trials(&mut self, count: u64) -> Result<(), ExpansionStop> {
         if let Some(meter) = &self.request_meter {
-            meter
-                .lock()
-                .expect("evaluation meter lock")
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::CollectionVisit)
-                        .work(filament_exact::Integer::from(count)),
-                )
-                .map_err(|incomplete| {
-                    exhausted(ExpansionLimit::EvaluationMeter(incomplete.limit_kind))
-                })?;
+            let result = meter.lock().expect("evaluation meter lock").charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::CollectionVisit)
+                    .work(filament_exact::Integer::from(count)),
+            );
+            result.map_err(|incomplete| self.accounting_stop(incomplete))?;
         }
         if let Some(meter) = &mut self.work_meter {
-            meter
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
-                        .work(filament_exact::Integer::from(count)),
-                )
-                .map_err(|incomplete| {
-                    exhausted(ExpansionLimit::EvaluationMeter(incomplete.limit_kind))
-                })?;
+            let result = meter.charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
+                    .work(filament_exact::Integer::from(count)),
+            );
+            result.map_err(|incomplete| self.accounting_stop(incomplete))?;
         }
         Ok(())
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn remember_diagnostic_stop(&self, cause: fsl_foundation::budget::BudgetStop) {
+        if let Some(stopped) = &self.diagnostic_stop {
+            let mut first = stopped.lock().expect("diagnostic stop lock");
+            if first.is_none() {
+                *first = Some(cause.into());
+            }
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn accounting_stop(&self, incomplete: filament_exact::Incomplete) -> ExpansionStop {
+        use fsl_foundation::budget::BudgetStop;
+
+        let limit = ExpansionLimit::EvaluationMeter(incomplete.limit_kind);
+        let cause = match self
+            .cancel
+            .as_ref()
+            .and_then(filament_exact::Cancel::tripped)
+        {
+            Some(source) => BudgetStop::Cancelled(source),
+            None => BudgetStop::Accounting(incomplete),
+        };
+        self.remember_diagnostic_stop(cause);
+        exhausted(limit)
     }
 
     /// Count one candidate or (candidate, result) pair.
@@ -119,12 +161,19 @@ impl Budget {
         self.charge_count(u64::try_from(count).unwrap_or(u64::MAX))
     }
 
+    #[implements("FR-226-AC-13")]
     fn charge_count(&mut self, count: u64) -> Result<(), ExpansionStop> {
         self.poll_cancel()?;
-        if self
-            .max
-            .is_some_and(|max| count > max.saturating_sub(self.used))
-        {
+        if let Some(max) = self.max.filter(|max| count > max.saturating_sub(self.used)) {
+            if self.diagnostic_stop.is_some() {
+                self.remember_diagnostic_stop(fsl_foundation::budget::BudgetStop::Limit(
+                    fsl_foundation::diagnostic::LimitExceeded::new(
+                        fsl_foundation::setting::Setting::ExpansionMaxCandidates,
+                        max,
+                        u128::from(self.used) + u128::from(count),
+                    ),
+                ));
+            }
             return Err(exhausted(ExpansionLimit::MaxCandidates));
         }
         self.account_trials(count)?;
@@ -132,8 +181,15 @@ impl Budget {
         Ok(())
     }
 
+    #[implements("FR-226-AC-13")]
     pub(super) fn scoped(max: u64, system: &ModelSystem<'_>) -> Self {
         let mut budget = Self::new(max);
+        if let Some(diagnostic) = &system.diagnostic_budget {
+            budget.work_meter = Some(filament_exact::Meter::clone(&diagnostic.budget.meter()));
+            budget.cancel = Some(diagnostic.budget.cancellation_token());
+            budget.diagnostic_stop = Some(diagnostic.stopped.clone());
+            return budget;
+        }
         budget.work_meter = system
             .probability_work
             .as_ref()
@@ -142,12 +198,18 @@ impl Budget {
         budget
     }
 
+    #[implements("FR-226-AC-13")]
     fn poll_cancel(&self) -> Result<(), ExpansionStop> {
         if self
             .cancel
             .as_ref()
             .is_some_and(filament_exact::Cancel::poll)
         {
+            if let Some(source) = self.cancel.as_ref().and_then(filament_exact::Cancel::cause) {
+                self.remember_diagnostic_stop(fsl_foundation::budget::BudgetStop::Cancelled(
+                    source,
+                ));
+            }
             Err(exhausted(ExpansionLimit::EvaluationMeter(
                 filament_exact::LimitKind::WorkUnits,
             )))
@@ -162,14 +224,18 @@ pub(super) struct Row {
     pub(super) population: DeclarationKey,
     pub(super) key: String,
     pub(super) reference: ObjectReference,
+    pub(super) type_key: DeclarationKey,
 }
 
 impl Row {
     /// The object's most-specific type.
-    pub(super) fn type_id(&self) -> EffectiveId {
-        self.reference.object_type().clone()
+    pub(super) fn type_id(&self) -> &EffectiveId {
+        self.reference.object_type()
     }
 }
+
+/// Ordered, unselected clause metadata shared by receivers of one type.
+type SelectedCache<'s> = RefCell<BTreeMap<EffectiveId, BTreeMap<DeclarationKey, Rc<Selected<'s>>>>>;
 
 /// What an expansion reads: the system, the expanded state, its observation
 /// and its objects in ascending (population, key) order.
@@ -181,6 +247,7 @@ pub(super) struct Walk<'s, 'a> {
     pub(super) state: &'s ModelSimState,
     pub(super) observation: Observation,
     pub(super) rows: Vec<Row>,
+    pub(super) selected_cache: SelectedCache<'s>,
     /// The footprints each step's clauses are held to, when the expansion
     /// enforces them.
     pub(super) enforcement: Option<&'s Enforcement<'s>>,
@@ -191,6 +258,9 @@ pub(super) struct Walk<'s, 'a> {
     /// derived", FSpec FR-322 `CW-05`); `None` outside a timed expansion.
     pub(super) post_presence: Option<PostPresence<'s>>,
     pub(super) candidate_visitor: Option<&'s dyn CandidateVisitor>,
+    /// Timed guard clauses deferred to the timed relation for a native plan
+    /// walk; their data and clock predicates are evaluated together there.
+    pub(super) omitted_preconditions: Option<BTreeSet<filament_exact::NodeKey>>,
     pub(super) visitor_stopped: std::cell::Cell<bool>,
     pub(super) retained_occurrences: std::cell::RefCell<filament_exact::Integer>,
 }
@@ -225,7 +295,7 @@ pub(super) enum ResultPolicy {
 /// derived").
 pub(super) type PostPresence<'s> = &'s dyn Fn(&ModelState) -> PlacePresences;
 
-impl Walk<'_, '_> {
+impl<'s, 'a> Walk<'s, 'a> {
     pub(super) fn value_domain(
         &self,
         value_type: &filament_exact::ValueType,
@@ -292,58 +362,106 @@ impl Walk<'_, '_> {
     /// `select` admits by their checked identity: every applicable clause
     /// for a model step, the clauses an attempt's `contracts` select for a
     /// protocol attempt (ADR-027 ST-1).
+    #[implements("FR-120-AC-2", "FR-120-AC-15")]
     pub(super) fn selected<'c>(
         &'c self,
         row: &Row,
         application: &Application,
         select: impl Fn(filament_exact::NodeKey) -> bool,
     ) -> Selected<'c> {
-        let clauses = &self.system.clauses;
-        let pick = |group: &'c [ClauseInfo]| {
-            self.applicable(group, row, application.declaring.clone(), &application.name)
-                .into_iter()
-                .filter(|clause| select(clause.identity.clone()))
-                .collect()
-        };
+        let cached = self.unselected(row, application);
         Selected {
-            preconditions: pick(&clauses.preconditions),
-            postconditions: pick(&clauses.postconditions),
+            preconditions: cached
+                .preconditions
+                .iter()
+                .copied()
+                .filter(|clause| select(clause.identity.clone()))
+                .collect(),
+            postconditions: cached
+                .postconditions
+                .iter()
+                .copied()
+                .filter(|clause| select(clause.identity.clone()))
+                .collect(),
             operation_preconditions: Vec::new(),
             operation_postconditions: Vec::new(),
         }
     }
 
-    /// Source model steps additionally read the checked contracts of their
-    /// actual operation. Protocol contract selection stays unit-scoped.
+    /// Source model steps additionally read their actual operation's contracts.
+    #[implements("FR-120-AC-2")]
     pub(super) fn model_selected<'c>(
         &'c self,
         row: &Row,
         application: &Application,
         select: impl Fn(filament_exact::NodeKey) -> bool,
     ) -> Selected<'c> {
-        use filament_semantic_value::location::OperationClauseKind;
-
+        let cached = self.unselected(row, application);
         let mut selected = self.selected(row, application, select);
-        let Some(package) = self.system.source_package() else {
-            return selected;
-        };
-        for clause in package.graph().operation_clauses() {
-            if clause.operation() != &application.key
-                || clause.declaring() != &application.declaring
-            {
-                continue;
-            }
-            match clause.kind() {
-                OperationClauseKind::Requires => selected.operation_preconditions.push(clause),
-                OperationClauseKind::Ensures => selected.operation_postconditions.push(clause),
-            }
-        }
         selected
             .operation_preconditions
-            .sort_by_key(|clause| clause.position());
+            .clone_from(&cached.operation_preconditions);
         selected
             .operation_postconditions
-            .sort_by_key(|clause| clause.position());
+            .clone_from(&cached.operation_postconditions);
+        selected
+    }
+
+    /// Ordered clause metadata depends on type and actual operation, never on
+    /// the receiver, arguments or a caller's clause selection.
+    #[implements("FR-120-AC-2", "FR-120-AC-15")]
+    fn unselected(&self, row: &Row, application: &Application) -> Rc<Selected<'s>> {
+        use filament_semantic_value::location::OperationClauseKind;
+        if let Some(selected) = self
+            .selected_cache
+            .borrow()
+            .get(row.type_id())
+            .and_then(|operations| operations.get(&application.key))
+        {
+            return Rc::clone(selected);
+        }
+        let system: &'s ModelSystem<'a> = self.system;
+        let mut selected = Selected {
+            preconditions: self.applicable(
+                &system.clauses.preconditions,
+                row,
+                application.declaring.clone(),
+                &application.name,
+            ),
+            postconditions: self.applicable(
+                &system.clauses.postconditions,
+                row,
+                application.declaring.clone(),
+                &application.name,
+            ),
+            operation_preconditions: Vec::new(),
+            operation_postconditions: Vec::new(),
+        };
+        if let Some(package) = system.source_package() {
+            for clause in package.graph().operation_clauses() {
+                if clause.operation() != &application.key
+                    || clause.declaring() != &application.declaring
+                {
+                    continue;
+                }
+                match clause.kind() {
+                    OperationClauseKind::Requires => selected.operation_preconditions.push(clause),
+                    OperationClauseKind::Ensures => selected.operation_postconditions.push(clause),
+                }
+            }
+            selected
+                .operation_preconditions
+                .sort_by_key(|clause| clause.position());
+            selected
+                .operation_postconditions
+                .sort_by_key(|clause| clause.position());
+        }
+        let selected = Rc::new(selected);
+        self.selected_cache
+            .borrow_mut()
+            .entry(row.type_id().clone())
+            .or_default()
+            .insert(application.key.clone(), Rc::clone(&selected));
         selected
     }
 
@@ -351,6 +469,7 @@ impl Walk<'_, '_> {
     /// operation `name` declared by `declaring`: the clause resolves to that
     /// operation and the receiver's type conforms to the clause's context
     /// (FR-120 "Contract clauses").
+    #[implements("FR-120-AC-2")]
     pub(super) fn applicable<'c>(
         &self,
         group: &'c [ClauseInfo],
@@ -368,7 +487,7 @@ impl Walk<'_, '_> {
                     && self
                         .system
                         .types
-                        .conforms(row.type_id(), clause.context.clone())
+                        .conforms(row.type_id().clone(), clause.context.clone())
             })
             .collect()
     }
@@ -379,8 +498,8 @@ impl Walk<'_, '_> {
 pub(super) struct Selected<'c> {
     pub(super) preconditions: Vec<&'c ClauseInfo>,
     pub(super) postconditions: Vec<&'c ClauseInfo>,
-    pub(super) operation_preconditions: Vec<&'c fsl_semantics::check::CheckedOperationClause>,
-    pub(super) operation_postconditions: Vec<&'c fsl_semantics::check::CheckedOperationClause>,
+    pub(super) operation_preconditions: Vec<&'c fsl_semantics::source::CheckedOperationClause>,
+    pub(super) operation_postconditions: Vec<&'c fsl_semantics::source::CheckedOperationClause>,
 }
 
 /// A contract finding with the keys its position among its siblings follows:
@@ -425,6 +544,7 @@ pub(crate) struct Applied {
 /// The objects of `state`, in ascending (population, key) order, with a
 /// shared native reference represented once even when several populations
 /// list that object.
+#[implements("FR-120-AC-2")]
 pub(super) fn rows_of(
     system: &ModelSystem<'_>,
     state: &fsl_semantics::model::state::ModelState,
@@ -432,7 +552,7 @@ pub(super) fn rows_of(
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
     for (population, objects) in &state.populations {
-        for (object_key, object) in objects {
+        for (object_key, object) in objects.iter() {
             let reference = system
                 .model
                 .object_reference(&object.type_identity, object_key)
@@ -442,7 +562,8 @@ pub(super) fn rows_of(
             }
             rows.push(Row {
                 population: population.clone(),
-                key: object_key.clone(),
+                key: object_key.to_string(),
+                type_key: object.type_identity.clone(),
                 reference,
             });
         }
@@ -460,7 +581,7 @@ pub(super) fn walk_of<'s, 'a>(
 ) -> Result<Walk<'s, 'a>, ExpansionStop> {
     let observation = system
         .model
-        .observation(&state.state, state_document())
+        .observation(state.state(), state_document())
         .map_err(|_| stop(BROKEN))?;
     Ok(Walk {
         result_policy: ResultPolicy::FirstResult,
@@ -469,11 +590,13 @@ pub(super) fn walk_of<'s, 'a>(
         system,
         state,
         observation,
-        rows: rows_of(system, &state.state)?,
+        rows: rows_of(system, state.state())?,
+        selected_cache: RefCell::new(BTreeMap::new()),
         enforcement,
         clock_selectors: None,
         post_presence: None,
         candidate_visitor: None,
+        omitted_preconditions: None,
         visitor_stopped: std::cell::Cell::new(false),
         retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
     })
@@ -482,10 +605,12 @@ pub(super) fn walk_of<'s, 'a>(
 /// A source-plan walk does not retain the full node's invocation product.
 /// It sorts only one invocation's accounted outcomes before advancing.
 /// Operation order is supplied by admitted declarations.
+#[implements("FR-226-AC-13", "FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
 pub(super) fn visit_plan_candidates(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     operations: &[(EffectiveId, String)],
+    timed_guards: Option<&[(EffectiveId, String, String)]>,
     cancel: Option<&filament_exact::Cancel>,
     visitor: &mut dyn for<'event> FnMut(
         super::NativeCandidateEvent<'event>,
@@ -493,9 +618,28 @@ pub(super) fn visit_plan_candidates(
 ) -> Result<super::NativeCandidateVisit, ExpansionStop> {
     let visitor = std::cell::RefCell::new(visitor);
     let mut walk = walk_of(system, state, None)?;
-    walk.cancel = cancel.cloned();
+    walk.cancel = system.evaluation_cancel(cancel);
     walk.candidate_visitor = Some(&visitor);
-    let mut budget = Budget::visiting(cancel, system);
+    walk.omitted_preconditions = timed_guards.map(|timed| {
+        let matched = system
+            .clauses
+            .preconditions
+            .iter()
+            .filter(|clause| {
+                timed.iter().any(|(declaring, operation, name)| {
+                    name == &clause.name
+                        && clause.operation.as_ref().is_some_and(
+                            |(clause_declaring, clause_operation)| {
+                                clause_declaring == declaring && clause_operation == operation
+                            },
+                        )
+                })
+            })
+            .map(|clause| clause.identity.clone())
+            .collect::<BTreeSet<_>>();
+        matched
+    });
+    let mut budget = CandidateCount::visiting(cancel, system);
     for (declaring, name) in operations {
         match frames::visit_operation(&walk, declaring, name, &mut budget) {
             Ok(()) => {}
@@ -580,6 +724,34 @@ pub(super) fn expand_state_omitting_clause(
     )
 }
 
+/// A generated-state test view keeps predicate verdicts in its native oracle,
+/// rather than claiming anchored findings for generated values.
+#[implements("FR-752-AC-22")]
+pub(super) fn expand_state_for_test(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    omitted_clause: Option<&filament_exact::NodeKey>,
+) -> Result<ModelExpansion, ExpansionStop> {
+    let cancel = system
+        .request_cancel
+        .lock()
+        .expect("request cancellation lock")
+        .clone();
+    expand(
+        system,
+        state,
+        None,
+        None,
+        ExpansionSelection {
+            omitted_clause,
+            omit_invariants: true,
+            ..ExpansionSelection::default()
+        },
+        cancel.as_ref(),
+        None,
+    )
+}
+
 /// [`expand_state`] with no footprint enforcement, also returning every
 /// argument vector whose effective precondition holds, each with the
 /// positions of its successors in the expansion's list (FR-187).
@@ -599,6 +771,39 @@ pub(super) fn expand_enabled_with_clock_selectors<'s>(
     post_presence: Option<PostPresence<'s>>,
     clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
 ) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
+    expand_enabled_counted(system, state, post_presence, clock_selectors, None)
+}
+
+#[implements("FR-249-AC-8")]
+pub(super) fn expand_enabled_counted<'s>(
+    system: &'s ModelSystem<'_>,
+    state: &'s ModelSimState,
+    post_presence: Option<PostPresence<'s>>,
+    clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
+    candidates: Option<&'s std::cell::Cell<u64>>,
+) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
+    expand_enabled_with_context(
+        system,
+        state,
+        post_presence,
+        clock_selectors,
+        candidates,
+        None,
+        None,
+    )
+}
+
+#[implements("FR-204-AC-43")]
+#[implements("FR-249-AC-8")]
+pub(super) fn expand_enabled_with_context<'s>(
+    system: &'s ModelSystem<'_>,
+    state: &'s ModelSimState,
+    post_presence: Option<PostPresence<'s>>,
+    clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
+    candidates: Option<&'s std::cell::Cell<u64>>,
+    cancel: Option<&filament_exact::Cancel>,
+    key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
     let mut enabled = Vec::new();
     let expansion = expand(
         system,
@@ -608,10 +813,11 @@ pub(super) fn expand_enabled_with_clock_selectors<'s>(
         ExpansionSelection {
             clock_selectors,
             post_presence,
+            candidates,
             ..ExpansionSelection::default()
         },
-        None,
-        None,
+        cancel,
+        key_policy,
     )?;
     Ok((expansion, enabled))
 }
@@ -655,12 +861,16 @@ pub(super) fn expand_enabled_with_key_policy<'s>(
 
 #[derive(Default)]
 struct ExpansionSelection<'s> {
+    omit_invariants: bool,
     result_policy: ResultPolicy,
     clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
     post_presence: Option<PostPresence<'s>>,
     omitted_clause: Option<&'s filament_exact::NodeKey>,
+    candidates: Option<&'s std::cell::Cell<u64>>,
 }
 
+#[implements("FR-752-AC-22", "FR-120-AC-5")]
+#[implements("FR-226-AC-13")]
 fn expand<'s>(
     system: &'s ModelSystem<'_>,
     state: &'s ModelSimState,
@@ -686,23 +896,27 @@ fn expand<'s>(
     );
     let mut walk = walk_of(system, state, enforcement)?;
     walk.result_policy = selection.result_policy;
-    walk.cancel = cancel.cloned();
+    walk.cancel = system.evaluation_cancel(cancel);
     walk.key_policy = key_policy;
     walk.post_presence = selection.post_presence;
     walk.clock_selectors = selection.clock_selectors;
     let mut budget = system.budget();
-    budget.cancel = cancel
-        .cloned()
+    budget.cancel = system
+        .evaluation_cancel(cancel)
         .or_else(|| system.probability_cancel.clone());
-    if let (Some(meter), Some(cancel)) = (&mut budget.work_meter, cancel) {
+    if let (Some(meter), Some(cancel)) = (&mut budget.work_meter, &budget.cancel) {
         *meter = meter.clone().with_cancel(cancel.clone());
     }
 
-    let mut findings = contracts::invariants(&walk)?;
+    let mut findings = if selection.omit_invariants {
+        Vec::new()
+    } else {
+        contracts::invariants(&walk)?
+    };
     let mut contract = Vec::new();
     let mut successors = Vec::new();
     for row in &walk.rows {
-        let Some(applications) = system.applications.get(&row.type_id()) else {
+        let Some(applications) = system.applications.get(row.type_id()) else {
             continue;
         };
         for application in applications {
@@ -749,6 +963,17 @@ fn expand<'s>(
         }
         None => findings.extend(sorted_contract_findings(contract)),
     }
+    #[cfg(feature = "engine-probe")]
+    {
+        system.record_work(super::probe::ModelWorkEvent::ModelExpansion, 1);
+        system.record_work(
+            super::probe::ModelWorkEvent::GeneratedSuccessor,
+            successors.len(),
+        );
+    }
+    if let Some(candidates) = selection.candidates {
+        candidates.set(budget.used());
+    }
     Ok(Expansion {
         successors: successors
             .into_iter()
@@ -793,7 +1018,7 @@ pub(super) fn identities_of(
         .or_else(|| system.probability_cancel.clone());
     let mut found = Vec::new();
     for row in &walk.rows {
-        let Some(applications) = system.applications.get(&row.type_id()) else {
+        let Some(applications) = system.applications.get(row.type_id()) else {
             continue;
         };
         for application in applications {
@@ -813,10 +1038,10 @@ pub(super) fn absent_rows(system: &ModelSystem<'_>, state: &ModelSimState) -> Ve
         let Some(keys) = system.universes.get(&population.key) else {
             continue;
         };
-        let held = state.state.populations.get(&population.key);
+        let held = state.state().populations.get(&population.key);
         for key in keys
             .iter()
-            .filter(|key| !held.is_some_and(|held| held.contains_key(*key)))
+            .filter(|key| !held.is_some_and(|held| held.contains_key(key.as_str())))
         {
             for declaration in system.types.object_types() {
                 let Some(type_key) = system.model.type_key(declaration.key()) else {
@@ -835,6 +1060,7 @@ pub(super) fn absent_rows(system: &ModelSystem<'_>, state: &ModelSimState) -> Ve
                     rows.push(Row {
                         population: population.key.clone(),
                         key: key.clone(),
+                        type_key: type_key.clone(),
                         reference,
                     });
                 }
@@ -842,4 +1068,119 @@ pub(super) fn absent_rows(system: &ModelSystem<'_>, state: &ModelSimState) -> Ve
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod selected_cache_tests {
+    use super::walk_of;
+    use crate::simulation::sampled::world::{initial, Model, Operation, World};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    #[test]
+    #[trace("FR-120-AC-2")]
+    fn clause_metadata_is_shared_by_type_and_operation_but_selection_stays_local() {
+        let package = "test/selected-cache";
+        let operation = |name| Operation {
+            name,
+            parameters: Vec::new(),
+            modifies: Vec::new(),
+        };
+        let world = World::new(&Model {
+            package,
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Level", 0, 1)],
+            fields: vec![("value", format!("ix://{package}/Level"))],
+            operations: vec![operation("touch"), operation("other")],
+            body: "pre A using v on M::Cell::touch { true }\npre B using v on M::Cell::touch { false }\npre C using v on M::Cell::other { true }".to_owned(),
+            initial: json!({"value": {"integer": "0"}}),
+        }).with_universe_keys(&["a", "b"]);
+        let system = world.system();
+        let mut state = initial(&system);
+        let objects = state
+            .state_mut()
+            .populations
+            .values_mut()
+            .next()
+            .expect("one population");
+        let template = objects.get("a").expect("a exists").clone();
+        Arc::make_mut(objects).insert(Arc::<str>::from("b"), template);
+        let walk = walk_of(&system, &state, None).expect("walk");
+        assert_eq!(walk.rows.len(), 2);
+        let first = &walk.rows[0];
+        let second = &walk.rows[1];
+        let operations = system
+            .applications
+            .get(first.type_id())
+            .expect("Cell operations");
+        let touch = operations
+            .iter()
+            .find(|operation| operation.name == "touch")
+            .expect("touch");
+        let other = operations
+            .iter()
+            .find(|operation| operation.name == "other")
+            .expect("other");
+        let all = walk.selected(first, touch, |_| true);
+        let names = |selected: &super::Selected<'_>| {
+            selected
+                .preconditions
+                .iter()
+                .map(|clause| clause.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&all), ["A", "B"]);
+        let omit = all.preconditions[1].identity.clone();
+        let filtered = walk.selected(second, touch, |identity| identity != omit);
+        assert_eq!(names(&filtered), ["A"]);
+        assert_eq!(names(&walk.selected(first, touch, |_| true)), ["A", "B"]);
+        assert_eq!(names(&walk.selected(second, other, |_| true)), ["C"]);
+        for (row, selected, expected) in [(first, &all, 0), (second, &filtered, 1)] {
+            let mut budget = system.budget();
+            let mut findings = Vec::new();
+            let mut successors = Vec::new();
+            super::frames::apply(
+                &walk,
+                row,
+                touch,
+                selected,
+                &mut budget,
+                super::frames::Outputs {
+                    recommendations: None,
+                    contract: &mut findings,
+                    successors: &mut successors,
+                    enabled: None,
+                    enabled_transitions: None,
+                    selected_transitions: None,
+                    charged: None,
+                },
+            )
+            .expect("selected application evaluates");
+            assert_eq!(
+                successors.len(),
+                expected,
+                "only a selection without the false precondition enables the receiver"
+            );
+            assert!(findings.is_empty());
+            if expected == 1 {
+                assert_eq!(successors[0].receiver, second.reference);
+            }
+        }
+        let first_metadata = walk.unselected(first, touch);
+        let second_metadata = walk.unselected(second, touch);
+        assert!(
+            std::rc::Rc::ptr_eq(&first_metadata, &second_metadata),
+            "receivers reuse the same metadata allocation"
+        );
+        let cache = walk.selected_cache.borrow();
+        assert_eq!(cache.len(), 1, "both receivers share one type");
+        assert_eq!(
+            cache.get(first.type_id()).expect("cached type").len(),
+            2,
+            "actual operations have separate metadata"
+        );
+    }
 }

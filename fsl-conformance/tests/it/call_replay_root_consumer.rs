@@ -3,10 +3,11 @@
 
 use fsl_replay::{
     run_with_replay_context, BackendId, Call, CallArgument, CallValue, CallerLimits, Cancel,
-    CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer, NodeKey,
-    ObjectEnvironment, PathSegment, ProofBound, RequestIndex, ScalarLimits, SourceIdentity,
-    SuppliedLimits, TerminalValue, Value, WitnessValue,
+    CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer,
+    InvocationDocumentRef, NodeKey, ObjectEnvironment, PathSegment, ProofBound, RequestIndex,
+    ScalarLimits, SourceIdentity, SuppliedLimits, TerminalValue, Value, WitnessValue,
 };
+use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -15,6 +16,7 @@ function p using v(x: Int[0, 9]): Boolean pure { x > 3 }\n\
 function q using v(x: Int[0, 9]): Integer pure { x + 1 }\n\
 function r using v(x: Int[0, 9]): Integer pure { 10 mod (x + 1) }\n";
 
+#[trace("TC-1173", "FR-404-AC-4")]
 #[test]
 fn public_root_consumer_runs_builds_and_settles() {
     let call = Call {
@@ -51,6 +53,8 @@ fn public_root_consumer_runs_builds_and_settles() {
         &BTreeMap::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
+        invocation_ref("source"),
+        invocation_ref("product"),
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),
@@ -83,9 +87,9 @@ fn public_root_consumer_runs_builds_and_settles() {
     let request = result
         .context()
         .request(
-            result.package_id(),
+            result.context().run_token(),
             member.request_index(),
-            &[bound.clone()],
+            std::slice::from_ref(&bound),
             &plugin,
             vec![CanonicalAssignment {
                 parameter,
@@ -93,7 +97,7 @@ fn public_root_consumer_runs_builds_and_settles() {
             }],
         )
         .expect("the consumer builds a member request");
-    assert_eq!(request.package_id(), result.package_id());
+    assert_eq!(request.package_id().unwrap(), result.package_id());
     assert_eq!(
         request.replay_target.occurrence_key.as_ref(),
         Some(member.occurrence())
@@ -103,7 +107,7 @@ fn public_root_consumer_runs_builds_and_settles() {
     let refusal = result
         .context()
         .request(
-            result.package_id(),
+            result.context().run_token(),
             foreign_index,
             &[bound],
             &plugin,
@@ -119,4 +123,13 @@ fn public_root_consumer_runs_builds_and_settles() {
     let record = refusal.record(foreign_index, plugin.clone());
     assert_eq!(record.value(), &TerminalValue::Failed);
     assert_eq!(record.backend(), Some(&plugin));
+}
+
+fn invocation_ref(identity: &str) -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "1".to_owned(),
+    }
 }

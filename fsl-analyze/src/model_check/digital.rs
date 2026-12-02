@@ -8,9 +8,10 @@
 //! **The closed condition (TA-2).** Before any state is explored, every
 //! clock constraint of the subject's guards and time invariants and every
 //! timed interval of the claim must be non-strict; a strict one declines
-//! the item naming it ([`DigitalRefusal::Strict`]). On closed subjects and
-//! claims digitisation decides the dense-time verdict (Henzinger, Manna and
-//! Pnueli), and every delay a counterexample takes is a valid dense delay.
+//! the item naming it ([`DigitalRefusal::Strict`]). A closed claim whose
+//! verdict digitisation does not preserve is declined next, naming the rule
+//! and the part ([`DigitalRefusal::NotDigitisable`], FR-243).
+//! Every delay a counterexample takes is a valid dense delay.
 //!
 //! **The reading (TA-3).** Every constant of the model and of the claim is
 //! scaled by their common denominator to whole units. A timed state is the
@@ -32,7 +33,12 @@
 //! stutter forever (FR-231's idle tail). A fair cycle through every
 //! acceptance set, a position and a divergent vertex is a violation, found
 //! by FR-126's fairness kernels; none, over every `over` instance, is a
-//! proof with basis `exhaustive` (FR-235).
+//! proof with basis `exhaustive` (FR-235). Before any claim product, the
+//! timed outcome layer ([`admitted_start`]) classifies a subject with no
+//! initial state (`no-initial-state`) and one that admits no fair
+//! time-divergent behaviour (`inconclusive` `no-admitted-behaviour`, FR-232
+//! and FR-240 "Vacuity"). An undefined reading on a time-locked state
+//! refutes nothing and the search goes on ([`admitted_refutation`]).
 //!
 //! **Counterexamples.** The canonical lasso is written with its exact
 //! delays, whole units as rationals, its loop repeated until each clock it
@@ -41,18 +47,26 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Integer, Meter, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{
-    position_automaton, Atom, AutomatonError, ClockedEdge, Letter, PositionAutomaton, StateId,
+    position_automaton, translate_position_clause, Atom, AutomatonError, ClockedEdge, Letter,
+    Monitor, PositionAutomaton, StateId,
 };
 use fsl_eval::fairness::{analyze, Analysis, EdgeLabel, FairnessError, Graph, Identity, Vertex};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
-    ClockValuation, GuardedStep, ModelSimState, TimedState, TimedStop, TimedSystem,
+    admitted_refutation, admitted_start, claim_start, states_non_zeno, ClockValuation, GuardedStep,
+    ModelSimState, TimedState, TimedStop, TimedSystem, TimedVacuity,
 };
+use fsl_eval::simulation::NotSimulated;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::source::Span;
+use fsl_replay::{Combined, InstanceFold, InstanceVerdict, NotDigitisable, Step};
+use std::num::NonZeroUsize;
+
+use super::instance_end::{instance_end, End};
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, Lasso, ModelCheckLimit, ModelCheckOutcome, ModelStep,
     NonZeno, ReachedLimit, RunStats, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
@@ -60,10 +74,13 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{
     CaptureSite, CheckedInterval, CheckedTemporalClause, ClockOp, FormulaNode,
+    FormulaNodeId as SourceFormulaNodeId,
 };
+use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 
+use super::digitisable::{digitisation_decline, DigitalItem};
 use super::fair_walk::{fairness_constraints, FairModel};
 
 /// The budgets of one digital-clock run (FR-625's limits).
@@ -105,6 +122,8 @@ pub enum Strict {
     /// A strict clock constraint of a guard or a time invariant, by its
     /// source span.
     Constraint(Span),
+    /// A strict clock constraint read from a package, by its checked node.
+    PackageConstraint(filament_exact::NodeKey),
     /// A strict (open or half-open) timed interval of the claim, spelled in
     /// the clause's time unit.
     Interval(String),
@@ -115,10 +134,16 @@ pub enum Strict {
 pub enum DigitalRefusal {
     /// TA-2: the subject or the claim is not closed; no state is explored.
     Strict(Strict),
+    /// FR-243: digitisation does not preserve the claim's verdict; no state
+    /// is explored.
+    NotDigitisable(NotDigitisable),
     /// The clause has no claim automaton the route reads: a punctual
     /// interval started at many positions, or more automaton clocks than the
     /// construction builds (as EN-6 reads them, `UnsupportedForm`).
     UnsupportedForm,
+    /// The claim's instance set is refused before any run is read (FR-125
+    /// "Instancing"): a population needs a bound, or the extent check failed.
+    Instances(NotSimulated),
     /// A `holds` atom stopped with no reading.
     Atom(String),
     /// A broken invariant of the route.
@@ -142,7 +167,9 @@ impl From<DigitalRefusal> for Halt {
 /// # Errors
 ///
 /// [`DigitalRefusal::Strict`] before any search when the subject or the
-/// claim is not closed; the other [`DigitalRefusal`]s as they state.
+/// claim is not closed, [`DigitalRefusal::NotDigitisable`] when its verdict
+/// is not digitisable; the other [`DigitalRefusal`]s as they state.
+#[implements("FR-243-AC-5", "FR-243-AC-7")]
 pub fn check_digital<L: ModelLetters>(
     request: &DigitalRequest<'_, '_, '_, L>,
     cancel: &Cancel,
@@ -150,7 +177,16 @@ pub fn check_digital<L: ModelLetters>(
     if let Some(strict) = strict_element(request.subject, request.clause) {
         return Err(DigitalRefusal::Strict(strict));
     }
-    let mut automaton = position_automaton(request.clause, request.limits.max_automaton_states)
+    if let Some(declined) = digitisation_decline(DigitalItem::Temporal {
+        subject: request.subject,
+        clause: request.clause,
+    })
+    .map_err(DigitalRefusal::Fault)?
+    {
+        return Err(DigitalRefusal::NotDigitisable(declined));
+    }
+    let evaluator_clause = request.clause.evaluator_view();
+    let mut automaton = position_automaton(&evaluator_clause, request.limits.max_automaton_states)
         .map_err(|error| match error {
             AutomatonError::StateLimit { .. } => DigitalRefusal::Fault("automaton-initial"),
             _ => DigitalRefusal::UnsupportedForm,
@@ -162,6 +198,7 @@ pub fn check_digital<L: ModelLetters>(
         Err(Halt::Refusal(refusal)) => return Err(refusal),
     };
     let non_zeno = match &outcome {
+        _ if !states_non_zeno(request.clause) => None,
         ModelCheckOutcome::HoldsReduced { .. } => run.non_zeno,
         ModelCheckOutcome::Violated { counterexample, .. }
             if counterexample.lasso.is_some()
@@ -174,6 +211,7 @@ pub fn check_digital<L: ModelLetters>(
             ..
         } => Some(NonZeno::Refuted),
         ModelCheckOutcome::Undecided { .. }
+        | ModelCheckOutcome::FingerprintComplete { .. }
         | ModelCheckOutcome::Violated { .. }
         | ModelCheckOutcome::Holds { .. }
         | ModelCheckOutcome::Reduction { .. }
@@ -193,7 +231,12 @@ fn strict_element(timed: &TimedSystem<'_, '_>, clause: &CheckedTemporalClause) -
         .into_iter()
         .find(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
     if let Some(constraint) = constraint {
-        return Some(Strict::Constraint(constraint.span()));
+        return Some(match constraint.site() {
+            fsl_semantics::check::TimedSite::Source(span) => Strict::Constraint(*span),
+            fsl_semantics::check::TimedSite::PackageOrigin(node) => {
+                Strict::PackageConstraint(node.clone())
+            }
+        });
     }
     clause.formula().nodes().iter().find_map(|node| match node {
         FormulaNode::Unary {
@@ -289,12 +332,20 @@ struct Product {
     index: BTreeMap<Vec<u8>, usize>,
 }
 
+/// A step guard or protocol expression an expansion evaluated undefined
+/// (ADR-018 UE-6), with the transition whose precondition it is.
+#[derive(Clone)]
+struct UndefinedGuard {
+    locus: UndefinedLocus,
+    guard_of: Option<ModelTransition>,
+    cause: UndefinedCause,
+}
+
 /// An undefined position the product reached: the vertex it is read at
 /// (or the initial state's index) and what is undefined.
 struct UndefinedAt {
     path: Vec<usize>,
     initial: usize,
-    state: TimedState,
     locus: UndefinedLocus,
     cause: UndefinedCause,
     instance: ModelInstance,
@@ -315,6 +366,13 @@ struct Digital<'q, 'r, 's, 'a, L> {
     stats: RunStats,
     non_zeno: Option<NonZeno>,
     steps: BTreeMap<Vec<u8>, Vec<(GuardedStep, TimedState)>>,
+    /// Each searched state's [`Digital::diverges`].
+    divergence: BTreeMap<Vec<u8>, bool>,
+    /// Each state's [`Digital::continues`] under the clause's fairness.
+    fair_continuation: BTreeMap<Vec<u8>, bool>,
+    /// Each discrete state's first step guard evaluated undefined, if any
+    /// (ADR-018 UE-6).
+    guards: std::cell::RefCell<BTreeMap<Vec<u8>, Option<UndefinedGuard>>>,
 }
 
 impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
@@ -357,6 +415,9 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             stats: RunStats::default(),
             non_zeno: None,
             steps: BTreeMap::new(),
+            divergence: BTreeMap::new(),
+            fair_continuation: BTreeMap::new(),
+            guards: std::cell::RefCell::default(),
         })
     }
 
@@ -442,7 +503,10 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     fn discrete_key(&self, state: &ModelSimState) -> Result<Vec<u8>, Halt> {
         self.timed()
             .system()
-            .state_key(state)
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map(|(bytes, _)| bytes)
             .map_err(|_| DigitalRefusal::Fault("state-key").into())
     }
@@ -454,7 +518,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         if let Some(known) = self.steps.get(&key) {
             return Ok(known.clone());
         }
-        let found = self.timed_stop(self.timed().steps(state))?;
+        let found = self.timed_stop(self.timed().steps_reading_undefined_as_disabled(state))?;
         self.steps.insert(key, found.clone());
         Ok(found)
     }
@@ -472,11 +536,65 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             && !self.timed_stop(self.timed().is_urgent(discrete))?)
     }
 
+    /// The first step guard or protocol expression the expansion of `state`
+    /// evaluated undefined (ADR-018 UE-6), computed once per discrete state.
+    #[implements("FR-243-AC-9")]
+    fn guard_undefined(&self, state: &ModelSimState) -> Result<Option<UndefinedGuard>, Halt> {
+        let key = self.discrete_key(state)?;
+        if let Some(known) = self.guards.borrow().get(&key) {
+            return Ok(known.clone());
+        }
+        let found = self
+            .timed_stop(self.timed().guarded_expansion(state))?
+            .undefined
+            .and_then(|finding| {
+                fsl_replay::undefined_finding(std::slice::from_ref(&finding)).map(
+                    |(locus, guard_of, cause)| UndefinedGuard {
+                        locus,
+                        guard_of,
+                        cause,
+                    },
+                )
+            });
+        self.guards.borrow_mut().insert(key, found.clone());
+        Ok(found)
+    }
+
     /// The letter at `state` for `instance`, `initial` at position 0.
+    #[implements("FR-243-AC-9")]
     fn reading(
         &self,
         instance: &ModelInstance,
         automaton: &PositionAutomaton,
+        universal: bool,
+        state: &ModelSimState,
+        initial: bool,
+    ) -> Result<Reading, Halt> {
+        // ADR-018 UE-6: a step guard with no value at `state` is an
+        // undefined position, whatever the claim reads there. The product
+        // read by no claim (`universal`) only asks whether time can diverge
+        // and reads the guard as a disabled step.
+        if !universal {
+            if let Some(guard) = self.guard_undefined(state)? {
+                return Ok(Reading::Undefined(guard.locus, guard.cause));
+            }
+        }
+        self.reading_atoms(
+            instance,
+            automaton.when(),
+            automaton.atoms(),
+            universal,
+            state,
+            initial,
+        )
+    }
+
+    /// The letter at `state` from an automaton's atom table.
+    fn reading_atoms(
+        &self,
+        instance: &ModelInstance,
+        when: Option<Atom>,
+        atoms: &[FormulaNodeId],
         universal: bool,
         state: &ModelSimState,
         initial: bool,
@@ -488,7 +606,6 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         let limits = self.timed().system().meter_limits();
         let atom_stop = |stop| DigitalRefusal::Atom(format!("{stop:?}"));
         let mut letter = Letter::default();
-        let when = automaton.when();
         if let Some(when) = when {
             let mut meter = Meter::new(limits);
             match letters
@@ -516,7 +633,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 return Ok(Reading::Undefined(UndefinedLocus::Capture(capture), cause));
             }
         }
-        for (index, atom) in automaton.atoms().iter().enumerate() {
+        for (index, atom) in atoms.iter().enumerate() {
             let mut meter = Meter::new(limits);
             match letters
                 .atom(*atom, instance, state, &mut meter)
@@ -528,7 +645,10 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 }
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
-                    return Ok(Reading::Undefined(UndefinedLocus::Atom(*atom), cause));
+                    return Ok(Reading::Undefined(
+                        UndefinedLocus::Atom(SourceFormulaNodeId::from_arena_index(atom.index())),
+                        cause,
+                    ));
                 }
             }
         }
@@ -646,7 +766,10 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     }
 
     /// Build one instance's product breadth first: the first undefined
-    /// position it reaches, if any.
+    /// position it reaches on a state time can diverge from, if any. An
+    /// undefined position on a time-locked state is left out of the product
+    /// and the rest is built.
+    #[implements("FR-239-AC-5", "FR-243-AC-9")]
     fn build(
         &mut self,
         product: &mut Product,
@@ -662,14 +785,19 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             let state = self.capped_state(initial);
             match self.reading(instance, automaton, universal, state.discrete(), true)? {
                 Reading::Undefined(locus, cause) => {
-                    return Ok(Some(UndefinedAt {
-                        path: Vec::new(),
-                        initial: index,
-                        state,
-                        locus,
-                        cause,
-                        instance: instance.clone(),
-                    }));
+                    let admitted = self.continues(automaton, instance, &state)?;
+                    let found = admitted_refutation(admitted, || {
+                        Ok::<_, Halt>(UndefinedAt {
+                            path: Vec::new(),
+                            initial: index,
+                            locus,
+                            cause,
+                            instance: instance.clone(),
+                        })
+                    })?;
+                    if found.is_some() {
+                        return Ok(found);
+                    }
                 }
                 Reading::Defined(letter) => {
                     for (q, clocks) in self.reads(automaton, universal, start, letter, &zeros)? {
@@ -687,6 +815,19 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 }
             }
         }
+        self.grow(product, automaton, universal, instance, queue)
+    }
+
+    /// [`Self::build`] from the vertices `queue` holds: every vertex they
+    /// reach, then the idle tails and theirs.
+    fn grow(
+        &mut self,
+        product: &mut Product,
+        automaton: &mut PositionAutomaton,
+        universal: bool,
+        instance: &ModelInstance,
+        mut queue: VecDeque<usize>,
+    ) -> Result<Option<UndefinedAt>, Halt> {
         while let Some(at) = queue.pop_front() {
             self.poll()?;
             match self.expand(product, automaton, universal, instance, at)? {
@@ -717,6 +858,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
 
     /// The vertices `at`'s edges create, or the undefined position a step
     /// from it reaches.
+    #[implements("FR-239-AC-5", "FR-243-AC-9")]
     fn expand(
         &mut self,
         product: &mut Product,
@@ -738,23 +880,28 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 let post = self.capped_state(&post);
                 match self.reading(instance, automaton, universal, post.discrete(), false)? {
                     Reading::Undefined(locus, cause) => {
-                        let mut path = Self::path_to(product, at);
-                        let initial = root(product, &path, at)?;
-                        // The step to the undefined position closes the path.
-                        product.edges.push(DEdge {
-                            from: at,
-                            to: at,
-                            via: Via::Step(index),
-                        });
-                        path.push(product.edges.len() - 1);
-                        return Ok(Err(UndefinedAt {
-                            path,
-                            initial,
-                            state: post,
-                            locus,
-                            cause,
-                            instance: instance.clone(),
-                        }));
+                        let admitted = self.continues(automaton, instance, &post)?;
+                        let found = admitted_refutation(admitted, || {
+                            let mut path = Self::path_to(product, at);
+                            let initial = root(product, &path, at)?;
+                            // The step to the undefined position closes the path.
+                            product.edges.push(DEdge {
+                                from: at,
+                                to: at,
+                                via: Via::Step(index),
+                            });
+                            path.push(product.edges.len() - 1);
+                            Ok::<_, Halt>(UndefinedAt {
+                                path,
+                                initial,
+                                locus,
+                                cause,
+                                instance: instance.clone(),
+                            })
+                        })?;
+                        if let Some(found) = found {
+                            return Ok(Err(found));
+                        }
                     }
                     Reading::Defined(letter) => {
                         for (q, clocks) in
@@ -795,6 +942,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     }
 
     /// The idle-tail stutters from `at`: the state's letter read again.
+    #[implements("FR-243-AC-5")]
     fn stutter(
         &mut self,
         product: &mut Product,
@@ -804,13 +952,16 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         at: usize,
     ) -> Result<Result<Vec<usize>, UndefinedAt>, Halt> {
         let vertex = product.vertices[at].clone();
-        let letter = match self.reading(
-            instance,
-            automaton,
-            universal,
-            vertex.state.discrete(),
-            false,
-        )? {
+        let Some(later) = self.delayed(&vertex.state)? else {
+            return Ok(Ok(Vec::new()));
+        };
+        let delay = self
+            .timed()
+            .tick_period()
+            .cloned()
+            .unwrap_or_else(|| Rational::from_integer(Integer::one()));
+        let clocks = Self::capped(&vertex.clocks.delayed(&delay), &self.automaton_cap);
+        let letter = match self.reading(instance, automaton, universal, later.discrete(), false)? {
             Reading::Defined(letter) => letter,
             Reading::Undefined(locus, cause) => {
                 let mut path = Self::path_to(product, at);
@@ -821,7 +972,6 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 return Ok(Err(UndefinedAt {
                     path,
                     initial,
-                    state: vertex.state,
                     locus,
                     cause,
                     instance: instance.clone(),
@@ -829,15 +979,15 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             }
         };
         let mut created = Vec::new();
-        for (q, clocks) in self.reads(automaton, universal, vertex.q, letter, &vertex.clocks)? {
+        for (q, clocks) in self.reads(automaton, universal, vertex.q, letter, &clocks)? {
             let next = DVertex {
+                state: later.clone(),
                 q,
                 clocks,
                 positioned: true,
-                divergent: false,
+                divergent: true,
                 tail: true,
                 initial: None,
-                ..vertex.clone()
             };
             created.extend(self.add_vertex(product, next, Some((at, Via::Stutter)))?);
         }
@@ -976,57 +1126,120 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         Ok(Some((entry.index(), cycle)))
     }
 
-    /// The decision over every instance (FR-240, FR-126).
-    fn decide(&mut self, automaton: &mut PositionAutomaton) -> Result<ModelCheckOutcome, Halt> {
-        let system = self.timed().system();
-        let instances = system
-            .instances(&self.request.clause.over().1)
-            .map_err(|_| DigitalRefusal::Fault("instances"))?;
-        for instance in &instances {
-            let mut product = Product::default();
-            let built = self.build(&mut product, automaton, false, instance)?;
-            let automaton_states: BTreeSet<usize> = product
-                .vertices
-                .iter()
-                .map(|vertex| vertex.q.index())
-                .collect();
-            self.stats.automaton_states = self
-                .stats
-                .automaton_states
-                .max(u64::try_from(automaton_states.len()).unwrap_or(u64::MAX));
-            if let Some(undefined) = built {
-                if let Some(found) = self.undefined(&product, undefined)? {
-                    return Ok(self.violated(found));
+    /// A finite bad prefix at position 0 when the clause's safety monitor
+    /// rejects its initial letter. The GBA route still handles violations
+    /// that need an infinite continuation.
+    #[implements("FR-239-AC-5", "FR-243-AC-8")]
+    fn initial_bad_prefix(
+        &mut self,
+        automaton: &mut PositionAutomaton,
+        instance: &ModelInstance,
+    ) -> Result<Option<TemporalCounterexample>, Halt> {
+        let evaluator_clause = self.request.clause.evaluator_view();
+        let property = match translate_position_clause(
+            &evaluator_clause,
+            self.request.limits.max_automaton_states,
+        ) {
+            Ok(property) => property,
+            Err(AutomatonError::ProfileNotTranslated { .. }) => return Ok(None),
+            Err(error) => {
+                return self.automaton_stop::<()>(Err(error)).map(|()| None);
+            }
+        };
+        let mut monitor =
+            match Monitor::bad_prefix(property, self.request.limits.max_automaton_states) {
+                Ok(monitor) => monitor,
+                Err(AutomatonError::NotSafetyAutomaton { .. }) => return Ok(None),
+                Err(error) => {
+                    return self.automaton_stop::<()>(Err(error)).map(|()| None);
                 }
+            };
+        let start = self.automaton_stop(monitor.initial())?;
+        for (initial_state, initial) in self.timed().initial().iter().enumerate() {
+            self.poll()?;
+            let state = self.capped_state(initial);
+            let Reading::Defined(letter) = self.reading_atoms(
+                instance,
+                monitor.automaton().when(),
+                monitor.automaton().atoms(),
+                false,
+                state.discrete(),
+                true,
+            )?
+            else {
                 continue;
-            }
-            let model = self.fair_model(&product, automaton, false, true)?;
-            if let Some((entry, cycle)) = self.fair_cycle(&product, &model)? {
-                let found = self.lasso(&product, instance, entry, &cycle)?;
-                self.non_zeno = Some(NonZeno::Checked);
-                return Ok(self.violated(found));
-            }
-            let without_divergence = self.fair_model(&product, automaton, false, false)?;
-            if self.fair_cycle(&product, &without_divergence)?.is_some() {
-                self.non_zeno = Some(NonZeno::Assumed);
+            };
+            let after = self.automaton_stop(monitor.step(start, letter))?;
+            // A time-locked initial state is no admitted behaviour: a bad
+            // letter read there refutes nothing (FR-239-AC-5).
+            if self.automaton_stop(monitor.is_rejecting(after))?
+                && self.continues(automaton, instance, &state)?
+            {
+                return Ok(Some(TemporalCounterexample {
+                    initial_state,
+                    prefix: Vec::new(),
+                    over_binding: Some(instance.clone()),
+                    fairness: self.request.clause.fairness().to_vec(),
+                    kind: CounterexampleKind::Formula,
+                    lasso: None,
+                    blocked: Vec::new(),
+                    refinement: None,
+                    final_delay: None,
+                    closure_stutters: Vec::new(),
+                }));
             }
         }
-        // FR-240 "Vacuity": a proof under fairness needs a fair
-        // time-divergent behaviour or a quiescent state.
-        if let (false, Some(instance)) =
-            (self.request.clause.fairness().is_empty(), instances.first())
-        {
-            let mut product = Product::default();
-            self.build(&mut product, automaton, true, instance)?;
-            let tail = product.vertices.iter().any(|vertex| vertex.tail);
-            let model = self.fair_model(&product, automaton, true, true)?;
-            if !tail && self.fair_cycle(&product, &model)?.is_none() {
-                self.non_zeno = Some(NonZeno::Refuted);
-                return Ok(ModelCheckOutcome::Undecided {
-                    cause: fsl_replay::UndecidedCause::NoAdmittedBehaviour,
-                    stats: self.stats,
-                });
+        Ok(None)
+    }
+
+    /// The decision over every instance (FR-240, FR-126). A would-be proof
+    /// is classified first, once, by the timed outcome layer: a subject with
+    /// no admitted behaviour has no counterexample either, so no claim
+    /// product is built over it.
+    #[implements(
+        "FR-125-AC-7",
+        "FR-232-AC-3",
+        "FR-240-AC-4",
+        "FR-243-AC-8",
+        "FR-243-AC-10"
+    )]
+    fn decide(&mut self, automaton: &mut PositionAutomaton) -> Result<ModelCheckOutcome, Halt> {
+        let system = self.timed().system();
+        let initial_states = self.timed().initial().len();
+        let over = system.claim_instances(&self.request.clause.over().1);
+        let instances =
+            match claim_start(initial_states, over).map_err(DigitalRefusal::Instances)? {
+                Ok(instances) => instances,
+                Err(vacuity) => return Ok(self.vacuous(vacuity)),
+            };
+        let start = admitted_start(initial_states, || {
+            let admitted = self.admits_behaviour(automaton, instances.first())?;
+            Ok::<_, Halt>(admitted.then_some(()))
+        })?;
+        if let Err(vacuity) = start {
+            return Ok(self.vacuous(vacuity));
+        }
+        let count = NonZeroUsize::new(instances.as_slice().len())
+            .ok_or(DigitalRefusal::Fault("a-digital-run-has-an-instance"))?;
+        let mut fold = InstanceFold::new(count);
+        for instance in instances.as_slice() {
+            let verdict = match self.decide_instance(instance) {
+                Ok(verdict) => verdict,
+                Err(Halt::Refusal(refusal)) => return Err(refusal.into()),
+                Err(Halt::Outcome(outcome)) => Self::halt_verdict(*outcome),
+            };
+            if fold.push(verdict) == Step::Stop {
+                break;
             }
+        }
+        let combined = fold
+            .finish()
+            .map_err(|_| DigitalRefusal::Fault("every-instance-was-decided"))?;
+        if let Combined::Refuted { outcome, .. }
+        | Combined::Stopped { outcome, .. }
+        | Combined::NotProved { outcome, .. } = combined
+        {
+            return Ok(outcome.with_stats(self.stats));
         }
         if self.non_zeno.is_none() {
             self.non_zeno = Some(NonZeno::NotRequired);
@@ -1035,6 +1248,96 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             reductions: Vec::new(),
             stats: self.stats,
         })
+    }
+
+    /// One instance's verdict (FR-126 "TP-4 items"): a refutation, a proof,
+    /// a stop that ends only this instance, or a run-level end.
+    #[implements("FR-243-AC-10")]
+    fn decide_instance(
+        &mut self,
+        instance: &ModelInstance,
+    ) -> Result<InstanceVerdict<ModelCheckOutcome>, Halt> {
+        // The claim automaton is this instance's own, so a state limit is
+        // counted over what this instance's walk touches (arch ruling Q6).
+        let evaluator_clause = self.request.clause.evaluator_view();
+        let mut automaton =
+            position_automaton(&evaluator_clause, self.request.limits.max_automaton_states)
+                .map_err(|error| match error {
+                    AutomatonError::StateLimit { .. } => DigitalRefusal::Fault("automaton-initial"),
+                    _ => DigitalRefusal::UnsupportedForm,
+                })?;
+        let automaton = &mut automaton;
+        if let Some(counterexample) = self.initial_bad_prefix(automaton, instance)? {
+            return Ok(InstanceVerdict::Refuted(self.violated(counterexample)));
+        }
+        let mut product = Product::default();
+        let built = self.build(&mut product, automaton, false, instance)?;
+        let automaton_states: BTreeSet<usize> = product
+            .vertices
+            .iter()
+            .map(|vertex| vertex.q.index())
+            .collect();
+        self.stats.automaton_states = self
+            .stats
+            .automaton_states
+            .max(u64::try_from(automaton_states.len()).unwrap_or(u64::MAX));
+        if let Some(undefined) = built {
+            let found = self.undefined(&product, undefined)?;
+            return Ok(InstanceVerdict::Refuted(self.violated(found)));
+        }
+        let model = self.fair_model(&product, automaton, false, true)?;
+        if let Some((entry, cycle)) = self.fair_cycle(&product, &model)? {
+            let found = self.lasso(&product, instance, entry, &cycle)?;
+            self.non_zeno = Some(NonZeno::Checked);
+            return Ok(InstanceVerdict::Refuted(self.violated(found)));
+        }
+        let without_divergence = self.fair_model(&product, automaton, false, false)?;
+        if self.fair_cycle(&product, &without_divergence)?.is_some() {
+            self.non_zeno = Some(NonZeno::Assumed);
+        }
+        Ok(InstanceVerdict::Proved(ModelCheckOutcome::HoldsReduced {
+            reductions: Vec::new(),
+            stats: self.stats,
+        }))
+    }
+
+    /// The verdict of an instance that ended in a stop: a run-level end
+    /// ends the run, any other stop only the instance (arch rulings Q1-Q3).
+    #[implements("FR-243-AC-10")]
+    fn halt_verdict(outcome: ModelCheckOutcome) -> InstanceVerdict<ModelCheckOutcome> {
+        let end = match &outcome {
+            ModelCheckOutcome::Stopped { cause, limit, .. } => instance_end(cause, limit.as_ref()),
+            _ => End::Instance,
+        };
+        match end {
+            End::Run { cancel } => InstanceVerdict::RunStop { outcome, cancel },
+            End::Instance => InstanceVerdict::NotProved(outcome),
+        }
+    }
+
+    /// FR-240 and FR-232 "Vacuity", this route's evidence: whether the
+    /// subject read by no claim has a fair time-divergent cycle or reaches a
+    /// quiescent state, with or without a declared fairness. The product
+    /// depends on no instance's letters.
+    fn admits_behaviour(
+        &mut self,
+        automaton: &mut PositionAutomaton,
+        instance: &ModelInstance,
+    ) -> Result<bool, Halt> {
+        let mut product = Product::default();
+        self.build(&mut product, automaton, true, instance)?;
+        if product.vertices.iter().any(|vertex| vertex.tail) {
+            return Ok(true);
+        }
+        let model = self.fair_model(&product, automaton, true, true)?;
+        Ok(self.fair_cycle(&product, &model)?.is_some())
+    }
+
+    fn vacuous(&self, vacuity: TimedVacuity) -> ModelCheckOutcome {
+        ModelCheckOutcome::Undecided {
+            cause: vacuity.into(),
+            stats: self.stats,
+        }
     }
 
     fn violated(&self, counterexample: TemporalCounterexample) -> ModelCheckOutcome {
@@ -1181,29 +1484,28 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         ))
     }
 
-    /// The counterexample of an undefined position, when its state has a
-    /// time-divergent continuation (FR-241).
+    /// The counterexample of an undefined position the product reached
+    /// (FR-241).
     fn undefined(
         &mut self,
         product: &Product,
         undefined: UndefinedAt,
-    ) -> Result<Option<TemporalCounterexample>, Halt> {
+    ) -> Result<TemporalCounterexample, Halt> {
         let UndefinedAt {
             path,
             initial,
-            state,
             locus,
             cause,
             instance,
         } = undefined;
-        if !self.diverges(&state)? {
-            return Ok(None);
-        }
         let (prefix, reached, stamp) = self.concrete(product, initial, &path)?;
         let (discrete_key, _) = self
             .timed()
             .system()
-            .state_key(reached.discrete())
+            .state_key(
+                reached.discrete(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| DigitalRefusal::Fault("state-key"))?;
         let clocks: Vec<Rational> = self
             .timed()
@@ -1213,14 +1515,22 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             .filter(|(place, _)| self.timed().live(place, reached.discrete()))
             .map(|(_, value)| value.clone())
             .collect();
-        Ok(Some(TemporalCounterexample {
+        // The guarded transition of an undefined precondition, which a
+        // replay rebuilds the site with.
+        let transition = match &locus {
+            UndefinedLocus::Contract(_) | UndefinedLocus::Protocol(_) => self
+                .guard_undefined(reached.discrete())?
+                .and_then(|guard| guard.guard_of),
+            _ => None,
+        };
+        Ok(TemporalCounterexample {
             initial_state: initial,
             kind: CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                 site: UndefinedSite {
                     position: u64::try_from(prefix.len()).unwrap_or(u64::MAX),
                     state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(discrete_key),
                     locus,
-                    transition: None,
+                    transition,
                     time: Some(Box::new(TimedPoint { stamp, clocks })),
                 },
                 cause,
@@ -1233,12 +1543,69 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             refinement: None,
             final_delay: None,
             closure_stutters: Vec::new(),
-        }))
+        })
+    }
+
+    /// Whether an admitted behaviour passes through `start`: a
+    /// time-divergent one ([`Self::diverges`]) and, where the clause declares
+    /// a fairness, a fair one. Fairness reads a behaviour's tail only, so the
+    /// subject read by no claim from `start` decides it. This route's
+    /// evidence for an undefined reading, searched once per state.
+    #[implements("FSpec-FR-161-AC-16")]
+    fn continues(
+        &mut self,
+        automaton: &mut PositionAutomaton,
+        instance: &ModelInstance,
+        start: &TimedState,
+    ) -> Result<bool, Halt> {
+        if self.request.clause.fairness().is_empty() {
+            return self.diverges(start);
+        }
+        let mut from = self.discrete_key(start.discrete())?;
+        push_clocks(&mut from, start.clocks());
+        if let Some(&known) = self.fair_continuation.get(&from) {
+            return Ok(known);
+        }
+        let mut product = Product::default();
+        let root = DVertex {
+            state: start.clone(),
+            q: self.automaton_stop(automaton.initial())?,
+            clocks: ClockValuation::new(vec![zero(); automaton.clock_count()]),
+            positioned: true,
+            divergent: false,
+            tail: false,
+            initial: None,
+        };
+        let queue = self.add_vertex(&mut product, root, None)?;
+        self.grow(
+            &mut product,
+            automaton,
+            true,
+            instance,
+            queue.into_iter().collect(),
+        )?;
+        let model = self.fair_model(&product, automaton, true, true)?;
+        let found = self.fair_cycle(&product, &model)?.is_some();
+        self.fair_continuation.insert(from, found);
+        Ok(found)
     }
 
     /// Whether `start` has a time-divergent continuation: it reaches a
-    /// quiescent state, or a cycle through a delay.
+    /// quiescent state, or a cycle that takes a delay. This route's evidence
+    /// for the time-lock rule, searched once per state.
     fn diverges(&mut self, start: &TimedState) -> Result<bool, Halt> {
+        let mut from = self.discrete_key(start.discrete())?;
+        push_clocks(&mut from, start.clocks());
+        if let Some(&known) = self.divergence.get(&from) {
+            return Ok(known);
+        }
+        let found = self.search_divergence(start)?;
+        self.divergence.insert(from, found);
+        Ok(found)
+    }
+
+    #[implements("FR-239-AC-5")]
+    fn search_divergence(&mut self, start: &TimedState) -> Result<bool, Halt> {
         let mut index: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
         let mut states: Vec<TimedState> = Vec::new();
         let mut edges: Vec<(usize, usize, bool)> = Vec::new();
@@ -1283,25 +1650,30 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 edges.push((at, to, delay));
             }
         }
-        // A delay edge inside a strongly connected component.
+        // A delay edge with both ends in one strongly connected component.
+        // Each delay edge passes through a vertex of its own, so a component
+        // holding that vertex holds the whole edge.
         let mut graph = Graph::new();
         let handles: Vec<Vertex> = (0..states.len())
             .map(|_| graph.add_vertex(Vec::new()))
             .collect();
         let fault = |_: FairnessError| Halt::from(DigitalRefusal::Fault("divergence-graph"));
-        for &(from, to, _) in &edges {
+        let mut delays = Vec::new();
+        for &(from, to, delay) in &edges {
+            let mut source = handles[from];
+            if delay {
+                let middle = graph.add_vertex(Vec::new());
+                graph
+                    .add_edge(source, middle, EdgeLabel::Stutter)
+                    .map_err(fault)?;
+                delays.push(middle);
+                source = middle;
+            }
             graph
-                .add_edge(handles[from], handles[to], EdgeLabel::Stutter)
+                .add_edge(source, handles[to], EdgeLabel::Stutter)
                 .map_err(fault)?;
         }
-        graph
-            .add_acceptance_set(
-                edges
-                    .iter()
-                    .filter(|(_, _, delay)| *delay)
-                    .map(|&(_, to, _)| handles[to]),
-            )
-            .map_err(fault)?;
+        graph.add_acceptance_set(delays).map_err(fault)?;
         let all: BTreeSet<Vertex> = graph.vertices().collect();
         let analyses = analyze(&graph, &all, &[], self.cancel).map_err(|error| match error {
             FairnessError::Cancelled => self.cancelled(),

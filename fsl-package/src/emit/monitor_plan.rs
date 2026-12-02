@@ -15,17 +15,21 @@ use std::{
     sync::Arc,
 };
 
+use super::use_budget::UseEmissionBudget;
 use filament_contract_model::CheckedNodePathSegment as Segment;
 use filament_contract_model::{CheckedSemanticNodeV2, CheckedTerm};
 use filament_exact::Rational;
+use ix_trace_rs::implements;
+#[cfg(test)]
+use ix_trace_rs::trace;
 
-use crate::wire_form::{WireForm, WireTag, has_form, has_tag};
+use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
 use super::{
-    CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageSidecarsRef,
-    CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedSemanticGraphV2,
-    CheckedSourceMapEntry, Emission, EmitRefusal, EmittedPackage, ForeignNodes, GRAPH_V2,
-    OmittedNode, StructuralIds, own_evidence, read_index_segments, write_index_segments,
+    own_evidence, read_index_segments, write_index_segments, CheckedNodeId, CheckedOccurrence,
+    CheckedOccurrenceRole, CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef,
+    CheckedPackageV2, CheckedSemanticGraphV2, CheckedSourceMapEntry, Emission, EmitRefusal,
+    EmittedPackage, ForeignNodes, OmittedNode, StructuralIds, GRAPH_V2,
 };
 
 /// What the writer needs of one plan.
@@ -140,20 +144,18 @@ fn rename_bindings(body: &mut CheckedTerm, renames: &[(&str, &str)]) {
     }
 }
 
-/// Rename the field of every field projection (`filament.op.record.project`)
-/// of a renamed record in `body`. The operation record is read-only in the
-/// typed model, so the body goes through its wire form.
-fn rename_projections(
-    body: &mut CheckedTerm,
-    renamed_types: &BTreeSet<CheckedNodeId>,
+/// Renames, in every operation member of `root` that names one of
+/// `declarations`, the field `renames` maps, from a heap stack so a document
+/// nested to any depth uses constant native stack. Returns whether anything
+/// changed.
+fn rename_member_names(
+    root: &mut serde_json::Value,
+    declarations: &[serde_json::Value],
     renames: &[(&str, &str)],
-) -> Result<(), EmitRefusal> {
-    fn visit(
-        value: &mut serde_json::Value,
-        declarations: &[serde_json::Value],
-        renames: &[(&str, &str)],
-    ) -> bool {
-        let mut changed = false;
+) -> bool {
+    let mut changed = false;
+    let mut pending = vec![root];
+    while let Some(value) = pending.pop() {
         match value {
             serde_json::Value::Object(map) => {
                 if let Some(member) = map
@@ -174,29 +176,35 @@ fn rename_projections(
                         changed = true;
                     }
                 }
-                for child in map.values_mut() {
-                    changed |= visit(child, declarations, renames);
-                }
+                pending.extend(map.values_mut());
             }
-            serde_json::Value::Array(items) => {
-                for child in items {
-                    changed |= visit(child, declarations, renames);
-                }
-            }
+            serde_json::Value::Array(items) => pending.extend(items.iter_mut()),
             _ => {}
         }
-        changed
     }
+    changed
+}
+
+/// Rename the field of every field projection (`filament.op.record.project`)
+/// of a renamed record in `body`. The operation record is read-only in the
+/// typed model, so the body goes through its wire form. Returns whether
+/// `body` changed.
+fn rename_projections(
+    body: &mut CheckedTerm,
+    renamed_types: &BTreeSet<CheckedNodeId>,
+    renames: &[(&str, &str)],
+) -> Result<bool, EmitRefusal> {
     let declarations = renamed_types
         .iter()
         .map(|id| serde_json::to_value(id).map_err(|_| invariant("a node id is JSON")))
         .collect::<Result<Vec<_>, _>>()?;
     let mut wire = serde_json::to_value(&*body).map_err(|_| invariant("a body is JSON"))?;
-    if visit(&mut wire, &declarations, renames) {
-        *body = serde_json::from_value(wire)
-            .map_err(|_| invariant("a renamed body is a checked term"))?;
+    if !rename_member_names(&mut wire, &declarations, renames) {
+        return Ok(false);
     }
-    Ok(())
+    *body =
+        serde_json::from_value(wire).map_err(|_| invariant("a renamed body is a checked term"))?;
+    Ok(true)
 }
 
 /// Replace every reference to a node id, and the node's own id, and its
@@ -385,10 +393,13 @@ fn emit_monitor_plan(
     plan: &MonitorPlanWire<'_>,
     limits: crate::checked::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
+    let cancel = filament_exact::Cancel::new();
+    let mut use_budget = UseEmissionBudget::new(limits, &cancel);
     let ids = &StructuralIds::default();
+    let mut probe = super::NoopEmitProbe;
     let mut nodes = base.resolved_graph().nodes.clone();
     let mut source_map = base.source_map().to_vec();
-    read_index_segments(ids, &mut nodes, &mut source_map)?;
+    read_index_segments(ids, &mut nodes, &mut source_map, &mut probe)?;
     // The inspection map is read from the structural form, before the
     // graph goes to wire form for the edits. The clause is selected in that
     // form too, by its own identity.
@@ -408,12 +419,16 @@ fn emit_monitor_plan(
         });
     }
     write_index_segments(
-        ids,
-        &mut nodes,
-        &mut source_map,
-        &mut [],
-        &mut [],
-        &ForeignNodes::default(),
+        super::IndexSegmentInput {
+            ids,
+            nodes: &mut nodes,
+            source_map: &mut source_map,
+            step_rows: &mut [],
+            schedulability_rows: &mut [],
+            interned_aliases: &std::collections::HashMap::new(),
+            foreign: &ForeignNodes::default(),
+        },
+        &mut probe,
     )?;
     // The generated nodes belong to the package being compiled, which the
     // selected clause is a node of (a domain package's nodes may come first).
@@ -426,11 +441,20 @@ fn emit_monitor_plan(
         rename_bindings(&mut nodes[at].body, plan.renames);
         renamed_types.insert(nodes[at].node_id.clone());
     }
+    // A derived node's path spells the field names its body holds, so a
+    // renamed projection is re-keyed as a renamed record value is.
+    let mut changes = Vec::new();
     for node in nodes.iter_mut() {
-        rename_projections(&mut node.body, &renamed_types, plan.renames)?;
+        if rename_projections(&mut node.body, &renamed_types, plan.renames)?
+            && node.declaration.is_none()
+        {
+            let new = renamed_id(&node.node_id, plan.renames);
+            if new != node.node_id {
+                changes.push((node.node_id.clone(), new));
+            }
+        }
     }
     let mut all_changes: Vec<(CheckedNodeId, CheckedNodeId)> = Vec::new();
-    let mut changes = Vec::new();
     for node in nodes.iter_mut() {
         if WireForm::from_wire(&node.semantic_form) == Some(WireForm::RecordValue)
             && renamed_types.contains(&node.semantic_type)
@@ -528,10 +552,12 @@ fn emit_monitor_plan(
         None => {
             let id = CheckedNodeId {
                 package: package.as_str().into(),
-                path: vec![
-                    Segment::Name("scalar_type".into()),
-                    Segment::Name("rational".into()),
-                ],
+                path: fsl_semantics::check::node_path::builtin_scalar_names(
+                    fsl_semantics::check::BuiltinScalar::Rational,
+                )
+                .into_iter()
+                .map(|name| Segment::Name(name.into()))
+                .collect(),
                 ordinal: 0,
             };
             source_map.push(CheckedSourceMapEntry {
@@ -721,10 +747,13 @@ fn emit_monitor_plan(
         base,
         retained,
         &all_changes,
-        nodes,
-        source_map,
-        inspection,
+        PlanGraph {
+            nodes,
+            source_map,
+            inspection_source_map: inspection,
+        },
         limits,
+        &mut use_budget,
     )
 }
 
@@ -1345,28 +1374,34 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The rewritten graph and both source-map views passed to the final writer.
+pub(super) struct PlanGraph {
+    pub nodes: Vec<CheckedSemanticNodeV2>,
+    pub source_map: Vec<CheckedSourceMapEntry>,
+    pub inspection_source_map: fsl_foundation::source::provenance::PackageSourceMap,
+}
+
+#[implements("FSpec-FR-322-AC-309")]
 pub(super) fn finish(
     base: &CheckedPackageV2,
     retained: &Emission,
     changes: &[(CheckedNodeId, CheckedNodeId)],
-    mut nodes: Vec<CheckedSemanticNodeV2>,
-    mut source_map: Vec<CheckedSourceMapEntry>,
-    inspection_source_map: fsl_foundation::source::provenance::PackageSourceMap,
+    graph: PlanGraph,
     limits: crate::checked::EmitLimits,
+    use_budget: &mut UseEmissionBudget<'_>,
 ) -> Result<Emission, EmitRefusal> {
+    let PlanGraph {
+        mut nodes,
+        mut source_map,
+        inspection_source_map,
+    } = graph;
     let lock = base.lock().clone();
     super::order_dependencies(&mut nodes, invariant)?;
-    let mut meter = super::OutputMeter::new(limits);
-    let (requirement_rows, path_condition_frames, renumbered) =
-        super::value_validity_requirements::carry_rows(
-            base,
-            &mut nodes,
-            &mut source_map,
-            &mut meter,
-        )?;
+    let (requirement_rows, path_condition_frames, renumbered, synthetics) =
+        super::value_validity_requirements::carry_rows(base, &mut nodes, &mut source_map)?;
     let operand_rows = super::write_operand_slots(&mut nodes, limits)?;
     let semantic_graph = CheckedSemanticGraphV2 {
-        graph_version: base.graph().graph_version.clone(),
+        graph_version: base.graph().graph_version().into(),
         nodes,
         operand_rows,
     };
@@ -1383,12 +1418,18 @@ pub(super) fn finish(
         .collect::<Vec<_>>()
     });
     let rekey = Rekey(changes);
-    let mut checked_term_data = base.checked_term_data().cloned();
+    let mut checked_term_data = base
+        .checked_term_data()
+        .map(|data| use_budget.copy_term_data(data))
+        .transpose()?;
     if let Some(data) = &mut checked_term_data {
-        for (old, new) in changes {
-            super::replace_term_data_node(data, old, new);
-        }
-        super::value_validity_requirements::ordinals::relabel_term_data(&renumbered, data);
+        super::replace_term_data_node(data, changes, Some(&mut *use_budget))?;
+        super::value_validity_requirements::ordinals::relabel_term_data_with_budget(
+            &renumbered,
+            &synthetics,
+            data,
+            use_budget,
+        )?;
     }
     let operation_bodies = base.operation_body_rows().map(|rows| {
         let mut rows = rows.to_vec();
@@ -1428,7 +1469,7 @@ pub(super) fn finish(
         }
         filament_contract_model::ProtocolCorrelationProvenance::Unavailable(_) => None,
     };
-    let package = EmittedPackage::new(base.name(), |name| {
+    let package = EmittedPackage::new(base.name(), &lock, |name| {
         filament_contract_model::encode_checked_package_v2_with_path_condition_frames(
             name,
             &lock,
@@ -1456,10 +1497,18 @@ pub(super) fn finish(
         .map_err(EmitRefusal::from)
     })?;
     let retained_nodes = super::RetainedNodes::of(&semantic_graph);
-    let nodes = super::document_nodes(semantic_graph)?;
+    let mut probe = super::NoopEmitProbe;
+    let nodes = super::document_nodes(semantic_graph, &mut probe)?;
     #[cfg(test)]
     WRITTEN_NODES.with(|written| *written.borrow_mut() = nodes.clone());
     let mut rows = carry_rows(retained, changes);
+    super::value_validity_requirements::ordinals::relabel_equality_rows(
+        &mut rows.equality_producer_identity_rows,
+        &mut rows.equality_fact_witness_rows,
+        &renumbered,
+        &synthetics,
+        &source_map,
+    );
     follow_final_bindings(&mut rows.selected_source_record_rows, &nodes)?;
     follow_final_positions(&mut rows.selected_source_tuple_rows, &nodes)?;
     follow_final_collections(&mut rows.selected_source_collection_rows, &nodes)?;
@@ -1531,14 +1580,14 @@ fn binding_reference<'t>(term: &'t CheckedTerm, name: &str) -> Option<&'t Checke
 mod tests {
     use super::*;
     use filament_contract_model::{
-        CheckedBodyLocationOrigin, CheckedDeclaration, CheckedPackageDispatchResult,
-        CheckedPackageRefusalCause, CheckedPackageRefusalCode, read_checked_package,
+        read_checked_package, CheckedBodyLocationOrigin, CheckedDeclaration,
+        CheckedPackageDispatchResult, CheckedPackageRefusalCause, CheckedPackageRefusalCode,
     };
 
     /// The production final writer rekeys body origins with all four entries,
     /// keeping helper rows and checker coordinates intact. Scalar bodies let
     /// the strict reader check this independently of record-value traversal.
-    #[ix_trace_rs::trace("FR-251-AC-9", "FSpec-FR-322-AC-309")]
+    #[trace("FSpec-FR-322-AC-309")]
     #[test]
     fn final_writer_rekeys_four_entry_body_origins_and_refuses_a_stale_origin() {
         let (_, checked) = super::super::tests::package_from_text(
@@ -1594,10 +1643,13 @@ mod tests {
             &base,
             &retained,
             &changes,
-            nodes,
-            source_map,
-            (*retained.source_map).clone(),
+            PlanGraph {
+                nodes,
+                source_map,
+                inspection_source_map: (*retained.source_map).clone(),
+            },
             limits,
+            &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
         )
         .expect("the actual final writer emits rekeyed scalar functions");
         let final_package = match read_checked_package(
@@ -1730,10 +1782,13 @@ mod tests {
             &base,
             &retained,
             &changes,
-            nodes,
-            source_map,
-            (*retained.source_map).clone(),
+            PlanGraph {
+                nodes,
+                source_map,
+                inspection_source_map: (*retained.source_map).clone(),
+            },
             limits,
+            &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
         )
         .expect("the final writer emits rekeyed scalar functions");
         let final_package = match read_checked_package(
@@ -2024,23 +2079,19 @@ mod tests {
              function on_gap using v(x: Int[0, 9]): Integer pure { x + 4 }\n",
         );
         let records = rekeyed.assert_rows_follow_the_rekey(records_of_entries(&rekeyed));
-        assert!(
-            records
-                .iter()
-                .any(|record| record.path_condition_frame.is_some())
-        );
+        assert!(records
+            .iter()
+            .any(|record| record.path_condition_frame.is_some()));
         assert!(records.iter().any(|record| record.conversion.is_some()));
         assert!(records.iter().all(|record| !record.extent_roots.is_empty()));
-        assert!(
-            rekeyed
-                .final_package
-                .requirement_items()
-                .iter()
-                .any(|row| matches!(
-                    row.extent,
-                    filament_contract_model::RequirementExtent::Unbounded(_)
-                ))
-        );
+        assert!(rekeyed
+            .final_package
+            .requirement_items()
+            .iter()
+            .any(|row| matches!(
+                row.extent,
+                filament_contract_model::RequirementExtent::Unbounded(_)
+            )));
     }
 
     /// The claims of `owner`'s records, in the package's row order.
@@ -2160,5 +2211,111 @@ mod tests {
             declared(&twice, "State", "missing"),
             Err(EmitRefusal::MonitorPlanAmbiguous { name }) if name == "State"
         ));
+    }
+}
+
+#[cfg(test)]
+mod stack_safety {
+    use super::rename_member_names;
+    use crate::term_scan::deep::{on_small_stack, DEPTH};
+    use serde_json::{json, Value};
+
+    /// The recursive form this module replaced.
+    fn recursive_rename(
+        value: &mut Value,
+        declarations: &[Value],
+        renames: &[(&str, &str)],
+    ) -> bool {
+        let mut changed = false;
+        match value {
+            Value::Object(map) => {
+                if let Some(member) = map
+                    .get_mut("operation")
+                    .and_then(|operation| operation.get_mut("member"))
+                    .and_then(Value::as_object_mut)
+                {
+                    let owned = member
+                        .get("declaration")
+                        .is_some_and(|declaration| declarations.contains(declaration));
+                    let renamed = member
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .and_then(|name| renames.iter().find(|(from, _)| *from == name))
+                        .map(|(_, to)| (*to).to_owned());
+                    if let (true, Some(to)) = (owned, renamed) {
+                        member.insert("name".to_owned(), Value::String(to));
+                        changed = true;
+                    }
+                }
+                for child in map.values_mut() {
+                    changed |= recursive_rename(child, declarations, renames);
+                }
+            }
+            Value::Array(items) => {
+                for child in items {
+                    changed |= recursive_rename(child, declarations, renames);
+                }
+            }
+            _ => {}
+        }
+        changed
+    }
+
+    fn projection(declaration: &str, name: &str) -> Value {
+        json!({ "operation": { "member": { "declaration": declaration, "name": name } } })
+    }
+
+    fn document() -> Value {
+        json!({
+            "term": "application",
+            "arguments": [
+                projection("A", "old"),
+                { "term": "binding", "value": projection("B", "old") },
+                [projection("A", "other"), projection("A", "old")],
+            ],
+            "operation": { "member": { "declaration": "A", "name": "old" } },
+        })
+    }
+
+    /// Both forms rename the same members of an ordinary document.
+    #[test]
+    fn rename_member_names_matches_the_recursive_form() {
+        let declarations = [json!("A")];
+        let renames = [("old", "new")];
+        let (mut walked, mut recursed) = (document(), document());
+        assert!(rename_member_names(&mut walked, &declarations, &renames));
+        assert!(recursive_rename(&mut recursed, &declarations, &renames));
+        assert_eq!(walked, recursed);
+        assert_ne!(walked, document());
+        let mut untouched = document();
+        assert!(!rename_member_names(
+            &mut untouched,
+            &[json!("Z")],
+            &renames
+        ));
+        assert_eq!(untouched, document());
+    }
+
+    /// A member under 100,000 nested arrays and objects is renamed on a
+    /// 512 KiB stack. `serde_json::Value` drops recursively, so the test
+    /// discards the document from a heap stack.
+    #[test]
+    fn rename_member_names_walks_a_deep_document_on_a_small_stack() {
+        on_small_stack(|| {
+            let mut value = projection("A", "old");
+            for level in 0..DEPTH {
+                value = if level % 2 == 0 {
+                    Value::Array(vec![value])
+                } else {
+                    Value::Object(std::iter::once(("n".to_owned(), value)).collect())
+                };
+            }
+            assert!(rename_member_names(
+                &mut value,
+                &[json!("A")],
+                &[("old", "new")]
+            ));
+            fsl_foundation::node_wire::discard_node_json(value);
+        });
     }
 }

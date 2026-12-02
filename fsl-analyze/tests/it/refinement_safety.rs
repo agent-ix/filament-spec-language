@@ -29,6 +29,8 @@ fn run_with(
 ) -> SafetyOutcome {
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -39,6 +41,7 @@ fn run_with(
             abstract_protocol_binding: None,
             max_depth,
             limits,
+            retained: None,
         },
         cancel,
     )
@@ -224,6 +227,8 @@ fn the_same_request_gives_the_same_outcome() {
 fn run_ring(world: &RingWorld) -> SafetyOutcome {
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(RING_UNLIMITED),
@@ -234,6 +239,7 @@ fn run_ring(world: &RingWorld) -> SafetyOutcome {
             abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
+            retained: None,
         },
         &Cancel::new(),
     )
@@ -303,7 +309,7 @@ fn an_undefined_items_row_refutes_at_the_first_non_empty_queue() {
         .occurrences()
         .next()
         .expect("the package holds an occurrence");
-    let claim = fsl_foundation::source::provenance::OccurrenceKey::new(node, origin);
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(node, origin);
     let wire = fsl_replay::temporal_wire(&counterexample, None, Some(&claim))
         .expect("the failure is spelled");
     assert_eq!(wire["refinement_failure"]["kind"], "Undefined");

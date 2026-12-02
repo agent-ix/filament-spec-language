@@ -15,13 +15,13 @@
 )]
 
 use filament_semantic_value::checking::CheckMode;
-use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_semantics::check::{CheckRefusal, CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning, package_input, PackageInput};
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value};
 
 /// The ring fixtures declare no reward, so the checker never asks for one.
@@ -230,6 +230,37 @@ pub fn population(package: &str, name: &str, member: &str) -> Value {
 }
 
 pub fn document(package: &str, types: Vec<Value>, populations: Vec<Value>) -> Vec<u8> {
+    let has_record = types
+        .iter()
+        .any(|ty| ty["kind"]["name"] == "record_value_type");
+    let has_tuple = types.iter().any(|ty| ty["kind"]["name"] == "tuple_type");
+    let has_variant = types.iter().any(|ty| ty["kind"]["name"] == "variant_type");
+    let mut constructs = vec![
+        construct(package, "object_type", meaning::OBJECT_TYPE),
+        construct(package, "population", meaning::POPULATION),
+        construct(package, "value_type", meaning::VALUE_TYPE),
+    ];
+    if has_record {
+        constructs.push(construct(
+            package,
+            "record_value_type",
+            meaning::RECORD_VALUE_TYPE,
+        ));
+    }
+    if has_tuple {
+        constructs.push(json!({
+            "kind": {"module": package, "name": "tuple_type"},
+            "moduleVersion": "1.0.0",
+            "construct": {"identity": "none", "shape": "tuple", "members": {"positions": "required"}, "meaning": meaning::TUPLE_VALUE_TYPE}
+        }));
+    }
+    if has_variant {
+        constructs.push(json!({
+            "kind": {"module": package, "name": "variant_type"},
+            "moduleVersion": "1.0.0",
+            "construct": {"identity": "none", "shape": "enumeration", "members": {"variants": "required"}, "meaning": meaning::VARIANT_TYPE}
+        }));
+    }
     json!({
         "contractVersion": "2.0.0",
         "canonicalization": {"algorithm": "rfc8785-v1"},
@@ -242,11 +273,7 @@ pub fn document(package: &str, types: Vec<Value>, populations: Vec<Value>) -> Ve
             "mappingVersions": [], "profileVersions": [],
         },
         "occurrences": [], "extensions": [],
-        "constructs": [
-            construct(package, "object_type", meaning::OBJECT_TYPE),
-            construct(package, "population", meaning::POPULATION),
-            construct(package, "value_type", meaning::VALUE_TYPE),
-        ],
+        "constructs": constructs,
         "types": types,
         "populations": populations,
     })
@@ -383,7 +410,7 @@ pub fn ring_is_queue_over(rows: &str, cell_rows: &str) -> String {
 /// A refusal with the text of the unit it is located at.
 pub struct Refused {
     /// The refusal.
-    pub refusal: CheckRefusal,
+    pub refusal: SemanticCheckRefusal,
     /// The text of the unit at its region.
     pub at: String,
 }
@@ -427,12 +454,14 @@ pub fn check_models_with_profiles(
     profiles: &str,
     body: &str,
 ) -> Result<Checked, Vec<Refused>> {
-    let mut packages = BTreeMap::new();
+    let mut packages = PackageInput::new();
     let mut selections = String::new();
     for (alias, identity, bytes) in [("Q", QUEUE, queue), concrete] {
         let single = package_input([bytes]).unwrap();
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
-        packages.extend(single);
+        packages
+            .append(single)
+            .expect("package identities are unique");
     }
     let temporal = if timed {
         "profile t = \"filament.temporal.complete/v1\";\n"
@@ -447,6 +476,7 @@ pub fn check_models_with_profiles(
          {temporal}{profiles}{selections}{body}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("test", "tc-544"),
         "unit.native",
         text.as_bytes(),

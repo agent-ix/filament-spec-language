@@ -18,6 +18,7 @@
 
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{BackendId, RequestIndex};
+use ix_trace_rs::implements;
 
 use filament_exact::{Cancel, Value, ValueType};
 
@@ -49,7 +50,7 @@ use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::ProtocolDefinition;
 use fsl_eval::simulation::protocol::{
-    activates_on_each, live_instance_bound, load_buffering_shapes, package_load_buffering_shapes,
+    live_instance_bound, load_buffering_shapes, package_load_buffering_shapes,
     PackageProtocolProgram, ProtocolRefusal, ProtocolTransition, SubjectMemory, WeakAccessShape,
 };
 use fsl_eval::simulation::{ExpansionStop, SubjectTransition};
@@ -77,6 +78,17 @@ pub enum ResultLabel {
 }
 
 impl ResultLabel {
+    /// The result's FSpec FR-360 spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Proved => "proved",
+            Self::Refuted => "refuted",
+            Self::Inconclusive => "inconclusive",
+            Self::Unsupported => "unsupported",
+            Self::Failed => "failed",
+        }
+    }
+
     /// The ADR-013 O-16 category a backend's result settles in (FR-332,
     /// ADR-014 A-5): `proved` is success, `refuted` violation, `inconclusive`
     /// inconclusive, `unsupported` unsupported, `failed` with execution
@@ -185,6 +197,8 @@ pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition> {
     /// value, outside the counterexample, its replay identity and the
     /// obligation identity, and changing no verdict.
     pub warnings: Vec<RecordWarning>,
+    /// The native verdict-phase cancellation snapshot, before diagnostics.
+    pub(crate) verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     /// The memory bound the run used and whether it was reached (ADR-025
     /// MB-2, FR-225); `None` for a subject whose memory model has no bound,
     /// such as one under `sc`.
@@ -234,6 +248,13 @@ impl CertificateChecker {
 }
 
 impl<T: SubjectTransition> ModelCheckRecord<T> {
+    /// The request cancellation captured before late diagnostic work, when
+    /// this settlement has a separate diagnostic phase.
+    #[implements("FR-226-AC-13")]
+    pub fn verdict_cancellation(&self) -> Option<fsl_foundation::budget::VerdictCancellation> {
+        self.verdict_cancellation
+    }
+
     /// This record as the FR-331 terminal record of the item at
     /// `request_index`, produced by `backend` (FR-280, FR-281). Its
     /// counterexample stays on this record: the terminal record carries the
@@ -244,17 +265,31 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
     /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
     /// `refuted` value with no counterexample: the settlement keeps one only
     /// when replay reproduced it.
+    #[implements("FR-226-AC-6")]
     pub fn to_terminal(
         &self,
         request_index: RequestIndex,
         backend: BackendId,
     ) -> Result<TerminalRecord, TerminalRecordRefusal> {
-        TerminalRecord::of_model_settlement(
+        let terminal = TerminalRecord::of_model_settlement(
             request_index,
             backend,
             self.value.clone(),
             self.counterexample.as_ref(),
-        )
+        )?;
+        let warnings = self
+            .warnings
+            .iter()
+            .map(|warning| match warning {
+                RecordWarning::LoadBufferingShape { load, store } => {
+                    crate::RecordedWarning::LoadBufferingShape {
+                        load: crate::shared_wire::TransitionIdentity::owned(load.clone()),
+                        store: crate::shared_wire::TransitionIdentity::owned(store.clone()),
+                    }
+                }
+            })
+            .collect();
+        Ok(terminal.with_warnings(warnings))
     }
 }
 
@@ -305,7 +340,7 @@ pub fn settle_smt_proof(
     limits: &crate::CertificateCheckLimits,
     cancel: &Cancel,
 ) -> TerminalValue {
-    settle_smt_proof_with_evidence(request, outcome, limits, cancel).value
+    settle_smt_proof_with_evidence(request, outcome, None, limits, cancel).value
 }
 
 /// The terminal result and FR-621 checker evidence of an SMT proof settlement.
@@ -320,9 +355,18 @@ pub struct SmtProofSettlement {
     checker: Option<CertificateChecker>,
     /// The domain-separated digests of the canonical queries FR-314 checked.
     query_digests: Option<Vec<[u8; 32]>>,
+    /// The SMT backend's cross-check run CG handed beside the outcome
+    /// (FR-290-AC-16); `None` when CG handed none.
+    cross_check: Option<crate::CrossCheckRun>,
 }
 
 impl SmtProofSettlement {
+    /// The cross-check run CG handed beside the outcome, for FR-290's table.
+    #[must_use]
+    pub fn cross_check(&self) -> Option<&crate::CrossCheckRun> {
+        self.cross_check.as_ref()
+    }
+
     /// The FR-331 terminal result.
     #[must_use]
     pub fn value(&self) -> &TerminalValue {
@@ -357,11 +401,13 @@ pub fn smt_query_digest(query: &[u8]) -> [u8; 32] {
 /// Settle an SMT proof and retain the FR-621 checker evidence for its writer.
 ///
 /// This is the production entry point for callers that write an FR-621 item:
-/// it runs FR-314 once, returning the settled terminal and the checker identity
+/// it runs FR-314 once, keeping CG's `cross_check` run for FR-290's table and returning the settled terminal and the checker identity
 /// only when that check accepted the certificate.
+#[implements("FR-290-AC-16")]
 pub fn settle_smt_proof_with_evidence(
     request: &CertificateRequest<'_>,
     outcome: &SmtProofOutcome,
+    cross_check: Option<crate::CrossCheckRun>,
     limits: &crate::CertificateCheckLimits,
     cancel: &Cancel,
 ) -> SmtProofSettlement {
@@ -371,6 +417,7 @@ pub fn settle_smt_proof_with_evidence(
             value: Row::of_smt_check(Err(rejection), basis).value,
             checker: None,
             query_digests: None,
+            cross_check,
         };
     }
     let Some(certificate) = &outcome.certificate else {
@@ -381,6 +428,7 @@ pub fn settle_smt_proof_with_evidence(
             },
             checker: None,
             query_digests: None,
+            cross_check,
         };
     };
     let check = check_smt_proof(request, &outcome.basis, certificate, limits, cancel);
@@ -399,6 +447,7 @@ pub fn settle_smt_proof_with_evidence(
         value: Row::of_smt_check(check, basis).value,
         checker,
         query_digests,
+        cross_check,
     }
 }
 
@@ -440,6 +489,8 @@ pub fn settle_model_check_over_stutter_closure(
 /// production [`replay_protocol_trace`]).
 ///
 /// [`replay_protocol_trace`]: crate::model_check::replay::replay_protocol_trace
+#[implements("FR-226-AC-13")]
+#[implements("FR-1048-AC-5")]
 pub fn settle_protocol_check(
     outcome: &ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
@@ -464,6 +515,8 @@ pub fn settle_protocol_check(
         },
         replay,
     );
+    record.verdict_cancellation =
+        Some(fsl_foundation::budget::VerdictCancellation::capture(cancel));
     let bound = match SubjectMemory::of(
         &certificate.subject.memory,
         certificate.max_store_buffer,
@@ -472,7 +525,7 @@ pub fn settle_protocol_check(
         SubjectMemory::Sc => certificate
             .subject
             .model
-            .simulation
+            .simulation()
             .input
             .protocol_definition(&certificate.subject.protocol)
             .is_some_and(|definition| match definition {
@@ -494,7 +547,9 @@ pub fn settle_protocol_check(
             value: ra.max_messages(),
         }),
     };
-    match load_buffering_warnings(&certificate.subject) {
+    match load_buffering_warnings(&crate::certificate::subject::protocol_subject(
+        &certificate.subject,
+    )) {
         Ok(warnings) => record.warnings = warnings,
         // FR-220, FR-126: the pre-check stopped on the budget the run's own
         // construction stopped on, before any state was explored. It decided
@@ -532,14 +587,10 @@ pub fn settle_protocol_check(
     // instance bound it ran under and whether a state of the run reached it,
     // by the engine's run, whatever it settled, or by the closure checker's
     // re-expansion.
-    let on_each = certificate
-        .subject
-        .model
-        .simulation
-        .input
-        .evaluator
-        .protocol(&certificate.subject.protocol)
-        .is_some_and(activates_on_each);
+    let input = &certificate.subject.model.simulation().input;
+    let on_each = input
+        .protocol_definition(&certificate.subject.protocol)
+        .is_some_and(|definition| input.protocol_activates_on_each(&definition));
     record.instance_bound = on_each.then(|| StatedInstanceBound {
         bound: InstanceBound {
             value: live_instance_bound(certificate.max_live_instances),
@@ -577,24 +628,23 @@ fn load_buffering_warnings(
         ProtocolDefinition::Package(form) => {
             let package = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
                 .map_err(|_| None)?;
-            let ValueType::Reference(object_type) = &package.over_type else {
-                return Err(None);
-            };
-            let reference = model
-                .bound_reference(object_type.clone(), &subject.over)
-                .map_err(|_| None)?;
             let capacities = fsl_eval::simulation::protocol::Capacities::admit_input(
                 input,
                 &subject.protocol,
                 &subject.capacities,
             )
             .map_err(|_| None)?;
-            package_load_buffering_shapes(
-                &model,
-                &package,
-                &Value::Reference(reference),
-                &capacities,
-            )
+            // FR-882-AC-3: a scalar `over` ranges over its bounded domain, so
+            // the engine enumerates it; a reference `over` is the subject's own.
+            let over = match &package.over_type {
+                ValueType::Reference(object_type) => Some(Value::Reference(
+                    model
+                        .written_reference(object_type.clone(), &subject.over)
+                        .map_err(|_| None)?,
+                )),
+                _ => None,
+            };
+            package_load_buffering_shapes(&model, &package, over.as_ref(), &capacities)
         }
     }
     .map_err(|refusal| match refusal {
@@ -637,6 +687,7 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
     Some(UnavailabilityCause::WeakAccessShape { failures })
 }
 
+#[implements("FR-159-AC-3", "FR-159-AC-4")]
 fn settle<T: SubjectTransition>(
     outcome: &ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
@@ -661,6 +712,16 @@ fn settle<T: SubjectTransition>(
             Certification::Uncertified,
             SettlementBasis::ClosedScope,
         ),
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            ..
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         ModelCheckOutcome::Reduction { cause, .. } => match cause {
             ReductionCause::Unsupported { reduction } => {
                 Row::unsupported(UnavailabilityCause::UnsupportedReduction {
@@ -757,6 +818,13 @@ fn settle<T: SubjectTransition>(
                 ..
             }) => Row::inconclusive(InconclusiveCause::ReplayParity(cause)),
             Ok(ModelTraceReplayResult {
+                settlement: ModelTraceSettlement::FamilyIncomplete(cause),
+                ..
+            }) => Row::stopped_run(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
+            Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Stopped { reached, .. },
                 ..
             }) => Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
@@ -799,9 +867,16 @@ fn settle<T: SubjectTransition>(
         counterexample,
         hints,
         warnings: Vec::new(),
+        verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
-        exploration: Some(outcome.stats()),
+        exploration: match outcome {
+            ModelCheckOutcome::Reduction {
+                cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
+                ..
+            } => None,
+            _ => Some(outcome.stats()),
+        },
         checker,
     }
 }
@@ -941,6 +1016,7 @@ impl Row {
     /// an `Incomplete` row naming the limit when a limit or cancellation
     /// stops it; a refused check settles `NoInstance` or `NoInitialState`,
     /// and `failed` otherwise.
+    #[implements("FR-090-AC-27")]
     pub(super) fn of_check(
         check: Result<TemporalCertificateCheck, ClosureRefusal>,
         accepted: impl FnOnce() -> Self,
@@ -960,10 +1036,17 @@ impl Row {
                     | IncompleteCause::ResourceExhausted
                     | IncompleteCause::UnresolvedDynamics
                     | IncompleteCause::CertificateUnchecked
-                    | IncompleteCause::PrecisionBudget { .. } => None,
+                    | IncompleteCause::RouteUnavailableRegionMdp
+                    | IncompleteCause::PrecisionBudget { .. }
+                    | IncompleteCause::IdleTailUndecided(_) => None,
+                    IncompleteCause::FamilySemanticIncomplete(_) => None,
                 };
                 Self::incomplete(cause, limit_reached)
             }
+            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => Self::incomplete(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Ok(TemporalCertificateCheck::MemoryBoundReached { bound, states }) => {
                 Self::inconclusive(InconclusiveCause::MemoryBoundReached { bound, states })
             }
@@ -1007,5 +1090,95 @@ impl Row {
                 Self::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
             }
         }
+    }
+}
+
+/// The binding a run's `simulation` request carries: its provisions,
+/// initial states and universes, as plain data (FR-1051 "No producer
+/// objects").
+#[implements("FR-1051-AC-4")]
+pub fn subject_binding<'a>(
+    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+) -> crate::certificate::subject::SubjectBinding<'a> {
+    crate::certificate::subject::SubjectBinding {
+        packages: simulation.packages,
+        snapshots: simulation.snapshots,
+        initial: simulation.initial.clone(),
+        universes: simulation.universes.clone(),
+    }
+}
+
+/// The limits a run's `simulation` request runs under, as plain data.
+#[implements("FR-1051-AC-4")]
+pub fn subject_run_limits(
+    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>,
+) -> crate::certificate::subject::SubjectRunLimits {
+    crate::certificate::subject::SubjectRunLimits {
+        normalization: simulation.normalization,
+        observation: simulation.observation,
+        expansion: simulation.expansion,
+        meter: simulation.meter,
+        emit: simulation.emit,
+    }
+}
+
+/// The checked subject of a run's `simulation` request (FR-1051 "No
+/// producer objects"): the package its input names (the source package with
+/// the run's held read, or the package route's owner), its binding, its
+/// limits and `proof_bounds`. The input itself, with its evaluator and
+/// tables, is not kept: the checker reads its own from the package. `None`
+/// when the input names no package.
+#[implements("FR-1051-AC-4")]
+pub fn checked_subject<'a>(
+    simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+    proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
+) -> Option<crate::certificate::subject::CheckedSubject<'a>> {
+    use crate::certificate::subject::{CheckedSubject, SubjectPackage};
+    let input = &simulation.input;
+    let package = match input.source {
+        Some(package) => SubjectPackage::Source {
+            package,
+            read: input.source_read,
+        },
+        None => SubjectPackage::Package(input.package_owner()?),
+    };
+    Some(CheckedSubject {
+        package,
+        binding: subject_binding(simulation),
+        limits: subject_run_limits(simulation),
+        proof_bounds,
+    })
+}
+
+#[cfg(test)]
+mod family_incomplete_settlement_tests {
+    use super::Row;
+    use crate::proof_result::{IncompleteCause, SettlementBasis, TerminalValue};
+    use crate::TemporalCertificateCheck;
+    use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn temporal_settlement_preserves_family_cause_without_a_meter_limit() {
+        let cause = SemanticIncomplete {
+            code: "unavailable_observation".to_owned(),
+            cause: "missing-required-valuation".to_owned(),
+            fields: Some(BTreeMap::from([("index".to_owned(), "2".to_owned())])),
+            occurrence_index: Some(2),
+        };
+        let row = Row::of_check(
+            Ok(TemporalCertificateCheck::FamilyIncomplete(cause.clone())),
+            || panic!("an incomplete certificate is not accepted"),
+        );
+
+        assert_eq!(row.basis, SettlementBasis::Unavailable);
+        assert_eq!(row.limit_reached, None);
+        assert!(matches!(
+            row.value,
+            TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual))
+                if actual.as_ref() == &cause
+        ));
     }
 }

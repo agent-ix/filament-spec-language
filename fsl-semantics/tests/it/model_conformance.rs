@@ -4,6 +4,7 @@
 //! meter and the actual normalized qualify/inherit facts.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
@@ -13,14 +14,16 @@ use fsl_semantics::model::conformance::{
     RedefinitionTargetOutcome,
 };
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
-    OperationResult, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    OperationEffect, OperationMemberRecord, OperationParameterRecord, OperationResult,
+    ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::{EffectiveId, RULE_REDEFINE};
 use fsl_semantics::model::normalize::{
-    normalize, EffectiveView, ModelRefusalCause, NormalizeOutcome, ViewEntry,
+    normalize, EffectiveParameterType, EffectiveView, ModelRefusalCause, NormalizeOutcome,
+    ViewEntry,
 };
 use ix_trace_rs::trace;
 
@@ -462,9 +465,8 @@ fn set_operation_parameter_presence(
     operation.expect("operation exists").parameters[0].presence = presence;
 }
 
-#[trace("FSpec-FR-151-AC-20")]
 #[test]
-fn operation_parameter_presence_is_contravariant_under_redefinition() {
+fn operation_parameter_presence_is_kept_under_redefinition() {
     let redefining = operation_redefining(
         "model.B.op",
         "model.B",
@@ -515,7 +517,7 @@ fn operation_parameter_presence_is_contravariant_under_redefinition() {
         panic!("required parameter cannot redefine an optional parameter");
     };
     assert!(failures.iter().any(|failure| {
-        failure.axis == "parameter-presence"
+        failure.axis == "parameter-type"
             && failure.code == Code::IllTyped
             && matches!(
                 &failure.cause,
@@ -527,31 +529,26 @@ fn operation_parameter_presence_is_contravariant_under_redefinition() {
 /// Finds the effective TYPE entry (no owner) declared with original identity
 /// `identity` — mirrors `tests/model_normalization.rs`'s own helper, which
 /// this integration-test binary cannot import directly.
-fn find_type<'a>(view: &'a EffectiveView, identity: &str) -> &'a ViewEntry {
+fn find_type(view: &EffectiveView, identity: &str) -> ViewEntry {
     view.declarations()
         .iter()
-        .find(|entry| {
-            entry.preimage.owner_effective_type.is_none()
-                && entry.preimage.original.node == identity
-        })
+        .find(|entry| entry.owner_effective_type().is_none() && entry.original().node == identity)
         .unwrap_or_else(|| panic!("no effective type {identity} in {view:?}"))
+        .to_entry()
 }
 
 /// Finds the effective MEMBER entry declared with original identity
 /// `original_identity` under owner effective type `owner`, regardless of its
 /// `visible` bit — phase 4 retains hidden entries in the view.
-fn find_member<'a>(
-    view: &'a EffectiveView,
-    owner: &EffectiveId,
-    original_identity: &str,
-) -> &'a ViewEntry {
+fn find_member(view: &EffectiveView, owner: &EffectiveId, original_identity: &str) -> ViewEntry {
     view.declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner)
-                && entry.preimage.original.node == original_identity
+            entry.owner_effective_type().as_ref() == Some(owner)
+                && entry.original().node == original_identity
         })
         .unwrap_or_else(|| panic!("no member {original_identity} owned by {owner:?} in {view:?}"))
+        .to_entry()
 }
 
 /// A compatible field redefinition (FR-151's own variance rule admits it)
@@ -655,9 +652,7 @@ fn r01_a_compatible_field_redefinition_yields_one_effective_member_with_complete
     let visible_members_at_b: Vec<_> = view
         .declarations()
         .iter()
-        .filter(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(&owner_b) && entry.visible
-        })
+        .filter(|entry| entry.owner_effective_type().as_ref() == Some(&owner_b) && entry.visible())
         .collect();
     assert_eq!(
         visible_members_at_b.len(),
@@ -769,8 +764,14 @@ fn r03_an_incompatible_operation_redefinition_reports_every_failing_axis() {
                 causes[0],
                 ModelRefusalCause::VarianceParameter {
                     index: 1,
-                    declared: ValueTypeRef::Package(DeclarationKey::fixture("model.A")),
-                    redefined: ValueTypeRef::Package(DeclarationKey::fixture("model.B")),
+                    declared: EffectiveParameterType {
+                        optional: false,
+                        value_type: ValueTypeRef::Package(DeclarationKey::fixture("model.A")),
+                    },
+                    redefined: EffectiveParameterType {
+                        optional: false,
+                        value_type: ValueTypeRef::Package(DeclarationKey::fixture("model.B")),
+                    },
                 }
             );
             assert_eq!(
@@ -1167,6 +1168,7 @@ fn r08e_and_r08f_an_established_interval_admits_only_when_contained() {
 #[trace("TC-911", "FR-082-AC-9")]
 #[test]
 fn a_wide_domain_and_a_literal_above_i64_max_are_decided_exactly() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use crate::model_operations::parse_and_build;
     use filament_semantic_value::checking::CheckingLimits;
     use fsl_semantics::check::{CheckCause, PackageDeclarations, RefinementObligation};
@@ -1241,6 +1243,7 @@ fn a_wide_domain_and_a_literal_above_i64_max_are_decided_exactly() {
         .expect("actual private normalization owner");
         let built = parse_and_build(&unit);
         let raw = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "tc-911"),
             "unit.native",
             unit.as_bytes(),

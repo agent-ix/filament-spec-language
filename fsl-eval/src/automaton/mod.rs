@@ -71,10 +71,10 @@ pub use counters::{
 pub use error::AutomatonError;
 pub use gba::{Gba, GbaBuilder, Transition};
 pub use key::{
-    invariant_atom, is_safety_translated, AutomatonStateKey, ContextActivation, ContextBinding,
-    ContextBindingValue, ContextRoot, KeyRefusal, NotTranslated, SafetyItem, SafetyState,
-    SafetyStates, SafetyTranslation, StateContext, SubjectKind, TranslationRefusal,
-    AUTOMATON_STATE_KEY_V1,
+    invariant_atom, is_safety_translated, is_safety_translated_from_source, AutomatonStateKey,
+    ContextActivation, ContextBinding, ContextBindingValue, ContextRoot, KeyRefusal, NotTranslated,
+    SafetyItem, SafetyState, SafetyStates, SafetyTranslation, StateContext, SubjectKind,
+    TranslationRefusal, AUTOMATON_STATE_KEY_V1,
 };
 pub use key_buchi::{BuchiPhase, BuchiState, BuchiStates};
 pub use key_state::{
@@ -96,5 +96,6 @@ pub use timed_window::{
 };
 pub use translate::{
     translate, translate_body, translate_counted, translate_itself, translate_negation,
-    translate_position_negation, AtomSymmetry, AutomatonKind, PropertyAutomaton,
+    translate_position_clause, translate_position_negation, AtomSymmetry, AutomatonKind,
+    PropertyAutomaton,
 };

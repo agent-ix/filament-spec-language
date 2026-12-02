@@ -25,19 +25,20 @@ use std::sync::Arc;
 
 use super::native_literal::NativeConstructor;
 use super::{
-    LocalKind, Typer, catalogued_step, contains_pre_eligible_read, contextual, ineligible,
-    is_integer, mismatch, node, refuse,
+    catalogued_step, contains_pre_eligible_read, contextual, ineligible, is_integer, mismatch,
+    node, refuse, LocalKind, Typer,
 };
-use crate::check::DispatchOperation;
-use crate::check::call_target::{ResolvedTarget, resolve_target};
+use crate::check::call_target::{resolve_target, ResolvedTarget};
 use crate::check::family::Application;
 use crate::check::ir::{CheckedBody, IntegerRange, Node, NodeId, Slot};
 use crate::check::refusal::{
-    CheckCause, CheckRefusal, CheckingLimitKind, CheckingStage, IdentityForm, IdentityNode,
-    KeyFault, StageLimitCause,
+    CheckCause, CheckingLimitKind, CheckingStage, IdentityForm, IdentityNode, KeyFault, Obligation,
+    SemanticCheckRefusal, StageLimitCause,
 };
 use crate::check::sum_case::{ArmHead, CaseBuilder, UnionMember, UnionRef};
 use crate::check::type_form::{IntegerOutsideI128, IntegerSite};
+use crate::check::DispatchOperation;
+use crate::model::state::MemberBound;
 use filament_exact::Cancel;
 use filament_exact::{
     ArithmeticOperator, CollectionKind, CollectionType, DecimalType, FloatType, IeeeValue,
@@ -46,14 +47,16 @@ use filament_exact::{
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::call::WrongSnapshotCause;
-use filament_semantic_value::declaration::{EqualityOperand, EqualityOperator, FieldDeclaration};
+use filament_semantic_value::declaration::{
+    CompositeShape, EqualityOperand, EqualityOperator, FieldDeclaration, FieldRef,
+};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_forms::{
     Accumulation, BinaryOperator, BinderQuery, CaseForm, ClauseKind, ExprNode, ExprRef, Expression,
     FieldInitializer, NameForm, PopulationForm, TypeForm,
 };
 use fsl_foundation::Span;
-use ix_trace_rs::string_edge;
+use ix_trace_rs::{implements, string_edge};
 
 /// An operand's expected type or hint: borrowed from the declarations or
 /// the caller, or owned when an operand typed before it formed it.
@@ -75,7 +78,7 @@ fn boolean<'r>() -> Want<'r> {
 fn seq_binder(
     (low, high): (Option<IntegerRange>, Option<IntegerRange>),
     location: &Location,
-) -> Result<(ValueType, Option<u64>), CheckRefusal> {
+) -> Result<(ValueType, Option<u64>), SemanticCheckRefusal> {
     let (Some((lower, _)), Some((_, high_upper))) = (low, high) else {
         return Ok((ValueType::Integer, None));
     };
@@ -111,7 +114,11 @@ fn population_operand(population: &super::NamedPopulation, location: &Location) 
 }
 
 /// `Int[low, high]`.
-fn int_type(low: Integer, high: Integer, location: &Location) -> Result<ValueType, CheckRefusal> {
+fn int_type(
+    low: Integer,
+    high: Integer,
+    location: &Location,
+) -> Result<ValueType, SemanticCheckRefusal> {
     IntegerInterval::new(low, high)
         .map(ValueType::Int)
         .map_err(|_| refuse(location, CheckCause::UnrepresentableBound))
@@ -121,9 +128,9 @@ fn int_type(low: Integer, high: Integer, location: &Location) -> Result<ValueTyp
 /// "Resolution"): ambiguous, naming the alias, which the model selection and
 /// the enum both declare. Neither declaration is a position of the checked
 /// tree, so the one locus is the name.
-fn qualified_name_refusal(refusal: CheckRefusal, name: &NameForm) -> CheckRefusal {
+fn qualified_name_refusal(refusal: SemanticCheckRefusal, name: &NameForm) -> SemanticCheckRefusal {
     if name.is_qualified() && matches!(refusal.cause.as_ref(), CheckCause::MissingName(_)) {
-        CheckRefusal {
+        SemanticCheckRefusal {
             location: refusal.location,
             cause: Box::new(CheckCause::MissingQualifiedName(name.clone())),
         }
@@ -132,7 +139,7 @@ fn qualified_name_refusal(refusal: CheckRefusal, name: &NameForm) -> CheckRefusa
     }
 }
 
-fn ambiguous_alias(name: &str, location: &Location) -> CheckRefusal {
+fn ambiguous_alias(name: &str, location: &Location) -> SemanticCheckRefusal {
     let alias = name.split("::").next().unwrap_or(name);
     refuse(
         location,
@@ -145,7 +152,7 @@ fn ambiguous_alias(name: &str, location: &Location) -> CheckRefusal {
 
 /// `ambiguous_declaration`/`ambiguous-name` for a source population named
 /// like a binder or parameter in scope, at the use.
-fn ambiguous_source_population(name: &str, location: &Location) -> CheckRefusal {
+fn ambiguous_source_population(name: &str, location: &Location) -> SemanticCheckRefusal {
     refuse(
         location,
         CheckCause::AmbiguousName {
@@ -158,13 +165,13 @@ fn ambiguous_source_population(name: &str, location: &Location) -> CheckRefusal 
 /// `missing_declaration`/`missing-name` for a two-segment `M::P` name that
 /// names no population here, located at its second segment (FR-391
 /// "Resolution").
-fn missing_segment(name: &str, location: &Location) -> CheckRefusal {
+fn missing_segment(name: &str, location: &Location) -> SemanticCheckRefusal {
     missing_segment_at(name, location, None)
 }
 
 /// [`missing_segment`] for a name written at `span`, when its form records
 /// one (an empty span is a form not read from a source unit).
-fn missing_segment_at(name: &str, location: &Location, span: Option<Span>) -> CheckRefusal {
+fn missing_segment_at(name: &str, location: &Location, span: Option<Span>) -> SemanticCheckRefusal {
     let offset = name.rfind("::").map_or(0, |at| at + 2);
     refuse(
         location,
@@ -356,6 +363,8 @@ struct LetFrame<'e, 'r> {
     location: Location,
     /// The resolved declared binder type, when annotated.
     annotation: Option<ValueType>,
+    /// The unit bounds of the model alias the annotation names.
+    bounds: Vec<MemberBound>,
     /// The typed value and the slot it is bound to, once typed.
     value: Option<(Node, Slot)>,
 }
@@ -601,7 +610,7 @@ impl<'r> Callee<'r> {
         arguments: Vec<NodeId>,
         argument_types: Vec<ValueType>,
         location: &Location,
-    ) -> Result<Node, CheckRefusal> {
+    ) -> Result<Node, SemanticCheckRefusal> {
         match self {
             Self::Value(application) => application.finish(arguments, argument_types, location),
             Self::Union(member) => Ok(member.finish(arguments, location)),
@@ -633,6 +642,8 @@ struct ApplicationFrame<'e, 'r> {
     /// Checked in `order`.
     typed: Vec<NodeId>,
     argument_types: Vec<ValueType>,
+    /// The unit bounds of the model alias each source parameter is typed by.
+    bounds: Vec<Vec<MemberBound>>,
 }
 
 /// A record literal, admitting its initializers in source order.
@@ -881,7 +892,7 @@ struct DispatchArgumentsFrame<'e, 'r> {
 /// order, is typed (FSpec FR-146 "Case result type"): the type every body
 /// shares, `Integer` when every body is `Integer` or an `Int[..]` type, and
 /// otherwise a refusal at the first body that has neither.
-fn case_result(result: Option<ValueType>, body: &Node) -> Result<ValueType, CheckRefusal> {
+fn case_result(result: Option<ValueType>, body: &Node) -> Result<ValueType, SemanticCheckRefusal> {
     match result {
         None => Ok(body.value_type.clone()),
         Some(result) if result == body.value_type => Ok(result),
@@ -893,7 +904,7 @@ fn case_result(result: Option<ValueType>, body: &Node) -> Result<ValueType, Chec
 }
 
 /// A broken invariant of the `case` frame, never a refusal of the input.
-fn case_fault(location: &Location, invariant: &'static str) -> CheckRefusal {
+fn case_fault(location: &Location, invariant: &'static str) -> SemanticCheckRefusal {
     refuse(
         location,
         CheckCause::InternalFault(Box::new(KeyFault::StageFault(
@@ -950,19 +961,32 @@ fn exact_rational_literal_type(expression: ExprRef<'_>) -> Option<ValueType> {
     Some(ValueType::Rational(domain))
 }
 
+/// The value of an exact integer literal under any number of negations. The
+/// negations are counted down the chain and applied once by parity, so the
+/// native stack does not grow with their number (FR-356 Behavior 5).
+fn integer_literal(expression: ExprRef<'_>) -> Option<Integer> {
+    let mut negations = 0_usize;
+    let mut current = expression;
+    let value = loop {
+        match current.node() {
+            ExprNode::Integer(value) => break value.clone(),
+            ExprNode::Negate(operand) => {
+                negations += 1;
+                current = current.at(*operand);
+            }
+            _ => return None,
+        }
+    };
+    Some(if negations % 2 == 1 {
+        value.neg()
+    } else {
+        value
+    })
+}
+
 /// The exact Rational range for an integer slash whose operands are exact
 /// integer literals.
 fn integer_slash_result_type(expression: ExprRef<'_>) -> Option<ValueType> {
-    fn integer_literal(expression: ExprRef<'_>) -> Option<Integer> {
-        match expression.node() {
-            ExprNode::Integer(value) => Some(value.clone()),
-            ExprNode::Negate(operand) => {
-                integer_literal(expression.at(*operand)).map(|value| value.neg())
-            }
-            _ => None,
-        }
-    }
-
     let ExprNode::Binary {
         operator: BinaryOperator::Divide,
         left,
@@ -1129,13 +1153,31 @@ impl<'a> Typer<'a> {
         expression: &Expression,
         required: &ValueType,
         location: &Location,
-    ) -> Result<CheckedBody, CheckRefusal> {
+    ) -> Result<CheckedBody, SemanticCheckRefusal> {
+        self.check_as_bounded(expression, required, &[], location)
+    }
+
+    /// [`Self::check_as`] where a constant the body ends in also satisfies
+    /// `bounds`, the unit bounds of the model alias the result is typed by
+    /// (FSpec FR-154-AC-31).
+    #[implements("FSpec-FR-154-AC-31")]
+    pub(crate) fn check_as_bounded(
+        &mut self,
+        expression: &Expression,
+        required: &ValueType,
+        bounds: &[MemberBound],
+        location: &Location,
+    ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let root = self.run(Goal::Expect(
             expression.root(),
             Expected::Checked(Cow::Borrowed(required)),
             location.clone(),
         ))?;
-        Ok(std::mem::take(&mut self.body).finish(root))
+        let root = self.push(root);
+        for bound in bounds {
+            self.admit_written(Some(root), bound, bounds)?;
+        }
+        Ok(std::mem::take(&mut self.body).finish_pushed())
     }
 
     /// Type `expression` and append an explicit quantity conversion to the
@@ -1146,7 +1188,7 @@ impl<'a> Typer<'a> {
         expression: &Expression,
         target: &ValueType,
         location: &Location,
-    ) -> Result<Node, CheckRefusal> {
+    ) -> Result<Node, SemanticCheckRefusal> {
         let source = self.run(Goal::Infer(expression.root(), None, location.clone()))?;
         self.convert(target, source, location)
     }
@@ -1164,13 +1206,97 @@ impl<'a> Typer<'a> {
         expression: &Expression,
         hint: Option<&ValueType>,
         location: &Location,
-    ) -> Result<CheckedBody, CheckRefusal> {
+    ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let root = self.run(Goal::Infer(
             expression.root(),
             hint.map(Cow::Borrowed),
             location.clone(),
         ))?;
         Ok(std::mem::take(&mut self.body).finish(root))
+    }
+
+    /// [`Self::infer`] where a constant the body ends in also satisfies
+    /// `bounds`, the unit bounds of the model alias the position is typed by
+    /// (FSpec FR-154-AC-31's argument to an abstract operation's parameter).
+    #[implements("FSpec-FR-154-AC-31")]
+    pub(crate) fn infer_bounded(
+        &mut self,
+        expression: &Expression,
+        hint: Option<&ValueType>,
+        bounds: &[MemberBound],
+        location: &Location,
+    ) -> Result<CheckedBody, SemanticCheckRefusal> {
+        let root = self.run(Goal::Infer(
+            expression.root(),
+            hint.map(Cow::Borrowed),
+            location.clone(),
+        ))?;
+        let root = self.push(root);
+        for bound in bounds {
+            self.admit_written(Some(root), bound, bounds)?;
+        }
+        Ok(std::mem::take(&mut self.body).finish_pushed())
+    }
+
+    /// [`Self::infer`] where, in a postcondition, an equation `self.f = c` in
+    /// a conjunct writes the field `f` of `assigned` (an operation's modified
+    /// field with its unit bounds): a constant `c` satisfies them
+    /// (FSpec FR-154-AC-31's postcondition assignment). Any other use of
+    /// `self.f` is a comparison and is not refused.
+    #[implements("FSpec-FR-154-AC-31")]
+    pub(crate) fn infer_assigning(
+        &mut self,
+        expression: &Expression,
+        hint: Option<&ValueType>,
+        location: &Location,
+        assigned: &[(FieldRef, Vec<MemberBound>)],
+    ) -> Result<CheckedBody, SemanticCheckRefusal> {
+        let root = self.run(Goal::Infer(
+            expression.root(),
+            hint.map(Cow::Borrowed),
+            location.clone(),
+        ))?;
+        let root = self.push(root);
+        let self_slot = self.state.as_ref().map(|state| state.self_slot);
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            let Some(held) = self.body.get(id) else {
+                continue;
+            };
+            match &held.kind {
+                NodeKind::Connective(Connective::And, _, left, right) => {
+                    pending.extend([*right, *left]);
+                }
+                NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
+                    for (field, written) in [(*left, *right), (*right, *left)] {
+                        let Some(NodeKind::Attribute {
+                            reference,
+                            field: written_field,
+                            ..
+                        }) = self.body.get(field).map(|node| &node.kind)
+                        else {
+                            continue;
+                        };
+                        let is_self = matches!(
+                            self.body.get(*reference).map(|node| &node.kind),
+                            Some(NodeKind::Local(slot)) if Some(*slot) == self_slot
+                        );
+                        let Some((_, bounds)) =
+                            assigned.iter().find(|(field, _)| field == written_field)
+                        else {
+                            continue;
+                        };
+                        if is_self {
+                            for bound in bounds {
+                                self.admit_written(Some(written), bound, bounds)?;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(std::mem::take(&mut self.body).finish_pushed())
     }
 
     /// Type `expression`, then convert it to `unit_of` when both are
@@ -1182,7 +1308,7 @@ impl<'a> Typer<'a> {
         expression: &Expression,
         unit_of: &ValueType,
         location: &Location,
-    ) -> Result<CheckedBody, CheckRefusal> {
+    ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let root = self.run(Goal::Infer(expression.root(), None, location.clone()))?;
         let root = match (&root.value_type, unit_of) {
             (ValueType::Quantity(source), ValueType::Quantity(target))
@@ -1208,7 +1334,7 @@ impl<'a> Typer<'a> {
         root: fsl_forms::ExprId,
         hint: Option<&ValueType>,
         location: &Location,
-    ) -> Result<CheckedBody, CheckRefusal> {
+    ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let root = self.run(Goal::Infer(
             expression.at(root),
             hint.map(Cow::Borrowed),
@@ -1224,7 +1350,7 @@ impl<'a> Typer<'a> {
         &mut self,
         expression: ExprRef<'_>,
         location: &Location,
-    ) -> Result<Option<Node>, CheckRefusal> {
+    ) -> Result<Option<Node>, SemanticCheckRefusal> {
         let ExprNode::Field { operand, field, .. } = expression.node() else {
             return Ok(None);
         };
@@ -1247,7 +1373,9 @@ impl<'a> Typer<'a> {
 
     /// The loop: descend into the next goal, or hand the node just typed to
     /// the frame below; the node no frame waits on is the root's.
-    fn run<'e, 'r>(&mut self, goal: Goal<'e, 'r>) -> Result<Node, CheckRefusal>
+    #[implements("FR-013-AC-3")]
+    #[implements("FSpec-FR-006-AC-5")]
+    fn run<'e, 'r>(&mut self, goal: Goal<'e, 'r>) -> Result<Node, SemanticCheckRefusal>
     where
         'a: 'r,
     {
@@ -1255,13 +1383,260 @@ impl<'a> Typer<'a> {
         let mut step = Step::Descend(goal);
         loop {
             step = match step {
-                Step::Descend(goal) => self.descend(goal, &mut frames)?,
-                Step::Typed(typed) => match frames.pop() {
-                    None => return Ok(typed),
-                    Some(frame) => self.accept(frame, typed, &mut frames)?,
-                },
+                Step::Descend(goal) => {
+                    let expression = match &goal {
+                        Goal::Expect(expression, ..) | Goal::Infer(expression, ..) => *expression,
+                    };
+                    match self.descend(goal, &mut frames) {
+                        Ok(step) => step,
+                        Err(refusal)
+                            if self.is_skipped_unknown_name(expression, &refusal, &frames) =>
+                        {
+                            return Err(SemanticCheckRefusal::ill_typed(
+                                &refusal.location,
+                                IllTypedCause::TypeMismatch,
+                            ));
+                        }
+                        Err(refusal) => return Err(refusal),
+                    }
+                }
+                Step::Typed(typed) => {
+                    self.admit_unit_bounds(&typed)?;
+                    match frames.pop() {
+                        None => return Ok(typed),
+                        Some(frame) => self.accept(frame, typed, &mut frames)?,
+                    }
+                }
             };
         }
+    }
+
+    /// FSpec FR-006-AC-5: an unresolved bare name in a Boolean operand that
+    /// a literal left operand skips still refuses, as `ill_typed`. Name
+    /// resolution is performed normally; only the diagnostic class follows
+    /// the type-judgment oracle for this unreachable expression.
+    #[implements("FR-013-AC-3")]
+    #[implements("FSpec-FR-006-AC-5")]
+    fn is_skipped_unknown_name(
+        &self,
+        expression: ExprRef<'_>,
+        refusal: &SemanticCheckRefusal,
+        frames: &[Frame<'_, '_>],
+    ) -> bool {
+        if !matches!(expression.node(), ExprNode::Name(_))
+            || !matches!(refusal.cause.as_ref(), CheckCause::MissingName(_))
+        {
+            return false;
+        }
+        frames.iter().any(|frame| {
+            let Frame::Connective(frame) = frame else {
+                return false;
+            };
+            let Pair::Second(left) = &frame.pair else {
+                return false;
+            };
+            let NodeKind::Literal(CheckedLiteral(Value::Boolean(value))) = &left.kind else {
+                return false;
+            };
+            matches!(
+                (frame.connective, value),
+                (Connective::And, false) | (Connective::Or, true) | (Connective::Implies, false)
+            )
+        })
+    }
+
+    /// FSpec FR-154 "Unit bounds": a constant written into a bounded slot of
+    /// a record or tuple, as the value itself, an element, a present payload
+    /// or a branch, satisfies every bound on the slot. A value that is not
+    /// constant is left to the run-time invariant.
+    #[implements("FR-056-AC-74")]
+    fn admit_unit_bounds(&self, built: &Node) -> Result<(), SemanticCheckRefusal> {
+        let declaration = match &built.kind {
+            NodeKind::Record { declaration, .. } | NodeKind::Tuple { declaration, .. } => {
+                declaration
+            }
+            _ => return Ok(()),
+        };
+        for bound in self.scope.slot_bounds(declaration) {
+            let Some(slot) = bound.path.first() else {
+                continue;
+            };
+            let written = match &built.kind {
+                NodeKind::Record { slots, .. } => self
+                    .scope
+                    .types()
+                    .composite(declaration.clone())
+                    .and_then(|declared| match declared.shape() {
+                        CompositeShape::Record(fields) => {
+                            fields.iter().position(|field| field.name() == slot)
+                        }
+                        CompositeShape::Tuple(_) | CompositeShape::Union(_) => None,
+                    })
+                    .and_then(|position| match slots.get(position) {
+                        Some(RecordSlot::<NodeId>::Present(value)) => Some(*value),
+                        _ => None,
+                    }),
+                NodeKind::Tuple { arguments, .. } => slot
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|position| arguments.get(position).copied()),
+                _ => None,
+            };
+            let position: Vec<MemberBound> = self
+                .scope
+                .slot_bounds(declaration)
+                .iter()
+                .filter(|other| other.path == bound.path)
+                .cloned()
+                .collect();
+            self.admit_written(written, bound, &position)?;
+        }
+        Ok(())
+    }
+
+    /// A constant written where `bound` applies, as the value itself, an
+    /// element, a present payload or a branch, satisfies it; the refusal
+    /// lands at the outermost constant expression.
+    #[implements("FSpec-FR-154-AC-31")]
+    fn admit_written(
+        &self,
+        written: Option<NodeId>,
+        bound: &MemberBound,
+        position: &[MemberBound],
+    ) -> Result<(), SemanticCheckRefusal> {
+        let mut pending: Vec<NodeId> = written.into_iter().collect();
+        while let Some(id) = pending.pop() {
+            let Some(held) = self.body.get(id) else {
+                continue;
+            };
+            if let Some(magnitude) = self.constant_magnitude(id) {
+                if !bound.admits_magnitude(&magnitude) {
+                    return Err(refuse(
+                        &held.location,
+                        CheckCause::UnitBound {
+                            member: Box::new(bound.member.clone()),
+                            constraint: Box::new(bound.constraint.clone()),
+                            keyword: bound.keyword(),
+                            bound: bound.canonical_bound(),
+                            expected: self.expected_type(&held.value_type, position),
+                        },
+                    ));
+                }
+                continue;
+            }
+            match &held.kind {
+                NodeKind::Collection { elements, .. } => {
+                    pending.extend(elements.iter().rev().copied());
+                }
+                NodeKind::OptionSome(payload) => pending.push(*payload),
+                NodeKind::ConvertCollection { operand, .. } => pending.push(*operand),
+                NodeKind::If {
+                    then, otherwise, ..
+                } => pending.extend([*otherwise, *then]),
+                NodeKind::Let { body, .. } => pending.push(*body),
+                NodeKind::Case { arms, .. } => {
+                    pending.extend(arms.iter().rev().map(|arm| arm.body));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The bounded quantity type a position under `bounds` expects, spelled
+    /// by the one bounded-quantity spelling (`Quantity<ms>[0 ms, 10 ms]`) from
+    /// the unit of `written` and the tightest bound of each keyword, `*` for an
+    /// absent one (FSpec FR-154-AC-31).
+    #[implements("FSpec-FR-154-AC-31")]
+    fn expected_type(&self, written: &ValueType, bounds: &[MemberBound]) -> String {
+        let types = self.scope.types();
+        let name = |key: &filament_exact::NodeKey| {
+            types.units().nominal_node(key).map_or_else(
+                || key.to_string(),
+                |node| node.declaration.qualified_declaration.join("::"),
+            )
+        };
+        let unit = match written {
+            ValueType::Quantity(unit) => crate::model::spelling::unit_spelling_by(unit, &name),
+            _ => String::new(),
+        };
+        let tightest = |upper: bool| {
+            bounds
+                .iter()
+                .filter(|bound| bound.upper == upper)
+                .reduce(|kept, bound| {
+                    if (bound.bound > kept.bound) == !upper {
+                        bound
+                    } else {
+                        kept
+                    }
+                })
+                .map(|bound| &bound.bound)
+        };
+        crate::model::spelling::bounded_quantity_spelling(&unit, tightest(false), tightest(true))
+    }
+
+    /// The magnitude of an exact constant quantity expression: literals under
+    /// negation, addition, subtraction and scaling by a literal factor.
+    /// `None` for any other expression. Walked on an explicit stack.
+    fn constant_magnitude(&self, root: NodeId) -> Option<Rational> {
+        enum Fold {
+            Visit(NodeId),
+            Negate,
+            Combine(ArithmeticOperator),
+        }
+        let mut pending = vec![Fold::Visit(root)];
+        let mut held: Vec<Rational> = Vec::new();
+        while let Some(step) = pending.pop() {
+            match step {
+                Fold::Visit(id) => match &self.body.get(id)?.kind {
+                    NodeKind::Literal(CheckedLiteral(value)) => held.push(match value {
+                        Value::Quantity(quantity) => quantity.magnitude().clone(),
+                        Value::Integer(integer) => Rational::from_integer(integer.clone()),
+                        Value::Rational(rational) => rational.clone(),
+                        _ => return None,
+                    }),
+                    NodeKind::QuantityNegate(operand) => {
+                        pending.extend([Fold::Negate, Fold::Visit(*operand)]);
+                    }
+                    NodeKind::Quantity(
+                        operator @ (ArithmeticOperator::Add | ArithmeticOperator::Subtract),
+                        left,
+                        right,
+                    ) => pending.extend([
+                        Fold::Combine(*operator),
+                        Fold::Visit(*right),
+                        Fold::Visit(*left),
+                    ]),
+                    NodeKind::QuantityScale { quantity, factor } => pending.extend([
+                        Fold::Combine(ArithmeticOperator::Multiply),
+                        Fold::Visit(*factor),
+                        Fold::Visit(*quantity),
+                    ]),
+                    NodeKind::QuantityScaleDiv { quantity, factor } => pending.extend([
+                        Fold::Combine(ArithmeticOperator::Divide),
+                        Fold::Visit(*factor),
+                        Fold::Visit(*quantity),
+                    ]),
+                    _ => return None,
+                },
+                Fold::Negate => {
+                    let operand = held.pop()?;
+                    held.push(operand.neg());
+                }
+                Fold::Combine(operator) => {
+                    let right = held.pop()?;
+                    let left = held.pop()?;
+                    held.push(match operator {
+                        ArithmeticOperator::Add => left.add(&right),
+                        ArithmeticOperator::Subtract => left.sub(&right),
+                        ArithmeticOperator::Multiply => left.mul(&right),
+                        ArithmeticOperator::Divide => left.div(&right)?,
+                    });
+                }
+            }
+        }
+        held.pop()
     }
 
     /// Start `goal`: a form with no operand to type is typed now; any other
@@ -1270,7 +1645,7 @@ impl<'a> Typer<'a> {
         &mut self,
         goal: Goal<'e, 'r>,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal>
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
         'a: 'r,
     {
@@ -1294,7 +1669,7 @@ impl<'a> Typer<'a> {
         expected: Expected<'r>,
         location: Location,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal>
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
         'a: 'r,
     {
@@ -1377,6 +1752,7 @@ impl<'a> Typer<'a> {
     }
 
     /// Start `let name [: type] = value in body`.
+    #[implements("FR-980-AC-3")]
     fn binding<'e, 'r>(
         &mut self,
         branches: Branches<'r>,
@@ -1384,14 +1760,18 @@ impl<'a> Typer<'a> {
         (name, value, body): (&'e str, ExprRef<'e>, ExprRef<'e>),
         location: Location,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let value_location = location.child(0);
+        let declared = annotation;
         let annotation = annotation
             .map(|form| self.resolve_type(form, &location))
             .transpose()?;
         if let Some(annotation) = &annotation {
             self.check_declared_type(annotation, &location)?;
         }
+        let bounds = declared
+            .map(|form| self.scope.form_bounds(form))
+            .unwrap_or_default();
         let value_goal = match &annotation {
             Some(annotation) => Goal::Expect(
                 value,
@@ -1406,6 +1786,7 @@ impl<'a> Typer<'a> {
             body,
             location,
             annotation,
+            bounds,
             value: None,
         })));
         Ok(Step::Descend(value_goal))
@@ -1435,7 +1816,7 @@ impl<'a> Typer<'a> {
         &mut self,
         frame: Box<ClockRefFrame<'e>>,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let next = frame
             .path
             .iter()
@@ -1510,13 +1891,15 @@ impl<'a> Typer<'a> {
     /// instead of deleting the corresponding variant.
     #[deny(clippy::wildcard_enum_match_arm)]
     #[deny(clippy::match_wildcard_for_single_variants)]
+    #[implements("FR-063-AC-7")]
+    #[ix_trace_rs::string_edge]
     fn infer_form<'e, 'r>(
         &mut self,
         expression: ExprRef<'e>,
         hint: Option<Want<'r>>,
         location: Location,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal>
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
         'a: 'r,
     {
@@ -1528,7 +1911,7 @@ impl<'a> Typer<'a> {
             ),
             ExprNode::Integer(value) => {
                 if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, value) {
-                    return Err(CheckRefusal {
+                    return Err(SemanticCheckRefusal {
                         location,
                         cause: Box::new(CheckCause::IntegerOutsideI128(outside)),
                     });
@@ -1566,7 +1949,7 @@ impl<'a> Typer<'a> {
                 let declared = self.type_named(&type_name.name, &location)?;
                 let Some(object_type) = self.source_scope().object_type_named(&type_name.name)
                 else {
-                    return Err(CheckRefusal {
+                    return Err(SemanticCheckRefusal {
                         location,
                         cause: Box::new(CheckCause::ReferenceLiteralTypeMismatch {
                             name: type_name.clone(),
@@ -1584,7 +1967,7 @@ impl<'a> Typer<'a> {
                         identity,
                     },
                     Err(filament_checked::construct::ReferenceLiteralError::EmptyIdentity) => {
-                        return Err(CheckRefusal {
+                        return Err(SemanticCheckRefusal {
                             location,
                             cause: Box::new(CheckCause::EmptyReferenceLiteralKey {
                                 span: *key_span,
@@ -1597,7 +1980,7 @@ impl<'a> Typer<'a> {
                         // `key.text()` is a Rust string, so this branch can
                         // only mean the checked-node constructor violated its
                         // own UTF-8 contract.
-                        return Err(CheckRefusal {
+                        return Err(SemanticCheckRefusal {
                             location,
                             cause: Box::new(CheckCause::InternalFault(Box::new(
                                 KeyFault::StageFault(
@@ -1629,7 +2012,7 @@ impl<'a> Typer<'a> {
             } => self.decimal_literal(coefficient, *scale, hint.as_deref(), &location)?,
             ExprNode::Absent => self.absent_literal(hint.as_deref(), &location)?,
             ExprNode::Null => {
-                return Err(CheckRefusal {
+                return Err(SemanticCheckRefusal {
                     location,
                     cause: Box::new(CheckCause::NullExpression),
                 });
@@ -1646,7 +2029,7 @@ impl<'a> Typer<'a> {
                     .scope
                     .unit_named(self.source_owner.as_ref(), &quantity.unit.name)
                 else {
-                    return Err(CheckRefusal {
+                    return Err(SemanticCheckRefusal {
                         location,
                         cause: Box::new(if quantity.unit.is_qualified() {
                             CheckCause::MissingQualifiedName(quantity.unit.clone())
@@ -1728,7 +2111,7 @@ impl<'a> Typer<'a> {
                         .any(|known| known == &name.name) =>
             {
                 return Err(if self.named.is_some() {
-                    CheckRefusal::ill_typed(&location, IllTypedCause::OperatorIneligible)
+                    SemanticCheckRefusal::ill_typed(&location, IllTypedCause::OperatorIneligible)
                 } else {
                     missing_segment(&name.name, &location)
                 });
@@ -1768,7 +2151,7 @@ impl<'a> Typer<'a> {
             // A `hyper` clause's reads and labels have a meaning only inside
             // the clause; S2 builds them nowhere else.
             ExprNode::Indexed { .. } | ExprNode::StepLabel { .. } | ExprNode::Stutter => {
-                return Err(CheckRefusal {
+                return Err(SemanticCheckRefusal {
                     location,
                     cause: Box::new(CheckCause::Hyper(Box::new(
                         crate::check::hyper_clause::HyperCause::OutsideHyperClause,
@@ -1870,7 +2253,7 @@ impl<'a> Typer<'a> {
             }
             ExprNode::Power { base, exponent } => {
                 if let Some(outside) = IntegerOutsideI128::of(IntegerSite::Literal, exponent) {
-                    return Err(CheckRefusal {
+                    return Err(SemanticCheckRefusal {
                         location,
                         cause: Box::new(CheckCause::IntegerOutsideI128(outside)),
                     });
@@ -1914,7 +2297,7 @@ impl<'a> Typer<'a> {
             ExprNode::Field { operand, .. }
                 if self.hyper.is_none() && self.unbound_step_label(expression.at(*operand)) =>
             {
-                return Err(CheckRefusal {
+                return Err(SemanticCheckRefusal {
                     location,
                     cause: Box::new(CheckCause::Hyper(Box::new(
                         crate::check::hyper_clause::HyperCause::OutsideHyperClause,
@@ -2256,11 +2639,16 @@ impl<'a> Typer<'a> {
                     }
                     let arguments: Vec<_> = arguments.iter().map(|id| expression.at(*id)).collect();
                     let count = arguments.len();
+                    let bounds = self
+                        .scope
+                        .signature_bounds(&name.name)
+                        .map(|bounds| bounds.parameters.clone())
+                        .unwrap_or_default();
                     let mut order: Vec<usize> = (0..count).collect();
                     if application.intrinsic_hint(&[]).is_some() {
                         order.sort_by_key(|index| contextual(arguments[*index]));
                     }
-                    return Self::application(
+                    return self.application(
                         Box::new(ApplicationFrame {
                             application,
                             arguments,
@@ -2268,6 +2656,7 @@ impl<'a> Typer<'a> {
                             location,
                             typed: Vec::with_capacity(count),
                             argument_types: Vec::with_capacity(count),
+                            bounds,
                         }),
                         frames,
                     );
@@ -2365,6 +2754,10 @@ impl<'a> Typer<'a> {
                     | ExprNode::Indexed { .. }
                     | ExprNode::StepLabel { .. }
                     | ExprNode::Stutter => false,
+                    // Not a seam: `infer_form`'s dispatch below holds
+                    // the one the probe reports.
+                    #[cfg(seam_probe)]
+                    ExprNode::__SeamProbe => false,
                 };
                 let operand_hint = match &target {
                     ValueType::Decimal(_) if decimal_literal => Some(Cow::Owned(target.clone())),
@@ -2679,7 +3072,7 @@ impl<'a> Typer<'a> {
         bits: u64,
         hint: Option<&ValueType>,
         location: &Location,
-    ) -> Result<Node, CheckRefusal> {
+    ) -> Result<Node, SemanticCheckRefusal> {
         let rounding = match hint {
             Some(ValueType::Float(float)) if float.width() == width => float.rounding(),
             Some(_) => return Err(mismatch(location)),
@@ -2699,6 +3092,7 @@ impl<'a> Typer<'a> {
         ))
     }
 
+    #[implements("FR-381-AC-3")]
     fn binary<'e, 'r>(
         &mut self,
         operator: BinaryOperator,
@@ -2706,7 +3100,7 @@ impl<'a> Typer<'a> {
         hint: Option<Want<'r>>,
         location: Location,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal>
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
         'a: 'r,
     {
@@ -2715,7 +3109,7 @@ impl<'a> Typer<'a> {
             BinaryOperator::IntegerDiv
             | BinaryOperator::IntegerRem
             | BinaryOperator::IntegerMod => {
-                if !self.complete_value {
+                if !self.complete_value && !self.protocol_capture_definedness {
                     return Err(refuse(
                         &location,
                         CheckCause::ProfileProhibitedOperator(operator),
@@ -2863,7 +3257,7 @@ impl<'a> Typer<'a> {
         expression: ExprRef<'e>,
         peer: Option<Want<'r>>,
         location: Location,
-    ) -> Result<Goal<'e, 'r>, CheckRefusal> {
+    ) -> Result<Goal<'e, 'r>, SemanticCheckRefusal> {
         if let ExprNode::Convert { target, operand } = expression.node() {
             let operand = expression.at(*operand);
             let target = self.resolve_type(target, &location)?;
@@ -2900,7 +3294,7 @@ impl<'a> Typer<'a> {
         dividend_range: Option<&IntegerRange>,
         divisor_range: Option<&IntegerRange>,
         location: &Location,
-    ) -> Result<ValueType, CheckRefusal> {
+    ) -> Result<ValueType, SemanticCheckRefusal> {
         let result = super::modulo_interval::result_type(
             dividend,
             divisor,
@@ -2915,7 +3309,7 @@ impl<'a> Typer<'a> {
                         filament_exact::Charge::new(filament_exact::ChargePoint::DeclarationCheck)
                             .work(Integer::one()),
                     ) {
-                        return Err(CheckRefusal {
+                        return Err(SemanticCheckRefusal {
                             location: location.clone(),
                             cause: Box::new(CheckCause::ResourceExhausted(Box::new(
                                 StageLimitCause {
@@ -2936,15 +3330,17 @@ impl<'a> Typer<'a> {
         match result {
             Ok(value_type) => Ok(value_type),
             Err(super::modulo_interval::ModuloRangeError::Refused(refusal)) => Err(refusal),
-            Err(super::modulo_interval::ModuloRangeError::Invariant(_)) => Err(CheckRefusal {
-                location: location.clone(),
-                cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "check.integer-modulo",
-                        "range-invariant",
-                    ),
-                )))),
-            }),
+            Err(super::modulo_interval::ModuloRangeError::Invariant(_)) => {
+                Err(SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "check.integer-modulo",
+                            "range-invariant",
+                        ),
+                    )))),
+                })
+            }
         }
     }
 
@@ -2959,7 +3355,7 @@ impl<'a> Typer<'a> {
         typed: Node,
         converted: Option<(ValueType, Location)>,
         operator: EqualityOperator,
-    ) -> Result<(TypedOperand, ValueType), CheckRefusal> {
+    ) -> Result<(TypedOperand, ValueType), SemanticCheckRefusal> {
         match converted {
             Some((target, location)) => {
                 if typed.value_type != target {
@@ -3072,9 +3468,10 @@ impl<'a> Typer<'a> {
     /// Check a call's next argument, or build the call once every argument
     /// is checked.
     fn application<'e, 'r>(
+        &self,
         frame: Box<ApplicationFrame<'e, 'r>>,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let position = frame.typed.len();
         match frame.order.get(position).copied() {
             Some(index) => {
@@ -3106,6 +3503,7 @@ impl<'a> Typer<'a> {
                     order,
                     typed,
                     argument_types,
+                    bounds,
                     ..
                 } = *frame;
                 // Back to source order.
@@ -3116,6 +3514,11 @@ impl<'a> Typer<'a> {
                 by_source.sort_by_key(|(index, _)| *index);
                 let (typed, argument_types): (Vec<_>, Vec<_>) =
                     by_source.into_iter().map(|(_, pair)| pair).unzip();
+                for (argument, bounds) in typed.iter().zip(&bounds) {
+                    for bound in bounds {
+                        self.admit_written(Some(*argument), bound, bounds)?;
+                    }
+                }
                 application
                     .finish(typed, argument_types, &location)
                     .map(Step::Typed)
@@ -3129,7 +3532,7 @@ impl<'a> Typer<'a> {
     fn record_step<'e, 'r>(
         mut frame: Box<RecordFrame<'e, 'r>>,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let fields = frame.fields;
         while let Some((field, initializer)) = fields.get(frame.next) {
             let initializer = *initializer;
@@ -3217,7 +3620,7 @@ impl<'a> Typer<'a> {
         (source, body): (ExprRef<'e>, ExprRef<'e>),
         location: Location,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         // A sum with no written result type is a plan objective's
         // `Reach.steps.sum(s => e)`: its total is formed from the summand
         // once the summand is typed ([`step_sum_total`]).
@@ -3271,7 +3674,7 @@ impl<'a> Typer<'a> {
         &mut self,
         frame: Box<DispatchArgumentsFrame<'e, 'r>>,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let index = frame.typed.len();
         let operation = frame.operation;
         match (
@@ -3329,7 +3732,7 @@ impl<'a> Typer<'a> {
         frame: IndexFrame<'e>,
         source: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal>
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
         'a: 'r,
     {
@@ -3350,13 +3753,13 @@ impl<'a> Typer<'a> {
                             }
                         });
                 let Some(positions) = positions else {
-                    return Err(CheckRefusal::ill_typed(
+                    return Err(SemanticCheckRefusal::ill_typed(
                         &location,
                         IllTypedCause::OperatorIneligible,
                     ));
                 };
                 let ExprNode::Integer(position) = index.node() else {
-                    return Err(CheckRefusal::ill_typed(
+                    return Err(SemanticCheckRefusal::ill_typed(
                         &location,
                         IllTypedCause::OperatorIneligible,
                     ));
@@ -3367,7 +3770,7 @@ impl<'a> Typer<'a> {
                     .and_then(|position| self.scope.tuple_data_position(declaration, position));
                 let Some(position) = position.filter(|position| positions.get(*position).is_some())
                 else {
-                    return Err(CheckRefusal::ill_typed(
+                    return Err(SemanticCheckRefusal::ill_typed(
                         &location,
                         IllTypedCause::OperatorIneligible,
                     ));
@@ -3405,7 +3808,7 @@ impl<'a> Typer<'a> {
                     CollectionKind::Sequence => filament_checked::node::IndexedKind::Sequence,
                     CollectionKind::OrderedSet => filament_checked::node::IndexedKind::OrderedSet,
                     _ => {
-                        return Err(CheckRefusal::ill_typed(
+                        return Err(SemanticCheckRefusal::ill_typed(
                             &location,
                             IllTypedCause::OperatorIneligible,
                         ));
@@ -3426,7 +3829,7 @@ impl<'a> Typer<'a> {
                     index_location,
                 )))
             }
-            _ => Err(CheckRefusal::ill_typed(
+            _ => Err(SemanticCheckRefusal::ill_typed(
                 &location,
                 IllTypedCause::OperatorIneligible,
             )),
@@ -3440,7 +3843,7 @@ impl<'a> Typer<'a> {
         frame: Frame<'e, 'r>,
         typed: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal>
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
         'a: 'r,
     {
@@ -3597,7 +4000,7 @@ impl<'a> Typer<'a> {
                 };
                 frame.argument_types.push(typed.value_type.clone());
                 frame.typed.push(self.push(typed));
-                Self::application(frame, frames)
+                self.application(frame, frames)
             }
             Frame::Record(mut frame) => {
                 if let Some(index) = frame.awaiting.take() {
@@ -3673,7 +4076,7 @@ impl<'a> Typer<'a> {
         frame: Box<IfFrame<'e, 'r>>,
         typed: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let IfFrame {
             branches,
             location,
@@ -3750,7 +4153,7 @@ impl<'a> Typer<'a> {
         mut frame: Box<MinMaxFrame<'e>>,
         typed: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let Some(first) = frame.first.take() else {
             frame.first = Some(typed);
             let second = frame.second;
@@ -3784,12 +4187,13 @@ impl<'a> Typer<'a> {
         )))
     }
 
+    #[implements("FR-980-AC-3")]
     fn accept_let<'e, 'r>(
         &mut self,
         mut frame: Box<LetFrame<'e, 'r>>,
         typed: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match frame.value.take() {
             None => {
                 let slot = self.bind_declared(
@@ -3817,9 +4221,14 @@ impl<'a> Typer<'a> {
                     branches,
                     location,
                     annotation,
+                    bounds,
                     ..
                 } = *frame;
                 let body = typed;
+                let value = self.push(value);
+                for bound in &bounds {
+                    self.admit_written(Some(value), bound, &bounds)?;
+                }
                 let value_type = match branches {
                     Branches::Expected(expected) => expected.into_type(),
                     Branches::Inferred(_) => body.value_type.clone(),
@@ -3829,7 +4238,7 @@ impl<'a> Typer<'a> {
                         NodeKind::Let {
                             slot,
                             name: self.slot_name(slot, &location)?,
-                            value: self.push(value),
+                            value,
                             body: self.push(body),
                         },
                         value_type,
@@ -3847,7 +4256,7 @@ impl<'a> Typer<'a> {
         mut frame: Box<CaseFrame<'e, 'r>>,
         typed: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal>
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
         'a: 'r,
     {
@@ -3897,7 +4306,7 @@ impl<'a> Typer<'a> {
         mut frame: Box<CaseFrame<'e, 'r>>,
         mut arms: Box<CaseArms<'r>>,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal>
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
         'a: 'r,
     {
@@ -3938,7 +4347,7 @@ impl<'a> Typer<'a> {
             Branches::Expected(expected) => expected.into_type(),
             // Only a union with no member has no arm body to infer from.
             Branches::Inferred(_) => result.ok_or_else(|| {
-                CheckRefusal::ill_typed(&location, IllTypedCause::AmbiguousLiteral)
+                SemanticCheckRefusal::ill_typed(&location, IllTypedCause::AmbiguousLiteral)
             })?,
         };
         Ok(Step::Typed(node(
@@ -3989,12 +4398,13 @@ impl<'a> Typer<'a> {
         }
     }
 
+    #[implements("FR-381-AC-3")]
     fn accept_peer<'e, 'r>(
         &mut self,
         frame: Box<PeerFrame<'e, 'r>>,
         typed: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let PeerFrame {
             form,
             right_first,
@@ -4022,6 +4432,23 @@ impl<'a> Typer<'a> {
                     let (left, right) = ordered(right_first, first, typed);
                     if !is_integer(&left.value_type) || !is_integer(&right.value_type) {
                         return Err(mismatch(&location));
+                    }
+                    let excludes_zero = self.static_range(&right).is_some_and(|(lower, upper)| {
+                        lower > Integer::zero() || upper < Integer::zero()
+                    });
+                    if self.protocol_capture_definedness && !excludes_zero {
+                        return Err(refuse(&location, CheckCause::Unproved(Obligation::Nonzero)));
+                    }
+                    if !self.complete_value {
+                        let prohibited = match operator {
+                            IntegerDivisionOperator::Div => BinaryOperator::IntegerDiv,
+                            IntegerDivisionOperator::Rem => BinaryOperator::IntegerRem,
+                            IntegerDivisionOperator::Mod => BinaryOperator::IntegerMod,
+                        };
+                        return Err(refuse(
+                            &location,
+                            CheckCause::ProfileProhibitedOperator(prohibited),
+                        ));
                     }
                     let selection = match operator {
                         IntegerDivisionOperator::Div | IntegerDivisionOperator::Rem => {
@@ -4248,7 +4675,7 @@ impl<'a> Typer<'a> {
         &mut self,
         left: TypedOperand,
         right: TypedOperand,
-    ) -> Result<(TypedOperand, TypedOperand), CheckRefusal> {
+    ) -> Result<(TypedOperand, TypedOperand), SemanticCheckRefusal> {
         let is_sum = |part: &TypedOperand| {
             part.node.value_type == ValueType::Integer
                 && matches!(part.node.kind, NodeKind::Arithmetic(..))
@@ -4305,7 +4732,11 @@ impl<'a> Typer<'a> {
         })
     }
 
-    fn accept_unary(&mut self, frame: UnaryFrame<'_>, operand: Node) -> Result<Node, CheckRefusal> {
+    fn accept_unary(
+        &mut self,
+        frame: UnaryFrame<'_>,
+        operand: Node,
+    ) -> Result<Node, SemanticCheckRefusal> {
         let UnaryFrame { form, location } = frame;
         match form {
             Unary::Negate(hint) => self.negate(operand, hint.as_deref(), &location),
@@ -4424,7 +4855,7 @@ impl<'a> Typer<'a> {
         mut frame: Box<QueryFrame<'e>>,
         typed: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match frame.source.take() {
             None => {
                 let (slot, source_type) =
@@ -4459,7 +4890,7 @@ impl<'a> Typer<'a> {
         mut frame: Box<AccumulateFrame<'e>>,
         typed: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match std::mem::replace(&mut frame.stage, AccumulateStage::Source) {
             AccumulateStage::Source => {
                 let (accumulator, binder, source_type) = self.bind_accumulation(
@@ -4533,7 +4964,7 @@ impl<'a> Typer<'a> {
         frame: AccumulateFrame<'_>,
         fold: Fold,
         identity: Option<Node>,
-    ) -> Result<Node, CheckRefusal> {
+    ) -> Result<Node, SemanticCheckRefusal> {
         if !fold.source_type.kind().is_ordered() && !fold.catalogued {
             let node = match frame.form {
                 Accumulation::Fold => IdentityNode::Fold,
@@ -4569,7 +5000,7 @@ impl<'a> Typer<'a> {
         mut frame: Box<TallyFrame<'e>>,
         typed: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match frame.source.take() {
             None => {
                 let element = self.element_type(&typed)?;
@@ -4652,7 +5083,11 @@ impl<'a> Typer<'a> {
     /// A concrete population name: the objects of the population in the
     /// observed state, `Set<Reference<T>>` with the universe size left
     /// symbolic (FR-139).
-    fn population_objects(&self, name: &str, location: &Location) -> Result<Node, CheckRefusal> {
+    fn population_objects(
+        &self,
+        name: &str,
+        location: &Location,
+    ) -> Result<Node, SemanticCheckRefusal> {
         let population = self
             .population_named(name)
             .ok_or_else(|| refuse(location, CheckCause::MissingName(name.to_owned())))?;
@@ -4694,7 +5129,7 @@ impl<'a> Typer<'a> {
         expression: ExprRef<'_>,
         binder: Option<&str>,
         location: &Location,
-    ) -> Result<Option<super::NamedPopulation>, CheckRefusal> {
+    ) -> Result<Option<super::NamedPopulation>, SemanticCheckRefusal> {
         let (Some(named), ExprNode::Name(name)) = (&self.named, expression.node()) else {
             return Ok(None);
         };
@@ -4718,7 +5153,7 @@ impl<'a> Typer<'a> {
         &mut self,
         expression: ExprRef<'_>,
         location: &Location,
-    ) -> Result<Option<Node>, CheckRefusal> {
+    ) -> Result<Option<Node>, SemanticCheckRefusal> {
         let Some(population) = self.named_population(expression, None, location)? else {
             return Ok(None);
         };
@@ -4733,7 +5168,7 @@ impl<'a> Typer<'a> {
         expression: ExprRef<'_>,
         binder: &str,
         location: &Location,
-    ) -> Result<Option<Node>, CheckRefusal> {
+    ) -> Result<Option<Node>, SemanticCheckRefusal> {
         let Some(population) = self.named_population(expression, Some(binder), location)? else {
             return Ok(None);
         };
@@ -4747,7 +5182,7 @@ impl<'a> Typer<'a> {
         &mut self,
         population: &super::NamedPopulation,
         location: &Location,
-    ) -> Result<Node, CheckRefusal> {
+    ) -> Result<Node, SemanticCheckRefusal> {
         self.enter(location)?;
         let operand = population_operand(population, &location.child(0));
         self.all_instances(
@@ -4758,13 +5193,16 @@ impl<'a> Typer<'a> {
     }
 
     /// Start `form(binder in population where c [: e])` (FR-139).
+    #[implements("FR-139-AC-1")]
+    #[implements("FR-139-AC-2")]
+    #[implements("FR-391-AC-7")]
     fn population_form<'e, 'r>(
         &mut self,
         (form, binder, population, population_span): (PopulationForm, &'e str, &str, Span),
         (condition, body): (Option<ExprRef<'e>>, Option<ExprRef<'e>>),
         location: Location,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         // FR-139 in a refinement row; FR-391 in a population position;
         // anywhere else `M::P` names no population.
         let source = match (&self.populations, &self.named) {
@@ -4850,12 +5288,15 @@ impl<'a> Typer<'a> {
         Ok(Step::Descend(first))
     }
 
+    #[implements("FR-139-AC-1")]
+    #[implements("FR-139-AC-2")]
+    #[implements("FR-391-AC-7")]
     fn accept_population<'e, 'r>(
         &mut self,
         mut frame: Box<PopulationFrame<'e>>,
         typed: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match frame.awaiting {
             PopulationAwait::Condition => match frame.body {
                 Some(body) => {
@@ -4896,6 +5337,9 @@ impl<'a> Typer<'a> {
     /// (FR-139). `count` and `sum` types leave the universe size symbolic:
     /// they are `Integer` here, and the bound `Int[0, n]` is checked against
     /// the type of the form's use when a subject admits its universes.
+    #[implements("FR-139-AC-1")]
+    #[implements("FR-139-AC-2")]
+    #[implements("FR-391-AC-7")]
     fn finish_population(
         &mut self,
         form: PopulationForm,
@@ -4904,7 +5348,7 @@ impl<'a> Typer<'a> {
         condition: Option<Node>,
         body: Option<Node>,
         location: &Location,
-    ) -> Result<Node, CheckRefusal> {
+    ) -> Result<Node, SemanticCheckRefusal> {
         self.unbind(1);
         let truth = |location: &Location| {
             node(
@@ -4914,7 +5358,7 @@ impl<'a> Typer<'a> {
             )
         };
         let query = |typer: &mut Self, visit, source: Node, body: Node, value_type| {
-            Ok::<_, CheckRefusal>(node(
+            Ok::<_, SemanticCheckRefusal>(node(
                 NodeKind::Query {
                     visit,
                     slot,
@@ -5023,7 +5467,7 @@ impl<'a> Typer<'a> {
         mut frame: Box<SeqFrame<'e>>,
         typed: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match std::mem::replace(&mut frame.stage, SeqStage::Low) {
             SeqStage::Low => {
                 if !is_integer(&typed.value_type) {
@@ -5105,7 +5549,7 @@ impl<'a> Typer<'a> {
         mut frame: Box<ContainsFrame<'e>>,
         typed: Node,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Step<'e, 'r>, CheckRefusal> {
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         match frame.collection.take() {
             None => {
                 // `contains(m, k)` on a map tests keys only (FSpec FR-144 "Map
@@ -5131,5 +5575,64 @@ impl<'a> Typer<'a> {
             }
             .map(Step::Typed),
         }
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_integer_literal_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use fsl_forms::ExpressionBuilder;
+    use ix_trace_rs::trace;
+
+    /// The old recursive `integer_literal`.
+    fn integer_literal_recursive(expression: ExprRef<'_>) -> Option<Integer> {
+        match expression.node() {
+            ExprNode::Integer(value) => Some(value.clone()),
+            ExprNode::Negate(operand) => {
+                integer_literal_recursive(expression.at(*operand)).map(|value| value.neg())
+            }
+            _ => None,
+        }
+    }
+
+    /// `count` negations over `leaf`.
+    fn negations(count: usize, leaf: ExprNode) -> Expression {
+        let mut builder = ExpressionBuilder::new();
+        let mut at = builder.push(leaf).expect("a leaf");
+        for _ in 0..count {
+            at = builder.push(ExprNode::Negate(at)).expect("a negation");
+        }
+        builder.build().expect("one root")
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_integer_literal_matches_recursive() {
+        let mut some = 0;
+        for count in 0..12 {
+            for leaf in [
+                ExprNode::Integer(Integer::from(7_i64)),
+                ExprNode::Integer(Integer::from(-3_i64)),
+                ExprNode::Boolean(true),
+            ] {
+                let tree = negations(count, leaf);
+                let new = integer_literal(tree.root());
+                assert_eq!(new, integer_literal_recursive(tree.root()), "{count}");
+                some += usize::from(new.is_some());
+            }
+        }
+        assert_eq!(some, 24);
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_integer_literal_deep() {
+        on_small_stack(|| {
+            let tree = negations(100_000, ExprNode::Integer(Integer::from(5_i64)));
+            assert_eq!(integer_literal(tree.root()), Some(Integer::from(5_i64)));
+            let tree = negations(100_001, ExprNode::Integer(Integer::from(5_i64)));
+            assert_eq!(integer_literal(tree.root()), Some(Integer::from(-5_i64)));
+        });
     }
 }

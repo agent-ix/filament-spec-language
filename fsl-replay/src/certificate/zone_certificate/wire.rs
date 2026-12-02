@@ -20,21 +20,19 @@
 //!
 //! Reference-bearing certificates supply the original package-bound codec.
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine as _;
+use filament_checked::model::task::ClockOp;
 use filament_exact::Integer;
 use fsl_eval::simulation::model::{PlaceConstraint, TimedSystem};
-use fsl_eval::simulation::StateKey;
-use fsl_semantics::check::ClockOp;
-use serde_json::{json, Map, Value};
+use ix_trace_rs::implements;
+use serde_json::{Map, Value};
 
 use super::{CertEdge, CertNode, DivergenceWitness, DivergentTarget, ZoneCertificate};
 use crate::certificate::task_product::{
-    array, child, count, integer, member, object, rational, rational_wire, refuse,
-    source_transition, source_transition_wire, TaskProductCertificate, TaskProductShapeReason,
-    TaskProductShapeRefusal, TaskTransitionTemplate,
+    child, member, refuse, source_transition, source_transition_wire, TaskProductCertificate,
+    TaskProductShapeReason, TaskProductShapeRefusal, TaskTransitionTemplate, WireResources,
 };
-use crate::certificate::zone::{LuBounds, Zone};
+use crate::certificate::zone::LuBounds;
+use crate::shared_wire::DbmBound;
 
 /// Why a certificate has no wire, or a wire no certificate.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -111,96 +109,39 @@ fn native_edge_read(
     }
 }
 
-fn zone_wire(zone: &Zone) -> Result<Value, ZoneCertificateWireError> {
-    let dim = zone.dim();
-    let mut rows = Vec::with_capacity(dim);
-    for i in 0..dim {
-        let mut row = Vec::with_capacity(dim);
-        for j in 0..dim {
-            row.push(
-                match zone
-                    .bound(i, j)
-                    .map_err(|_| ZoneCertificateWireError::Unspelled)?
-                {
-                    Some((bound, strict)) => json!({"bound": bound.to_string(), "strict": strict}),
-                    None => json!("infinity"),
-                },
-            );
-        }
-        rows.push(Value::Array(row));
+fn source_names<E: From<ZoneCertificateWireError>>(
+    source: &TimedSystem<'_, '_>,
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+) -> Result<Vec<String>, E> {
+    let mut names = resources.vec(source.places().len(), "/bounds")?;
+    for place in 0..source.places().len() {
+        let at = resources.child("/bounds", place)?;
+        names.push(
+            resources
+                .clock_name(source, place, &at)?
+                .ok_or(ZoneCertificateWireError::Unspelled)?,
+        );
     }
-    Ok(Value::Array(rows))
+    Ok(names)
 }
 
-fn read_zone(value: &Value, pointer: &str) -> Result<Zone, TaskProductShapeRefusal> {
-    let rows = array(value, pointer)?;
-    let dim = rows.len();
-    let mut cells = Vec::with_capacity(dim * dim);
-    for (i, row) in rows.iter().enumerate() {
-        let at = child(pointer, i);
-        let row = array(row, &at)?;
-        if row.len() != dim {
-            return refuse(&at, TaskProductShapeReason::NotCanonical);
-        }
-        for (j, entry) in row.iter().enumerate() {
-            let at = child(&at, j);
-            if entry.as_str() == Some("infinity") {
-                cells.push(None);
-                continue;
-            }
-            let map = object(entry, &at, &["bound", "strict"], &[])?;
-            let bound = integer(member(map, "bound"), &child(&at, "bound"))?;
-            let Some(strict) = member(map, "strict").as_bool() else {
-                return refuse(&child(&at, "strict"), TaskProductShapeReason::WrongKind);
-            };
-            cells.push(Some((bound, strict)));
+/// An LU bound is a non-strict DbmBound.
+fn read_lu<E: From<TaskProductShapeRefusal>>(
+    value: &Value,
+    at: &str,
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+) -> Result<Option<Integer>, E> {
+    if value.is_object() {
+        let row = resources.object(value, at, &DbmBound::MEMBERS, &[])?;
+        let strict_at = resources.child(at, "strict")?;
+        resources.work(&strict_at, 1)?;
+        if member(row, "strict") != &Value::Bool(false) {
+            return refuse(&strict_at, TaskProductShapeReason::NotCanonical).map_err(Into::into);
         }
     }
-    Zone::from_matrix(dim, cells).or_else(|_| refuse(pointer, TaskProductShapeReason::NotCanonical))
-}
-
-fn state_wire(key: &StateKey) -> Value {
-    json!({"key": URL_SAFE_NO_PAD.encode(key.as_bytes())})
-}
-
-fn read_state(value: &Value, pointer: &str) -> Result<StateKey, TaskProductShapeRefusal> {
-    let map = object(value, pointer, &["key"], &[])?;
-    let at = child(pointer, "key");
-    let Some(text) = member(map, "key").as_str() else {
-        return refuse(&at, TaskProductShapeReason::WrongKind);
-    };
-    let bytes = URL_SAFE_NO_PAD
-        .decode(text)
-        .or_else(|_| refuse(&at, TaskProductShapeReason::NotCanonical))?;
-    Ok(StateKey::from_canonical_bytes(bytes))
-}
-
-fn source_names(source: &TimedSystem<'_, '_>) -> Result<Vec<String>, ZoneCertificateWireError> {
-    (0..source.places().len())
-        .map(|place| {
-            source
-                .clock_place_identity(place)
-                .ok_or(ZoneCertificateWireError::Unspelled)
-        })
-        .collect()
-}
-
-fn lu_wire(value: &Option<Integer>) -> Value {
-    match value {
-        Some(value) => json!({"bound":value.to_string(),"strict":false}),
-        None => json!("infinity"),
-    }
-}
-
-fn read_lu(value: &Value, at: &str) -> Result<Option<Integer>, TaskProductShapeRefusal> {
-    if value.as_str() == Some("infinity") {
-        return Ok(None);
-    }
-    let row = object(value, at, &["bound", "strict"], &[])?;
-    if member(row, "strict") != &Value::Bool(false) {
-        return refuse(&child(at, "strict"), TaskProductShapeReason::NotCanonical);
-    }
-    integer(member(row, "bound"), &child(at, "bound")).map(Some)
+    resources
+        .bound(value, at)
+        .map(|bound| bound.map(|(bound, _)| bound))
 }
 
 fn op_text(op: ClockOp) -> &'static str {
@@ -214,8 +155,14 @@ fn op_text(op: ClockOp) -> &'static str {
 }
 
 #[ix_trace_rs::string_edge]
-fn read_constraint(value: &Value, at: &str) -> Result<PlaceConstraint, TaskProductShapeRefusal> {
-    let row = object(value, at, &["place", "operator", "bound"], &[])?;
+fn read_constraint<E: From<TaskProductShapeRefusal>>(
+    value: &Value,
+    at: &str,
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+) -> Result<PlaceConstraint, E> {
+    let row = resources.object(value, at, &["place", "operator", "bound"], &[])?;
+    let operator_at = resources.child(at, "operator")?;
+    resources.work(&operator_at, 2)?;
     let op = match member(row, "operator").as_str() {
         Some("<") => ClockOp::Less,
         Some("<=") => ClockOp::LessOrEqual,
@@ -227,19 +174,21 @@ fn read_constraint(value: &Value, at: &str) -> Result<PlaceConstraint, TaskProdu
                 &child(at, "operator"),
                 TaskProductShapeReason::UnknownVariant,
             )
+            .map_err(Into::into);
         }
     };
-    let place =
-        usize::try_from(count(member(row, "place"), &child(at, "place"))?).map_err(|_| {
-            TaskProductShapeRefusal {
-                pointer: child(at, "place"),
-                reason: TaskProductShapeReason::NotCanonical,
-            }
-        })?;
+    let place_at = resources.child(at, "place")?;
+    let bound_at = resources.child(at, "bound")?;
+    let place = usize::try_from(resources.count(member(row, "place"), &place_at)?)
+        .map_err(|_| TaskProductShapeRefusal {
+            pointer: child(at, "place"),
+            reason: TaskProductShapeReason::NotCanonical,
+        })
+        .map_err(E::from)?;
     Ok(PlaceConstraint::new(
         place,
         op,
-        rational(member(row, "bound"), &child(at, "bound"))?,
+        resources.rational(member(row, "bound"), &bound_at)?,
     ))
 }
 
@@ -249,26 +198,58 @@ impl<O> ZoneCertificate<O> {
     ///
     /// # Errors
     /// Retains certificate shape, reference, resource and cancellation failures.
+    #[implements("FR-277-AC-14")]
     pub fn to_wire_with_references(
         &self,
         identity: Value,
         source: Option<&TimedSystem<'_, '_>>,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
     ) -> Result<Value, ZoneCertificateReferenceError> {
-        let names = source.map(source_names).transpose()?;
+        references.carrier(|references| self.write_references(identity, source, references))
+    }
+
+    #[implements("FR-277-AC-14")]
+    fn write_references(
+        &self,
+        identity: Value,
+        source: Option<&TimedSystem<'_, '_>>,
+        references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+    ) -> Result<Value, ZoneCertificateReferenceError> {
+        let mut resources = WireResources::new(references, Into::into, Into::into);
+        let names = source
+            .map(|source| source_names(source, &mut resources))
+            .transpose()?;
         let task_product = self
             .task_product
             .as_ref()
-            .map(|member| member.to_wire_with_references(references))
+            .map(|member| {
+                resources
+                    .references
+                    .as_deref_mut()
+                    .expect("reference context")
+                    .resource_member("task_product", |r| member.to_wire_with_references(r))
+            })
             .transpose()?;
-        self.write_wire(identity, names.as_deref(), task_product, |edge| {
-            match (&edge.transition, &edge.task_transition) {
-                (Some(transition), None) => Ok(references.encode_task_transition(transition)?),
-                (None, Some(template)) => Ok(references.encode_task_template(template)?),
+        self.write_wire(
+            identity,
+            names.as_deref(),
+            task_product,
+            &mut resources,
+            |resources, edge, pointer| match (&edge.transition, &edge.task_transition) {
+                (Some(transition), None) => Ok(resources
+                    .references
+                    .as_deref_mut()
+                    .expect("reference context")
+                    .resource_suffix(pointer, |r| r.encode_transition(transition))?),
+                (None, Some(template)) => Ok(resources
+                    .references
+                    .as_deref_mut()
+                    .expect("reference context")
+                    .resource_suffix(pointer, |r| r.encode_task_template(template))?),
                 (None, None) if source.is_some() && edge.part.is_none() => Ok(Value::Null),
                 _ => Err(ZoneCertificateWireError::Unsupported("edges").into()),
-            }
-        })
+            },
+        )
     }
 
     /// Restore canonical native reference texts before building certificate edges.
@@ -282,31 +263,55 @@ impl<O> ZoneCertificate<O> {
         source: Option<&TimedSystem<'_, '_>>,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
     ) -> Result<(Self, Value), ZoneCertificateReferenceError> {
-        let names = source.map(source_names).transpose()?;
+        let mut resources = WireResources::new(references, Into::into, Into::into);
+        let names = source
+            .map(|source| source_names(source, &mut resources))
+            .transpose()?;
         let task_product = value
             .get("task_product")
-            .map(|member| TaskProductCertificate::from_wire_with_references(member, references))
+            .map(|member| {
+                resources
+                    .references
+                    .as_deref_mut()
+                    .expect("reference context")
+                    .resource_member("task_product", |r| {
+                        TaskProductCertificate::from_wire_with_references(member, r)
+                    })
+            })
             .transpose()?;
         Self::read_wire(
             value,
             obligation,
             names.as_deref(),
             task_product,
-            |value, pointer| {
+            &mut resources,
+            |resources, value, pointer| {
                 if value.get("type").and_then(Value::as_str) == Some("task-transition-template") {
                     Ok((
                         None,
-                        Some(references.at_pointer(pointer, |references| {
-                            references.restore_task_template(value)
-                        })?),
+                        Some(
+                            resources
+                                .references
+                                .as_deref_mut()
+                                .expect("reference context")
+                                .resource_suffix(pointer, |references| {
+                                    references.restore_task_template(value)
+                                })?,
+                        ),
                     ))
                 } else if value.is_null() && source.is_some() {
                     Ok((None, None))
                 } else {
                     Ok((
-                        Some(references.at_pointer(pointer, |references| {
-                            references.restore_task_transition(value)
-                        })?),
+                        Some(
+                            resources
+                                .references
+                                .as_deref_mut()
+                                .expect("reference context")
+                                .resource_suffix(pointer, |references| {
+                                    references.restore_task_transition(value)
+                                })?,
+                        ),
                         None,
                     ))
                 }
@@ -321,7 +326,13 @@ impl<O> ZoneCertificate<O> {
     /// [`ZoneCertificateWireError`] when a member lies outside the
     /// task-product form or a value has no spelling.
     pub fn to_wire(&self, identity: Value) -> Result<Value, ZoneCertificateWireError> {
-        self.write_wire(identity, None, None, |edge| native_edge_wire(edge, false))
+        self.write_wire(
+            identity,
+            None,
+            None,
+            &mut WireResources::legacy(Into::into),
+            |_, edge, _| native_edge_wire(edge, false),
+        )
     }
 
     /// Writes source LU bounds with the original clock-place identities and
@@ -334,9 +345,15 @@ impl<O> ZoneCertificate<O> {
         identity: Value,
         source: &TimedSystem<'_, '_>,
     ) -> Result<Value, ZoneCertificateWireError> {
-        self.write_wire(identity, Some(&source_names(source)?), None, |edge| {
-            native_edge_wire(edge, true)
-        })
+        let mut resources = WireResources::legacy(Into::into);
+        let names = source_names(source, &mut resources)?;
+        self.write_wire(
+            identity,
+            Some(&names),
+            None,
+            &mut resources,
+            |_, edge, _| native_edge_wire(edge, true),
+        )
     }
 
     fn write_wire<E: From<ZoneCertificateWireError>>(
@@ -344,10 +361,20 @@ impl<O> ZoneCertificate<O> {
         identity: Value,
         source: Option<&[String]>,
         task_product: Option<Value>,
-        mut transition_wire: impl FnMut(&CertEdge) -> Result<Value, E>,
+        resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+        mut transition_wire: impl FnMut(
+            &mut WireResources<'_, '_, '_, '_, '_, E>,
+            &CertEdge,
+            &str,
+        ) -> Result<Value, E>,
     ) -> Result<Value, E> {
         use ZoneCertificateWireError::Unsupported;
-        let mut bounds = Vec::new();
+        let bound_capacity = resources.size_mul(
+            self.nodes.len(),
+            source.map_or(0, <[String]>::len),
+            "/bounds",
+        )?;
+        let mut bounds = resources.vec(bound_capacity, "/bounds")?;
         if !self.lu_bounds.lower.is_empty() || !self.lu_bounds.upper.is_empty() {
             let names = source.ok_or(Unsupported("bounds"))?;
             if names.len() != self.lu_bounds.lower.len()
@@ -355,13 +382,37 @@ impl<O> ZoneCertificate<O> {
             {
                 return Err(Unsupported("bounds").into());
             }
-            let mut seen = std::collections::BTreeSet::new();
+            let mut seen: Vec<&[u8]> = resources.vec(self.nodes.len(), "/bounds")?;
             for node in &self.nodes {
-                if !seen.insert(node.state_key.as_bytes()) {
+                let mut duplicate = false;
+                for key in &seen {
+                    resources.work("/bounds", key.len().max(node.state_key.as_bytes().len()))?;
+                    if *key == node.state_key.as_bytes() {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if duplicate {
                     continue;
                 }
+                seen.push(node.state_key.as_bytes());
                 for (index, name) in names.iter().enumerate() {
-                    bounds.push(json!({"state":state_wire(&node.state_key),"clock":name,"lower":lu_wire(&self.lu_bounds.lower[index]),"upper":lu_wire(&self.lu_bounds.upper[index])}));
+                    let at = resources.child("/bounds", bounds.len())?;
+                    let mut map = Map::new();
+                    let at_state = resources.child(&at, "state")?;
+                    let state = resources.state_value(&node.state_key, &at_state)?;
+                    resources.put(&mut map, "state", state, &at_state)?;
+                    resources.put_text(&mut map, "clock", name, &at)?;
+                    for (name, value) in [
+                        ("lower", &self.lu_bounds.lower[index]),
+                        ("upper", &self.lu_bounds.upper[index]),
+                    ] {
+                        let pointer = resources.child(&at, name)?;
+                        let value = resources
+                            .bound_value(value.as_ref().map(|value| (value, false)), &pointer)?;
+                        resources.put(&mut map, name, value, &pointer)?;
+                    }
+                    bounds.push(Value::Object(map));
                 }
             }
         }
@@ -380,66 +431,106 @@ impl<O> ZoneCertificate<O> {
         if self.refinement.is_some() {
             return Err(Unsupported("refinement").into());
         }
-        let mut nodes = Vec::with_capacity(self.nodes.len());
-        for node in &self.nodes {
+        let mut nodes = resources.vec(self.nodes.len(), "/nodes")?;
+        for (index, node) in self.nodes.iter().enumerate() {
+            let at = resources.child("/nodes", index)?;
+            resources.work(&at, 1)?;
             if node.automaton_state != 0 || node.product.is_some() {
                 return Err(Unsupported("nodes").into());
             }
             let mut map = Map::new();
-            map.insert("automaton".to_owned(), json!(0));
+            resources.put_count(&mut map, "automaton", 0, &at)?;
             if node.locked {
-                map.insert("locked".to_owned(), json!(true));
+                resources.put(&mut map, "locked", Value::Bool(true), &at)?;
             }
-            map.insert("state".to_owned(), state_wire(&node.state_key));
-            map.insert("zone".to_owned(), zone_wire(&node.zone)?);
+            let state_at = resources.child(&at, "state")?;
+            let state = resources.state_value(&node.state_key, &state_at)?;
+            resources.put(&mut map, "state", state, &state_at)?;
+            let zone_at = resources.child(&at, "zone")?;
+            let zone = resources.zone_value(&node.zone, &zone_at)?;
+            resources.put(&mut map, "zone", zone, &zone_at)?;
             nodes.push(Value::Object(map));
         }
-        let mut edges = Vec::with_capacity(self.edges.len());
-        for edge in &self.edges {
+        let mut edges = resources.vec(self.edges.len(), "/edges")?;
+        for (index, edge) in self.edges.iter().enumerate() {
+            let at = resources.child("/edges", index)?;
+            resources.work(&at, 1)?;
             if edge.silent.is_some()
                 || (source.is_none() && (edge.part.is_some() || edge.horizon.is_some()))
             {
                 return Err(Unsupported("edges").into());
             }
-            let transition = transition_wire(edge)?;
-            let mut row = json!({"node": edge.from, "target": edge.to, "transition": transition});
+            let transition_at = resources.child(&at, "transition")?;
+            let transition = transition_wire(resources, edge, &transition_at)?;
+            let mut map = Map::new();
+            resources.put(&mut map, "node", Value::from(edge.from), &at)?;
+            resources.put(&mut map, "target", Value::from(edge.to), &at)?;
+            resources.put(&mut map, "transition", transition, &transition_at)?;
             if let Some(part) = edge.part {
-                row["part"] = json!(part);
+                resources.put(&mut map, "part", Value::from(part), &at)?;
             }
             if let Some(horizon) = &edge.horizon {
-                row["horizon"]=Value::Array(horizon.iter().map(|constraint|json!({"place":constraint.place(),"operator":op_text(constraint.op()),"bound":rational_wire(constraint.bound())})).collect());
+                let pointer = resources.child(&at, "horizon")?;
+                let mut rows = resources.vec(horizon.len(), &pointer)?;
+                for (index, constraint) in horizon.iter().enumerate() {
+                    let at = resources.child(&pointer, index)?;
+                    let mut map = Map::new();
+                    resources.put(&mut map, "place", Value::from(constraint.place()), &at)?;
+                    resources.put_text(&mut map, "operator", op_text(constraint.op()), &at)?;
+                    resources.put_rational(&mut map, "bound", constraint.bound(), &at)?;
+                    rows.push(Value::Object(map));
+                }
+                resources.put(&mut map, "horizon", Value::Array(rows), &pointer)?;
             }
-            edges.push(row);
+            edges.push(Value::Object(map));
         }
         let mut map = Map::new();
         if let Some(witness) = &self.admitted {
-            let mut path = witness.path.clone();
-            match &witness.target {
-                DivergentTarget::Quiescent(_) => {}
-                DivergentTarget::Cycle(cycle) => path.extend(cycle),
+            let cycle = match &witness.target {
+                DivergentTarget::Quiescent(_) => &[][..],
+                DivergentTarget::Cycle(cycle) => cycle.as_slice(),
                 DivergentTarget::Terminal(_) => return Err(Unsupported("admitted").into()),
+            };
+            let count = resources.size_add(witness.path.len(), cycle.len(), "/admitted/edges")?;
+            let mut path = resources.vec(count, "/admitted/edges")?;
+            for edge in witness.path.iter().chain(cycle) {
+                resources.work("/admitted/edges", 1)?;
+                path.push(Value::from(*edge));
             }
-            map.insert(
-                "admitted".to_owned(),
-                json!({"edges": path, "start": witness.start}),
-            );
+            let mut admitted = Map::new();
+            resources.put(
+                &mut admitted,
+                "edges",
+                Value::Array(path),
+                "/admitted/edges",
+            )?;
+            resources.put(
+                &mut admitted,
+                "start",
+                Value::from(witness.start),
+                "/admitted/start",
+            )?;
+            resources.put(&mut map, "admitted", Value::Object(admitted), "/admitted")?;
         }
-        map.insert("bounds".to_owned(), Value::Array(bounds));
-        map.insert("edges".to_owned(), Value::Array(edges));
-        map.insert("identity".to_owned(), identity);
-        map.insert("initials".to_owned(), json!(self.initials));
-        map.insert("nodes".to_owned(), Value::Array(nodes));
-        map.insert("scale".to_owned(), json!(self.scale.to_string()));
+        let mut initials = resources.vec(self.initials.len(), "/initials")?;
+        for initial in &self.initials {
+            resources.work("/initials", 1)?;
+            initials.push(Value::from(*initial));
+        }
+        resources.put(&mut map, "bounds", Value::Array(bounds), "/bounds")?;
+        resources.put(&mut map, "edges", Value::Array(edges), "/edges")?;
+        resources.put(&mut map, "identity", identity, "/identity")?;
+        resources.put(&mut map, "initials", Value::Array(initials), "/initials")?;
+        resources.put(&mut map, "nodes", Value::Array(nodes), "/nodes")?;
+        resources.put_integer(&mut map, "scale", &self.scale, "")?;
         if let Some(member) = &self.task_product {
-            map.insert(
-                "task_product".to_owned(),
-                match task_product {
-                    Some(wire) => wire,
-                    None => member
-                        .to_wire()
-                        .map_err(ZoneCertificateWireError::Transition)?,
-                },
-            );
+            let wire = match task_product {
+                Some(wire) => wire,
+                None => member
+                    .to_wire()
+                    .map_err(ZoneCertificateWireError::Transition)?,
+            };
+            resources.put(&mut map, "task_product", wire, "/task_product")?;
         }
         Ok(Value::Object(map))
     }
@@ -454,9 +545,14 @@ impl<O> ZoneCertificate<O> {
         value: &Value,
         obligation: O,
     ) -> Result<(Self, Value), ZoneCertificateWireError> {
-        Self::read_wire(value, obligation, None, None, |value, pointer| {
-            native_edge_read(value, pointer, false)
-        })
+        Self::read_wire(
+            value,
+            obligation,
+            None,
+            None,
+            &mut WireResources::legacy(Into::into),
+            |_, value, pointer| native_edge_read(value, pointer, false),
+        )
     }
 
     /// Reads source bounds against the original source's complete clock layout.
@@ -470,12 +566,15 @@ impl<O> ZoneCertificate<O> {
         obligation: O,
         source: &TimedSystem<'_, '_>,
     ) -> Result<(Self, Value), ZoneCertificateWireError> {
+        let mut resources = WireResources::legacy(Into::into);
+        let names = source_names(source, &mut resources)?;
         Self::read_wire(
             value,
             obligation,
-            Some(&source_names(source)?),
+            Some(&names),
             None,
-            |value, pointer| native_edge_read(value, pointer, true),
+            &mut resources,
+            |_, value, pointer| native_edge_read(value, pointer, true),
         )
     }
 
@@ -484,7 +583,9 @@ impl<O> ZoneCertificate<O> {
         obligation: O,
         source: Option<&[String]>,
         task_product: Option<TaskProductCertificate>,
+        resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
         mut transition_read: impl FnMut(
+            &mut WireResources<'_, '_, '_, '_, '_, E>,
             &Value,
             &str,
         ) -> Result<
@@ -495,33 +596,39 @@ impl<O> ZoneCertificate<O> {
             E,
         >,
     ) -> Result<(Self, Value), E> {
-        let map = object(
+        let map = resources.object(
             value,
             "",
             &["identity", "scale", "bounds", "nodes", "edges", "initials"],
             &["admitted", "task_product"],
         )?;
-        let scale = integer(member(map, "scale"), "/scale")?;
-        let bounds = array(member(map, "bounds"), "/bounds")?;
-        let mut nodes = Vec::new();
-        for (index, node) in array(member(map, "nodes"), "/nodes")?.iter().enumerate() {
-            let at = child("/nodes", index);
-            let node = object(node, &at, &["state", "automaton", "zone"], &["locked"])?;
-            if count(member(node, "automaton"), &child(&at, "automaton"))? != 0 {
+        let scale = resources.integer(member(map, "scale"), "/scale")?;
+        let bounds = resources.array(member(map, "bounds"), "/bounds")?;
+        let node_rows = resources.array(member(map, "nodes"), "/nodes")?;
+        let mut nodes = resources.vec(node_rows.len(), "/nodes")?;
+        for (index, node) in node_rows.iter().enumerate() {
+            let at = resources.child("/nodes", index)?;
+            let node = resources.object(node, &at, &["state", "automaton", "zone"], &["locked"])?;
+            let automaton_at = resources.child(&at, "automaton")?;
+            if resources.count(member(node, "automaton"), &automaton_at)? != 0 {
                 return Err(ZoneCertificateWireError::Unsupported("nodes").into());
             }
+            let locked_at = resources.child(&at, "locked")?;
+            resources.work(&locked_at, 1)?;
             let locked = match node.get("locked") {
                 None => false,
                 Some(Value::Bool(true)) => true,
                 Some(_) => {
-                    return refuse(&child(&at, "locked"), TaskProductShapeReason::NotCanonical)
+                    return refuse(&locked_at, TaskProductShapeReason::NotCanonical)
                         .map_err(Into::into)
                 }
             };
+            let state_at = resources.child(&at, "state")?;
+            let zone_at = resources.child(&at, "zone")?;
             nodes.push(CertNode {
-                state_key: read_state(member(node, "state"), &child(&at, "state"))?,
+                state_key: resources.state(member(node, "state"), &state_at)?,
                 automaton_state: 0,
-                zone: read_zone(member(node, "zone"), &child(&at, "zone"))?,
+                zone: resources.zone(member(node, "zone"), &zone_at)?,
                 locked,
                 product: None,
             });
@@ -532,31 +639,68 @@ impl<O> ZoneCertificate<O> {
         };
         if !bounds.is_empty() {
             let names = source.ok_or(ZoneCertificateWireError::Unsupported("bounds"))?;
-            let mut seen = std::collections::BTreeSet::new();
+            lu_bounds.lower = resources.vec(names.len(), "/bounds")?;
+            lu_bounds.upper = resources.vec(names.len(), "/bounds")?;
+            let mut seen: Vec<&[u8]> = resources.vec(nodes.len(), "/bounds")?;
             let mut cursor = 0;
             for node in &nodes {
-                if !seen.insert(node.state_key.as_bytes()) {
+                let mut duplicate = false;
+                for key in &seen {
+                    resources.work("/bounds", key.len().max(node.state_key.as_bytes().len()))?;
+                    if *key == node.state_key.as_bytes() {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if duplicate {
                     continue;
                 }
+                seen.push(node.state_key.as_bytes());
                 for (clock, name) in names.iter().enumerate() {
-                    let at = child("/bounds", cursor);
+                    let at = resources.child("/bounds", cursor)?;
                     let Some(value) = bounds.get(cursor) else {
                         return refuse(&at, TaskProductShapeReason::NotCanonical)
                             .map_err(Into::into);
                     };
-                    let row = object(value, &at, &["state", "clock", "lower", "upper"], &[])?;
-                    if read_state(member(row, "state"), &child(&at, "state"))? != node.state_key
-                        || member(row, "clock").as_str() != Some(name)
-                    {
+                    let row =
+                        resources.object(value, &at, &["state", "clock", "lower", "upper"], &[])?;
+                    let state_at = resources.child(&at, "state")?;
+                    let state = resources.state(member(row, "state"), &state_at)?;
+                    resources.work(
+                        &state_at,
+                        state.as_bytes().len().max(node.state_key.as_bytes().len()),
+                    )?;
+                    if state != node.state_key {
                         return refuse(&at, TaskProductShapeReason::NotCanonical)
                             .map_err(Into::into);
                     }
-                    let lower = read_lu(member(row, "lower"), &child(&at, "lower"))?;
-                    let upper = read_lu(member(row, "upper"), &child(&at, "upper"))?;
+                    let clock_at = resources.child(&at, "clock")?;
+                    resources.work(
+                        &clock_at,
+                        member(row, "clock")
+                            .as_str()
+                            .map_or(name.len(), |text| text.len().max(name.len())),
+                    )?;
+                    if member(row, "clock").as_str() != Some(name) {
+                        return refuse(&at, TaskProductShapeReason::NotCanonical)
+                            .map_err(Into::into);
+                    }
+                    let lower_at = resources.child(&at, "lower")?;
+                    let upper_at = resources.child(&at, "upper")?;
+                    let lower = read_lu(member(row, "lower"), &lower_at, resources)?;
+                    let upper = read_lu(member(row, "upper"), &upper_at, resources)?;
                     if lu_bounds.lower.len() < names.len() {
                         lu_bounds.lower.push(lower);
                         lu_bounds.upper.push(upper);
-                    } else if lu_bounds.lower[clock] != lower || lu_bounds.upper[clock] != upper {
+                    } else if !resources.integer_equal(
+                        lu_bounds.lower[clock].as_ref(),
+                        lower.as_ref(),
+                        &lower_at,
+                    )? || !resources.integer_equal(
+                        lu_bounds.upper[clock].as_ref(),
+                        upper.as_ref(),
+                        &upper_at,
+                    )? {
                         return refuse(&at, TaskProductShapeReason::NotCanonical)
                             .map_err(Into::into);
                     }
@@ -567,62 +711,69 @@ impl<O> ZoneCertificate<O> {
                 return refuse("/bounds", TaskProductShapeReason::NotCanonical).map_err(Into::into);
             }
         }
-        let mut edges = Vec::new();
-        for (index, edge) in array(member(map, "edges"), "/edges")?.iter().enumerate() {
-            let at = child("/edges", index);
+        let edge_rows = resources.array(member(map, "edges"), "/edges")?;
+        let mut edges = resources.vec(edge_rows.len(), "/edges")?;
+        for (index, edge) in edge_rows.iter().enumerate() {
+            let at = resources.child("/edges", index)?;
             let optional = if source.is_some() {
                 &["part", "horizon"][..]
             } else {
                 &[][..]
             };
-            let edge = object(edge, &at, &["node", "transition", "target"], optional)?;
-            let transition = member(edge, "transition");
-            let at_transition = child(&at, "transition");
-            let (source_step, task) = transition_read(transition, &at_transition)?;
+            let edge = resources.object(edge, &at, &["node", "transition", "target"], optional)?;
+            let at_transition = resources.child(&at, "transition")?;
+            let (source_step, task) =
+                transition_read(resources, member(edge, "transition"), &at_transition)?;
+            let part_at = resources.child(&at, "part")?;
             if source_step.is_none() && task.is_none() && edge.contains_key("part") {
-                return refuse(&child(&at, "part"), TaskProductShapeReason::NotCanonical)
-                    .map_err(Into::into);
+                return refuse(&part_at, TaskProductShapeReason::NotCanonical).map_err(Into::into);
             }
+            let from_at = resources.child(&at, "node")?;
+            let from = usize::try_from(resources.count(member(edge, "node"), &from_at)?)
+                .unwrap_or(usize::MAX);
+            let part = edge
+                .get("part")
+                .map(|value| {
+                    resources
+                        .count(value, &part_at)
+                        .map(|number| usize::try_from(number).unwrap_or(usize::MAX))
+                })
+                .transpose()?;
+            let horizon = match edge.get("horizon") {
+                None => None,
+                Some(value) => {
+                    let pointer = resources.child(&at, "horizon")?;
+                    let rows = resources.array(value, &pointer)?;
+                    let mut horizon = resources.vec(rows.len(), &pointer)?;
+                    for (index, row) in rows.iter().enumerate() {
+                        let at = resources.child(&pointer, index)?;
+                        horizon.push(read_constraint(row, &at, resources)?);
+                    }
+                    Some(horizon)
+                }
+            };
+            let to_at = resources.child(&at, "target")?;
+            let to = usize::try_from(resources.count(member(edge, "target"), &to_at)?)
+                .unwrap_or(usize::MAX);
             edges.push(CertEdge {
-                from: usize::try_from(count(member(edge, "node"), &child(&at, "node"))?)
-                    .unwrap_or(usize::MAX),
+                from,
                 transition: source_step,
                 task_transition: task,
-                part: edge
-                    .get("part")
-                    .map(|value| {
-                        count(value, &child(&at, "part"))
-                            .map(|value| usize::try_from(value).unwrap_or(usize::MAX))
-                    })
-                    .transpose()?,
-                horizon: edge
-                    .get("horizon")
-                    .map(|value| {
-                        array(value, &child(&at, "horizon"))?
-                            .iter()
-                            .enumerate()
-                            .map(|(index, value)| {
-                                read_constraint(value, &child(&child(&at, "horizon"), index))
-                            })
-                            .collect()
-                    })
-                    .transpose()?,
-                to: usize::try_from(count(member(edge, "target"), &child(&at, "target"))?)
-                    .unwrap_or(usize::MAX),
+                part,
+                horizon,
+                to,
                 silent: None,
             });
         }
-        let initials = array(member(map, "initials"), "/initials")?
-            .iter()
-            .enumerate()
-            .map(|(index, node)| {
-                count(node, &child("/initials", index))
-                    .map(|node| usize::try_from(node).unwrap_or(usize::MAX))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let rows = resources.array(member(map, "initials"), "/initials")?;
+        let mut initials = resources.vec(rows.len(), "/initials")?;
+        for (index, node) in rows.iter().enumerate() {
+            let at = resources.child("/initials", index)?;
+            initials.push(usize::try_from(resources.count(node, &at)?).unwrap_or(usize::MAX));
+        }
         let admitted = match map.get("admitted") {
             None => None,
-            Some(witness) => Some(read_witness(witness, &edges)?),
+            Some(witness) => Some(read_witness(witness, &edges, resources)?),
         };
         let task_product = match map.get("task_product") {
             None => None,
@@ -631,6 +782,7 @@ impl<O> ZoneCertificate<O> {
                 None => TaskProductCertificate::from_wire(member)?,
             }),
         };
+        let identity = resources.json(member(map, "identity"), "/identity")?;
         Ok((
             Self {
                 obligation,
@@ -647,27 +799,25 @@ impl<O> ZoneCertificate<O> {
                 refinement: None,
                 task_product,
             },
-            member(map, "identity").clone(),
+            identity,
         ))
     }
 }
 
-fn read_witness(
+fn read_witness<E: From<TaskProductShapeRefusal>>(
     value: &Value,
     edges: &[CertEdge],
-) -> Result<DivergenceWitness, TaskProductShapeRefusal> {
-    let map = object(value, "/admitted", &["start", "edges"], &[])?;
-    let start =
-        usize::try_from(count(member(map, "start"), "/admitted/start")?).unwrap_or(usize::MAX);
-    let path: Vec<usize> = array(member(map, "edges"), "/admitted/edges")?
-        .iter()
-        .enumerate()
-        .map(|(index, edge)| {
-            count(edge, &child("/admitted/edges", index))
-                .map(|edge| usize::try_from(edge).unwrap_or(usize::MAX))
-        })
-        .collect::<Result<_, _>>()?;
-    // An index past the edges is left for the checker's own shape rule.
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+) -> Result<DivergenceWitness, E> {
+    let map = resources.object(value, "/admitted", &["start", "edges"], &[])?;
+    let start = usize::try_from(resources.count(member(map, "start"), "/admitted/start")?)
+        .unwrap_or(usize::MAX);
+    let rows = resources.array(member(map, "edges"), "/admitted/edges")?;
+    let mut path = resources.vec(rows.len(), "/admitted/edges")?;
+    for (index, edge) in rows.iter().enumerate() {
+        let at = resources.child("/admitted/edges", index)?;
+        path.push(usize::try_from(resources.count(edge, &at)?).unwrap_or(usize::MAX));
+    }
     let Some(&last) = path.last() else {
         return Ok(DivergenceWitness {
             start,
@@ -675,26 +825,36 @@ fn read_witness(
             target: DivergentTarget::Quiescent(start),
         });
     };
-    let (Some(end), true) = (
-        edges.get(last).map(|edge| edge.to),
-        path.iter().all(|&e| e < edges.len()),
-    ) else {
+    let mut valid = true;
+    for edge in &path {
+        resources.work("/admitted/edges", 1)?;
+        if *edge >= edges.len() {
+            valid = false;
+            break;
+        }
+    }
+    let (Some(end), true) = (edges.get(last).map(|edge| edge.to), valid) else {
         return Ok(DivergenceWitness {
             start,
             path,
             target: DivergentTarget::Quiescent(start),
         });
     };
-    match (0..path.len()).rev().find(|&k| edges[path[k]].from == end) {
-        Some(k) => Ok(DivergenceWitness {
-            start,
-            target: DivergentTarget::Cycle(path[k..].to_vec()),
-            path: path[..k].to_vec(),
-        }),
-        None => Ok(DivergenceWitness {
-            start,
-            path,
-            target: DivergentTarget::Quiescent(end),
-        }),
+    for k in (0..path.len()).rev() {
+        resources.work("/admitted/edges", 1)?;
+        if edges[path[k]].from == end {
+            let cycle = resources.copy_slice(&path[k..], "/admitted/edges")?;
+            let prefix = resources.copy_slice(&path[..k], "/admitted/edges")?;
+            return Ok(DivergenceWitness {
+                start,
+                target: DivergentTarget::Cycle(cycle),
+                path: prefix,
+            });
+        }
     }
+    Ok(DivergenceWitness {
+        start,
+        path,
+        target: DivergentTarget::Quiescent(end),
+    })
 }

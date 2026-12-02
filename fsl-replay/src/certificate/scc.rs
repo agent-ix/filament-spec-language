@@ -59,6 +59,7 @@ use filament_exact::Cancel;
 use fsl_eval::fairness::{
     is_live, Constraint, EdgeLabel, FairnessError, Graph, Identity, Obligation, Strength, Vertex,
 };
+use ix_trace_rs::implements;
 
 use crate::certificate::closure::{
     CertificateRejection, ClosureCertificate, ProductStateRef, TemporalCertificateCheck,
@@ -143,6 +144,28 @@ pub enum ComponentWitness<K = ProductStateRef> {
     },
 }
 
+/// Move the nested components of `witness` onto `out`.
+fn take_nested<K>(witness: &mut ComponentWitness<K>, out: &mut Vec<Component<K>>) {
+    if let ComponentWitness::UnfairVisibility { sub, .. }
+    | ComponentWitness::UnfairStrong { sub, .. } = witness
+    {
+        out.append(sub);
+    }
+}
+
+impl<K> Drop for ComponentWitness<K> {
+    /// Drops the nested components from a heap stack, so a refinement nested
+    /// deeply does not recurse (FR-356-AC-8).
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        let mut pending = Vec::new();
+        take_nested(self, &mut pending);
+        while let Some(mut component) = pending.pop() {
+            take_nested(&mut component.witness, &mut pending);
+        }
+    }
+}
+
 /// Why a [`ProductGraph`] refused a construction step: the checker's own
 /// product, not the certificate, is at fault.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -215,6 +238,10 @@ impl<K: Clone + Ord> ProductGraph<K> {
         Ok(self.graph.add_acceptance_set(members)?)
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.states.is_empty()
+    }
+
     fn state(&self, vertex: Vertex) -> Option<&K> {
         self.states.get(vertex.index())
     }
@@ -248,8 +275,9 @@ impl CertificateState for ProductStateRef {
     }
 }
 
-/// The product graph holds no state. A closure the checker reached always
-/// holds its initial states, so this is a fault of the caller.
+/// The product graph holds no state, so [`check_partition`] has none to name
+/// in a rejection. A caller whose product can be empty decides that case
+/// before it calls.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("the product graph holds no state")]
 pub(crate) struct EmptyProduct;
@@ -697,7 +725,7 @@ mod tests {
     /// take; the accepting components listed before the component that
     /// reaches them; one state in two components; and a `Trivial` witness
     /// over a state with a self-edge.
-    #[trace("TC-526", "FR-339-AC-2")]
+    #[trace("TC-526", "FR-339-AC-2", "FR-282-AC-6")]
     #[test]
     fn a_tampered_partition_is_rejected_at_its_locus() {
         let example = example();

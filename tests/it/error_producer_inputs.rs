@@ -21,6 +21,7 @@ fn source(body: &str) -> String {
 }
 fn parsed(text: &str) -> ParsedSource {
     fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "producer.native",
         text.as_bytes(),
@@ -29,7 +30,13 @@ fn parsed(text: &str) -> ParsedSource {
     .expect("readable source")
 }
 fn refused(text: &[u8], limits: Limits) -> CompleteDiagnostic {
-    match fsl_cst::parse(identity(), "producer.native", text, limits) {
+    match fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        identity(),
+        "producer.native",
+        text,
+        limits,
+    ) {
         Err(diagnostic) => *diagnostic,
         Ok(parsed) => parsed
             .diagnostics()
@@ -145,6 +152,7 @@ fn the_diagnostic_limit_is_reached_by_independent_source_errors() {
         .collect::<String>();
     let text = source(&declarations);
     let value = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "producer.native",
         text.as_bytes(),
@@ -194,8 +202,14 @@ fn source_preflight_inputs_reach_retained_host_causes_before_parsing() {
             CompleteCode::InvalidUtf8,
         ),
     ] {
-        let diagnostic = fsl_cst::parse(offered.clone(), path, bytes, Limits::default())
-            .expect_err("preflight rejects input");
+        let diagnostic = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
+            offered.clone(),
+            path,
+            bytes,
+            Limits::default(),
+        )
+        .expect_err("preflight rejects input");
         assert_eq!(diagnostic.code, code);
         assert_eq!(diagnostic.cause, CompleteCause::Host(cause));
         assert_eq!(diagnostic.phase, Phase::Source);
@@ -211,6 +225,7 @@ fn real_host_edits_reach_predecessor_and_range_causes() {
     let value = editor_source();
     let original = value.source().text().as_bytes().to_vec();
     let wrong = complete::apply_edits(
+        &complete::CompleteParser::new(),
         &value,
         SourceIdentity::new("other", "foreign"),
         &[],
@@ -232,8 +247,14 @@ fn real_host_edits_reach_predecessor_and_range_causes() {
         },
         replacement: " ".into(),
     };
-    let wrong = complete::apply_edits(&value, identity(), &[malformed], Limits::default())
-        .expect_err("edit splits UTF-8");
+    let wrong = complete::apply_edits(
+        &complete::CompleteParser::new(),
+        &value,
+        identity(),
+        &[malformed],
+        Limits::default(),
+    )
+    .expect_err("edit splits UTF-8");
     produced(
         &wrong,
         CompleteCode::InvalidSourceMap,
@@ -360,6 +381,7 @@ fn an_invalid_escape_reaches_its_lexical_producer_before_selection_cascades() {
 fn a_real_node_from_another_parse_reaches_the_foreign_node_host_cause() {
     let value = editor_source();
     let other = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("other", "original:node"),
         "other.native",
         source("record Abroad { item: Boolean; }").as_bytes(),
@@ -394,7 +416,7 @@ fn a_real_node_from_another_parse_reaches_the_foreign_node_host_cause() {
 #[test]
 #[trace("FR-111-AC-2", "FR-111-AC-3", "FR-111-AC-4", "FR-111-AC-7")]
 fn exact_definition_inputs_reach_bundle_refusal_producers() {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         link_bundle, DefinitionCatalog, ExtensionDefinitionSource, PackageLimits, ResolutionCause,
     };
@@ -637,7 +659,7 @@ fn source_lexer_and_parser_limits_reach_actual_stage_limit_causes() {
 #[test]
 #[trace("FR-111-AC-3")]
 fn real_bundle_budget_and_authority_inputs_keep_distinct_codes() {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         link_bundle, DefinitionCatalog, ExtensionDefinitionSource, PackageLimits, ResolutionCause,
     };
@@ -804,6 +826,58 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
     }
 }
 
+/// NFR-012-M-8/-9: a concrete admitted member cannot pass either population
+/// extent or admission-work ceiling when the configured bound is zero.
+#[test]
+#[trace("NFR-012-M-8", "NFR-012-M-9")]
+fn population_member_and_admission_work_ceilings_return_typed_denials() {
+    use fsl_semantics::model::dispatch::GeneralizationClosure;
+    use fsl_semantics::model::population::{
+        admit_binding, AdmissionLimitKind, AdmissionMeter, AdmissionOutcome,
+        PopulationAdmissionLimits, PopulationDocument, PopulationMember,
+    };
+
+    let domain = population_domain();
+    let view = population_view(&domain);
+    let document = PopulationDocument {
+        model_identity: population_fixture::PACKAGE.into(),
+        members: vec![PopulationMember {
+            object: "parcel-a".into(),
+            type_identity: population_fixture::key("Counter"),
+            field_values: Vec::new(),
+        }],
+    };
+
+    for (kind, limits, expected_setting) in [
+        (
+            AdmissionLimitKind::PopulationMembers,
+            PopulationAdmissionLimits::default().with_population_members(0),
+            "admission.population_members",
+        ),
+        (
+            AdmissionLimitKind::WorkUnits,
+            PopulationAdmissionLimits::default().with_work_units(0),
+            "admission.work_units",
+        ),
+    ] {
+        let mut meter = AdmissionMeter::new(limits);
+        let AdmissionOutcome::Incomplete(stop) = admit_binding(
+            &view,
+            &document,
+            &population_fixture::key("counters"),
+            GeneralizationClosure::Closed,
+            Some(1),
+            &mut meter,
+        ) else {
+            panic!("{expected_setting} must refuse the concrete member")
+        };
+        assert_eq!(stop.limit_kind, kind);
+        assert_eq!((stop.limit, stop.consumed, stop.next_charge), (0, 0, 1));
+        assert_eq!(stop.denial().setting().name(), expected_setting);
+        assert_eq!(stop.charge_point.as_str(), "binding.member");
+    }
+}
+
 #[test]
 #[trace("FSpec-FR-151")]
 fn an_actual_abstract_instance_produces_invalid_runtime_input() {
@@ -958,7 +1032,7 @@ fn real_snapshot_provisions_distinguish_absence_from_wrong_role() {
         identity: "original:parcel-snapshot".into(),
     };
     let types = TypeEnvironment::default();
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let admit = |provision: &BTreeMap<DocumentRef, Vec<u8>>| {
         admit_current_snapshot(
             ModelSelections::new(&[], &[]),
@@ -1217,7 +1291,7 @@ fn an_original_call_request_reaches_unsupplied_execution_capability() {
         "original:diagnostics".into(),
         "producer.native",
         text.as_bytes(),
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
         fsl_replay::spine::SpineLimits::default(),
         &call,
@@ -1266,7 +1340,7 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     )
     .expect("original source parses")
     .into_value();
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let models = fsl_replay::spine::select(
         &parsed,
         &packages,
@@ -1510,7 +1584,7 @@ fn a_host_that_loses_the_checked_model_input_reaches_a_real_internal_fault() {
     let result = admit_current_snapshot(
         checked.graph.model_inputs(),
         checked.graph.scope().types(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         ModelNormalizationLimits::default(),
         &BTreeMap::new(),
         &selected,
@@ -1608,7 +1682,7 @@ fn an_unknown_request_capability_keeps_the_required_feature_classification() {
 #[test]
 /// Provenance: QSL-2079; FR-122's stale-identity Behavior, not its missing-name AC-3.
 fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admission() {
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::{
         AnchorKind, ClauseSelectionInput, DocumentRef, SelectedAnchor, SelectedObject,
@@ -1692,6 +1766,18 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
         dependencies: Vec::new(),
         replay_target: target.clone().into(),
         source: fsl_replay::ReplaySource::Input(Vec::new()),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: obligation.clone(),
         backend: "original:canonical-input".into(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
@@ -1762,7 +1848,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
 #[test]
 #[trace("FR-111-AC-4", "FR-111-AC-7")]
 fn an_original_definition_closure_reaches_missing_required_capability() {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         link_bundle, CapabilityId, DefinitionCatalog, ExtensionDefinitionSource, PackageError,
         PackageLimits, ResolutionCause,

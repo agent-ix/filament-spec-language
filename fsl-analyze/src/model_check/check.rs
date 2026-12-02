@@ -72,64 +72,77 @@
 //! the clause reads. A clause with no instance is `Undecided(NoInstance)`
 //! before any state is explored (FR-125).
 
+use ix_trace_rs::implements;
+
 #[cfg(test)]
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::num::NonZeroUsize;
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 #[cfg(test)]
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
-    Atom, AutomatonError, AutomatonKind, BoundedState, BoundedTranslation, Gba, GbaBuilder, Guard,
-    KeyRefusal, Letter, Monitor, SafetyAutomaton, SafetyState, StateId, SubjectKind, closure_shape,
-    invariant_atom, is_safety_translated, translate, translate_counted,
+    closure_shape, invariant_atom, is_safety_translated, translate, translate_counted, Atom,
+    AutomatonError, AutomatonKind, BoundedState, BoundedTranslation, Gba, GbaBuilder, Guard,
+    KeyRefusal, Letter, Monitor, SafetyAutomaton, SafetyState, StateId, SubjectKind,
 };
 use fsl_eval::fairness::{EdgeLabel, Vertex};
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject,
 };
-use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::model::{
-    ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, TerminalClass, check_model_bounds,
+    check_model_bounds, guard_stop, ClaimBindings, ClauseOutcome, EmptyClaim, GuardSite, GuardStop,
+    ModelFinding, ModelSimState, ModelSystem, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    Capacities, DataRace, MemoryModel, PackageProtocolProgram, ProtocolFairnessError,
-    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
-    UnboundCapacity, WeakAccessShape, activates_on_each, check_package_protocol_bounds,
-    check_protocol_bounds, live_instance_bound,
+    check_package_protocol_bounds, check_protocol_bounds, live_instance_bound, Capacities,
+    DataRace, MemoryModel, PackageProtocolProgram, ProtocolFairnessError, ProtocolRefusal,
+    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory, UnboundCapacity,
+    WeakAccessShape,
 };
+use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit, ExpansionStop, FairLoop,
-    InitialStateRefusal, Location, NotSimulated, Permutation, RequiresBound, SubjectSystem,
-    SubjectTransition, SymmetryGroup, TransitionSystem, ZeroProgress, ZeroProgressError,
+    InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation, RequiresBound,
+    SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem, ZeroProgress,
+    ZeroProgressError,
 };
-use fsl_eval::temporal::{AtomReading, CaptureReading};
+use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::Setting;
 use fsl_package::TemporalClockSelection;
-use fsl_replay::undefined_finding;
 use fsl_replay::{
-    AppliedReduction, ClauseRootRefusal, ClosureCertificate, CounterexampleKind, IncompleteCause,
-    Instance, InstanceBound, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
-    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep,
-    ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
-    SymmetryRefusal, TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation,
-    UndefinedLocus, UndefinedSite,
+    AppliedReduction, ClauseRootRefusal, ClosureCertificate, Combined, CounterexampleKind,
+    IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceVerdict, ItemRefusal, Lasso,
+    MemoryBound, MemoryBoundMember, MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
+    ModelCheckOutcome, ModelStep, ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit,
+    ReductionCause, RunStats, Step as FoldStep, SymmetryRefusal, TemporalCounterexample,
+    Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{Activation, CaptureSite, FormulaNodeId, TemporalProfile};
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
+use smallvec::SmallVec;
 
 use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
+use super::fingerprint::{fingerprint, FingerprintOptions};
+use super::graph::RetainedTransitionSystem;
 use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
+use super::spill::{Frontier, Scratch, SeenSet, StateKeyStore};
+use crate::analyze::EngineBounds;
 use fsl_route::reductions::Reductions;
 
 pub(super) use fsl_eval::simulation::BOUND_POSITIONS;
@@ -150,6 +163,10 @@ pub struct ModelCheckRequest<'a> {
     pub max_depth: Option<usize>,
     /// The run's caller-raisable budgets.
     pub limits: ModelCheckLimits,
+    /// Opt-in inexact identity for exact state-key searches (FR-126-AC-33).
+    pub fingerprint: Option<FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling; `None` stays in memory.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// The reductions the request selects (FR-159).
     pub reductions: Reductions,
     /// FR-315's limits for encoding this item's SMT queries.
@@ -169,42 +186,120 @@ pub struct ModelCheckRequestIdentity {
     pub smt_encoding: fsl_replay::SmtEncodingLimits,
     /// The deterministic solver-step bound.
     pub max_solver_steps: u64,
+    /// The inexact state identity, when requested.
+    pub fingerprint: Option<FingerprintOptions>,
+    /// The resident frontier and seen-set ceiling, when requested.
+    pub spill_memory_ceiling_bytes: Option<u64>,
 }
 
 impl<'a> ModelCheckRequest<'a> {
     /// The identity-bearing SMT limits of this request (FR-315, FR-331).
+    #[implements("FR-126-AC-33")]
     pub fn identity(&self) -> ModelCheckRequestIdentity {
         ModelCheckRequestIdentity {
             smt_encoding: self.smt_encoding,
             max_solver_steps: self.smt_run.max_solver_steps,
+            fingerprint: self.fingerprint,
+            spill_memory_ceiling_bytes: self.spill_memory_ceiling_bytes,
         }
     }
 
     /// The closure-certificate request for this run, carrying its exact
-    /// encoding limits forward to FR-338's checker.
-    pub fn certificate_request(&self) -> fsl_replay::CertificateRequest<'a> {
-        fsl_replay::CertificateRequest {
-            subject: ModelSubject {
-                simulation: self.subject.simulation.clone(),
-                proof_bounds: self.subject.proof_bounds.clone(),
+    /// encoding limits forward to FR-338's checker. The request names the
+    /// subject's package and the item by `claim`, its clause's claim
+    /// occurrence, never this run's input or letters (FR-1051 "No producer
+    /// objects"). `None` when the run's input names no package, or a clause
+    /// item comes without its `claim`.
+    #[implements("FR-1051-AC-4")]
+    pub fn certificate_request(
+        &self,
+        claim: Option<&'a OccurrenceKey>,
+    ) -> Option<fsl_replay::CertificateRequest<'a>> {
+        Self::certificate_request_over(
+            &self.subject,
+            self.temporal_clock_selections,
+            &self.item,
+            claim,
+            self.smt_encoding,
+        )
+    }
+
+    /// The closure-certificate request for a run of `item` over `subject`, as
+    /// [`Self::certificate_request`] makes it.
+    #[implements("FR-1051-AC-4")]
+    pub fn certificate_request_over<'i>(
+        subject: &ModelSubject<'a>,
+        temporal_clock_selections: &'a [TemporalClockSelection],
+        item: &ModelCheckItem<'i>,
+        claim: Option<&'i OccurrenceKey>,
+        smt_encoding: fsl_replay::SmtEncodingLimits,
+    ) -> Option<fsl_replay::CertificateRequest<'i>>
+    where
+        'a: 'i,
+    {
+        Some(fsl_replay::CertificateRequest {
+            subject: crate::analyze::checked_model_subject(subject)?,
+            temporal_clock_selections,
+            item: Self::check_item(item, claim)?,
+            smt_encoding,
+        })
+    }
+
+    /// The claim occurrence of the node of `subject`'s source package graph
+    /// that holds `clause`: what a certificate request names a clause item
+    /// by. `None` on the package route, or when no node holds `clause`.
+    pub fn clause_claim(
+        subject: &ModelSubject<'_>,
+        clause: &fsl_semantics::check::CheckedTemporalClause,
+    ) -> Option<OccurrenceKey> {
+        subject
+            .simulation
+            .source_package()?
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .find(|node| node.clause() == clause)
+            .map(fsl_replay::node_occurrence)
+    }
+
+    /// The certificate request's item for the run's `item`: a clause by its
+    /// `claim` occurrence, an invariant by its node and claim. `None` for a
+    /// clause item with no `claim`.
+    #[implements("FR-1051-AC-4")]
+    pub fn check_item<'i>(
+        item: &ModelCheckItem<'i>,
+        claim: Option<&'i OccurrenceKey>,
+    ) -> Option<fsl_replay::CheckItem<'i>> {
+        Some(match *item {
+            ModelCheckItem::Clause { .. } => fsl_replay::CheckItem::Clause { claim: claim? },
+            ModelCheckItem::DeadlockFreedom => fsl_replay::CheckItem::DeadlockFreedom,
+            ModelCheckItem::RaceFreedom => fsl_replay::CheckItem::RaceFreedom,
+            ModelCheckItem::Invariant { clause } => fsl_replay::CheckItem::Invariant {
+                node: clause.node,
+                claim: clause.claim,
             },
-            temporal_clock_selections: self.temporal_clock_selections,
-            item: self.item,
-            smt_encoding: self.smt_encoding,
-        }
+            ModelCheckItem::LoopInvariant { repeat } => {
+                fsl_replay::CheckItem::LoopInvariant { repeat }
+            }
+            ModelCheckItem::LoopTermination { repeat } => {
+                fsl_replay::CheckItem::LoopTermination { repeat }
+            }
+        })
     }
 }
 
 /// The model system `request` runs over. The derived deadlock-freedom item
 /// classifies the terminal states of the identities its subject reads alone
 /// (FR-124-AC-12); every other item reads every selection.
+#[implements("FR-281-AC-22")]
 fn read_system<'a>(request: &ModelCheckRequest<'a>) -> Result<ModelSystem<'a>, AdmissionFailure> {
     let simulation = request.subject.simulation.clone();
-    if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
+    let system = if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
         ModelSystem::new_over_read_identities(simulation)
     } else {
         ModelSystem::new(simulation)
-    }
+    }?;
+    Ok(system.with_proof_bounds(&request.subject.proof_bounds))
 }
 /// Why [`check_model`] explored nothing (FR-126).
 #[derive(Debug, thiserror::Error)]
@@ -212,13 +307,24 @@ pub enum ModelCheckRefusal {
     /// FR-126: the requested worker count is zero.
     #[error("invalid_runtime_input/invalid-value: model-check workers must be nonzero")]
     Workers,
+    /// FR-126-AC-33/35: zero is not a valid spill-memory ceiling.
+    #[error("invalid_runtime_input/invalid-value: spill memory ceiling must be positive")]
+    SpillMemoryCeiling,
+    /// FR-331: fingerprint and spill options are scoped to temporal and
+    /// state-model invariant EN-1 searches.
+    #[error("invalid_runtime_input/invalid-value: fingerprint and spill options are unsupported for this EN-1 item")]
+    SearchOptionsUnsupported,
+    /// Scratch creation, I/O, verification or cleanup failed during spill.
+    #[error(transparent)]
+    SpillStorage(#[from] super::spill::SpillStorageError),
     /// FR-106's admission of the subject's `ModelSystem` failed.
     #[error("the subject's model system did not admit: {0:?}")]
     Admission(Box<AdmissionFailure>),
-    /// FR-336: a root of the subject is unbounded under its universes. The
-    /// refusal names each unbounded root's `NodeKey` (as the key of
+    /// FR-336: a root of the subject remains unbounded after EN-1 applies any
+    /// matching state-field integer-range proof bounds. The refusal names
+    /// each unbounded root's `NodeKey` (as the key of
     /// [`RequiresBound::domains`]) and is returned before any state is
-    /// explored. A `ProofBound` never makes a root finite here.
+    /// explored.
     #[error("the subject has an unbounded root and requires a bound")]
     RequiresBound(RequiresBound),
     /// FSpec FR-785: the protocol subject's capacity binding leaves these
@@ -274,6 +380,10 @@ pub enum ModelCheckRefusal {
     /// authored population bound exceeded (FR-380).
     #[error("a `holds` evaluation was refused: {0:?}")]
     AtomRefused(ClauseOutcome),
+    /// A `holds` evaluation had a shared semantic incomplete cause; retain it
+    /// as an incomplete terminal cause rather than converting it to refusal.
+    #[error("a `holds` evaluation has a family semantic incomplete cause")]
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// A state the check reached cannot be observed, so its `holds` atoms
     /// have no reading (QSL-1039).
     #[error("a state cannot be observed: {0:?}")]
@@ -340,7 +450,7 @@ enum Item<'a> {
         letters: &'a dyn ModelLetters,
         fairness: Vec<FairnessConstraint>,
         /// Authored targets over protocol identities.
-        protocol_fairness: Vec<fsl_semantics::check::CheckedProtocolFairness>,
+        protocol_fairness: Vec<filament_checked::model::protocol::CheckedProtocolFairness>,
         /// The `holds` atom each letter atom reads: atom `i` is `atoms[i]`.
         atoms: Vec<FormulaNodeId>,
         /// The atom true where a guarded `on each` clause's `when`
@@ -405,7 +515,7 @@ impl Item<'_> {
     }
 
     /// The item's authored protocol-node targets.
-    fn protocol_fairness(&self) -> &[fsl_semantics::check::CheckedProtocolFairness] {
+    fn protocol_fairness(&self) -> &[filament_checked::model::protocol::CheckedProtocolFairness] {
         match self {
             Self::Clause {
                 protocol_fairness, ..
@@ -436,16 +546,19 @@ impl Item<'_> {
 /// of each instance after reading this position. An instance whose atom is
 /// undefined there keeps the state it read the position from.
 struct Node<State, Transition> {
-    state: State,
-    key: fsl_eval::simulation::StateKey,
-    state_key: StateKey,
+    /// Present while the node is waiting for expansion; expanded nodes are
+    /// reconstructed from their first-parent path when a witness needs them.
+    state: Option<Box<State>>,
+    /// Exact state key in resident mode, a fixed-width HMAC identity in
+    /// fingerprint mode, or a scratch-file range in exact spill mode.
+    identity: NodeIdentity,
     depth: usize,
     /// The counted steps from the initial state (ADR-027 PB-3): the depth
     /// when every step counts.
     distance: usize,
-    parent: Option<(usize, Option<Transition>)>,
+    parent: Option<(usize, ParentStep<Transition>)>,
     initial_index: usize,
-    monitor: Vec<StateId>,
+    monitor: SmallVec<[StateId; 1]>,
     /// The permutation the canonicaliser mapped the reached state to
     /// `state` with (FR-152): for an initial state the state the subject
     /// lists, for any other the successor its parent's step reached. The
@@ -456,10 +569,90 @@ struct Node<State, Transition> {
     boundary: bool,
 }
 
+#[derive(Clone)]
+enum ParentStep<Transition> {
+    /// A regular model transition retained for replay.
+    Stored(Transition),
+    /// A counted terminal stutter position, which is not a model edge.
+    Stutter,
+    /// Exact-spill mode retains only whether this edge counts; found paths
+    /// reconstruct the transition from the parent's state and child's key.
+    Reconstruct { counted: bool },
+}
+
+impl<Transition> From<Option<Transition>> for ParentStep<Transition> {
+    fn from(transition: Option<Transition>) -> Self {
+        transition.map_or(Self::Stutter, Self::Stored)
+    }
+}
+
+enum NodeIdentity {
+    Memory(Vec<u8>),
+    Spilled { offset: u64, len: u64 },
+}
+
+impl NodeIdentity {
+    fn resident_len(&self) -> usize {
+        match self {
+            Self::Memory(bytes) => bytes.len(),
+            Self::Spilled { .. } => 0,
+        }
+    }
+
+    fn memory(&self) -> Option<&[u8]> {
+        match self {
+            Self::Memory(bytes) => Some(bytes),
+            Self::Spilled { .. } => None,
+        }
+    }
+}
+
 /// A product state's key: the model state's key bytes, the monitor state of
 /// each instance and, where it decides which later positions the claim
 /// reads, the counted distance (see [`Run::product`]).
 type ProductKey = (Vec<u8>, Vec<StateId>, usize, Vec<BoundedState>);
+
+/// Encode a product key without a lossy hash so the spilled and resident
+/// seen sets have identical equality and collision behavior.
+#[implements("FR-126-AC-34")]
+fn product_identity(product: &ProductKey) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    product_identity_into(product, &mut bytes);
+    bytes
+}
+
+#[implements("FR-126-AC-34")]
+fn product_identity_into(product: &ProductKey, bytes: &mut Vec<u8>) {
+    fn put_len(bytes: &mut Vec<u8>, value: usize) {
+        bytes.extend_from_slice(&u64::try_from(value).unwrap_or(u64::MAX).to_le_bytes());
+    }
+
+    let (state, monitor, distance, canonical) = product;
+    bytes.clear();
+    bytes.extend_from_slice(b"FSL-product-key-v1");
+    put_len(bytes, state.len());
+    bytes.extend_from_slice(state);
+    put_len(bytes, monitor.len());
+    for state in monitor {
+        put_len(bytes, state.index());
+    }
+    put_len(bytes, *distance);
+    put_len(bytes, canonical.len());
+    for state in canonical {
+        match state {
+            BoundedState::Open { remaining } => {
+                bytes.push(0);
+                bytes.extend_from_slice(&remaining.to_le_bytes());
+            }
+            BoundedState::Idle => bytes.push(1),
+            BoundedState::Accept => bytes.push(2),
+            BoundedState::Reject => bytes.push(3),
+        }
+    }
+}
+
+/// FR-255 "Retained bytes": the fixed overhead of one stored EN-1 state.
+pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
 
 /// Why the run ended before its frontier emptied.
 enum Finish {
@@ -478,6 +671,17 @@ struct Violation {
 }
 
 impl Finish {
+    /// Whether this end gives way to a refutation the run already found: an
+    /// undecided successor, a bound or a limit does; a cancellation does not
+    /// (ADR-023 HV-8).
+    #[implements("FR-126-AC-27", "FR-126-AC-28")]
+    fn yields_to_refutation(&self) -> bool {
+        !matches!(
+            self,
+            Self::Violated(_) | Self::Stopped(IncompleteCause::Cancelled { .. }, _)
+        )
+    }
+
     fn violated(kind: CounterexampleKind, at: usize, binding: Option<ModelInstance>) -> Self {
         Self::Violated(Box::new(Violation { kind, at, binding }))
     }
@@ -492,14 +696,88 @@ type Finding = (CounterexampleKind, usize);
 /// position, and what the read found.
 type Reading = (Vec<StateId>, Vec<BoundedState>, Option<Finding>);
 
+/// Each instance's atom observations by canonical model state.
+type AtomReadings = BTreeMap<Vec<u8>, BTreeMap<usize, Vec<Option<AtomReading>>>>;
+
+const ATOM_READING_CACHE_ENTRY_OVERHEAD_BYTES: usize = 128;
+
+#[implements("FR-255-AC-40")]
+fn atom_reading_retained_bytes(reading: &AtomReading) -> usize {
+    let mut bytes = std::mem::size_of::<AtomReading>();
+    if let AtomReading::Undefined(cause) = reading {
+        bytes = bytes.saturating_add(match cause {
+            UndefinedCause::Kernel(_) => 0,
+            UndefinedCause::Family(record) => {
+                record.fields.iter().fold(0_usize, |total, (name, value)| {
+                    total
+                        .saturating_add(std::mem::size_of::<(&'static str, String)>())
+                        .saturating_add(name.len())
+                        .saturating_add(value.capacity())
+                        .saturating_add(64)
+                })
+            }
+            UndefinedCause::InsufficientData(_) => 0,
+        });
+    }
+    bytes
+}
+
+/// Charge and retain one atom reading before exposing it to a later cache
+/// lookup. A denied charge leaves `atom_readings` untouched.
+#[implements("FR-255-AC-40")]
+fn retain_atom_reading(
+    atom_readings: &mut AtomReadings,
+    retained: &Budget,
+    state_key: &[u8],
+    instance: usize,
+    index: usize,
+    atom_count: usize,
+    reading: AtomReading,
+) -> Result<AtomReading, AtomReadingCacheStop> {
+    let has_state = atom_readings.contains_key(state_key);
+    let has_instance = atom_readings
+        .get(state_key)
+        .is_some_and(|instances| instances.contains_key(&instance));
+    let bytes = ATOM_READING_CACHE_ENTRY_OVERHEAD_BYTES
+        .saturating_add(if has_state {
+            0
+        } else {
+            std::mem::size_of::<(Vec<u8>, AtomReadings)>().saturating_add(state_key.len())
+        })
+        .saturating_add(if has_instance {
+            0
+        } else {
+            std::mem::size_of::<(usize, Vec<Option<AtomReading>>)>().saturating_add(
+                atom_count.saturating_mul(std::mem::size_of::<Option<AtomReading>>()),
+            )
+        })
+        .saturating_add(atom_reading_retained_bytes(&reading));
+    retained
+        .charge(Setting::AnalysisRetainedBytes, widen(bytes))
+        .map_err(AtomReadingCacheStop::Budget)?;
+    let slot = atom_readings
+        .entry(state_key.to_vec())
+        .or_default()
+        .entry(instance)
+        .or_insert_with(|| vec![None; atom_count])
+        .get_mut(index)
+        .ok_or(AtomReadingCacheStop::MissingSlot)?;
+    *slot = Some(reading.clone());
+    Ok(reading)
+}
+
+enum AtomReadingCacheStop {
+    Budget(BudgetStop),
+    MissingSlot,
+}
+
 /// One successor of an expansion: the transition identity's order bytes, the
-/// successor's state-key bytes and state key, the transition (none for the
+/// successor's state-key bytes, the transition (none for the
 /// terminal stutter), the canonical state and the permutation that
 /// canonicalised it.
 type Successor<S> = (
     Vec<u8>,
     Vec<u8>,
-    StateKey,
     Option<<S as TransitionSystem>::TransitionId>,
     <S as TransitionSystem>::State,
     Permutation,
@@ -549,6 +827,9 @@ impl From<ProtocolFairnessError> for ModelCheckRefusal {
 pub(super) fn atom_refusal(stop: AtomStop) -> Result<ModelCheckRefusal, Incomplete> {
     match stop {
         AtomStop::Incomplete(incomplete) => Err(incomplete),
+        AtomStop::FamilyIncomplete(cause) => {
+            Ok(ModelCheckRefusal::FamilyIncomplete(Box::new(cause)))
+        }
         AtomStop::Refused(outcome) => Ok(ModelCheckRefusal::AtomRefused(outcome)),
         AtomStop::Unobservable(stop) => Ok(ModelCheckRefusal::StateUnobservable(stop)),
         AtomStop::Fault(fault) => Ok(ModelCheckRefusal::Fault(fault)),
@@ -557,6 +838,36 @@ pub(super) fn atom_refusal(stop: AtomStop) -> Result<ModelCheckRefusal, Incomple
 
 pub(super) fn fault(invariant: &'static str) -> ModelCheckRefusal {
     ModelCheckRefusal::Fault(InternalFault::new("model-check", invariant))
+}
+
+/// Refuse a zero resident-memory ceiling before a route constructs a state or
+/// sends a provider request (FR-126-AC-33, FR-126-AC-35).
+#[implements("FR-126-AC-33", "FR-126-AC-35")]
+pub(super) fn reject_zero_spill_ceiling(
+    spill_memory_ceiling_bytes: Option<u64>,
+) -> Result<(), ModelCheckRefusal> {
+    if spill_memory_ceiling_bytes == Some(0) {
+        Err(ModelCheckRefusal::SpillMemoryCeiling)
+    } else {
+        Ok(())
+    }
+}
+
+#[implements("FR-331-AC-75", "FR-331-AC-76")]
+fn reject_unsupported_search_options(
+    item: ModelCheckItem<'_>,
+    fingerprint: Option<FingerprintOptions>,
+    spill_memory_ceiling_bytes: Option<u64>,
+) -> Result<(), ModelCheckRefusal> {
+    if (fingerprint.is_some() || spill_memory_ceiling_bytes.is_some())
+        && !matches!(
+            item,
+            ModelCheckItem::Clause { .. } | ModelCheckItem::Invariant { .. }
+        )
+    {
+        return Err(ModelCheckRefusal::SearchOptionsUnsupported);
+    }
+    Ok(())
 }
 
 pub(super) fn widen(value: usize) -> u64 {
@@ -609,7 +920,32 @@ pub fn check_model(
     request: ModelCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    check_model_with_stutter_closure(request, cancel, false)
+    let retained = published_budget(&request.subject, cancel);
+    check_model_with_probe(
+        request,
+        cancel,
+        false,
+        &retained,
+        #[cfg(feature = "engine-probe")]
+        None,
+    )
+    .map(|run| run.outcome)
+}
+
+/// Decide a model item while recording engine work in `probe`.
+#[cfg(feature = "engine-probe")]
+pub fn check_model_with_probe_counters(
+    request: ModelCheckRequest<'_>,
+    cancel: &Cancel,
+    probe: &super::ModelCheckProbe,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    let retained = published_budget(&request.subject, cancel);
+    check_model_with_probe(request, cancel, false, &retained, Some(probe)).map(|run| run.outcome)
+}
+
+/// The allowance of a run whose caller set no engine setting.
+fn published_budget(subject: &ModelSubject<'_>, cancel: &Cancel) -> Budget {
+    EngineBounds::default().item_budget(subject.simulation.meter, cancel)
 }
 
 /// Decide one model item, optionally adding the unfair self-loop at every
@@ -618,7 +954,67 @@ pub(crate) fn check_model_with_stutter_closure(
     request: ModelCheckRequest<'_>,
     cancel: &Cancel,
     stutter_closure: bool,
+    retained: &Budget,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    check_model_with_probe(
+        request,
+        cancel,
+        stutter_closure,
+        retained,
+        #[cfg(feature = "engine-probe")]
+        None,
+    )
+    .map(|run| run.outcome)
+}
+
+/// A model outcome paired with the actual runtime selected by the instance
+/// fold. An earlier retry that does not replace a refutation retains its owner.
+pub(crate) struct ModelCheckRun<'a> {
+    pub(crate) outcome: ModelCheckOutcome,
+    pub(crate) system: Option<ModelSystem<'a>>,
+}
+
+impl ModelCheckRun<'_> {
+    fn without_system(outcome: ModelCheckOutcome) -> Self {
+        Self {
+            outcome,
+            system: None,
+        }
+    }
+}
+
+/// The analysis adapter keeps the chosen native runtime through spelling.
+#[implements("FR-940-AC-61")]
+pub(crate) fn check_model_retaining_system<'a>(
+    request: ModelCheckRequest<'a>,
+    cancel: &Cancel,
+    stutter_closure: bool,
+    retained: &Budget,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    check_model_with_probe(
+        request,
+        cancel,
+        stutter_closure,
+        retained,
+        #[cfg(feature = "engine-probe")]
+        None,
+    )
+}
+
+#[implements("FR-126-AC-33", "FR-126-AC-35", "FR-940-AC-61")]
+fn check_model_with_probe<'a>(
+    request: ModelCheckRequest<'a>,
+    cancel: &Cancel,
+    stutter_closure: bool,
+    retained: &Budget,
+    #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
+    reject_unsupported_search_options(
+        request.item,
+        request.fingerprint,
+        request.spill_memory_ceiling_bytes,
+    )?;
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
@@ -632,22 +1028,40 @@ pub(crate) fn check_model_with_stutter_closure(
                         form: clause.property_form(),
                     })?;
                 if let Some(reduction) = reduce::not_preserving(&request.reductions, form) {
-                    return Ok(settled(ReductionCause::NotPreserving {
-                        reduction,
-                        form: PropertyForm::Liveness,
-                    }));
+                    return Ok(ModelCheckRun::without_system(settled(
+                        ReductionCause::NotPreserving {
+                            reduction,
+                            form: PropertyForm::Liveness,
+                        },
+                    )));
                 }
             }
-            return super::liveness::check(request, cancel, stutter_closure);
+            return super::liveness::check(
+                request,
+                cancel,
+                stutter_closure,
+                retained,
+                #[cfg(feature = "engine-probe")]
+                probe,
+            );
         }
     }
     if !request.reductions.is_empty() {
         return first_refuted_instance(request.limits, |cap, limits, listed| {
-            check_reduced(&request, cancel, cap, limits, listed)
+            check_reduced(&request, cancel, cap, limits, listed, retained)
         });
     }
     first_refuted_instance(request.limits, |cap, limits, listed| {
-        check_safety(&request, cancel, cap, limits, listed)
+        check_safety(
+            &request,
+            cancel,
+            cap,
+            limits,
+            listed,
+            retained,
+            #[cfg(feature = "engine-probe")]
+            probe,
+        )
     })
 }
 
@@ -658,28 +1072,32 @@ pub(crate) fn check_model_with_stutter_closure(
 /// to keep, the limits left, and lists the instances it ran over), until none
 /// of them is refuted. The re-searches are charged to the same budget as the
 /// first search, and their work is counted in the outcome's stats. A
-/// re-search that ends undecided (a limit, a horizon, a memory bound) settles
-/// the item with that typed outcome: the later instance is never reported as
-/// the first refuted one.
-fn first_refuted_instance(
+/// re-search that ends undecided (a limit, a horizon, a memory bound) keeps
+/// the later refutation already found, and a cancelled one stops the item
+/// ([`combine_with_earlier`]).
+#[implements("FR-161-AC-5")]
+#[implements("FR-126-AC-33")]
+#[implements("FR-940-AC-61")]
+fn first_refuted_instance<'a>(
     mut limits: ModelCheckLimits,
     mut search: impl FnMut(
         Option<usize>,
         ModelCheckLimits,
         &mut Vec<ModelInstance>,
-    ) -> Result<ModelCheckOutcome, ModelCheckRefusal>,
-) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal>,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let mut cap = None;
-    let mut kept: Option<ModelCheckOutcome> = None;
+    let mut kept: Option<ModelCheckRun<'a>> = None;
     loop {
         let mut listed = Vec::new();
         let outcome = search(cap, limits, &mut listed)?;
-        let position = match &outcome {
+        let position = match &outcome.outcome {
             ModelCheckOutcome::Violated { counterexample, .. } => counterexample
                 .over_binding
                 .as_ref()
                 .and_then(|found| listed.iter().position(|binding| binding == found)),
-            ModelCheckOutcome::Holds { .. }
+            ModelCheckOutcome::FingerprintComplete { .. }
+            | ModelCheckOutcome::Holds { .. }
             | ModelCheckOutcome::HoldsReduced { .. }
             | ModelCheckOutcome::Reduction { .. }
             | ModelCheckOutcome::Memory { .. }
@@ -689,7 +1107,14 @@ fn first_refuted_instance(
             | ModelCheckOutcome::Undecided { .. }
             | ModelCheckOutcome::Stopped { .. } => None,
         };
-        if let (Some(position), ModelCheckOutcome::Violated { stats, .. }) = (position, &outcome) {
+        if let (
+            Some(position),
+            ModelCheckOutcome::Violated {
+                stats,
+                counterexample,
+            },
+        ) = (position, &outcome.outcome)
+        {
             if position > 0 {
                 limits.limits.max_states = limits
                     .limits
@@ -698,7 +1123,8 @@ fn first_refuted_instance(
                 limits.limits.max_transitions = limits
                     .limits
                     .max_transitions
-                    .saturating_sub(usize::try_from(stats.product_edges).unwrap_or(usize::MAX));
+                    .saturating_sub(usize::try_from(stats.product_edges).unwrap_or(usize::MAX))
+                    .saturating_sub(counterexample.len());
                 cap = Some(position);
                 kept = Some(outcome);
                 continue;
@@ -707,34 +1133,87 @@ fn first_refuted_instance(
         let Some(earlier) = kept else {
             return Ok(outcome);
         };
-        let work = outcome.stats();
-        return Ok(match outcome {
-            // The instances before the kept one were searched to the end and
-            // none is refuted: the kept refutation is the first.
-            ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
-                restat(earlier, |stats| sum(stats, work))
-            }
-            // A refutation of an earlier instance replaces the kept one.
-            ModelCheckOutcome::Violated { .. } => {
-                let kept_work = earlier.stats();
-                restat(outcome, |stats| sum(stats, kept_work))
-            }
-            // Any other end leaves the earlier instances undecided.
-            ModelCheckOutcome::Reduction { .. }
-            | ModelCheckOutcome::Memory { .. }
-            | ModelCheckOutcome::RecoveryView { .. }
-            | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
-            | ModelCheckOutcome::BoundReached { .. }
-            | ModelCheckOutcome::Undecided { .. }
-            | ModelCheckOutcome::Stopped { .. } => {
-                let kept_work = earlier.stats();
-                restat(outcome, |stats| sum(stats, kept_work))
-            }
-        });
+        return combine_runs_with_earlier(outcome, earlier);
+    }
+}
+
+/// FR-621 over a refutation `kept` and the search of the instances before
+/// its own, `earlier`, combined by the shared [`InstanceFold`] in canonical
+/// order: an earlier refutation replaces the kept one, a cancellation
+/// overrides it, and an earlier instance that ends undecided does not
+/// discard it. The outcome counts the work of both searches.
+#[implements("FR-161-AC-5", "FR-126-AC-27", "FR-126-AC-28", "FR-125-AC-16")]
+#[cfg(test)]
+fn combine_with_earlier(
+    earlier: ModelCheckOutcome,
+    kept: ModelCheckOutcome,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    combine_runs_with_earlier(
+        ModelCheckRun::without_system(earlier),
+        ModelCheckRun::without_system(kept),
+    )
+    .map(|run| run.outcome)
+}
+
+#[implements(
+    "FR-161-AC-5",
+    "FR-126-AC-27",
+    "FR-126-AC-28",
+    "FR-125-AC-16",
+    "FR-940-AC-61"
+)]
+fn combine_runs_with_earlier<'a>(
+    earlier: ModelCheckRun<'a>,
+    kept: ModelCheckRun<'a>,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    let (earlier_work, kept_work) = (earlier.outcome.stats(), kept.outcome.stats());
+    let verdict = match &earlier.outcome {
+        ModelCheckOutcome::Violated { .. } => InstanceVerdict::Refuted(earlier),
+        ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
+            InstanceVerdict::Proved(earlier)
+        }
+        ModelCheckOutcome::Stopped {
+            cause: IncompleteCause::Cancelled { .. },
+            ..
+        } => InstanceVerdict::RunStop {
+            outcome: earlier,
+            cancel: true,
+        },
+        // A limit here is not a run stop: the later refutation is already
+        // found.
+        ModelCheckOutcome::FingerprintComplete { .. }
+        | ModelCheckOutcome::Reduction { .. }
+        | ModelCheckOutcome::Memory { .. }
+        | ModelCheckOutcome::RecoveryView { .. }
+        | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
+        | ModelCheckOutcome::BoundReached { .. }
+        | ModelCheckOutcome::Undecided { .. }
+        | ModelCheckOutcome::Stopped { .. } => InstanceVerdict::NotProved(earlier),
+    };
+    let both = NonZeroUsize::MIN.saturating_add(1);
+    let mut fold = InstanceFold::new(both);
+    if fold.push(verdict) == FoldStep::Next {
+        fold.push(InstanceVerdict::Refuted(kept));
+    }
+    match fold.finish() {
+        Ok(Combined::Refuted { index: 0, outcome } | Combined::Stopped { outcome, .. }) => {
+            Ok(ModelCheckRun {
+                outcome: restat(outcome.outcome, |stats| sum(stats, kept_work)),
+                system: outcome.system,
+            })
+        }
+        Ok(Combined::Refuted { outcome, .. }) => Ok(ModelCheckRun {
+            outcome: restat(outcome.outcome, |stats| sum(stats, earlier_work)),
+            system: outcome.system,
+        }),
+        Ok(Combined::NotProved { .. } | Combined::Proved { .. }) | Err(_) => {
+            Err(fault("a-kept-refutation-settles-the-item"))
+        }
     }
 }
 
 /// `outcome` with its stats replaced by `change` of them.
+#[implements("FR-126-AC-33")]
 fn restat(
     outcome: ModelCheckOutcome,
     change: impl FnOnce(RunStats) -> RunStats,
@@ -746,6 +1225,17 @@ fn restat(
         },
         ModelCheckOutcome::HoldsReduced { reductions, stats } => ModelCheckOutcome::HoldsReduced {
             reductions,
+            stats: change(stats),
+        },
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            stats,
+        } => ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
             stats: change(stats),
         },
         ModelCheckOutcome::Reduction { cause, stats } => ModelCheckOutcome::Reduction {
@@ -794,13 +1284,18 @@ fn restat(
 
 /// One search of a safety item over the first `cap` instances (all when
 /// `None`), within `limits`; `listed` receives the instances it ran over.
-fn check_safety(
-    request: &ModelCheckRequest<'_>,
+#[implements("FR-126-AC-9")]
+#[implements("FR-126-AC-33")]
+#[implements("FR-940-AC-61")]
+fn check_safety<'a>(
+    request: &ModelCheckRequest<'a>,
     cancel: &Cancel,
     cap: Option<usize>,
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
-) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    retained: &Budget,
+    #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
     let (mut item, automaton, certified) =
@@ -810,122 +1305,150 @@ fn check_safety(
     let no_initial = request.subject.simulation.initial.is_empty();
     let system =
         read_system(request).map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
-    // A loop-proof item is decided over a protocol subject only; a stated
-    // subject kind below must not instance it over a model.
-    if matches!(
-        request.item,
-        ModelCheckItem::LoopInvariant { .. } | ModelCheckItem::LoopTermination { .. }
-    ) {
-        return Err(ModelCheckRefusal::Item(ItemRefusal::LoopProofOverModel));
-    }
-    let (mut instances, root_cancelled) = if certified {
-        match request.item.instances_for(
-            &request.subject,
-            &system,
-            request.temporal_clock_selections,
-            cancel,
-            SubjectKind::Ordinary,
-            max_automaton_states,
+    let outcome = (|| {
+        check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+        // A loop-proof item is decided over a protocol subject only; a stated
+        // subject kind below must not instance it over a model.
+        if matches!(
+            request.item,
+            ModelCheckItem::LoopInvariant { .. } | ModelCheckItem::LoopTermination { .. }
         ) {
-            Ok(instances) => (instances, None),
-            Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
-                (Vec::new(), Some(cause))
+            return Err(ModelCheckRefusal::Item(ItemRefusal::LoopProofOverModel));
+        }
+        let (mut instances, root_cancelled) = if certified {
+            match request.item.instances_for(
+                &request.subject,
+                &system,
+                request.temporal_clock_selections,
+                cancel,
+                SubjectKind::Ordinary,
+                max_automaton_states,
+            ) {
+                Ok(instances) => (instances, None),
+                Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
+                    (Vec::new(), Some(cause))
+                }
+                Err(ItemRefusal::Unbounded(refusal)) => return Err(not_simulated(refusal)),
+                Err(refusal) => return Err(ModelCheckRefusal::Item(refusal)),
             }
-            Err(ItemRefusal::Unbounded(refusal)) => return Err(not_simulated(refusal)),
-            Err(refusal) => return Err(ModelCheckRefusal::Item(refusal)),
-        }
-    } else {
-        (Vec::new(), None)
-    };
-    if let (
-        Item::Clause {
-            bindings,
-            canonical,
-            ..
-        },
-        ModelCheckItem::Clause { clause, .. },
-    ) = (&mut item, request.item)
-    {
-        if certified {
-            *canonical = bounded_translations(&instances);
-        }
-        // FR-125: the instances come from the subject's universes; a
-        // certified proof's are those its certificate's translations carry.
-        *bindings = if certified {
-            instances
-                .iter()
-                .filter_map(|instance| instance.binding.clone())
-                .collect()
         } else {
-            system.instances(&clause.over().1).map_err(not_simulated)?
+            (Vec::new(), None)
         };
-        listed.clone_from(bindings);
-        if let Some(cap) = cap {
-            bindings.truncate(cap);
-            canonical.truncate(cap);
+        let mut empty = None;
+        if let (
+            Item::Clause {
+                bindings,
+                canonical,
+                ..
+            },
+            ModelCheckItem::Clause { clause, .. },
+        ) = (&mut item, request.item)
+        {
+            if certified {
+                *canonical = bounded_translations(&instances);
+            }
+            // FR-125: the instances come from the subject's universes; a
+            // certified proof's are those its certificate's translations carry.
+            let claim = claim_bindings(&system, &clause.over().1)?;
+            empty = claim.empty();
+            *bindings = if certified {
+                instances
+                    .iter()
+                    .filter_map(|instance| instance.binding.clone())
+                    .collect()
+            } else {
+                claim.into_instances()
+            };
+            listed.clone_from(bindings);
+            if let Some(cap) = cap {
+                bindings.truncate(cap);
+                canonical.truncate(cap);
+            }
         }
-    }
-    refuse_capture_read(request.item)?;
-    if let Some(cap) = cap {
-        instances.truncate(cap);
-    }
-    let mut run = Run {
-        system: &system,
-        fairness: item.fairness(),
-        reducer: Some(&system),
-        item: &item,
-        workers: request.workers,
-        limits,
-        max_depth: request.max_depth,
-        meter,
-        max_candidates,
-        cancel,
-        nodes: Vec::new(),
-        canonical: Vec::new(),
-        known: BTreeMap::new(),
-        uncounted_edges: Vec::new(),
-        enabled: BTreeMap::new(),
-        queue: VecDeque::new(),
-        edges: 0,
-        stutter_edges: 0,
-        horizon_cut: false,
-        first_bad: None,
-        deferred_local: BTreeMap::new(),
-        shared_names: BTreeSet::new(),
-        monitor: Monitor::bad_prefix(automaton, max_automaton_states)
-            .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
-        group: SymmetryGroup::default(),
-        constraint: None,
-        boundary: 0,
-        chooser: None,
-        memory_bound: None,
-        bound_limited: BTreeSet::new(),
-        message_bound: None,
-        message_bound_limited: BTreeSet::new(),
-        instance_bound: None,
-        instance_limited: BTreeSet::new(),
-    };
-    if let Some(source) = root_cancelled {
-        return Ok(ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::Cancelled { source },
-            limit: None,
-            stats: run.stats(),
-        });
-    }
-    if no_initial {
-        return Ok(ModelCheckOutcome::Undecided {
-            cause: UndecidedCause::NoInitialState,
-            stats: run.stats(),
-        });
-    }
-    if item.instance_count() == 0 {
-        return Ok(ModelCheckOutcome::Undecided {
-            cause: UndecidedCause::NoInstance,
-            stats: run.stats(),
-        });
-    }
-    run.decide(&instances)
+        refuse_capture_read(request.item)?;
+        if let Some(cap) = cap {
+            instances.truncate(cap);
+        }
+        let mut run = Run {
+            system: &system,
+            fairness: item.fairness(),
+            reducer: Some(&system),
+            item: &item,
+            workers: request.workers,
+            limits,
+            max_depth: request.max_depth,
+            fingerprint: request.fingerprint,
+            spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
+            scratch: None,
+            state_keys: None,
+            product_identity_scratch: Vec::new(),
+            fingerprint_key_inputs: 0,
+            meter,
+            max_candidates,
+            #[cfg(feature = "engine-probe")]
+            probe,
+            cancel,
+            retained,
+            nodes: Vec::new(),
+            reconstructions: Vec::new(),
+            canonical: Vec::new(),
+            atom_readings: BTreeMap::new(),
+            known: SeenSet::new(),
+            uncounted_edges: Vec::new(),
+            enabled: BTreeMap::new(),
+            queue: Frontier::new(request.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
+            edges: 0,
+            stutter_edges: 0,
+            horizon_cut: false,
+            first_bad: None,
+            deferred_local: BTreeMap::new(),
+            shared_names: BTreeSet::new(),
+            monitor: Monitor::bad_prefix(automaton, max_automaton_states)
+                .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
+            group: SymmetryGroup::default(),
+            constraint: None,
+            boundary: 0,
+            chooser: None,
+            memory_bound: None,
+            bound_limited: BTreeSet::new(),
+            message_bound: None,
+            message_bound_limited: BTreeSet::new(),
+            instance_bound: None,
+            instance_limited: BTreeSet::new(),
+        };
+        if let Some(source) = root_cancelled {
+            return Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::Cancelled { source },
+                limit: None,
+                stats: run.stats(),
+            });
+        }
+        // A clause settles the typed empty claim here (FR-125-AC-13); an item
+        // with no `over` has no initial state or one implicit instance.
+        if let Some(empty) = empty {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: empty_cause(empty),
+                stats: run.stats(),
+            });
+        }
+        if no_initial {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInitialState,
+                stats: run.stats(),
+            });
+        }
+        if item.instance_count() == 0 {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInstance,
+                stats: run.stats(),
+            });
+        }
+        run.decide(&instances)
+    })();
+    outcome.map(|outcome| ModelCheckRun {
+        outcome,
+        system: Some(system),
+    })
 }
 
 /// FR-215 "Model checking a protocol subject" (ADR-027 TS-6): one EN-1 run
@@ -943,6 +1466,10 @@ pub struct ProtocolCheckRequest<'a> {
     pub item: ModelCheckItem<'a>,
     /// The search horizon `k`; `None` sets none.
     pub max_depth: Option<usize>,
+    /// Opt-in inexact identity for protocol state searches (FR-126-AC-33).
+    pub fingerprint: Option<FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// The method bound `max_store_buffer` (FR-225, ADR-025 MB-2): the
     /// entries per thread's buffer under `tso`; `None` runs with 4.
     pub max_store_buffer: Option<u64>,
@@ -958,6 +1485,44 @@ pub struct ProtocolCheckRequest<'a> {
     pub max_live_instances: Option<u64>,
     /// The run's caller-raisable budgets.
     pub limits: ModelCheckLimits,
+}
+
+/// Build a protocol certificate request from the run's plain subject data.
+/// A package-route clause supplies its claim occurrence; a source-route
+/// clause can be located in its checked package. No letters or evaluator
+/// from the run are retained in the request.
+#[implements("FR-1051-AC-4")]
+pub fn protocol_certificate_request<'a>(
+    subject: ProtocolSubject<'a>,
+    temporal_clock_selections: &'a [TemporalClockSelection],
+    item: ModelCheckItem<'_>,
+    max_store_buffer: Option<u64>,
+    max_messages: Option<u64>,
+    max_live_instances: Option<u64>,
+    claim: Option<&OccurrenceKey>,
+) -> Option<fsl_replay::ProtocolCertificateRequest<'a>> {
+    let source_claim = match item {
+        ModelCheckItem::Clause { clause, .. } => {
+            ModelCheckRequest::clause_claim(&subject.model, clause)
+        }
+        _ => None,
+    };
+    let item = ModelCheckRequest::check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
+    Some(fsl_replay::ProtocolCertificateRequest {
+        subject: fsl_replay::ProtocolCheckSubject {
+            model: crate::analyze::checked_model_subject(&subject.model)?,
+            protocol: subject.protocol,
+            over: subject.over,
+            roles: subject.roles,
+            capacities: subject.capacities,
+            memory: subject.memory,
+        },
+        temporal_clock_selections,
+        item,
+        max_store_buffer,
+        max_messages,
+        max_live_instances,
+    })
 }
 
 /// FR-215 (ADR-027 TS-5, TS-6): decide `request`'s item over every
@@ -999,20 +1564,53 @@ pub fn check_protocol(
 ///
 /// As [`check_protocol`], and [`ModelCheckRefusal::UnknownConstraint`] when the
 /// package declares no `at current` state clause named `constraint`.
+#[implements("FR-225-AC-4")]
 pub fn check_protocol_constrained(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     cancel: &Cancel,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
+    let retained = published_budget(&request.subject.model, cancel);
+    check_protocol_retaining(
+        request,
+        constraint,
+        &Reductions::default(),
+        cancel,
+        &retained,
+    )
+}
+
+/// [`check_protocol_constrained`] storing its states on the item's allowance
+/// `retained`.
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
+#[implements("FR-1048-AC-5")]
+#[implements("FR-126-AC-33")]
+pub(crate) fn check_protocol_retaining(
+    request: ProtocolCheckRequest<'_>,
+    constraint: Option<&str>,
+    reductions: &Reductions,
+    cancel: &Cancel,
+    retained: &Budget,
+) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
+    reject_unsupported_search_options(
+        request.item,
+        request.fingerprint,
+        request.spill_memory_ceiling_bytes,
+    )?;
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
     if matches!(request.item, ModelCheckItem::Invariant { .. }) {
         return Err(ModelCheckRefusal::InvariantOverProtocol);
     }
+    if let Some(outcome) = protocol_reduction_precheck(request.item, reductions)? {
+        return Ok(outcome);
+    }
     if let ModelCheckItem::Clause { clause, .. } = request.item {
         if clause.property_form() == Some(PropertyForm::Liveness) {
-            return check_protocol_liveness(request, constraint, cancel);
+            return check_protocol_liveness(request, constraint, cancel, retained);
         }
     }
     let max_automaton_states = request.limits.max_automaton_states;
@@ -1025,13 +1623,6 @@ pub fn check_protocol_constrained(
     let no_initial = simulation.initial.is_empty();
     let model = ModelSystem::new(simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    if let Some(name) = constraint {
-        if !model.has_constraint(name) {
-            return Err(ModelCheckRefusal::UnknownConstraint {
-                name: name.to_owned(),
-            });
-        }
-    }
     let definition = subject
         .model
         .simulation
@@ -1042,6 +1633,11 @@ pub fn check_protocol_constrained(
                 protocol: subject.protocol.clone(),
             })
         })?;
+    let on_each = subject
+        .model
+        .simulation
+        .input
+        .protocol_activates_on_each(&definition);
     let source_protocol = match &definition {
         fsl_eval::simulation::model::ProtocolDefinition::Source(protocol) => Some(*protocol),
         fsl_eval::simulation::model::ProtocolDefinition::Package(_) => None,
@@ -1072,11 +1668,9 @@ pub fn check_protocol_constrained(
             .map_err(not_simulated)?;
     }
     let live_instances = live_instance_bound(request.max_live_instances);
-    let instance_bound = source_protocol
-        .is_some_and(activates_on_each)
-        .then_some(InstanceBound {
-            value: live_instances,
-        });
+    let instance_bound = on_each.then_some(InstanceBound {
+        value: live_instances,
+    });
     let (instances, root_cancelled) = if certified {
         let instances = request.item.instances_for(
             &subject.model,
@@ -1097,6 +1691,7 @@ pub fn check_protocol_constrained(
     } else {
         (Vec::new(), None)
     };
+    let mut empty = None;
     if let (
         Item::Clause {
             bindings,
@@ -1109,13 +1704,15 @@ pub fn check_protocol_constrained(
         if certified {
             *canonical = bounded_translations(&instances);
         }
+        let claim = claim_bindings(&model, &clause.over().1)?;
+        empty = claim.empty();
         *bindings = if certified {
             instances
                 .iter()
                 .filter_map(|instance| instance.binding.clone())
                 .collect()
         } else {
-            model.instances(&clause.over().1).map_err(not_simulated)?
+            claim.into_instances()
         };
     }
     refuse_capture_read(request.item)?;
@@ -1123,13 +1720,17 @@ pub fn check_protocol_constrained(
         item: &item,
         instances: &instances,
         root_cancelled,
+        empty,
         no_initial,
         limits: request.limits,
         workers: request.workers,
         max_depth: request.max_depth,
+        fingerprint: request.fingerprint,
+        spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
         meter,
         max_candidates,
         cancel,
+        retained,
         max_automaton_states,
         instance_bound,
         constraint,
@@ -1235,21 +1836,18 @@ fn new_protocol_system<'a, M: MemoryModel>(
 /// `ProtocolSystem<Tso>` bounded by `max_store_buffer` with flush fairness,
 /// or `ProtocolSystem<Ra>` bounded by `max_messages` with visibility fairness
 /// in its fairness set (FR-228).
+#[implements("FR-212-AC-1")]
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
+#[implements("FR-1048-AC-5")]
 fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     cancel: &Cancel,
+    retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     let subject = &request.subject;
     let model = ModelSystem::new(subject.model.simulation.clone())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    if let Some(name) = constraint {
-        if !model.has_constraint(name) {
-            return Err(ModelCheckRefusal::UnknownConstraint {
-                name: name.to_owned(),
-            });
-        }
-    }
     let definition = subject
         .model
         .simulation
@@ -1260,6 +1858,11 @@ fn check_protocol_liveness(
                 protocol: subject.protocol.clone(),
             })
         })?;
+    let on_each = subject
+        .model
+        .simulation
+        .input
+        .protocol_activates_on_each(&definition);
     let source_protocol = match &definition {
         fsl_eval::simulation::model::ProtocolDefinition::Source(protocol) => Some(*protocol),
         fsl_eval::simulation::model::ProtocolDefinition::Package(_) => None,
@@ -1295,11 +1898,9 @@ fn check_protocol_liveness(
         request.max_messages,
     );
     let live_instances = live_instance_bound(request.max_live_instances);
-    let instance_bound = source_protocol
-        .is_some_and(activates_on_each)
-        .then_some(InstanceBound {
-            value: live_instances,
-        });
+    let instance_bound = on_each.then_some(InstanceBound {
+        value: live_instances,
+    });
     let channel_bound = request
         .max_messages
         .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
@@ -1323,9 +1924,11 @@ fn check_protocol_liveness(
                     super::liveness::ProtocolLivenessOptions {
                         workers: request.workers,
                         limits: request.limits,
+                        fingerprint: request.fingerprint,
                         ignore_memory_constraints: request.ignore_memory_constraints,
                         instance_bound,
                         constraint,
+                        retained,
                     },
                     cancel,
                 )
@@ -1350,9 +1953,11 @@ fn check_protocol_liveness(
                     super::liveness::ProtocolLivenessOptions {
                         workers: request.workers,
                         limits: request.limits,
+                        fingerprint: request.fingerprint,
                         ignore_memory_constraints: request.ignore_memory_constraints,
                         instance_bound,
                         constraint,
+                        retained,
                     },
                     cancel,
                 )
@@ -1372,9 +1977,11 @@ fn check_protocol_liveness(
                 super::liveness::ProtocolLivenessOptions {
                     workers: request.workers,
                     limits: request.limits,
+                    fingerprint: request.fingerprint,
                     ignore_memory_constraints: request.ignore_memory_constraints,
                     instance_bound,
                     constraint,
+                    retained,
                 },
                 cancel,
             )
@@ -1423,13 +2030,19 @@ struct ProtocolRun<'r> {
     item: &'r Item<'r>,
     instances: &'r [Instance],
     root_cancelled: Option<filament_exact::CancelCause>,
+    /// Why a clause has no instance (FR-125-AC-13); `None` for an item with
+    /// none to read, which settles through `no_initial` and its instance count.
+    empty: Option<EmptyClaim>,
     no_initial: bool,
     limits: ModelCheckLimits,
     workers: usize,
     max_depth: Option<usize>,
+    fingerprint: Option<FingerprintOptions>,
+    spill_memory_ceiling_bytes: Option<u64>,
     meter: filament_exact::ScalarLimits,
     max_candidates: u64,
     cancel: &'r Cancel,
+    retained: &'r Budget,
     max_automaton_states: u64,
     /// The instance bound of an `activation on each` protocol.
     instance_bound: Option<InstanceBound>,
@@ -1458,6 +2071,7 @@ impl ProtocolRun<'_> {
     /// The run over `system`, under the memory bound `bound` when its memory
     /// model has one (ADR-025 MB-3, MB-4), and the state constraint when the
     /// request names one.
+    #[implements("FR-159-AC-2", "FR-159-AC-3")]
     fn decide<M>(
         &self,
         system: &ProtocolSystem<'_, M>,
@@ -1468,6 +2082,13 @@ impl ProtocolRun<'_> {
         M: MemoryModel + Sync,
         M::Component: Send + Sync,
     {
+        if let Some(name) = self.constraint {
+            if !system.model().has_constraint(name) {
+                return Err(ModelCheckRefusal::UnknownConstraint {
+                    name: name.to_owned(),
+                });
+            }
+        }
         // FR-430 adds scheduler constraints to infinite-trace clauses, not
         // to the derived deadlock-freedom item.
         let fairness = match self.item {
@@ -1489,15 +2110,26 @@ impl ProtocolRun<'_> {
             workers: self.workers,
             limits: self.limits,
             max_depth: self.max_depth,
+            fingerprint: self.fingerprint,
+            spill_memory_ceiling_bytes: self.spill_memory_ceiling_bytes,
+            scratch: None,
+            state_keys: None,
+            product_identity_scratch: Vec::new(),
+            fingerprint_key_inputs: 0,
             meter: self.meter,
             max_candidates: self.max_candidates,
+            #[cfg(feature = "engine-probe")]
+            probe: None,
             cancel: self.cancel,
+            retained: self.retained,
             nodes: Vec::new(),
+            reconstructions: Vec::new(),
             canonical: Vec::new(),
-            known: BTreeMap::new(),
+            atom_readings: BTreeMap::new(),
+            known: SeenSet::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
-            queue: VecDeque::new(),
+            queue: Frontier::new(self.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
             edges: 0,
             stutter_edges: 0,
             horizon_cut: false,
@@ -1524,6 +2156,12 @@ impl ProtocolRun<'_> {
             return Ok(ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::Cancelled { source },
                 limit: None,
+                stats: run.stats(),
+            });
+        }
+        if let Some(empty) = self.empty {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: empty_cause(empty),
                 stats: run.stats(),
             });
         }
@@ -1572,8 +2210,37 @@ pub(super) fn expansion_stopped(
     Some((IncompleteCause::ResourceExhausted, Some(limit)))
 }
 
+/// Apply the shared preservation and capability policy before constructing
+/// either source or package protocol systems. Protocol systems currently
+/// offer neither symmetry nor partial-order reduction; state constraints
+/// retain the existing constrained protocol path.
+#[implements("FR-159-AC-2", "FR-159-AC-3", "FR-162-AC-1")]
+pub(super) fn protocol_reduction_precheck(
+    item: ModelCheckItem<'_>,
+    reductions: &Reductions,
+) -> Result<Option<ModelCheckOutcome<ProtocolTransition>>, ModelCheckRefusal> {
+    if !reductions.symmetry.is_empty() || reductions.partial_order {
+        let form = TableForm::of(&item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
+        if let Some(reduction) = reduce::not_preserving(reductions, form) {
+            return Ok(Some(settled(ReductionCause::NotPreserving {
+                reduction,
+                form: form.property_form(),
+            })));
+        }
+        if let Some(reduction) = reduce::unoffered_for(reductions, OfferedReductions::NONE) {
+            return Ok(Some(settled(ReductionCause::Unsupported { reduction })));
+        }
+        // A newly offered reduction must be applied; it cannot be silently dropped.
+        return Err(fault(
+            "protocol-offered-reductions-require-an-applied-reducer",
+        ));
+    }
+    Ok(None)
+}
+
 /// An outcome the reduction pre-check settles, with no state explored.
-fn settled(cause: ReductionCause) -> ModelCheckOutcome {
+#[implements("FR-159-AC-3")]
+fn settled<T: SubjectTransition>(cause: ReductionCause) -> ModelCheckOutcome<T> {
     ModelCheckOutcome::Reduction {
         cause,
         stats: RunStats::default(),
@@ -1589,8 +2256,21 @@ struct Plan {
 }
 
 /// The counts of `left` and `right` together.
+#[implements("FR-126-AC-26")]
+#[allow(
+    clippy::needless_update,
+    reason = "fsl-replay may be built with its test-support counts while this crate is not"
+)]
 fn sum(left: RunStats, right: RunStats) -> RunStats {
     RunStats {
+        #[cfg(feature = "test-support")]
+        generated_model_initial_states: left
+            .generated_model_initial_states
+            .saturating_add(right.generated_model_initial_states),
+        #[cfg(feature = "test-support")]
+        constructed_protocol_initial_states: left
+            .constructed_protocol_initial_states
+            .saturating_add(right.constructed_protocol_initial_states),
         product_states: left.product_states.saturating_add(right.product_states),
         product_edges: left.product_edges.saturating_add(right.product_edges),
         stutter_edges: left.stutter_edges.saturating_add(right.stutter_edges),
@@ -1601,6 +2281,7 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
             .message_bound_limited
             .saturating_add(right.message_bound_limited),
         instance_limited: left.instance_limited.saturating_add(right.instance_limited),
+        ..RunStats::default()
     }
 }
 
@@ -1610,13 +2291,17 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
 /// settles the item; otherwise boundary states settle `ConstraintReached`
 /// (before `BoundReached`), a horizon cut `BoundReached`, and a completed
 /// search `HoldsReduced` (ADR-021 RV-1, RV-4, RV-5).
-fn check_reduced(
-    request: &ModelCheckRequest<'_>,
+#[implements("FR-126-AC-26")]
+#[implements("FR-126-AC-33")]
+#[implements("FR-940-AC-61")]
+fn check_reduced<'a>(
+    request: &ModelCheckRequest<'a>,
     cancel: &Cancel,
     cap: Option<usize>,
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
-) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    retained: &Budget,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let reductions = &request.reductions;
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
@@ -1626,225 +2311,293 @@ fn check_reduced(
     let no_initial = request.subject.simulation.initial.is_empty();
     let system =
         read_system(request).map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
-    let group = match precheck(
-        reductions,
-        &request.item,
-        &system,
-        request.limits.limits.max_states,
-    )? {
-        Admitted::Group(group) => group,
-        Admitted::Settled(outcome) => return Ok(outcome),
-    };
-    if no_initial {
-        return Ok(ModelCheckOutcome::Undecided {
-            cause: UndecidedCause::NoInitialState,
-            stats: RunStats::default(),
-        });
-    }
-    let symmetric = !reductions.symmetry.is_empty();
-    let plans = match request.item {
-        ModelCheckItem::Clause { clause, .. } => {
-            let mut bindings = system.instances(&clause.over().1).map_err(not_simulated)?;
-            listed.clone_from(&bindings);
-            if let Some(cap) = cap {
-                bindings.truncate(cap);
-            }
-            if bindings.is_empty() {
-                return Ok(ModelCheckOutcome::Undecided {
-                    cause: UndecidedCause::NoInstance,
-                    stats: RunStats::default(),
-                });
-            }
-            if symmetric {
-                reduce::instance_groups(Some(&bindings), &group)
-                    .into_iter()
-                    .map(|instance: InstanceGroup| Plan {
-                        bindings: instance.representative.into_iter().collect(),
-                        group: instance.group,
-                        orbit: instance.orbit,
-                    })
-                    .collect()
-            } else {
-                vec![Plan {
-                    bindings,
-                    group: SymmetryGroup::default(),
-                    orbit: Vec::new(),
-                }]
-            }
-        }
-        ModelCheckItem::DeadlockFreedom | ModelCheckItem::Invariant { .. } => vec![Plan {
-            bindings: Vec::new(),
-            group: group.clone(),
-            orbit: Vec::new(),
-        }],
-        ModelCheckItem::RaceFreedom => return Err(ModelCheckRefusal::RaceOverModel),
-        ModelCheckItem::LoopInvariant { .. } | ModelCheckItem::LoopTermination { .. } => {
-            return Err(ModelCheckRefusal::LoopProofOverModel);
-        }
-    };
-    refuse_capture_read(request.item)?;
-    let mut total = RunStats::default();
-    let mut boundary: usize = 0;
-    let mut horizon = false;
-    let mut applied = Vec::new();
-    for plan in plans {
-        let (mut item, automaton, _) =
-            prepare(request.item, max_automaton_states, Counting::Every)?;
-        if let Item::Clause { bindings, .. } = &mut item {
-            *bindings = plan.bindings;
-        }
-        let ample = if reductions.partial_order {
-            Some(ample_of(&system, &item, reductions.constraint.as_deref())?)
-        } else {
-            None
+    let outcome = (|| {
+        check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+        let group = match precheck(
+            reductions,
+            &request.item,
+            &system,
+            request.limits.limits.max_states,
+        )? {
+            Admitted::Group(group) => group,
+            Admitted::Settled(outcome) => return Ok(outcome),
         };
-        let mut run = Run {
-            system: &system,
-            fairness: item.fairness(),
-            reducer: Some(&system),
-            item: &item,
-            workers: request.workers,
-            limits,
-            max_depth: request.max_depth,
-            meter,
-            max_candidates,
-            cancel,
-            nodes: Vec::new(),
-            canonical: Vec::new(),
-            known: BTreeMap::new(),
-            uncounted_edges: Vec::new(),
-            enabled: BTreeMap::new(),
-            queue: VecDeque::new(),
-            edges: 0,
-            stutter_edges: 0,
-            horizon_cut: false,
-            first_bad: None,
-            deferred_local: BTreeMap::new(),
-            shared_names: BTreeSet::new(),
-            monitor: Monitor::bad_prefix(automaton, max_automaton_states)
-                .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
-            group: plan.group.clone(),
-            constraint: reductions.constraint.as_deref(),
-            boundary: 0,
-            chooser: ample.as_ref().map(|ample| ample as &dyn Chooser<_, _>),
-            memory_bound: None,
-            bound_limited: BTreeSet::new(),
-            message_bound: None,
-            message_bound_limited: BTreeSet::new(),
-            instance_bound: None,
-            instance_limited: BTreeSet::new(),
-        };
-        let explored = run.explore();
-        total = sum(total, run.stats());
-        match explored {
-            Ok(()) => {
-                boundary = boundary.saturating_add(run.boundary);
-                horizon |= run.horizon_cut;
-                if symmetric {
-                    applied.push(AppliedReduction::Symmetry {
-                        groups: group.classes.clone(),
-                        orbit: plan.orbit,
-                        stabiliser: plan.group.classes,
+        if no_initial {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: UndecidedCause::NoInitialState,
+                stats: RunStats::default(),
+            });
+        }
+        let symmetric = !reductions.symmetry.is_empty();
+        let plans = match request.item {
+            ModelCheckItem::Clause { clause, .. } => {
+                let claim = claim_bindings(&system, &clause.over().1)?;
+                if let Some(empty) = claim.empty() {
+                    return Ok(ModelCheckOutcome::Undecided {
+                        cause: empty_cause(empty),
+                        stats: RunStats::default(),
                     });
                 }
-            }
-            Err(Halt::Refusal(refusal)) => return Err(refusal),
-            Err(Halt::Finish(Finish::Undecided(cause))) => {
-                return Ok(ModelCheckOutcome::Undecided {
-                    cause,
-                    stats: total,
-                });
-            }
-            Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
-                return Ok(ModelCheckOutcome::Stopped {
-                    cause,
-                    limit,
-                    stats: total,
-                });
-            }
-            Err(Halt::Finish(Finish::Memory(cause))) => {
-                return Ok(ModelCheckOutcome::Memory {
-                    cause,
-                    stats: total,
-                });
-            }
-            Err(Halt::Finish(Finish::Violated(violation))) => {
-                let Violation { kind, at, binding } = *violation;
-                // FR-161 "Length and limits": a stop while concretising
-                // settles V-7.
-                return match run.model_counterexample(kind, at, binding) {
-                    Ok(counterexample) => Ok(ModelCheckOutcome::Violated {
-                        counterexample: Box::new(counterexample),
-                        stats: total,
-                    }),
-                    Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
-                        Ok(ModelCheckOutcome::Stopped {
-                            cause,
-                            limit,
-                            stats: total,
+                let mut bindings = claim.into_instances();
+                listed.clone_from(&bindings);
+                if let Some(cap) = cap {
+                    bindings.truncate(cap);
+                }
+                if bindings.is_empty() {
+                    return Ok(ModelCheckOutcome::Undecided {
+                        cause: UndecidedCause::NoInstance,
+                        stats: RunStats::default(),
+                    });
+                }
+                if symmetric {
+                    reduce::instance_groups(Some(&bindings), &group)
+                        .into_iter()
+                        .map(|instance: InstanceGroup| Plan {
+                            bindings: instance.representative.into_iter().collect(),
+                            group: instance.group,
+                            orbit: instance.orbit,
                         })
+                        .collect()
+                } else {
+                    vec![Plan {
+                        bindings,
+                        group: SymmetryGroup::default(),
+                        orbit: Vec::new(),
+                    }]
+                }
+            }
+            ModelCheckItem::DeadlockFreedom | ModelCheckItem::Invariant { .. } => vec![Plan {
+                bindings: Vec::new(),
+                group: group.clone(),
+                orbit: Vec::new(),
+            }],
+            ModelCheckItem::RaceFreedom => return Err(ModelCheckRefusal::RaceOverModel),
+            ModelCheckItem::LoopInvariant { .. } | ModelCheckItem::LoopTermination { .. } => {
+                return Err(ModelCheckRefusal::LoopProofOverModel);
+            }
+        };
+        refuse_capture_read(request.item)?;
+        let mut total = RunStats::default();
+        let mut fingerprint_key_inputs = 0_u64;
+        let mut boundary: usize = 0;
+        let mut horizon = false;
+        let mut applied = Vec::new();
+        for plan in plans {
+            let (mut item, automaton, _) =
+                prepare(request.item, max_automaton_states, Counting::Every)?;
+            if let Item::Clause { bindings, .. } = &mut item {
+                *bindings = plan.bindings;
+            }
+            let ample = if reductions.partial_order {
+                Some(ample_of(&system, &item, reductions.constraint.as_deref())?)
+            } else {
+                None
+            };
+            let mut run = Run {
+                system: &system,
+                fairness: item.fairness(),
+                reducer: Some(&system),
+                item: &item,
+                workers: request.workers,
+                limits,
+                max_depth: request.max_depth,
+                fingerprint: request.fingerprint,
+                spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
+                scratch: None,
+                state_keys: None,
+                product_identity_scratch: Vec::new(),
+                fingerprint_key_inputs: 0,
+                meter,
+                max_candidates,
+                #[cfg(feature = "engine-probe")]
+                probe: None,
+                cancel,
+                retained,
+                nodes: Vec::new(),
+                reconstructions: Vec::new(),
+                canonical: Vec::new(),
+                atom_readings: BTreeMap::new(),
+                known: SeenSet::new(),
+                uncounted_edges: Vec::new(),
+                enabled: BTreeMap::new(),
+                queue: Frontier::new(request.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
+                edges: 0,
+                stutter_edges: 0,
+                horizon_cut: false,
+                first_bad: None,
+                deferred_local: BTreeMap::new(),
+                shared_names: BTreeSet::new(),
+                monitor: Monitor::bad_prefix(automaton, max_automaton_states)
+                    .map_err(|_| fault("a-safety-item-has-a-safety-automaton"))?,
+                group: plan.group.clone(),
+                constraint: reductions.constraint.as_deref(),
+                boundary: 0,
+                chooser: ample.as_ref().map(|ample| ample as &dyn Chooser<_, _>),
+                memory_bound: None,
+                bound_limited: BTreeSet::new(),
+                message_bound: None,
+                message_bound_limited: BTreeSet::new(),
+                instance_bound: None,
+                instance_limited: BTreeSet::new(),
+            };
+            let explored = run.explore();
+            total = sum(total, run.stats());
+            fingerprint_key_inputs =
+                fingerprint_key_inputs.saturating_add(run.fingerprint_key_inputs);
+            match explored {
+                Ok(()) => {
+                    boundary = boundary.saturating_add(run.boundary);
+                    horizon |= run.horizon_cut;
+                    if symmetric {
+                        applied.push(AppliedReduction::Symmetry {
+                            groups: group.classes.clone(),
+                            orbit: plan.orbit,
+                            stabiliser: plan.group.classes,
+                        });
                     }
-                    Err(Halt::Finish(Finish::Undecided(cause))) => {
-                        Ok(ModelCheckOutcome::Undecided {
+                }
+                Err(Halt::Refusal(refusal)) => return Err(refusal),
+                // A refutation this plan found within its budget wins over an
+                // undecided successor, a bound or a limit that ended the search
+                // after it; only a cancellation overrides it (ADR-023 HV-8).
+                Err(Halt::Finish(ref finish))
+                    if finish.yields_to_refutation()
+                        && run.first_bad.is_some()
+                        && !run.has_unresolved_local_access() =>
+                {
+                    let Some((_, violation)) = run.first_bad.take() else {
+                        return Err(fault("a-found-refutation-is-held"));
+                    };
+                    let Violation { kind, at, binding } = *violation;
+                    return match run.model_counterexample(kind, at, binding) {
+                        Ok(counterexample) => Ok(ModelCheckOutcome::Violated {
+                            counterexample: Box::new(counterexample),
+                            stats: total,
+                        }),
+                        Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                            Ok(ModelCheckOutcome::Stopped {
+                                cause,
+                                limit,
+                                stats: total,
+                            })
+                        }
+                        Err(Halt::Finish(Finish::Undecided(cause))) => {
+                            Ok(ModelCheckOutcome::Undecided {
+                                cause,
+                                stats: total,
+                            })
+                        }
+                        Err(Halt::Finish(Finish::Memory(cause))) => Ok(ModelCheckOutcome::Memory {
                             cause,
                             stats: total,
-                        })
-                    }
-                    Err(Halt::Finish(Finish::Memory(cause))) => Ok(ModelCheckOutcome::Memory {
+                        }),
+                        Err(Halt::Finish(Finish::Violated(_))) => {
+                            Err(fault("a-concretised-path-ends-once"))
+                        }
+                        Err(Halt::Refusal(refusal)) => Err(refusal),
+                    };
+                }
+                Err(Halt::Finish(Finish::Undecided(cause))) => {
+                    return Ok(ModelCheckOutcome::Undecided {
                         cause,
                         stats: total,
-                    }),
-                    Err(Halt::Finish(Finish::Violated(_))) => {
-                        Err(fault("a-concretised-path-ends-once"))
-                    }
-                    Err(Halt::Refusal(refusal)) => Err(refusal),
-                };
+                    });
+                }
+                Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                    return Ok(ModelCheckOutcome::Stopped {
+                        cause,
+                        limit,
+                        stats: total,
+                    });
+                }
+                Err(Halt::Finish(Finish::Memory(cause))) => {
+                    return Ok(ModelCheckOutcome::Memory {
+                        cause,
+                        stats: total,
+                    });
+                }
+                Err(Halt::Finish(Finish::Violated(violation))) => {
+                    let Violation { kind, at, binding } = *violation;
+                    // FR-161 "Length and limits": a stop while concretising
+                    // settles V-7.
+                    return match run.model_counterexample(kind, at, binding) {
+                        Ok(counterexample) => Ok(ModelCheckOutcome::Violated {
+                            counterexample: Box::new(counterexample),
+                            stats: total,
+                        }),
+                        Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                            Ok(ModelCheckOutcome::Stopped {
+                                cause,
+                                limit,
+                                stats: total,
+                            })
+                        }
+                        Err(Halt::Finish(Finish::Undecided(cause))) => {
+                            Ok(ModelCheckOutcome::Undecided {
+                                cause,
+                                stats: total,
+                            })
+                        }
+                        Err(Halt::Finish(Finish::Memory(cause))) => Ok(ModelCheckOutcome::Memory {
+                            cause,
+                            stats: total,
+                        }),
+                        Err(Halt::Finish(Finish::Violated(_))) => {
+                            Err(fault("a-concretised-path-ends-once"))
+                        }
+                        Err(Halt::Refusal(refusal)) => Err(refusal),
+                    };
+                }
             }
         }
-    }
-    if reductions.partial_order {
-        applied.push(AppliedReduction::PartialOrder {
-            proviso: Proviso::BreadthFirstRevisit,
-        });
-    }
-    let max_depth = widen(request.max_depth.unwrap_or(0));
-    Ok(if boundary > 0 {
-        ModelCheckOutcome::Reduction {
-            cause: ReductionCause::ConstraintReached {
-                boundary_states: widen(boundary),
-            },
-            stats: total,
+        if reductions.partial_order {
+            applied.push(AppliedReduction::PartialOrder {
+                proviso: Proviso::BreadthFirstRevisit,
+            });
         }
-    } else if horizon && reductions.partial_order {
-        // ADR-021 RV-5: a reduced graph does not keep short counterexamples
-        // short, so a partial-order run to the horizon proves no bound.
-        ModelCheckOutcome::Reduction {
-            cause: ReductionCause::Horizon { max_depth },
-            stats: total,
-        }
-    } else if horizon {
-        ModelCheckOutcome::BoundReached {
-            depth: max_depth,
-            stats: total,
-        }
-    } else {
-        ModelCheckOutcome::HoldsReduced {
-            reductions: applied,
-            stats: total,
-        }
+        let max_depth = widen(request.max_depth.unwrap_or(0));
+        Ok(if boundary > 0 {
+            ModelCheckOutcome::Reduction {
+                cause: ReductionCause::ConstraintReached {
+                    boundary_states: widen(boundary),
+                },
+                stats: total,
+            }
+        } else if horizon && reductions.partial_order {
+            // ADR-021 RV-5: a reduced graph does not keep short counterexamples
+            // short, so a partial-order run to the horizon proves no bound.
+            ModelCheckOutcome::Reduction {
+                cause: ReductionCause::Horizon { max_depth },
+                stats: total,
+            }
+        } else if horizon {
+            ModelCheckOutcome::BoundReached {
+                depth: max_depth,
+                stats: total,
+            }
+        } else if let Some(options) = request.fingerprint {
+            ModelCheckOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs,
+                stats: total,
+            }
+        } else {
+            ModelCheckOutcome::HoldsReduced {
+                reductions: applied,
+                stats: total,
+            }
+        })
+    })();
+    outcome.map(|outcome| ModelCheckRun {
+        outcome,
+        system: Some(system),
     })
 }
 
 /// The ample-set choice and the enforcing expansion of a partial-order run
 /// (FR-156, FR-155 "Read enforcement"), read by [`Run`] through [`Chooser`].
 trait Chooser<State, Transition> {
-    /// `state`'s expansion, holding every step to its footprint.
-    fn expand(
-        &self,
-        state: &State,
-    ) -> Result<Expansion<Transition, State, ModelFinding>, ExpansionStop>;
-
     /// Expand a BFS batch without sharing coordinator state. Implementors
     /// may parallelize their pure system expansion and return results in the
     /// supplied state order.
@@ -1864,6 +2617,12 @@ trait Chooser<State, Transition> {
         fresh: &dyn Fn(&Transition) -> bool,
     ) -> Result<Vec<Transition>, ExpansionStop>;
 }
+
+type IndexedExpansion<Transition, State> = (
+    usize,
+    State,
+    Result<(Expansion<Transition, State, ModelFinding>, Cut), ExpansionStop>,
+);
 
 /// Map one bounded BFS batch on scoped threads, returning outcomes in input
 /// order even when a later state finishes first.
@@ -1910,7 +2669,7 @@ fn take_worker_test_stop_merge() -> Option<usize> {
     WORKER_TEST_STOP_MERGE.with(Cell::take)
 }
 
-fn parallel_map<State, Output>(
+pub(super) fn parallel_map<State, Output>(
     states: Vec<State>,
     workers: usize,
     expand: impl Fn(&State) -> Output + Sync,
@@ -1941,39 +2700,40 @@ where
             let expand = &expand;
             #[cfg(test)]
             let hook = hook.clone();
-            #[cfg(test)]
-            let batch = batch;
             threads.push(scope.spawn(move || loop {
-                    let Some((position, state)) = queue
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .pop_front()
-                    else {
-                        break;
-                    };
-                    #[cfg(test)]
-                    if let (Some(hook), Some(batch)) = (&hook, batch) {
-                        let active = hook.active_workers.fetch_add(1, Ordering::Relaxed) + 1;
-                        hook.peak_workers.fetch_max(active, Ordering::Relaxed);
-                        if hook.delay_first_job && position == 0 {
-                            std::thread::sleep(std::time::Duration::from_millis(20));
-                        }
-                        let output = expand(&state);
-                        outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[position] =
-                            Some(output);
-                        hook.completed
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .entry(batch)
-                            .or_default()
-                            .push(position);
-                        hook.active_workers.fetch_sub(1, Ordering::Relaxed);
-                        continue;
+                let Some((position, state)) = queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pop_front()
+                else {
+                    break;
+                };
+                #[cfg(test)]
+                if let (Some(hook), Some(batch)) = (&hook, batch) {
+                    let active = hook.active_workers.fetch_add(1, Ordering::Relaxed) + 1;
+                    hook.peak_workers.fetch_max(active, Ordering::Relaxed);
+                    if hook.delay_first_job && position == 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
                     }
                     let output = expand(&state);
-                    outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[position] =
+                    outputs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)[position] =
                         Some(output);
-                }));
+                    hook.completed
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .entry(batch)
+                        .or_default()
+                        .push(position);
+                    hook.active_workers.fetch_sub(1, Ordering::Relaxed);
+                    continue;
+                }
+                let output = expand(&state);
+                outputs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)[position] = Some(output);
+            }));
         }
         for thread in threads {
             if let Err(panic) = thread.join() {
@@ -1996,13 +2756,6 @@ struct ModelAmple<'r, 'a> {
 }
 
 impl Chooser<ModelSimState, ModelTransition> for ModelAmple<'_, '_> {
-    fn expand(
-        &self,
-        state: &ModelSimState,
-    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
-        self.system.successors_enforced(state)
-    }
-
     fn expand_batch(
         &self,
         states: Vec<ModelSimState>,
@@ -2079,6 +2832,19 @@ pub(super) enum Admitted {
     Settled(ModelCheckOutcome),
 }
 
+/// The stats of a run settled during initial admission: the model initial
+/// states generated so far are the ones admitted before the budget refused.
+#[implements("FR-126-AC-26")]
+fn initial_admission_stats(system: &ModelSystem<'_>) -> RunStats {
+    #[cfg(not(feature = "test-support"))]
+    let _ = system;
+    RunStats {
+        #[cfg(feature = "test-support")]
+        generated_model_initial_states: system.generated_model_initial_states(),
+        ..RunStats::default()
+    }
+}
+
 /// FR-159's pre-check over `system`, in its order: (a) the preservation
 /// table, (b) admission of the symmetry declarations and closure of the
 /// initial states under their group, (c) the reductions the system offers,
@@ -2088,6 +2854,7 @@ pub(super) enum Admitted {
 ///
 /// [`ModelCheckRefusal`] for a malformed declaration, an unknown
 /// constraint, or an identity with no canonical encoding.
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
 pub(super) fn precheck(
     reductions: &Reductions,
     item: &ModelCheckItem<'_>,
@@ -2096,19 +2863,9 @@ pub(super) fn precheck(
 ) -> Result<Admitted, ModelCheckRefusal> {
     let form = TableForm::of(item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
     if let Some(reduction) = reduce::not_preserving(reductions, form) {
-        let form = match item {
-            ModelCheckItem::Clause { clause, .. } => clause
-                .property_form()
-                .ok_or_else(|| fault("a-decided-clause-has-a-form"))?,
-            ModelCheckItem::DeadlockFreedom
-            | ModelCheckItem::RaceFreedom
-            | ModelCheckItem::Invariant { .. }
-            | ModelCheckItem::LoopInvariant { .. }
-            | ModelCheckItem::LoopTermination { .. } => PropertyForm::ReachableInvariant,
-        };
         return Ok(Admitted::Settled(settled(ReductionCause::NotPreserving {
             reduction,
-            form,
+            form: form.property_form(),
         })));
     }
     let group = reduce::admit(system, &reductions.symmetry).map_err(ModelCheckRefusal::Symmetry)?;
@@ -2121,7 +2878,7 @@ pub(super) fn precheck(
                     limit: ModelCheckLimit::MaxStates,
                     value: widen(max_states),
                 }),
-                stats: RunStats::default(),
+                stats: initial_admission_stats(system),
             }));
         }
         Err(reduce::ClosureRefusal::Stopped(stop)) => {
@@ -2130,12 +2887,14 @@ pub(super) fn precheck(
             return Ok(Admitted::Settled(ModelCheckOutcome::Stopped {
                 cause,
                 limit,
-                stats: RunStats::default(),
+                stats: initial_admission_stats(system),
             }));
         }
         Err(reduce::ClosureRefusal::Encoding(refusal)) => return Err(refusal.into()),
         Err(reduce::ClosureRefusal::Initial(_)) => {
-            return Err(fault("model-initial-admission-has-no-protocol-construction-fault"));
+            return Err(fault(
+                "model-initial-admission-has-no-protocol-construction-fault",
+            ));
         }
         Err(reduce::ClosureRefusal::Unordered) => {
             return Err(fault("a-permuted-collection-is-ordered"));
@@ -2157,10 +2916,33 @@ pub(super) fn precheck(
     Ok(Admitted::Group(group))
 }
 
+/// FR-125: the `over` instances of a clause, from `ModelSystem::claim_bindings`.
+/// A subject with no initial state or no instance is the typed
+/// [`ClaimBindings::Empty`]; the run settles it as `NoInitialState` or
+/// `NoInstance` at its own point in FR-125-AC-13's order, after the
+/// refusals and the cancellation that precede it.
+pub(super) fn claim_bindings(
+    system: &ModelSystem<'_>,
+    over: &filament_exact::ValueType,
+) -> Result<ClaimBindings, ModelCheckRefusal> {
+    system.claim_bindings(over).map_err(not_simulated)
+}
+
+/// The undecided cause of a claim with no instance (FR-125-AC-13).
+pub(super) fn empty_cause(empty: EmptyClaim) -> UndecidedCause {
+    match empty {
+        EmptyClaim::NoInitialState => UndecidedCause::NoInitialState,
+        EmptyClaim::NoInstance => UndecidedCause::NoInstance,
+    }
+}
+
 /// FR-336 and FR-125: an unbounded root, or an admitting population with no
 /// universe, is `RequiresBound`; a stopped classification is `Extent`.
 pub(super) fn not_simulated(refusal: NotSimulated) -> ModelCheckRefusal {
     match refusal {
+        NotSimulated::ConflictingIdentity(conflict) => {
+            ModelCheckRefusal::Admission(Box::new(conflict.admission_failure()))
+        }
         NotSimulated::RequiresBound(roots) => ModelCheckRefusal::RequiresBound(roots),
         NotSimulated::UnboundCapacity(names) => ModelCheckRefusal::UnboundCapacity(names),
         NotSimulated::Extent(failure) => ModelCheckRefusal::Extent(Box::new(failure)),
@@ -2210,9 +2992,10 @@ fn prepare(
             return Err(ModelCheckRefusal::FormNotDecided { form });
         }
     };
+    let evaluator_clause = clause.evaluator_view();
     let automaton = match counting {
-        Counting::Every => translate(clause, max_automaton_states),
-        Counting::ByKind => translate_counted(clause, max_automaton_states),
+        Counting::Every => translate(&evaluator_clause, max_automaton_states),
+        Counting::ByKind => translate_counted(&evaluator_clause, max_automaton_states),
     }
     .map_err(ModelCheckRefusal::Translation)?;
     if automaton.kind() == AutomatonKind::Liveness {
@@ -2233,27 +3016,28 @@ fn prepare(
     // before the run settles `Holds` (`zero_progress`), so its certificate is
     // one the checker accepts only when that search finds none.
     let monitored = form == Some(PropertyForm::Safety)
-        && invariant_atom(clause).is_none()
-        && is_safety_translated(clause);
+        && invariant_atom(&evaluator_clause).is_none()
+        && is_safety_translated(&evaluator_clause);
     let certified = (!guarded
         && form == Some(PropertyForm::ReachableInvariant)
         && clause.profile() == TemporalProfile::InfiniteTrace)
-        || (closure_shape(clause).is_some() && (!each || counting == Counting::Every))
+        || (closure_shape(&evaluator_clause).is_some() && (!each || counting == Counting::Every))
         || monitored;
     let last_read = match clause.activation() {
         Activation::Origin if bounded => clause.horizon(),
-        Activation::Origin => closure_shape(clause).map(|(_, upper, _)| upper),
+        Activation::Origin => closure_shape(&evaluator_clause).map(|(_, upper, _)| upper),
         Activation::Each { .. } => None,
     };
     let prepared = Item::Clause {
         bindings: Vec::new(),
         letters,
         fairness: clause.fairness().to_vec(),
-        protocol_fairness: clause
-            .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
+        protocol_fairness: evaluator_clause.protocol_fairness().to_vec(),
+        atoms: automaton
+            .atoms()
+            .iter()
+            .map(|atom| FormulaNodeId::from_arena_index(atom.index()))
             .collect(),
-        atoms: automaton.atoms().to_vec(),
         when: automaton.when(),
         captured: clause.capture_site(),
         live: automaton.live(),
@@ -2352,7 +3136,7 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
     }
 }
 
-struct Run<'r, S: SubjectSystem> {
+struct Run<'r, S: SubjectSystem + RetainedTransitionSystem> {
     system: &'r S,
     /// The item's fairness set over the subject, which every counterexample
     /// carries: empty for the deadlock-freedom item (FR-123, FR-212).
@@ -2364,16 +3148,32 @@ struct Run<'r, S: SubjectSystem> {
     workers: usize,
     limits: ModelCheckLimits,
     max_depth: Option<usize>,
+    fingerprint: Option<FingerprintOptions>,
+    spill_memory_ceiling_bytes: Option<u64>,
+    scratch: Option<Scratch>,
+    state_keys: Option<StateKeyStore>,
+    /// Reused exact product-key buffer for spill lookups over large keys.
+    product_identity_scratch: Vec<u8>,
+    fingerprint_key_inputs: u64,
     meter: filament_exact::ScalarLimits,
     max_candidates: u64,
+    #[cfg(feature = "engine-probe")]
+    probe: Option<&'r super::probe::ModelCheckProbe>,
     cancel: &'r Cancel,
+    /// The item's allowance for the states this run stores.
+    retained: &'r Budget,
     nodes: Vec<Node<S::State, S::TransitionId>>,
+    /// Compact state snapshots used to restore spill-mode nodes without
+    /// replaying and caching their entire ancestor expansions.
+    reconstructions: Vec<Option<S::Reconstruction>>,
     /// For each node, each instance's canonical bounded state after reading
     /// its position; empty unless the item has canonical translations.
     canonical: Vec<Vec<BoundedState>>,
+    /// Atom values already read, by model state and instance.
+    atom_readings: AtomReadings,
     /// Each product state's index by its key: the model state's key bytes
     /// and the monitor state of each instance.
-    known: BTreeMap<ProductKey, usize>,
+    known: SeenSet,
     /// The product edges taken on a step that does not count for interval
     /// distance (ADR-027 PB-3), by node, kept only for a claim that reads
     /// the distinction.
@@ -2383,7 +3183,7 @@ struct Run<'r, S: SubjectSystem> {
     /// charged expansion (FR-212). A reduced run (`chooser`) keeps none: its
     /// expansion is a subset, and the search expands those nodes in full.
     enabled: BTreeMap<usize, Vec<S::TransitionId>>,
-    queue: VecDeque<usize>,
+    queue: Frontier,
     edges: usize,
     /// The terminal stutter edges among `edges`.
     stutter_edges: usize,
@@ -2413,18 +3213,22 @@ struct Run<'r, S: SubjectSystem> {
     /// The distinct model states, by state key, whose expansion cut a step at
     /// the memory bound (ADR-025 MB-3); a model state read under several
     /// monitor states counts once.
-    bound_limited: BTreeSet<StateKey>,
+    bound_limited: BTreeSet<Vec<u8>>,
     /// The protocol-channel bound and states where a send reached it.
     message_bound: Option<MemoryBound>,
-    message_bound_limited: BTreeSet<StateKey>,
+    message_bound_limited: BTreeSet<Vec<u8>>,
     /// The instance bound the subject's `activation on each` runs under
     /// (ADR-027 AE-4); `None` for a subject with none.
     instance_bound: Option<InstanceBound>,
     /// The distinct model states, by state key, left with an `activate` step
     /// unexpanded at the instance bound (ADR-027 AE-4); a model state read
     /// under several monitor states counts once.
-    instance_limited: BTreeSet<StateKey>,
+    instance_limited: BTreeSet<Vec<u8>>,
 }
+
+/// Exact spill restores sparse frontier checkpoints and replays fewer than
+/// this many parent edges for the intervening nodes.
+const EXACT_SPILL_RECONSTRUCTION_DEPTH: usize = 8;
 
 struct DeferredLocalAccess {
     names: BTreeSet<Location>,
@@ -2433,18 +3237,22 @@ struct DeferredLocalAccess {
 
 impl<S> Run<'_, S>
 where
-    S: SubjectSystem + Sync,
+    S: SubjectSystem + RetainedTransitionSystem + Sync,
     S::State: Send,
     S::TransitionId: Send,
 {
     #[cfg(test)]
-    fn snapshot_worker_frontier(&self, active: usize) {
+    fn snapshot_worker_frontier(&mut self, active: usize) {
+        let pending = self
+            .queue
+            .peek_front(usize::MAX)
+            .expect("test frontier reads successfully");
         let frontier = std::iter::once(active)
-            .chain(self.queue.iter().copied())
+            .chain(pending)
             .filter_map(|index| {
                 self.nodes
                     .get(index)
-                    .map(|node| node.key.as_bytes().to_vec())
+                    .and_then(|node| node.identity.memory().map(<[u8]>::to_vec))
             })
             .collect();
         WORKER_TEST_FRONTIER.with(|slot| *slot.borrow_mut() = frontier);
@@ -2456,19 +3264,16 @@ where
     fn expand_batch(
         &self,
         positions: &[usize],
-    ) -> Vec<(
-        usize,
-        Result<(Expansion<S::TransitionId, S::State, ModelFinding>, Cut), ExpansionStop>,
-    )>
+    ) -> Step<Vec<IndexedExpansion<S::TransitionId, S::State>>>
     where
         ModelFinding: Send,
     {
         let system = self.system;
         let chooser = self.chooser;
-        let states: Vec<_> = positions
-            .iter()
-            .map(|&position| (position, self.nodes[position].state.clone()))
-            .collect();
+        let mut states = Vec::with_capacity(positions.len());
+        for &position in positions {
+            states.push((position, self.state_at(position)?));
+        }
         let outcomes = match chooser {
             Some(chooser) => chooser
                 .expand_batch(
@@ -2484,11 +3289,123 @@ where
                 |state| system.successors_bounded(state),
             ),
         };
-        states
+        Ok(states
             .into_iter()
             .zip(outcomes)
-            .map(|((position, _), result)| (position, result))
-            .collect()
+            .map(|((position, state), result)| {
+                #[cfg(test)]
+                let result = super::scripted::apply(system.atom_state(&state).as_ref(), result);
+                (position, state, result)
+            })
+            .collect())
+    }
+
+    /// Recover an expanded product node's model payload from its canonical
+    /// first-parent path. The cached copy is used only while the node is on
+    /// the BFS frontier.
+    #[implements("FR-126-AC-27", "FR-126-AC-33")]
+    fn state_at(&self, index: usize) -> Step<S::State> {
+        let Some(node) = self.nodes.get(index) else {
+            return Err(fault("a-parent-path-names-a-node").into());
+        };
+        if let Some(Some(reconstruction)) = self.reconstructions.get(index) {
+            return self
+                .system
+                .restore(reconstruction)
+                .map_err(|error| -> Halt {
+                    error
+                        .model_refusal(
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .into()
+                });
+        }
+        if let Some(state) = &node.state {
+            return Ok(state.as_ref().clone());
+        }
+
+        let mut path = Vec::new();
+        let mut root = index;
+        while self.reconstructions.get(root).is_none_or(Option::is_none)
+            && self.nodes[root].state.is_none()
+        {
+            let Some((parent, transition)) = &self.nodes[root].parent else {
+                break;
+            };
+            path.push((root, transition.clone()));
+            root = *parent;
+        }
+        let mut state = if let Some(Some(reconstruction)) = self.reconstructions.get(root) {
+            self.system
+                .restore(reconstruction)
+                .map_err(|error| -> Halt {
+                    error
+                        .model_refusal(
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .into()
+                })?
+        } else if let Some(state) = self.nodes[root].state.as_ref() {
+            state.as_ref().clone()
+        } else {
+            let initial = self
+                .system
+                .initial_for_check_with_symmetry(self.limits.limits.max_states, &self.group)
+                .nth(self.nodes[root].initial_index)
+                .ok_or_else(|| fault("a-root-index-names-an-initial-state"))?
+                .map_err(|error| -> Halt {
+                    match error {
+                        InitialStateRefusal::OverBudget(limit) => {
+                            Self::stopped(ModelCheckLimit::MaxStates, widen(limit)).into()
+                        }
+                        InitialStateRefusal::Construction(refusal) => {
+                            ModelCheckRefusal::Protocol(refusal).into()
+                        }
+                        InitialStateRefusal::Encoding(refusal) => {
+                            ModelCheckRefusal::Encoding(refusal).into()
+                        }
+                        InitialStateRefusal::Expansion(stop) => self.expansion_stop(stop),
+                    }
+                })?;
+            self.canonical(initial)?.0
+        };
+        for (child, step) in path.into_iter().rev() {
+            let transition = match step {
+                ParentStep::Stored(transition) => Some(transition),
+                ParentStep::Stutter => {
+                    state = state.clone();
+                    continue;
+                }
+                ParentStep::Reconstruct { .. } => None,
+            };
+            let target_identity = self.node_identity(child)?;
+            let expansion = self
+                .system
+                .successors_bounded(&state)
+                .map_err(|stop| self.expansion_stop(stop))?
+                .0;
+            let mut successors = Vec::with_capacity(expansion.successors.len());
+            for (candidate, successor) in expansion.successors {
+                if transition
+                    .as_ref()
+                    .is_some_and(|transition| transition != &candidate)
+                {
+                    continue;
+                }
+                let order = self.system.transition_key(&candidate)?;
+                let (canonical, _) = self.canonical(successor)?;
+                let (key, _) = self.system.state_key(&canonical)?;
+                successors.push((order, key, candidate, canonical));
+            }
+            successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+            state = successors
+                .into_iter()
+                .find_map(|(_, key, _, canonical)| {
+                    (self.state_identity(&key) == target_identity).then_some(canonical)
+                })
+                .ok_or_else(|| fault("a-parent-transition-replays-to-its-identity"))?;
+        }
+        Ok(state)
     }
 
     fn record_weak_access_classification(&mut self, findings: &[ModelFinding]) -> Step<()> {
@@ -2551,8 +3468,17 @@ where
             && self.instance_limited.is_empty()
     }
 
+    #[implements("FR-126-AC-26")]
+    #[allow(
+        clippy::needless_update,
+        reason = "fsl-replay may be built with its test-support counts while this crate is not"
+    )]
     fn stats(&self) -> RunStats {
         RunStats {
+            #[cfg(feature = "test-support")]
+            generated_model_initial_states: self.system.generated_model_initial_states(),
+            #[cfg(feature = "test-support")]
+            constructed_protocol_initial_states: self.system.constructed_protocol_initial_states(),
             product_states: widen(self.nodes.len()),
             product_edges: widen(self.edges),
             stutter_edges: widen(self.stutter_edges),
@@ -2561,6 +3487,7 @@ where
             bound_limited: widen(self.bound_limited.len()),
             message_bound_limited: widen(self.message_bound_limited.len()),
             instance_limited: widen(self.instance_limited.len()),
+            ..RunStats::default()
         }
     }
 
@@ -2571,22 +3498,42 @@ where
     /// TP-3 clause, under the key of its monitor's viable configurations.
     /// Sorted by model state then key. With no instance translation (a clause
     /// of another shape) it is empty.
-    fn certificate(&self, instances: &[Instance]) -> Result<ClosureCertificate, ModelCheckRefusal> {
-        let mut states = Vec::with_capacity(self.nodes.len().saturating_mul(instances.len()));
-        for (index, instance) in instances.iter().enumerate() {
-            match &instance.translation {
-                Translation::Safety(translation) => {
-                    let key = translation.key(SafetyState::Carried)?;
-                    states.extend(self.nodes.iter().map(|node| ProductStateRef {
-                        model_state: node.key.clone(),
-                        automaton_state: key.clone(),
-                    }));
-                }
-                Translation::Monitored(translation) => {
-                    for node in &self.nodes {
+    fn certificate(
+        &mut self,
+        instances: &[Instance],
+    ) -> Result<ClosureCertificate, ModelCheckRefusal> {
+        if self.spill_memory_ceiling_bytes.is_some() && instances.len() == 1 {
+            return self.certificate_spilled_single(instances);
+        }
+        if instances.is_empty() {
+            return Ok(ClosureCertificate { states: Vec::new() });
+        }
+        let nodes = std::mem::take(&mut self.nodes);
+        let mut canonical = std::mem::take(&mut self.canonical).into_iter();
+        self.reconstructions.clear();
+        self.reconstructions.shrink_to_fit();
+        let mut states = Vec::with_capacity(nodes.len().saturating_mul(instances.len()));
+        for node in nodes {
+            let canonical_states = canonical.next();
+            // Exact spill reads a canonical model key from disk. Share that
+            // Arc across all of this node's instance product states instead
+            // of allocating the same key once per instance.
+            let model_state = match &node.identity {
+                NodeIdentity::Memory(bytes) => StateKey::from_canonical_bytes(bytes.clone()),
+                NodeIdentity::Spilled { offset, len } => self
+                    .state_keys
+                    .as_ref()
+                    .ok_or_else(|| fault("a-spilled-certificate-has-a-key-store"))?
+                    .reference(*offset, *len)
+                    .map_err(ModelCheckRefusal::SpillStorage)?,
+            };
+            for (instance_index, instance) in instances.iter().enumerate() {
+                let automaton_state = match &instance.translation {
+                    Translation::Safety(translation) => translation.key(SafetyState::Carried)?,
+                    Translation::Monitored(translation) => {
                         let state = node
                             .monitor
-                            .get(index)
+                            .get(instance_index)
                             .ok_or_else(|| fault("a-monitored-node-has-a-monitor-state"))?;
                         let configurations = self
                             .monitor
@@ -2595,33 +3542,138 @@ where
                         if configurations.is_empty() {
                             return Err(fault("a-proved-run-reaches-no-rejecting-state"));
                         }
+                        translation.key(&configurations)?
+                    }
+                    // The producer refuses liveness clauses before instancing;
+                    // only the closure checker builds this variant.
+                    Translation::Liveness(_) => {
+                        return Err(fault("a-producer-run-has-no-liveness-translation"));
+                    }
+                    Translation::Bounded(translation) => {
+                        let canonical_states = canonical_states
+                            .as_ref()
+                            .ok_or_else(|| fault("a-bounded-node-has-a-canonical-state"))?;
+                        let state = canonical_states
+                            .get(instance_index)
+                            .ok_or_else(|| fault("a-bounded-node-has-a-canonical-state"))?;
+                        if state.is_rejecting() {
+                            return Err(fault("a-proved-run-reaches-no-rejecting-state"));
+                        }
+                        translation.key(*state)?
+                    }
+                };
+                states.push(ProductStateRef {
+                    model_state: model_state.clone(),
+                    automaton_state,
+                });
+            }
+        }
+        states.sort();
+        states.dedup();
+        Ok(ClosureCertificate { states })
+    }
+
+    /// Exact spill keeps canonical keys in its scratch key store. Once a clean
+    /// run is complete, read them into the closure certificate in bounded
+    /// batches while releasing node storage.
+    #[implements("FR-126-AC-34")]
+    fn certificate_spilled_single(
+        &mut self,
+        instances: &[Instance],
+    ) -> Result<ClosureCertificate, ModelCheckRefusal> {
+        let instance = instances
+            .first()
+            .ok_or_else(|| fault("a-spilled-certificate-has-an-instance"))?;
+        if instances.len() != 1 {
+            return Err(fault("a-spilled-single-certificate-has-one-instance"));
+        }
+        const BATCH: usize = 512;
+        let mut states = Vec::with_capacity(self.nodes.len());
+        match &instance.translation {
+            Translation::Safety(translation) => {
+                let key = translation.key(SafetyState::Carried)?;
+                self.reconstructions.clear();
+                self.reconstructions.shrink_to_fit();
+                let ranges = std::mem::take(&mut self.nodes)
+                    .into_iter()
+                    .map(|node| match node.identity {
+                        NodeIdentity::Spilled { offset, len } => Ok((offset, len)),
+                        NodeIdentity::Memory(_) => {
+                            Err(fault("an-exact-spill-node-has-a-stored-key-range"))
+                        }
+                    })
+                    .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
+                for batch in ranges.chunks(BATCH) {
+                    for &(offset, len) in batch {
+                        let model_state = self
+                            .state_keys
+                            .as_ref()
+                            .ok_or_else(|| fault("a-spilled-certificate-has-a-key-store"))?
+                            .reference(offset, len)
+                            .map_err(ModelCheckRefusal::SpillStorage)?;
                         states.push(ProductStateRef {
-                            model_state: node.key.clone(),
+                            model_state,
+                            automaton_state: key.clone(),
+                        });
+                    }
+                }
+            }
+            Translation::Monitored(translation) => {
+                while !self.nodes.is_empty() {
+                    let batch_start = self.nodes.len().saturating_sub(BATCH);
+                    while self.nodes.len() > batch_start {
+                        let node = self.nodes.pop().expect("node remains in batch");
+                        let state = node
+                            .monitor
+                            .first()
+                            .copied()
+                            .ok_or_else(|| fault("a-monitored-node-has-a-monitor-state"))?;
+                        let configurations = self
+                            .monitor
+                            .configurations(state, translation.max_key_bytes())
+                            .map_err(ModelCheckRefusal::Translation)?;
+                        if configurations.is_empty() {
+                            return Err(fault("a-proved-run-reaches-no-rejecting-state"));
+                        }
+                        states.push(ProductStateRef {
+                            model_state: StateKey::from_canonical_bytes(
+                                self.identity_bytes(&node.identity)?,
+                            ),
                             automaton_state: translation.key(&configurations)?,
                         });
                     }
                 }
-                // The producer refuses liveness clauses before instancing; only
-                // the closure checker builds this variant.
-                Translation::Liveness(_) => {
-                    return Err(fault("a-producer-run-has-no-liveness-translation"));
-                }
-                Translation::Bounded(translation) => {
-                    for (node, canonical) in self.nodes.iter().zip(&self.canonical) {
+            }
+            Translation::Liveness(_) => {
+                return Err(fault("a-producer-run-has-no-liveness-translation"));
+            }
+            Translation::Bounded(translation) => {
+                while !self.nodes.is_empty() {
+                    let batch_start = self.nodes.len().saturating_sub(BATCH);
+                    while self.nodes.len() > batch_start {
+                        let node = self.nodes.pop().expect("node remains in batch");
+                        let canonical = self
+                            .canonical
+                            .pop()
+                            .ok_or_else(|| fault("a-bounded-node-has-a-canonical-state"))?;
                         let state = canonical
-                            .get(index)
+                            .first()
                             .ok_or_else(|| fault("a-bounded-node-has-a-canonical-state"))?;
                         if state.is_rejecting() {
                             return Err(fault("a-proved-run-reaches-no-rejecting-state"));
                         }
                         states.push(ProductStateRef {
-                            model_state: node.key.clone(),
+                            model_state: StateKey::from_canonical_bytes(
+                                self.identity_bytes(&node.identity)?,
+                            ),
                             automaton_state: translation.key(*state)?,
                         });
                     }
                 }
             }
         }
+        self.nodes.shrink_to_fit();
+        self.canonical.shrink_to_fit();
         states.sort();
         states.dedup();
         Ok(ClosureCertificate { states })
@@ -2641,6 +3693,44 @@ where
             IncompleteCause::ResourceExhausted,
             Some(ReachedLimit { limit, value }),
         )
+    }
+
+    /// Retain an atom reading only after charging its key, map nodes, slot
+    /// vector, and owned undefined cause to the run's shared byte budget.
+    #[implements("FR-126-AC-7", "FR-255-AC-40")]
+    fn retain_atom_reading(
+        &mut self,
+        state_key: &[u8],
+        instance: usize,
+        index: usize,
+        atom_count: usize,
+        reading: AtomReading,
+    ) -> Step<AtomReading> {
+        match retain_atom_reading(
+            &mut self.atom_readings,
+            self.retained,
+            state_key,
+            instance,
+            index,
+            atom_count,
+            reading,
+        ) {
+            Ok(reading) => Ok(reading),
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Limit(limit))) => Err(Self::stopped(
+                ModelCheckLimit::AnalysisRetainedBytes,
+                limit.configured_bound(),
+            )
+            .into()),
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Cancelled(source))) => {
+                Err(Finish::Stopped(IncompleteCause::Cancelled { source }, None).into())
+            }
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Accounting(_))) => {
+                Err(fault("a-byte-charge-is-no-kernel-charge").into())
+            }
+            Err(AtomReadingCacheStop::MissingSlot) => {
+                Err(fault("a-clause-atom-has-a-cache-slot").into())
+            }
+        }
     }
 
     fn automaton(error: AutomatonError) -> Halt {
@@ -2668,7 +3758,49 @@ where
     /// An unreduced run's outcome: explore, then settle what it found. Under
     /// the trivial group the path to a violation is already concrete, so no
     /// expansion runs that could stop.
+    #[implements("FR-126-AC-33", "FR-126-AC-34")]
     fn decide(
+        &mut self,
+        instances: &[Instance],
+    ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
+        if self
+            .spill_memory_ceiling_bytes
+            .is_some_and(|ceiling| ceiling < 64)
+        {
+            let ceiling = self.spill_memory_ceiling_bytes.expect("checked above");
+            return Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                limit: Some(ReachedLimit {
+                    limit: ModelCheckLimit::SpillMemoryBytes,
+                    value: ceiling,
+                }),
+                stats: self.stats(),
+            });
+        }
+        let outcome = self.decide_inner(instances);
+        match outcome {
+            Err(refusal) => Err(refusal),
+            Ok(outcome) => {
+                self.cleanup_spill_storage()?;
+                Ok(outcome)
+            }
+        }
+    }
+
+    fn cleanup_spill_storage(&mut self) -> Result<(), ModelCheckRefusal> {
+        self.queue
+            .close()
+            .map_err(ModelCheckRefusal::SpillStorage)?;
+        self.known
+            .close()
+            .map_err(ModelCheckRefusal::SpillStorage)?;
+        if let Some(scratch) = &mut self.scratch {
+            scratch.remove().map_err(ModelCheckRefusal::SpillStorage)?;
+        }
+        Ok(())
+    }
+
+    fn decide_inner(
         &mut self,
         instances: &[Instance],
     ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
@@ -2768,13 +3900,35 @@ where
                 }
             } else if let Some(outcome) = self.zero_progress_outcome()? {
                 outcome
-            } else {
-                ModelCheckOutcome::Holds {
-                    certificate: ProofCertificate::Closure(self.certificate(instances)?),
+            } else if let Some(options) = self.fingerprint {
+                ModelCheckOutcome::FingerprintComplete {
+                    fingerprint_bits: options.bits.get(),
+                    fingerprint_seed: options.seed.bytes(),
+                    fingerprint_key_inputs: self.fingerprint_key_inputs,
                     stats: self.stats(),
+                }
+            } else {
+                let stats = self.stats();
+                let certificate = self.certificate(instances)?;
+                ModelCheckOutcome::Holds {
+                    certificate: ProofCertificate::Closure(certificate),
+                    stats,
                 }
             }),
             Err(Halt::Refusal(refusal)) => Err(refusal),
+            // A refutation the search found within its budget wins over an
+            // undecided successor, a bound or a limit that ended the search
+            // after it; only a cancellation overrides it (ADR-023 HV-8).
+            Err(Halt::Finish(ref finish))
+                if finish.yields_to_refutation()
+                    && self.first_bad.is_some()
+                    && !self.has_unresolved_local_access() =>
+            {
+                let Some((_, violation)) = self.first_bad.take() else {
+                    return Err(fault("a-found-refutation-is-held"));
+                };
+                self.refutation(*violation)
+            }
             Err(Halt::Finish(Finish::Undecided(cause))) => Ok(ModelCheckOutcome::Undecided {
                 cause,
                 stats: self.stats(),
@@ -2810,7 +3964,34 @@ where
         }
     }
 
+    /// The outcome of a refutation the run found: its counterexample, or the
+    /// stop its concretisation ends in.
+    #[implements("FR-126-AC-27", "FR-126-AC-28")]
+    fn refutation(
+        &self,
+        violation: Violation,
+    ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
+        let Violation { kind, at, binding } = violation;
+        let counterexample = match self.counterexample(kind, at, binding) {
+            Ok(counterexample) => counterexample,
+            Err(Halt::Refusal(refusal)) => return Err(refusal),
+            Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                return Ok(ModelCheckOutcome::Stopped {
+                    cause,
+                    limit,
+                    stats: self.stats(),
+                });
+            }
+            Err(Halt::Finish(_)) => return Err(fault("a-concretisation-stops-or-refuses")),
+        };
+        Ok(ModelCheckOutcome::Violated {
+            counterexample: Box::new(counterexample),
+            stats: self.stats(),
+        })
+    }
+
     /// The breadth-first first phase.
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
     fn explore(&mut self) -> Step<()> {
         self.poll()?;
         let start = self.monitor.initial().map_err(Self::automaton)?;
@@ -2822,8 +4003,8 @@ where
             self.limits.limits.max_states,
             |_, state| {
                 let (state, permutation) = self.canonical(state)?;
-                let (key, state_key) = self.system.state_key(&state)?;
-                Ok::<_, Halt>((key, (state_key, state, permutation)))
+                let (key, _) = self.system.state_key(&state)?;
+                Ok::<_, Halt>((key, (state, permutation)))
             },
         )
         .map_err(|refused| match refused {
@@ -2839,24 +4020,23 @@ where
             }
             Refused::Construction(InitialStateRefusal::Encoding(refusal)) => refusal.into(),
             Refused::Construction(InitialStateRefusal::Expansion(stop)) => {
-                self.expansion_stop(stop).into()
+                self.expansion_stop(stop)
             }
             Refused::Keying(halt) => halt,
         })?;
         let before = vec![start; self.item.instance_count()];
-        for (key, index, (state_key, state, permutation)) in initial {
+        for (key, index, (state, permutation)) in initial {
             if self.first_bad.is_some() && !self.has_unresolved_local_access() {
                 break;
             }
             let node = Node {
-                state,
-                key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                state_key,
+                state: Some(Box::new(state)),
+                identity: NodeIdentity::Memory(Vec::new()),
                 depth: 0,
                 distance: 0,
                 parent: None,
                 initial_index: index,
-                monitor: Vec::new(),
+                monitor: SmallVec::new(),
                 permutation,
                 boundary: false,
             };
@@ -2865,21 +4045,38 @@ where
         #[cfg(test)]
         let mut merged_states = 0usize;
         while !self.queue.is_empty() {
-            let batch_positions: Vec<_> = self
+            let batch_positions = self
                 .queue
-                .iter()
-                .take(self.workers.max(1))
-                .copied()
-                .collect();
-            let mut expanded_batch = self.expand_batch(&batch_positions).into_iter();
+                .peek_front(self.workers.max(1))
+                .map_err(ModelCheckRefusal::SpillStorage)?;
+            let mut expanded_batch = self.expand_batch(&batch_positions)?.into_iter();
             for expected in batch_positions {
                 #[cfg(test)]
                 cancel_at_test_merge(self.cancel, merged_states);
-                let (at, expanded) = expanded_batch
+                let (at, state, expanded) = expanded_batch
                     .next()
                     .unwrap_or_else(|| panic!("every queued expansion has a result"));
-                if at != expected || self.queue.pop_front() != Some(at) {
+                let queued = self
+                    .queue
+                    .pop_front()
+                    .map_err(ModelCheckRefusal::SpillStorage)?;
+                if at != expected || queued != Some(at) {
                     return Err(fault("worker-results-preserve-breadth-first-order").into());
+                }
+                if self.spill_memory_ceiling_bytes.is_none() || self.nodes[at].parent.is_some() {
+                    self.nodes[at].state = None;
+                }
+                if self.spill_memory_ceiling_bytes.is_some()
+                    && (self.fingerprint.is_some()
+                        || !self.nodes[at]
+                            .depth
+                            .is_multiple_of(EXACT_SPILL_RECONSTRUCTION_DEPTH))
+                {
+                    // Keep sparse exact-spill checkpoints after expansion so
+                    // descendants can restore from the nearest ancestor;
+                    // other nodes retain only their on-disk identity and
+                    // parent link.
+                    self.reconstructions[at] = None;
                 }
                 #[cfg(test)]
                 {
@@ -2895,7 +4092,7 @@ where
                         return Err(Finish::Violated(violation).into());
                     }
                 }
-                if let Some(violation) = self.system.loop_proof_violation(&self.nodes[at].state) {
+                if let Some(violation) = self.system.loop_proof_violation(&state) {
                     let target = match self.item {
                         Item::LoopInvariant { repeat } => {
                             (repeat, fsl_replay::LoopProofObligation::Invariant)
@@ -2909,7 +4106,7 @@ where
                         return Err(fault("loop-proof-failure-names-requested-repeat").into());
                     }
                     use fsl_eval::simulation::protocol::ProtocolLoopProofFailure as Failure;
-                    let failure = match violation.failure {
+                    let failure = match &violation.failure {
                         Failure::InvariantFalse => fsl_replay::LoopProofFailure::InvariantFalse,
                         Failure::Undefined => fsl_replay::LoopProofFailure::Undefined,
                         Failure::VariantDidNotDecrease => {
@@ -2922,6 +4119,13 @@ where
                             return Err(
                                 Finish::Undecided(UndecidedCause::UndecidedSuccessor).into()
                             );
+                        }
+                        Failure::FamilyIncomplete(cause) => {
+                            return Err(Finish::Stopped(
+                                IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
+                                None,
+                            )
+                            .into());
                         }
                         Failure::EvaluationRefused => {
                             return Err(fault("a-checked-loop-proof-body-does-not-refuse").into());
@@ -2950,7 +4154,7 @@ where
                 self.record_weak_access_classification(&expansion.findings)?;
                 self.contracts(at, &expansion.findings)?;
                 if cut.memory {
-                    self.bound_limited.insert(self.nodes[at].state_key.clone());
+                    self.bound_limited.insert(self.node_identity(at)?);
                     // ADR-025 MB-3: a state whose only enabled steps are cut
                     // stores is a boundary state: never stutter-extended and
                     // never a deadlock.
@@ -2959,8 +4163,7 @@ where
                     }
                 }
                 if cut.messages {
-                    self.message_bound_limited
-                        .insert(self.nodes[at].state_key.clone());
+                    self.message_bound_limited.insert(self.node_identity(at)?);
                     if expansion.successors.is_empty() {
                         continue;
                     }
@@ -2969,15 +4172,14 @@ where
                 // no expanded successor it is a boundary state, as MB-3's is:
                 // never closed, stutter-extended or a deadlock.
                 if cut.instances {
-                    self.instance_limited
-                        .insert(self.nodes[at].state_key.clone());
+                    self.instance_limited.insert(self.node_identity(at)?);
                     if expansion.successors.is_empty() {
                         continue;
                     }
                 }
                 if matches!(self.item, Item::Deadlock) {
-                    let after = self.deadlock_letter(at, &expansion, cut)?;
-                    self.nodes[at].monitor = vec![after];
+                    let after = self.deadlock_letter(at, &state, &expansion, cut)?;
+                    self.nodes[at].monitor = std::iter::once(after).collect();
                 }
                 if self.chooser.is_none()
                     && matches!(
@@ -3006,18 +4208,17 @@ where
                 for (transition, state) in expansion.successors {
                     let order = self.system.transition_key(&transition)?;
                     let (state, permutation) = self.canonical(state)?;
-                    let (key, state_key) = self.system.state_key(&state)?;
-                    steps.push((order, key, state_key, Some(transition), state, permutation));
+                    let (key, _) = self.system.state_key(&state)?;
+                    steps.push((order, key, Some(transition), state, permutation));
                 }
                 steps.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
                 if terminal && self.stutters() {
-                    let (key, state_key) = self.system.state_key(&self.nodes[at].state)?;
+                    let (key, _) = self.system.state_key(&state)?;
                     steps.push((
                         Vec::new(),
                         key,
-                        state_key,
                         None,
-                        self.nodes[at].state.clone(),
+                        state.clone(),
                         Permutation::identity(),
                     ));
                 }
@@ -3027,29 +4228,25 @@ where
                     // A terminal stutter that coalesces with an explored product
                     // state leaves nothing unexplored.
                     let unexplored = match steps.pop() {
-                        Some((_, key, state_key, None, state, permutation)) => {
+                        Some((_, key, None, state, permutation)) => {
                             let node = Node {
-                                state,
-                                key: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                                    key.clone(),
-                                ),
-                                state_key,
+                                state: Some(Box::new(state)),
+                                identity: NodeIdentity::Memory(Vec::new()),
                                 depth: depth.saturating_add(1),
                                 distance: self.distance_after(at, None),
-                                parent: Some((at, None)),
+                                parent: Some((at, ParentStep::Stutter)),
                                 initial_index: self.nodes[at].initial_index,
-                                monitor: Vec::new(),
+                                monitor: SmallVec::new(),
                                 permutation,
                                 boundary: false,
                             };
                             let (after, canonical, bad) = self.advance(&node, &before)?;
-                            bad.is_some()
-                                || !self.known.contains_key(&self.product(
-                                    key,
-                                    after,
-                                    node.distance,
-                                    &canonical,
-                                ))
+                            let product = self.product(key, after, node.distance, &canonical);
+                            let known = self
+                                .known
+                                .get(&product_identity(&product))
+                                .map_err(ModelCheckRefusal::SpillStorage)?;
+                            bad.is_some() || known.is_none()
                         }
                         Some(_) => true,
                         None => false,
@@ -3057,8 +4254,8 @@ where
                     self.horizon_cut |= unexplored;
                     continue;
                 }
-                let mut reads = self.ample(at, &before, &mut steps)?.into_iter();
-                for (_, key, state_key, transition, state, permutation) in steps {
+                let mut reads = self.ample(at, &state, &before, &mut steps)?.into_iter();
+                for (_, key, transition, state, permutation) in steps {
                     if self.edges >= self.limits.limits.max_transitions {
                         return Err(Self::stopped(
                             ModelCheckLimit::MaxTransitions,
@@ -3071,14 +4268,13 @@ where
                         self.stutter_edges += 1;
                     }
                     let node = Node {
-                        state,
-                        key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                        state_key,
+                        state: Some(Box::new(state)),
+                        identity: NodeIdentity::Memory(Vec::new()),
                         depth: depth.saturating_add(1),
                         distance: self.distance_after(at, transition.as_ref()),
-                        parent: Some((at, transition)),
+                        parent: Some((at, transition.into())),
                         initial_index: self.nodes[at].initial_index,
-                        monitor: Vec::new(),
+                        monitor: SmallVec::new(),
                         permutation,
                         boundary: false,
                     };
@@ -3103,6 +4299,7 @@ where
     fn ample(
         &mut self,
         at: usize,
+        state: &S::State,
         before: &[StateId],
         steps: &mut Vec<Successor<S>>,
     ) -> Step<Vec<Option<Reading>>> {
@@ -3110,7 +4307,7 @@ where
             return Ok(vec![None; steps.len()]);
         };
         let mut enabled: Vec<S::TransitionId> = Vec::new();
-        for transition in steps.iter().filter_map(|step| step.3.as_ref()) {
+        for transition in steps.iter().filter_map(|step| step.2.as_ref()) {
             if !enabled.contains(transition) {
                 enabled.push(transition.clone());
             }
@@ -3123,46 +4320,40 @@ where
         let depth = self.nodes[at].depth;
         let mut fresh: Vec<bool> = Vec::with_capacity(steps.len());
         let mut readings: Vec<Reading> = Vec::with_capacity(steps.len());
-        for (_, key, state_key, transition, state, permutation) in steps.iter() {
+        for (_, key, transition, state, permutation) in steps.iter() {
             let node = Node {
-                state: state.clone(),
-                key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                state_key: state_key.clone(),
+                state: Some(Box::new(state.clone())),
+                identity: NodeIdentity::Memory(Vec::new()),
                 depth: depth.saturating_add(1),
                 distance: self.distance_after(at, transition.as_ref()),
-                parent: Some((at, transition.clone())),
+                parent: Some((at, transition.clone().into())),
                 initial_index: self.nodes[at].initial_index,
-                monitor: Vec::new(),
+                monitor: SmallVec::new(),
                 permutation: permutation.clone(),
                 boundary: false,
             };
             let (after, canonical, bad) = self.advance(&node, before)?;
-            fresh.push(
-                bad.is_some()
-                    || !self.known.contains_key(&self.product(
-                        key.clone(),
-                        after.clone(),
-                        node.distance,
-                        &canonical,
-                    )),
-            );
+            let product = self.product(key.clone(), after.clone(), node.distance, &canonical);
+            let known = self
+                .known
+                .get(&product_identity(&product))
+                .map_err(ModelCheckRefusal::SpillStorage)?;
+            fresh.push(bad.is_some() || known.is_none());
             readings.push((after, canonical, bad));
         }
         let reaches_known = |transition: &S::TransitionId| {
             steps
                 .iter()
                 .zip(&fresh)
-                .any(|(step, fresh)| step.3.as_ref() == Some(transition) && !fresh)
+                .any(|(step, fresh)| step.2.as_ref() == Some(transition) && !fresh)
         };
         let chosen = chooser
-            .choose(&self.nodes[at].state, &enabled, &|transition| {
-                !reaches_known(transition)
-            })
+            .choose(state, &enabled, &|transition| !reaches_known(transition))
             .map_err(|stop| self.expansion_stop(stop))?;
         let kept: Vec<bool> = steps
             .iter()
             .map(|step| {
-                step.3
+                step.2
                     .as_ref()
                     .is_none_or(|transition| chosen.contains(transition))
             })
@@ -3217,7 +4408,7 @@ where
         ) {
             return;
         }
-        if let Some((parent, Some(transition))) = &node.parent {
+        if let Some((parent, ParentStep::Stored(transition))) = &node.parent {
             if !self.system.counts_step(transition) {
                 self.uncounted_edges
                     .push((*parent, target, transition.clone()));
@@ -3284,18 +4475,14 @@ where
             let mut vertex_of = BTreeMap::new();
             for node in &touched {
                 self.poll()?;
-                let state = &self
-                    .nodes
-                    .get(*node)
-                    .ok_or_else(|| fault("an-edge-names-a-node"))?
-                    .state;
+                let state = self.state_at(*node)?;
                 let reexpanded;
                 let enabled: Vec<&S::TransitionId> = match self.enabled.get(node) {
                     Some(enabled) => enabled.iter().collect(),
                     None => {
                         reexpanded = self
                             .system
-                            .successors_bounded(state)
+                            .successors_bounded(&state)
                             .map_err(|stop| self.expansion_stop(stop))?
                             .0;
                         reexpanded
@@ -3398,8 +4585,8 @@ where
                 .ok()
                 .and_then(|number| transitions.get(number))
                 .ok_or_else(|| fault("an-edge-names-a-transition"))?;
-            let node = &self.nodes[node_of(edge.target)?];
-            lift.edge(transition, &node.state, &Permutation::identity())
+            let target_state = self.state_at(node_of(edge.target)?)?;
+            lift.edge(transition, &target_state, &Permutation::identity())
                 .map_err(|stop| self.lift_stop(stop))?;
         }
         if lift.loop_key().map_err(|stop| self.lift_stop(stop))? != entry_key {
@@ -3426,6 +4613,32 @@ where
     /// distance decides which later positions it reads, so a state reached
     /// at two distances up to the horizon is two product states; otherwise
     /// the distance is not part of the key.
+    #[implements("FR-126-AC-33")]
+    fn state_identity(&self, key: &[u8]) -> Vec<u8> {
+        self.fingerprint
+            .map_or_else(|| key.to_vec(), |options| fingerprint(options, key))
+    }
+
+    fn identity_bytes(&self, identity: &NodeIdentity) -> Result<Vec<u8>, ModelCheckRefusal> {
+        match identity {
+            NodeIdentity::Memory(bytes) => Ok(bytes.clone()),
+            NodeIdentity::Spilled { offset, len } => self
+                .state_keys
+                .as_ref()
+                .ok_or_else(|| fault("a-spilled-node-has-a-key-store"))?
+                .read(*offset, *len)
+                .map_err(ModelCheckRefusal::SpillStorage),
+        }
+    }
+
+    fn node_identity(&self, index: usize) -> Result<Vec<u8>, ModelCheckRefusal> {
+        let node = self
+            .nodes
+            .get(index)
+            .ok_or_else(|| fault("a-parent-path-names-a-node"))?;
+        self.identity_bytes(&node.identity)
+    }
+
     fn product(
         &self,
         key: Vec<u8>,
@@ -3433,6 +4646,7 @@ where
         distance: usize,
         canonical: &[BoundedState],
     ) -> ProductKey {
+        let key = self.state_identity(&key);
         let reach = match self.item {
             Item::Clause {
                 counting: Counting::ByKind,
@@ -3465,6 +4679,7 @@ where
     /// the monitor, then coalesce it with an existing state of the same key
     /// or add it to the frontier. A state whose letter is undefined or whose
     /// monitor rejects is added as the run's first bad state.
+    #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
     fn create(
         &mut self,
         key: Vec<u8>,
@@ -3472,15 +4687,41 @@ where
         before: &[StateId],
         read: Option<Reading>,
     ) -> Step<()> {
+        let spill_exact_key =
+            self.spill_memory_ceiling_bytes.is_some() && self.fingerprint.is_none();
+        node.identity = NodeIdentity::Memory(if spill_exact_key {
+            Vec::new()
+        } else {
+            self.state_identity(&key)
+        });
+        if self.fingerprint.is_some() {
+            self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
+            #[cfg(feature = "engine-probe")]
+            if let Some(probe) = self.probe {
+                probe.fingerprint_key_input();
+            }
+        }
         let (after, canonical, mut bad) = match read {
             Some(read) => read,
             None => self.advance(&node, before)?,
         };
-        node.monitor = after;
-        let product = self.product(key, node.monitor.clone(), node.distance, &canonical);
-        let target = self.known.get(&product).copied();
+        node.monitor = after.into_iter().collect();
+        let product = self.product(key, node.monitor.to_vec(), node.distance, &canonical);
+        let mut product_identity = std::mem::take(&mut self.product_identity_scratch);
+        product_identity_into(&product, &mut product_identity);
+        let target = self
+            .known
+            .get(&product_identity)
+            .map_err(ModelCheckRefusal::SpillStorage)?;
         self.note_uncounted_edge(&node, target.unwrap_or(self.nodes.len()));
+        if spill_exact_key {
+            if let Some((parent, ParentStep::Stored(transition))) = node.parent.take() {
+                let counted = self.system.counts_step(&transition);
+                node.parent = Some((parent, ParentStep::Reconstruct { counted }));
+            }
+        }
         if bad.is_none() && target.is_some() {
+            self.product_identity_scratch = product_identity;
             return Ok(());
         }
         if self.nodes.len() >= self.limits.limits.max_states {
@@ -3495,7 +4736,12 @@ where
                 let reducer = self
                     .reducer
                     .ok_or_else(|| fault("a-constrained-run-has-a-reducer"))?;
-                match reducer.constraint_value(&node.state, name) {
+                match reducer.constraint_value(
+                    node.state
+                        .as_ref()
+                        .expect("new nodes retain their state while read"),
+                    name,
+                ) {
                     Ok(ConstraintValue::Holds) => {}
                     Ok(ConstraintValue::Boundary) => {
                         node.boundary = true;
@@ -3504,8 +4750,12 @@ where
                     // ADR-021 SC-2: an undefined constraint refutes the item
                     // at this state, which is not a boundary state.
                     Ok(ConstraintValue::Undefined { cause, .. }) => {
-                        let site =
-                            Self::site(&node, UndefinedLocus::Constraint(name.to_owned()), None);
+                        let site = self.site(
+                            &node,
+                            None,
+                            UndefinedLocus::Constraint(name.to_owned()),
+                            None,
+                        )?;
                         bad = Some((
                             CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                                 site,
@@ -3514,14 +4764,85 @@ where
                             0,
                         ));
                     }
+                    Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                        return Err(Finish::Stopped(
+                            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                            None,
+                        )
+                        .into());
+                    }
                     Err(stop) => return Err(self.expansion_stop(stop)),
                 }
             }
         }
+        if spill_exact_key {
+            if self.scratch.is_none() {
+                self.scratch =
+                    Some(Scratch::create("seen-set").map_err(ModelCheckRefusal::SpillStorage)?);
+            }
+            if self.state_keys.is_none() {
+                self.state_keys = Some(
+                    self.scratch
+                        .as_ref()
+                        .expect("scratch is created above")
+                        .create_state_key_store()
+                        .map_err(ModelCheckRefusal::SpillStorage)?,
+                );
+            }
+            let (offset, len) = self
+                .state_keys
+                .as_mut()
+                .expect("state-key store is created above")
+                .append(&product.0)
+                .map_err(ModelCheckRefusal::SpillStorage)?;
+            node.identity = NodeIdentity::Spilled { offset, len };
+        }
+        // Exact spill reconstructs frontier states from their parent path.
+        // Retaining a reconstruction for every queued node duplicates a
+        // substantial portion of the frontier in RAM and defeats the spill
+        // ceiling on wide BFS layers.
+        let reconstruction = if self.spill_memory_ceiling_bytes.is_some()
+            && self.fingerprint.is_none()
+            && node.parent.is_some()
+            && node.depth % EXACT_SPILL_RECONSTRUCTION_DEPTH == 0
+        {
+            let state = node
+                .state
+                .as_deref()
+                .ok_or_else(|| fault("a-spilled-node-has-a-live-state-to-snapshot"))?;
+            Some(self.system.reconstruction(state).map_err(|error| {
+                super::graph::StateRebuildError::Encoding(error).model_refusal(
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+            })?)
+        } else {
+            None
+        };
+        if self.spill_memory_ceiling_bytes.is_some()
+            && self.fingerprint.is_none()
+            && node.parent.is_some()
+        {
+            node.state = None;
+        }
+        self.retain(&product, &product_identity, &node, &canonical)?;
+        #[cfg(feature = "engine-probe")]
+        if let Some(probe) = self.probe {
+            probe.product_state();
+            if let Some(identity) = node.identity.memory() {
+                probe.model_key(identity);
+            } else {
+                probe.model_key(&product.0);
+            }
+        }
         let at = self.nodes.len();
         self.nodes.push(node);
-        self.canonical.push(canonical);
-        self.queue.push_back(at);
+        self.reconstructions.push(reconstruction);
+        if matches!(self.item, Item::Clause { canonical, .. } if !canonical.is_empty()) {
+            self.canonical.push(canonical);
+        }
+        self.queue
+            .push_back(at, &mut self.scratch)
+            .map_err(ModelCheckRefusal::SpillStorage)?;
         match bad {
             Some((kind, instance)) => {
                 let binding = self.binding_of(instance);
@@ -3530,10 +4851,66 @@ where
                 }
             }
             None => {
-                self.known.insert(product, at);
+                self.known
+                    .insert(
+                        &product_identity,
+                        at,
+                        self.spill_memory_ceiling_bytes.map(|bytes| bytes / 64),
+                        &mut self.scratch,
+                    )
+                    .map_err(ModelCheckRefusal::SpillStorage)?;
             }
         }
+        self.product_identity_scratch = product_identity;
         Ok(())
+    }
+
+    /// Charge the bytes of a state about to be stored (FR-255 "Retained
+    /// bytes"): the fixed overhead of an EN-1 state, then the buffers the
+    /// stored node and its coalescing entry own.
+    #[implements("FR-255-AC-40")]
+    fn retain(
+        &self,
+        (_, monitor, _, canonical_key): &ProductKey,
+        product_identity: &[u8],
+        node: &Node<S::State, S::TransitionId>,
+        canonical: &[BoundedState],
+    ) -> Step<()> {
+        let sequence = |len: usize, element: usize| widen(len).saturating_mul(widen(element));
+        let bytes = [
+            // The node's state identity and its composite coalescing key.
+            sequence(node.identity.resident_len(), 1),
+            sequence(product_identity.len(), 1),
+            sequence(node.monitor.len() + monitor.len(), size_of::<StateId>()),
+            sequence(
+                canonical.len() + canonical_key.len(),
+                size_of::<BoundedState>(),
+            ),
+        ]
+        .into_iter()
+        .fold(EN1_STATE_OVERHEAD_BYTES, u64::saturating_add);
+        #[cfg(feature = "engine-probe")]
+        if let Some(probe) = self.probe {
+            probe.stored_state_bytes(bytes);
+            probe.stored_identity_bytes(
+                sequence(node.identity.resident_len(), 1)
+                    .saturating_add(sequence(product_identity.len(), 1)),
+            );
+        }
+        match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
+            Ok(()) => Ok(()),
+            Err(BudgetStop::Limit(limit)) => Err(Self::stopped(
+                ModelCheckLimit::AnalysisRetainedBytes,
+                limit.configured_bound(),
+            )
+            .into()),
+            Err(BudgetStop::Cancelled(source)) => {
+                Err(Finish::Stopped(IncompleteCause::Cancelled { source }, None).into())
+            }
+            Err(BudgetStop::Accounting(_)) => {
+                Err(fault("a-byte-charge-is-no-kernel-charge").into())
+            }
+        }
     }
 
     /// Each instance's monitor state after reading `node`'s position from
@@ -3556,19 +4933,23 @@ where
         }
         if matches!(self.item, Item::Race) {
             let bad = match &node.parent {
-                Some((parent, Some(transition))) => match transition.race() {
+                Some((parent, ParentStep::Stored(transition))) => match transition.race() {
                     Some(race) => Some((self.race_found(race, *parent, node.depth)?, 0)),
                     None => None,
                 },
-                Some((_, None)) | None => None,
+                Some((_, ParentStep::Stutter)) | None => None,
+                Some((_, ParentStep::Reconstruct { .. })) => {
+                    return Err(fault("race-search-retains-parent-transitions").into());
+                }
             };
             return Ok((before.to_vec(), Vec::new(), bad));
         }
         let counted = match &node.parent {
-            Some((_, Some(transition))) => self.system.counts_step(transition),
+            Some((_, ParentStep::Stored(transition))) => self.system.counts_step(transition),
+            Some((_, ParentStep::Reconstruct { counted })) => *counted,
             // An initial state has no step into it, and the terminal stutter
             // step counts (ADR-027 PB-3).
-            Some((_, None)) | None => true,
+            Some((_, ParentStep::Stutter)) | None => true,
         };
         let earlier: Vec<BoundedState> = node
             .parent
@@ -3620,6 +5001,7 @@ where
     /// from `from`, evaluating every atom of the clause when the claim reads
     /// `node`'s position and none otherwise, and what the read found: an
     /// undefined atom, or a rejecting monitor state.
+    #[implements("FR-126-AC-7")]
     fn read(
         &mut self,
         node: &Node<S::State, S::TransitionId>,
@@ -3655,7 +5037,15 @@ where
             self.poll()?;
             let mut meter = Meter::new(self.meter);
             let reading = letters
-                .activation(binding, &self.system.atom_state(&node.state), &mut meter)
+                .activation(
+                    binding,
+                    &self.system.atom_state(
+                        node.state
+                            .as_ref()
+                            .expect("new nodes retain their state while read"),
+                    ),
+                    &mut meter,
+                )
                 .map_err(|stop| match atom_refusal(stop) {
                     Ok(refusal) => Halt::Refusal(refusal),
                     Err(incomplete) => Self::stopped(
@@ -3670,7 +5060,7 @@ where
                 AtomReading::True => letter = letter.with(when),
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
-                    let site = Self::site(node, UndefinedLocus::Activation, None);
+                    let site = self.site(node, None, UndefinedLocus::Activation, None)?;
                     let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
                         cause,
@@ -3691,36 +5081,13 @@ where
             self.poll()?;
             let mut meter = Meter::new(self.meter);
             let reading = letters
-                .captures(binding, &self.system.atom_state(&node.state), &mut meter)
-                .map_err(|stop| match atom_refusal(stop) {
-                    Ok(refusal) => Halt::Refusal(refusal),
-                    Err(incomplete) => Self::stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: incomplete.limit_kind,
-                        },
-                        incomplete.limit,
-                    )
-                    .into(),
-                })?;
-            if let CaptureReading::Undefined { capture, cause } = reading {
-                let site = Self::site(node, UndefinedLocus::Capture(capture), None);
-                let kind =
-                    CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause });
-                return Ok((from, Some(kind), None, false));
-            }
-        }
-        // The first atom's reading, the one atom a canonical bounded clause
-        // has.
-        let mut holds = None;
-        for (index, formula_atom) in read.iter().enumerate() {
-            let atom = Atom::new(index).map_err(|_| fault("clause-atom-in-range"))?;
-            self.poll()?;
-            let mut meter = Meter::new(self.meter);
-            let reading = letters
-                .atom(
-                    *formula_atom,
+                .captures(
                     binding,
-                    &self.system.atom_state(&node.state),
+                    &self.system.atom_state(
+                        node.state
+                            .as_ref()
+                            .expect("new nodes retain their state while read"),
+                    ),
                     &mut meter,
                 )
                 .map_err(|stop| match atom_refusal(stop) {
@@ -3733,6 +5100,78 @@ where
                     )
                     .into(),
                 })?;
+            if let CaptureReading::Undefined { capture, cause } = reading {
+                let site = self.site(node, None, UndefinedLocus::Capture(capture), None)?;
+                let kind =
+                    CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause });
+                return Ok((from, Some(kind), None, false));
+            }
+        }
+        // The first atom's reading, the one atom a canonical bounded clause
+        // has.
+        let mut holds = None;
+        for (index, formula_atom) in read.iter().enumerate() {
+            let atom = Atom::new(index).map_err(|_| fault("clause-atom-in-range"))?;
+            self.poll()?;
+            // Spill mode already has the state's identity in its node and
+            // disk-backed seen set. Avoid retaining another full exact key
+            // per model state as an atom-reading cache key; reads are pure
+            // and can be recomputed for the spilled run.
+            let cached = if self.spill_memory_ceiling_bytes.is_none() {
+                node.identity
+                    .memory()
+                    .and_then(|identity| self.atom_readings.get(identity))
+                    .and_then(|instances| instances.get(&instance))
+                    .and_then(|readings| readings.get(index))
+                    .and_then(Option::as_ref)
+                    .cloned()
+            } else {
+                None
+            };
+            let reading = match cached {
+                Some(reading) => reading,
+                None => {
+                    let mut meter = Meter::new(self.meter);
+                    #[cfg(feature = "engine-probe")]
+                    if let Some(probe) = self.probe {
+                        probe.safety_atom();
+                    }
+                    let reading = letters
+                        .atom(
+                            EvaluatorFormulaNodeId::from_arena_index(formula_atom.index()),
+                            binding,
+                            &self.system.atom_state(
+                                node.state
+                                    .as_ref()
+                                    .expect("new nodes retain their state while read"),
+                            ),
+                            &mut meter,
+                        )
+                        .map_err(|stop| match atom_refusal(stop) {
+                            Ok(refusal) => Halt::Refusal(refusal),
+                            Err(incomplete) => Self::stopped(
+                                ModelCheckLimit::EvaluationMeter {
+                                    counter: incomplete.limit_kind,
+                                },
+                                incomplete.limit,
+                            )
+                            .into(),
+                        })?;
+                    if self.spill_memory_ceiling_bytes.is_some() {
+                        reading
+                    } else {
+                        self.retain_atom_reading(
+                            node.identity
+                                .memory()
+                                .expect("non-spilled atom-cache keys are resident"),
+                            instance,
+                            index,
+                            atoms.len(),
+                            reading,
+                        )?
+                    }
+                }
+            };
             match reading {
                 AtomReading::True => {
                     letter = letter.with(atom);
@@ -3740,7 +5179,7 @@ where
                 }
                 AtomReading::False => holds = holds.or(Some(false)),
                 AtomReading::Undefined(cause) => {
-                    let site = Self::site(node, UndefinedLocus::Atom(*formula_atom), None);
+                    let site = self.site(node, None, UndefinedLocus::Atom(*formula_atom), None)?;
                     let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
                         cause,
@@ -3772,18 +5211,28 @@ where
         Ok(())
     }
 
+    #[implements("FR-126-AC-33")]
     fn site(
+        &self,
         node: &Node<S::State, S::TransitionId>,
+        index: Option<usize>,
         locus: UndefinedLocus,
         transition: Option<ModelTransition>,
-    ) -> UndefinedSite {
-        UndefinedSite {
+    ) -> Step<UndefinedSite> {
+        let state = match node.state.as_ref() {
+            Some(state) => state.as_ref().clone(),
+            None => {
+                self.state_at(index.ok_or_else(|| fault("an-expanded-site-has-a-node-index"))?)?
+            }
+        };
+        let (_, state_key) = self.system.state_key(&state)?;
+        Ok(UndefinedSite {
             position: widen(node.depth),
-            state_key: node.key.clone(),
+            state_key,
             locus,
             transition,
             time: None,
-        }
+        })
     }
 
     /// ADR-018 UE-6 and V-6 (ADR-027 TS-4): the first contract conjunction
@@ -3796,17 +5245,42 @@ where
         }) {
             return Err(Finish::Memory(MemoryCause::WeakAccessShape(shape.clone())).into());
         }
-        if let Some((locus, guard_of, cause)) = undefined_finding(findings) {
-            let site = Self::site(&self.nodes[at], locus, guard_of);
-            return Err(Finish::violated(
-                CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
-                at,
-                self.binding_of(0),
-            )
-            .into());
-        }
-        if findings.iter().any(ModelFinding::is_refused_contract) {
-            return Err(Finish::Undecided(UndecidedCause::UndecidedSuccessor).into());
+        match guard_stop(findings) {
+            Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
+                let site = self.site(
+                    &self.nodes[at],
+                    Some(at),
+                    UndefinedLocus::Contract(contract.clause),
+                    contract.guard_of,
+                )?;
+                return Err(Finish::violated(
+                    CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
+                        site,
+                        cause: contract.cause,
+                    }),
+                    at,
+                    self.binding_of(0),
+                )
+                .into());
+            }
+            Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
+                let site = self.site(
+                    &self.nodes[at],
+                    Some(at),
+                    UndefinedLocus::Protocol(node),
+                    None,
+                )?;
+                return Err(Finish::violated(
+                    CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
+                    at,
+                    self.binding_of(0),
+                )
+                .into());
+            }
+            Some(GuardStop::Refused) => {
+                return Err(Finish::Undecided(UndecidedCause::UndecidedSuccessor).into());
+            }
+            None => {}
         }
         Ok(())
     }
@@ -3822,11 +5296,10 @@ where
             let Some((up, step)) = &node.parent else {
                 return Err(fault("a-race-names-an-earlier-access").into());
             };
-            if step
-                .as_ref()
-                .and_then(SubjectTransition::access)
+            if matches!(step, ParentStep::Stored(transition) if transition
+                .access()
                 .is_some_and(|access| access.is_named_by(race))
-            {
+            ) {
                 break node.depth;
             }
             cursor = *up;
@@ -3869,15 +5342,28 @@ where
         let reducer = self
             .reducer
             .ok_or_else(|| fault("an-invariant-run-reads-a-model-state"))?;
-        let bad = match reducer.constraint_value(&node.state, name) {
+        let bad = match reducer.constraint_value(
+            node.state
+                .as_ref()
+                .expect("new nodes retain their state while read"),
+            name,
+        ) {
             Ok(ConstraintValue::Holds) => None,
             Ok(ConstraintValue::Boundary) => Some((CounterexampleKind::Formula, 0)),
             Ok(ConstraintValue::Undefined { cause, .. }) => {
-                let site = Self::site(node, UndefinedLocus::Invariant(name.to_owned()), None);
+                let site =
+                    self.site(node, None, UndefinedLocus::Invariant(name.to_owned()), None)?;
                 Some((
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
                     0,
                 ))
+            }
+            Ok(ConstraintValue::FamilyIncomplete(cause)) => {
+                return Err(Finish::Stopped(
+                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                    None,
+                )
+                .into());
             }
             Err(stop) => return Err(self.expansion_stop(stop)),
         };
@@ -3899,16 +5385,18 @@ where
     /// deadlock. An undefined `terminal when` ends it with an undefined
     /// evaluation, before the monitor steps; a refused one leaves it
     /// undecided.
+    ///
+    /// `state` is node `at`'s state, which the caller still holds: rebuilding
+    /// a just-expanded node would expand its path a second time.
+    #[implements("FR-126-AC-32")]
     fn deadlock_letter(
         &mut self,
         at: usize,
+        state: &S::State,
         expansion: &Expansion<S::TransitionId, S::State, ModelFinding>,
         cut: Cut,
     ) -> Step<StateId> {
-        let class = match self
-            .system
-            .terminal_class(&self.nodes[at].state, expansion, cut)
-        {
+        let class = match self.system.terminal_class(state, expansion, cut) {
             Ok(class) => class,
             Err(stop) => return Err(self.expansion_stop(stop)),
         };
@@ -3916,7 +5404,12 @@ where
             TerminalClass::NotTerminal | TerminalClass::Intended => false,
             TerminalClass::Deadlocked => true,
             TerminalClass::Undefined { model, cause } => {
-                let site = Self::site(&self.nodes[at], UndefinedLocus::Terminal(model), None);
+                let site = self.site(
+                    &self.nodes[at],
+                    Some(at),
+                    UndefinedLocus::Terminal(model),
+                    None,
+                )?;
                 return Err(Finish::violated(
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
                     at,
@@ -3970,6 +5463,30 @@ where
         path
     }
 
+    fn replay_transition(&self, parent: usize, child: usize) -> Step<S::TransitionId> {
+        let state = self.state_at(parent)?;
+        let target = self.node_identity(child)?;
+        let expansion = self
+            .system
+            .successors_bounded(&state)
+            .map_err(|stop| self.expansion_stop(stop))?
+            .0;
+        let mut successors = Vec::with_capacity(expansion.successors.len());
+        for (transition, successor) in expansion.successors {
+            let order = self.system.transition_key(&transition)?;
+            let (canonical, _) = self.canonical(successor)?;
+            let (key, _) = self.system.state_key(&canonical)?;
+            successors.push((order, key, transition));
+        }
+        successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+        successors
+            .into_iter()
+            .find_map(|(_, key, transition)| {
+                (self.state_identity(&key) == target).then_some(transition)
+            })
+            .ok_or_else(|| fault("a-parent-transition-replays-to-its-identity").into())
+    }
+
     /// The canonical path to node `at` of an unreduced run, its steps the
     /// tree path's. A terminal stutter step is no step: the behaviour is the
     /// prefix to the terminal state, stuttered forever. A deadlock names the
@@ -3995,7 +5512,7 @@ where
             self.system,
             None,
             &self.group,
-            &self.nodes[*root].state,
+            &self.state_at(*root)?,
             self.limits
                 .limits
                 .max_transitions
@@ -4004,11 +5521,20 @@ where
         .map_err(|stop| self.lift_stop(stop))?;
         for index in path.iter().skip(1) {
             let node = &self.nodes[*index];
-            let Some((_, Some(transition))) = node.parent.as_ref() else {
+            let Some((parent, step)) = node.parent.as_ref() else {
                 continue;
             };
-            lift.edge(transition, &node.state, &Permutation::identity())
-                .map_err(|stop| self.lift_stop(stop))?;
+            let transition = match step {
+                ParentStep::Stored(transition) => transition.clone(),
+                ParentStep::Stutter => continue,
+                ParentStep::Reconstruct { .. } => self.replay_transition(*parent, *index)?,
+            };
+            lift.edge(
+                &transition,
+                &self.state_at(*index)?,
+                &Permutation::identity(),
+            )
+            .map_err(|stop| self.lift_stop(stop))?;
         }
         Ok((initial_state, lift))
     }
@@ -4037,7 +5563,7 @@ where
         let blocked = if matches!(kind, CounterexampleKind::Deadlock) {
             let steps: Vec<&S::TransitionId> = prefix.iter().map(|step| &step.transition).collect();
             self.system
-                .blocked(&self.nodes[at].state, &steps)
+                .blocked(&self.state_at(at)?, &steps)
                 .map_err(|stop| self.expansion_stop(stop))?
         } else {
             Vec::new()
@@ -4046,7 +5572,7 @@ where
         // behaviour that stutters at the prefix's last state forever, whose
         // stutter step the prefix does not list: the marker says so.
         let stutter = matches!(kind, CounterexampleKind::Formula)
-            && matches!(self.nodes[at].parent, Some((_, None)));
+            && matches!(self.nodes[at].parent, Some((_, ParentStep::Stutter)));
         let lasso = stutter.then_some(Lasso {
             entry: prefix.len(),
             terminal_stutter: true,
@@ -4067,6 +5593,83 @@ where
     }
 }
 
+impl Run<'_, ModelSystem<'_>> {
+    /// The canonical path to node `at`: its breadth-first tree path,
+    /// concretised under symmetry (FR-161).
+    fn model_counterexample(
+        &self,
+        mut kind: CounterexampleKind,
+        at: usize,
+        over_binding: Option<ModelInstance>,
+    ) -> Step<TemporalCounterexample> {
+        if self.group.is_trivial() {
+            return self.counterexample(kind, at, over_binding);
+        }
+        let path = self.path(at);
+        let (initial_state, prefix) = self.concretise(&path, &mut kind)?;
+        self.finished(kind, at, over_binding, initial_state, prefix)
+    }
+
+    /// ADR-021 EI-6 (FR-161 "Start", "Steps"): the subject's initial state
+    /// and the concrete steps of the canonical tree path `path`, each edge
+    /// lifted by [`Lift`] and counted against what is left of
+    /// `max_transitions`. An undefined evaluation's site is concretised at
+    /// the path's end.
+    fn concretise(
+        &self,
+        path: &[usize],
+        kind: &mut CounterexampleKind,
+    ) -> Step<(usize, Vec<ModelStep>)> {
+        let root = *path.first().ok_or_else(|| fault("a-path-has-a-root"))?;
+        let root_state = self.state_at(root)?;
+        let mut replayed_edges = Vec::new();
+        for index in path.iter().skip(1) {
+            let node = &self.nodes[*index];
+            if let Some((_, ParentStep::Stored(transition))) = &node.parent {
+                replayed_edges.push((
+                    transition.clone(),
+                    self.state_at(*index)?,
+                    node.permutation.clone(),
+                ));
+            } else if let Some((parent, ParentStep::Reconstruct { .. })) = &node.parent {
+                replayed_edges.push((
+                    self.replay_transition(*parent, *index)?,
+                    self.state_at(*index)?,
+                    node.permutation.clone(),
+                ));
+            }
+        }
+        let budget = self
+            .limits
+            .limits
+            .max_transitions
+            .saturating_sub(self.edges);
+        let lifted = (|| {
+            let (initial, mut lift) = Lift::start(
+                self.system,
+                Some(self.system),
+                &self.group,
+                &root_state,
+                budget,
+            )?;
+            for (transition, target, permutation) in &replayed_edges {
+                lift.edge(transition, target, permutation)?;
+            }
+            lift.site(kind)?;
+            Ok((initial, lift.into_steps()))
+        })();
+        lifted.map_err(|stop| match stop {
+            LiftStop::Expansion(stop) => self.expansion_stop(stop),
+            LiftStop::Transitions => Self::stopped(
+                ModelCheckLimit::MaxTransitions,
+                widen(self.limits.limits.max_transitions),
+            )
+            .into(),
+            LiftStop::Refusal(refusal) => refusal.into(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod worker_determinism_tests {
     use super::*;
@@ -4075,6 +5678,192 @@ mod worker_determinism_tests {
     use fsl_replay::{ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-35")]
+    fn zero_spill_ceiling_is_refused_before_model_exploration() {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = counter::Documents::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0), ("b", 0), ("c", 0), ("d", 0)])];
+        let subject = counter::subject(
+            &package,
+            &documents,
+            initial,
+            &["a", "b", "c", "d"],
+            counter::UNLIMITED,
+        );
+
+        let refusal = check_model(
+            ModelCheckRequest {
+                subject,
+                workers: 1,
+                temporal_clock_selections: &[],
+                item: ModelCheckItem::DeadlockFreedom,
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                fingerprint: None,
+                spill_memory_ceiling_bytes: Some(0),
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            &Cancel::new(),
+        )
+        .expect_err("zero cannot start an EN-1 run");
+
+        assert!(matches!(refusal, ModelCheckRefusal::SpillMemoryCeiling));
+    }
+
+    #[test]
+    #[trace("FR-126-AC-27", "FR-125-AC-16", "FR-940-AC-61")]
+    fn the_instance_fold_moves_the_selected_runtime_with_its_outcome() {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = counter::Documents::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let system = || {
+            ModelSystem::new(
+                counter::subject(
+                    &package,
+                    &documents,
+                    initial.clone(),
+                    &["a"],
+                    counter::UNLIMITED,
+                )
+                .simulation,
+            )
+            .expect("actual admitted runtime")
+        };
+        for cancelled in [false, true] {
+            let earlier = system();
+            let kept = system();
+            let earlier_owner = earlier.reference_normalized_models().as_ptr();
+            let kept_owner = kept.reference_normalized_models().as_ptr();
+            assert_ne!(
+                earlier_owner, kept_owner,
+                "independent actual admission owners"
+            );
+            let cause = if cancelled {
+                IncompleteCause::Cancelled {
+                    source: filament_exact::CancelCause::Requested,
+                }
+            } else {
+                IncompleteCause::ResourceExhausted
+            };
+            let selected = combine_runs_with_earlier(
+                ModelCheckRun {
+                    outcome: ModelCheckOutcome::Stopped {
+                        cause,
+                        limit: None,
+                        stats: Default::default(),
+                    },
+                    system: Some(earlier),
+                },
+                ModelCheckRun {
+                    outcome: ModelCheckOutcome::BoundReached {
+                        depth: 7,
+                        stats: Default::default(),
+                    },
+                    system: Some(kept),
+                },
+            )
+            .expect("the native fold settles");
+            let selected_system = selected.system.expect("chosen original runtime");
+            let selected_owner = selected_system.reference_normalized_models().as_ptr();
+            assert_eq!(
+                selected_owner,
+                if cancelled { earlier_owner } else { kept_owner }
+            );
+            assert_eq!(
+                matches!(selected.outcome, ModelCheckOutcome::Stopped { .. }),
+                cancelled
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-126-AC-33", "TC-3244")]
+    fn fingerprint_mode_reconstructs_exact_keys_for_found_violations() {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = counter::Documents::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"], counter::UNLIMITED);
+        let fingerprint = FingerprintOptions {
+            bits: super::super::FingerprintBits::Bits64,
+            seed: super::super::FingerprintSeed::from_hex(&"cd".repeat(32))
+                .expect("a valid fixed seed"),
+        };
+
+        let outcome = check_model(
+            ModelCheckRequest {
+                subject,
+                workers: 1,
+                temporal_clock_selections: &[],
+                item: ModelCheckItem::DeadlockFreedom,
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                fingerprint: Some(fingerprint),
+                spill_memory_ceiling_bytes: None,
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            &Cancel::new(),
+        )
+        .expect("the bounded counter model admits");
+        let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+            panic!("the value-3 terminal state must be reported as a deadlock: {outcome:?}");
+        };
+        assert_eq!(counterexample.prefix.len(), 3);
+        assert!(!counterexample.prefix[0].post_state.as_bytes().is_empty());
+        assert!(!counterexample.prefix[2].post_state.as_bytes().is_empty());
+    }
+
+    /// FR-126-AC-27: a search of the earlier instances that stops on a limit
+    /// keeps the later refutation; a cancelled one does not.
+    #[trace("FR-126-AC-27", "FR-125-AC-16")]
+    #[test]
+    fn only_a_cancellation_of_the_earlier_search_discards_a_kept_refutation() {
+        let stats = |product_states| fsl_replay::RunStats {
+            product_states,
+            ..Default::default()
+        };
+        let kept = || ModelCheckOutcome::BoundReached {
+            depth: 7,
+            stats: stats(1),
+        };
+        let stopped = |cause| ModelCheckOutcome::Stopped {
+            cause,
+            limit: None,
+            stats: stats(2),
+        };
+        let limited = combine_with_earlier(stopped(IncompleteCause::ResourceExhausted), kept())
+            .expect("combined");
+        let ModelCheckOutcome::BoundReached {
+            depth: 7,
+            stats: total,
+        } = limited
+        else {
+            panic!("the kept outcome, got {limited:?}");
+        };
+        assert_eq!(total.product_states, 3);
+        let cause = IncompleteCause::Cancelled {
+            source: filament_exact::CancelCause::Requested,
+        };
+        let cancelled = combine_with_earlier(stopped(cause.clone()), kept()).expect("combined");
+        let ModelCheckOutcome::Stopped {
+            cause: found,
+            stats: total,
+            ..
+        } = cancelled
+        else {
+            panic!("the cancellation, got {cancelled:?}");
+        };
+        assert_eq!(found, cause);
+        assert_eq!(total.product_states, 3);
+    }
 
     const MAKE: &str = "pre CanMake using v on M::Counter::make { self.value = 1 }\n\
                         post Make using v on M::Counter::make { self.value = 2 }\n";
@@ -4147,6 +5936,8 @@ mod worker_determinism_tests {
         WORKER_TEST_STOP_MERGE.set(None);
         let outcome = check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 subject,
                 workers,
                 temporal_clock_selections: &[],
@@ -4257,6 +6048,28 @@ mod worker_determinism_tests {
         assert_eq!(worker_hook.peak_workers.load(Ordering::Relaxed), 2);
     }
 
+    /// FR-167-AC-8: a four-worker successor canonicalization batch occupies
+    /// four workers, and its result slots retain input order.
+    #[trace("FR-167-AC-8")]
+    #[test]
+    fn ordered_parallel_map_uses_each_requested_worker() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let results = parallel_map((0..4).collect(), 4, {
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            move |value| {
+                let now = active.fetch_add(1, Ordering::Relaxed) + 1;
+                peak.fetch_max(now, Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                active.fetch_sub(1, Ordering::Relaxed);
+                value * 2
+            }
+        });
+        assert_eq!(results, vec![0, 2, 4, 6]);
+        assert_eq!(peak.load(Ordering::Relaxed), 4);
+    }
+
     /// The bounded setTo domain contributes its first extra candidates when
     /// a Counter reaches value 2; the checked assertion is the seventh BFS
     /// expansion and its pending frontier is stable for all worker counts.
@@ -4279,6 +6092,10 @@ mod worker_determinism_tests {
             assert_eq!(
                 stats,
                 RunStats {
+                    #[cfg(feature = "test-support")]
+                    generated_model_initial_states: 1,
+                    #[cfg(feature = "test-support")]
+                    constructed_protocol_initial_states: 0,
                     product_states: 245,
                     product_edges: 1_920,
                     stutter_edges: 0,
@@ -4321,6 +6138,10 @@ mod worker_determinism_tests {
         assert_eq!(
             sequential_stop.2,
             RunStats {
+                #[cfg(feature = "test-support")]
+                generated_model_initial_states: 1,
+                #[cfg(feature = "test-support")]
+                constructed_protocol_initial_states: 0,
                 product_states: 239,
                 product_edges: 1_024,
                 stutter_edges: 0,
@@ -4345,65 +6166,71 @@ mod worker_determinism_tests {
     }
 }
 
-impl Run<'_, ModelSystem<'_>> {
-    /// The canonical path to node `at`: its breadth-first tree path,
-    /// concretised under symmetry (FR-161).
-    fn model_counterexample(
-        &self,
-        mut kind: CounterexampleKind,
-        at: usize,
-        over_binding: Option<ModelInstance>,
-    ) -> Step<TemporalCounterexample> {
-        if self.group.is_trivial() {
-            return self.counterexample(kind, at, over_binding);
+#[cfg(test)]
+mod atom_reading_cache_tests {
+    use super::{retain_atom_reading, AtomReadingCacheStop, AtomReadings, StateKey};
+    use filament_exact::{Cancel, ScalarLimits};
+    use fsl_eval::temporal::AtomReading;
+    use fsl_foundation::budget::{Budget, BudgetStop};
+    use fsl_foundation::{Setting, SettingLimits};
+    use ix_trace_rs::trace;
+
+    struct RetainedLimit(u64);
+
+    impl SettingLimits for RetainedLimit {
+        fn bounds(&self) -> Vec<(Setting, u64)> {
+            vec![(Setting::AnalysisRetainedBytes, self.0)]
         }
-        let path = self.path(at);
-        let (initial_state, prefix) = self.concretise(&path, &mut kind)?;
-        self.finished(kind, at, over_binding, initial_state, prefix)
+
+        fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+            if setting == Setting::AnalysisRetainedBytes {
+                self.0 = bound;
+                true
+            } else {
+                false
+            }
+        }
     }
 
-    /// ADR-021 EI-6 (FR-161 "Start", "Steps"): the subject's initial state
-    /// and the concrete steps of the canonical tree path `path`, each edge
-    /// lifted by [`Lift`] and counted against what is left of
-    /// `max_transitions`. An undefined evaluation's site is concretised at
-    /// the path's end.
-    fn concretise(
-        &self,
-        path: &[usize],
-        kind: &mut CounterexampleKind,
-    ) -> Step<(usize, Vec<ModelStep>)> {
-        let first = &self.nodes[*path.first().ok_or_else(|| fault("a-path-has-a-root"))?];
-        let budget = self
-            .limits
-            .limits
-            .max_transitions
-            .saturating_sub(self.edges);
-        let lifted = (|| {
-            let (initial, mut lift) = Lift::start(
-                self.system,
-                Some(self.system),
-                &self.group,
-                &first.state,
-                budget,
-            )?;
-            for index in path.iter().skip(1) {
-                let node = &self.nodes[*index];
-                // The terminal stutter edge is no model step.
-                if let Some((_, Some(transition))) = &node.parent {
-                    lift.edge(transition, &node.state, &node.permutation)?;
-                }
-            }
-            lift.site(kind)?;
-            Ok((initial, lift.into_steps()))
-        })();
-        lifted.map_err(|stop| match stop {
-            LiftStop::Expansion(stop) => self.expansion_stop(stop),
-            LiftStop::Transitions => Self::stopped(
-                ModelCheckLimit::MaxTransitions,
-                widen(self.limits.limits.max_transitions),
-            )
-            .into(),
-            LiftStop::Refusal(refusal) => refusal.into(),
-        })
+    #[test]
+    #[trace("FR-255-AC-40")]
+    fn denied_atom_reading_charge_leaves_the_cache_empty() {
+        let cancel = Cancel::new();
+        let budget = Budget::from_settings(
+            &RetainedLimit(0),
+            ScalarLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+                work_units: u64::MAX,
+                result_units: u64::MAX,
+            },
+            &cancel,
+        );
+        let state_key = StateKey::from_canonical_bytes(b"model-state".to_vec());
+        let mut readings = AtomReadings::new();
+
+        let result = retain_atom_reading(
+            &mut readings,
+            &budget,
+            state_key.as_bytes(),
+            0,
+            0,
+            1,
+            AtomReading::True,
+        );
+
+        assert!(matches!(
+            result,
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Limit(limit)))
+                if limit.setting() == Setting::AnalysisRetainedBytes
+        ));
+        assert!(readings.is_empty());
+        assert_eq!(budget.consumed(Setting::AnalysisRetainedBytes), 0);
     }
 }

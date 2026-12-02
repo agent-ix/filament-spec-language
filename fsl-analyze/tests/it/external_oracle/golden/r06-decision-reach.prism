@@ -1,0 +1,17 @@
+mdp
+
+// s=0: n.at=0
+// s=1: n.at=2
+// s=2: n.at=3
+module model
+  s : [0..2] init 0;
+  [c0_0] s=0 -> 1/2 : (s'=0) + 1/4 : (s'=1) + 1/4 : (s'=2);
+  [c0_1] s=0 -> 1/3 : (s'=1) + 2/3 : (s'=2);
+  [c1_0] s=1 -> 1 : (s'=1);
+  [c2_0] s=2 -> 1 : (s'=2);
+endmodule
+
+label "target" = s=1;
+
+// property Least: Pmin=? [ F "target" ]
+// property Most: Pmax=? [ F "target" ]

@@ -17,6 +17,7 @@ use filament_semantic_value::quantity::UnitTable;
 use fsl_semantics::value::{
     admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, OwnerSubject, UnitPreimage,
 };
+use ix_trace_rs::implements;
 
 use crate::checked_v2::wire_graph;
 
@@ -30,8 +31,36 @@ pub(crate) struct UnitDefinitions {
 }
 
 impl UnitDefinitions {
-    /// Read the authentic closure for a source-owned base Time dimension
-    /// and a direct non-affine unit. Derived units remain unsupported here.
+    /// Normalize a probability bound through admitted nominal unit identities.
+    #[implements("FR-940-AC-39")]
+    pub(crate) fn probability_quantity_value(
+        &self,
+        magnitude: &Rational,
+        source: &NodeKey,
+        target: &NodeKey,
+    ) -> Option<Rational> {
+        use filament_semantic_value::quantity::QuantityUnit;
+        let source = self
+            .admitted
+            .get(filament_exact::UnitId::declared(source.clone()))?;
+        let target = self
+            .admitted
+            .get(filament_exact::UnitId::declared(target.clone()))?;
+        if !source.converts_to(target) {
+            return None;
+        }
+        let (QuantityUnit::Declared(source), QuantityUnit::Declared(target)) = (source, target)
+        else {
+            return None;
+        };
+        if source.is_affine() || target.is_affine() {
+            return None;
+        }
+        Some(magnitude.mul(&source.canonical().scale().div(target.canonical().scale())?))
+    }
+
+    /// Read a source-owned base Time dimension and one direct non-affine unit.
+    #[implements("FR-940-AC-39")]
     pub(crate) fn direct_time_nodes(
         &self,
         package: &CheckedPackageV2,
@@ -52,8 +81,8 @@ impl UnitDefinitions {
         let (unit_definition, _) = self.units.iter().find(|(_, key)| key == unit)?;
         let payload = UnitPayload::of(unit_definition)?;
         if payload.dimension() != dimension
-            || payload.target().is_some()
             || payload.offset().numerator() != &Integer::from(0_i64)
+            || payload.target().is_some()
         {
             return None;
         }
@@ -105,6 +134,7 @@ impl UnitDefinitions {
                 dimension_definition,
             ))),
         };
+        let payload = UnitPayload::of(unit_definition)?;
         let unit_node = TimeNominalNode {
             key: unit.clone(),
             form: TimeNominalForm::Unit,
@@ -154,6 +184,9 @@ pub(crate) enum UnitDefinitionRefusal {
     Graph,
     /// A selected row names no node of the package.
     Unjoined,
+    /// Two views define one dimension, unit or dimension-equivalence node key
+    /// differently.
+    Disagreement,
 }
 
 /// A checked rational as `Rational`, only when its spelling is the reduced one:
@@ -307,26 +340,45 @@ pub(crate) fn read_unit_table(
 
 /// Rebuild the world's graph from its admitted package definitions, then apply
 /// the same equivalence classes and runtime projection as the source route.
+///
+/// # Errors
+///
+/// [`UnitDefinitionRefusal::Disagreement`] when two views hold unequal unit,
+/// dimension or dimension-equivalence definitions under one node key: neither
+/// replaces the other.
+#[implements("FR-531-AC-62")]
 pub(crate) fn world_units(
     package: &crate::bare::BarePackage<'_>,
 ) -> Result<UnitTable, UnitDefinitionRefusal> {
     use filament_contract_model::{CheckedDimensionOperand, CheckedNodeKind, CheckedTerm};
     use fsl_semantics::check::EquivalenceClasses;
-    use UnitDefinitionRefusal::Graph;
+    use UnitDefinitionRefusal::{Disagreement, Graph};
 
     let mut dimensions = std::collections::BTreeMap::new();
     let mut units = std::collections::BTreeMap::new();
     let mut owners = Vec::new();
+    let mut equivalences = std::collections::BTreeMap::new();
     let mut pairs = Vec::new();
     for view in std::iter::once(package).chain(package.dependency_views()) {
         for (definition, key) in &view.units.dimensions {
-            dimensions.insert(key.clone(), definition.clone());
+            if dimensions
+                .insert(key.clone(), definition.clone())
+                .is_some_and(|held| held != *definition)
+            {
+                return Err(Disagreement);
+            }
         }
         for (definition, key) in &view.units.units {
-            units.insert(key.clone(), definition.clone());
+            if units
+                .insert(key.clone(), definition.clone())
+                .is_some_and(|held| held != *definition)
+            {
+                return Err(Disagreement);
+            }
         }
         owners.extend(view.units.owners.iter().cloned());
         let admitted = view.package();
+        let mut view_keys = None;
         for node in &admitted.resolved_graph().nodes {
             let Some(CheckedTerm::NominalBody(body)) = admitted.term(&node.node_id) else {
                 continue;
@@ -362,11 +414,26 @@ pub(crate) fn world_units(
                     .key(id)
                     .map_err(|_| Graph)
             };
-            pairs.push((
+            let pair = (
                 resolve(first)?,
                 resolve(second)?,
                 rational(ratio).ok_or(Graph)?,
-            ));
+            );
+            if view_keys.is_none() {
+                view_keys = Some(wire_graph(admitted).map_err(|_| Graph)?);
+            }
+            let key = view_keys
+                .as_ref()
+                .ok_or(Graph)?
+                .key(&node.node_id)
+                .map_err(|_| Graph)?;
+            if equivalences
+                .insert(key, pair.clone())
+                .is_some_and(|held| held != pair)
+            {
+                return Err(Disagreement);
+            }
+            pairs.push(pair);
         }
     }
     let graph = admit_unit_graph(
@@ -501,6 +568,7 @@ mod tests {
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{declarations}"
         );
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("fixture", name),
             "unit.native",
             source.as_bytes(),
@@ -674,7 +742,7 @@ mod tests {
             path,
             ordinal: 0,
         };
-        let mut graph = root.graph().clone();
+        let mut graph = root.graph().to_owned_wire();
         let mut equivalence = graph.nodes[local_index].clone();
         equivalence.node_id = id.clone();
         equivalence.semantic_type = id.clone();

@@ -6,6 +6,7 @@
 
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::model::observation::AdmissionFailure;
+use ix_trace_rs::implements;
 
 use crate::automaton::AutomatonError;
 use crate::simulation::NotSimulated;
@@ -117,6 +118,10 @@ pub enum Refusal {
     /// `subject-admission`: FR-120's admission of the subject refused.
     #[error("the subject does not admit: {0}")]
     SubjectAdmission(Box<AdmissionFailure>),
+    /// `subject-admission`, row 7: two member records give one universe and
+    /// key two types, found after the bound and initial-state outcomes.
+    #[error("the subject does not admit: {0}")]
+    ConflictingIdentity(Box<AdmissionFailure>),
     /// `no-initial-state`: the subject has no initial state.
     #[error("the subject has no initial state")]
     NoInitialState,
@@ -279,7 +284,7 @@ impl Refusal {
             Self::RaceOverModel => "invalid-value",
             Self::Profile => "profile",
             Self::QueryKind { .. } => "query-kind",
-            Self::SubjectAdmission(_) => "subject-admission",
+            Self::SubjectAdmission(_) | Self::ConflictingIdentity(_) => "subject-admission",
             Self::NoInitialState => "no-initial-state",
             Self::ObjectLifecycle(_) => "object-lifecycle",
             Self::ConstantName { .. } => "constant-name",
@@ -309,6 +314,7 @@ impl Refusal {
     /// (the table itself lists no hyper row), and 24 and 25 for the
     /// refinement row refusals, which FR-315 "Refinement queries" checks
     /// before it reads a subject.
+    #[implements("FR-315-AC-62")]
     pub const fn row(&self) -> u8 {
         match self {
             Self::ItemForm { .. } | Self::ItemTranslation(_) => 1,
@@ -316,15 +322,16 @@ impl Refusal {
             Self::Profile => 2,
             Self::QueryKind { .. } => 3,
             Self::SubjectAdmission(_) => 4,
-            Self::NoInitialState => 5,
-            Self::ObjectLifecycle(_) => 6,
-            Self::ConstantName { .. } => 7,
-            Self::FieldSort { .. } => 8,
-            Self::ParameterDomain { .. } => 9,
-            Self::FieldDomain { .. } => 10,
-            Self::RequiresBound(_) => 11,
-            Self::NoInstance => 12,
-            Self::InstanceType { .. } => 13,
+            Self::ConflictingIdentity(_) => 7,
+            Self::NoInitialState => 6,
+            Self::ObjectLifecycle(_) => 9,
+            Self::ConstantName { .. } => 10,
+            Self::FieldSort { .. } => 11,
+            Self::ParameterDomain { .. } => 12,
+            Self::FieldDomain { .. } => 13,
+            Self::RequiresBound(_) => 5,
+            Self::NoInstance => 8,
+            Self::InstanceType { .. } => 14,
             Self::SeveralInstances { .. } => 14,
             Self::TooLarge {
                 measure: Measure::ScriptBytes,
@@ -356,6 +363,24 @@ pub enum SmtEncodingRefusal {
     /// settles `failed`.
     #[error("encoding broke invariant {0:?}")]
     Fault(InternalFault),
+}
+
+/// FR-315 rows 5 to 8: the refusal of each of FR-125's instancing outcomes,
+/// in the one order [`crate::simulation::model::ModelSystem::claim_instances`]
+/// reports them.
+impl From<crate::simulation::model::NoClaimInstances> for Refusal {
+    fn from(failure: crate::simulation::model::NoClaimInstances) -> Self {
+        use crate::simulation::model::NoClaimInstances;
+        match failure {
+            // FR-315 row 7: the conflict is the subject's admission refusal.
+            NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict)) => {
+                Self::ConflictingIdentity(Box::new(conflict.admission_failure()))
+            }
+            NoClaimInstances::NotSimulated(refusal) => Self::RequiresBound(refusal),
+            NoClaimInstances::NoInitialState => Self::NoInitialState,
+            NoClaimInstances::NoInstance => Self::NoInstance,
+        }
+    }
 }
 
 impl From<Refusal> for SmtEncodingRefusal {

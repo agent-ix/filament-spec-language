@@ -3,11 +3,12 @@
 //! operators with an optional interval -- run on real complete-V1 source
 //! through `fsl_cst::parse` and `build_unit` (TC-835).
 
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::temporal::{TemporalNodeId, TemporalOperator};
 use fsl_forms::{
     build_unit, ActivationForm, AggregateComparison, AggregateKindForm, BuiltinType,
-    DeclarationForm, FairnessGranularity, FairnessKind, IntervalForm, IntervalUpper,
-    OperatorInterval, ParsedUnit, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm,
-    TemporalNodeId, TemporalOperator, TemporalOperatorForm, TypeFormHead,
+    DeclarationForm, IntervalForm, IntervalUpper, OperatorInterval, ParsedUnit, TemporalClauseForm,
+    TemporalFormulaForm, TemporalNodeForm, TemporalOperatorForm, TypeFormHead,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
@@ -35,7 +36,9 @@ fn clause_source(header: &str, formula: &str) -> String {
 }
 
 fn parse(text: &str) -> fsl_cst::ParsedSource {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

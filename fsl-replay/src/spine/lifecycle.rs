@@ -100,8 +100,9 @@ use fsl_foundation::{Code, SourceIdentity};
 use fsl_package as pkg;
 use fsl_package::{read_import_view, AdmittedPackages, Emission, Import, ImportViewRefusal};
 use fsl_semantics::check::{
-    resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, CheckRefusal,
+    resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause,
     CorrespondenceConflict, KeyFault, Obligation, OperandText, PackageDeclarations,
+    SemanticCheckRefusal,
 };
 use fsl_semantics::library::extension::{CoreVocabulary, HeldExtensions};
 use fsl_semantics::library::{ImportView, LibraryName};
@@ -110,11 +111,12 @@ use fsl_semantics::model::intake::{
     admit_unit_with_cancel, admit_units_with_cancel, SelectedModel, SelectedModels, UnitIntakeCause,
 };
 use fsl_semantics::value::identity_limit;
+use ix_trace_rs::implements;
 
 use super::subject::StaticSubjectInput;
 use super::{
-    region, CompileRefusal, DependencyInput, ImportRefusal, SpineLimits, SuppliedLibrary,
-    UnitListRefusal,
+    region, CompileRefusal, DependencyInput, ImportRefusal, NestedRefusal, SpineLimits,
+    SuppliedLibrary, UnitListRefusal,
 };
 use super::{BuildProvenance, StaticSubject, SubjectUnavailable};
 
@@ -198,11 +200,11 @@ enum ProtocolFailure {
         region: Option<SourceRegion>,
     },
     Check {
-        refusals: Vec<CheckRefusal>,
+        refusals: Vec<SemanticCheckRefusal>,
         region: Option<SourceRegion>,
     },
     CheckDiagnostics {
-        refusals: Vec<CheckRefusal>,
+        refusals: Vec<SemanticCheckRefusal>,
         regions: Vec<Option<SourceRegion>>,
     },
 }
@@ -363,6 +365,17 @@ fn limit_of(
     refusal: &CompileRefusal,
     source_len: &dyn Fn(&SourceIdentity) -> Option<usize>,
 ) -> Option<LimitExceeded> {
+    let mut refusal = refusal;
+    while let CompileRefusal::Dependency { refusal: inner, .. } = refusal {
+        refusal = inner.as_ref();
+    }
+    limit_of_leaf(refusal, source_len)
+}
+
+fn limit_of_leaf(
+    refusal: &CompileRefusal,
+    source_len: &dyn Fn(&SourceIdentity) -> Option<usize>,
+) -> Option<LimitExceeded> {
     let at = |limit: LimitExceeded, region: Option<&SourceRegion>| {
         limit.at(region.cloned().map(Locus::Region))
     };
@@ -463,7 +476,8 @@ fn limit_of(
             refusal: ImportRefusal::Limit(limit),
             region,
         } => Some(at(limit.clone(), region.as_ref())),
-        CompileRefusal::Dependency { refusal, .. } => limit_of(refusal, source_len),
+        // `limit_of` unwraps dependencies before it calls this.
+        CompileRefusal::Dependency { .. } => None,
         CompileRefusal::Import {
             refusal: ImportRefusal::View { refusal, .. },
             ..
@@ -493,6 +507,14 @@ fn limit_of(
 /// The internal fault `refusal` reports (FR-275), or `None` for a refusal of
 /// the input.
 fn fault_of(refusal: &CompileRefusal) -> Option<InternalFault> {
+    let mut refusal = refusal;
+    while let CompileRefusal::Dependency { refusal: inner, .. } = refusal {
+        refusal = inner.as_ref();
+    }
+    fault_of_leaf(refusal)
+}
+
+fn fault_of_leaf(refusal: &CompileRefusal) -> Option<InternalFault> {
     match refusal {
         CompileRefusal::Check { refusals, .. }
         | CompileRefusal::CheckDiagnostics { refusals, .. } => {
@@ -536,7 +558,7 @@ fn fault_of(refusal: &CompileRefusal) -> Option<InternalFault> {
                 "record-reader-refused-with-no-refusal",
             ))
         }
-        CompileRefusal::Dependency { refusal, .. } => fault_of(refusal),
+        CompileRefusal::Dependency { .. } => None,
         _ => None,
     }
 }
@@ -691,7 +713,7 @@ pub fn admit_parsed_unit_list(
         .selections()
         .profiles
         .iter()
-        .map(|selection| selection.identity.as_str())
+        .map(|selection| selection.selection.identity.as_str())
         .collect();
     for (index, unit) in units.iter().enumerate().skip(1) {
         let profiles: Vec<_> = unit
@@ -699,7 +721,7 @@ pub fn admit_parsed_unit_list(
             .selections()
             .profiles
             .iter()
-            .map(|selection| selection.identity.as_str())
+            .map(|selection| selection.selection.identity.as_str())
             .collect();
         if !headers_match(
             units[0].unit().edition(),
@@ -844,11 +866,12 @@ impl ParsedUnitSource {
 /// Give an unproved range refusal the exact source spelling of its arithmetic
 /// node for the diagnostic message (FR-577).
 fn name_operand(
-    refusals: &mut [CheckRefusal],
+    refusals: &mut [SemanticCheckRefusal],
     region: Option<&SourceRegion>,
     sources: &[ParsedUnitSource],
 ) {
-    let (Some(CheckRefusal { cause, .. }), Some(region)) = (refusals.first_mut(), region) else {
+    let (Some(SemanticCheckRefusal { cause, .. }), Some(region)) = (refusals.first_mut(), region)
+    else {
         return;
     };
     let CheckCause::Unproved(Obligation::Range {
@@ -1151,14 +1174,14 @@ impl TypeDeclaration {
 /// A requirement occurrence retained with its checked record.
 #[derive(Clone, Debug)]
 pub struct TypeRequirement {
-    occurrence: fsl_foundation::source::provenance::OccurrenceKey,
+    occurrence: filament_semantic_value::provenance::OccurrenceKey,
     record: fsl_semantics::check::RequirementRecord,
     span: fsl_foundation::Span,
 }
 
 impl TypeRequirement {
     /// The requirement's structural occurrence.
-    pub fn occurrence(&self) -> &fsl_foundation::source::provenance::OccurrenceKey {
+    pub fn occurrence(&self) -> &filament_semantic_value::provenance::OccurrenceKey {
         &self.occurrence
     }
 
@@ -1177,7 +1200,7 @@ impl TypeRequirement {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PendingObligation {
     node: filament_exact::NodeKey,
-    occurrence: fsl_foundation::source::provenance::OccurrenceKey,
+    occurrence: filament_semantic_value::provenance::OccurrenceKey,
     capability_kind: String,
     span: fsl_foundation::Span,
 }
@@ -1189,7 +1212,7 @@ impl PendingObligation {
     }
 
     /// The claim's checked occurrence.
-    pub fn occurrence(&self) -> &fsl_foundation::source::provenance::OccurrenceKey {
+    pub fn occurrence(&self) -> &filament_semantic_value::provenance::OccurrenceKey {
         &self.occurrence
     }
 
@@ -1216,7 +1239,8 @@ pub enum ObligationState {
     Pending,
 }
 
-fn type_report(graph: &fsl_semantics::check::CheckedGraph, source: &RawSourceRef) -> TypeReport {
+#[implements("FR-514-AC-1")]
+fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> TypeReport {
     use fsl_semantics::check::Owner;
 
     let owner = fsl_semantics::check::SourceOwner::from(source);
@@ -1274,12 +1298,9 @@ fn type_report(graph: &fsl_semantics::check::CheckedGraph, source: &RawSourceRef
         .collect();
     for protocol in graph.protocols() {
         if let Some(keys) = graph.protocol_node_keys(&protocol.name) {
-            for control in protocol
-                .controls
-                .controls
-                .iter()
-                .filter(|control| control.kind == fsl_forms::ProtocolNodeKind::Check)
-            {
+            for control in protocol.controls.controls.iter().filter(|control| {
+                control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
+            }) {
                 let Some(node) = keys.nodes.get(&control.node) else {
                     continue;
                 };
@@ -1305,7 +1326,7 @@ fn type_report(graph: &fsl_semantics::check::CheckedGraph, source: &RawSourceRef
                     continue;
                 };
                 let occurrence =
-                    fsl_foundation::source::provenance::OccurrenceKey::declaration(node.clone());
+                    filament_semantic_value::provenance::OccurrenceKey::declaration(node.clone());
                 obligations.push(PendingObligation {
                     node: node.clone(),
                     occurrence,
@@ -1326,7 +1347,7 @@ fn type_report(graph: &fsl_semantics::check::CheckedGraph, source: &RawSourceRef
                 continue;
             }
             let occurrence =
-                fsl_foundation::source::provenance::OccurrenceKey::new(key.clone(), claim_origin);
+                filament_semantic_value::provenance::OccurrenceKey::new(key.clone(), claim_origin);
             obligations.push(PendingObligation {
                 node: key,
                 occurrence,
@@ -1360,7 +1381,7 @@ fn type_report(graph: &fsl_semantics::check::CheckedGraph, source: &RawSourceRef
 
 fn protocol_check_sites(
     parsed: &ParsedUnitSource,
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     report: &TypeReport,
 ) -> Vec<ProtocolCheckSite> {
     parsed
@@ -1378,7 +1399,9 @@ fn protocol_check_sites(
                     .controls
                     .controls
                     .iter()
-                    .filter(|control| control.kind == fsl_forms::ProtocolNodeKind::Check)
+                    .filter(|control| {
+                        control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
+                    })
                     .filter_map(|control| {
                         let key = keys.nodes.get(&control.node)?;
                         let obligation = report.obligations.iter().find(|obligation| {
@@ -1455,25 +1478,64 @@ impl EmittedUnit {
 /// S1 and S2: read `request`'s bytes into syntax (FR-278). Refuses
 /// `invalid_syntax` for a source the parser recovered from, and with S2's
 /// own refusal for a unit no form represents.
+#[implements("NFR-141-AC-10")]
 pub fn parse(
     request: &ParseRequest<'_>,
     limits: SourceLimits,
     cancel: &Cancel,
 ) -> Result<Staged<ParsedUnitSource>, FrontEndFailure> {
-    parse_operation(request, &HeldExtensions::default(), limits, cancel, false)
+    parse_operation(
+        request,
+        &HeldExtensions::default(),
+        limits,
+        cancel,
+        None,
+        false,
+    )
+}
+
+/// S1 and S2 using a caller-owned parser context reused by the process entry.
+#[implements("NFR-141-AC-10")]
+pub fn parse_with_context(
+    request: &ParseRequest<'_>,
+    limits: SourceLimits,
+    cancel: &Cancel,
+    context: &fsl_cst::ParserContext,
+) -> Result<Staged<ParsedUnitSource>, FrontEndFailure> {
+    parse_operation(
+        request,
+        &HeldExtensions::default(),
+        limits,
+        cancel,
+        Some(context),
+        false,
+    )
 }
 
 /// S1 and S2 for a unit that selects the extensions `held` (FR-354): each
 /// held leading keyword begins a declaration form at the first token of a
 /// top-level declaration, and S2 builds the form as the `Extension` variant.
 /// The held definitions stay with the parsed unit, and S3 reads them.
+#[implements("NFR-141-AC-10")]
 pub fn parse_with_extensions(
     request: &ParseRequest<'_>,
     held: &HeldExtensions,
     limits: SourceLimits,
     cancel: &Cancel,
 ) -> Result<Staged<ParsedUnitSource>, FrontEndFailure> {
-    parse_operation(request, held, limits, cancel, false)
+    parse_operation(request, held, limits, cancel, None, false)
+}
+
+/// S1 and S2 with held extensions and a caller-owned parser context.
+#[implements("NFR-141-AC-10")]
+pub fn parse_with_extensions_context(
+    request: &ParseRequest<'_>,
+    held: &HeldExtensions,
+    limits: SourceLimits,
+    cancel: &Cancel,
+    context: &fsl_cst::ParserContext,
+) -> Result<Staged<ParsedUnitSource>, FrontEndFailure> {
+    parse_operation(request, held, limits, cancel, Some(context), false)
 }
 
 /// The names an extension's leading keywords and node kinds must not equal
@@ -1499,12 +1561,25 @@ pub fn parse_selecting_extensions(
     limits: SourceLimits,
     cancel: &Cancel,
 ) -> Result<Staged<ParsedUnitSource>, FrontEndFailure> {
+    let context = fsl_cst::ParserContext::new();
+    parse_selecting_extensions_context(request, catalog, limits, cancel, &context)
+}
+
+/// FR-354 compile path using the caller-owned parser context.
+#[implements("NFR-141-AC-10")]
+pub fn parse_selecting_extensions_context(
+    request: &ParseRequest<'_>,
+    catalog: ProfileCatalogInput<'_>,
+    limits: SourceLimits,
+    cancel: &Cancel,
+    context: &fsl_cst::ParserContext,
+) -> Result<Staged<ParsedUnitSource>, FrontEndFailure> {
     let source_len =
         |identity: &SourceIdentity| (identity == request.source).then_some(request.bytes.len());
     let held = stage(cancel, &source_len, |work| {
-        select_extensions(request, catalog, limits, cancel, &mut work.s1)
+        select_extensions(request, catalog, limits, cancel, context, &mut work.s1)
     })?;
-    parse_with_extensions(request, &held.into_value(), limits, cancel)
+    parse_with_extensions_context(request, &held.into_value(), limits, cancel, context)
 }
 
 /// FR-354 "Compile path" steps 1 and 2 for one source: read its header
@@ -1512,15 +1587,18 @@ pub fn parse_selecting_extensions(
 /// catalog holds as an `Extension` definition (the E3 classification), and
 /// hold the selected definitions against the core vocabulary. The header
 /// parse is charged to `s1`.
+#[implements("NFR-141-AC-10")]
 fn select_extensions(
     request: &ParseRequest<'_>,
     catalog: ProfileCatalogInput<'_>,
     limits: SourceLimits,
     cancel: &Cancel,
+    context: &fsl_cst::ParserContext,
     s1: &mut u64,
 ) -> Result<HeldExtensions, Box<CompileRefusal>> {
     let header = charged(cancel, s1, || {
         fsl_cst::parse_with_cancel(
+            context,
             request.source.clone(),
             request.path,
             request.bytes,
@@ -1530,7 +1608,7 @@ fn select_extensions(
     })
     .map_err(|diagnostic| Box::new(CompileRefusal::Source(diagnostic)))?;
     let held_by_catalog = |identity: &str| held_extension_of(catalog, identity);
-    let mut selections: Vec<fsl_foundation::selection::DefinitionRef> = Vec::new();
+    let mut selections: Vec<filament_semantic_value::selection::DefinitionRef> = Vec::new();
     let mut profile_refusals = Vec::new();
     for profile in &header.selections().profiles {
         match resolve_profiles(std::slice::from_ref(profile), &held_by_catalog) {
@@ -1563,7 +1641,7 @@ fn select_extensions(
 fn held_extension_of(
     catalog: ProfileCatalogInput<'_>,
     identity: &str,
-) -> Option<fsl_foundation::selection::DefinitionRef> {
+) -> Option<filament_semantic_value::selection::DefinitionRef> {
     catalog
         .catalog
         .definition(identity)
@@ -1591,7 +1669,14 @@ pub(crate) fn parse_for_continuation(
     limits: SourceLimits,
     cancel: &Cancel,
 ) -> Result<Staged<ParsedUnitSource>, FrontEndFailure> {
-    parse_operation(request, &HeldExtensions::default(), limits, cancel, true)
+    parse_operation(
+        request,
+        &HeldExtensions::default(),
+        limits,
+        cancel,
+        None,
+        true,
+    )
 }
 
 fn parse_operation(
@@ -1599,6 +1684,7 @@ fn parse_operation(
     held: &HeldExtensions,
     limits: SourceLimits,
     cancel: &Cancel,
+    context: Option<&fsl_cst::ParserContext>,
     continue_protocol_refusals: bool,
 ) -> Result<Staged<ParsedUnitSource>, FrontEndFailure> {
     let source_len =
@@ -1612,6 +1698,7 @@ fn parse_operation(
                 held,
                 limits,
                 cancel,
+                context,
             )
         });
         let parsed = match parsed {
@@ -1850,6 +1937,7 @@ pub fn check_with_profile_catalog(
     clippy::too_many_arguments,
     reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
 )]
+#[implements("FR-508-AC-1")]
 pub fn check_with_profile_catalog_and_inputs(
     parsed: &ParsedUnitSource,
     inputs: ProfileCheckInputs<'_>,
@@ -1920,8 +2008,8 @@ fn resolve_protocol_profile_uses(
             let using = &protocol.using;
             let selection = selections
                 .iter()
-                .find(|selection| selection.alias == using.alias);
-            let selected = selection.map(|selection| selection.identity.clone());
+                .find(|selection| selection.selection.alias == using.alias);
+            let selected = selection.map(|selection| selection.selection.identity.clone());
             let (closure, admission) = match selected.as_deref() {
                 None => (
                     super::ProfileClosureStatus::NotSelected,
@@ -2460,6 +2548,10 @@ pub(crate) struct ContinuationInputs<'a> {
 
 /// S3 continuation for the compiler: keep an attributable protocol refusal
 /// in the checked graph so S4 can still emit clean siblings.
+#[implements("FR-503-AC-3")]
+#[implements("FR-503-AC-4")]
+#[implements("FR-503-AC-5")]
+#[implements("FR-503-AC-6")]
 pub(crate) fn check_for_continuation(
     parsed: &ParsedUnitSource,
     inputs: ContinuationInputs<'_>,
@@ -2642,12 +2734,18 @@ pub struct PackageLimits {
     /// Inclusive canonical bytes of one emitted package, set by
     /// `emit.output_bytes`. Defaults to 16777216.
     pub output_bytes: u64,
+    /// Cumulative work of one consuming-use metadata producer.
+    pub use_location_work_units: u64,
+    /// Cumulative logical ownership of its rows and scratch state.
+    pub use_location_storage: u64,
 }
 
 impl Default for PackageLimits {
     fn default() -> Self {
         Self {
             output_bytes: super::EMIT_OUTPUT_BYTES_DEFAULT,
+            use_location_work_units: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
+            use_location_storage: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
         }
     }
 }
@@ -2664,6 +2762,7 @@ impl PackageLimits {
     #[must_use]
     pub const fn emit(self) -> fsl_package::EmitLimits {
         fsl_package::EmitLimits::new(self.output_bytes)
+            .with_use_location_limits(self.use_location_work_units, self.use_location_storage)
     }
 }
 
@@ -2677,6 +2776,8 @@ impl fsl_foundation::SettingLimits for PackageLimits {
         let mut emit = self.emit();
         let changed = emit.set_bound(setting, bound);
         self.output_bytes = emit.output_bytes;
+        self.use_location_work_units = emit.use_location_work_units;
+        self.use_location_storage = emit.use_location_storage;
         changed
     }
 }
@@ -2698,6 +2799,36 @@ pub fn package_with_temporal_selections(
     selections: &[fsl_package::TemporalClockSelection],
     limits: PackageLimits,
     cancel: &Cancel,
+) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
+    package_with_temporal_selections_impl(
+        checked,
+        selections,
+        limits,
+        cancel,
+        #[cfg(feature = "test-support")]
+        None,
+    )
+}
+
+/// E4 test-support route using a caller-owned per-emission observer.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn package_with_temporal_selections_and_probe(
+    checked: &CheckedUnit,
+    selections: &[fsl_package::TemporalClockSelection],
+    limits: PackageLimits,
+    cancel: &Cancel,
+    probe: &mut dyn fsl_package::test_support::EmitProbe,
+) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
+    package_with_temporal_selections_impl(checked, selections, limits, cancel, Some(probe))
+}
+
+fn package_with_temporal_selections_impl(
+    checked: &CheckedUnit,
+    selections: &[fsl_package::TemporalClockSelection],
+    limits: PackageLimits,
+    cancel: &Cancel,
+    #[cfg(feature = "test-support")] probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     stage(
         cancel,
@@ -2734,6 +2865,16 @@ pub fn package_with_temporal_selections(
                 .cloned()
                 .collect();
             let protocol_emission = charged(cancel, &mut work.e4, || {
+                #[cfg(feature = "test-support")]
+                if let Some(probe) = probe {
+                    return fsl_package::emit_checked_with_protocol_results_and_temporal_selections_and_cancel_with_probe(
+                        &checked.package,
+                        &own,
+                        cancel,
+                        limits.emit(),
+                        probe,
+                    );
+                }
                 fsl_package::emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
                     &checked.package,
                     &own,
@@ -2897,6 +3038,7 @@ fn lifecycle_emission_results(
 
 /// S1 then S2 over one unit's bytes: the part of every unit's compile that
 /// does not depend on its imports.
+#[implements("NFR-141-AC-10")]
 fn parse_unit(
     source: SourceIdentity,
     path: &str,
@@ -2904,11 +3046,28 @@ fn parse_unit(
     held: &HeldExtensions,
     limits: SourceLimits,
     cancel: &Cancel,
+    context: Option<&fsl_cst::ParserContext>,
 ) -> Result<ParsedUnitSource, StageError> {
-    let parsed = if held.is_empty() {
-        fsl_cst::parse_with_cancel(source, path, bytes, limits, cancel)
-    } else {
-        fsl_cst::parse_with_extensions(source, path, bytes, limits, &extension_forms(held), cancel)
+    let local_context;
+    let context = match context {
+        Some(context) => context,
+        None => {
+            local_context = fsl_cst::ParserContext::new();
+            &local_context
+        }
+    };
+    let parsed = match context {
+        context if held.is_empty() => {
+            context.parse_with_cancel(source, path, bytes, limits, cancel)
+        }
+        context => context.parse_with_extensions(
+            source,
+            path,
+            bytes,
+            limits,
+            &extension_forms(held),
+            cancel,
+        ),
     }
     .map_err(|diagnostic| Box::new(CompileRefusal::Source(diagnostic)))?;
     let raw = parsed.source().reference().clone();
@@ -3066,7 +3225,9 @@ fn bounded_protocol_clause_declarations(
         let text = source_text.get(start_byte..end)?;
         let header = "language \"ix:native\" edition \"1-draft\";\n";
         let isolated_text = format!("{header}{text}");
+        let parser_context = fsl_cst::ParserContext::new();
         let isolated = fsl_cst::parse_with_cancel(
+            &parser_context,
             parsed.source().identity().clone(),
             parsed.source().path(),
             isolated_text.as_bytes(),
@@ -3201,6 +3362,7 @@ fn is_nonprotocol_declaration_head(spelling: &[u8]) -> bool {
     )
 }
 
+#[implements("FR-503-AC-1")]
 fn forms_protocol_results(
     parsed: &fsl_cst::ParsedSource,
     refusals: &[fsl_forms::ProtocolFormsRefusal],
@@ -3246,9 +3408,12 @@ fn forms_protocol_results(
         .collect()
 }
 
+#[implements("FR-503-AC-4")]
+#[implements("FR-503-AC-5")]
+#[implements("FR-503-AC-6")]
 fn protocol_check_outcome(
     parsed: &ParsedUnitSource,
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> (Vec<super::ProtocolResult>, Option<ProtocolFailure>) {
     use fsl_cst::Production;
     let declarations: Vec<_> = parsed
@@ -3464,6 +3629,7 @@ fn protocol_failure_from_parsed(parsed: &ParsedUnitSource) -> Option<CompileRefu
 
 /// The declarations delimited by S1 when one syntax diagnostic belongs to
 /// exactly one protocol. Returns `None` for a unit-level error.
+#[implements("FR-503-AC-2")]
 fn syntax_protocol_results(
     parsed: &fsl_cst::ParsedSource,
     diagnostic: Option<&fsl_cst::CompleteDiagnostic>,
@@ -3535,8 +3701,9 @@ fn parse_type_invariants(
     models: SelectedModels,
     limits: SourceLimits,
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
+    let parser_context = fsl_cst::ParserContext::new();
     models
-        .with_parsed_type_invariants(|text| parse_clause_text(text, limits))
+        .with_parsed_type_invariants(|text| parse_clause_text(&parser_context, text, limits))
         .map_err(|failure| {
             Box::new(CompileRefusal::TypeInvariant {
                 clause: failure.clause,
@@ -3555,8 +3722,9 @@ fn parse_operation_clauses(
     models: SelectedModels,
     limits: SourceLimits,
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
+    let parser_context = fsl_cst::ParserContext::new();
     models
-        .with_parsed_operation_clauses(|text| parse_clause_text(text, limits))
+        .with_parsed_operation_clauses(|text| parse_clause_text(&parser_context, text, limits))
         .map_err(|failure| {
             Box::new(CompileRefusal::OperationClause {
                 operation: failure.operation,
@@ -3807,7 +3975,7 @@ thread_local! {
     /// The `declaration` occurrence of each function of each composed
     /// package, by the callable's own node key: the key a `function` replay
     /// request carries for the predicate claim (FR-098).
-    static DECLARATIONS: std::cell::RefCell<BTreeMap<filament_exact::NodeKey, fsl_foundation::source::provenance::OccurrenceKey>> =
+    static DECLARATIONS: std::cell::RefCell<BTreeMap<filament_exact::NodeKey, filament_semantic_value::provenance::OccurrenceKey>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
@@ -3815,7 +3983,7 @@ thread_local! {
 #[cfg(test)]
 fn record_declarations(package: &pkg::CheckedPackage) {
     use filament_exact::{Origin, Role};
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
     let graph = package.graph();
     for state in (0..).map_while(|index| graph.function_state(index)) {
         if let Some(callable) = graph.callable(state.name) {
@@ -3837,7 +4005,7 @@ fn record_declarations(package: &pkg::CheckedPackage) {
 #[cfg(test)]
 pub(crate) fn composed_declaration(
     callable: &filament_exact::NodeKey,
-) -> Option<fsl_foundation::source::provenance::OccurrenceKey> {
+) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
     DECLARATIONS.with(|declarations| declarations.borrow().get(callable).cloned())
 }
 
@@ -4117,6 +4285,7 @@ impl<'a> Resolution<'a> {
                     &held,
                     limits.source,
                     cancel,
+                    None,
                 )
             })
             .map_err(|error| error.refusal)?;
@@ -4145,6 +4314,7 @@ impl<'a> Resolution<'a> {
         let Some(catalog) = self.extension_catalog else {
             return Ok(HeldExtensions::default());
         };
+        let parser_context = fsl_cst::ParserContext::new();
         select_extensions(
             &ParseRequest {
                 source: &supplied.source,
@@ -4154,6 +4324,7 @@ impl<'a> Resolution<'a> {
             catalog,
             self.limits.source,
             self.cancel,
+            &parser_context,
             &mut self.work.s1,
         )
     }
@@ -4183,6 +4354,7 @@ impl<'a> Resolution<'a> {
                     &held,
                     limits.source,
                     cancel,
+                    None,
                 )
             })
             .map_err(|error| error.refusal)?;
@@ -4516,7 +4688,7 @@ impl<'a> Resolution<'a> {
             if let Some(import) = frame.unit.selections().imports.get(frame.next).cloned() {
                 let raw = frame.raw.clone();
                 match self
-                    .select_import(&raw, &import)
+                    .select_import(&raw, &root.package_name, &import)
                     .map_err(|refusal| unwind(&libraries, refusal))?
                 {
                     Selected::Reused(identity, library) => {
@@ -4631,11 +4803,13 @@ impl<'a> Resolution<'a> {
         }
     }
 
-    /// ADR-015 D-1's steps for one `import` of the unit `raw` names:
-    /// cycle, reuse, selection.
+    /// ADR-015 D-1's steps for one `import` of the unit `raw` names, in the
+    /// closure of the unit named `unit_name`: cycle, reuse, selection.
+    #[implements("FR-099-AC-10")]
     fn select_import(
         &mut self,
         raw: &RawSourceRef,
+        unit_name: &str,
         import: &ImportSelection,
     ) -> Result<Selected<'a>, Box<CompileRefusal>> {
         let at_identity = || region(raw, import.identity_span);
@@ -4665,7 +4839,13 @@ impl<'a> Resolution<'a> {
         let Ok(identity) = LibraryName::new(import.identity.as_str()) else {
             return Err(refuse(ImportRefusal::UnnamedImport, at_identity()));
         };
-        // 1. Cycle.
+        // 1. Cycle. The unit's own name heads every import path.
+        if identity.as_str() == unit_name {
+            let mut path = vec![identity.clone()];
+            path.extend_from_slice(&self.active);
+            path.push(identity);
+            return Err(refuse(ImportRefusal::Cycle { path }, at_identity()));
+        }
         if let Some(start) = self.active.iter().position(|active| *active == identity) {
             let mut path = self.active[start..].to_vec();
             path.push(identity);
@@ -4727,7 +4907,47 @@ fn wrap(identity: &LibraryName, refusal: Box<CompileRefusal>) -> Box<CompileRefu
         }
         refusal => Box::new(CompileRefusal::Dependency {
             path: vec![identity.clone()],
-            refusal: Box::new(refusal),
+            refusal: NestedRefusal::new(refusal),
         }),
+    }
+}
+
+#[cfg(test)]
+mod deep_dependency_tests {
+    use super::{fault_of, limit_of, CompileRefusal, NestedRefusal};
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::setting::Setting;
+    use ix_trace_rs::trace;
+
+    /// A `Dependency` chain `levels` deep around a `replay.input_bytes` limit.
+    fn deep_dependency_chain(levels: usize) -> CompileRefusal {
+        let mut refusal =
+            CompileRefusal::Limit(LimitExceeded::new(Setting::ReplayInputBytes, 1, 2));
+        for _ in 0..levels {
+            refusal = CompileRefusal::Dependency {
+                path: Vec::new(),
+                refusal: NestedRefusal::new(refusal),
+            };
+        }
+        refusal
+    }
+
+    /// FR-356-AC-5: `limit_of` and `fault_of` see through a 100,000-deep
+    /// dependency chain on a 512 KiB stack, and dropping the chain is
+    /// iterative too (FR-356-AC-8).
+    #[trace("FR-356-AC-5", "FR-356-AC-8")]
+    #[test]
+    fn limit_and_fault_walk_a_deep_dependency_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let chain = deep_dependency_chain(100_000);
+                let limit = limit_of(&chain, &|_| None).expect("the leaf limit is reported");
+                assert_eq!(limit.setting(), Setting::ReplayInputBytes);
+                assert!(fault_of(&chain).is_none());
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walks do not overflow the stack");
     }
 }

@@ -12,7 +12,14 @@ use fsl_replay::spine::{TemporalValuation, TlClosure, TlSupport, TlTarget, TlUnm
 use fsl_semantics::check::{
     BinaryTemporal, CheckedInterval, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
+
+use super::wire::tl_lowering_result::{
+    Classification, ClassificationFault, ClassificationLossKind, CorrespondenceLossKind,
+    CrossEvaluation, CrossEvaluationFault, Dimension, Fragment, NativeVerdict, SupportedLowering,
+    TlLoweringDocument, TlLoweringRecord, UnsupportedLowering,
+};
 use tl_syntax::{
     Formula, InfiniteClock, InfiniteFormulaDocument, InfiniteNode, InfiniteNodeKind, Interval,
     LassoTraceDocument, Node, NodeId, NodeKind, PartialValuation, PartialValue, PropositionId,
@@ -298,7 +305,7 @@ pub struct AtomMapping {
 #[derive(Clone, Debug)]
 pub struct TlRecord {
     /// The `tl_lowering` record of the run result document.
-    pub record: Value,
+    pub record: TlLoweringRecord,
     /// 0 for a supported lowering with no fault, 21 for an unsupported one,
     /// 30 for a correspondence loss.
     pub exit_code: u8,
@@ -426,16 +433,19 @@ impl From<String> for Failure {
 }
 
 /// The FR-931-AC-8 fragment of a formula by the direction of its operators.
-fn fragment_of(past: bool) -> &'static str {
+fn fragment_of(past: bool) -> Fragment {
     if past {
-        "bounded-past"
+        Fragment::BoundedPast
     } else {
-        "bounded-future"
+        Fragment::BoundedFuture
     }
 }
 
-fn classification(correspondence: &str, fragment: &str) -> Value {
-    json!({"correspondence": correspondence, "fragment": fragment})
+fn classification(correspondence: &str, fragment: Fragment) -> Classification {
+    Classification {
+        correspondence: correspondence.to_owned(),
+        fragment,
+    }
 }
 
 fn direction(target: TlTarget) -> bool {
@@ -445,11 +455,11 @@ fn direction(target: TlTarget) -> bool {
     )
 }
 
-fn dimension(unmatched: TlUnmatched) -> &'static str {
+fn dimension(unmatched: TlUnmatched) -> Dimension {
     match unmatched {
-        TlUnmatched::FiniteWindow | TlUnmatched::TimedProfile => "profile",
-        TlUnmatched::InfiniteTrace => "infinite-trace",
-        TlUnmatched::MixedDirection => "direction",
+        TlUnmatched::FiniteWindow | TlUnmatched::TimedProfile => Dimension::Profile,
+        TlUnmatched::InfiniteTrace => Dimension::InfiniteTrace,
+        TlUnmatched::MixedDirection => Dimension::Direction,
     }
 }
 
@@ -458,7 +468,7 @@ fn is_closed(interval: Option<&CheckedInterval>) -> bool {
     matches!(
         interval,
         Some(CheckedInterval::Steps(steps))
-            if matches!(steps.upper(), fsl_foundation::bound::TemporalUpper::Finite(_))
+            if matches!(steps.upper(), filament_semantic_value::bound::TemporalUpper::Finite(_))
     )
 }
 
@@ -517,40 +527,39 @@ fn lowering_record(
     };
     let support =
         fsl_replay::spine::tl_support_of(subject.profile, future, past, unclosed, surrounding);
-    let mut record = Map::new();
-    record.insert("clause".to_owned(), json!(subject.name));
+    let clause = subject.name.to_owned();
     let classified = match support {
         TlSupport::Unsupported { dimensions } => {
-            record.insert("disposition".to_owned(), json!("unsupported"));
-            if let Some(target) = named {
-                record.insert("correspondence".to_owned(), json!(target.identity()));
-            }
-            let dimensions: Vec<&str> = dimensions.into_iter().map(dimension).collect();
-            record.insert("dimensions".to_owned(), json!(dimensions));
             return Ok(TlRecord {
-                record: Value::Object(record),
+                record: TlLoweringRecord::Unsupported(UnsupportedLowering {
+                    clause,
+                    correspondence: named.map(|target| target.identity().to_owned()),
+                    classified: None,
+                    dimensions: dimensions.into_iter().map(dimension).collect(),
+                }),
                 exit_code: 21,
             });
         }
         TlSupport::Supported { target, .. } => target,
     };
     if let Some(target) = named.filter(|target| *target != classified) {
-        record.insert("disposition".to_owned(), json!("unsupported"));
-        record.insert("correspondence".to_owned(), json!(target.identity()));
-        record.insert("classified".to_owned(), json!(classified.identity()));
         // A correspondence that reads the other kind of trace differs by
         // the profile; otherwise by the operator direction or the closure.
         let dimension =
             if (target == TlTarget::InfiniteTrace) != (classified == TlTarget::InfiniteTrace) {
-                "profile"
+                Dimension::Profile
             } else if direction(target) == direction(classified) {
-                "closure"
+                Dimension::Closure
             } else {
-                "direction"
+                Dimension::Direction
             };
-        record.insert("dimensions".to_owned(), json!([dimension]));
         return Ok(TlRecord {
-            record: Value::Object(record),
+            record: TlLoweringRecord::Unsupported(UnsupportedLowering {
+                clause,
+                correspondence: Some(target.identity().to_owned()),
+                classified: Some(classified.identity().to_owned()),
+                dimensions: vec![dimension],
+            }),
             exit_code: 21,
         });
     }
@@ -577,20 +586,13 @@ fn lowering_record(
     }
     let root = lowered.lower(nodes, subject.root, &labels)?;
     let tl = lowered.document(classified, root)?;
-    record.insert("disposition".to_owned(), json!("supported"));
-    record.insert("correspondence".to_owned(), json!(classified.identity()));
-    record.insert("formula".to_owned(), json!(display(&lowered.nodes, root)));
-    record.insert(
-        "atoms".to_owned(),
-        Value::Object(
-            lowered
-                .atoms
-                .iter()
-                .enumerate()
-                .map(|(index, (_, text))| (format!("p{index}"), json!(text)))
-                .collect(),
-        ),
-    );
+    let formula = display(&lowered.nodes, root);
+    let atoms = lowered
+        .atoms
+        .iter()
+        .enumerate()
+        .map(|(index, (_, text))| (format!("p{index}"), text.clone()))
+        .collect();
     let mut exit_code = 0;
     // FR-931-AC-8: the native side is the FR-527 target plus its fragment;
     // the TL side is read from the lowered formula alone, by its profile and
@@ -602,30 +604,44 @@ fn lowering_record(
         .as_deref()
         .unwrap_or(lowered_profile);
     let lowered_class = classification(lowered_profile, fragment_of(lowered_past));
-    if lowered_class == native {
-        record.insert("classification".to_owned(), native);
+    let (classification, classification_fault) = if lowered_class == native {
+        (Some(native), None)
     } else {
-        record.insert(
-            "classification_fault".to_owned(),
-            json!({"kind": "classification-loss", "clause": subject.name,
-                "native": native, "lowered": lowered_class}),
-        );
         exit_code = 30;
-    }
-    let traces = subject.native.traces();
-    if let Some((traces, complete)) = traces {
-        let cross = cross_evaluate(subject.name, &tl, &lowered, &traces, mapping, classified)?;
-        if cross["agree"] != json!(true) {
-            exit_code = 30;
-        } else if !complete && exit_code == 0 {
-            // FR-931: a work-budget stop during enumeration reports the
-            // counts reached and exits incomplete.
-            exit_code = 22;
+        (
+            None,
+            Some(ClassificationFault {
+                kind: ClassificationLossKind::ClassificationLoss,
+                clause: clause.clone(),
+                native,
+                lowered: lowered_class,
+            }),
+        )
+    };
+    let cross_evaluation = match subject.native.traces() {
+        Some((traces, complete)) => {
+            let cross = cross_evaluate(subject.name, &tl, &lowered, &traces, mapping, classified)?;
+            if !cross.agree {
+                exit_code = 30;
+            } else if !complete && exit_code == 0 {
+                // FR-931: a work-budget stop during enumeration reports the
+                // counts reached and exits incomplete.
+                exit_code = 22;
+            }
+            Some(cross)
         }
-        record.insert("cross_evaluation".to_owned(), cross);
-    }
+        None => None,
+    };
     Ok(TlRecord {
-        record: Value::Object(record),
+        record: TlLoweringRecord::Supported(Box::new(SupportedLowering {
+            clause,
+            correspondence: classified.identity().to_owned(),
+            formula,
+            atoms,
+            classification,
+            classification_fault,
+            cross_evaluation,
+        })),
         exit_code,
     })
 }
@@ -732,7 +748,7 @@ impl Lowered<'_> {
         let Some(CheckedInterval::Steps(steps)) = interval else {
             return Err("a lowered operator carries a closed step interval".to_owned());
         };
-        let fsl_foundation::bound::TemporalUpper::Finite(upper) = steps.upper() else {
+        let filament_semantic_value::bound::TemporalUpper::Finite(upper) = steps.upper() else {
             return Err("a lowered operator carries a closed step interval".to_owned());
         };
         let bound = |value: u64| u32::try_from(value).map_err(|_| "interval bound too large");
@@ -740,77 +756,205 @@ impl Lowered<'_> {
     }
 
     /// Lower node `id` of `formula`, each `holds` leaf one proposition
-    /// named by its canonical checked-expression label.
+    /// named by its canonical checked-expression label. Nodes are checked
+    /// in pre-order and pushed after their operands.
+    #[implements("FR-356-AC-10")]
     fn lower(
         &mut self,
         nodes: &[FormulaNode],
         id: FormulaNodeId,
         labels: &std::collections::BTreeMap<FormulaNodeId, String>,
     ) -> std::result::Result<NodeId, String> {
-        let node = nodes
-            .get(id.index())
-            .ok_or_else(|| "formula node in range".to_owned())?;
-        let kind = match node {
-            FormulaNode::Constant(true) => NodeKind::True,
-            FormulaNode::Constant(false) => NodeKind::False,
-            FormulaNode::Holds { .. } => {
-                let identity = self
-                    .atom_identities
-                    .map(|identities| {
-                        identities
-                            .get(&id)
-                            .ok_or_else(|| "holds atom has a producer-assigned identity".to_owned())
-                    })
-                    .transpose()?;
-                let index = match self.atoms.iter().position(|(atom, _)| {
-                    match (self.atom_identities, identity) {
-                        (Some(identities), Some(identity)) => {
-                            identities.get(atom) == Some(identity)
-                        }
-                        (None, None) => *atom == id,
-                        _ => false,
-                    }
+        let mut lower = Lower {
+            lowered: self,
+            nodes,
+            labels,
+            lowered_ids: Vec::new(),
+        };
+        if let std::ops::ControlFlow::Break(error) = filament_walk::walk(&mut lower, id) {
+            return Err(error);
+        }
+        lower
+            .lowered_ids
+            .pop()
+            .ok_or_else(|| "formula node in range".to_owned())
+    }
+
+    /// The proposition of the `holds` node `id`, added to the atoms the
+    /// first time its identity is seen.
+    fn proposition(
+        &mut self,
+        id: FormulaNodeId,
+        labels: &std::collections::BTreeMap<FormulaNodeId, String>,
+    ) -> std::result::Result<NodeKind, String> {
+        let identity = self
+            .atom_identities
+            .map(|identities| {
+                identities
+                    .get(&id)
+                    .ok_or_else(|| "holds atom has a producer-assigned identity".to_owned())
+            })
+            .transpose()?;
+        let index =
+            match self
+                .atoms
+                .iter()
+                .position(|(atom, _)| match (self.atom_identities, identity) {
+                    (Some(identities), Some(identity)) => identities.get(atom) == Some(identity),
+                    (None, None) => *atom == id,
+                    _ => false,
                 }) {
-                    Some(index) => index,
-                    None => {
-                        let text = labels
-                            .get(&id)
-                            .ok_or_else(|| "holds atom has a checked condition label".to_owned())?;
-                        self.atoms.push((id, text.clone()));
-                        self.atoms.len() - 1
-                    }
-                };
-                NodeKind::Proposition {
-                    proposition: PropositionId(
-                        u32::try_from(index).map_err(|_| "too many atoms".to_owned())?,
-                    ),
+                Some(index) => index,
+                None => {
+                    let text = labels
+                        .get(&id)
+                        .ok_or_else(|| "holds atom has a checked condition label".to_owned())?;
+                    self.atoms.push((id, text.clone()));
+                    self.atoms.len() - 1
                 }
-            }
+            };
+        Ok(NodeKind::Proposition {
+            proposition: PropositionId(
+                u32::try_from(index).map_err(|_| "too many atoms".to_owned())?,
+            ),
+        })
+    }
+}
+
+/// What a formula node lowers to once its operands are lowered.
+enum Lowering {
+    Leaf(NodeKind),
+    Not,
+    And,
+    Or,
+    Implies,
+    Unary(UnaryTemporal, Interval),
+    Binary(BinaryTemporal, Interval),
+}
+
+/// [`Lowered::lower`]'s walk: each exited node's lowered id is pushed on
+/// `lowered_ids`, from which its parent takes its operands.
+struct Lower<'l, 'a> {
+    lowered: &'l mut Lowered<'a>,
+    nodes: &'l [FormulaNode],
+    labels: &'l std::collections::BTreeMap<FormulaNodeId, String>,
+    lowered_ids: Vec<NodeId>,
+}
+
+impl Lower<'_, '_> {
+    fn operand(&mut self) -> std::result::Result<NodeId, String> {
+        self.lowered_ids
+            .pop()
+            .ok_or_else(|| "formula node in range".to_owned())
+    }
+}
+
+impl filament_walk::Walk for Lower<'_, '_> {
+    type Node = FormulaNodeId;
+    type Frame = Lowering;
+    type Stop = String;
+
+    fn enter(
+        &mut self,
+        id: FormulaNodeId,
+        children: &mut filament_walk::Children<'_, FormulaNodeId>,
+    ) -> std::ops::ControlFlow<String, Lowering> {
+        let flow = |result: std::result::Result<Lowering, String>| match result {
+            Ok(lowering) => std::ops::ControlFlow::Continue(lowering),
+            Err(error) => std::ops::ControlFlow::Break(error),
+        };
+        let Some(node) = self.nodes.get(id.index()) else {
+            return flow(Err("formula node in range".to_owned()));
+        };
+        flow(match node {
+            FormulaNode::Constant(true) => Ok(Lowering::Leaf(NodeKind::True)),
+            FormulaNode::Constant(false) => Ok(Lowering::Leaf(NodeKind::False)),
+            FormulaNode::Holds { .. } => self
+                .lowered
+                .proposition(id, self.labels)
+                .map(Lowering::Leaf),
             FormulaNode::Aggregate { .. } => {
-                return Err("a window aggregate atom has no TL atom".to_owned());
+                Err("a window aggregate atom has no TL atom".to_owned())
             }
-            FormulaNode::Not(operand) => NodeKind::Not {
-                operand: self.lower(nodes, *operand, labels)?,
-            },
-            FormulaNode::And(left, right) => NodeKind::And {
-                left: self.lower(nodes, *left, labels)?,
-                right: self.lower(nodes, *right, labels)?,
-            },
-            FormulaNode::Or(left, right) => NodeKind::Or {
-                left: self.lower(nodes, *left, labels)?,
-                right: self.lower(nodes, *right, labels)?,
-            },
-            FormulaNode::Implies(left, right) => NodeKind::Implies {
-                left: self.lower(nodes, *left, labels)?,
-                right: self.lower(nodes, *right, labels)?,
-            },
+            FormulaNode::Not(operand) => {
+                children.push(*operand);
+                Ok(Lowering::Not)
+            }
+            FormulaNode::And(left, right) => {
+                children.extend([*left, *right]);
+                Ok(Lowering::And)
+            }
+            FormulaNode::Or(left, right) => {
+                children.extend([*left, *right]);
+                Ok(Lowering::Or)
+            }
+            FormulaNode::Implies(left, right) => {
+                children.extend([*left, *right]);
+                Ok(Lowering::Implies)
+            }
             FormulaNode::Unary {
                 operator,
                 interval,
                 operand,
-            } => {
-                let interval = Self::interval(interval.as_ref())?;
-                let operand = self.lower(nodes, *operand, labels)?;
+            } => Lowered::interval(interval.as_ref()).map(|interval| {
+                children.push(*operand);
+                Lowering::Unary(*operator, interval)
+            }),
+            FormulaNode::Binary {
+                operator,
+                interval,
+                left,
+                right,
+            } => Lowered::interval(interval.as_ref()).map(|interval| {
+                children.extend([*left, *right]);
+                Lowering::Binary(*operator, interval)
+            }),
+        })
+    }
+
+    fn exit(&mut self, lowering: Lowering) -> std::ops::ControlFlow<String> {
+        match self.kind(lowering).and_then(|kind| self.lowered.push(kind)) {
+            Ok(id) => {
+                self.lowered_ids.push(id);
+                std::ops::ControlFlow::Continue(())
+            }
+            Err(error) => std::ops::ControlFlow::Break(error),
+        }
+    }
+}
+
+impl Lower<'_, '_> {
+    /// The lowered kind of an exited node, its operands taken from
+    /// `lowered_ids`.
+    fn kind(&mut self, lowering: Lowering) -> std::result::Result<NodeKind, String> {
+        Ok(match lowering {
+            Lowering::Leaf(kind) => kind,
+            Lowering::Not => NodeKind::Not {
+                operand: self.operand()?,
+            },
+            Lowering::And => {
+                let right = self.operand()?;
+                NodeKind::And {
+                    left: self.operand()?,
+                    right,
+                }
+            }
+            Lowering::Or => {
+                let right = self.operand()?;
+                NodeKind::Or {
+                    left: self.operand()?,
+                    right,
+                }
+            }
+            Lowering::Implies => {
+                let right = self.operand()?;
+                NodeKind::Implies {
+                    left: self.operand()?,
+                    right,
+                }
+            }
+            Lowering::Unary(operator, interval) => {
+                let operand = self.operand()?;
                 match operator {
                     UnaryTemporal::Eventually => NodeKind::Future { interval, operand },
                     UnaryTemporal::Always => NodeKind::Globally { interval, operand },
@@ -818,15 +962,9 @@ impl Lowered<'_> {
                     UnaryTemporal::Historically => NodeKind::Historically { interval, operand },
                 }
             }
-            FormulaNode::Binary {
-                operator,
-                interval,
-                left,
-                right,
-            } => {
-                let interval = Self::interval(interval.as_ref())?;
-                let left = self.lower(nodes, *left, labels)?;
-                let right = self.lower(nodes, *right, labels)?;
+            Lowering::Binary(operator, interval) => {
+                let right = self.operand()?;
+                let left = self.operand()?;
                 match operator {
                     BinaryTemporal::Until => NodeKind::Until {
                         interval,
@@ -850,8 +988,7 @@ impl Lowered<'_> {
                     },
                 }
             }
-        };
-        self.push(kind)
+        })
     }
 }
 
@@ -926,74 +1063,136 @@ fn infinite_node(node: &Node) -> InfiniteNode {
 }
 
 /// The display form of node `id` of `nodes`: `G[0,3] p0`, `(p0 U[0,2] p1)`.
+/// A node out of range displays as nothing.
+#[implements("FR-356-AC-10")]
 fn display(nodes: &[Node], id: NodeId) -> String {
-    let Some(node) = usize::try_from(id.0)
-        .ok()
-        .and_then(|index| nodes.get(index))
-    else {
-        return String::new();
-    };
-    let unary = |symbol: &str, interval: Interval, operand: NodeId| {
-        format!(
-            "{symbol}{} {}",
-            display_interval(interval),
-            display(nodes, operand)
-        )
-    };
-    let binary = |symbol: String, left: NodeId, right: NodeId| {
-        format!(
-            "({} {symbol} {})",
-            display(nodes, left),
-            display(nodes, right)
-        )
-    };
-    match node.kind {
-        NodeKind::False => "false".to_owned(),
-        NodeKind::True => "true".to_owned(),
-        NodeKind::Proposition { proposition } => format!("p{}", proposition.0),
-        NodeKind::Not { operand } => format!("!{}", display(nodes, operand)),
-        NodeKind::And { left, right } => binary("&".to_owned(), left, right),
-        NodeKind::Or { left, right } => binary("|".to_owned(), left, right),
-        NodeKind::Implies { left, right } => binary("->".to_owned(), left, right),
-        NodeKind::Equivalent { left, right } => binary("<->".to_owned(), left, right),
-        NodeKind::Future {
-            interval: at,
-            operand,
-        } => unary("F", at, operand),
-        NodeKind::Globally {
-            interval: at,
-            operand,
-        } => unary("G", at, operand),
-        NodeKind::Once {
-            interval: at,
-            operand,
-        } => unary("O", at, operand),
-        NodeKind::Historically {
-            interval: at,
-            operand,
-        } => unary("H", at, operand),
-        NodeKind::StrongPrevious { operand } => format!("Y {}", display(nodes, operand)),
-        NodeKind::Until {
-            interval: at,
-            left,
-            right,
-        } => binary(format!("U{}", display_interval(at)), left, right),
-        NodeKind::Release {
-            interval: at,
-            left,
-            right,
-        } => binary(format!("R{}", display_interval(at)), left, right),
-        NodeKind::Since {
-            interval: at,
-            left,
-            right,
-        } => binary(format!("S{}", display_interval(at)), left, right),
-        NodeKind::Triggered {
-            interval: at,
-            left,
-            right,
-        } => binary(format!("T{}", display_interval(at)), left, right),
+    /// A node still to write, or text between its operands.
+    enum Piece {
+        Formula(NodeId),
+        Text(String),
     }
+    struct Display<'n> {
+        nodes: &'n [Node],
+        text: String,
+    }
+    impl filament_walk::Walk for Display<'_> {
+        type Node = Piece;
+        type Frame = ();
+        type Stop = std::convert::Infallible;
+
+        fn enter(
+            &mut self,
+            piece: Piece,
+            children: &mut filament_walk::Children<'_, Piece>,
+        ) -> std::ops::ControlFlow<Self::Stop> {
+            let id = match piece {
+                Piece::Formula(id) => id,
+                Piece::Text(text) => {
+                    self.text.push_str(&text);
+                    return std::ops::ControlFlow::Continue(());
+                }
+            };
+            let Some(node) = usize::try_from(id.0)
+                .ok()
+                .and_then(|index| self.nodes.get(index))
+            else {
+                return std::ops::ControlFlow::Continue(());
+            };
+            let mut binary = |symbol: String, left: NodeId, right: NodeId| {
+                children.extend([
+                    Piece::Text("(".to_owned()),
+                    Piece::Formula(left),
+                    Piece::Text(format!(" {symbol} ")),
+                    Piece::Formula(right),
+                    Piece::Text(")".to_owned()),
+                ]);
+            };
+            let (prefix, operand) = match node.kind {
+                NodeKind::False => ("false".to_owned(), None),
+                NodeKind::True => ("true".to_owned(), None),
+                NodeKind::Proposition { proposition } => (format!("p{}", proposition.0), None),
+                NodeKind::Not { operand } => ("!".to_owned(), Some(operand)),
+                NodeKind::And { left, right } => {
+                    binary("&".to_owned(), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Or { left, right } => {
+                    binary("|".to_owned(), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Implies { left, right } => {
+                    binary("->".to_owned(), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Equivalent { left, right } => {
+                    binary("<->".to_owned(), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Future {
+                    interval: at,
+                    operand,
+                } => (format!("F{} ", display_interval(at)), Some(operand)),
+                NodeKind::Globally {
+                    interval: at,
+                    operand,
+                } => (format!("G{} ", display_interval(at)), Some(operand)),
+                NodeKind::Once {
+                    interval: at,
+                    operand,
+                } => (format!("O{} ", display_interval(at)), Some(operand)),
+                NodeKind::Historically {
+                    interval: at,
+                    operand,
+                } => (format!("H{} ", display_interval(at)), Some(operand)),
+                NodeKind::StrongPrevious { operand } => ("Y ".to_owned(), Some(operand)),
+                NodeKind::Until {
+                    interval: at,
+                    left,
+                    right,
+                } => {
+                    binary(format!("U{}", display_interval(at)), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Release {
+                    interval: at,
+                    left,
+                    right,
+                } => {
+                    binary(format!("R{}", display_interval(at)), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Since {
+                    interval: at,
+                    left,
+                    right,
+                } => {
+                    binary(format!("S{}", display_interval(at)), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+                NodeKind::Triggered {
+                    interval: at,
+                    left,
+                    right,
+                } => {
+                    binary(format!("T{}", display_interval(at)), left, right);
+                    return std::ops::ControlFlow::Continue(());
+                }
+            };
+            self.text.push_str(&prefix);
+            children.extend(operand.map(Piece::Formula));
+            std::ops::ControlFlow::Continue(())
+        }
+
+        fn exit(&mut self, (): ()) -> std::ops::ControlFlow<Self::Stop> {
+            std::ops::ControlFlow::Continue(())
+        }
+    }
+    let mut display = Display {
+        nodes,
+        text: String::new(),
+    };
+    let std::ops::ControlFlow::Continue(()) = filament_walk::walk(&mut display, Piece::Formula(id));
+    display.text
 }
 
 fn display_interval(interval: Interval) -> String {
@@ -1002,11 +1201,11 @@ fn display_interval(interval: Interval) -> String {
 
 /// The native verdict a cross-evaluation compares: `true`, `false`, or the
 /// outcome's own name when it is neither.
-fn native_verdict(outcome: &fsl_replay::spine::TemporalOutcome) -> Value {
+fn native_verdict(outcome: &fsl_replay::spine::TemporalOutcome) -> NativeVerdict {
     match outcome {
-        fsl_replay::spine::TemporalOutcome::Holds => json!(true),
-        fsl_replay::spine::TemporalOutcome::Violated { .. } => json!(false),
-        other => json!(format!("{other:?}")),
+        fsl_replay::spine::TemporalOutcome::Holds => NativeVerdict::Holds(true),
+        fsl_replay::spine::TemporalOutcome::Violated { .. } => NativeVerdict::Holds(false),
+        other => NativeVerdict::Other(format!("{other:?}")),
     }
 }
 
@@ -1019,7 +1218,7 @@ fn cross_evaluate(
     traces: &[&fsl_replay::spine::ObservedValuation],
     mapping: &AtomMapping,
     target: TlTarget,
-) -> std::result::Result<Value, String> {
+) -> std::result::Result<CrossEvaluation, String> {
     let mut faults = Vec::new();
     let mut compared = 0_usize;
     for (index, positions) in traces.iter().enumerate() {
@@ -1053,26 +1252,27 @@ fn cross_evaluate(
         for (position, outcome) in &positions.activations {
             let at = position.index();
             let tl = reading.verdict(at)?;
+            let at = usize::try_from(at).map_err(|error| error.to_string())?;
             let native = native_verdict(outcome);
-            if native != json!(tl) {
-                faults.push(json!({
-                    "kind": "correspondence-loss",
-                    "clause": clause,
-                    "trace": index,
-                    "position": at,
-                    "native": native,
-                    "tl": tl,
-                }));
+            if native != NativeVerdict::Holds(tl) {
+                faults.push(CrossEvaluationFault {
+                    kind: CorrespondenceLossKind::CorrespondenceLoss,
+                    clause: clause.to_owned(),
+                    trace: index,
+                    position: at,
+                    native,
+                    tl,
+                });
             }
         }
         compared = compared.saturating_add(positions.activations.len());
     }
-    Ok(json!({
-        "traces": traces.len(),
-        "positions": compared,
-        "agree": faults.is_empty(),
-        "faults": faults,
-    }))
+    Ok(CrossEvaluation {
+        traces: traces.len(),
+        positions: compared,
+        agree: faults.is_empty(),
+        faults,
+    })
 }
 
 /// The identity of the proposition map a lasso trace document is over.
@@ -1290,8 +1490,11 @@ fn tl_verdict(
 }
 
 /// The run result document of a lowering.
-pub(super) fn document(record: Value) -> Value {
-    json!({"format": "native-run-result/2", "tl_lowering": record})
+pub(super) fn document(record: TlLoweringRecord) -> TlLoweringDocument {
+    TlLoweringDocument {
+        format: fsl_replay::spine::Label::new(),
+        tl_lowering: record,
+    }
 }
 
 /// The record of the request path's lowering: each atom mapped to its own
@@ -1439,7 +1642,7 @@ pub(super) fn lower_over_package(
     // FR-931 "Cross-evaluation": the native valuation is read before the
     // lowering, as the source route reads it, and only a request that asks
     // for it builds the package's model world.
-    let claim = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
         key.clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
     );
@@ -1499,7 +1702,7 @@ pub(super) enum PackageLowered {
 fn package_interval(
     interval: Option<&fsl_package::CheckedOperationInterval>,
 ) -> Result<Option<CheckedInterval>> {
-    use fsl_foundation::bound::{TemporalInterval, TemporalUpper, TimedInterval};
+    use filament_semantic_value::bound::{TemporalInterval, TemporalUpper, TimedInterval};
     use fsl_package::{CheckedIntervalEnd, CheckedOperationInterval};
 
     let fault = |message: &str| RunCause::TlFault(message.to_owned());
@@ -1547,4 +1750,62 @@ fn package_interval(
             CheckedInterval::Timed(timed.map_err(|_| fault("an admitted timed interval is valid"))?)
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    /// FR-267-AC-8, FR-931-AC-20: the lowering document carries its own
+    /// label, so the `native-run-result/2` reader refuses it at its format.
+    #[trace("FR-267-AC-8")]
+    #[test]
+    fn the_lowering_document_is_refused_by_the_run_result_reader() {
+        let value = serde_json::json!({
+            "format": "native-tl-lowering-result/1",
+            "tl_lowering": {"disposition": "unsupported", "clause": "Low"}
+        });
+        let bytes = fsl_foundation::canonical_json::encode(&value).expect("canonical bytes");
+        assert!(matches!(
+            fsl_replay::spine::read_native_run_result(&bytes),
+            Err(fsl_replay::spine::NativeRunReadError::UnsupportedFormat(found))
+                if found == "native-tl-lowering-result/1"
+        ));
+    }
+
+    /// FR-356-AC-10: a 100,000-deep `Not` chain over one `holds` atom is
+    /// lowered and displayed, as the TL entry does, on a 512 KiB stack.
+    #[trace("TC-3246", "FR-356-AC-10")]
+    #[test]
+    fn a_100000_deep_not_chain_lowers_and_displays_on_a_small_stack() {
+        const DEEP: usize = 100_000;
+        let text = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                use fsl_semantics::check::{FormulaNode, FormulaNodeId};
+                let mut nodes = vec![FormulaNode::Holds {
+                    span: fsl_foundation::Span { start: 0, end: 0 },
+                }];
+                nodes.extend(
+                    (0..DEEP).map(|index| FormulaNode::Not(FormulaNodeId::from_arena_index(index))),
+                );
+                let labels = std::collections::BTreeMap::from([(
+                    FormulaNodeId::from_arena_index(0),
+                    "x".to_owned(),
+                )]);
+                let mut lowered = super::Lowered::default();
+                let root = lowered
+                    .lower(&nodes, FormulaNodeId::from_arena_index(DEEP), &labels)
+                    .expect("the chain lowers");
+                (
+                    super::display(&lowered.nodes, root),
+                    lowered.nodes.len(),
+                    lowered.atoms.len(),
+                )
+            })
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("the small-stack thread finishes");
+        assert_eq!(text, (format!("{}p0", "!".repeat(DEEP)), DEEP + 1, 1));
+    }
 }

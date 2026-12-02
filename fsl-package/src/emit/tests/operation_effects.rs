@@ -450,8 +450,8 @@ fn state_machines_processes_and_object_types_emit_rows_and_a_subtype_does_not() 
     let emitted = emit(&document, clauses);
     assert!(emitted.verified());
     // The lifecycle's first transition emits the event type `OrderPlaced`, so
-    // its node is in the package (an event-typed function parameter is refused
-    // by the reader, so no clause can name it): it carries the model owner and the package reads back through the strict reader.
+    // its node is in the package though no clause names it: it carries the
+    // model owner and the package reads back through the strict reader.
     let event = emitted.declaration("OrderPlaced");
     let event_node = emitted
         .admitted
@@ -685,11 +685,12 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
             },
         )
         .collect();
+    let graph = package.graph().to_owned_wire();
     let bytes =
         filament_contract_model::encode_checked_package_v2_with_protocol_correlation_occurrences(
             package.name(),
             package.lock(),
-            package.graph(),
+            &graph,
             filament_contract_model::CheckedPackageSourceCorrespondenceRef {
                 source_map: package.source_map(),
                 refinement_step_rows: package.refinement_step_rows(),

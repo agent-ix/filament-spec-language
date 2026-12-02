@@ -5,14 +5,18 @@
 //! read, its node is written and read back, and every refusal carries
 //! FSpec FR-490's code and cause.
 
+use filament_checked::key::DeclarationKey;
+use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind, PropertyForm};
 use fsl_semantics::check::{
-    AbstractionKey, AbstractionRefusal, AssemblyCause, CheckCause, CheckRefusal,
-    CheckedImplementationGuarantee, GuaranteeName, GuaranteeRefusal, GuaranteeSlot, ModelFamily,
-    SlotBacking, SlotRole,
+    AbstractionKey, AbstractionRefusal, AssemblyCause, AuthoredBinding, CheckCause,
+    CheckedImplementationGuarantee, FrameBinding, GuaranteeName, GuaranteeRefusal, GuaranteeSlot,
+    ModelFamily, ObjectBinding, OperationKey, PopulationBinding, RustField, RustPath, RustReceiver,
+    SemanticCheckRefusal, SlotBacking, SlotRole,
 };
 use ix_trace_rs::trace;
+use std::collections::BTreeMap;
 
 use super::*;
 
@@ -64,10 +68,11 @@ const CASE_ONE: &str = "guarantee G of Eventually2 using A { \
 enum Failure {
     Syntax(Vec<fsl_cst::CompleteDiagnostic>),
     Assembly(fsl_semantics::check::AssemblyRefusal),
-    Check(Vec<CheckRefusal>),
+    Check(Vec<SemanticCheckRefusal>),
 }
 
 fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPackage, Failure> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes: Vec<Vec<u8>> = documents
         .iter()
         .map(|document| serde_json::to_vec(document).expect("the fixture serializes"))
@@ -75,6 +80,7 @@ fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPackage, Failu
     let packages =
         fsl_semantics::model::intake::package_input(bytes.iter().map(Vec::as_slice)).unwrap();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:guarantee"),
         "program.native",
         unit.as_bytes(),
@@ -122,7 +128,7 @@ fn refused(unit: &str, documents: &[Value]) -> GuaranteeRefusal {
     let Err(Failure::Check(refusals)) = compile_with(unit, documents) else {
         panic!("{unit}: a check refusal");
     };
-    let [CheckRefusal { cause, .. }] = &refusals[..] else {
+    let [SemanticCheckRefusal { cause, .. }] = &refusals[..] else {
         panic!("{unit}: one guarantee refusal: {refusals:?}");
     };
     let CheckCause::Abstraction(cause) = cause.as_ref() else {
@@ -630,4 +636,176 @@ fn the_fragment_operator_names_a_nested_interval_operator() {
     );
     let plain = checked(&unit(LIVENESS, RELATION, CASE_ONE));
     assert_eq!(sole(&plain).fragment_operator(), None);
+}
+
+/// The relation of a unit declaring [`RELATION`] without its population.
+const RELATION_WITHOUT_POPULATION: &str = "abstraction A using v {\n\
+     type Spec::Counter to \"counter::Counter\" { value to \"value\"; };\n\
+     operation Spec::Counter::inc to \"counter::Counter::inc_cas\" receiver \"self\" ();\n\
+     }\n";
+
+/// The bindings of the relation `declared` writes, as a checked unit holds
+/// them.
+fn bindings_of(declared: &str) -> Vec<AuthoredBinding> {
+    let key = |node: &str| DeclarationKey {
+        package: "test/orders".to_owned(),
+        node: format!("ix://test/orders/{node}"),
+    };
+    let mut bindings = vec![AuthoredBinding::Object {
+        key: key("Counter"),
+        value: ObjectBinding {
+            rust_type: RustPath::new("counter::Counter"),
+            fields: BTreeMap::from([(
+                Identifier::new("value").expect("an identifier"),
+                RustField::new("value"),
+            )]),
+        },
+    }];
+    if declared.contains("population") {
+        bindings.push(AuthoredBinding::Population {
+            key: key("counters"),
+            value: PopulationBinding {
+                collection: RustPath::new("state::counters"),
+            },
+        });
+    }
+    if declared.contains("operation") {
+        bindings.push(AuthoredBinding::Frame {
+            key: OperationKey {
+                declaring: key("Counter"),
+                operation: Identifier::new("inc").expect("an identifier"),
+            },
+            value: FrameBinding {
+                function: RustPath::new("counter::Counter::inc_cas"),
+                receiver: RustReceiver::SelfValue,
+                parameters: BTreeMap::new(),
+            },
+        });
+    }
+    bindings
+}
+
+/// A unit declaring `from`, rebound to the relation `to` writes.
+fn rebound(from: &str, to: &str) -> CheckedPackage {
+    let mut package = checked(&unit(LIVENESS, from, CASE_ONE));
+    let sites = package.abstraction().expect("a relation").sites().to_vec();
+    package
+        .bind_abstraction_at(&bindings_of(to), sites)
+        .expect("the relation binds");
+    package
+}
+
+/// FR-306-AC-5, FSpec FR-490-AC-6: a rebind that drops the frame of `inc`
+/// refuses the guarantee item, as checking a unit declaring that relation
+/// does, and does not change a graph already shared.
+#[trace("TC-804", "FR-306-AC-5", "FSpec-FR-490-AC-6")]
+#[test]
+fn a_rebind_that_drops_a_frame_refuses_the_guarantee_item() {
+    let mut package = checked(&unit(LIVENESS, RELATION, CASE_ONE));
+    let shared = package.shared_graph();
+    let sites = package.abstraction().expect("a relation").sites().to_vec();
+    package
+        .bind_abstraction_at(&bindings_of(RELATION_WITHOUT_INC), sites)
+        .expect("the relation binds");
+
+    let refusal = sole(&package).item_refusal().expect("the item refuses");
+    assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
+    assert_eq!(refusal.cause(), "missing-name");
+    assert!(
+        matches!(&refusal.element, AbstractionKey::Frame(key) if key.operation.as_str() == "inc")
+    );
+    let fresh = checked(&unit(LIVENESS, RELATION_WITHOUT_INC, CASE_ONE));
+    assert_eq!(sole(&package).item_refusal(), sole(&fresh).item_refusal());
+    assert_eq!(sole(&package).relation(), sole(&fresh).relation());
+    assert_eq!(shared.implementation_guarantees()[0].item_refusal(), None);
+}
+
+/// FR-306-AC-5: a rebind that adds the missing frame lifts the item refusal.
+#[trace("TC-804", "FR-306-AC-5")]
+#[test]
+fn a_rebind_that_adds_the_frame_lifts_the_item_refusal() {
+    let package = rebound(RELATION_WITHOUT_INC, RELATION);
+    assert_eq!(sole(&package).item_refusal(), None);
+}
+
+/// FR-306-AC-5: a rebind that changes the target set rekeys the relation the
+/// guarantee names, to the key the package emits for it.
+#[trace("TC-804", "FR-306-AC-5")]
+#[test]
+fn a_rebind_that_changes_the_targets_rekeys_the_guarantees_relation() {
+    let original = checked(&unit(LIVENESS, RELATION, CASE_ONE));
+    let package = rebound(RELATION, RELATION_WITHOUT_POPULATION);
+    assert_ne!(sole(&package).relation(), sole(&original).relation());
+    let fresh = checked(&unit(LIVENESS, RELATION_WITHOUT_POPULATION, CASE_ONE));
+    assert_eq!(sole(&package).relation(), sole(&fresh).relation());
+    assert_eq!(sole(&package).item_refusal(), sole(&fresh).item_refusal());
+    let relation = package
+        .graph()
+        .abstraction_nodes(package.abstraction().expect("a relation"))
+        .expect("the relation keys")
+        .relation()
+        .key();
+    assert_eq!(sole(&package).relation(), &relation);
+}
+
+/// FR-304-AC-6 and FR-306-AC-6: a bound Rust path with an empty segment
+/// refuses at binding admission, before the guarantee's relation node is
+/// derived, with that cause on a binding and on a check of a unit declaring
+/// it.
+#[trace("TC-801", "FR-304-AC-6", "TC-804", "FR-306-AC-6")]
+#[test]
+fn a_path_the_guarantees_relation_cannot_hold_refuses_with_its_cause_on_both_routes() {
+    const PATH: &str = "counter::Counter::";
+    let inc = AbstractionKey::Frame(OperationKey {
+        declaring: DeclarationKey {
+            package: "test/orders".to_owned(),
+            node: "ix://test/orders/Counter".to_owned(),
+        },
+        operation: Identifier::new("inc").expect("an identifier"),
+    });
+    let assert_empty_segment = |refusal: &AbstractionRefusal, at: Option<(usize, usize)>| {
+        let AbstractionRefusal::InvalidRustSpelling { key, segment, span } = refusal else {
+            panic!("a Rust spelling refusal: {refusal:?}");
+        };
+        assert_eq!(key, &inc);
+        assert_eq!(segment, "");
+        assert_eq!(span.map(|span| (span.start, span.end)), at);
+        assert_eq!(refusal.code(), fsl_foundation::Code::InvalidModelBinding);
+        assert_eq!(refusal.cause(), "malformed-declaration");
+    };
+
+    let mut package = checked(&unit(LIVENESS, RELATION, CASE_ONE));
+    let before = sole(&package).relation().clone();
+    let mut bindings = bindings_of(RELATION);
+    for binding in &mut bindings {
+        if let AuthoredBinding::Frame { value, .. } = binding {
+            value.function = RustPath::new(PATH);
+        }
+    }
+    let refusals = package
+        .bind_abstraction(&bindings)
+        .expect_err("the binding refuses");
+    let [bound] = &refusals[..] else {
+        panic!("one refusal: {refusals:?}");
+    };
+    // A synthetic binding has no source, so no span.
+    assert_empty_segment(bound, None);
+    assert_eq!(sole(&package).relation(), &before);
+
+    let declared = RELATION.replace("counter::Counter::inc_cas", PATH);
+    let source = unit(LIVENESS, &declared, CASE_ONE);
+    let Err(Failure::Check(refusals)) = compile_with(&source, &[fixture::document(&["inc"])])
+    else {
+        panic!("{source}: a check refusal");
+    };
+    let [SemanticCheckRefusal { cause, .. }] = &refusals[..] else {
+        panic!("one refusal: {refusals:?}");
+    };
+    let CheckCause::Abstraction(cause) = cause.as_ref() else {
+        panic!("an abstraction refusal: {cause:?}");
+    };
+    // The empty segment follows the last `::`, inside the quotes.
+    let quoted = format!("\"{PATH}\"");
+    let empty = source.find(&quoted).expect("the authored path") + 1 + PATH.len();
+    assert_empty_segment(cause, Some((empty, empty)));
 }

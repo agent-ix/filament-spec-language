@@ -24,14 +24,14 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    BindingValue, BodyTerm, Bound, BoundedMeasure, CheckCause, CheckRefusal, CheckedGraph,
-    CheckingLimitKind, Confidence, Event, GroupMember, LeafTerm, MemberTerm, Owner,
-    PackageDeclarations, PreconditionSite, ProbForm, ProbScheduler, ProbabilisticCause,
-    ReachTarget, Reward, RewardEvaluationFailure, RewardEvaluator, SemanticNode, WeightOwner,
-    Weighting,
+    BindingValue, BodyTerm, Bound, BoundedMeasure, CheckCause, CheckingLimitKind, Confidence,
+    Event, GroupMember, LeafTerm, MemberTerm, Owner, PackageDeclarations, PreconditionSite,
+    ProbForm, ProbScheduler, ProbabilisticCause, ReachTarget, Reward, RewardEvaluationFailure,
+    RewardEvaluator, SemanticCheckRefusal, SemanticNode, WeightOwner, Weighting,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -232,11 +232,26 @@ fn service_document_with_parameter_type(
         ],
         &["phase", "attempts"],
     );
+    let clause_ids: Vec<_> = requires
+        .iter()
+        .enumerate()
+        .map(|(position, _)| format!("AttemptRequires{position}"))
+        .collect();
     let clauses: Vec<Value> = requires
         .iter()
-        .map(|text| json!({"language": "quire", "text": text, "origin": attempt["origin"].clone()}))
+        .zip(&clause_ids)
+        .map(|(text, clause_id)| {
+            let node = format!("Server/{clause_id}");
+            json!({
+                "identity": id(&node),
+                "language": "quire",
+                "clauseId": clause_id,
+                "text": text,
+                "origin": generated(&node),
+            })
+        })
         .collect();
-    attempt["pre"] = json!(clauses);
+    attempt["pre"] = json!(clause_ids);
     let operations: Vec<Value> = [
         operation("request", vec![], &["phase", "attempts"]),
         attempt,
@@ -255,6 +270,7 @@ fn service_document_with_parameter_type(
                 wire_field(&id("Server/attempts"), "attempts", &id("Attempts"), "required", 1),
             ],
             "operations": operations,
+            "clauses": clauses,
             "relationships": [],
         }),
     );
@@ -355,6 +371,7 @@ fn assemble(body: &str) -> PackageDeclarations {
 
 /// [`assemble`] over `document`.
 fn assemble_over(document: &[u8], body: &str) -> PackageDeclarations {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (unit, packages) = service_unit_over(document, body);
     let built = parse_and_build(&unit);
     let models = admit_unit(
@@ -364,10 +381,11 @@ fn assemble_over(document: &[u8], body: &str) -> PackageDeclarations {
     )
     .unwrap_or_else(|refusal| panic!("I1 refused: {refusal:?}"))
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .unwrap_or_else(|failure| panic!("a kept operation clause does not parse: {failure:?}"));
     let raw = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-620"),
         "unit.native",
         unit.as_bytes(),
@@ -411,7 +429,7 @@ fn checked_timed_service(body: &str) -> CheckedGraph {
         .unwrap_or_else(|refusals| panic!("{body}: the timed unit checks: {refusals:?}"))
 }
 
-fn refusals_of(body: &str) -> Vec<CheckRefusal> {
+fn refusals_of(body: &str) -> Vec<SemanticCheckRefusal> {
     assemble(body)
         .check(
             CheckMode::Linked,
@@ -915,8 +933,10 @@ fn exact_values_are_bounded_as_written() {
 #[trace("TC-620", "FR-185-AC-2")]
 #[test]
 fn a_bare_negative_weight_is_refused_at_s1() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (unit, _) = service_unit("random Server::attempt(d) ~ { 1: -1 };");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-620"),
         "unit.native",
         unit.as_bytes(),
@@ -3907,6 +3927,7 @@ impl RewardEvaluator for UndefinedRewardEvaluator {
             diagnostic_code: Code::UndefinedExpression,
             catalog: CatalogCode::new("undefined_expression", "unproved-nonzero"),
             fields: vec![("reason", "division-by-zero".to_owned())],
+            semantic_incomplete: None,
         })
     }
 }
@@ -3983,6 +4004,29 @@ fn a_bounded_profile_refuses_unbounded_operators_by_operator_admission() {
         [invalid(
             "unbounded-event",
             &format!("eventually[2,*] {holds}")
+        )]
+    );
+}
+
+/// FR-194-AC-4 and FR-194-AC-7: an aggregate over a model subject is refused
+/// as an unsupported expression at the aggregate term.
+#[trace("FR-194-AC-4", "FR-194-AC-7")]
+#[test]
+fn a_window_aggregate_on_model_subject_refuses_at_the_aggregate_term() {
+    let aggregate = "count where holds(c.phase = 1) over past[0 ms, 5 ms]";
+    let claim = exact_claim(
+        "ev",
+        "Steady",
+        CONFIDENT,
+        &format!("probability >= 0.5 [ {aggregate} >= 1 ]"),
+    );
+
+    assert_eq!(
+        located(&claim),
+        [(
+            Code::UnsupportedConstruct,
+            Some("expression-form"),
+            aggregate.to_owned()
         )]
     );
 }
@@ -4291,6 +4335,34 @@ fn a_timed_profile_refuses_unbounded_event_operators() {
     checked_timed_service(&source(&format!("eventually[0 ms,4 ms] {holds}")));
 }
 
+/// FR-498-AC-9 (TC-1288 step 3): an open-ended window, at the root or inside
+/// a bounded one, is refused at S3 at its interval and nowhere else, so no
+/// claim reaches EN-5.
+#[trace("TC-1288", "FR-498-AC-9")]
+#[test]
+fn a_timed_profile_refuses_an_open_window_at_any_depth() {
+    let holds = format!("holds({IDLE})");
+    for formula in [
+        format!("eventually[2 ms,*] {holds}"),
+        format!("always[0 ms,4 ms] eventually[2 ms,*] {holds}"),
+    ] {
+        let source = format!(
+            "time Service dense unit ms;\n{STEADY}\n\
+             probabilistic C using tm on Service {OVER} under Steady on origin \
+             {{ probability >= 0.99 [ {formula} ] }}"
+        );
+        assert_eq!(
+            located_over(&timed_service_document(), &source),
+            [(
+                Code::UnsupportedConstruct,
+                Some("expression-form"),
+                "[2 ms,*]".to_owned()
+            )],
+            "{formula}"
+        );
+    }
+}
+
 /// FR-186-AC-14 (TC-2171): every quantity position of a claim is read: the
 /// position's dimension checks, a length is a unit mismatch, and a
 /// dimensionless position refuses a quantity as a type mismatch.
@@ -4583,6 +4655,114 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
 #[test]
 fn an_enum_valued_package_rebuilds_the_s3_records() {
     assert_rebuilds_s3(&service_document(), &service(None, ""));
+}
+
+/// The same alias can select two packages whose enum members have different
+/// ranks. Rebuilding S3's random-parameter records must type each literal in
+/// the package selected by the declaration's source unit.
+#[trace("FR-740-AC-1")]
+#[test]
+fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
+    use fsl_semantics::check::{PackageProbabilistic, PackageRandomParameter, PackageSupport};
+    use fsl_semantics::model::key::object_type_node_key;
+    use fsl_semantics::model::state::StateModel;
+
+    let primary = service_document();
+    let mut alternate: Value = serde_json::from_slice(&other_document()).expect("JSON document");
+    let outcome = alternate["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|ty| ty["displayName"] == "Outcome")
+        .expect("Outcome declaration");
+    outcome["variants"]
+        .as_array_mut()
+        .expect("enum variants")
+        .reverse();
+    let alternate = serde_json::to_vec(&alternate).expect("serializes the alternate package");
+
+    let unit = |package: &str| {
+        format!(
+            "profile v = \"filament.model.complete/v1\";\n\
+             model Service = {package:?};\n{}",
+            OUTCOME.replace("random Server::", "random Service::Server::")
+        )
+    };
+    let first = unit(P);
+    let second = unit(OTHER);
+    let graph = crate::model_operations::assemble_units(
+        &[("a", first.as_str()), ("b", second.as_str())],
+        &[primary.as_slice(), alternate.as_slice()],
+    )
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &crate::reward_evaluator::ZeroRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
+
+    let expected = graph.probabilistic_model();
+    let package = PackageProbabilistic {
+        random_parameters: expected
+            .random_parameters()
+            .iter()
+            .map(|random| PackageRandomParameter {
+                declaring: object_type_node_key(random.operation().declaring_key().unwrap())
+                    .unwrap(),
+                operation: random.operation().name().to_owned(),
+                parameter: random.parameter().to_owned(),
+                support: random
+                    .support()
+                    .iter()
+                    .map(|support| PackageSupport {
+                        value: spelled(&support.value.0),
+                        weight: support.weight.clone(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        workloads: Vec::new(),
+        delays: Vec::new(),
+        rewards: Vec::new(),
+    };
+    let packages = package_input([primary.as_slice(), alternate.as_slice()]).expect("packages");
+    let model = StateModel::new(
+        graph.model_selections(),
+        graph.scope().types(),
+        &packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("both selected package models");
+    let rebuilt = model
+        .probabilistic_model(graph.scope().operations(), &package)
+        .expect("random parameters rebuild against their selected packages");
+
+    let actual: Vec<_> = rebuilt
+        .random_parameters()
+        .iter()
+        .map(|random| {
+            (
+                random.operation().key().package.as_str(),
+                random.support().to_vec(),
+            )
+        })
+        .collect();
+    let checked: Vec<_> = expected
+        .random_parameters()
+        .iter()
+        .map(|random| {
+            (
+                random.operation().key().package.as_str(),
+                random.support().to_vec(),
+            )
+        })
+        .collect();
+    assert_eq!(actual, checked);
+    let mut packages: Vec<&str> = actual.iter().map(|(package, _)| *package).collect();
+    packages.sort_unstable();
+    let mut expected_packages = [P, OTHER];
+    expected_packages.sort_unstable();
+    assert_eq!(packages, expected_packages);
 }
 
 /// FSL FR-740 (TC-2062): a quantity-valued random parameter rebuilds as the

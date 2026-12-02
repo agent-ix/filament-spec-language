@@ -21,22 +21,105 @@
 //! path that reaches it ([`ProbBuild::Undefined`], ADR-028 XV-8).
 //!
 //! This is the untimed product. A timed subject's digital product (FR-204)
-//! and the canonical byte encoding of a state key (FR-196 "Canonical
-//! probability product key") belong to the checker's side and are not built
-//! here.
+//! and its independent timed ProductKey encoding (FR-196 "Canonical
+//! probability product key") are built here. The checker re-derives keys
+//! independently from the checked claim.
 
 mod build;
 mod digital;
+
+/// Derive the timed context and scaled horizon for a finite timed measure.
+pub(crate) fn timed_measure_objective(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+) -> Result<(fsl_replay::TimedProbabilityObjective, u64), ProductRefusal> {
+    digital::timed_measure_objective(system, claim)
+}
 mod fair;
 mod fair_interval;
 mod finite_horizon;
 pub mod manifest;
 pub(crate) mod plan;
+mod product_key;
+mod region;
+pub(crate) mod reset_long_run;
+mod residual;
 mod reward_interval;
+mod route;
 mod rows;
 mod settle;
+mod tail;
 mod unbounded;
+mod window;
 mod witness;
+
+pub(crate) use product_key::digital_clock_valuation;
+
+use ix_trace_rs::implements;
+
+/// Activation roots already discovered by the exact on-each adapter: the timed
+/// states to start from and the instance binding of the inner window.
+pub(crate) struct TimedRoots {
+    pub(crate) states: Vec<fsl_eval::simulation::model::TimedState>,
+    pub(crate) binding: (
+        fsl_eval::model_subject::ModelInstance,
+        filament_exact::ObjectReference,
+    ),
+}
+
+/// Build a digital timed product from activation roots already discovered by
+/// the exact on-each adapter. This deliberately takes the admitted system and
+/// timed view so the activation-prefix traversal and each inner window product
+/// share the same package admission and model expansion.
+pub(crate) fn build_digital_from_timed_roots(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &filament_exact::Cancel,
+    decided: Option<bool>,
+    roots: TimedRoots,
+) -> Result<ProbBuild, ProductRefusal> {
+    digital::build_with_starts(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        decided,
+        digital::StartSeed {
+            states: Some(roots.states),
+            binding: Some(roots.binding),
+            activation_frontier: false,
+        },
+    )
+}
+
+/// Explore a workload product only until each on-each activation, retaining
+/// the exact timed state and product key of every first activation root.
+pub(crate) fn build_activation_frontier(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &filament_exact::Cancel,
+    starts: Vec<fsl_eval::simulation::model::TimedState>,
+    binding: (ModelInstance, filament_exact::ObjectReference),
+) -> Result<ProbBuild, ProductRefusal> {
+    digital::build_with_starts(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        Some(false),
+        digital::StartSeed {
+            states: Some(starts),
+            binding: Some(binding),
+            activation_frontier: true,
+        },
+    )
+}
 
 /// Actual product-construction events on the current test thread.
 #[cfg(feature = "test-support")]
@@ -106,16 +189,41 @@ pub(crate) fn observe_path_search() {
     });
 }
 
+/// The route conditions EN-5 reads from `claim` over `timed` for ADR-038's
+/// admission table: the one reading the route choice uses, exposed so a test
+/// can tie a decline reason to its own claim. A visibility change only; no
+/// behaviour differs from the route choice's own call.
+#[cfg(feature = "test-support")]
+pub fn route_conditions(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    cancel: &filament_exact::Cancel,
+) -> Option<fsl_eval::simulation::model::RouteConditions> {
+    route::conditions(system, timed, claim, cancel)
+}
+
 pub use build::build_product;
+#[cfg(feature = "test-support")]
+pub use build::probe_deep_window_keys;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use build::BudgetedProductError;
 pub(crate) use build::{
-    automaton_refusal, build_retaining_monitor, build_retaining_monitor_with_budget,
+    admit_in_scope, automaton_refusal, build_retaining_monitor_in_scope,
+    build_retaining_monitor_routed, build_retaining_monitor_with_budget_in_scope,
 };
 #[cfg(feature = "test-support")]
-pub use build::{build_product_with_key_budget, BudgetedProductError};
+pub use build::{
+    build_product_with_key_budget, build_product_with_region_route, build_product_with_work_scope,
+    BudgetedProductError,
+};
+pub(crate) use digital::elapsed_region;
 pub(crate) use digital::model_constraints;
+pub(crate) use digital::symbolic_elapsed_claim;
+#[cfg(feature = "test-support")]
+pub use digital::WindowKeyProbe;
 pub(crate) use digital::ELAPSED_REWARD;
+pub(crate) use digital::{is_window_claim, is_window_mean, is_window_quantile};
 pub(crate) use fair::bottom_components;
 pub use fair::{
     decide_fair_bounded_event, decide_fair_expected_reward, decide_fair_long_run_mdp,
@@ -124,18 +232,48 @@ pub use fair::{
     FairExpectedRewardResult, FairLongRunResult, FairProductError, FairRandomizedWitness,
     FairUnboundedResult, SchedulerChoice,
 };
+pub(crate) use fair::{decide_fair_long_run_mdp_with_meter, decide_fair_reachability_with_meter};
 pub use fair_interval::decide_fair_reachability_threshold;
 pub(crate) use finite_horizon::round as round_probability;
+pub use finite_horizon::ResetProcess;
 pub use finite_horizon::{
     backward_induction, decide_bounded_event, Dyadic, FhError, FhObjective, FhResult,
 };
-pub(crate) use finite_horizon::{decide_measure_exact, QualifiedFhError};
+pub(crate) use finite_horizon::{
+    build_reset_process, decide_measure_exact, decide_reset_process, decide_terminal_values,
+    QualifiedFhError,
+};
+
+/// Build FR-196's activated reset process for focused integration tests.
+#[cfg(feature = "test-support")]
+pub fn build_reset_process_for_test(
+    prefix: &ProbProduct,
+    active: &[(ProbStateId, Rational)],
+) -> Result<Option<ResetProcess>, FhError> {
+    build_reset_process(prefix, active)
+}
+
+/// Optimize an FR-196 reset process for focused integration tests.
+#[cfg(feature = "test-support")]
+pub fn decide_reset_process_for_test(
+    product: &ProbProduct,
+    terminal: &[Option<Rational>],
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<(Vec<Rational>, Vec<Option<usize>>), UnboundedError> {
+    decide_reset_process(product, terminal, objective, limits, cancel)
+}
 pub use fsl_replay::FreeDelayRow;
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
+pub(crate) use route::{
+    every_delay_free, every_delay_given, region_product, timed_route, TimedRoute,
+};
 pub use rows::free_delays_choice;
 pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
 pub use unbounded::polling_dense_elimination;
+pub(crate) use unbounded::same_action;
 pub use unbounded::{
     avoiding_policy, decide_always, decide_expected_reward, decide_long_run_mdp,
     decide_long_run_workload, decide_proper_terminal_expectation, decide_reachability,
@@ -143,13 +281,18 @@ pub use unbounded::{
     ExtRational, GainBias, LongRunResult, UnboundedError, UnboundedObjective, UnboundedOutcome,
     UnboundedResult,
 };
-pub(crate) use witness::ProducedRandomizedWitness;
+pub(crate) use unbounded::{
+    charge_refinement_work, decide_delay_long_run_mdp, decide_general_delay_long_run_mdp,
+    decide_long_run_mdp_with_meter, Graph,
+};
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
     EntryChoice, ProducedPath, ProducedStep, ProducedWitness, WitnessError, WitnessScope,
 };
+pub(crate) use witness::{choices_at, ProducedRandomizedWitness};
+pub(crate) use witness::{produce_partial_rejecting_witness, PartialRejectingWitnessInput};
 pub(crate) use witness::{
-    choice_index, produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
+    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
     WitnessWork,
 };
 
@@ -160,16 +303,55 @@ pub(crate) fn timed_region_route(
     digital::region_route(timed, claim)
 }
 
+/// Whether any finite value passes `max_rational_bits`: its reduced
+/// numerator or denominator is longer than the budget (ADR-028 LM-1). The
+/// unbounded and fair routes keep `ExactValue` exactly when this is false.
+#[implements("FR-198-AC-7", "FR-1041-AC-1")]
+pub(crate) fn exceeds_rational_budget(values: &[ExtRational], max_rational_bits: u64) -> bool {
+    values.iter().any(|value| match value {
+        ExtRational::Finite(value) => value.max_part_bits() > max_rational_bits,
+        ExtRational::PlusInfinity => false,
+    })
+}
+
+#[implements("FR-877-AC-6")]
 pub(crate) fn timed_certificate_scale(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
+    region: bool,
 ) -> Result<u64, ProductRefusal> {
-    digital::certificate_scale(system, timed, claim)
+    digital::certificate_scale(system, timed, claim, region)
+}
+
+/// Whether the claim is read by FR-196's window monitor, so that its timed
+/// document states the `bounded-window` form (FR-920).
+pub(crate) fn timed_window_form(claim: &CheckedProbabilisticClaim) -> bool {
+    digital::bounded_window_form(claim)
+}
+
+pub(crate) use residual::ConcreteRun as WindowRun;
+
+/// The window monitor's run at the initial key `member` of a window-form
+/// claim (its model clocks of fraction classes `model_classes`); `None` for
+/// any other claim or a member out of normal form.
+pub(crate) fn window_run(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    member: &serde_json::Value,
+    model_classes: &[u32],
+) -> Option<WindowRun> {
+    WindowRun::start(
+        digital::residual_formula(system, timed, claim)?,
+        member,
+        model_classes,
+    )
 }
 
 use filament_exact::{CancelCause, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::AutomatonError;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{ClauseOutcome, ScheduledIdentity};
@@ -177,7 +359,6 @@ use fsl_eval::simulation::model::{NotMarkov, UndecidedSuccessor};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{ExpansionStop, NotSimulated};
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Span;
 pub use fsl_replay::ExactProbLimits;
 use fsl_replay::{ModelCheckLimit, ProbabilityProductKey};
@@ -255,14 +436,13 @@ impl Ord for Pending {
 pub struct ProbKey {
     /// The `over` binding, when the claim has one.
     pub binding: Option<ModelInstance>,
+    /// The `on each` object binding, when this state belongs to one.
+    pub activation_binding: Option<ModelInstance>,
     /// FR-101's complete `filament.simulation.state-key/v1` bytes of the model
     /// state.
     pub model: Vec<u8>,
     /// The monitor or measure control; `None` for an unbounded form.
     pub monitor: Option<MonitorState>,
-    /// Exact timed event observations retained until the complete bounded
-    /// formula horizon has elapsed.
-    pub timed_history: Option<Vec<TimedObservation>>,
     /// The accumulated amounts; `None` for an event and for an unbounded
     /// form.
     pub accumulator: Option<Accumulator>,
@@ -273,47 +453,28 @@ pub struct ProbKey {
     pub certificate_state: Option<ProbabilityProductKey>,
 }
 
-/// A checked event formula's valuation at one model position and timestamp.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct TimedObservation {
-    /// Exact digital timestamp in the product's common clock scale.
-    pub time: u64,
-    /// Truth of each checked `holds` occurrence in formula arena order.
-    pub values: Vec<bool>,
-}
-
 impl ProbKey {
     /// A stable complete identifier for a digital zero-delay cycle state.
     ///
     /// Every product-key member is encoded, including absent controls for
     /// unbounded digital forms. The model member is the full encoded model
     /// and clock state; no Rust `Debug` representation participates.
+    #[implements("FR-125-AC-9", "FR-875-AC-11")]
     pub fn digital_cycle_identity(&self) -> String {
         let mut identity = String::from("filament.probability-digital-cycle-state/v1;");
         match &self.binding {
             Some(binding) => {
                 identity.push_str("binding=some;");
-                cycle_identity_field(&mut identity, binding.population.package.as_bytes());
-                cycle_identity_field(&mut identity, binding.population.node.as_bytes());
                 cycle_identity_field(&mut identity, binding.key.as_bytes());
             }
             None => identity.push_str("binding=none;"),
         }
+        if let Some(binding) = &self.activation_binding {
+            identity.push_str("activation-binding=some;");
+            cycle_identity_field(&mut identity, binding.key.as_bytes());
+        }
         cycle_identity_field(&mut identity, &self.model);
         encode_cycle_monitor(&mut identity, self.monitor);
-        if let Some(history) = &self.timed_history {
-            identity.push_str("timed-history=some;");
-            cycle_identity_number(&mut identity, history.len() as u64);
-            for observation in history {
-                cycle_identity_number(&mut identity, observation.time);
-                cycle_identity_number(&mut identity, observation.values.len() as u64);
-                for value in &observation.values {
-                    identity.push_str(if *value { "1;" } else { "0;" });
-                }
-            }
-        } else {
-            identity.push_str("timed-history=none;");
-        }
         encode_cycle_accumulator(&mut identity, self.accumulator.as_ref());
         match &self.pending {
             Some(pending) => {
@@ -369,25 +530,6 @@ fn encode_cycle_monitor(identity: &mut String, monitor: Option<MonitorState>) {
                 DeadlinePhase::Accept => "accept;",
                 DeadlinePhase::Reject => "reject;",
             });
-        }
-        Some(MonitorState::TimedFormula { root, nested }) => {
-            identity.push_str("monitor=timed-formula;");
-            for operator in [Some(root), nested].into_iter().flatten() {
-                cycle_identity_number(identity, operator.occurrence);
-                identity.push_str(match operator.kind {
-                    DeadlineKind::Eventually => "eventually;",
-                    DeadlineKind::Always => "always;",
-                    DeadlineKind::Until => "until;",
-                });
-                cycle_identity_number(identity, operator.lower);
-                cycle_identity_number(identity, operator.upper);
-                cycle_identity_number(identity, operator.elapsed);
-                identity.push_str(match operator.phase {
-                    DeadlinePhase::Pending => "pending;",
-                    DeadlinePhase::Accept => "accept;",
-                    DeadlinePhase::Reject => "reject;",
-                });
-            }
         }
     }
 }
@@ -478,12 +620,13 @@ impl PartialOrd for ProbKey {
 }
 
 impl Ord for ProbKey {
+    #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-875-AC-11")]
     fn cmp(&self, other: &Self) -> Ordering {
         self.binding
             .cmp(&other.binding)
+            .then_with(|| self.activation_binding.cmp(&other.activation_binding))
             .then_with(|| self.model.cmp(&other.model))
             .then_with(|| self.monitor.cmp(&other.monitor))
-            .then_with(|| self.timed_history.cmp(&other.timed_history))
             .then_with(|| self.accumulator.cmp(&other.accumulator))
             .then_with(|| self.pending.cmp(&other.pending))
     }
@@ -509,6 +652,9 @@ pub enum ProductAction {
     /// A positive delay committing a quiescent running state to TS-5's idle
     /// tail (FR-196 `EnterIdleDelay`).
     EnterIdleDelay,
+    /// A region product's quiescent state entering its decided tail-entry
+    /// state (FR-196 `EnterIdleTail`).
+    EnterIdleTail,
     /// A positive delay already in the idle tail (FR-196 `IdleDelay`).
     IdleDelay,
     /// The idle tail's clock-valued observation, which advances no clock
@@ -595,6 +741,19 @@ pub struct ProbProduct {
     pub fairness: Vec<filament_semantic_value::fairness::FairnessConstraint>,
 }
 
+/// A first activating product state found by the exact timed prefix walk.
+#[derive(Clone, Debug)]
+pub struct TimedActivationRoot {
+    /// The original initial-state index this activation is reachable from.
+    pub initial: u32,
+    /// The full digital timed state at activation.
+    pub state: fsl_eval::simulation::model::TimedState,
+    /// The complete certificate key at activation.
+    pub key: ProbabilityProductKey,
+    /// The activation state in the prefix product.
+    pub id: ProbStateId,
+}
+
 /// A checked operation name and the exact transition identity text it denotes.
 #[derive(Clone, Debug)]
 pub struct FairnessOperationIdentity {
@@ -619,7 +778,7 @@ impl ProbProduct {
 }
 
 /// The predicate of a claim an undefined reading names.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UndefinedRead {
     /// The tentative value of a completed weighted fraction.
     FractionValue,
@@ -627,11 +786,17 @@ pub enum UndefinedRead {
     Atom(FormulaNodeId),
     /// A state predicate of the claim's measure or unbounded form.
     Predicate(PredicateRole),
+    /// A contract conjunction of the model, a precondition guard included,
+    /// that the state's expansion evaluated with no value (ADR-018 UE-6): the
+    /// claim need not read the state for it to refute.
+    Contract(Box<fsl_eval::simulation::model::UndefinedContract>),
 }
 
 /// Which predicate of a claim a state predicate is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PredicateRole {
+    /// The `on each` activation guard.
+    Activation,
     /// `A`: a measure's activation, or the left of an `until`.
     From,
     /// `B`: a measure's end, an `until`'s right, or an expected reward's
@@ -651,6 +816,9 @@ pub struct PathStep {
     pub draw: Option<Vec<Value>>,
     /// The step's probability.
     pub probability: Rational,
+    /// Exact elapsed time in the subject's declared time unit, zero for an
+    /// untimed step.
+    pub elapsed: Rational,
     /// The complete product key reached after this step and any scheduler
     /// resolution it requires.
     pub target: Box<ProbKey>,
@@ -666,6 +834,8 @@ pub struct PathStep {
 pub struct UndefinedPath {
     /// The index of the initial state in the subject.
     pub initial: u32,
+    /// The complete product key at the selected initial state.
+    pub initial_key: Box<ProbKey>,
     /// The `over` binding for which the undefined read was evaluated.
     pub binding: Option<ModelInstance>,
     /// The model steps from the initial state, in order.
@@ -690,6 +860,13 @@ pub struct UndefinedPath {
 pub enum ProbBuild {
     /// The product.
     Built(ProbProduct),
+    /// A workload product stopped at every first activation state.
+    ActivationFrontier {
+        /// The prefix graph, with each activation terminal distinguished.
+        product: ProbProduct,
+        /// The reachable activation roots and their corresponding states.
+        roots: Vec<TimedActivationRoot>,
+    },
     /// The explored product prefix and its lower-completion for computation
     /// when `max_states` stopped admission.
     Partial {
@@ -736,9 +913,16 @@ pub enum ProductRefusal {
     /// (ADR-024 PM-3).
     #[error("not a Markov chain: {0:?}")]
     NotMarkov(Box<NotMarkov>),
-    /// A contract conjunction was undecided at a state (FR-187).
+    /// The original NotMarkov cause with its actual runtime's backend spelling.
+    #[error("not a Markov chain: {0:?}")]
+    NotMarkovOutput(Box<NotMarkov>, fsl_replay::ReferenceOutput),
+    /// The original typed refusal while preparing backend reference evidence.
+    #[error(transparent)]
+    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
+    /// A contract conjunction was undecided at a state (FR-187). Boxed to
+    /// keep `ProductRefusal`, and every `Result` carrying it, small.
     #[error("a successor is undecided: {0:?}")]
-    UndecidedSuccessor(UndecidedSuccessor),
+    UndecidedSuccessor(Box<UndecidedSuccessor>),
     /// A claim predicate's evaluation was refused with no value undefined.
     #[error("a predicate was refused: {0:?}")]
     PredicateRefused(ClauseOutcome),
@@ -778,11 +962,31 @@ pub enum ProductRefusal {
         /// The states of the cycle's strongly connected component.
         states: Vec<ProbKey>,
     },
-    /// A digital timed state where no identity races and delay is bounded
-    /// (ADR-026 SD-4, ADR-028 TA-1a).
+    /// A digital timed state where a finite workload value depends on a
+    /// scheduler-chosen free delay (FR-203-AC-17).
     #[error("not stochastic at a digital timed state")]
     NotStochastic {
-        /// The product key of the state.
+        /// The canonical digital product key of the state (FR-203-AC-17).
+        state: fsl_replay::ProbabilityProductKey,
+        /// The typed transition whose scheduler-chosen delay affects the value.
+        identity: filament_semantic_value::model_transition::ModelTransition,
+    },
+    /// A time-window fraction whose complete window weighs 0 in total, at a
+    /// reachable state: it has no value (FSpec FR-407-AC-28) and the claim
+    /// reads it undefined (FSpec FR-411 "Undefined evaluation"). The build
+    /// turns this into [`ProbBuild::Undefined`] with the path to that state;
+    /// it is never a settled refusal.
+    #[error("a time-window fraction weighs 0 in total")]
+    ZeroWeightWindow {
+        /// The path to the state whose window has no value.
+        path: Box<UndefinedPath>,
+    },
+    /// A tie at a race's least delay under every scheduler on the region
+    /// route, whose tie decision states (FR-204 "Ties under every scheduler")
+    /// the region product does not build yet.
+    #[error("an every-scheduler tie on the region route is not built")]
+    RegionTie {
+        /// The product key of the racing state.
         state: Box<ProbKey>,
     },
     /// A workload state where FR-204's `WorkloadResolve` reading and ADR-026

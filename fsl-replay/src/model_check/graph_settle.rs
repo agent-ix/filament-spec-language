@@ -18,6 +18,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::StateKey;
 use fsl_package::TemporalClockSelection;
 use fsl_semantics::check::CheckedStateGraphClaim;
+use ix_trace_rs::implements;
 
 use crate::certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
@@ -75,6 +76,9 @@ pub struct StateGraphMethod {
     pub max_depth: Option<u64>,
     /// Phase 0's seed, applied or defaulted.
     pub seed: u64,
+    /// Whether the run applied the state constraint selected in its request
+    /// (FR-621-AC-25(k); the request member is specified by FR-160).
+    pub state_constraint: bool,
 }
 
 /// One state-graph item instance's terminal record (FR-169 Outputs).
@@ -82,6 +86,9 @@ pub struct StateGraphMethod {
 pub struct StateGraphRecord {
     /// The terminal value.
     pub value: TerminalValue,
+    /// Whether the run applied the state constraint selected in its request
+    /// (FR-621-AC-25(k); the request member is specified by FR-160).
+    pub state_constraint: bool,
     /// Its FSpec FR-360 label.
     pub label: ResultLabel,
     /// Its FSpec FR-243 basis.
@@ -119,6 +126,7 @@ pub struct StateGraphRecord {
 /// the outcome's row; a disagreement is
 /// `ReplayParity`; a stopped trap replay is `Incomplete(LimitReached)`; a
 /// refusal is `ReplayRefused`, except an internal fault, which is `Failed`.
+#[implements("FR-169-AC-19", "FR-160-AC-2")]
 pub fn settle_state_graph(
     instance: &StateGraphInstanceOutcome,
     method: &StateGraphMethod,
@@ -150,17 +158,30 @@ pub fn settle_state_graph(
             if !held {
                 return record_of(Row::failed(), instance, method, None, None);
             }
-            if let Err(refusal) = StateGraphIdentity::resolve(
+            if let Err(refusal) = StateGraphIdentity::resolve_for_run(
+                &subject.simulation,
                 package,
-                subject.simulation.packages,
                 claim,
                 temporal_clock_selections,
                 cancel,
-                subject.simulation.emit,
             ) {
                 let row = match refusal {
                     ClauseRootRefusal::Cancelled(source) => {
                         Row::incomplete(IncompleteCause::Cancelled { source }, None)
+                    }
+                    // The claim-root read reached a caller `i2.*` limit: the row
+                    // names that setting and its bound (FR-255 Behavior 1).
+                    ClauseRootRefusal::Limit(limit) => {
+                        match ModelCheckLimit::from_setting(limit.setting()) {
+                            Some(reached) => Row::stopped_run(
+                                IncompleteCause::ResourceExhausted,
+                                Some(ReachedLimit {
+                                    limit: reached,
+                                    value: limit.configured_bound(),
+                                }),
+                            ),
+                            None => Row::failed(),
+                        }
                     }
                     ClauseRootRefusal::Undeclared { .. }
                     | ClauseRootRefusal::Unresolved(_)
@@ -170,12 +191,17 @@ pub fn settle_state_graph(
             }
         }
     }
+    // The checker reads its own model input from the package the run's
+    // input names (FR-1051 "No producer objects"); the run's input itself
+    // is not passed.
+    let Some(checked) =
+        super::settle::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+    else {
+        return record_of(Row::failed(), instance, method, None, None);
+    };
     let check = Certified {
         request: StateGraphCertificateRequest {
-            subject: ModelSubject {
-                simulation: subject.simulation.clone(),
-                proof_bounds: subject.proof_bounds.clone(),
-            },
+            subject: checked,
             claim,
             over: instance.over.clone(),
         },
@@ -208,7 +234,15 @@ pub fn settle_state_graph(
             })
         }),
         StateGraphOutcome::Holds { certificate } => check.row(certificate, || {
-            Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+            if method.state_constraint {
+                Row::proof(
+                    ProofBasis::Exhaustive,
+                    Certification::Uncertified,
+                    SettlementBasis::ClosedScope,
+                )
+            } else {
+                Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+            }
         }),
         StateGraphOutcome::HoldsReduced {
             reductions,
@@ -238,6 +272,15 @@ pub fn settle_state_graph(
                 form: *form,
             })
         }
+        StateGraphOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         StateGraphOutcome::WitnessedUnchecked {
             paths,
             end: run_end,
@@ -282,6 +325,12 @@ pub fn settle_state_graph(
                 _ if open.contains(&OpenCause::UndecidedSuccessor) => {
                     Row::inconclusive(InconclusiveCause::UndecidedSuccessor)
                 }
+                // V-6: a cut state may hide a refutation or a target.
+                _ if open.contains(&OpenCause::ConstraintBoundary) => {
+                    Row::inconclusive(InconclusiveCause::ConstraintReached {
+                        boundary_states: instance.boundary_states,
+                    })
+                }
                 // V-5: the horizon alone left nodes open.
                 Some(depth) if horizon_only => {
                     Row::inconclusive(InconclusiveCause::BoundReached { depth })
@@ -299,6 +348,7 @@ pub fn settle_state_graph(
 }
 
 /// `row` as the terminal record of `instance` under `method`.
+#[implements("FR-621-AC-25")]
 fn record_of(
     row: Row,
     instance: &StateGraphInstanceOutcome,
@@ -308,6 +358,7 @@ fn record_of(
 ) -> StateGraphRecord {
     StateGraphRecord {
         value: row.value,
+        state_constraint: method.state_constraint,
         label: row.label,
         basis: row.basis,
         execution: row.execution,

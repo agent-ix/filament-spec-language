@@ -78,7 +78,10 @@ fn model_check_request_smt_limits_have_the_specified_identity_effects() {
     );
     assert_eq!(defaults.smt_run, fsl_replay::SmtRunLimits::default());
     assert_eq!(
-        defaults.certificate_request().smt_encoding,
+        defaults
+            .certificate_request(None)
+            .expect("a derived item names its package")
+            .smt_encoding,
         defaults.smt_encoding,
         "the certificate checker receives the run's encoding limits"
     );
@@ -100,7 +103,10 @@ fn model_check_request_smt_limits_have_the_specified_identity_effects() {
     );
     assert_ne!(constants_7.identity(), constants_8.identity());
     assert_eq!(
-        constants_7.certificate_request().smt_encoding,
+        constants_7
+            .certificate_request(None)
+            .expect("a derived item names its package")
+            .smt_encoding,
         constants_7.smt_encoding
     );
 

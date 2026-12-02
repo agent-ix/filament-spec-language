@@ -53,11 +53,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::Path;
 
+use arch_lint::walk::{self, Kind, UseLeafKind};
+use ix_trace_rs::implements;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
+use crate::definition_scan::has_cfg_test;
 use crate::error::{Error, Result};
 
 fn parse_file(workspace_root: &Path, relative: &str) -> Result<syn::File> {
@@ -109,58 +113,49 @@ impl UseEdge {
     }
 }
 
-/// Flatten one `syn::UseTree` into zero or more [`UseEdge`]s, appending to
-/// `prefix` as the walk descends and reporting `leaf` as each branch's own
+/// Flatten one `syn::UseTree` into zero or more [`UseEdge`]s, each with the
+/// path segments above its leaf, reporting `leaf` as each branch's own
 /// terminal name (its original ident, not its rename).
 #[ix_trace_rs::string_edge]
-fn flatten_use_tree(tree: &syn::UseTree, prefix: &[String], file: &str, out: &mut Vec<UseEdge>) {
-    let named = |ident: &syn::Ident, rename: Option<&syn::Ident>| {
-        let written = ident.to_string();
-        // `use a::b::self;` binds `b` itself under prefix `a`; the leaf is
-        // the last prefix segment, not the literal "self".
-        let is_self = written == "self";
-        let leaf = if is_self {
-            prefix.last().cloned().unwrap_or_default()
-        } else {
-            written
-        };
-        let binding = rename.map_or_else(|| leaf.clone(), ToString::to_string);
-        UseEdge {
-            file: file.to_owned(),
-            path: prefix.to_vec(),
-            leaf,
-            is_glob: false,
-            is_self,
-            binding,
-            line: ident.span().start().line,
-        }
-    };
-    match tree {
-        syn::UseTree::Path(use_path) => {
-            let mut next = prefix.to_vec();
-            next.push(use_path.ident.to_string());
-            flatten_use_tree(&use_path.tree, &next, file, out);
-        }
-        syn::UseTree::Name(use_name) => out.push(named(&use_name.ident, None)),
-        syn::UseTree::Rename(use_rename) => {
-            out.push(named(&use_rename.ident, Some(&use_rename.rename)));
-        }
-        syn::UseTree::Glob(use_glob) => {
-            out.push(UseEdge {
+#[implements("FR-356-AC-10")]
+fn flatten_use_tree(tree: &syn::UseTree, file: &str, out: &mut Vec<UseEdge>) {
+    for use_leaf in arch_lint::walk::use_leaves(tree) {
+        let prefix: Vec<String> = use_leaf.prefix.iter().map(ToString::to_string).collect();
+        let named = |ident: &syn::Ident, rename: Option<&syn::Ident>| {
+            let written = ident.to_string();
+            // `use a::b::self;` binds `b` itself under prefix `a`; the leaf
+            // is the last prefix segment, not the literal "self".
+            let is_self = written == "self";
+            let leaf = if is_self {
+                prefix.last().cloned().unwrap_or_default()
+            } else {
+                written
+            };
+            let binding = rename.map_or_else(|| leaf.clone(), ToString::to_string);
+            UseEdge {
                 file: file.to_owned(),
-                path: prefix.to_vec(),
+                path: prefix.clone(),
+                leaf,
+                is_glob: false,
+                is_self,
+                binding,
+                line: ident.span().start().line,
+            }
+        };
+        let edge = match use_leaf.kind {
+            UseLeafKind::Name(use_name) => named(&use_name.ident, None),
+            UseLeafKind::Rename(use_rename) => named(&use_rename.ident, Some(&use_rename.rename)),
+            UseLeafKind::Glob(use_glob) => UseEdge {
+                file: file.to_owned(),
+                path: prefix.clone(),
                 leaf: String::new(),
                 is_glob: true,
                 is_self: false,
                 binding: String::new(),
                 line: use_glob.star_token.span().start().line,
-            });
-        }
-        syn::UseTree::Group(use_group) => {
-            for item in &use_group.items {
-                flatten_use_tree(item, prefix, file, out);
-            }
-        }
+            },
+        };
+        out.push(edge);
     }
 }
 
@@ -175,36 +170,26 @@ fn use_edges_in_file(parsed: &syn::File, file: &str) -> Vec<UseEdge> {
     out
 }
 
+#[implements("FR-356-AC-10")]
 fn collect_use_edges(items: &[syn::Item], file: &str, out: &mut Vec<UseEdge>) {
-    for item in items {
-        match item {
-            syn::Item::Use(item_use) => {
-                flatten_use_tree(&item_use.tree, &[], file, out);
-            }
-            syn::Item::Mod(item_mod) => {
-                if let Some((_, inner_items)) = &item_mod.content {
-                    collect_use_edges(inner_items, file, out);
-                }
-            }
-            _ => {}
-        }
+    struct Edges<'f, 'o> {
+        file: &'f str,
+        out: &'o mut Vec<UseEdge>,
     }
-}
-
-fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        if !attr.path().is_ident("cfg") {
-            return false;
-        }
-        let mut found = false;
-        let _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("test") {
-                found = true;
+    impl<'a> walk::ModuleItems<'a> for Edges<'_, '_> {
+        fn item(&mut self, item: &'a syn::Item) {
+            if let syn::Item::Use(item_use) = item {
+                flatten_use_tree(&item_use.tree, self.file, self.out);
             }
-            Ok(())
-        });
-        found
-    })
+        }
+
+        fn module(&mut self, module: &'a syn::ItemMod) -> bool {
+            module.content.is_some()
+        }
+
+        fn exit_module(&mut self, _: &'a syn::ItemMod) {}
+    }
+    walk::module_items(items, &mut Edges { file, out });
 }
 
 /// The name set `fsl-semantics/src/value/mod.rs`'s own aggregate `use`
@@ -676,18 +661,15 @@ fn files_in_recursive(workspace_root: &Path, dir: &str) -> Result<Vec<String>> {
     Ok(files)
 }
 
-#[ix_trace_rs::string_edge]
+/// Append every `.rs` file or symbolic link under `dir` to `out`, relative
+/// to `workspace_root`; a symbolic link to a directory is not followed.
+#[implements("FR-356-AC-10")]
 fn walk_rs_files_recursive(dir: &Path, workspace_root: &Path, out: &mut Vec<String>) -> Result<()> {
-    let entries = fs::read_dir(dir).map_err(|source| Error::io(dir, source))?;
-    for entry in entries {
-        let entry = entry.map_err(|source| Error::io(dir, source))?;
-        let path = entry.path();
-        if path.is_dir() {
-            walk_rs_files_recursive(&path, workspace_root, out)?;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            let relative = path.strip_prefix(workspace_root).unwrap_or(&path);
-            out.push(relative.to_string_lossy().replace('\\', "/"));
-        }
+    let files = walk::rs_files(dir, |path, kind| kind == Kind::Dir || walk::is_rs(path))
+        .map_err(|error| Error::io(error.path, error.source))?;
+    for path in files {
+        let relative = path.strip_prefix(workspace_root).unwrap_or(&path);
+        out.push(relative.to_string_lossy().replace('\\', "/"));
     }
     Ok(())
 }
@@ -712,36 +694,64 @@ impl InlinePath {
 /// Every path-shaped run `ident (:: ident)*` in a macro invocation's
 /// arguments, at any group depth: `syn` does not parse a macro's arguments,
 /// so `vec![crate::package::X]` is only visible as tokens.
+#[implements("FR-356-AC-10")]
 fn macro_token_paths(stream: proc_macro2::TokenStream, out: &mut Vec<InlinePath>) {
-    let trees: Vec<proc_macro2::TokenTree> = stream.into_iter().collect();
-    let is_colon = |index: usize| matches!(trees.get(index), Some(proc_macro2::TokenTree::Punct(punct)) if punct.as_char() == ':');
-    let mut index = 0;
-    while let Some(tree) = trees.get(index) {
-        match tree {
-            proc_macro2::TokenTree::Group(group) => {
-                macro_token_paths(group.stream(), out);
-                index += 1;
-            }
-            proc_macro2::TokenTree::Ident(first) => {
-                let mut segments = vec![first.to_string()];
-                index += 1;
-                while is_colon(index) && is_colon(index + 1) {
-                    let Some(proc_macro2::TokenTree::Ident(next)) = trees.get(index + 2) else {
-                        break;
-                    };
-                    segments.push(next.to_string());
-                    index += 3;
+    struct Paths<'o>(&'o mut Vec<InlinePath>);
+    impl walk::TokenLevels for Paths<'_> {
+        type Mode = ();
+        type Stop = std::convert::Infallible;
+
+        fn visit(
+            &mut self,
+            trees: &[proc_macro2::TokenTree],
+            from: usize,
+            (): &(),
+        ) -> ControlFlow<Self::Stop, walk::Next<()>> {
+            let is_colon = |index: usize| matches!(trees.get(index), Some(proc_macro2::TokenTree::Punct(punct)) if punct.as_char() == ':');
+            let mut index = from;
+            while let Some(tree) = trees.get(index) {
+                match tree {
+                    proc_macro2::TokenTree::Group(_) => {
+                        return ControlFlow::Continue(walk::Next::Descend {
+                            index,
+                            mode: (),
+                            resume: index + 1,
+                        });
+                    }
+                    proc_macro2::TokenTree::Ident(first) => {
+                        let mut segments = vec![first.to_string()];
+                        index += 1;
+                        while is_colon(index) && is_colon(index + 1) {
+                            let Some(proc_macro2::TokenTree::Ident(next)) = trees.get(index + 2)
+                            else {
+                                break;
+                            };
+                            segments.push(next.to_string());
+                            index += 3;
+                        }
+                        if InlinePath::is_relevant(&segments) {
+                            self.0.push(InlinePath {
+                                line: first.span().start().line,
+                                segments,
+                            });
+                        }
+                    }
+                    _ => index += 1,
                 }
-                if InlinePath::is_relevant(&segments) {
-                    out.push(InlinePath {
-                        line: first.span().start().line,
-                        segments,
-                    });
-                }
             }
-            _ => index += 1,
+            ControlFlow::Continue(walk::Next::Done)
+        }
+
+        fn after(
+            &mut self,
+            _: &[proc_macro2::TokenTree],
+            _: usize,
+            (): &(),
+        ) -> ControlFlow<Self::Stop> {
+            ControlFlow::Continue(())
         }
     }
+    let ControlFlow::Continue(()) = walk::token_levels(stream, (), &mut Paths(out));
 }
 
 /// Walks a parsed file collecting, outside any item gated `#[cfg(test)]`:
@@ -758,7 +768,7 @@ struct ShippedEdgeVisitor<'f> {
 impl<'ast> Visit<'ast> for ShippedEdgeVisitor<'_> {
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         if !has_cfg_test(&node.attrs) {
-            flatten_use_tree(&node.tree, &[], self.file, &mut self.uses);
+            flatten_use_tree(&node.tree, self.file, &mut self.uses);
         }
     }
 
@@ -1377,10 +1387,26 @@ mod tests {
         write(
             dir.path(),
             "fsl-semantics/src/check/fixture.rs",
-            "#[cfg(test)]\nmod tests {\n    use crate::complete::ReaderAuthority;\n}\n",
+            "#[cfg(all(feature = \"fixture\", test))]\nmod tests {\n    use crate::complete::ReaderAuthority;\n}\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
         assert!(edges.is_empty(), "{edges:?}");
+    }
+
+    /// A test alternative does not make an `any`-gated item test-only; the
+    /// shipped-code scan must remain fail-closed for that predicate.
+    #[trace("TC-175", "FR-068-AC-6")]
+    #[test]
+    fn cfg_any_test_and_feature_import_is_still_scanned() {
+        let dir = layer_fixture_root();
+        write(
+            dir.path(),
+            "fsl-semantics/src/check/fixture.rs",
+            "#[cfg(any(test, feature = \"fixture\"))]\nmod tests {\n    use crate::complete::ReaderAuthority;\n}\n",
+        );
+        let edges = check_layer_edges(dir.path()).expect("scan runs");
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert!(edges[0].is_violation(), "{edges:?}");
     }
 
     /// TC-175 step 6: an additional item from a permitted module (a new

@@ -7,35 +7,37 @@
 //! step records. It builds no transition system of its own; the one
 //! `fsl-eval` protocol system steps the trace.
 
-use base64::Engine as _;
 use filament_exact::{Identifier, ScalarLimits};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{
     ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };
-use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, ModelSystem};
+use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::protocol::{
-    live_instance_bound, over_reference, send_record_json, transition_json, Capacities,
-    MemoryModel, ProtocolFairness, ProtocolRefusal, ProtocolSystem, ProtocolTransition,
-    ResolvedMemory, SubjectMemory,
+    live_instance_bound, over_reference, Capacities, MemoryModel, ProtocolFairness,
+    ProtocolRefusal, ProtocolSystem, ProtocolTransition, ResolvedMemory, SubjectMemory,
 };
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
+use fsl_replay::shared_wire::{StateLocus, WireDefectKind};
 use fsl_replay::{
     evaluate_protocol_trace, settle_protocol_check, undefined_finding, CounterexampleKind,
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelStep,
-    ModelTraceSubject, ProtocolCertificateRequest, ProtocolTraceEnd, ProtocolTraceSubject,
-    ProtocolWire, QualifiedName, ReplayTargetMembers, RequestTargetWire, TemporalCounterexample,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    ModelTraceSubject, ProtocolTraceEnd, ProtocolTraceSubject, ProtocolWire, QualifiedName,
+    ReplayTargetMembers, RequestTargetWire, TemporalCounterexample, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{CheckedProtocol, TemporalClauseNode};
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::RequestIndex;
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, DeclarationFamily};
+
+use fsl_replay::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
 
 use super::manifest::BACKEND_ID;
 use crate::analyze::{
@@ -60,14 +62,8 @@ pub(crate) struct SuppliedTrace {
 #[derive(Clone, Debug)]
 struct SuppliedStep {
     transition: Value,
-    post_state: PostState,
+    post_state: StateLocus,
     send_record: Option<Value>,
-}
-
-/// A state key as the counterexample wire spells it.
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct PostState {
-    key: String,
 }
 
 /// The format word of a supplied protocol trace.
@@ -169,6 +165,7 @@ impl SuppliedTrace {
     /// missing, extra or mistyped member, and a `send` step without a
     /// `send_record` or another step with one, are each a wire-shape defect,
     /// and the first one is reported (FR-941 "Read", FSpec FR-433-AC-8).
+    #[ix_trace_rs::string_edge]
     pub(crate) fn read(bytes: &[u8]) -> Result<Self, TraceDefect> {
         use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
         let document: Value =
@@ -221,7 +218,7 @@ impl SuppliedTrace {
 impl SuppliedStep {
     /// The step at `position` that `step` spells.
     fn read(position: usize, step: &Value) -> Result<Self, TraceDefect> {
-        use DefectKind::{MissingMember, UnknownMember, WrongValueKind};
+        use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
         let defect = |kind, member| TraceDefect::in_step(kind, position, member);
         let Value::Object(step) = step else {
             return Err(TraceDefect {
@@ -237,18 +234,15 @@ impl SuppliedStep {
         };
         let post_state = match step.get("post_state") {
             None => return Err(defect(MissingMember, "post_state")),
-            Some(Value::Object(post_state)) => {
-                let key = match post_state.get("key") {
-                    None => return Err(defect(MissingMember, "post_state/key")),
-                    Some(Value::String(key)) => key.clone(),
-                    Some(_) => return Err(defect(WrongValueKind, "post_state/key")),
+            Some(post_state) => StateLocus::read(post_state).map_err(|found| {
+                let kind = match found.kind {
+                    WireDefectKind::Missing => MissingMember,
+                    WireDefectKind::UnknownMember => UnknownMember,
+                    WireDefectKind::WrongKind => WrongValueKind,
+                    WireDefectKind::Invalid | WireDefectKind::UnknownVariant => InvalidValue,
                 };
-                if let Some(member) = unknown(post_state, &["key"]) {
-                    return Err(defect(UnknownMember, &format!("post_state/{member}")));
-                }
-                PostState { key }
-            }
-            Some(_) => return Err(defect(WrongValueKind, "post_state")),
+                TraceDefect::in_step(kind, position, &format!("post_state{}", found.pointer))
+            })?,
         };
         let send = transition.get("step").and_then(Value::as_str) == Some("send");
         let send_record = match (send, step.get("send_record")) {
@@ -331,12 +325,27 @@ pub(crate) enum ReplayFault {
     /// The protocol has a symbolic capacity, and a supplied trace's subject
     /// binds no capacity: requires-bound (FSpec FR-785).
     UnboundCapacity,
+    /// An admitting population of the protocol's `over` input has no
+    /// universe: requires-bound, before any instance is listed (FR-125-AC-13).
+    RequiresBound,
+    /// Two initial records of one universe key differ in type: the subject's
+    /// admission refusal (FR-125-AC-13, AC-23; FR-315 row 7).
+    ConflictingIdentity(Box<fsl_eval::simulation::ConflictingIdentity>),
 }
 
-/// The state-key spelling of the counterexample wire.
-fn state_wire(key: &StateKey) -> PostState {
-    PostState {
-        key: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.as_bytes()),
+impl ReplayFault {
+    /// The fault of an `over` instancing that was not simulated: the refusals
+    /// FR-125-AC-13 names keep their own codes, as `instance_stop` maps them
+    /// for every other route; a stopped classification is a broken invariant.
+    #[implements("FR-125-AC-13")]
+    fn instancing(error: fsl_eval::simulation::NotSimulated) -> Self {
+        use fsl_eval::simulation::NotSimulated;
+        match error {
+            NotSimulated::RequiresBound(_) => Self::RequiresBound,
+            NotSimulated::UnboundCapacity(_) => Self::UnboundCapacity,
+            NotSimulated::ConflictingIdentity(conflict) => Self::ConflictingIdentity(conflict),
+            _ => Self::Broken,
+        }
     }
 }
 
@@ -392,7 +401,8 @@ fn read_clause<M: MemoryModel>(
         .model()
         .clause_letters(node)
         .map_err(|_| ReplayFault::Broken)?;
-    match evaluate_protocol_trace(system, payload, node.clause(), &letters, accounting)
+    let evaluator_clause = node.clause().evaluator_view();
+    match evaluate_protocol_trace(system, payload, &evaluator_clause, &letters, accounting)
         .map_err(|_| ReplayFault::Broken)?
     {
         ProtocolTraceEnd::Evaluated(run) => Ok(Reading {
@@ -409,13 +419,10 @@ fn fairness_of<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     node: &TemporalClauseNode,
 ) -> Result<Vec<ProtocolFairness>, ReplayFault> {
-    let clause = node.clause();
-    let protocol_fairness: Vec<_> = clause
-        .protocol_fairness()
-        .map(|(fairness, _)| fairness.clone())
-        .collect();
+    let evaluator_clause = node.clause().evaluator_view();
+    let protocol_fairness = evaluator_clause.protocol_fairness();
     system
-        .fairness_set_with_targets(clause.fairness(), &protocol_fairness)
+        .fairness_set_with_targets(evaluator_clause.fairness(), protocol_fairness)
         .map_err(|_| ReplayFault::Broken)
 }
 
@@ -546,6 +553,7 @@ fn read_claim<M: MemoryModel>(
 /// expressions the system evaluates when it expands the state are read first
 /// (FR-941 "Undefined steps"): the first undefined one refutes the item
 /// there, before a later stale step is reached.
+#[implements("FR-286-AC-41")]
 fn replay_steps<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &SuppliedTrace,
@@ -592,13 +600,13 @@ fn replay_steps<M: MemoryModel>(
         };
         let mut reached = None;
         for (transition, post) in expansion.successors {
-            if transition_json(&transition).as_ref() != Some(&step.transition)
-                || transition.send_record().and_then(send_record_json) != step.send_record
+            if protocol_transition_wire(&transition).as_ref() != Some(&step.transition)
+                || transition.send_record().and_then(protocol_send_record_wire) != step.send_record
             {
                 continue;
             }
             let key = key_of(&post)?;
-            if state_wire(&key) == step.post_state {
+            if StateLocus::from(&key) == step.post_state {
                 reached = Some((transition, post, key));
                 break;
             }
@@ -643,9 +651,7 @@ impl<'a> ReplaySubject<'a, '_> {
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
             observation: self.limits.observation,
-            expansion: ExpansionLimits {
-                max_candidates: u64::MAX,
-            },
+            expansion: self.limits.expansion,
             meter: self.limits.accounting,
             emit: self.limits.emit,
         }
@@ -724,9 +730,12 @@ impl<'a> ReplaySubject<'a, '_> {
             .ok_or(ReplayFault::Broken)?;
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
+        // FR-125 "Instancing": an empty claim lists no instance, which the
+        // replay reports as no initial state.
         model
-            .instances(&input.value_type)
-            .map_err(|_| ReplayFault::Broken)
+            .claim_bindings(&input.value_type)
+            .map(fsl_eval::simulation::model::ClaimBindings::into_instances)
+            .map_err(ReplayFault::instancing)
     }
 
     /// The temporal clauses the protocol requires (FR-218), in `requires`
@@ -886,7 +895,7 @@ fn undefined_where(counterexample: &TemporalCounterexample<ProtocolTransition>) 
     };
     let mut at = serde_json::json!({
         "position": site.position,
-        "state_key": {"key": state_wire(&site.state_key).key},
+        "state_key": StateLocus::from(&site.state_key),
         "locus": locus,
     });
     if let (Some(node), Some(members)) = (node, at.as_object_mut()) {
@@ -903,6 +912,7 @@ struct Run<'a, 'b> {
     provision: &'a SourceProvision,
     protocol: &'a CheckedProtocol,
     subject: &'b ReplaySubject<'a, 'b>,
+    invocation: Option<&'b fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl Run<'_, '_> {
@@ -928,9 +938,7 @@ impl Run<'_, '_> {
                 timed: None,
                 initial: self.binding.initial.clone(),
                 universes: self.binding.universes.clone(),
-                expansion: ExpansionLimits {
-                    max_candidates: u64::MAX,
-                },
+                expansion: self.limits.expansion,
                 stutter_closure: false,
             },
             protocol: self.protocol.name.clone(),
@@ -963,14 +971,16 @@ impl Run<'_, '_> {
             },
             _ => ModelCheckItem::DeadlockFreedom,
         };
-        let certificate = ProtocolCertificateRequest {
-            subject: self.subject.subject(over.clone())?,
-            temporal_clock_selections: &[],
+        let certificate = crate::model_check::protocol_certificate_request(
+            self.subject.subject(over.clone())?,
+            &[],
             item,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        };
+            None,
+            None,
+            None,
+            None,
+        )
+        .ok_or(ReplayFault::Broken)?;
         let shape = match clause {
             Some(node) => {
                 let name = QualifiedName::new(vec![
@@ -1013,6 +1023,7 @@ impl Run<'_, '_> {
             provision: self.provision,
             subject: trace_subject,
             backend: BACKEND_ID,
+            invocation: self.invocation,
         };
         let outcome = ModelCheckOutcome::Violated {
             counterexample: Box::new(counterexample),
@@ -1069,7 +1080,12 @@ fn report_fault(error: ReplayFault) -> EngineReport {
             EngineReport::Refused(crate::analyze::admission(&failure))
         }
         ReplayFault::Stopped(stop) => EngineReport::Refused(Refusal::Failed(stop.cause)),
-        ReplayFault::UnboundCapacity => EngineReport::Refused(Refusal::RequiresBound),
+        ReplayFault::UnboundCapacity | ReplayFault::RequiresBound => {
+            EngineReport::Refused(Refusal::RequiresBound)
+        }
+        ReplayFault::ConflictingIdentity(conflict) => {
+            EngineReport::Refused(crate::analyze::items::conflicting_identity(&conflict))
+        }
         ReplayFault::Protocol | ReplayFault::Broken => fault(),
     }
 }
@@ -1099,6 +1115,7 @@ pub(crate) fn finite_replay_item<'a>(
     trace: Result<SuppliedTrace, TraceDefect>,
 ) -> AnalyzeItem<'a> {
     let (package, input) = (analysis.package, &analysis.model);
+    let invocation = analysis.invocation.clone();
     let input = input.clone();
     AnalyzeItem::new(
         index,
@@ -1131,6 +1148,7 @@ pub(crate) fn finite_replay_item<'a>(
                 provision,
                 protocol,
                 subject: &subject,
+                invocation: invocation.as_ref(),
             };
             match subject.replay(&trace) {
                 Ok(ReplayVerdict::Replayed(steps)) => finite_report(FiniteReplayReport::Replayed(
@@ -1203,59 +1221,128 @@ pub(crate) fn package_finite_replay_item<'a>(
     protocol: String,
     trace: Result<SuppliedTrace, TraceDefect>,
 ) -> AnalyzeItem<'a> {
-    AnalyzeItem::new(index, Capability::FiniteReplay, Some(DeclarationFamily::Protocol), Mode::Bounded, BACKEND_ID, move |_cancel| {
-        let trace = match trace {
-            Ok(trace) => trace,
-            Err(defect) => return declined(defect.cause(), defect.position(), Some(defect.path().to_owned()).filter(|path| !path.is_empty())),
-        };
-        let Some(form) = input.evaluator.package_protocol(&protocol) else { return fault(); };
-        let memory = match ResolvedMemory::resolve_package(&form, &[]) { Ok(memory) => memory, Err(_) => return fault() };
-        let program = match fsl_eval::simulation::protocol::PackageProtocolProgram::with_memory(&input, form, memory.clone()) {
-            Ok(program) => program,
-            Err(_) => return fault(),
-        };
-        let simulation = || ModelSimulationRequest {
-            input: input.clone(), packages: binding.packages, normalization: limits.normalization,
-            snapshots: binding.snapshots, initial: binding.initial.clone(), universes: binding.universes.clone(),
-            observation: limits.observation, expansion: ExpansionLimits { max_candidates: u64::MAX },
-            meter: limits.accounting, emit: limits.emit,
-        };
-        let model = match ModelSystem::new(simulation()) {
-            Ok(model) => model,
-            Err(failure) => return report_fault(ReplayFault::Admission(Box::new(failure))),
-        };
-        let instances = match model.instances(&program.over_type) { Ok(instances) => instances, Err(_) => return fault() };
-        let selected = binding.universes.iter().map(|universe| universe.population.package.as_str()).collect::<std::collections::BTreeSet<_>>();
-        let roles = program.roles.iter().filter(|role| !role.replicated).filter_map(|role| {
-            let model = role.model_identity.original().package();
-            selected.contains(model).then(|| RoleBinding { role: role.name.clone(), model: model.to_owned() })
-        }).collect::<Vec<_>>();
-        let mut furthest = None;
-        for instance in instances {
-            let subject = ProtocolSubject {
-                model: ModelSubject { simulation: simulation(), proof_bounds: Vec::new() },
-                protocol: protocol.clone(), over: instance.clone(), roles: roles.clone(), capacities: Vec::new(), memory: memory.clone(),
+    AnalyzeItem::new(
+        index,
+        Capability::FiniteReplay,
+        Some(DeclarationFamily::Protocol),
+        Mode::Bounded,
+        BACKEND_ID,
+        move |_cancel| {
+            let trace = match trace {
+                Ok(trace) => trace,
+                Err(defect) => {
+                    return declined(
+                        defect.cause(),
+                        defect.position(),
+                        Some(defect.path().to_owned()).filter(|path| !path.is_empty()),
+                    );
+                }
+            };
+            let Some(form) = input.evaluator.package_protocol(&protocol) else {
+                return fault();
+            };
+            let memory = match ResolvedMemory::resolve_package(&form, &[]) {
+                Ok(memory) => memory,
+                Err(_) => return fault(),
+            };
+            let program = match fsl_eval::simulation::protocol::PackageProtocolProgram::with_memory(
+                &input,
+                form,
+                memory.clone(),
+            ) {
+                Ok(program) => program,
+                Err(_) => return fault(),
+            };
+            let simulation = || ModelSimulationRequest {
+                input: input.clone(),
+                packages: binding.packages,
+                normalization: limits.normalization,
+                snapshots: binding.snapshots,
+                initial: binding.initial.clone(),
+                universes: binding.universes.clone(),
+                observation: limits.observation,
+                expansion: limits.expansion,
+                meter: limits.accounting,
+                emit: limits.emit,
             };
             let model = match ModelSystem::new(simulation()) {
                 Ok(model) => model,
                 Err(failure) => return report_fault(ReplayFault::Admission(Box::new(failure))),
             };
-            let system = match ProtocolSystem::new_package(model, &subject, fsl_eval::simulation::protocol::Sc) {
-                Ok(system) => system.with_max_live_instances(live_instance_bound(None)),
-                Err(_) => return report_fault(ReplayFault::Protocol),
+            let instances = match model.claim_bindings(&program.over_type) {
+                Ok(instances) => instances.into_instances(),
+                Err(error) => return report_fault(ReplayFault::instancing(error)),
             };
-            let formula = Formula { required: &[], instance: &instance, accounting: limits.accounting };
-            match replay_steps(&system, &trace, &formula) {
-                Ok(ReplayVerdict::Replayed(steps)) => return finite_report(FiniteReplayReport::Replayed(u64::try_from(steps).unwrap_or(u64::MAX))),
-                Ok(ReplayVerdict::StaleStep(position)) => furthest = Some(furthest.map_or(position, |held: usize| held.max(position))),
-                Ok(ReplayVerdict::NoInitialState) => {},
-                Ok(ReplayVerdict::Undefined(_) | ReplayVerdict::Claimed(_)) => return EngineReport::Refused(Refusal::Unsupported(CatalogCode::new("unsupported_construct", "not-yet-implemented"))),
-                Err(error) => return report_fault(error),
+            let selected = binding
+                .universes
+                .iter()
+                .map(|universe| universe.population.package.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            let roles = program
+                .roles
+                .iter()
+                .filter(|role| !role.replicated)
+                .filter_map(|role| {
+                    let model = role.model_identity.original().package();
+                    selected.contains(model).then(|| RoleBinding {
+                        role: role.name.clone(),
+                        model: model.to_owned(),
+                    })
+                })
+                .collect::<Vec<_>>();
+            let mut furthest = None;
+            for instance in instances {
+                let subject = ProtocolSubject {
+                    model: ModelSubject {
+                        simulation: simulation(),
+                        proof_bounds: Vec::new(),
+                    },
+                    protocol: protocol.clone(),
+                    over: instance.clone(),
+                    roles: roles.clone(),
+                    capacities: Vec::new(),
+                    memory: memory.clone(),
+                };
+                let model = match ModelSystem::new(simulation()) {
+                    Ok(model) => model,
+                    Err(failure) => return report_fault(ReplayFault::Admission(Box::new(failure))),
+                };
+                let system = match ProtocolSystem::new_package(
+                    model,
+                    &subject,
+                    fsl_eval::simulation::protocol::Sc,
+                ) {
+                    Ok(system) => system.with_max_live_instances(live_instance_bound(None)),
+                    Err(_) => return report_fault(ReplayFault::Protocol),
+                };
+                let formula = Formula {
+                    required: &[],
+                    instance: &instance,
+                    accounting: limits.accounting,
+                };
+                match replay_steps(&system, &trace, &formula) {
+                    Ok(ReplayVerdict::Replayed(steps)) => {
+                        return finite_report(FiniteReplayReport::Replayed(
+                            u64::try_from(steps).unwrap_or(u64::MAX),
+                        ));
+                    }
+                    Ok(ReplayVerdict::StaleStep(position)) => {
+                        furthest = Some(furthest.map_or(position, |held: usize| held.max(position)))
+                    }
+                    Ok(ReplayVerdict::NoInitialState) => {}
+                    Ok(ReplayVerdict::Undefined(_) | ReplayVerdict::Claimed(_)) => {
+                        return EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
+                            "unsupported_construct",
+                            "not-yet-implemented",
+                        )));
+                    }
+                    Err(error) => return report_fault(error),
+                }
             }
-        }
-        match furthest {
-            Some(position) => declined("invalid-value", Some(position), None),
-            None => declined("invalid-value", None, Some("/initial_state".to_owned())),
-        }
-    })
+            match furthest {
+                Some(position) => declined("invalid-value", Some(position), None),
+                None => declined("invalid-value", None, Some("/initial_state".to_owned())),
+            }
+        },
+    )
 }

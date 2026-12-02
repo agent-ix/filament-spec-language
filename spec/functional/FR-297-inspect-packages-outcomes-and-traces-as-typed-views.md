@@ -27,6 +27,14 @@ relationships:
     type: references
   - target: "ix://agent-ix/filament-specification/FR-300"
     type: depends_on
+  - target: "ix://agent-ix/filament-specification/FR-301"
+    type: references
+  - target: "ix://agent-ix/filament-specification/FR-322"
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-531
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-665
+    type: references
 ---
 # FR-297: Inspect packages, nodes, outcomes, counterexamples, traces and state graphs as typed views
 
@@ -169,10 +177,54 @@ operation returns no successful `View`.
 
 The state-graph contract depends on the E11 retained-graph producer. Its
 absence does not authorize a replacement graph, a new execution, or a claim
-that the state-graph acceptance is implemented. Rendering and CLI dispatch
-remain the separate contracts in
-[FR-298](FR-298-render-outcomes-and-views-from-typed-values.md) and
-[FR-275](FR-275-take-a-typed-request-limits-and-cancel-on-every-lifecycle-operation.md).
+that the state-graph acceptance is implemented. Rendering remains the separate
+contract in [FR-298](FR-298-render-outcomes-and-views-from-typed-values.md).
+
+## No CLI form for the views
+
+The CLI serves none of the six views. No `fsl` verb or option writes a `View`,
+selects one of the six, or takes a node selector. A library caller reaches
+`inspect` (FSpec FR-300, ADR-029 LC-1). The CLI verb `inspect` takes
+`--handoff <directory>` and reports the handoff verification of
+[FR-665](FR-665-write-and-verify-a-checked-package-handoff-through-the-command.md),
+whose document carries no view. The driver's requirement for that verb
+(filament-driver FR-029) refuses a view or node option.
+
+The reasons are:
+
+- FSL reads FSpec's lifecycle text as narrowed, for the CLI, by FSpec
+  FR-301's request surface. FR-301 says "CLI verbs mirror the lifecycle API",
+  and FR-301-AC-1 that every lifecycle command round-trips its typed API
+  request and result. FSpec FR-300 gives the `inspect` operation a subject and
+  a view selector as input and the view as output, and says each serialized
+  outcome or view carries a `format` identity. Read alone, these passages
+  could ask for a CLI view. FR-301's "Request surface", however, states one
+  `inspect` form, `inspect --handoff <directory>`, which is a verification,
+  and FR-301 Dependencies names FR-665 as implementing it against that text.
+  On this reading the view selector, the view and its `format` identity belong
+  to the library operation, and the CLI's `inspect` round-trip is that of the
+  verification request and its outcome document.
+- A handoff directory does not supply a package or node view's input. Those
+  views take the in-process `CheckedPackage` and the source map of its
+  `Emission`. A reader of a handoff directory holds Contract IR's
+  `CheckedPackageV2` and neither of those
+  ([FR-531](FR-531-evaluate-from-a-checked-package-read-from-its-bytes-alone.md)),
+  so a strict read does not give these views their authority. Recompiling the
+  listed sources would not give it either: handoff verification succeeds
+  whether or not the package is the bytes those sources compile to (FR-665).
+- A node selector has no command-line form. The node identity a user can read
+  in the package file is a wire node id, which is not converted into a
+  `NodeKey`, and a printed declaration name substitutes for neither selector
+  (Inputs, Behavior).
+- The other four views take the producing operation's typed value, which
+  serialized JSON and rendered text do not establish (Inputs).
+- No requirement defines the members of a serialized package or node view, so
+  there is no document for a command to write.
+
+The package itself is already readable: the handoff directory holds it as
+`checked-package.json`, the FSpec FR-322 wire artifact. Adding a CLI view
+requires a requirement that first defines its input, its selector and its
+document.
 
 ## Acceptance Criteria
 

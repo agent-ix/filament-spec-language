@@ -15,24 +15,28 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
+mod alias_identity;
+
 use super::{
-    AssemblyCause, AssemblyError, AssemblyRefusal, TopologyFault, Unmapped, admit_types_with,
-    model_field, model_operation, model_value_type,
+    admit_types_with, model_field, model_operation, model_value_type, AssemblyCause, AssemblyError,
+    AssemblyRefusal, TopologyFault, Unmapped,
 };
 use crate::check::{CheckCause, Owner, PackageDeclarations, SourceOwner, TypeFormFault};
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{
-    AliasTypeRecord, ClauseRecord, DomainPackage, DomainPackageRecord, DomainPackageRef,
-    EnumRecord, FieldMemberRecord, MapTypeRecord, Multiplicity, NamespaceRecord, NativeValueType,
+    AliasTypeRecord, ClauseRecord, DomainPackage, DomainPackageRecord, EnumRecord,
+    FieldMemberRecord, MapTypeRecord, Multiplicity, NamespaceRecord, NativeValueType,
     OperationEffect, OperationMemberRecord, OperationParameterRecord, OperationResult,
     OptionTypeRecord, RecordValueTypeRecord, ScalarTypeRecord, ScalarValueDomain,
     SequenceTypeRecord, StateMachineRecord, StateMachineStateRecord, StateMachineTransitionRecord,
     TuplePositionRecord, TupleValueTypeRecord, ValueTypeRef, VariantRecord,
 };
+use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
 use crate::model::intake::SelectedModel;
-use crate::model::normalize::{NormalizeOutcome, normalize};
+use crate::model::normalize::{normalize, NormalizeOutcome};
 use crate::value::layer::{HeaderLayer, LayerForm};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
@@ -58,6 +62,7 @@ fn assemble_as(
     text: &str,
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),
@@ -541,12 +546,10 @@ fn the_assembler_reports_every_error() {
     );
 
     let (_, found) = errors("type A = B;\ntype B = A;");
-    let [
-        AssemblyError {
-            cause: AssemblyCause::AliasCycle { edges },
-            ..
-        },
-    ] = found.as_slice()
+    let [AssemblyError {
+        cause: AssemblyCause::AliasCycle { edges },
+        ..
+    }] = found.as_slice()
     else {
         panic!("one alias cycle, not {found:?}");
     };
@@ -1031,8 +1034,8 @@ fn using_aliases_resolve_to_the_units_profile_selections() {
         .function_selections
         .get(&0)
         .expect("f's alias resolved to a recorded selection");
-    assert_eq!(selection.alias, "v");
-    assert_eq!(selection.identity, "filament.value.complete/v1");
+    assert_eq!(selection.selection.alias, "v");
+    assert_eq!(selection.selection.identity, "filament.value.complete/v1");
     assert_eq!(
         &unit_text[selection.span.start..selection.span.end],
         PROFILE_V.trim_end()
@@ -1060,12 +1063,10 @@ fn using_aliases_resolve_to_the_units_profile_selections() {
     );
     match assemble_as("a", "u", &text) {
         Err(refusal) => {
-            let [
-                AssemblyError {
-                    cause: AssemblyCause::DuplicateAlias { alias, spans },
-                    ..
-                },
-            ] = refusal.errors.as_slice()
+            let [AssemblyError {
+                cause: AssemblyCause::DuplicateAlias { alias, spans },
+                ..
+            }] = refusal.errors.as_slice()
             else {
                 panic!("one duplicate-alias error, not {refusal:?}");
             };
@@ -1224,104 +1225,207 @@ fn no_fsl_cst_type_is_re_exported_to_the_assembler() {
     assert!(found.is_empty(), "fsl_cst is re-exported: {found:?}");
 }
 
+/// The `fsl_cst` paths a test source reaches: the paths TC-402 step 3
+/// refuses, and the number of `fsl_cst` edges seen.
+struct Reach(Vec<String>, usize);
+impl Reach {
+    fn judge(&mut self, names: &[String]) {
+        if names.first().is_some_and(|first| first == "fsl_cst") {
+            self.1 += 1;
+            match names.get(1).map(String::as_str) {
+                Some("parse" | "parse_source" | "Limits") => {}
+                _ => self.0.push(names.join("::")),
+            }
+        }
+    }
+    fn use_tree(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.use_tree(&path.tree, prefix);
+                prefix.pop();
+            }
+            syn::UseTree::Name(name) => {
+                let mut full = prefix.clone();
+                full.push(name.ident.to_string());
+                self.judge(&full);
+            }
+            syn::UseTree::Rename(rename) => {
+                let mut full = prefix.clone();
+                full.push(rename.ident.to_string());
+                self.judge(&full);
+            }
+            syn::UseTree::Glob(_) => self.judge(prefix),
+            syn::UseTree::Group(group) => {
+                for item in &group.items {
+                    self.use_tree(item, prefix);
+                }
+            }
+        }
+    }
+    fn tokens(&mut self, stream: proc_macro2::TokenStream) {
+        use proc_macro2::TokenTree;
+        let tokens: Vec<TokenTree> = stream.into_iter().collect();
+        let mut i = 0;
+        while i < tokens.len() {
+            match &tokens[i] {
+                TokenTree::Group(group) => self.tokens(group.stream()),
+                TokenTree::Ident(root) => {
+                    let mut names = vec![root.to_string()];
+                    let mut j = i + 1;
+                    while let (
+                        Some(TokenTree::Punct(a)),
+                        Some(TokenTree::Punct(b)),
+                        Some(TokenTree::Ident(next)),
+                    ) = (tokens.get(j), tokens.get(j + 1), tokens.get(j + 2))
+                    {
+                        if a.as_char() != ':' || b.as_char() != ':' {
+                            break;
+                        }
+                        names.push(next.to_string());
+                        j += 3;
+                    }
+                    self.judge(&names);
+                    i = j;
+                    continue;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+}
+impl<'ast> syn::visit::Visit<'ast> for Reach {
+    /// An S1 call whose first argument is `&fsl_cst::ParserContext::new()`
+    /// builds its parser-context argument there: that edge is part of the
+    /// call. A `ParserContext` anywhere else is judged like any other path.
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        let context = call
+            .args
+            .first()
+            .filter(|_| is_s1_call(&call.func))
+            .filter(|first| is_new_parser_context(first));
+        if context.is_none() {
+            syn::visit::visit_expr_call(self, call);
+            return;
+        }
+        self.1 += 1;
+        self.visit_expr(&call.func);
+        for argument in call.args.iter().skip(1) {
+            self.visit_expr(argument);
+        }
+    }
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+        self.judge(&names);
+        syn::visit::visit_path(self, path);
+    }
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        self.use_tree(&item.tree, &mut Vec::new());
+    }
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.tokens(mac.tokens.clone());
+        syn::visit::visit_macro(self, mac);
+    }
+}
+
+/// The segment names of `expr` when it is a plain path, with no leading
+/// `::` and no generic arguments.
+fn plain_path(expr: &syn::Expr) -> Option<Vec<String>> {
+    let syn::Expr::Path(path) = expr else {
+        return None;
+    };
+    if path.qself.is_some() || path.path.leading_colon.is_some() {
+        return None;
+    }
+    path.path
+        .segments
+        .iter()
+        .map(|segment| {
+            segment
+                .arguments
+                .is_none()
+                .then(|| segment.ident.to_string())
+        })
+        .collect()
+}
+
+/// Whether `func` names `fsl_cst::parse` or `fsl_cst::parse_source`.
+fn is_s1_call(func: &syn::Expr) -> bool {
+    plain_path(func).is_some_and(|names| {
+        names.len() == 2
+            && names[0] == "fsl_cst"
+            && matches!(names[1].as_str(), "parse" | "parse_source")
+    })
+}
+
+/// Whether `argument` is `&fsl_cst::ParserContext::new()`.
+fn is_new_parser_context(argument: &syn::Expr) -> bool {
+    let syn::Expr::Reference(reference) = argument else {
+        return false;
+    };
+    let syn::Expr::Call(call) = &*reference.expr else {
+        return false;
+    };
+    reference.mutability.is_none()
+        && call.args.is_empty()
+        && plain_path(&call.func).is_some_and(|names| names == ["fsl_cst", "ParserContext", "new"])
+}
+
+/// The TC-402 step-3 scan of `source`: the refused `fsl_cst` paths, and the
+/// number of `fsl_cst` edges seen.
+fn s1_reach(source: &str) -> (Vec<String>, usize) {
+    use syn::visit::Visit as _;
+    let file = syn::parse_file(source).expect("the test source parses");
+    let mut reach = Reach(Vec::new(), 0);
+    reach.visit_file(&file);
+    (reach.0, reach.1)
+}
+
 /// TC-402 step 3: the assembler's test code reaches `fsl_cst` only to run
-/// S1 (`parse`, `parse_source`) and to build the `Limits` argument of that
-/// call.
+/// S1 (`parse`, `parse_source`) and to build that call's `Limits` or
+/// `ParserContext` argument.
 #[trace("FR-091-AC-20", "TC-402")]
 #[test]
 fn the_assembler_tests_reach_fsl_cst_only_to_run_s1() {
-    struct Reach(Vec<String>, usize);
-    impl Reach {
-        fn judge(&mut self, names: &[String]) {
-            if names.first().is_some_and(|first| first == "fsl_cst") {
-                self.1 += 1;
-                match names.get(1).map(String::as_str) {
-                    Some("parse" | "parse_source" | "Limits") => {}
-                    _ => self.0.push(names.join("::")),
-                }
-            }
-        }
-        fn use_tree(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
-            match tree {
-                syn::UseTree::Path(path) => {
-                    prefix.push(path.ident.to_string());
-                    self.use_tree(&path.tree, prefix);
-                    prefix.pop();
-                }
-                syn::UseTree::Name(name) => {
-                    let mut full = prefix.clone();
-                    full.push(name.ident.to_string());
-                    self.judge(&full);
-                }
-                syn::UseTree::Rename(rename) => {
-                    let mut full = prefix.clone();
-                    full.push(rename.ident.to_string());
-                    self.judge(&full);
-                }
-                syn::UseTree::Glob(_) => self.judge(prefix),
-                syn::UseTree::Group(group) => {
-                    for item in &group.items {
-                        self.use_tree(item, prefix);
-                    }
-                }
-            }
-        }
-        fn tokens(&mut self, stream: proc_macro2::TokenStream) {
-            use proc_macro2::TokenTree;
-            let tokens: Vec<TokenTree> = stream.into_iter().collect();
-            let mut i = 0;
-            while i < tokens.len() {
-                match &tokens[i] {
-                    TokenTree::Group(group) => self.tokens(group.stream()),
-                    TokenTree::Ident(root) => {
-                        let mut names = vec![root.to_string()];
-                        let mut j = i + 1;
-                        while let (
-                            Some(TokenTree::Punct(a)),
-                            Some(TokenTree::Punct(b)),
-                            Some(TokenTree::Ident(next)),
-                        ) = (tokens.get(j), tokens.get(j + 1), tokens.get(j + 2))
-                        {
-                            if a.as_char() != ':' || b.as_char() != ':' {
-                                break;
-                            }
-                            names.push(next.to_string());
-                            j += 3;
-                        }
-                        self.judge(&names);
-                        i = j;
-                        continue;
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-        }
-    }
-    impl<'ast> syn::visit::Visit<'ast> for Reach {
-        fn visit_path(&mut self, path: &'ast syn::Path) {
-            let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
-            self.judge(&names);
-            syn::visit::visit_path(self, path);
-        }
-        fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-            self.use_tree(&item.tree, &mut Vec::new());
-        }
-        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-            self.tokens(mac.tokens.clone());
-            syn::visit::visit_macro(self, mac);
-        }
-    }
-    use syn::visit::Visit as _;
-    let file = syn::parse_file(include_str!("tests.rs")).expect("tests.rs parses");
-    let mut reach = Reach(Vec::new(), 0);
-    reach.visit_file(&file);
-    assert!(reach.1 > 0, "the scan sees the S1 call");
+    let (refused, seen) = s1_reach(include_str!("tests.rs"));
+    assert!(seen > 0, "the scan sees the S1 call");
     assert!(
-        reach.0.is_empty(),
-        "a test reaches fsl_cst beyond S1: {:?}",
-        reach.0
+        refused.is_empty(),
+        "a test reaches fsl_cst beyond S1: {refused:?}"
     );
+}
+
+/// TC-402 step 3, hand-written sources: a `ParserContext::new()` admits only
+/// as the first argument of an S1 call. Built anywhere else, or reached
+/// through any other `fsl_cst` path, it is refused.
+#[trace("FR-091-AC-20", "TC-402")]
+#[test]
+fn the_s1_scan_refuses_a_parser_context_that_feeds_no_s1_call() {
+    let admitted = "fn s1(t: &[u8]) { let _ = fsl_cst::parse(&fsl_cst::ParserContext::new(), \
+                    id(), \"u\", t, fsl_cst::Limits::default()); \
+                    let _ = fsl_cst::parse_source(&fsl_cst::ParserContext::new(), \
+                    s(), fsl_cst::Limits::default()); }";
+    let (refused, seen) = s1_reach(admitted);
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(seen, 6, "each parse, context and limits edge is seen");
+    for refusal in [
+        "fn f() { let c = fsl_cst::ParserContext::new(); }",
+        "fn f(t: &[u8]) { let c = fsl_cst::ParserContext::new(); \
+         let _ = fsl_cst::parse(&c, id(), \"u\", t, fsl_cst::Limits::default()); }",
+        "fn f() { g(&fsl_cst::ParserContext::new()); }",
+        "fn f() { fsl_cst::parse_with_cancel(&fsl_cst::ParserContext::new(), a, b, c, d, e); }",
+        "fn f() { let _ = fsl_cst::parse(&fsl_cst::ParserContext::default(), a, b, c, d); }",
+        "fn f() { let _ = fsl_cst::parse(&mut fsl_cst::ParserContext::new(), a, b, c, d); }",
+        "fn f() { let _ = fsl_cst::parse(a, &fsl_cst::ParserContext::new(), b, c, d); }",
+        "fn f(c: &fsl_cst::ParserContext) {}",
+        "use fsl_cst::ParserContext;",
+        "fn f() { let _ = fsl_cst::ParsedSource::default(); }",
+        "fn f() { m!(fsl_cst::ParserContext::new()); }",
+    ] {
+        let (refused, _) = s1_reach(refusal);
+        assert!(!refused.is_empty(), "the scan admits {refusal}");
+    }
 }
 
 /// FR-096: a record read from the unit places its `declaration`
@@ -2476,7 +2580,7 @@ fn a_predicate_assembles_as_a_function_of_kind_predicate() {
         .expect("Positive's resolved signature");
     assert_eq!(parameters, &[("x".to_owned(), int(0, 9))]);
     assert_eq!(result, &ValueType::Boolean);
-    assert_eq!(package.function_selections[&0].alias, "v");
+    assert_eq!(package.function_selections[&0].selection.alias, "v");
     package
         .check(
             CheckMode::Linked,
@@ -2538,7 +2642,7 @@ fn predicate_and_enum_nodes_lower_to_their_fr_092_forms() {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .expect("the package checks");
-    let node_of = |graph: &crate::check::CheckedGraph| {
+    let node_of = |graph: &crate::check::FslCheckedGraph| {
         let key = graph
             .function_identity("Positive")
             .expect("Positive is checked");
@@ -2760,6 +2864,7 @@ fn the_decimal_scale_bound_refuses_with_a_work_budget_limit() {
             ),
         );
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -2864,12 +2969,10 @@ fn name_and_number_errors_are_reported_and_the_topology_does_not_run() {
             ),
         ]
     );
-    assert!(
-        found
-            .iter()
-            .any(|error| error.cause == AssemblyCause::ZeroDenominator
-                && error.span == last(&text, "rational(1, 0)"))
-    );
+    assert!(found
+        .iter()
+        .any(|error| error.cause == AssemblyCause::ZeroDenominator
+            && error.span == last(&text, "rational(1, 0)")));
 
     // Without those three, the topology runs and reports the first defect
     // alone: `Length`'s turn, before `Area`'s `Width` and the `P`/`Q` cycle.
@@ -3632,7 +3735,7 @@ fn a_quantity_argument_of_another_unit_is_a_type_mismatch() {
         )
         .expect_err("a Quantity<s> argument is not a Quantity<ms>");
     let argument = last(&text, "3 s");
-    let located = |refusal: &crate::check::CheckRefusal| {
+    let located = |refusal: &crate::check::SemanticCheckRefusal| {
         regions.region(&refusal.location).is_some_and(|region| {
             (region.start(), region.end()) == (argument.start as u64, argument.end as u64)
         })
@@ -3656,9 +3759,20 @@ fn a_quantity_result_checks_and_a_converted_result_of_another_unit_is_a_mismatch
     let returning = |body: &str| {
         format!("{TIME_UNITS}function f using v(d: Quantity<ms>): Quantity<ms> pure {{ {body} }}")
     };
-    assemble(&returning("d"))
-        .1
-        .expect("the unit assembles")
+    let declarations = assemble(&returning("d")).1.expect("the unit assembles");
+    let (parameters, result) = declarations
+        .resolved_signatures
+        .get(0)
+        .expect("f's resolved signature");
+    let [(name, ValueType::Quantity(parameter_unit))] = parameters.as_slice() else {
+        panic!("one Quantity<ms> parameter: {parameters:?}");
+    };
+    let ValueType::Quantity(result_unit) = result else {
+        panic!("Quantity<ms> result: {result:?}");
+    };
+    assert_eq!(name, "d");
+    assert_eq!(parameter_unit, result_unit, "U31 both use the ms unit node");
+    declarations
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
@@ -3983,7 +4097,8 @@ fn a_quantity_literal_refuses_with_the_first_violated_condition_in_order() {
 }
 
 /// FR-091-AC-44: the unit namespace is its own: a unit and a record both
-/// named `ms` check, and two units named `ms` refuse at both declarations.
+/// named `ms` check, duplicate units without a type use refuse at their
+/// declarations, and `Quantity<ms>` reports duplicate units at the use.
 /// The strict checked-package reader refuses the emitted package of a unit
 /// and a record that share a name (`AmbiguousDeclaration`); that is
 /// Remaining work: QSL-950, so this test asserts `check` only.
@@ -4022,6 +4137,106 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
             if name == "ms" && *spans == vec![at(first), at(second)]
     ) && error.cause.catalog_code().to_string()
         == "ambiguous_declaration/ambiguous-name"));
+
+    let (text, found) = errors(
+        "dimension Time;\n\
+         unit ms : Time = rational(1, 1);\n\
+         unit ms : Time = rational(1, 1);\n\
+         function f using v(d: Quantity<ms>): Boolean pure { true }",
+    );
+    let first = text.find("unit ms").expect("first") + "unit ".len();
+    let second = text.rfind("unit ms").expect("second") + "unit ".len();
+    assert_eq!(found.len(), 1, "the ambiguous type use owns the refusal");
+    let type_use = &found[0];
+    assert!(matches!(
+        &type_use.cause,
+        AssemblyCause::AmbiguousTypeName { name, candidates, native: false }
+            if name == "ms" && *candidates == vec![at(first), at(second)]
+    ));
+    assert_eq!(
+        type_use.cause.catalog_code().to_string(),
+        "ambiguous_declaration/ambiguous-name",
+        "TC-187 U32 duplicate names refuse at the use"
+    );
+    assert_eq!(
+        type_use.span,
+        at(text.find("Quantity<ms>").expect("type use") + "Quantity<".len()),
+        "the ambiguity is reported at the unit name within the Quantity type use"
+    );
+    assert_eq!(
+        &text[type_use.span.start..type_use.span.end],
+        "ms",
+        "the type-use locus names the ambiguous unit"
+    );
+
+    let linked_text = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         {PROFILE_V}model M = \"example/config-version\";\n\
+         model N = \"example/alternate-config-version\";\n\
+         function f using v(d: Quantity<ms>): Boolean pure {{ true }}"
+    );
+    let (linked_source, _) = parsed_unit_as("repo", "linked-quantity-units", &linked_text);
+    let mut spellings = super::ModelSpellings::new(linked_source.clone());
+    let first_package = spellings.add_package(DomainPackageRef::fixture("bundle.qsl3834-first"));
+    let second_package = spellings.add_package(DomainPackageRef::fixture("bundle.qsl3834-second"));
+    let unit_id = |member: &str| {
+        filament_exact::UnitId::declared(
+            filament_exact::NodeKey::new(
+                "test",
+                vec![filament_exact::PathSegment::Text(member.to_owned())],
+                0,
+            )
+            .expect("unit key"),
+        )
+    };
+    spellings.set_units(
+        first_package,
+        BTreeMap::from([("ms".to_owned(), unit_id("first-ms"))]),
+    );
+    spellings.set_units(
+        second_package,
+        BTreeMap::from([("ms".to_owned(), unit_id("second-ms"))]),
+    );
+    spellings.bind_model(&linked_source, "M", Some(first_package));
+    spellings.bind_model(&linked_source, "N", Some(second_package));
+    let local_unit = unit_id("local-ms");
+    let local_names = super::Names {
+        units: BTreeMap::from([("ms".to_owned(), local_unit.clone())]),
+        ..super::Names::default()
+    };
+    let local_and_linked_names = super::UnitNames {
+        names: &local_names,
+        spellings: &spellings,
+        unit: Some(&linked_source),
+    };
+    let names = super::Names::default();
+    let linked_names = super::UnitNames {
+        names: &names,
+        spellings: &spellings,
+        unit: Some(&linked_source),
+    };
+    let type_use_start = linked_text.find("Quantity<ms>").expect("type use") + "Quantity<".len();
+    let type_use_span = at(type_use_start);
+    let target = fsl_forms::TypeForm {
+        head: fsl_forms::TypeFormHead::Name(fsl_forms::NameForm::new("ms", type_use_span)),
+        arguments: Vec::new(),
+        bounds: Vec::new(),
+        quantity_bounds: None,
+        span: type_use_span,
+    };
+    assert_eq!(
+        crate::check::type_form::quantity_unit(&local_and_linked_names, &target)
+            .expect("source-local unit takes precedence over linked units"),
+        local_unit
+    );
+    let error = crate::check::type_form::quantity_unit(&linked_names, &target)
+        .expect_err("linked packages with the same unit member are ambiguous");
+    assert_eq!(error.span, type_use_span);
+    assert!(matches!(
+        error.fault,
+        TypeFormFault::AmbiguousUnitName { name, candidates }
+            if name == "ms" && candidates.is_empty()
+    ));
 }
 
 /// FR-091-AC-44 (FSpec FR-142-AC-13): a declaration named `Quantity` is
@@ -4031,6 +4246,7 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
 fn a_declaration_named_quantity_is_invalid_syntax() {
     let source = text(PROFILE_V, "record Quantity { x: Boolean; }");
     let admissible = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
@@ -4207,9 +4423,8 @@ fn a_child_of_a_refused_composite_parent_is_a_consequence() {
     assert_eq!(invalid.declaration, "Parent");
 }
 
-/// Relaxing a widened redefinition retypes only the field that redefines the
-/// widened member (or a member it redefines), never a sibling field of the
-/// same type that redefines something else.
+/// Relaxing a widened redefinition leaves unrelated fields alone and batches
+/// identical redefinitions in other types.
 #[test]
 fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
     use filament_semantic_value::declaration::{FieldDeclaration, FieldRef, ObjectTypeDeclaration};
@@ -4219,7 +4434,7 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
             filament_exact::OriginalDeclarationKey::new("test", byte.to_string()),
         )
     };
-    let (a, b) = (id(1), id(2));
+    let (a, b, c) = (id(1), id(2), id(3));
     let int = |upper: i64| {
         ValueType::Int(
             IntegerInterval::new(
@@ -4248,7 +4463,14 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
         ],
     )
     .with_supertypes(vec![a.clone()]);
-    let mut types = vec![parent, child];
+    let sibling = ObjectTypeDeclaration::new(
+        c,
+        "M::C",
+        vec![FieldDeclaration::new("x", int(7), Presence::Required)
+            .with_redefines(FieldRef::new(a.clone(), "x"))],
+    )
+    .with_supertypes(vec![a.clone()]);
+    let mut types = vec![parent, child, sibling];
     assert!(super::relax_widening(
         &mut types,
         "M::B",
@@ -4264,6 +4486,11 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
         fields[1].value_type(),
         &int(3),
         "the sibling keeps its own type"
+    );
+    assert_eq!(
+        types[2].attributes()[0].value_type(),
+        &int(5),
+        "an identical redefinition in another type is batched"
     );
 }
 
@@ -4437,6 +4664,7 @@ fn a_union_is_bounded_only_by_the_configured_ceilings() {
     );
     let assemble_under = |work_units: u64| {
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -4605,6 +4833,7 @@ fn parsed_unit_as(
     text: &str,
 ) -> (RawSourceRef, fsl_forms::ParsedUnit) {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),
@@ -4716,7 +4945,7 @@ fn model_population_projection_is_unique_across_package_aliases() {
 /// `declarations` in a unit selecting `example/config-version` as `Config`
 /// and then as `History`, under the model profile `s`, assembled and
 /// checked.
-fn check_two_aliases(declarations: &str) -> crate::check::CheckedGraph {
+fn check_two_aliases(declarations: &str) -> crate::check::FslCheckedGraph {
     let source_text = text(
         "profile s = \"filament.model.complete/v1\";\n",
         &format!(
@@ -4847,7 +5076,7 @@ fn a_second_alias_projects_no_package_fact_twice() {
     };
     let once = check_with("model Config = \"example/config-version\";\n");
     let twice = check_two_aliases(clauses);
-    let model_nodes = |checked: &crate::check::CheckedGraph| -> Vec<filament_exact::NodeKey> {
+    let model_nodes = |checked: &crate::check::FslCheckedGraph| -> Vec<filament_exact::NodeKey> {
         let mut nodes: Vec<_> = checked
             .semantic_graph()
             .nodes()
@@ -5060,7 +5289,7 @@ fn two_units_name_one_package_through_their_own_aliases() {
 }
 
 /// The object type `function`'s first parameter names, in `checked`.
-fn first_parameter(checked: &crate::check::CheckedGraph, function: &str) -> ValueType {
+fn first_parameter(checked: &crate::check::FslCheckedGraph, function: &str) -> ValueType {
     checked
         .callable(function)
         .unwrap_or_else(|| panic!("{function} is checked"))
@@ -5070,7 +5299,7 @@ fn first_parameter(checked: &crate::check::CheckedGraph, function: &str) -> Valu
 }
 
 /// The object type the invariant `clause` is over, in `checked`.
-fn clause_context(checked: &crate::check::CheckedGraph, clause: &str) -> ValueType {
+fn clause_context(checked: &crate::check::FslCheckedGraph, clause: &str) -> ValueType {
     ValueType::Reference(
         checked
             .state_clauses()
@@ -5494,23 +5723,21 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
         first_point, expected_point,
         "the original source has the literal Point node key"
     );
-    let assert_literal_point_key = |authority: &str,
-                                    identity: &str,
-                                    unit_text: &str,
-                                    variation: &str| {
-        let (source, unit) = parsed_unit_as(authority, identity, unit_text);
-        let graph = assemble(vec![(source.clone(), unit)]);
-        let point = graph.checked_type_nodes().next().unwrap().node();
-        assert_eq!(point, expected_point, "{variation}");
-        (graph, source)
-    };
+    let assert_literal_point_key =
+        |authority: &str, identity: &str, unit_text: &str, variation: &str| {
+            let (source, unit) = parsed_unit_as(authority, identity, unit_text);
+            let graph = assemble(vec![(source.clone(), unit)]);
+            let point = graph.checked_type_nodes().next().unwrap().node();
+            assert_eq!(point, expected_point, "{variation}");
+            (graph, source)
+        };
     let byte_variant = text("", "record Point { x: Int[0, 10]; }");
     let _ = assert_literal_point_key("repo", "a", &byte_variant, "bytes alone vary");
     let (authority_variant, source_c) =
         assert_literal_point_key("c", "a", &a_text, "authority alone varies");
     let (identity_variant, source_v) =
         assert_literal_point_key("repo", "v", &a_text, "identity alone varies");
-    let point_owner = |graph: &crate::check::CheckedGraph| {
+    let point_owner = |graph: &crate::check::FslCheckedGraph| {
         graph
             .semantic_graph()
             .nodes()
@@ -5875,10 +6102,11 @@ fn compound_quantity_type_factors_reuse_the_quantity_cores_affine_refusal() {
 }
 
 /// FR-056-AC-43, FR-505-AC-6 (TC-897 step 3, TC-1300): a bare native `Text`,
-/// `Rational` or `Decimal` has no checked type -- the member is declared with
-/// no kernel type and refused where used. Read below the semantic-IR
+/// `Rational` or `Decimal`, directly or through a target-bound value type,
+/// has no checked type -- the member is declared with no kernel type and
+/// refused where used. Read below the semantic-IR
 /// validator, whose pinned native set names no `Rational`.
-#[trace("TC-897")]
+#[trace("TC-897", "FR-056-AC-43", "FR-056-AC-63")]
 #[test]
 fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
     let single = Multiplicity {
@@ -5887,25 +6115,38 @@ fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
         ordered: false,
         unique: true,
     };
-    let none = BTreeMap::new();
     for native in [
         NativeValueType::Text,
         NativeValueType::Rational,
         NativeValueType::Decimal,
     ] {
-        let mapped = model_value_type(
-            &ValueTypeRef::Native(native),
-            single,
-            &none,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-        );
-        assert!(
-            matches!(mapped, Err(super::Unmapped::Untyped(_))),
-            "{native:?}"
-        );
+        let scalar =
+            DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+                key: DeclarationKey {
+                    package: "p".to_owned(),
+                    node: "ix://p/Bound".to_owned(),
+                },
+                domain: ScalarValueDomain::Native(native),
+            });
+        let records = BTreeMap::from([(scalar.key(), &scalar)]);
+        for value_type in [
+            ValueTypeRef::Native(native),
+            ValueTypeRef::Package(scalar.key().clone()),
+        ] {
+            let mapped = model_value_type(
+                &value_type,
+                single,
+                &records,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+            );
+            assert!(
+                matches!(mapped, Err(super::Unmapped::Untyped(_))),
+                "{value_type:?}"
+            );
+        }
     }
 }
 
@@ -5913,7 +6154,7 @@ fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
 /// with its declared key type and bound. A native `Text` key, bare or through
 /// an alias, is keyed as a `String` is; a `Float32` or `Float64` key draws the
 /// floating-type refusal a floating member does; a map with a bound carries it.
-#[trace("FSpec-FR-154-AC-48", "FR-230-AC-19")]
+#[trace("FSpec-FR-154-AC-48", "FR-230-AC-19", "FR-056-AC-63")]
 #[test]
 fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
     let map = |name: &str, keys: ValueTypeRef, upper: Option<u64>| {
@@ -5926,6 +6167,9 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
         })
     };
     let text_alias = DeclarationKey::fixture("model.Name");
+    let text_target = DeclarationKey::fixture("model.BoundText");
+    let float32_target = DeclarationKey::fixture("model.BoundFloat32");
+    let float64_target = DeclarationKey::fixture("model.BoundFloat64");
     let records = [
         map(
             "model.ByText",
@@ -5951,6 +6195,40 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
             ValueTypeRef::Native(NativeValueType::Float32),
             None,
         ),
+        DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+            key: text_target.clone(),
+            domain: ScalarValueDomain::Native(NativeValueType::Text),
+        }),
+        map(
+            "model.ByTargetText",
+            ValueTypeRef::Package(text_target),
+            None,
+        ),
+        DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+            key: float32_target.clone(),
+            domain: ScalarValueDomain::Native(NativeValueType::Float32),
+        }),
+        map(
+            "model.ByTargetFloat32",
+            ValueTypeRef::Package(float32_target.clone()),
+            None,
+        ),
+        DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+            key: float64_target.clone(),
+            domain: ScalarValueDomain::Native(NativeValueType::Float64),
+        }),
+        map(
+            "model.ByTargetFloat64",
+            ValueTypeRef::Package(float64_target),
+            None,
+        ),
+        DomainPackageRecord::MapType(MapTypeRecord {
+            key: DeclarationKey::fixture("model.FloatBeforeBadValue"),
+            keys: ValueTypeRef::Package(float32_target),
+            values: ValueTypeRef::Package(DeclarationKey::fixture("model.Missing")),
+            lower: 0,
+            upper: None,
+        }),
     ];
     let by_key: BTreeMap<_, _> = records
         .iter()
@@ -5993,8 +6271,19 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
         project("model.ByInt").expect("an Integer key assembles"),
         expected(ValueType::Integer, None)
     );
-    assert!(matches!(
-        project("model.ByFloat"),
-        Err(Unmapped::Unsupported)
-    ));
+    assert_eq!(
+        project("model.ByTargetText").expect("a Text-bound value type key assembles"),
+        expected(ValueType::String, None)
+    );
+    for name in [
+        "model.ByFloat",
+        "model.ByTargetFloat32",
+        "model.ByTargetFloat64",
+        "model.FloatBeforeBadValue",
+    ] {
+        assert!(
+            matches!(project(name), Err(Unmapped::Unsupported)),
+            "{name}"
+        );
+    }
 }

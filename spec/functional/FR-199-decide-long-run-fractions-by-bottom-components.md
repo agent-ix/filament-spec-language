@@ -11,6 +11,12 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-198
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-407
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-204
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-921
+    type: references
 ---
 # FR-199: Decide long-run fractions by bottom components
 
@@ -24,6 +30,10 @@ fraction through Dinkelbach's parametric method over exact policy
 iteration, and in both cases by combining the component values with §7's
 reachability. EN-5 SHALL settle the result as a proof or a refutation that
 carries no coverage.
+
+The actual-delay timed form uses the duration-preserving projection and
+independent certificate conditions below; an unproved dense abstraction is
+not admitted by the finite-MDP numerical method alone.
 
 ## Use case
 
@@ -64,6 +74,14 @@ the zero centered mean does not replace the transported ratio by zero.
 
 ## Behavior
 
+- For a lower-bound claim, EN-5 SHALL read the expectation of the pathwise
+  liminf fraction; for an upper bound it SHALL read the expectation of the
+  pathwise limsup. Over every scheduler it SHALL compare the infimum and
+  supremum, respectively, retaining all admitted history-dependent randomized
+  schedulers. These are two directional quantities, equal to the ordinary
+  limit where it exists (FSpec FR-407). The existing zero recurrent-weight
+  fallback below applies before this reading; finite-window zero-weight
+  semantics do not change. A timed locked run has long-run value 0.
 - Under a workload, EN-5 SHALL decompose the DTMC into BSCCs and give each
   BSCC `C` the value `π_C(R · [P]) / π_C(R)`, with `π_C` its stationary
   distribution from an exact linear solve; unweighted, `R = 1`.
@@ -85,6 +103,43 @@ the zero centered mean does not replace the transported ratio by zero.
 - The result SHALL keep, per component, the gain–bias pair that certifies
   its value (FR-201), and over every scheduler the policy that attains it.
 
+### Actual-delay ratios on reset positions
+
+For [FR-204](FR-204-check-probabilistic-timed-automata-through-digital-clocks.md)'s
+class R, EN-5 SHALL optimize
+[FR-196](FR-196-build-the-probabilistic-product.md)'s actual-delay numerator
+and denominator, not a reward lookup or a count of symbolic transitions.
+Within each maximal nonterminal component it SHALL use exact ratio policy
+evaluation/Dinkelbach updates and SHALL combine the component values by the
+expected terminal-reward quotient, including exits to better components.
+Distinct recurrent outcomes SHALL be combined by their reach probabilities,
+not by pooling their residence weights.
+
+The transported gain SHALL equal the dimensionless component ratio rho, as
+the existing result type does. Its centered gain is transported gain minus
+rho, exactly 0; its signed bias is in the checked time unit. The producer
+SHALL retain the component policies and the top continuation required by
+[FR-920](FR-920-emit-a-timed-product-probability-certificate.md), and SHALL
+emit a timed result only after
+[FR-921](FR-921-check-a-timed-product-certificate-without-the-engine.md)'s
+independent ratio and realization checks accept it. A zero-time timed
+alternative cannot acquire the named-reward fallback in place of the
+normative lock/progress reading.
+
+### Positive-progress finite elapsed graphs
+
+When optimizing a rebuilt finite elapsed graph, EN-5 SHALL exclude a recurrent
+policy with zero elapsed denominator from ratio candidates, without rejecting
+other positive-progress policies of the same MEC. It SHALL check every
+internal action's centered Bellman inequality and select a tight policy with
+positive elapsed in every reachable bottom class. A feasible bias whose tight
+actions admit no such policy SHALL NOT end the bias search. A maximal MEC
+whose internal actions all have zero elapsed SHALL offer only its exits in
+the quotient, with no invented stay payoff. The source independently owns
+lock classification; a closed zero-elapsed nonterminal graph supplies no
+positive-progress numerical solution. These rules do not change the
+unweighted or named-reward zero-weight fallback.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -94,6 +149,11 @@ the zero centered mean does not replace the transported ratio by zero.
 | FR-199-AC-3 | `long-run fraction holds(v.up) weighted by duration >= 0.999` over a variant of `Avail` with `duration` 1 on `tick` and 3 on `repair` weights each position by the step that leaves it, giving `π_up / (π_up + 3 π_down)`, exact. A variant whose only reachable cycle carries `duration` 0 gives that component its unweighted fraction, settles a verdict with a checked certificate, and never `Unsupported(ZeroWeightComponent)` (FR-199-AC-4). | Test (TC-634) |
 | FR-199-AC-4 | Over the `Avail` variant of AC-3 whose only reachable cycle carries `duration` 0, `long-run fraction holds(v.up) weighted by duration >= 0.999` has the value of the unweighted `LongRun`, `1800/1801`, settles `proved`, and its certificate passes the independent checker `tools/fsl-probability-check`. | Test (TC-2177) |
 | FR-199-AC-5 | The checker derives which bottom components have zero weight from the checked rewards and trusts no producer flag: over the `Avail` variant whose only reachable cycle carries `duration` 0, a document copied from the positive-weight variant (rebound to this claim) is not accepted, and the variant's own document is accepted only after the checker finds every weight of the component 0 and verifies its unweighted gain–bias pair. | Test (TC-2177) |
+| FR-199-AC-6 | The `Avail2` variant of AC-2, with reward `cost` equal to 1 on `tick`, 1 on `repair_fast`, and 3 on `repair_slow`, decides `long-run fraction holds(v.up) weighted by cost` over every scheduler: the minimum is `1000/1003` (always `repair_slow`) and the maximum is `1800/1801` (always `repair_fast`). Each bound has an independently checked weighted MEC certificate. | Test (TC-2177) |
+| FR-199-AC-7 | A unit-delay two-mode model with lower/upper readings and a history alternating true/false blocks of length 2^(2^k) has pathwise liminf 0 and limsup 1. Every history remains admitted; the two reading functions are defined, while convergent finite-chain results and the existing zero-reward fallback retain their values. | Test |
+| FR-199-AC-8 | An initial equal-probability branch to cycles with true/false durations (1,3) and (6,2) gives expected delay ratio 1/2, not the pooled 7/12. Each component transports gain equal to its ratio and a bias in the checked time unit. | Test |
+| FR-199-AC-9 | A finite two-state elapsed MEC with false t offering a zero move to true s or an elapsed-1 self-loop, and s offering a zero self-loop or an elapsed-1 move to t, has extrema 0 and 1. The minimum's first feasible bias h(t)=h(s)=0 has no proper tight route from s; the search continues to h(s)-h(t)=1 and selects the elapsed-positive route. The complementary maximum has the dual result, and a true state offering zero-self before elapsed-1-self selects positive progress at ratio 1. | Test |
+| FR-199-AC-10 | A zero-elapsed MEC with a zero self-loop and a leaky exit of probabilities 1/2 back to itself and 1/4 each to decided payoffs 0 and 1 has elapsed value 1/2 under both extrema, no recurrent ratio component, and a proper exit policy. With one exit no strategy search is needed, so a zero policy-iteration budget does not invent a search stop. Its positional minimum remains 0. A closed zero-elapsed nonterminal graph does not acquire a numerical lock payoff. | Test |
 
 ## Dependencies
 

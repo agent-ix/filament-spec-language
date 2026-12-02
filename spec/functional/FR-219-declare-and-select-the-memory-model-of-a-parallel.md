@@ -15,6 +15,10 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-205
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-267
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-322
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-218
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-052
@@ -99,9 +103,13 @@ own obligation, so a proof under `sc` never answers a request under `tso`.
   one. Two requests that resolve every `parallel` to the same models SHALL
   carry the same identity, whether the models came from source or from the
   request.
-- The source `memory` clause SHALL enter the checked package's identity as
+- The source `memory` clause SHALL enter the checked-package value as
   source content, and the obligation identity only through the effective
-  model (FSpec FR-434).
+  model (FSpec FR-434). The package identity SHALL be the structural
+  `{name, lock}` value containing the package name and complete lock
+  (FR-267-AC-38, FSpec FR-322). Changing the source memory clause or an
+  attempt name without changing that name or lock SHALL change the
+  checked-package value while retaining the package identity.
 - The state key's `memory` member (FSpec FR-181) SHALL hold the memory
   component under the effective model (FR-229).
 
@@ -113,7 +121,7 @@ own obligation, so a proof under `sc` never answers a request under `tso`.
 | FR-219-AC-2 | Over `SB` with source default `sc`: a request with no `memory` member resolves `SB::Both` to `sc`; `memory: [{parallel: "SB::Both", model: "tso"}]` resolves it and its nested `parallel` to `tso`. An entry naming the nested `parallel`, or naming the attempt `SB::Both::Sx`, refuses `invalid_runtime_input`/`invalid-value`, naming the entry; two entries both naming `SB::Both`, with `tso` and `ra` or with `tso` twice, refuse `invalid_runtime_input`/`invalid-value`, naming both entries. | Test (TC-664) |
 | FR-219-AC-3 | The `sc`, `tso` and `ra` requests over `SB` carry pairwise different obligation identities and settle `proved`, `refuted` and `refuted` (ADR-025 §10). `SB` with source `memory tso` and no `memory` member carries the same identity as `SB` with source default `sc` and a `tso` selection. | Test (TC-664) |
 | FR-219-AC-4 | A protocol whose `parallel` has no `memory` clause and joins `any … outstanding cancel`, under a request selecting `tso`, explores with no `weak-access-shape` result: a state after the join holds the cancelled branch's buffered store, which a later memory step flushes (FR-902-AC-5). The same request with no `memory` member checks under `sc`. | Test (TC-664) |
-| FR-219-AC-5 | Over `SB` with source default `sc`, a request with no `memory` member writes `SB::Both` with effective model `sc` into the request, and its obligation identity equals that of a request with `memory: [{parallel: "SB::Both", model: "sc"}]`. `SB` with source `memory tso` and `SB` with source default `sc` have different emitted `package_id`s; renaming an attempt in an otherwise identical protocol also changes its emitted `package_id`. The two `tso` requests carry one obligation identity. | Test (TC-664) |
+| FR-219-AC-5 | Over `SB` with source default `sc`, a request with no `memory` member writes `SB::Both` with effective model `sc` into the request, and its obligation identity equals that of a request with `memory: [{parallel: "SB::Both", model: "sc"}]`. `SB` with source `memory tso` and `SB` with source default `sc` have different checked-package values while retaining the same package identity, the package name and complete lock (FR-267-AC-38, FSpec FR-322); renaming an attempt in an otherwise identical protocol also changes the checked-package value while retaining that identity. The two `tso` requests carry one obligation identity. | Test (TC-664) |
 
 ## Dependencies
 

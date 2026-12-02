@@ -13,14 +13,15 @@
 pub mod collections;
 pub mod composite;
 mod expression;
-pub(crate) use expression::evaluate_clause_set_with_meter_factory;
+pub(crate) use expression::evaluate_bare_model_capture;
+pub(crate) use expression::evaluate_clause_set;
 pub(crate) use expression::evaluate_generated_package_protocol_slot;
+pub use expression::{
+    convert_text_value, evaluate_model_relation, evaluate_model_relation_transitions,
+    ModelRelationEvaluation, S6aRewardEvaluator,
+};
 pub(crate) use expression::{
     evaluate_hyper_holds_with_component_bindings, evaluate_model_relation_tuple,
-};
-pub use expression::{
-    evaluate_model_relation, evaluate_model_relation_transitions, ModelRelationEvaluation,
-    S6aRewardEvaluator,
 };
 
 /// FSpec FR-144 canonical key order of two map keys. Float keys use their
@@ -75,8 +76,16 @@ pub(crate) fn ordered_map_entries(
 // `CheckedPackageEvaluation` is the trait that carries `call` and `evaluate`
 // over the foreign-to-`value` `CheckedPackage` typestate, since an inherent
 // impl here is E0116: `CheckedPackage` is `fsl-package`'s own type (X-7).
+#[cfg(feature = "test-support")]
+pub use expression::collection_write::oracle as collection_write_oracle;
 pub use expression::collection_write::{Provenance, WrittenCollection};
+pub(crate) use expression::evaluate_activation_guard_at_absent_key_with_reference_bindings;
+pub(crate) use expression::evaluate_activation_guard_with_reference_bindings;
+pub(crate) use expression::evaluate_capture_with_reference_bindings;
+pub(crate) use expression::evaluate_generated_package_protocol_proof;
+pub use expression::evaluate_holds_traced_at_claim;
 pub(crate) use expression::evaluate_over_admitted_environment;
+pub(crate) use expression::evaluate_state_clause_with_types as evaluate_bare_state_clause_with_types;
 pub(crate) use expression::evaluate_state_predicate_at_absent_key_with_reference_bindings;
 pub(crate) use expression::evaluate_state_predicate_with_reference_bindings;
 pub use expression::object_environment_refusal;
@@ -86,29 +95,36 @@ pub use expression::{
     evaluate_activation_guard_at_absent_key, evaluate_bare_source_operation_clause,
     evaluate_capture, evaluate_closed_with_frame, evaluate_history_update, evaluate_join_predicate,
     evaluate_operation_contract, evaluate_plan_body, evaluate_plan_node, evaluate_protocol_slot,
-    evaluate_refinement_row, evaluate_reward, evaluate_state_predicate,
-    evaluate_state_predicate_at_absent_key, evaluate_state_predicate_with,
-    evaluate_terminal_predicate, input_refusal_code, refusal_record, supplied_stop_cause,
-    supplied_stop_code, undefined_contract_code, AdmittedEvaluationViewEvaluation,
-    ApplicationObservation, ApplicationObservationOptions, BareSourceOperationEvaluationFailure,
-    BinderCharges, ChargeAmounts, CheckedPackageEvaluation, ClauseEvaluation, ClauseRead,
-    ClauseSetEntry, ClauseSetEvaluation, ClauseSetOutcome, ComparisonReport, FrameEvaluation,
-    HoldsAtom, HoldsBinders, InvalidQualifiedName, InvocationBinding, ObservationIdentity,
-    OperationCharge, OperationLedger, PackageClosure, PackageTask, ProtocolReferenceOccurrence,
-    ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, QualifiedName,
-    RuntimeValuePath, Separation, SeparationStep, StopReport, SuppliedValue,
+    evaluate_refinement_row, evaluate_reward, evaluate_source_operation_clause,
+    evaluate_state_predicate, evaluate_state_predicate_at_absent_key,
+    evaluate_state_predicate_with, evaluate_terminal_predicate, expression_locus,
+    input_refusal_code, refusal_record, supplied_stop_cause, supplied_stop_code,
+    undefined_contract_code, AdmittedEvaluationViewEvaluation, ApplicationObservation,
+    ApplicationObservationOptions, BareSourceOperationEvaluationFailure, BinderCharges,
+    ChargeAmounts, CheckedPackageEvaluation, ClauseEvaluation, ClauseRead, ClauseSetEntry,
+    ClauseSetEvaluation, ClauseSetOutcome, ComparisonReport, FrameEvaluation, HoldsAtom,
+    HoldsBinders, InvalidQualifiedName, InvocationBinding, ObservationIdentity, OperationCharge,
+    OperationLedger, PackageClosure, PackageTask, ProtocolReferenceOccurrence, ProtocolSlot,
+    ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, QualifiedName, RuntimeValuePath,
+    Separation, SeparationStep, StopReport, SuppliedValue, TemporalUseFailure,
     TruncatedOperationLedger, ValueInvariantEvaluation, ValueInvariantOutcome,
     ValueInvariantResult, ValuePathStep, ValuePathSubject, WitnessClaim, BINDER_ACCOUNTING_VERSION,
 };
 pub use expression::{bare_evaluate_frame, PackageOperations, ProjectedReward};
 pub use expression::{
     bare_evaluate_selected_protocol_slot, evaluate_bare_expression, evaluate_bare_refinement_row,
+    evaluate_bare_refinement_row_with_types,
 };
 pub(crate) use expression::{
     bare_post_targets, evaluate_bare_probability_predicate, evaluate_bare_state_graph_predicate,
     evaluate_bare_terminal_predicate, package_constraint_reads, package_guard_reads,
-    package_node_reads, package_operation_footprint, package_term_reads, source_post_targets,
-    ProjectedClause, StateGraphOver,
+    package_node_reads, package_operation_footprint, package_slot_reads, package_term_reads,
+    source_post_targets, ProjectedClause, StateGraphOver,
+};
+pub(crate) use expression::{evaluate_guard_at_claim, evaluate_holds_at_claim};
+pub use expression::{
+    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservation,
+    ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
 };
 
 #[cfg(test)]

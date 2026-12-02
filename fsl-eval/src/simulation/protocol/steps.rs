@@ -18,13 +18,15 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use filament_exact::{Meter, Value};
+use filament_checked::model::protocol::AccessClass;
+use filament_exact::Value;
+use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::MemoryModelName;
-use fsl_semantics::check::{
-    AccessClass, AccessOrdering, CheckedBody, CheckedJoinPolicy, CheckedOutstanding, ControlStep,
-    ProtocolNodeId,
+use filament_semantic_value::protocol::AccessOrdering;
+use fsl_semantics::source::{
+    CheckedBody, CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId,
 };
+use ix_trace_rs::implements;
 
 use super::access::{
     EnabledApplication, EnabledReader, InstanceAccess, StateWeakAccesses, ThreadAttempt,
@@ -47,7 +49,7 @@ use crate::simulation::footprint::Location;
 use crate::simulation::model::encode::{reference_enc, value_enc, Enc};
 use crate::simulation::model::FootprintError;
 use crate::simulation::model::{
-    verdict, Applied, Budget, ClauseOutcome, FirstApplication, ModelFinding, ModelSimState,
+    verdict, Applied, CandidateCount, ClauseOutcome, FirstApplication, ModelFinding, ModelSimState,
     Observed, ObservedIdentities, OperationRef, Verdict, EXHAUSTED,
 };
 use crate::simulation::subject::Cut;
@@ -92,7 +94,7 @@ pub(super) type ProtocolExpansion<M> =
 /// What one expansion gathers: its candidate budget, its successors and its
 /// findings.
 pub(super) struct Gathered<M: MemoryModel> {
-    pub(super) budget: Budget,
+    pub(super) budget: CandidateCount,
     pub(super) successors: Vec<Successor<M>>,
     pub(super) findings: Vec<ModelFinding>,
     /// What a method bound left unexpanded (ADR-025 MB-3, ADR-027 AE-4).
@@ -361,7 +363,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub(super) fn state_accesses(
         &self,
         state: &ProtocolState<M>,
-        budget: &mut Budget,
+        budget: &mut CandidateCount,
     ) -> Result<StateWeakAccesses, ExpansionStop> {
         self.state_accesses_observing(state, budget, &ObservedIdentities::new(&state.model))
     }
@@ -371,7 +373,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     fn state_accesses_observing(
         &self,
         state: &ProtocolState<M>,
-        budget: &mut Budget,
+        budget: &mut CandidateCount,
         identities: &ObservedIdentities<'_>,
     ) -> Result<StateWeakAccesses, ExpansionStop> {
         let mut applications = Vec::new();
@@ -1040,6 +1042,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         clippy::too_many_arguments,
         reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
     )]
+    #[implements("FR-1048-AC-1", "FR-1048-AC-2")]
     fn event(
         &self,
         state: &ProtocolState<M>,
@@ -1065,7 +1068,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .unwrap_or(0);
             (
                 occurrence,
-                super::BusinessEffectOccurrence::new(ordinal, node, path.clone(), occurrence),
+                super::BusinessEffectOccurrence::new(
+                    ordinal,
+                    text.clone(),
+                    path.clone(),
+                    occurrence,
+                ),
             )
         });
         // ST-2: an `effect` is enabled only while its attempt's binder is
@@ -1125,7 +1133,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         });
                         expanded.push((
                             observed.clone(),
-                            next_model,
+                            *next_model,
                             next_component,
                             choices.clone(),
                             records,
@@ -1152,7 +1160,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         let Written::Applied(committed, next_component) = chosen.written else {
                             continue;
                         };
-                        let mut observed = committed.clone();
+                        let mut observed = (*committed).clone();
                         observed.set_cell(cell, value.clone());
                         let mut choices = choices.clone();
                         choices.push((location.clone(), read.choice));
@@ -1166,7 +1174,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         });
                         expanded.push((
                             observed,
-                            committed,
+                            *committed,
                             next_component,
                             choices,
                             records,
@@ -1485,6 +1493,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// ST-7's enabledness: the join policy holds over the dispositions of
     /// the labels it awaits, a branch counting once `completed`.
+    #[implements("FR-226-AC-13")]
     fn join_enabled(
         &self,
         instance: &Instance,
@@ -1512,7 +1521,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .collect();
             let evaluation = self
                 .evaluator
-                .evaluate_join_predicate(function, arguments, &mut Meter::new(self.model.meter()))
+                .evaluate_join_predicate(function, arguments, &mut self.model.fresh_meter())
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
             return match verdict(&evaluation.outcome) {
                 Verdict::True => Ok(true),
@@ -1643,6 +1652,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// FR-206: emit each checked call as a typed recommendation while
     /// keeping the model component untouched.
+    #[implements("FR-1048-AC-1")]
     fn recommend(
         &self,
         state: &ProtocolState<M>,
@@ -1688,6 +1698,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .push(undetermined(self.program.text(step.node)?, outcome));
                 return Ok(());
             }
+        }
+        if !self.related_admits(
+            instance,
+            step.path,
+            step.node,
+            None,
+            None,
+            &observed,
+            &mut gathered.findings,
+        )? {
+            return Ok(());
         }
         let text = self.program.text(step.node)?.to_owned();
         for application in applications.applications {
@@ -2065,7 +2086,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     }
                 }
                 let (model, memory) = match chosen.written {
-                    Written::Applied(model, memory) => (model, memory),
+                    Written::Applied(model, memory) => (*model, memory),
                     Written::Disabled => continue,
                     Written::Cut => {
                         gathered.cut.steps.push(identity.clone());
@@ -2198,7 +2219,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             );
             for chosen in written {
                 let (model, memory) = match chosen.written {
-                    Written::Applied(model, memory) => (model, memory),
+                    Written::Applied(model, memory) => (*model, memory),
                     Written::Disabled => continue,
                     Written::Cut => {
                         gathered.cut.steps.push(ProtocolTransition::control(
@@ -2422,7 +2443,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     });
                 }
                 let (model, memory) = match chosen.written {
-                    Written::Applied(model, memory) => (model, memory),
+                    Written::Applied(model, memory) => (*model, memory),
                     Written::Disabled => continue,
                     Written::Cut => {
                         gathered.cut.steps.push(identity.clone());
@@ -2581,7 +2602,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 {
                     match chosen.written {
                         Written::Applied(model, memory) => next.push((
-                            model,
+                            *model,
                             memory,
                             chosen.choice.or(previous_choice),
                             chosen.race.or(previous_race.clone()),
@@ -2599,7 +2620,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .into_iter()
             .map(|(model, memory, choice, race)| Chosen {
                 choice,
-                written: Written::Applied(model, memory),
+                written: Written::Applied(Box::new(model), memory),
                 race,
             })
             .collect()

@@ -5,6 +5,7 @@ use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedSourceRegion, CheckedTerm, RefinementKey,
     RefinementObject, RefinementPopulation, RefinementStep,
 };
+use ix_trace_rs::implements;
 
 /// The unsupported fact that prevents a package refinement from executing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -128,6 +129,27 @@ pub(crate) fn refinement_view<'p>(
     package: &'p CheckedPackageV2,
     node: &CheckedNodeId,
 ) -> Result<RefinementView<'p>, RefinementViewRefusal> {
+    refinement_view_inner(package, node, true)
+}
+
+/// Read only the admitted facts used by the operation-contract simulation
+/// adapter. Fairness is not part of that obligation's input; the general
+/// [`refinement_view`] keeps refusing fairness-bearing forms for execution
+/// consumers.
+#[implements("FR-940-AC-54")]
+pub(crate) fn operation_contract_refinement_view<'p>(
+    package: &'p CheckedPackageV2,
+    node: &CheckedNodeId,
+) -> Result<RefinementView<'p>, RefinementViewRefusal> {
+    refinement_view_inner(package, node, false)
+}
+
+#[implements("FR-940-AC-54")]
+fn refinement_view_inner<'p>(
+    package: &'p CheckedPackageV2,
+    node: &CheckedNodeId,
+    reject_fairness: bool,
+) -> Result<RefinementView<'p>, RefinementViewRefusal> {
     use RefinementViewCode as Code;
     let node = &package
         .resolved_graph()
@@ -166,7 +188,7 @@ pub(crate) fn refinement_view<'p>(
     if !histories.is_empty() {
         return Err(RefinementViewRefusal::new(Code::History, "history"));
     }
-    if !assume.is_empty() || !ensure.is_empty() {
+    if reject_fairness && (!assume.is_empty() || !ensure.is_empty()) {
         return Err(RefinementViewRefusal::new(Code::Fairness, "fairness"));
     }
     let RefinementKey::Local(abstract_root) = abstract_key.as_ref() else {
@@ -222,6 +244,7 @@ impl crate::BarePackage<'_> {
         self.project_refinement_row_with_parameter(term, Some(receiver), region, world, true)
     }
 
+    #[ix_trace_rs::string_edge]
     fn project_refinement_row_with_parameter(
         &self,
         term: &CheckedTerm,

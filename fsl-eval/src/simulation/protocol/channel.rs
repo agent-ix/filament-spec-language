@@ -15,9 +15,10 @@
 //! was appended, `rejected` or `lost` when it was not, and `displaced` the
 //! queued entry a `head` or `tail` selector removed for it.
 
-use filament_exact::{Meter, Value};
-use fsl_semantics::check::ProtocolNodeId;
-use fsl_semantics::check::{ChannelDelivery, ChannelOverflow, LossSelector};
+use filament_exact::Value;
+use filament_semantic_value::protocol::{ChannelDelivery, ChannelOverflow, LossSelector};
+use fsl_semantics::source::ProtocolNodeId;
+use ix_trace_rs::implements;
 
 use super::identity::{
     DeliveryIdentity, MessageOccurrence, ProtocolTransition, QueueEvent, QueueFlow, Removal,
@@ -119,6 +120,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// The queue `payload` goes to on channel `channel`: its FIFO key's
     /// value for a `fifo` channel, none for an `unordered` one. `Err` holds
     /// the finding of a key the evaluator does not decide.
+    #[implements("FR-226-AC-13")]
     fn queue_key(
         &self,
         channel: usize,
@@ -147,7 +149,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         body,
                         vec![Some(payload.clone())],
                         &observation.environment,
-                        &mut Meter::new(self.model.meter()),
+                        &mut self.model.fresh_meter(),
                     )
                     .map_err(|_| broken())?
                     .outcome
@@ -165,11 +167,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .map_err(|_| broken())?;
                 match self
                     .evaluator
-                    .evaluate_package_protocol_slot(
-                        slot,
-                        &supply,
-                        &mut Meter::new(self.model.meter()),
-                    )
+                    .evaluate_package_protocol_slot(slot, &supply, &mut self.model.fresh_meter())
                     .map_err(|_| broken())?
                 {
                     crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {

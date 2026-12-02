@@ -211,7 +211,7 @@ pub(crate) enum ProtocolClauseSnapshot {
 
 impl ProtocolClauseSnapshot {
     /// The closed cause this payload belongs to.
-    pub(crate) fn cause(&self) -> WrongSnapshotCause {
+    pub(crate) fn cause(&self) -> filament_semantic_value::call::WrongSnapshotCause {
         match self {
             Self::WrongAnchor { .. } => WrongSnapshotCause::WrongAnchor,
             Self::ForbiddenPreRead { .. } => WrongSnapshotCause::ForbiddenPreRead,
@@ -494,7 +494,10 @@ mod tests {
                 enclosing_row: None,
             };
             let record = cause.undefined_record();
-            assert_eq!(record.fields.get("row").map(String::as_str), Some(expected_row));
+            assert_eq!(
+                record.fields.get("row").map(String::as_str),
+                Some(expected_row)
+            );
             assert_eq!(
                 record.fields.get("locus").map(String::as_str),
                 Some(expected_locus)

@@ -9,7 +9,7 @@
 
 use super::*;
 use filament_semantic_value::checking::CheckMode;
-use fsl_semantics::check::CheckedBody;
+use fsl_semantics::CheckedBody;
 use std::fmt::{self, Write};
 
 mod explicit_limit;
@@ -361,12 +361,14 @@ fn deep_source_at(label: &str, depth: usize) -> String {
 /// `source` through S1 and S2 and the assembler, with S1's size and work
 /// limits raised to fit it.
 fn deep_declarations(source: &str) -> PackageDeclarations {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = source.len();
     let mut limits = fsl_cst::Limits::default();
     limits.source_bytes = limits.source_bytes.max(bytes);
     limits.tokens = limits.tokens.max(bytes);
     limits.nodes = limits.nodes.max(bytes.saturating_mul(16));
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
@@ -393,6 +395,7 @@ fn deep_declarations(source: &str) -> PackageDeclarations {
 #[trace("TC-725", "FR-258-AC-1", "FR-258-AC-5")]
 #[test]
 fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
+    let _heavy = crate::heavy_test::heavy_test();
     for label in ["sum", "else if", "let"] {
         std::thread::Builder::new()
             .stack_size(STACK)
@@ -512,6 +515,7 @@ fn a_2000_term_sum_reads_back_verifies_clones_compares_and_drops_on_a_small_stac
                 diagnostics: u64::MAX,
                 work: u64::MAX,
                 storage: 1 << 24,
+                read_storage_bytes: 16_777_216,
             };
             let read = crate::checked_v2::read_checked_package_v2(
                 bytes,
@@ -677,6 +681,7 @@ fn omission_names_share_one_guard_row_per_edge_at_1000_levels() {
 /// with `levels` connectives, through S1 at its default limits, S2 and the
 /// assembler, or `None` when S1's defaults do not admit it.
 fn and_chain(levels: usize) -> Option<PackageDeclarations> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -685,6 +690,7 @@ fn and_chain(levels: usize) -> Option<PackageDeclarations> {
         ")".repeat(levels),
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

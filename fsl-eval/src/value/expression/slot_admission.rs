@@ -57,10 +57,10 @@ pub(super) fn admit_objects(
         };
         for attribute in declared {
             let field = attribute.field();
-            let Some(slot) = held.get(field.name()) else {
+            let identity = attribute.identity();
+            let Some(slot) = objects.attribute(types, reference, &identity) else {
                 return Err(refused(reference, Some(field.name())));
             };
-            let identity = attribute.identity();
             let witnesses: Vec<&OutOfRange> =
                 objects.witnesses(types, reference, &identity).collect();
             if !admits_slot(types, field, slot, &witnesses, objects.holds_out_of_range())
@@ -347,26 +347,43 @@ fn admits(
 /// option or the element of a collection or map at any depth, widened to
 /// `Integer`: the type FR-106 check 6.5's widened environment gives it.
 fn widen_integer_ranges(value_type: &ValueType) -> ValueType {
-    match value_type {
-        ValueType::Int(_) => ValueType::Integer,
-        ValueType::Option(payload) => ValueType::option(widen_integer_ranges(payload)),
-        ValueType::Collection(collection) => {
-            ValueType::collection(filament_exact::CollectionType::new(
-                collection.kind(),
-                widen_integer_ranges(collection.element()),
-                collection.bound(),
-            ))
-        }
-        ValueType::Map(map) => ValueType::Map(std::sync::Arc::new(
-            filament_exact::MapType::new(
-                map.key().clone(),
-                widen_integer_ranges(map.values()),
-                map.bound(),
-            )
-            .expect("a built map key is a leaf"),
-        )),
-        other => other.clone(),
+    // The option, collection and map layers above the innermost type,
+    // outermost first; they are rebuilt around the widened type inside out.
+    let mut layers: Vec<Layer<'_>> = Vec::new();
+    let mut value_type = value_type;
+    let mut widened = loop {
+        let (layer, inner) = match value_type {
+            ValueType::Int(_) => break ValueType::Integer,
+            ValueType::Option(payload) => (Layer::Option, &**payload),
+            ValueType::Collection(collection) => {
+                (Layer::Collection(collection), collection.element())
+            }
+            ValueType::Map(map) => (Layer::Map(map), map.values()),
+            other => break other.clone(),
+        };
+        layers.push(layer);
+        value_type = inner;
+    };
+    while let Some(layer) = layers.pop() {
+        widened = match layer {
+            Layer::Option => ValueType::option(widened),
+            Layer::Collection(collection) => ValueType::collection(
+                filament_exact::CollectionType::new(collection.kind(), widened, collection.bound()),
+            ),
+            Layer::Map(map) => ValueType::Map(std::sync::Arc::new(
+                filament_exact::MapType::new(map.key().clone(), widened, map.bound())
+                    .expect("a built map key is a leaf"),
+            )),
+        };
     }
+    widened
+}
+
+/// One option, collection or map layer [`widen_integer_ranges`] rebuilds.
+enum Layer<'t> {
+    Option,
+    Collection(&'t filament_exact::CollectionType),
+    Map(&'t filament_exact::MapType),
 }
 
 #[cfg(test)]
@@ -536,5 +553,112 @@ mod tests {
             filament_exact::Cancel::new(),
         )
         .expect("a run has a path arena")
+    }
+
+    /// The recursive body [`widen_integer_ranges`] replaces, kept as its
+    /// oracle.
+    fn widen_recursive(value_type: &ValueType) -> ValueType {
+        match value_type {
+            ValueType::Int(_) => ValueType::Integer,
+            ValueType::Option(payload) => ValueType::option(widen_recursive(payload)),
+            ValueType::Collection(collection) => {
+                ValueType::collection(filament_exact::CollectionType::new(
+                    collection.kind(),
+                    widen_recursive(collection.element()),
+                    collection.bound(),
+                ))
+            }
+            ValueType::Map(map) => ValueType::Map(std::sync::Arc::new(
+                filament_exact::MapType::new(
+                    map.key().clone(),
+                    widen_recursive(map.values()),
+                    map.bound(),
+                )
+                .expect("a built map key is a leaf"),
+            )),
+            other => other.clone(),
+        }
+    }
+
+    /// Wrap `inner` in the layer `choice` names: an option, a sequence, a
+    /// bounded set or a map from strings.
+    fn layer(choice: u64, inner: ValueType) -> ValueType {
+        match choice % 4 {
+            0 => ValueType::option(inner),
+            1 => ValueType::collection(filament_exact::CollectionType::new(
+                filament_exact::CollectionKind::Sequence,
+                inner,
+                None,
+            )),
+            2 => ValueType::collection(filament_exact::CollectionType::new(
+                filament_exact::CollectionKind::Set,
+                inner,
+                Some(filament_exact::CardinalityBound::new(0, 3).expect("a bound")),
+            )),
+            _ => ValueType::Map(std::sync::Arc::new(
+                filament_exact::MapType::new(ValueType::String, inner, None).expect("a leaf key"),
+            )),
+        }
+    }
+
+    fn ranged() -> ValueType {
+        ValueType::Int(
+            filament_exact::IntegerInterval::new(
+                filament_exact::Integer::from(-2_i64),
+                filament_exact::Integer::from(9_i64),
+            )
+            .expect("a non-empty interval"),
+        )
+    }
+
+    /// The layer loop widens every random stack of option, collection and
+    /// map layers over a ranged integer, an unranged leaf or a non-integer
+    /// leaf exactly as the recursive body did.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn widening_matches_the_recursive_body() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..2000 {
+            let depth = next() % 41;
+            let mut value_type = match next() % 3 {
+                0 => ranged(),
+                1 => ValueType::Integer,
+                _ => ValueType::Boolean,
+            };
+            for _ in 0..depth {
+                value_type = layer(next(), value_type);
+            }
+            assert_eq!(
+                widen_integer_ranges(&value_type),
+                widen_recursive(&value_type)
+            );
+        }
+    }
+
+    /// A 100,000-deep stack of layers over `Int[lo, hi]` widens to the same
+    /// stack over `Integer` on a 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn a_100000_deep_type_widens_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut value_type = ranged();
+                let mut expected = ValueType::Integer;
+                for at in 0..100_000 {
+                    value_type = layer(at, value_type);
+                    expected = layer(at, expected);
+                }
+                assert!(widen_integer_ranges(&value_type) == expected);
+            })
+            .expect("spawns")
+            .join()
+            .expect("no overflow on a 512 KiB stack");
     }
 }

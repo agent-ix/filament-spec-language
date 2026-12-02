@@ -3,6 +3,7 @@
 //! `inductive-enclosure`"): `box-shape`, `a`, `b`, `c`, `d`.
 
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, LogicOp};
+use ix_trace_rs::implements;
 
 use super::super::exact::Formula;
 use super::super::interval::{Interval, Tri};
@@ -17,50 +18,61 @@ fn box_pointer(model: &CheckedHybridModel, mode: usize) -> String {
 
 /// An obligation's state formula over `readings`, by Kleene's rules; `None`
 /// when the formula holds a temporal operator.
+#[implements("FR-356-AC-5")]
 fn kleene(formula: &Formula, atoms: &[Tri]) -> Option<Tri> {
-    Some(match formula {
-        Formula::Atom(i) => atoms[*i],
-        Formula::Not(f) => kleene(f, atoms)?.not(),
-        Formula::Logic(op, a, b) => {
-            let (a, b) = (kleene(a, atoms)?, kleene(b, atoms)?);
-            match op {
-                LogicOp::And => a.and(b),
-                LogicOp::Or => a.or(b),
-                LogicOp::Implies => a.not().or(b),
+    let mut done: Vec<Tri> = Vec::new();
+    for node in formula.post_order() {
+        let value = match node {
+            Formula::Atom(i) => atoms[*i],
+            Formula::Not(_) => done.pop()?.not(),
+            Formula::Logic(op, ..) => {
+                let (b, a) = (done.pop()?, done.pop()?);
+                match op {
+                    LogicOp::And => a.and(b),
+                    LogicOp::Or => a.or(b),
+                    LogicOp::Implies => a.not().or(b),
+                }
             }
-        }
-        Formula::Unary { .. } | Formula::Binary { .. } => return None,
-    })
+            Formula::Unary { .. } | Formula::Binary { .. } => return None,
+        };
+        done.push(value);
+    }
+    done.pop()
 }
 
+#[implements("FR-356-AC-5")]
 fn is_state(formula: &Formula) -> bool {
-    match formula {
-        Formula::Atom(_) => true,
-        Formula::Not(f) => is_state(f),
-        Formula::Logic(_, a, b) => is_state(a) && is_state(b),
-        Formula::Unary { .. } | Formula::Binary { .. } => false,
-    }
+    formula.post_order().into_iter().all(|node| {
+        matches!(
+            node,
+            Formula::Atom(_) | Formula::Not(_) | Formula::Logic(..)
+        )
+    })
 }
 
 /// The state formulas of the obligations of `formula` (`always φ`,
 /// `always I φ`, or an `and` of them) when rule `d` admits the claim form.
+#[implements("FR-356-AC-5")]
 fn obligations<'f>(formula: &'f Formula, out: &mut Vec<&'f Formula>) -> bool {
-    match formula {
-        Formula::Logic(LogicOp::And, a, b) => obligations(a, out) && obligations(b, out),
-        Formula::Unary {
-            past: false,
-            universal: true,
-            operand,
-            ..
-        } => {
-            if !is_state(operand) {
-                return false;
+    let mut pending = vec![formula];
+    while let Some(node) = pending.pop() {
+        match node {
+            Formula::Logic(LogicOp::And, a, b) => pending.extend([&**b, &**a]),
+            Formula::Unary {
+                past: false,
+                universal: true,
+                operand,
+                ..
+            } => {
+                if !is_state(operand) {
+                    return false;
+                }
+                out.push(operand);
             }
-            out.push(operand);
-            true
+            _ => return false,
         }
-        _ => false,
     }
+    true
 }
 
 pub(super) fn check(
@@ -198,4 +210,47 @@ pub(super) fn check(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod deep_tests {
+    use ix_trace_rs::trace;
+
+    use super::super::super::deep::{not_chain, on_small_stack, DEPTH};
+    use super::*;
+
+    /// TC-902: a 100,000-deep state formula is classified and read on a
+    /// 512 KiB stack, and a 100,000-term `and` of obligations is collected.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn deep_state_formulas_are_read_on_a_small_stack() {
+        on_small_stack(|| {
+            let formula = not_chain(DEPTH);
+            assert!(is_state(&formula));
+            // An even number of negations leaves the atom's value.
+            assert_eq!(kleene(&formula, &[Tri::True]), Some(Tri::True));
+            let always = |operand: Formula| Formula::Unary {
+                window: super::super::super::signal::Window {
+                    lower: filament_exact::Rational::from_integer(0_i64.into()),
+                    lower_open: false,
+                    upper: None,
+                    upper_open: false,
+                },
+                past: false,
+                universal: true,
+                operand: Box::new(operand),
+            };
+            let mut conjunction = always(Formula::Atom(0));
+            for _ in 0..DEPTH {
+                conjunction = Formula::Logic(
+                    LogicOp::And,
+                    Box::new(conjunction),
+                    Box::new(always(Formula::Atom(0))),
+                );
+            }
+            let mut out = Vec::new();
+            assert!(obligations(&conjunction, &mut out));
+            assert_eq!(out.len(), DEPTH + 1);
+        });
+    }
 }

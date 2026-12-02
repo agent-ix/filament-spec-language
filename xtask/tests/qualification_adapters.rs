@@ -3,10 +3,10 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tempfile::TempDir;
 
 const COUNTER: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction digits using v(x: Int[0,9], y: Int[0,9]): Integer pure { x * 10 + y }\n";
@@ -79,8 +79,7 @@ impl Fixture {
             self.corpus.clone().into_os_string(),
         ];
         args.extend(extra.iter().map(OsString::from));
-        xtask::qualification::execute_with_fspec(&self.fspec, &args)
-            .expect("the fixture corpus is valid")
+        qualify(&self.fspec, args).expect("the fixture corpus is valid")
     }
 
     fn run_call(&mut self, arguments: Value, accounting: Value) {
@@ -93,6 +92,21 @@ impl Fixture {
             .unwrap(),
         );
     }
+}
+
+/// Qualification as the command runs it, with few generated parity units,
+/// because these tests assert nothing about them.
+fn qualify(
+    fspec: &Path,
+    operands: Vec<OsString>,
+) -> xtask::error::Result<xtask::qualification::Execution> {
+    xtask::qualify::execute(&xtask::qualify::QualifyInputs {
+        fspec: fspec.to_path_buf(),
+        operands,
+        matrix: None,
+        parity: None,
+        parity_count: Some(8),
+    })
 }
 
 fn report(execution: &xtask::qualification::Execution) -> Value {
@@ -253,6 +267,65 @@ fn compiler_vectors_admit_the_actual_model_documents() {
     );
 }
 
+/// FR-350-AC-2 (TC-875): a real dimension mismatch is distinct from a type
+/// mismatch at the public compile boundary.
+#[test]
+#[trace("TC-875", "FR-350-AC-2")]
+fn compiler_refusal_vectors_distinguish_unit_mismatch_from_type_mismatch() {
+    let source = include_str!("../../fsl-conformance/cases/service-claim.native")
+        .replace(
+            "reward duration on Server::attempt = d;",
+            "dimension Time; unit ms : Time = rational(1,1);\n\
+             dimension Length; unit m : Length = rational(1,1);\n\
+             reward duration on Server::attempt = d;\n\
+             reward latency on Server::attempt = 1 ms;",
+        )
+        .replace(
+            "quantile 0.95 of (accumulate duration from holds(s.phase = 1) until holds(s.phase = 2) within 10) <= 2",
+            "quantile 0.95 of (accumulate latency from holds(s.phase = 1) until holds(s.phase = 2) within 10) <= 5 m",
+        );
+    let expected = json!({
+        "disposition": "refusal",
+        "code": "ill_typed",
+        "cause": "unit-mismatch"
+    });
+    let mut fixture = Fixture::new("language", "compile", &source, expected);
+    fixture.file(
+        "model",
+        "inputs/model.json",
+        include_bytes!("../../fsl-conformance/cases/service-package.json"),
+    );
+    fixture.value["vectors"][0]["class"] = json!("refusal");
+
+    let passed = fixture.execute(&[]);
+    let result = report(&passed);
+    assert_eq!(passed.outcome.code, 0, "{}", passed.outcome.stdout);
+    assert_eq!(result["capabilities"][0]["outcome"], "passed", "{result}");
+    assert_eq!(result["counts"]["passed"], 1, "{result}");
+
+    fixture.value["vectors"][0]["expected"]["cause"] = json!("type-mismatch");
+    let mismatch = report(&fixture.execute(&[]));
+    let vector = &mismatch["capabilities"][0]["vectors"][0];
+    assert_eq!(vector["outcome"], "failed");
+    assert_eq!(vector["expected"]["code"], "ill_typed");
+    assert_eq!(vector["expected"]["cause"], "type-mismatch");
+    assert_eq!(vector["actual"]["code"], "ill_typed");
+    assert_eq!(vector["actual"]["cause"], "unit-mismatch");
+
+    let admitted = source.replace("<= 5 m", "<= 5 ms");
+    fs::write(fixture.corpus.join("inputs/unit.native"), admitted).unwrap();
+    fixture.value["vectors"][0]["expected"]["cause"] = json!("unit-mismatch");
+    let false_refusal = report(&fixture.execute(&[]));
+    let vector = &false_refusal["capabilities"][0]["vectors"][0];
+    assert_eq!(vector["outcome"], "failed");
+    assert_eq!(vector["expected"]["disposition"], "refusal");
+    assert!(
+        vector["actual"].is_object(),
+        "successful compile is retained"
+    );
+    assert!(vector["actual"]["code"].is_null(), "{vector}");
+}
+
 #[test]
 #[trace("TC-875", "FR-350-AC-8")]
 fn malformed_calls_and_excess_arguments_are_corpus_failures() {
@@ -291,6 +364,7 @@ fn replay_fixture() -> Fixture {
 
 fn replay_fixture_source(source: &str) -> Fixture {
     let selected = fsl_replay::call_site(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "inputs/unit.native"),
         fsl_replay::CallSiteUnit::new("qualification", "inputs/unit.native", source.as_bytes()),
         [],
@@ -318,6 +392,18 @@ fn replay_fixture_source(source: &str) -> Fixture {
             parameter: selected.site.parameters[0].1.clone(),
             value: fsl_replay::WitnessValue::Integer(1),
         }]),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "a1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "a1".to_owned(),
+        }),
         obligation_identity: selected.site.obligation_identity().clone(),
         backend: "fixture".to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
@@ -337,12 +423,13 @@ fn replay_fixture_source(source: &str) -> Fixture {
 }
 
 fn kernel_replay_fixture_source(source: &str) -> Fixture {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use fsl_replay::spine;
 
     let identity = fsl_foundation::SourceIdentity::new("agent-ix", "inputs/unit.native");
     let limits = fsl_replay::CallerLimits::default();
     let cancel = filament_exact::Cancel::new();
-    let parsed = spine::parse(
+    let parsed = spine::parse_with_context(
         &spine::ParseRequest {
             source: &identity,
             path: "inputs/unit.native",
@@ -350,6 +437,7 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
         },
         limits.spine.source,
         &cancel,
+        &qsl3309_parser_context,
     )
     .expect("the undefined function parses")
     .into_value();
@@ -391,17 +479,34 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
         function.identity,
         fsl_replay::Origin::new(fsl_replay::Role::new("declaration"), 0),
     );
-    let native_request = fsl_replay::PluginReplayContext::new(&checked, &emitted, &models, limits)
-        .request(
-            &declaration,
-            &[],
-            &fsl_foundation::BackendId::new("fixture"),
-            vec![fsl_replay::CanonicalAssignment {
-                parameter,
-                value: fsl_replay::WitnessValue::Integer(1),
-            }],
-        )
-        .expect("the actual function declaration issues its replay request");
+    let native_request = fsl_replay::PluginReplayContext::new(
+        &checked,
+        &emitted,
+        &models,
+        limits,
+        fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "a1".to_owned(),
+        },
+        fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "a1".to_owned(),
+        },
+    )
+    .request(
+        &declaration,
+        &[],
+        &fsl_foundation::BackendId::new("fixture"),
+        vec![fsl_replay::CanonicalAssignment {
+            parameter,
+            value: fsl_replay::WitnessValue::Integer(1),
+        }],
+    )
+    .expect("the actual function declaration issues its replay request");
     replay_fixture_request(source, native_request)
 }
 
@@ -442,10 +547,19 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         .map(|(setting, bound)| (setting.clone(), json!(bound.to_string())))
         .collect::<serde_json::Map<_, _>>();
     let obligation = &native_request.obligation_identity;
+    let invocation = native_request
+        .invocation
+        .as_ref()
+        .expect("the function request selects an invocation");
+    let source_invocation = native_request
+        .source_invocation
+        .as_ref()
+        .expect("the input source independently selects the same invocation");
     let request = json!({
         "package":serde_json::from_slice::<Value>(native_request.package.bytes()).unwrap(),"profile_selections":[],"dependencies":[],
         "replay_target":{"members":{"function":"negative"},"arguments":false,"occurrence_key":{"node_id":node(declaration.node()),"role":declaration.origin().role().as_str(),"ordinal":declaration.origin().ordinal().to_string()},"over":null},
-        "source":{"kind":"input","assignments":[{"parameter":node(&assignments[0].parameter),"value":{"kind":"integer","decimal":"1"}}]},"obligation_identity":{"node_id":node(obligation.node()),"model":obligation.model().map(|model|model.as_str()),"ordinal":obligation.ordinal()},"backend":"fixture", "state_environment":[],"accounting_limits":limits,"stage_limits":stage_limits,"supplied_limits":null,"object_environment":null,"declared_domains":[],"byte_provision":[{"authority":"agent-ix","identity":"inputs/unit.native","bytes_path":"inputs/bytes.native"}]
+        "invocation":{"authority":invocation.authority,"identity":invocation.identity,"revision_namespace":invocation.revision_namespace,"revision":invocation.revision},
+        "source":{"kind":"input","invocation":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},"assignments":[{"parameter":node(&assignments[0].parameter),"value":{"kind":"integer","decimal":"1"}}]},"obligation_identity":{"node_id":node(obligation.node()),"model":obligation.model().map(|model|model.as_str()),"ordinal":obligation.ordinal()},"backend":"fixture", "state_environment":[],"accounting_limits":limits,"stage_limits":stage_limits,"supplied_limits":null,"object_environment":null,"declared_domains":[],"byte_provision":[{"authority":"agent-ix","identity":"inputs/unit.native","bytes_path":"inputs/bytes.native"}]
     });
     let native = fsl_replay::replay(native_request.clone(), fsl_replay::ReplayLimits::default())
         .expect("the actual public function replay completes");
@@ -866,11 +980,9 @@ fn replay_evaluated_limits_retain_the_actual_named_charge_and_bound() {
     assert_eq!(row["limit"]["kind"], "work_units", "{row}");
     assert_eq!(row["limit"]["bound"], "1");
     assert_eq!(row["limit"]["setting"], "accounting.work_units");
-    assert!(
-        row["limit"]["charge_point"]
-            .as_str()
-            .is_some_and(|point| !point.is_empty())
-    );
+    assert!(row["limit"]["charge_point"]
+        .as_str()
+        .is_some_and(|point| !point.is_empty()));
     assert!(row.get("supplied").is_none());
     assert!(row["value"].is_null());
 }
@@ -999,7 +1111,8 @@ fn population_subsetting_retains_inherited_redefined_optional_and_collection_val
             .insert(1, population);
         fs::write(call_path, serde_json::to_vec(&call).unwrap()).unwrap();
         assert_eq!(
-            report(&fixture.execute(&["--limit", "admission.work_units=7"]))["capabilities"][0]["outcome"],
+            report(&fixture.execute(&["--limit", "admission.work_units=7"]))["capabilities"][0]
+                ["outcome"],
             "incomplete"
         );
         assert_eq!(
@@ -1109,6 +1222,7 @@ fn genuine_witness_replay_retains_record_absence_regions_and_disagreement() {
     assert_eq!(true_fixture.execute(&[]).outcome.code, 0);
     let undefined_source = FALSE.replace("x < 0", "10 mod (x - 1) > 0");
     let linked = fsl_replay::call_site(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "inputs/unit.native"),
         fsl_replay::CallSiteUnit::new(
             "qualification",
@@ -1136,11 +1250,9 @@ fn genuine_witness_replay_retains_record_absence_regions_and_disagreement() {
     let region = region
         .as_ref()
         .expect("the unproved operator has a source region");
-    assert!(
-        undefined_source
-            [usize::try_from(region.start()).unwrap()..usize::try_from(region.end()).unwrap()]
-            .contains("mod")
-    );
+    assert!(undefined_source
+        [usize::try_from(region.start()).unwrap()..usize::try_from(region.end()).unwrap()]
+        .contains("mod"));
     let mut undefined_fixture = kernel_replay_fixture_source(&undefined_source);
     let undefined_native = use_witness(&mut undefined_fixture);
     let fsl_replay::ReplayResult::Witness(undefined_arm) = undefined_native else {
@@ -1152,18 +1264,14 @@ fn genuine_witness_replay_retains_record_absence_regions_and_disagreement() {
         "the actual undefined operation retains its source"
     );
     let undefined_row = &undefined_fixture.value["vectors"][0]["expected"]["value"]["results"][0];
-    assert!(
-        !undefined_row["resolved_regions"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    assert!(!undefined_row["resolved_regions"]
+        .as_array()
+        .unwrap()
+        .is_empty());
     let region = &undefined_arm.resolved_regions()[0];
-    assert!(
-        undefined_source
-            [usize::try_from(region.start()).unwrap()..usize::try_from(region.end()).unwrap()]
-            .contains("mod")
-    );
+    assert!(undefined_source
+        [usize::try_from(region.start()).unwrap()..usize::try_from(region.end()).unwrap()]
+        .contains("mod"));
     assert_eq!(undefined_row["resolved_regions"][0]["kind"], "region");
     assert_eq!(
         undefined_row["resolved_regions"][0]["start"],

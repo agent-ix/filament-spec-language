@@ -21,7 +21,7 @@ use std::rc::Rc;
 
 use filament_exact::Value;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::CheckedStateClause;
+use fsl_semantics::source::CheckedStateClause;
 
 use crate::simulation::model::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 use crate::smt::expression::{Reader, Sym, Views};

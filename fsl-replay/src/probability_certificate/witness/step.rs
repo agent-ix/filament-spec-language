@@ -1,6 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Semantic step replay shared by finite path sets and undefined paths.
 use super::*;
+use ix_trace_rs::implements;
+
+pub(super) fn same_model_state(
+    left: &ProbabilityProductKey,
+    right: &ProbabilityProductKey,
+    limits: &ExactProbLimits,
+    storage: &mut u64,
+    cancel: &Cancel,
+) -> Result<bool, ProbabilityWitnessError> {
+    left.same_model_state_with_limits(right, limits.document, cancel, storage)
+        .map_err(bounded::document_error)
+}
+
+/// Full byte equality is a schema check here because `right` is a canonical
+/// product key generated from the replayed model state. Account for both
+/// retained encodings before comparing the untrusted selected key.
+#[implements("FR-202-AC-5")]
+pub(super) fn same_product_key(
+    left: &ProbabilityProductKey,
+    right: &ProbabilityProductKey,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityWitnessError> {
+    left.same_product_key_with_limits(right, limits.document, cancel, storage)
+        .map_err(bounded::document_error)
+}
 
 /// Preserve the entry point's established settlement of a semantic action refusal.
 #[derive(Clone, Copy)]
@@ -54,6 +81,7 @@ pub(super) fn scheduler<'a>(
     Ok(parsed)
 }
 
+#[implements("FR-202-AC-5")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn replay<T>(
     system: &ModelSystem<'_>,
@@ -73,6 +101,13 @@ pub(super) fn replay<T>(
         &mut u64,
     ) -> Result<Option<T>, ProbabilityWitnessError>,
 ) -> Result<(Rational, ModelSimState, T), ProbabilityWitnessError> {
+    if step
+        .resolved
+        .as_ref()
+        .is_some_and(|resolved| resolved != &step.post_key)
+    {
+        return Err(ProbabilityWitnessError::Refused);
+    }
     if matches!(step.choice, ProductAction::TerminalStutter) {
         if step.action.is_some()
             || step.transition.is_some()
@@ -91,8 +126,20 @@ pub(super) fn replay<T>(
             })
         })?;
         if !distributions.is_empty()
-            || system.state_key(state).ok().map(|(bytes, _)| bytes)
-                != system.state_key(&step.post).ok().map(|(bytes, _)| bytes)
+            || system
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .ok()
+                .map(|(bytes, _)| bytes)
+                != system
+                    .state_key(
+                        &step.post,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .ok()
+                    .map(|(bytes, _)| bytes)
         {
             return Err(ProbabilityWitnessError::Refused);
         }
@@ -118,7 +165,11 @@ pub(super) fn replay<T>(
     if step.elapsed != rational(0) || crate::Schedule::of(system, action).as_ref() != Ok(schedule) {
         return Err(ProbabilityWitnessError::Refused);
     }
-    if !matches!(action_refusal, ActionRefusal::CheckedResidual) {
+    // A selected post-state key is enough to replay this step even when its
+    // draw has sibling post-states. The single-successor distribution check
+    // below is for graph certificates; this path re-expands the action and
+    // matches the selected candidate against its complete product key.
+    if !matches!(action_refusal, ActionRefusal::CheckedResidual) && step.resolved.is_none() {
         let mut issue = None;
         model_distributions(system, state, workload, cancel, &mut |failure| {
             issue = Some(failure)
@@ -176,7 +227,10 @@ pub(super) fn replay<T>(
         }
         if let Some(projected) = project(&post, &rewards, meter, storage)? {
             if matched.is_some() {
-                return Err(ExactProbabilityGraphError::UnsupportedDraw.into());
+                if step.resolved.is_none() {
+                    return Err(ExactProbabilityGraphError::UnsupportedDraw.into());
+                }
+                continue;
             }
             matched = Some((probability, post, projected));
         }

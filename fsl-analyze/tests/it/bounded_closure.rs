@@ -29,8 +29,8 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use crate::counter::{reference, subject, value, Letters, UNLIMITED};
-use crate::lasso_replay::{bounded_fixture, bounded_fixture_on};
-use crate::liveness::Fixture;
+use crate::lasso_support::{bounded_fixture, bounded_fixture_on};
+use crate::liveness_support::Fixture;
 
 /// The letters of a clause over the one counter `c`: its `holds` atom and,
 /// for a guarded `on each`, its `when` condition, each a predicate of the
@@ -43,7 +43,7 @@ struct Condition {
 impl ModelLetters for Condition {
     fn atom(
         &self,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         meter: &mut Meter,
@@ -66,7 +66,7 @@ impl ModelLetters for Condition {
         })
     }
 
-    fn reads(&self, atom: fsl_semantics::check::FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> crate::units::Reads {
         self.atoms.reads(atom)
     }
 
@@ -84,7 +84,7 @@ struct Bounded {
 /// The same clause under the infinite-trace profile (FR-125).
 fn infinite(formula: &str, atom: fn(i64) -> Option<bool>) -> Bounded {
     Bounded {
-        fixture: crate::liveness::counter(crate::counter::document(false), "", formula),
+        fixture: crate::liveness_support::counter(crate::counter::document(false), "", formula),
         letters: Condition {
             atoms: Letters { atom },
             when: |_| Some(true),
@@ -142,14 +142,19 @@ impl Bounded {
         let fixture = &self.fixture;
         CertificateRequest {
             temporal_clock_selections: &fixture.temporal_clock_selections,
-            subject: subject(
+            subject: fsl_analyze::analyze::checked_model_subject(&subject(
                 &fixture.package,
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
                 UNLIMITED,
-            ),
-            item: self.item(),
+            ))
+            .expect("the subject names its package"),
+            item: fsl_analyze::model_check::ModelCheckRequest::check_item(
+                &self.item(),
+                Some(&fixture.claims[0]),
+            )
+            .expect("the package lists the clause"),
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),
         }
     }
@@ -162,6 +167,8 @@ impl Bounded {
         let fixture = &self.fixture;
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &fixture.temporal_clock_selections,
                 subject: subject(
@@ -198,9 +205,10 @@ impl Bounded {
             identity.over().expect("an over node"),
             "c",
         )];
+        let evaluator_clause = fixture.clauses[0].evaluator_view();
         let context =
-            StateContext::clause(&fixture.clauses[0], identity.occurrence().clone(), binding);
-        BoundedTranslation::clause(&fixture.clauses[0], &context).expect("translates")
+            StateContext::clause(&evaluator_clause, identity.occurrence().clone(), binding);
+        BoundedTranslation::clause(&evaluator_clause, &context).expect("translates")
     }
 
     /// The state key of the model state `c = v`.
@@ -227,7 +235,12 @@ impl Bounded {
                 .1;
         }
         {
-            let (bytes, _) = system.state_key(&state).expect("encodes");
+            let (bytes, _) = system
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .expect("encodes");
             fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
         }
     }
@@ -1119,7 +1132,7 @@ fn a_guarded_each_window_reached_two_ways_is_one_certificate_the_checker_accepts
          pre Jump using v on M::Counter::setTo { (self.value = 0 or self.value = 1) and n = 3 }\n\
          post Jumped using v on M::Counter::setTo { self.value = n }\n";
     let clause = Bounded {
-        fixture: crate::lasso_replay::bounded_fixture_over(
+        fixture: crate::lasso_support::bounded_fixture_over(
             crate::counter::document_with_ranged_parameter(),
             contract,
             "on each (q: M::Counter) when (q.value = 0)",

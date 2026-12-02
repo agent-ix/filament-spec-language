@@ -14,10 +14,12 @@
 
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_semantics::check::{CheckedGraph, CheckedOperationFrame};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::check::CheckedOperationFrame;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
+use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::{
     charges, check_envelope_target, domain_packages, recompile, wrong_target,
@@ -188,6 +190,7 @@ impl FrameReplayResult {
 ///
 /// Admission and the domain package re-normalization run under the request's
 /// `stage_limits` entries for their settings, or their published defaults.
+#[implements("FR-116-AC-1")]
 pub fn replay_frame(
     wire: ReplayRequestWire,
     envelope: &WitnessEnvelope<FrameCounterexample>,
@@ -257,6 +260,7 @@ pub fn replay_frame(
     sources.push(compiled.checked.source().clone());
     sources.extend(compiled.checked.libraries().iter().cloned());
     let run = CompiledRun {
+        consequent_limits: None,
         packages: &packages,
         model_limits: limits.spine.model,
         provisions: Provisions {
@@ -269,6 +273,7 @@ pub fn replay_frame(
         package_name: compiled.package.as_str(),
         sources: &sources,
         progress_capacity: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+        emit: limits.spine.package.emit(),
     };
     let FrameCheck {
         report, documents, ..
@@ -305,6 +310,7 @@ pub fn replay_frame(
         ClauseDisposition::Evaluate(CallOutcome::Refused(_)) => (Category::Refusal, None, None),
         ClauseDisposition::Evaluate(
             CallOutcome::Incomplete(_)
+            | CallOutcome::FamilyIncomplete(_)
             | CallOutcome::RelationshipIncomplete(_)
             | CallOutcome::RelationshipLimit(_),
         ) => (Category::Incomplete, None, None),
@@ -319,7 +325,9 @@ pub fn replay_frame(
         ClauseDisposition::EvaluateFault(fault) => return Err(ReplayRefusal::Fault(fault)),
         // `check_frame` reports only admission or evaluation: the compile,
         // selection and argument stages are behind it.
-        ClauseDisposition::Compile(_)
+        ClauseDisposition::UseSource { .. }
+        | ClauseDisposition::ConsumingSlot { .. }
+        | ClauseDisposition::Compile(_)
         | ClauseDisposition::UnknownLanguage { .. }
         | ClauseDisposition::ExtractionClauseCount { .. }
         | ClauseDisposition::MissingName { .. }

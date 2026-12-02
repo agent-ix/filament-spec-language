@@ -16,20 +16,25 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_checked::node::NodeKind;
 use filament_exact::{Meter, NodeKey, ScalarLimits, ValueType};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, ModelSystem};
-use fsl_eval::temporal::{DecisiveAtom, PackagePositions, evaluate_package_positions_decisive};
+use fsl_eval::temporal::{
+    evaluate_package_positions_decisive_for_use, DecisiveAtom, PackagePositions,
+};
 use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders, ObservationIdentity};
 use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
-    AdmissionUsage, DocumentProvision, ModelSelections, ObservationLimits, admit_trace_snapshot,
+    admit_trace_snapshot, AdmissionUsage, DocumentProvision, ModelSelections, ObservationLimits,
 };
+use ix_trace_rs::implements;
 
-use super::super::model_trace::{behaviour_payload, expansion_stop, replay_refusal, universes};
+use super::super::model_trace::{
+    behaviour_payload, claim_instances, expansion_stop, replay_refusal, universes,
+};
 use super::super::trace_refusal::{PackageClauseSite, TraceSite};
 use super::super::{ClauseDisposition, ClauseRunReport, ClauseRunUsage, TemporalVerdict};
-use super::{OverObject, TraceInput, refused, resolve_over_in, with_counterexample};
-use crate::model_check::replay::{ModelTraceEnd, ModelTraceRun, evaluate_model_trace};
+use super::{refused, resolve_over_in, with_counterexample, OverObject, TraceInput};
+use crate::model_check::replay::{evaluate_model_trace, ModelTraceEnd, ModelTraceRun};
 
 /// A run the package route reads no verdict for, and why.
 #[derive(Debug)]
@@ -82,6 +87,9 @@ pub struct PackageSnapshotRequest<'a, 'p> {
     /// The progress ledger the request carries, which only a trace that
     /// asserts progress accepts.
     pub ledger: Option<&'a super::ProgressLedger>,
+    /// The ceiling on the bytes of each package emission the run makes
+    /// (`emit.output_bytes`).
+    pub emit: fsl_package::EmitLimits,
 }
 
 fn report(disposition: ClauseDisposition, usage: ClauseRunUsage) -> ClauseRunReport {
@@ -93,11 +101,11 @@ fn report(disposition: ClauseDisposition, usage: ClauseRunUsage) -> ClauseRunRep
 /// snapshot of the trace (FR-106 check 7). Read from the projected conditions;
 /// one that does not project is read as naming none, and the evaluation
 /// reports its failure.
+#[implements("FR-531-AC-65", "FR-531-AC-69")]
 fn named_populations(
-    package: &fsl_package::BarePackage<'_>,
+    context: &super::package_window::Context<'_, '_>,
     clause: &CheckedTemporalClause,
-    key: &NodeKey,
-) -> Vec<String> {
+) -> Result<Vec<String>, PackageSelectionNotRead> {
     let mut named = BTreeSet::new();
     let mut collect = |projection: &fsl_package::ReaderProtocolProjection| {
         let mut index = 0;
@@ -110,15 +118,14 @@ fn named_populations(
     };
     for (index, node) in clause.formula().nodes().iter().enumerate() {
         if matches!(node, FormulaNode::Holds { .. }) {
-            if let Ok(term) = package.project_holds(key, index) {
-                collect(term.projection());
-            }
+            let term = context.project_holds(index)?;
+            collect(term.projection());
         }
     }
-    if let Ok(Some(term)) = package.project_guard(key) {
+    if let Some(term) = context.project_guard()? {
         collect(term.projection());
     }
-    named.into_iter().collect()
+    Ok(named.into_iter().collect())
 }
 
 /// FR-330 "Admit" and "Evaluate" for a package clause over snapshots.
@@ -127,7 +134,21 @@ fn named_populations(
 ///
 /// [`PackageSelectionNotRead`] for a trace the package route does not read,
 /// and for a violation, whose decisive atom a package cannot report.
+#[implements("FR-267-AC-42")]
 pub fn run_package_snapshots(
+    request: &PackageSnapshotRequest<'_, '_>,
+) -> Result<ClauseRunReport, PackageSelectionNotRead> {
+    let mut report = evaluate_snapshots(request)?;
+    super::bind_admitted(
+        &mut report,
+        request.package.package(),
+        request.name,
+        request.clause.map(|(_, key)| key),
+    )?;
+    Ok(report)
+}
+
+fn evaluate_snapshots(
     request: &PackageSnapshotRequest<'_, '_>,
 ) -> Result<ClauseRunReport, PackageSelectionNotRead> {
     let PackageSnapshotRequest {
@@ -145,6 +166,7 @@ pub fn run_package_snapshots(
         ledger,
         sources,
         progress_capacity,
+        emit: _,
     } = *request;
     let input = input.as_inner();
     let early = |disposition| Ok(report(disposition, ClauseRunUsage::default()));
@@ -202,7 +224,19 @@ pub fn run_package_snapshots(
         Ok(progressed) => progressed,
         Err(disposition) => return early(*disposition),
     };
-    let named = named_populations(package, clause, key);
+    let native_join_budget = input
+        .reference_budget()
+        .map(|(budget, _)| std::sync::Arc::clone(budget));
+    let context = super::package_window::Context::new(
+        package,
+        input.evaluator,
+        clause,
+        key,
+        name,
+        sources,
+        native_join_budget,
+    )?;
+    let named = named_populations(&context, clause)?;
     let mut admitted = AdmissionUsage::default();
     let mut environments = Vec::new();
     for document in trace.documents() {
@@ -257,8 +291,6 @@ pub fn run_package_snapshots(
         environments: &environments,
         over: &resolved,
     };
-    let context =
-        super::package_window::Context::new(package, input.evaluator, clause, key, name, sources)?;
     if trace.carries_progress() {
         let mut finished = super::package_window::run(
             &context,
@@ -282,36 +314,63 @@ pub fn run_package_snapshots(
         ..
     } = trace
     {
-        fsl_eval::temporal::evaluate_package_timed(
-            input.evaluator,
-            clause,
-            key,
-            positions,
-            (
-                prefix
-                    .iter()
-                    .chain(repeat)
-                    .map(|p| p.stamp.clone())
-                    .collect(),
-                period.as_ref().map(|period| {
-                    (
-                        u64::try_from(prefix.len()).unwrap_or(u64::MAX),
-                        period.clone(),
-                    )
-                }),
-                through.clone(),
+        let evaluator_clause = clause.evaluator_view();
+        let timing = (
+            prefix
+                .iter()
+                .chain(repeat)
+                .map(|p| p.stamp.clone())
+                .collect(),
+            period.as_ref().map(|period| {
+                (
+                    u64::try_from(prefix.len()).unwrap_or(u64::MAX),
+                    period.clone(),
+                )
+            }),
+            through.clone(),
+        );
+        match context.native_join_budget.as_ref() {
+            Some(shared) => fsl_eval::temporal::evaluate_package_timed_for_use(
+                input.evaluator,
+                &evaluator_clause,
+                key,
+                positions,
+                timing,
+                &mut meter,
+                &context.claim,
+                shared,
             ),
-            &mut meter,
-        )
+            None => fsl_eval::temporal::evaluate_package_timed(
+                input.evaluator,
+                &evaluator_clause,
+                key,
+                positions,
+                timing,
+                &mut meter,
+            ),
+        }
     } else {
-        evaluate_package_positions_decisive(
-            input.evaluator,
-            clause,
-            key,
-            positions,
-            shape,
-            &mut meter,
-        )
+        let evaluator_clause = clause.evaluator_view();
+        match context.native_join_budget.as_ref() {
+            Some(shared) => evaluate_package_positions_decisive_for_use(
+                input.evaluator,
+                &evaluator_clause,
+                key,
+                positions,
+                shape,
+                &mut meter,
+                &context.claim,
+                shared,
+            ),
+            None => fsl_eval::temporal::evaluate_package_positions_decisive(
+                input.evaluator,
+                &evaluator_clause,
+                key,
+                positions,
+                shape,
+                &mut meter,
+            ),
+        }
     };
     let inactive = observed.inactive;
     // FR-330 Outputs: a violation carries the decisive record of the atom the
@@ -319,8 +378,20 @@ pub fn run_package_snapshots(
     // that stopped, as the source route does.
     let decisive = observed.decisive;
     let (disposition, refused_at) = match observed.stopped {
+        Some(fsl_eval::temporal::HoldsStop::Use(reason)) => return Err(context.use_failure(reason)),
         Some(fsl_eval::temporal::HoldsStop::Refused { at, evaluation }) => {
             (context.refused(evaluation)?, Some(at.index()))
+        }
+        Some(fsl_eval::temporal::HoldsStop::RefusedUse {
+            at,
+            evaluation,
+            slot,
+        }) => (
+            context.refused_at_slot(evaluation, &slot)?,
+            Some(at.index()),
+        ),
+        Some(fsl_eval::temporal::HoldsStop::UseAt { failure, slot }) => {
+            return Err(context.use_failure_at_slot(failure, &slot));
         }
         stopped => super::package_disposition(stopped, observed.result, inactive),
     };
@@ -330,6 +401,7 @@ pub fn run_package_snapshots(
     );
     let (disposition, counterexample) =
         with_counterexample(clause, trace, disposition, observed.undefined);
+    let mut use_failure = None;
     let (disposition, counterexample, decisive) = super::with_decisive_by(
         violated.then_some(decisive).flatten(),
         disposition,
@@ -346,22 +418,26 @@ pub fn run_package_snapshots(
             let objects = environments
                 .get(slot)
                 .ok_or_else(|| decisive_fault("decisive-position-has-an-environment"))?;
-            decisive_over(
-                package,
-                clause,
-                key,
-                atom,
-                &resolved,
-                objects,
-                ObservationIdentity {
-                    authority: document.authority.clone(),
-                    identity: document.identity.clone(),
-                },
-                meter,
+            retain_decisive_use(
+                decisive_over(
+                    &context,
+                    atom,
+                    &resolved,
+                    objects,
+                    ObservationIdentity {
+                        authority: document.authority.clone(),
+                        identity: document.identity.clone(),
+                    },
+                    meter,
+                ),
+                &mut use_failure,
             )
         },
         &mut meter,
     );
+    if let Some(failure) = use_failure {
+        return Err(failure);
+    }
     let mut finished = finished(disposition, (&meter, admitted), counterexample, refused_at);
     finished.decisive = decisive;
     finished.authenticated_temporal_selection = authenticated;
@@ -384,6 +460,7 @@ fn finished(
 /// behaviour is re-executed over the model system the package and the
 /// universe snapshots define, and the clause evaluated over the reconstructed
 /// states through the package's evaluator.
+#[implements("FR-330-AC-20")]
 fn run_model(
     request: &PackageSnapshotRequest<'_, '_>,
     clause: &CheckedTemporalClause,
@@ -398,9 +475,21 @@ fn run_model(
         accounting,
         trace,
         over,
+        emit,
         ..
     } = *request;
     let input = input.as_inner();
+    let context = super::package_window::Context::new(
+        request.package,
+        input.evaluator,
+        clause,
+        key,
+        request.name,
+        request.sources,
+        input
+            .reference_budget()
+            .map(|(budget, _)| std::sync::Arc::clone(budget)),
+    )?;
     let TraceInput::Model {
         initial,
         universes: universe_documents,
@@ -478,18 +567,21 @@ fn run_model(
             max_candidates: *max_candidates,
         },
         meter: accounting,
-        emit: fsl_package::EmitLimits::new(u64::MAX),
+        emit,
     }) {
         Ok(system) => system,
         Err(failure) => return stopped(ClauseDisposition::Admit(failure), admitted),
     };
-    let instance = match system.instances(&clause.over().1) {
-        Ok(instances) => instances
-            .into_iter()
-            .find(|instance| instance.key == over.key),
-        Err(_) => return fault("model-instances-are-listed"),
+    let instances = match claim_instances(&system, &clause.over().1) {
+        Ok(instances) => instances,
+        Err(disposition) => return stopped(*disposition, admitted),
     };
-    let Some(instance) = instance else {
+    let Some(instance) = instances
+        .as_slice()
+        .iter()
+        .find(|instance| instance.key == over.key)
+        .cloned()
+    else {
         return stopped(
             refused(
                 "wrong-role-mapping",
@@ -501,7 +593,11 @@ fn run_model(
             admitted,
         );
     };
-    let letters = match system.package_clause_letters(clause, key) {
+    let prepared_letters = match context.native_join_budget.as_ref() {
+        Some(_) => system.package_clause_letters_for_use(clause, &context.claim),
+        None => system.package_clause_letters(clause, key),
+    };
+    let letters = match prepared_letters {
         Ok(letters) => letters,
         Err(fsl_eval::simulation::model::LettersRefusal::ReferenceBindingsAdmission(failure)) => {
             return stopped(ClauseDisposition::Admit(failure), admitted);
@@ -509,23 +605,30 @@ fn run_model(
         Err(_) => return fault("model-clause-has-letters"),
     };
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
-    let evaluated = match evaluate_model_trace(&system, &payload, clause, &letters, accounting) {
-        Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
-        Ok(ModelTraceEnd::Stopped(stop)) => {
-            return stopped(expansion_stop(&stop, accounting, *max_candidates), admitted);
-        }
-        Err(refusal) => return stopped(replay_refusal(refusal), admitted),
-    };
+    let evaluator_clause = clause.evaluator_view();
+    let evaluated =
+        match evaluate_model_trace(&system, &payload, &evaluator_clause, &letters, accounting) {
+            Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
+            Ok(ModelTraceEnd::Stopped(stop)) => {
+                return stopped(expansion_stop(&stop, accounting, *max_candidates), admitted);
+            }
+            Err(refusal) => return stopped(replay_refusal(refusal), admitted),
+        };
     let ModelTraceRun {
         bound_over,
         terminal_state,
         call_failure,
+        use_failure: projection_failure,
         outcome,
         decisive,
         mut meter,
         observation,
+        undefined,
         ..
     } = evaluated;
+    if let Some(failure) = projection_failure {
+        return Err(context.use_failure(failure));
+    }
     if let Some(failure) = call_failure {
         return Ok(finished(
             super::package_call_disposition(failure),
@@ -534,41 +637,51 @@ fn run_model(
             None,
         ));
     }
+    let undefined = super::super::model_trace::undefined_evaluation(&outcome, undefined);
     let (disposition, _) = super::package_disposition(None, outcome, false);
     let violated = matches!(
         disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { .. })
     );
+    let mut use_failure = None;
     let (disposition, _, decisive) = super::with_decisive_by(
         violated.then_some(decisive).flatten(),
         disposition,
         None::<crate::ObservedTemporalCounterexample>,
         |atom, meter| {
-            let observed = observation
-                .as_ref()
-                .ok_or_else(|| decisive_fault("decisive-atom-has-an-observation"))?;
-            decisive_over(
-                request.package,
-                clause,
-                key,
-                atom,
-                &observed.over,
-                &observed.environment,
-                ObservationIdentity {
-                    authority: observed.identity.authority.clone(),
-                    identity: observed.identity.identity.clone(),
-                },
-                meter,
+            // A state with no object conforming to the parameter under the key
+            // gives no reference to read the atom over, so there is no
+            // decisive record, as on the source route.
+            let Some(observed) = observation.as_ref() else {
+                return Ok(None);
+            };
+            retain_decisive_use(
+                decisive_over(
+                    &context,
+                    atom,
+                    &observed.over,
+                    &observed.environment,
+                    ObservationIdentity {
+                        authority: observed.identity.authority.clone(),
+                        identity: observed.identity.identity.clone(),
+                    },
+                    meter,
+                ),
+                &mut use_failure,
             )
         },
         &mut meter,
     );
-    let counterexample = super::super::model_trace::model_counterexample(
+    if let Some(failure) = use_failure {
+        return Err(failure);
+    }
+    let (disposition, counterexample) = super::super::model_trace::model_counterexample(
         clause,
-        &disposition,
+        disposition,
         payload,
         bound_over,
         terminal_state,
+        undefined,
     );
     let mut report = finished(disposition, (&meter, admitted), None, None);
     report.counterexample = counterexample
@@ -587,54 +700,91 @@ fn decisive_fault(invariant: &'static str) -> Box<ClauseDisposition> {
 /// Re-evaluate the selected false atom with the witness channel, then follow
 /// the actual short-circuit decisions through its admitted expression.
 #[allow(clippy::too_many_arguments)]
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7", "FR-531-AC-65", "FR-531-AC-69")]
 pub(super) fn decisive_over(
-    package: &fsl_package::BarePackage<'_>,
-    clause: &CheckedTemporalClause,
-    key: &NodeKey,
+    context: &super::package_window::Context<'_, '_>,
     atom: DecisiveAtom,
     over: &filament_exact::ObjectReference,
     objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
     observation: ObservationIdentity,
     meter: &mut Meter,
-) -> Result<Option<crate::TemporalDecisive>, Box<ClauseDisposition>> {
+) -> Result<Option<crate::TemporalDecisive>, DecisiveUseRefusal> {
     use filament_eval::FamilyOutcome;
     use filament_exact::{Outcome, Value};
     if !matches!(
-        clause.formula().nodes().get(atom.atom.index()),
+        context.clause.formula().nodes().get(atom.atom.index()),
         Some(FormulaNode::Holds { .. })
     ) {
         return Ok(None);
     }
     let named = HoldsAtom {
-        clause: key.clone(),
+        clause: context.key.clone(),
         position: atom.atom.index(),
     };
-    let evaluation = package
-        .evaluate_holds_traced(
-            &named,
-            HoldsBinders {
-                over,
-                captures: &[],
-            },
-            objects,
-            observation,
-            meter,
-        )
-        .map_err(|failure| Box::new(super::package_call_disposition(failure)))?;
+    let evaluation = if let Some(owner) = context.native_join_budget.as_ref() {
+        let mut budget = owner
+            .lock()
+            .map_err(|_| PackageSelectionNotRead::Selection {
+                member: "clause.selection.native_join_budget",
+                reason: "the caller's original native join budget is unavailable".to_owned(),
+            })?;
+        context
+            .package
+            .evaluate_holds_traced_for_use(
+                &named,
+                HoldsBinders {
+                    over,
+                    captures: &[],
+                },
+                objects,
+                observation,
+                meter,
+                &context.claim,
+                &mut budget,
+            )
+            .map_err(|failure| match failure {
+                fsl_eval::value::TemporalUseFailure::Call(failure) => {
+                    DecisiveUseRefusal::Disposition(Box::new(super::package_call_disposition(
+                        failure,
+                    )))
+                }
+                fsl_eval::value::TemporalUseFailure::Use(reason) => {
+                    DecisiveUseRefusal::Attribution(context.attribution(atom.atom.index(), reason))
+                }
+            })?
+    } else {
+        context
+            .package
+            .evaluate_holds_traced(
+                &named,
+                HoldsBinders {
+                    over,
+                    captures: &[],
+                },
+                objects,
+                observation,
+                meter,
+            )
+            .map_err(|failure| {
+                DecisiveUseRefusal::Disposition(Box::new(super::package_call_disposition(failure)))
+            })?
+    };
     match &evaluation.evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false))) => {}
         FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-            return Err(Box::new(ClauseDisposition::Temporal(
-                TemporalVerdict::Incomplete(incomplete.clone()),
-            )));
+            return Err(
+                Box::new(ClauseDisposition::Temporal(TemporalVerdict::Incomplete(
+                    incomplete.clone(),
+                )))
+                .into(),
+            );
         }
         FamilyOutcome::Evaluated(_) | FamilyOutcome::FamilyEvaluated(_) => {
-            return Err(decisive_fault("decisive-atom-reads-false-again"));
+            return Err(decisive_fault("decisive-atom-reads-false-again").into());
         }
     }
-    let term = package
-        .project_holds(key, atom.atom.index())
-        .map_err(|_| decisive_fault("decisive-atom-has-a-condition"))?;
+    let term = context.project_holds(atom.atom.index())?;
     let stop = crate::witness::decisive_package_stop(term.projection(), &evaluation)
         .map_err(|internal| Box::new(ClauseDisposition::EvaluateFault(internal)))?;
     let decisive = match stop {
@@ -647,4 +797,35 @@ pub(super) fn decisive_over(
         ),
     };
     Ok(Some(decisive.at_position(atom.position.index())))
+}
+
+pub(super) enum DecisiveUseRefusal {
+    Disposition(Box<ClauseDisposition>),
+    Attribution(PackageSelectionNotRead),
+}
+impl From<Box<ClauseDisposition>> for DecisiveUseRefusal {
+    fn from(disposition: Box<ClauseDisposition>) -> Self {
+        Self::Disposition(disposition)
+    }
+}
+impl From<PackageSelectionNotRead> for DecisiveUseRefusal {
+    fn from(refusal: PackageSelectionNotRead) -> Self {
+        Self::Attribution(refusal)
+    }
+}
+
+/// Keep the original typed attribution outside the semantic witness callback;
+/// its caller returns the refusal before publishing any witness result.
+pub(super) fn retain_decisive_use(
+    result: Result<Option<crate::TemporalDecisive>, DecisiveUseRefusal>,
+    failure: &mut Option<PackageSelectionNotRead>,
+) -> Result<Option<crate::TemporalDecisive>, Box<ClauseDisposition>> {
+    match result {
+        Ok(decisive) => Ok(decisive),
+        Err(DecisiveUseRefusal::Disposition(disposition)) => Err(disposition),
+        Err(DecisiveUseRefusal::Attribution(refusal)) => {
+            *failure = Some(refusal);
+            Ok(None)
+        }
+    }
 }

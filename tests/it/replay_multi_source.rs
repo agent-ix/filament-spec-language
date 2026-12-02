@@ -10,16 +10,16 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::ObligationIdentity;
 use fsl_replay::spine::{self, ParseRequest};
 use fsl_replay::{
-    DependencyEntryWire, DependencyInput, EnvelopeSource, QualifiedName, ReplayLimits,
-    ReplayRefusal, ReplayRequestWire, ReplaySource, ReplayTargetMembers, RequestTargetWire,
-    StateClauseCounterexample, StateEnvironment, SuppliedLibrary, WitnessEnvelope, WitnessPacket,
-    call_site, replay, replay_state_clause,
+    call_site, replay, replay_state_clause, DependencyEntryWire, DependencyInput, EnvelopeSource,
+    QualifiedName, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplaySource,
+    ReplayTargetMembers, RequestTargetWire, StateClauseCounterexample, StateEnvironment,
+    SuppliedLibrary, WitnessEnvelope, WitnessPacket,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::{ClauseSelectionInput, DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: u64::MAX,
@@ -142,6 +142,7 @@ fn positive_multi_unit_package() -> Vec<u8> {
 fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWire {
     let first_identity = SourceIdentity::new(AUTHORITY, FIRST_ID);
     let selection = call_site(
+        &fsl_cst::ParserContext::new(),
         first_identity,
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), FIRST_ID, CALL_SITE_SEED.as_bytes()),
         std::iter::empty::<&[u8]>(),
@@ -162,6 +163,18 @@ fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWir
         dependencies: Vec::new(),
         replay_target: target,
         source: ReplaySource::Input(Vec::new()),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: site.obligation_identity().clone(),
         backend: "tc-1210".to_owned(),
         state_environment: StateEnvironment::default(),
@@ -243,7 +256,7 @@ fn d10_model_document() -> Vec<u8> {
 struct D10Units {
     sources: Vec<(&'static str, String)>,
     model_document: Vec<u8>,
-    occurrence_key: fsl_foundation::source::provenance::OccurrenceKey,
+    occurrence_key: filament_semantic_value::provenance::OccurrenceKey,
     clause_node: filament_exact::NodeKey,
     package_bytes: Vec<u8>,
 }
@@ -319,7 +332,7 @@ fn d10_units(reverse: bool) -> D10Units {
         .state_clause("I")
         .expect("D10 precondition exists");
     let clause_node = clause.identity().clone();
-    let occurrence_key = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence_key = filament_semantic_value::provenance::OccurrenceKey::new(
         clause_node.clone(),
         clause.claim().clone(),
     );
@@ -441,6 +454,8 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::state_clause(target),
         source: ReplaySource::Input(Vec::new()),
+        invocation: None,
+        source_invocation: None,
         obligation_identity: envelope.obligation_identity(),
         backend: "tc-1210".to_owned(),
         state_environment: StateEnvironment::default(),
@@ -484,6 +499,7 @@ fn multi_source_dependency_request(
         .with_library_units("test/library", units)
         .expect("both units belong to one library");
     let selection = call_site(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, FIRST_ID),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), FIRST_ID, LIBRARY_CALLER.as_bytes()),
         std::iter::empty::<&[u8]>(),
@@ -527,6 +543,18 @@ fn multi_source_dependency_request(
         dependencies: vec![dependency],
         replay_target: target,
         source: ReplaySource::Input(Vec::new()),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: selection.site.obligation_identity().clone(),
         backend: "tc-1210".to_owned(),
         state_environment: StateEnvironment::default(),

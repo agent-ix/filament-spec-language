@@ -14,6 +14,7 @@
 //! charged points in order, and the work and result units.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
@@ -33,9 +34,10 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Multiplicity, ObjectTypeRecord,
-    RelationshipDirection, RelationshipEnd as DeclaredEnd, RelationshipRecord,
+    DomainPackage, DomainPackageRecord, Multiplicity, ObjectTypeRecord, RelationshipDirection,
+    RelationshipEnd as DeclaredEnd, RelationshipRecord,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{PopulationEnumerationFailure, RelationshipExtents};
@@ -117,6 +119,7 @@ fn declared_end(
 /// Fixture **orders**: `Sys` holds Pumps (`parts`), a Pump sits in a Tank
 /// (`home`; `pump` from the Tank), `Part` is the supertype of Pump and Tank.
 fn orders_package(shape: Shape) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let relationship =
         |relationship_key: DeclarationKey, source: DeclaredEnd, target: DeclaredEnd| {
             DomainPackageRecord::Relationship(RelationshipRecord {
@@ -165,6 +168,7 @@ fn orders_package(shape: Shape) -> CheckedPackage {
     )
     .expect("the model admits");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1034"),
         "unit.native",
         unit.as_bytes(),

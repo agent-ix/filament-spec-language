@@ -3,23 +3,25 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
     Cancel, Meter, Origin, Outcome, Rational, Role, ScalarLimits, Value, ValueType,
 };
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::declaration::CompositeShape;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::{
     AggregateAtom, AtomReading, CaptureReading, FirstUndefined, LetterStop, LetterTape,
     ObservedLocus, TapeEntry, TapeLetter, TapeReading, TemporalLetters, TemporalOutcome,
     TemporalPosition, TemporalTrace, UndefinedCause, WindowRead, WindowSource, WindowTrace,
     DEFAULT_MAX_WINDOW_VALUES,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::source_map::NativeLanguage;
 use fsl_semantics::check::{
-    CheckedAggregateConditionsRef, CheckedInterval, CheckedNode, FormulaNode, FormulaNodeId,
-    StatePredicate, TemporalClauseNode, TemporalProfile, UnaryTemporal,
+    CheckedAggregateConditionsRef, CheckedInterval, CheckedNode, FormulaNode,
+    FormulaNodeId as SourceFormulaNodeId, StatePredicate, TemporalClauseNode, TemporalProfile,
+    UnaryTemporal,
 };
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits, Provisions};
 
@@ -51,14 +53,17 @@ pub struct TraceSubjectClauseRequest {
 
 /// Run one temporal clause on a closed finite event-position trace of record
 /// samples. Model-subject clauses continue to use [`super::run_clause`].
+#[ix_trace_rs::implements("NFR-141-AC-10")]
 pub fn run_trace_subject_clause(
     request: TraceSubjectClauseRequest,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
     let unit = request.source.unit();
+    let parser_context = fsl_cst::ParserContext::new();
     if unit.bytes.is_empty() {
         return Err(ClauseRunRefusal::EmptySource);
     }
     let empty_report = |disposition| ClauseRunReport {
+        binding: None,
         basis: super::undecided_basis(&disposition),
         witness: None,
         state_clause_counterexample: None,
@@ -82,7 +87,7 @@ pub fn run_trace_subject_clause(
     }
     let cancel = Cancel::new();
     let compile = || -> Result<_, front_end::FrontEndFailure> {
-        let parsed = front_end::parse(
+        let parsed = front_end::parse_with_context(
             &front_end::ParseRequest {
                 source: unit.identity,
                 path: unit.path,
@@ -90,6 +95,7 @@ pub fn run_trace_subject_clause(
             },
             request.limits.source,
             &cancel,
+            &parser_context,
         )?
         .into_value();
         if let Some(actual) = super::extracted_clause_count(&unit, &parsed).filter(|n| *n > 1) {
@@ -118,7 +124,7 @@ pub fn run_trace_subject_clause(
         .into_value();
         Ok(Ok((models, checked, emitted)))
     };
-    let (_models, checked, _emitted) = match compile() {
+    let (_models, checked, emitted) = match compile() {
         Ok(Ok(compiled)) => compiled,
         Ok(Err(actual)) => {
             return Ok(empty_report(ClauseDisposition::ExtractionClauseCount {
@@ -140,6 +146,7 @@ pub fn run_trace_subject_clause(
     sources.push(checked.source().clone());
     sources.extend(checked.libraries().iter().cloned());
     let run = CompiledRun {
+        consequent_limits: None,
         packages: &request.packages,
         model_limits: request.limits.model,
         provisions: Provisions {
@@ -152,15 +159,21 @@ pub fn run_trace_subject_clause(
         package_name: &request.package_name,
         sources: &sources,
         progress_capacity: request.limits.progress.covered_positions,
+        emit: request.limits.package.emit(),
     };
-    Ok(run_subject(
+    let mut report = run_subject(
         &run,
         &request.name,
         &request.subject,
         &request.samples,
         DEFAULT_MAX_WINDOW_VALUES,
         None,
-    ))
+    );
+    report.binding = Some(Box::new(super::RunBinding {
+        package_id: emitted.package().identity().clone(),
+        claim: super::temporal_claim(package, &request.name),
+    }));
+    Ok(report)
 }
 
 /// Inputs for the non-model trace-subject clause route over a checked
@@ -193,6 +206,7 @@ pub struct PackageTraceSubjectRequest<'a> {
 pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> ClauseRunReport {
     let empty = DocumentProvision::default();
     let run = CompiledRun {
+        consequent_limits: None,
         packages: request.packages,
         model_limits: request.model_limits,
         provisions: Provisions {
@@ -205,6 +219,7 @@ pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> Cl
         package_name: request.package.emitted_package_name().unwrap_or_default(),
         sources: request.sources,
         progress_capacity: 0,
+        emit: crate::spine::PackageLimits::default().emit(),
     };
     run_subject(
         &run,
@@ -447,8 +462,9 @@ pub(super) fn run_subject_observing(
         refused: None,
         fixed: BTreeMap::new(),
     };
+    let evaluator_clause = node.clause().evaluator_view();
     let (result, inactive) = fsl_eval::temporal::evaluate_reporting_inactive(
-        node.clause(),
+        &evaluator_clause,
         TemporalTrace::Finite { len },
         &mut letters,
         &mut meter,
@@ -518,6 +534,7 @@ pub(crate) fn subject_report(
         ),
     };
     let mut report = ClauseRunReport {
+        binding: None,
         basis: super::undecided_basis(&disposition),
         witness: None,
         state_clause_counterexample: None,
@@ -627,8 +644,9 @@ pub(crate) fn push_subject_sample(
         position,
         max_window_values,
     );
+    let evaluator_clause = node.clause().evaluator_view();
     stream.push(
-        node.clause(),
+        &evaluator_clause,
         &mut letters,
         TemporalPosition::new(position),
         meter,
@@ -666,8 +684,9 @@ pub(crate) fn reread_subject_stop(
         position,
         max_window_values,
     );
+    let evaluator_clause = node.clause().evaluator_view();
     stream.reread_stop(
-        node.clause(),
+        &evaluator_clause,
         &mut letters,
         TemporalPosition::new(position),
         meter,
@@ -700,7 +719,9 @@ pub(crate) fn decisive_reach(node: &TemporalClauseNode) -> Option<(u64, u64)> {
             interval: Some(CheckedInterval::Steps(interval)),
             ..
         } => match interval.upper() {
-            fsl_foundation::bound::TemporalUpper::Finite(upper) => Some((interval.lower(), upper)),
+            filament_semantic_value::bound::TemporalUpper::Finite(upper) => {
+                Some((interval.lower(), upper))
+            }
             _ => None,
         },
         _ => None,
@@ -724,7 +745,8 @@ fn decisive_aggregate(
             interval: Some(CheckedInterval::Steps(interval)),
             operand,
         } => {
-            let fsl_foundation::bound::TemporalUpper::Finite(upper) = interval.upper() else {
+            let filament_semantic_value::bound::TemporalUpper::Finite(upper) = interval.upper()
+            else {
                 return None;
             };
             let start = at.index().checked_add(interval.lower())?;
@@ -737,11 +759,14 @@ fn decisive_aggregate(
         .keys()
         .filter_map(|(_, position)| (*position >= start && *position <= end).then_some(*position))
         .collect();
-    first_decisive_aggregate(
-        positions
-            .into_iter()
-            .map(|position| descend_false_formula(node, formula_node, position, atom_values)),
-    )
+    first_decisive_aggregate(positions.into_iter().map(|position| {
+        descend_false_formula(
+            node.clause().formula().nodes(),
+            formula_node,
+            position,
+            atom_values,
+        )
+    }))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -791,47 +816,79 @@ fn combine_or(left: FormulaDecision, right: FormulaDecision) -> FormulaDecision 
 }
 
 fn descend_false_formula(
-    node: &TemporalClauseNode,
-    formula_node: FormulaNodeId,
+    nodes: &[FormulaNode],
+    formula_node: SourceFormulaNodeId,
     position: u64,
     atom_values: &BTreeMap<(usize, u64), Option<bool>>,
 ) -> FormulaDecision {
-    let Some(formula) = node.clause().formula().nodes().get(formula_node.index()) else {
-        return FormulaDecision::Unknown;
-    };
-    match formula {
-        FormulaNode::Aggregate { .. } | FormulaNode::Holds { .. } => {
-            match atom_values.get(&(formula_node.index(), position)) {
-                Some(Some(true)) => FormulaDecision::True,
-                Some(Some(false)) => FormulaDecision::False(
-                    matches!(formula, FormulaNode::Aggregate { .. })
-                        .then_some((formula_node.index(), position)),
-                ),
-                Some(None) | None => FormulaDecision::Unknown,
-            }
-        }
-        FormulaNode::And(left, right) => {
-            let left_decision = descend_false_formula(node, *left, position, atom_values);
-            if matches!(left_decision, FormulaDecision::False(_)) {
-                return left_decision;
-            }
-            combine_and(
-                left_decision,
-                descend_false_formula(node, *right, position, atom_values),
-            )
-        }
-        FormulaNode::Or(left, right) => {
-            let left_decision = descend_false_formula(node, *left, position, atom_values);
-            if matches!(left_decision, FormulaDecision::True) {
-                return FormulaDecision::True;
-            }
-            combine_or(
-                left_decision,
-                descend_false_formula(node, *right, position, atom_values),
-            )
-        }
-        _ => FormulaDecision::Unknown,
+    /// One step of the walk, on an explicit heap stack so a formula of any
+    /// depth runs on a small native stack.
+    enum Step {
+        Decide(SourceFormulaNodeId),
+        /// The left operand of an `and` is decided; enter the right one
+        /// unless the left is already false.
+        AndRight(SourceFormulaNodeId),
+        /// The left operand of an `or` is decided; enter the right one
+        /// unless the left is already true.
+        OrRight(SourceFormulaNodeId),
+        CombineAnd,
+        CombineOr,
     }
+    let mut steps = vec![Step::Decide(formula_node)];
+    let mut decisions: Vec<FormulaDecision> = Vec::new();
+    while let Some(step) = steps.pop() {
+        match step {
+            Step::Decide(id) => {
+                let Some(formula) = nodes.get(id.index()) else {
+                    decisions.push(FormulaDecision::Unknown);
+                    continue;
+                };
+                match formula {
+                    FormulaNode::Aggregate { .. } | FormulaNode::Holds { .. } => {
+                        decisions.push(match atom_values.get(&(id.index(), position)) {
+                            Some(Some(true)) => FormulaDecision::True,
+                            Some(Some(false)) => FormulaDecision::False(
+                                matches!(formula, FormulaNode::Aggregate { .. })
+                                    .then_some((id.index(), position)),
+                            ),
+                            Some(None) | None => FormulaDecision::Unknown,
+                        });
+                    }
+                    FormulaNode::And(left, right) => {
+                        steps.push(Step::AndRight(*right));
+                        steps.push(Step::Decide(*left));
+                    }
+                    FormulaNode::Or(left, right) => {
+                        steps.push(Step::OrRight(*right));
+                        steps.push(Step::Decide(*left));
+                    }
+                    _ => decisions.push(FormulaDecision::Unknown),
+                }
+            }
+            Step::AndRight(right) => {
+                if !matches!(decisions.last(), Some(FormulaDecision::False(_))) {
+                    steps.push(Step::CombineAnd);
+                    steps.push(Step::Decide(right));
+                }
+            }
+            Step::OrRight(right) => {
+                if !matches!(decisions.last(), Some(FormulaDecision::True)) {
+                    steps.push(Step::CombineOr);
+                    steps.push(Step::Decide(right));
+                }
+            }
+            Step::CombineAnd | Step::CombineOr => {
+                let right = decisions.pop().unwrap_or(FormulaDecision::Unknown);
+                let left = decisions.pop().unwrap_or(FormulaDecision::Unknown);
+                decisions.push(if matches!(step, Step::CombineAnd) {
+                    combine_and(left, right)
+                } else {
+                    combine_or(left, right)
+                });
+            }
+        }
+    }
+    decisions.pop().unwrap_or(FormulaDecision::Unknown)
 }
 
 #[cfg(test)]
@@ -895,8 +952,8 @@ fn temporal_clock_selections(
             };
             let selected = profiles
                 .iter()
-                .find(|profile| profile.alias == clause.profile.alias)?;
-            let profile = TemporalProfile::from_identity(&selected.identity)?;
+                .find(|profile| profile.selection.alias == clause.profile.alias)?;
+            let profile = TemporalProfile::from_identity(&selected.selection.identity)?;
             let clock = match profile {
                 TemporalProfile::EventPositionFalseExtension => ClockConfiguration::EventPosition {
                     sequence_authority: "caller-supplied-trace".into(),
@@ -971,6 +1028,7 @@ fn map_outcome(outcome: TemporalOutcome, undefined_atom: Option<usize>) -> super
             TemporalVerdict::MissingFairnessPremise { constraint }
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
+        TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(cause),
         TemporalOutcome::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
             value: reached.limit,
@@ -1060,6 +1118,11 @@ impl TraceSubjectLetters<'_> {
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
             }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+                Err(LetterStop::FamilyIncomplete(
+                    fsl_eval::semantic_incomplete::snapshot(cause.as_ref()),
+                ))
+            }
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
             FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => Ok(
@@ -1089,7 +1152,7 @@ enum ExpressionReading {
 impl TraceSubjectLetters<'_> {
     fn read_atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: SourceFormulaNodeId,
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
@@ -1194,7 +1257,11 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
-        let reading = self.read_atom(atom, position, meter)?;
+        let reading = self.read_atom(
+            SourceFormulaNodeId::from_arena_index(atom.index()),
+            position,
+            meter,
+        )?;
         if let AtomReading::Undefined(cause) = &reading {
             if !matches!(cause, UndefinedCause::InsufficientData(_))
                 && self.first_undefined.is_none()
@@ -1290,7 +1357,8 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
     }
 
     fn reads_captures(&self, atom: FormulaNodeId) -> bool {
-        self.node.atom_reads_captures(atom)
+        self.node
+            .atom_reads_captures(SourceFormulaNodeId::from_arena_index(atom.index()))
     }
 
     fn select_activation(&mut self, activation: TemporalPosition) -> Result<(), LetterStop> {
@@ -1348,6 +1416,11 @@ impl SubjectWindowSource<'_> {
             ),
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
+            }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+                Err(LetterStop::FamilyIncomplete(
+                    fsl_eval::semantic_incomplete::snapshot(cause.as_ref()),
+                ))
             }
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
@@ -1475,11 +1548,12 @@ mod tests {
     }
 
     fn checked_types() -> (ValueType, ValueType) {
+        let parser_context = fsl_cst::ParserContext::new();
         let identity = SourceIdentity::new("agent-ix", "trace-subject-test");
         let bytes = SOURCE.as_bytes();
         let limits = super::super::super::SpineLimits::default();
         let cancel = Cancel::new();
-        let parsed = front_end::parse(
+        let parsed = front_end::parse_with_context(
             &front_end::ParseRequest {
                 source: &identity,
                 path: "trace-subject.native",
@@ -1487,6 +1561,7 @@ mod tests {
             },
             limits.source,
             &cancel,
+            &parser_context,
         )
         .expect("source parses")
         .into_value();
@@ -1520,6 +1595,7 @@ mod tests {
     }
 
     fn model_subject() -> (String, PackageInput, ValueType) {
+        let parser_context = fsl_cst::ParserContext::new();
         let document = serde_json::to_vec(&model_fixture::document(&[], &[]))
             .expect("model fixture serializes");
         let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
@@ -1536,7 +1612,7 @@ mod tests {
         let identity = SourceIdentity::new("agent-ix", "trace-subject-model-test");
         let limits = super::super::super::SpineLimits::default();
         let cancel = Cancel::new();
-        let parsed = front_end::parse(
+        let parsed = front_end::parse_with_context(
             &front_end::ParseRequest {
                 source: &identity,
                 path: "trace-subject-model.native",
@@ -1544,6 +1620,7 @@ mod tests {
             },
             limits.source,
             &cancel,
+            &parser_context,
         )
         .expect("model source parses")
         .into_value();
@@ -1807,7 +1884,7 @@ mod tests {
         ));
     }
 
-    #[ix_trace_rs::trace("TC-840", "FR-330-AC-17")]
+    #[ix_trace_rs::trace("TC-840", "FR-330-AC-17", "FR-267-AC-38")]
     #[test]
     fn trace_subject_evaluates_record_clauses_without_aggregates() {
         let (counter, _) = checked_types();
@@ -1822,6 +1899,27 @@ mod tests {
             ClauseDisposition::Temporal(super::super::TemporalVerdict::Holds)
         ));
         assert!(report.decisive.is_none());
+        let binding = report.binding.expect("a compiled run binds");
+        let claim = binding.claim.expect("the clause is declared");
+        assert_eq!(&*binding.package_id.name, "fixture");
+        let lock = serde_json::to_value(&binding.package_id.lock).expect("the lock serializes");
+        assert_eq!(
+            lock["sources"],
+            serde_json::json!([{"authority": "agent-ix", "identity": "trace-subject-test"}])
+        );
+        assert_eq!(
+            lock["edition"],
+            serde_json::json!({"role": "edition",
+                "definition": {"authority": "agent-ix", "identity": "ix:native"}})
+        );
+        assert_eq!(
+            lock["profile_selections"],
+            serde_json::json!([{"role": "temporal_profile", "definition": {
+                "authority": "agent-ix",
+                "identity": "filament.temporal.event-position.false-extension/v1"}}])
+        );
+        assert_eq!(claim.node().package(), "fixture");
+        assert_eq!(claim.origin().role().as_str(), "claim");
     }
 
     #[ix_trace_rs::trace("TC-840", "FR-330-AC-17")]
@@ -1846,5 +1944,38 @@ mod tests {
         );
         assert_eq!(report.disposition.category().as_str(), "refusal");
         assert_eq!(report.usage.evaluation_admissions, 0);
+    }
+}
+
+#[cfg(test)]
+mod deep_formula_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: `descend_false_formula` decides a 100,000-deep `and`
+    /// chain on a 512 KiB stack, and short-circuits an `or` chain.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn descend_false_formula_walks_a_deep_formula_on_a_small_stack() {
+        const LEVELS: usize = 100_000;
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                // Node 0 is a constant (unknown to the walk); node `n` is
+                // `and(n - 1, 0)`, so the walk goes LEVELS deep to the left.
+                let mut nodes = vec![FormulaNode::Constant(true)];
+                for at in 1..=LEVELS {
+                    nodes.push(FormulaNode::And(
+                        SourceFormulaNodeId::from_arena_index(at - 1),
+                        SourceFormulaNodeId::from_arena_index(0),
+                    ));
+                }
+                let root = SourceFormulaNodeId::from_arena_index(LEVELS);
+                let decision = descend_false_formula(&nodes, root, 0, &BTreeMap::new());
+                assert_eq!(decision, FormulaDecision::Unknown);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
     }
 }

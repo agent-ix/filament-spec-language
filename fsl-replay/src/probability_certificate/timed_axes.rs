@@ -72,8 +72,18 @@ fn shape(key: &ProbabilityProductKey) -> Shape {
             rank: number(entry.get(3)).unwrap_or(0),
         });
     }
+    // The window clock of a time-window measure is a time axis as the
+    // deadline clock is: never reset and capped one past its horizon. A delay
+    // that only advances it takes time even when every model clock is at its
+    // cap, so the lock pre-pass of `document/timed/window.rs` never reads a
+    // positive-time class as a time-lock. The elapsed clock stays unread.
     let deadline = match model.get(5).and_then(Value::as_array) {
-        Some(deadline) if deadline.first().and_then(Value::as_str) == Some("deadline") => {
+        Some(deadline)
+            if matches!(
+                deadline.first().and_then(Value::as_str),
+                Some("deadline" | "window")
+            ) =>
+        {
             let (Some(limit), Some(whole)) = (number(deadline.get(1)), number(deadline.get(2)))
             else {
                 return Shape::Malformed;
@@ -156,8 +166,14 @@ pub(crate) fn component_is_progressive(
         }
     }
     if has_deadline {
-        // The deadline clock is never reset; it is at its cap only past the
-        // limit, where the state is decided and belongs to no component.
+        // The deadline or window clock is never reset. A deadline state at
+        // its cap is past the limit, decided, and belongs to no component.
+        // A window state at its cap `w = H + 1` can still be undecided: a
+        // weighted fraction waiting for the step that leaves its last window
+        // position. Counting it as capped is sound: every discrete step from
+        // it completes the fraction, so it leaves the component, and every
+        // delay it takes inside the component raises a model clock, or is no
+        // edge, so the model-clock test above already judges the component.
         let crosses = edges.iter().any(|(from, to)| {
             matches!(
                 (&views[*from].deadline, &views[*to].deadline),
@@ -183,6 +199,7 @@ mod tests {
         digital_probability_product_key, DigitalClockKey, DigitalDeadlineKey,
         DigitalProductKeyInput, DigitalTail,
     };
+    use ix_trace_rs::trace;
     use serde_json::json;
 
     fn key(clocks: &[(u64, u64)], elapsed: Option<u64>) -> ProbabilityProductKey {
@@ -202,6 +219,7 @@ mod tests {
                 .collect(),
             deadline: elapsed.map(|elapsed| DigitalDeadlineKey { limit: 4, elapsed }),
             elapsed: None,
+            window: None,
             tail: DigitalTail::Running,
             monitor: None,
             accumulator: None,
@@ -231,6 +249,78 @@ mod tests {
         assert!(component_is_progressive(&[&zero, &one], &[(0, 1), (1, 0)]));
         let capped = key(&[(3, 3)], None);
         assert!(component_is_progressive(&[&capped], &[(0, 0)]));
+    }
+
+    /// `key` with its deadline slot retagged `"window"`: the time-window
+    /// measure's `["window", H, w]` (FR-920), byte for byte otherwise.
+    fn window_key(clocks: &[(u64, u64)], limit: u64, w: u64) -> ProbabilityProductKey {
+        let deadline = deadline_key(clocks, limit, w);
+        let mut root: Value = serde_json::from_slice(deadline.as_bytes()).expect("a key is JSON");
+        let slot = &mut root[4][1][5];
+        assert_eq!(slot[0], json!("deadline"));
+        slot[0] = json!("window");
+        ProbabilityProductKey::from_canonical_bytes(
+            serde_json::to_vec(&root).expect("a key serializes"),
+        )
+    }
+
+    fn deadline_key(clocks: &[(u64, u64)], limit: u64, elapsed: u64) -> ProbabilityProductKey {
+        digital_probability_product_key(DigitalProductKeyInput {
+            binding: None,
+            discrete: json!([]),
+            unit: json!("second"),
+            scale: 1,
+            clocks: clocks
+                .iter()
+                .enumerate()
+                .map(|(index, (value, cap))| DigitalClockKey {
+                    identity: json!(["Type", format!("clock{index}"), ["u", "object"]]),
+                    value: *value,
+                    cap: *cap,
+                })
+                .collect(),
+            deadline: Some(DigitalDeadlineKey { limit, elapsed }),
+            elapsed: None,
+            window: None,
+            tail: DigitalTail::Running,
+            monitor: None,
+            accumulator: None,
+            pending: None,
+        })
+        .expect("digital timed keys are valid")
+    }
+
+    /// With the model clock at its cap, a delay that advances only the window
+    /// clock (`["window", "5", "2"]` to `["window", "5", "3"]`) takes time,
+    /// and the same window clock on both keys takes none. The window.rs lock
+    /// pre-pass is sound only because of this reading: a positive-time class
+    /// read as zero-time would be made a time-lock and valued.
+    #[test]
+    #[trace("FR-204-AC-28")]
+    fn a_window_clock_advance_takes_time_with_every_model_clock_capped() {
+        let before = window_key(&[(3, 3)], 5, 2);
+        let after = window_key(&[(3, 3)], 5, 3);
+        assert!(!edge_is_zero_time(&before, &after));
+        assert!(edge_is_zero_time(&before, &window_key(&[(3, 3)], 5, 2)));
+    }
+
+    /// The window clock bounds progress as the deadline clock does: a
+    /// one-state component at `w = 5` below its cap 6 is not progressive,
+    /// and at `w = 6` it is, the same answers as with the slot tagged
+    /// `"deadline"`.
+    #[test]
+    #[trace("FR-204-AC-28")]
+    fn a_window_clock_reads_like_the_deadline_clock_for_progress() {
+        for (w, progressive) in [(5, false), (6, true)] {
+            let window = window_key(&[(3, 3)], 5, w);
+            let deadline = deadline_key(&[(3, 3)], 5, w);
+            assert_eq!(component_is_progressive(&[&window], &[(0, 0)]), progressive);
+            assert_eq!(
+                component_is_progressive(&[&deadline], &[(0, 0)]),
+                progressive,
+                "deadline parity at w = {w}"
+            );
+        }
     }
 
     /// A key that is not a timed key takes no time, and an edge between equal

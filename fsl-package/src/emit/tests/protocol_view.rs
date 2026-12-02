@@ -21,9 +21,10 @@ use crate::protocol_view::{
     delivery, dependency, fifo_key, locus, operation_identity, owner_model,
     protocol_execution_view, protocol_view, queue_capacity, queue_channel, queue_overflow,
     relation_over, selection, source, temporal_binding, AwaitAnchor, AwaitAnchorKind,
-    ChannelOrdering, ChoiceVisibility, ControlBody, ControlOperation, Delivery, FifoKey,
-    LossSelector, Overflow, QueueCapacity, Scheduling, ViewRefusal,
+    ChannelOrdering, ChoiceVisibility, ControlBody, ControlOperation, Delivery, FifoKey, Overflow,
+    QueueCapacity, Scheduling, ViewRefusal,
 };
+use filament_semantic_value::protocol::LossSelector;
 
 /// The TC-134 workflow plus an `await` anchored at an event, so every edge
 /// rule of FSpec FR-464 has an edge.
@@ -41,6 +42,83 @@ fn source_text() -> String {
              then sequence AfterEvent { } timeout sequence LateEvent { }\n\
              commit Finalized by Orders",
         )
+}
+
+/// Checker premises retain admitted binder types and application locations,
+/// while the public FR-390 member table continues to exclude proof slots.
+#[trace("FR-1048-AC-4", "TC-3215", "FR-390-AC-74")]
+#[test]
+fn package_protocol_forms_checker_proofs_keep_binders_and_application_provenance() {
+    let text = source_text().replace(
+        "max 3 while { westRes.ok }",
+        "max 3 invariant { not not westRes.ok } variant { if westRes.ok then 1 else 0 } while { westRes.ok }",
+    );
+    assert!(
+        text.contains("invariant { not not westRes.ok }"),
+        "the fixture includes both checker premises"
+    );
+    let fixture = fixture_over(&text);
+    let bare = crate::BarePackage::new(&fixture.fsl_read)
+        .with_supply(
+            crate::BareSupply {
+                identities: &fixture.identity_rows,
+                equality: None,
+            },
+            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("the authentic identity witness is admitted");
+    let form = crate::AnalysisView::protocol_execution_named(&bare, "OrderFlow")
+        .expect("the protocol projection")
+        .expect("OrderFlow is declared");
+    let repeat = form
+        .controls
+        .iter()
+        .find(|control| control.path.last().is_some_and(|name| name == "Poll"))
+        .expect("the Poll repeat");
+    let key = bare
+        .node_key(&repeat.node.node_id)
+        .expect("the admitted repeat identity");
+    for member in ["proof.invariant", "proof.variant"] {
+        assert!(
+            matches!(
+                bare.select_protocol_slot(&crate::ProtocolSlotDescriptor::new(
+                    key.clone(),
+                    member,
+                    None
+                )),
+                Err(crate::BareSelectionFailure::Slot(_))
+            ),
+            "checker premises are not ProtocolSlots"
+        );
+    }
+    let invariant = bare
+        .select_protocol_proof(&key, crate::ProtocolProofKind::Invariant)
+        .expect("the typed checker invariant");
+    assert_eq!(invariant.value_type(), &filament_exact::ValueType::Boolean);
+    assert!(
+        invariant
+            .sources()
+            .iter()
+            .any(|source| source.name() == "westRes"),
+        "the proof retains its admitted body binder"
+    );
+    let projection = bare
+        .project_protocol_proof(&invariant)
+        .expect("the invariant projection retains its origin rows");
+    assert!(
+        projection.location(projection.root()).is_some(),
+        "the invariant's application has producer provenance"
+    );
+    let variant = bare
+        .select_protocol_proof(&key, crate::ProtocolProofKind::Variant)
+        .expect("the typed checker variant");
+    assert_eq!(variant.value_type(), &filament_exact::ValueType::Integer);
+    assert!(variant
+        .sources()
+        .iter()
+        .any(|source| source.name() == "westRes"));
+    bare.project_protocol_proof(&variant)
+        .expect("the nonliteral variant projects with its original application locations");
 }
 
 struct Fixture {
@@ -175,7 +253,8 @@ fn emitted_name(
             .expect("an ancestor control");
         if !matches!(
             held.kind,
-            fsl_forms::ProtocolNodeKind::Branch | fsl_forms::ProtocolNodeKind::Case
+            filament_semantic_value::protocol::ProtocolNodeKind::Branch
+                | filament_semantic_value::protocol::ProtocolNodeKind::Case
         ) {
             out.push(segment.clone());
         }
@@ -234,7 +313,7 @@ fn derived_pairs(package: &CheckedPackageV2) -> Vec<Pair> {
 /// control before the controls it holds, the cases and branches in label
 /// order, the `branch` and `case` positions themselves omitted.
 fn in_process_layout(protocol: &CheckedProtocol) -> Vec<Vec<String>> {
-    use fsl_forms::ProtocolNodeKind as Kind;
+    use filament_semantic_value::protocol::ProtocolNodeKind as Kind;
     let tree = &protocol.controls;
     let mut layout = Vec::new();
     let mut pending = vec![tree.root().expect("a run root").node];
@@ -250,6 +329,78 @@ fn in_process_layout(protocol: &CheckedProtocol) -> Vec<Vec<String>> {
         pending.extend(held.into_iter().rev());
     }
     layout
+}
+
+/// Leading templates and synthetic branch/case declarations remain part of
+/// the runtime identity numbering even though labels have no wire node.
+#[trace("FR-1048-AC-2", "FR-1048-AC-4", "TC-3215")]
+#[test]
+fn package_protocol_forms_declaration_ordinals_include_templates_branches_and_cases() {
+    use filament_semantic_value::protocol::ProtocolNodeKind;
+    let fixture = fixture();
+    let package = &fixture.admitted;
+    let form = protocol_execution_view(package, &clause(package).node_id)
+        .expect("the admitted execution view");
+    assert_eq!(
+        form.protocol.compensations().len(),
+        2,
+        "the fixture exercises leading template declarations"
+    );
+    let expected = fixture
+        .protocol
+        .controls
+        .controls
+        .iter()
+        .filter(|control| {
+            !matches!(
+                control.kind,
+                ProtocolNodeKind::Branch | ProtocolNodeKind::Case
+            )
+        })
+        .map(|control| (emitted_name(&fixture.protocol, control), control.node))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let actual = form
+        .controls
+        .iter()
+        .map(|control| (name(package, &control.node.node_id), control.id))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(
+        actual, expected,
+        "every admitted control retains its source declaration ordinal"
+    );
+    for control in &form.controls {
+        let source = fixture
+            .protocol
+            .controls
+            .control(control.id)
+            .expect("the admitted ordinal names its source control");
+        assert_eq!(
+            control.path, source.path,
+            "static paths include every branch and case label"
+        );
+    }
+    assert_eq!(
+        form.controls
+            .iter()
+            .map(|control| name(package, &control.node.node_id))
+            .collect::<Vec<_>>(),
+        in_process_layout(&fixture.protocol),
+        "the physical control vector keeps its canonical layout order"
+    );
+    let done = form
+        .controls
+        .iter()
+        .find(|control| control.path.last().is_some_and(|name| name == "Done"))
+        .expect("the first authored case");
+    let failed = form
+        .controls
+        .iter()
+        .find(|control| control.path.last().is_some_and(|name| name == "Failed"))
+        .expect("the second authored case");
+    assert!(
+        done.id < failed.id,
+        "source numbering is independent of lexical case order"
+    );
 }
 
 /// FR-519-AC-1, FR-383-AC-16 (TC-1314 row 1; it calls
@@ -940,8 +1091,8 @@ fn the_channel_and_queue_views_return_delivery_and_capacity() {
     assert_eq!(
         (held.delivery, &held.capacity),
         (
-            fsl_forms::ChannelDelivery::AtLeastOnce,
-            &fsl_forms::ChannelCapacity::Literal(4)
+            filament_semantic_value::protocol::ChannelDelivery::AtLeastOnce,
+            &filament_semantic_value::protocol::ChannelCapacity::Literal(4)
         ),
         "the value the checked clause holds in memory"
     );
@@ -1097,7 +1248,7 @@ fn an_interval_channel_emits_and_reads_back_its_delivery_premise() {
     );
     assert_eq!(
         fixture.protocol.channels[0].delivery,
-        fsl_forms::ChannelDelivery::Between { lower: 0, upper: 3 }
+        filament_semantic_value::protocol::ChannelDelivery::Between { lower: 0, upper: 3 }
     );
     let fsl_charge = by_name(&fixture.fsl_read, "Charges");
     assert_eq!(
@@ -1249,7 +1400,7 @@ fn the_execution_view_reads_attempt_facts_from_package_nodes() {
     assert_eq!(*ordering, None);
     assert!(execution.controls.iter().any(|control| {
         control.operation == ControlOperation::Parallel
-            && control.memory == Some(fsl_foundation::MemoryModelName::Tso)
+            && control.memory == Some(filament_semantic_value::memory::MemoryModelName::Tso)
     }));
 }
 
@@ -1379,7 +1530,7 @@ fn the_lock_views_return_the_selections_and_refuse_an_absent_one() {
     let mut evidence = read_evidence(&emission);
     crate::checked_v2::supply_closure(
         &root,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         crate::V2ReadLimits::fixture(),
         ceiling(),
         &mut evidence,

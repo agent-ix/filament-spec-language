@@ -10,6 +10,7 @@ use filament_exact::Cancel;
 use filament_exact::{IntegerInterval, ObjectId, ObjectReference, ScalarLimits, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{
     explore_model, sample_model, ClauseOutcome, ExpansionLimits, ModelBoundaryKind, ModelFinding,
     ModelSampleError, ModelSimulationRequest, ModelSystem, PopulationUniverse, StepEffect,
@@ -20,7 +21,6 @@ use fsl_eval::simulation::{
     SampleStop, StopReason, TransitionSystem,
 };
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -33,13 +33,13 @@ use fsl_semantics::model::state::{ModelState, StateModel};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
+#[path = "model_simulation/deep_state_key.rs"]
+mod deep_state_key;
 mod evaluator_closure_cases;
 #[path = "mbt_generate.rs"]
 mod mbt_generate;
 #[path = "mbt_shrink.rs"]
 mod mbt_shrink;
-#[path = "model_simulation/deep_state_key.rs"]
-mod deep_state_key;
 #[path = "model_simulation/model_based_run.rs"]
 mod model_based_run;
 #[path = "model_simulation/reference_literals.rs"]
@@ -292,7 +292,7 @@ fn world_with_unbounded_fields(operations: Vec<Json>) -> World {
 fn try_world(
     operations: Vec<Json>,
     clauses: &str,
-) -> Result<World, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     build_world(operations, clauses, false)
 }
 
@@ -300,7 +300,7 @@ fn build_world(
     operations: Vec<Json>,
     clauses: &str,
     extras: bool,
-) -> Result<World, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     build_world_with(operations, clauses, extras, Vec::new())
 }
 
@@ -309,7 +309,7 @@ fn build_world_with(
     clauses: &str,
     extras: bool,
     relationships: Vec<Json>,
-) -> Result<World, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let document = counters_document_with(operations, extras, relationships);
     build_world_document(document, clauses, extras, false)
 }
@@ -319,7 +319,7 @@ fn build_world_with(
 fn build_world_with_enum_mode(
     operations: Vec<Json>,
     clauses: &str,
-) -> Result<World, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let mut document: Json =
         serde_json::from_slice(&counters_document_with(operations, false, Vec::new()))
             .expect("the fixture document is JSON");
@@ -367,7 +367,7 @@ fn build_world_document(
     clauses: &str,
     extras: bool,
     enum_mode: bool,
-) -> Result<World, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     build_world_document_with_header(document, clauses, "", extras, enum_mode)
 }
 
@@ -377,13 +377,32 @@ fn build_world_document_with_header(
     header: &str,
     extras: bool,
     enum_mode: bool,
-) -> Result<World, Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    build_world_document_checked(
+        document,
+        clauses,
+        header,
+        extras,
+        enum_mode,
+        CheckMode::Linked,
+    )
+}
+
+fn build_world_document_checked(
+    document: Vec<u8>,
+    clauses: &str,
+    header: &str,
+    extras: bool,
+    enum_mode: bool,
+    mode: CheckMode,
+) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let packages = package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{header}\
          model M = \"{PACKAGE}\";\nfunction Noop using v(): Boolean pure {{ true }}\n{clauses}\n",
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("test", "fr-120"),
         "fr-120.native",
         unit.as_bytes(),
@@ -399,7 +418,11 @@ fn build_world_document_with_header(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("the kept operation clauses parse");
     let declarations = PackageDeclarations::assemble(
@@ -411,7 +434,7 @@ fn build_world_document_with_header(
     )
     .expect("the unit assembles");
     let graph = declarations.check(
-        CheckMode::Linked,
+        mode,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,
     )?;
@@ -642,7 +665,7 @@ impl ModelStateView {
     fn objects(&self) -> Vec<&str> {
         self.0.populations[&counters()]
             .keys()
-            .map(String::as_str)
+            .map(|key| key.as_ref())
             .collect()
     }
 }
@@ -933,6 +956,183 @@ fn the_state_key_is_the_simulation_state_envelope() {
     }
 }
 
+/// FR-101-AC-21 (TC-1417): the checked bounded scalar layout is a bijection
+/// with canonical model-state bytes over a generated 201-state family.
+#[trace("TC-1417", "FR-101-AC-21")]
+#[test]
+fn checked_packed_states_round_trip_to_the_same_canonical_keys() {
+    let mut world = world_with_level_bound(Vec::new(), "", 200);
+    let initial: Vec<_> = (0..=200)
+        .map(|value| world.start(&format!("s{value}"), &[Obj("c1", value, 0, None)]))
+        .collect();
+    let system = system(&world, initial, &["c1", "c2"], UNLIMITED);
+    let layout = system
+        .packed_layout()
+        .expect("bounded fields and finite object universes have a layout");
+    let states = system.initial();
+    let packed: Vec<_> = states
+        .iter()
+        .map(|state| {
+            system
+                .pack_state(state)
+                .expect("the state is in the layout")
+        })
+        .collect();
+    let canonical: Vec<_> = states
+        .iter()
+        .map(|state| system.state_key(state, Default::default()).expect("key").0)
+        .collect();
+
+    for ((state, packed_state), key) in states.iter().zip(&packed).zip(&canonical) {
+        let unpacked = layout.unpack(packed_state).expect("packed state unpacks");
+        let Value::Integer(unpacked_value) =
+            &unpacked.populations[&counters()]["c1"].fields[&field("value")]
+        else {
+            panic!("unpacked value remains an integer");
+        };
+        let Value::Integer(source_value) =
+            &state.state().populations[&counters()]["c1"].fields[&field("value")]
+        else {
+            panic!("source value remains an integer");
+        };
+        assert_eq!(unpacked_value, source_value);
+        assert_eq!(
+            system
+                .packed_state_key(packed_state)
+                .expect("canonical key")
+                .as_bytes(),
+            key,
+        );
+    }
+    for left in 0..packed.len() {
+        for right in 0..packed.len() {
+            assert_eq!(
+                packed[left] == packed[right],
+                canonical[left] == canonical[right]
+            );
+        }
+    }
+}
+
+/// FR-101-AC-21 (TC-1417): unbounded fields use canonical bytes as the retained
+/// representation and restore to the same checked state identity.
+#[trace("TC-1417", "FR-101-AC-21")]
+#[test]
+fn unbounded_model_states_retain_and_restore_the_canonical_byte_fallback() {
+    let mut world = world_with_unbounded_fields(Vec::new());
+    let initial = world.start("unbounded", &[Obj("c1", 1, 0, None)]);
+    let system = self::system(&world, vec![initial], &["c1"], UNLIMITED);
+    let state = system.initial().remove(0);
+    assert!(system.packed_layout().is_none());
+
+    let retained = system
+        .packed_state(&state)
+        .expect("canonical bytes cover model states without a finite layout");
+    let restored = system
+        .restore_packed_state(&retained)
+        .expect("the model recognizes its retained snapshot")
+        .expect("the retained canonical bytes restore");
+    assert_eq!(
+        system
+            .state_key(&restored, Default::default())
+            .expect("restored key")
+            .0,
+        system
+            .state_key(&state, Default::default())
+            .expect("source key")
+            .0,
+    );
+    assert_eq!(restored.provenance(), state.provenance());
+}
+
+/// FR-101-AC-21 (TC-1417): a state that lies outside a finite layout falls
+/// back to canonical bytes, and exploration coalesces only exact key matches.
+#[trace("TC-1417", "FR-101-AC-21")]
+#[test]
+fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
+    let mut world = build_world_with(Vec::new(), "", false, vec![link_relationship()])
+        .expect("the relationship fixture checks");
+    let objects = [Obj("c1", 0, 0, None), Obj("c2", 0, 0, None)];
+    let anchor = || json!({"kind": "initialization", "name": "start"});
+    let initial = vec![
+        world.snapshot_with(
+            "outside-a",
+            "current",
+            anchor(),
+            &objects,
+            link_between("c1", "c2"),
+        ),
+        world.snapshot_with(
+            "outside-b",
+            "current",
+            anchor(),
+            &objects,
+            link_between("c1", "c2"),
+        ),
+        world.start("inside-layout", &objects),
+    ];
+    let system = self::system(&world, initial, &["c1", "c2"], UNLIMITED);
+    assert!(system.packed_layout().is_some());
+
+    let states = system.initial();
+    assert_eq!(states.len(), 3);
+    let keys: Vec<_> = states
+        .iter()
+        .map(|state| system.state_key(state, Default::default()).expect("key").0)
+        .collect();
+    let outside: Vec<_> = states
+        .iter()
+        .zip(&keys)
+        .filter(|(state, _)| !state.state().extents.is_empty())
+        .map(|(_, key)| key)
+        .collect();
+    let inside: Vec<_> = states
+        .iter()
+        .zip(&keys)
+        .filter(|(state, _)| state.state().extents.is_empty())
+        .map(|(_, key)| key)
+        .collect();
+    assert_eq!(
+        outside.len(),
+        2,
+        "both linked states lie outside the layout"
+    );
+    assert_eq!(inside.len(), 1, "the unlinked state lies inside the layout");
+    assert_eq!(outside[0], outside[1], "duplicate extents have equal keys");
+    assert_ne!(
+        outside[0], inside[0],
+        "extents produce a distinct exact key"
+    );
+
+    for state in &states {
+        assert_eq!(
+            system.pack_state(state).is_none(),
+            !state.state().extents.is_empty(),
+            "only states with extents need the canonical-byte fallback"
+        );
+        let retained = system
+            .packed_state(state)
+            .expect("fallback retains every encodable model state");
+        let restored = system
+            .restore_packed_state(&retained)
+            .expect("the system recognizes the fallback snapshot")
+            .expect("canonical bytes restore the state with extents");
+        assert_eq!(
+            system
+                .state_key(&restored, Default::default())
+                .expect("key")
+                .0,
+            system.state_key(state, Default::default()).expect("key").0,
+        );
+    }
+
+    assert_eq!(
+        stats(&explore(&system)).0,
+        2,
+        "the explorer merges equal canonical keys and keeps a distinct key"
+    );
+}
+
 fn counter_text() -> String {
     format!(r#"{{"node":"{}","package":"{PACKAGE}"}}"#, ident("Counter"))
 }
@@ -1202,8 +1402,8 @@ fn an_unbounded_population_requires_a_bound() {
 
 /// The requires-bound domain key FR-120 "Bounds" gives the population
 /// `key` names: its structural population node.
-fn root_key(key: &DeclarationKey) -> fsl_foundation::bound::DomainKey {
-    fsl_foundation::bound::DomainKey::Node {
+fn root_key(key: &DeclarationKey) -> filament_semantic_value::bound::DomainKey {
+    filament_semantic_value::bound::DomainKey::Node {
         node: fsl_semantics::model::key::population_node_key(key)
             .expect("a population key is well formed"),
         path: Vec::new(),
@@ -1343,7 +1543,10 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
     let sampler = sampler();
     let initial = system.initial();
     let (_, initial_key) = system
-        .state_key(&initial[0])
+        .state_key(
+            &initial[0],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("the state key encodes");
     let sampled = sample_model(&system, 10_000, &sampler, 424_242, 0, 4).expect("samples");
     assert_eq!(sampled.trace.initial, initial_key);
@@ -1375,14 +1578,18 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
     assert!(replay(
         &system,
         &sampled.trace,
-        fsl_foundation::IdentityLimits::default()
+        filament_semantic_value::identity_limits::IdentityLimits::default()
     )
     .is_ok());
 
     let mut missing = sampled.trace.clone();
     missing.findings.clear();
     assert!(matches!(
-        fsl_eval::simulation::replay(&system, &missing, fsl_foundation::IdentityLimits::default()),
+        fsl_eval::simulation::replay(
+            &system,
+            &missing,
+            filament_semantic_value::identity_limits::IdentityLimits::default()
+        ),
         Err(ReplayError::FindingMismatch { step: 2 })
     ));
 
@@ -1403,7 +1610,7 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
     let replayed = fsl_eval::simulation::replay(
         &funded,
         &stopped.trace,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     assert!(matches!(
         replayed,
@@ -1551,6 +1758,80 @@ fn expansion_leaves_its_inputs_unchanged() {
     assert_eq!(int_field(system.initial()[0].state(), "c1", "value"), "0");
 }
 
+#[trace("TC-473", "FR-120-AC-11")]
+#[test]
+fn candidate_writes_isolate_parent_and_siblings_and_share_unchanged_keys() {
+    use std::sync::Arc;
+
+    let mut world = world(vec![increment()], &clauses(&[CAN_INC, INC]));
+    let start = world.start("start", &[Obj("c1", 0, 0, None), Obj("c2", 0, 0, None)]);
+    let system = self::system(&world, vec![start], &["c1", "c2"], UNLIMITED);
+    let initial = system.initial();
+    let parent = &initial[0];
+    let parent_key = system
+        .state_key(
+            parent,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("parent encodes");
+    let expansion = system.successors(parent).expect("both receivers expand");
+    // The declaration frame grants Counter.value across this population,
+    // so each receiver leaves the other object's value free to range.
+    assert!(expansion.findings.is_empty(), "{:?}", expansion.findings);
+    assert_eq!(expansion.successors.len(), 6);
+    let child_at = |first: &str, second: &str| {
+        &expansion
+            .successors
+            .iter()
+            .find(|(_, child)| {
+                int_field(child.state(), "c1", "value") == first
+                    && int_field(child.state(), "c2", "value") == second
+            })
+            .expect("the independently written state is a successor")
+            .1
+    };
+    let first = child_at("1", "0");
+    let sibling = child_at("0", "1");
+    for (child, changed, unchanged) in [(first, "c1", "c2"), (sibling, "c2", "c1")] {
+        assert_eq!(int_field(child.state(), changed, "value"), "1");
+        assert_eq!(int_field(child.state(), unchanged, "value"), "0");
+        assert!(!Arc::ptr_eq(
+            &parent.state().populations[&counters()][changed],
+            &child.state().populations[&counters()][changed]
+        ));
+        for object in ["c1", "c2"] {
+            let (parent_key, _) = parent.state().populations[&counters()]
+                .get_key_value(object)
+                .expect("parent key");
+            let (child_key, _) = child.state().populations[&counters()]
+                .get_key_value(object)
+                .expect("child key");
+            assert!(Arc::ptr_eq(parent_key, child_key));
+            assert_eq!(int_field(child.state(), object, "label"), "0");
+        }
+        assert_ne!(
+            system
+                .state_key(
+                    child,
+                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                )
+                .expect("child encodes"),
+            parent_key
+        );
+    }
+    assert_eq!(int_field(parent.state(), "c1", "value"), "0");
+    assert_eq!(int_field(parent.state(), "c2", "value"), "0");
+    assert_eq!(
+        system
+            .state_key(
+                parent,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .expect("parent memo remains valid"),
+        parent_key
+    );
+}
+
 /// FR-120-AC-12 (TC-473): the forms that read ambient state outside their
 /// anchor refuse at S3, so no package reaches the simulator.
 #[trace("TC-473", "FR-120-AC-12")]
@@ -1696,9 +1977,25 @@ fn an_undecided_contract_is_an_undecided_successor() {
         let world = OrdersWorld::over(&format!("{undecided}{workload}"), wobble);
         let system = world.system();
         let state = system.initial().remove(0);
-        let (bytes, _) = system.state_key(&state).expect("a key");
+        let (bytes, _) = system
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("a key");
+        // The fixture's contract has no value (ADR-018 UE-6): the successor
+        // names it, and the rest of the value is compared without it.
+        let strip = |mut undecided: UndecidedSuccessor| {
+            assert!(
+                undecided.undefined.is_some(),
+                "an undefined contract names itself"
+            );
+            undecided.undefined = None;
+            undecided
+        };
         let expected = UndecidedSuccessor {
             state: fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
+            undefined: None,
         };
         let mut denied = RawKeyBudget {
             storage_limit: 0,
@@ -1708,7 +2005,7 @@ fn an_undecided_contract_is_an_undecided_successor() {
             system
                 .actions_with_budget(
                     &state,
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &mut denied,
                     &Cancel::new()
                 )
@@ -1720,30 +2017,34 @@ fn an_undecided_contract_is_an_undecided_successor() {
         assert_eq!(denied.cause, Some("storage"));
         let mut admitted = RawKeyBudget::unlimited();
         assert_eq!(
-            system
-                .actions_with_budget(
-                    &state,
-                    fsl_foundation::IdentityLimits::default(),
-                    &mut admitted,
-                    &Cancel::new()
-                )
-                .expect("fresh qualified scope")
-                .expect_err("undecided"),
+            strip(
+                system
+                    .actions_with_budget(
+                        &state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &mut admitted,
+                        &Cancel::new()
+                    )
+                    .expect("fresh qualified scope")
+                    .expect_err("undecided")
+            ),
             expected
         );
 
         assert_eq!(
-            system
-                .actions(&state)
-                .expect("expands")
-                .expect_err("undecided"),
+            strip(
+                system
+                    .actions(&state)
+                    .expect("expands")
+                    .expect_err("undecided")
+            ),
             expected,
             "wobble = {wobble}"
         );
         let workload = world
             .package
             .graph()
-            .probabilistic_model()
+            .evaluator_probabilistic_model()
             .workload("Steady")
             .expect("declared");
         let Ok(Err(Unsteppable::UndecidedSuccessor(undecided))) =
@@ -1751,21 +2052,23 @@ fn an_undecided_contract_is_an_undecided_successor() {
         else {
             panic!("UndecidedSuccessor (wobble = {wobble})");
         };
-        assert_eq!(undecided, expected);
-        assert_eq!(
-            sample_probabilistic(
-                &system,
-                workload,
-                &state,
-                &sampler(),
-                7,
-                0,
-                3,
-                &Cancel::new()
-            )
-            .expect_err("undecided"),
-            SampleStop::UndecidedSuccessor,
-            "wobble = {wobble}"
+        assert_eq!(strip(undecided), expected);
+        assert!(
+            matches!(
+                sample_probabilistic(
+                    &system,
+                    workload,
+                    &state,
+                    &sampler(),
+                    7,
+                    0,
+                    3,
+                    &Cancel::new()
+                )
+                .expect_err("undefined"),
+                SampleStop::UndefinedContract(_)
+            ),
+            "an undefined contract is no undecided successor (wobble = {wobble})"
         );
     }
     // Without the undecided precondition, `wobble`'s two post-states are
@@ -1779,7 +2082,7 @@ fn an_undecided_contract_is_an_undecided_successor() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Steady")
         .expect("declared");
     let Ok(Err(Unsteppable::NotMarkov(not_markov))) = system.weighted_steps(&state, workload)
@@ -2094,14 +2397,20 @@ pub(super) fn admitted_raw_key(
     let bytes = system
         .state_key_bytes_with_budget(
             state,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut RawKeyBudget::unlimited(),
             &Cancel::new(),
         )
         .expect("admitted raw identity");
     assert_eq!(
         bytes,
-        system.state_key(state).expect("legacy raw identity").0
+        system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .expect("legacy raw identity")
+            .0
     );
     bytes
 }
@@ -2135,7 +2444,7 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
         system
             .state_key_bytes_with_budget(
                 state,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut Admission,
                 &filament_exact::Cancel::new(),
             )
@@ -2153,10 +2462,15 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
     );
     let enum_system = self::system(&enums, vec![first, second], &["c1", "c2"], UNLIMITED);
     let states = enum_system.initial();
-    let first = enum_system.state_key(&states[0]).expect("enum key");
+    let first = enum_system
+        .state_key(
+            &states[0],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("enum key");
     assert_eq!(bounded(&enum_system, &states[0]), first.0);
     use fsl_eval::simulation::model::ModelKeyError;
-    let identity = fsl_foundation::IdentityLimits::default();
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let live = filament_exact::Cancel::new();
     let mut measured = RawKeyBudget::unlimited();
     assert_eq!(
@@ -2204,7 +2518,7 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
         let error = enum_system
             .state_key_bytes_with_budget(
                 &states[0],
-                fsl_foundation::IdentityLimits {
+                filament_semantic_value::identity_limits::IdentityLimits {
                     input_bytes: bytes as u64,
                 },
                 &mut budget,
@@ -2236,13 +2550,22 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
     );
     assert_eq!(bounded(&enum_system, &states[0]), first.0);
     assert_eq!(
-        enum_system.state_key(&states[0]).unwrap().0,
+        enum_system
+            .state_key(
+                &states[0],
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .unwrap()
+            .0,
         first.0,
         "caller denial/cancellation must not change the next legacy call"
     );
 
     let second = enum_system
-        .state_key(&states[1])
+        .state_key(
+            &states[1],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("permuted enum key");
     assert_eq!(
         first, second,
@@ -2290,8 +2613,18 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
     );
     let extent_system = self::system(&extents, vec![linked, unlinked], &["c1", "c2"], UNLIMITED);
     let states = extent_system.initial();
-    let linked = extent_system.state_key(&states[0]).expect("extent key");
-    let unlinked = extent_system.state_key(&states[1]).expect("unlinked key");
+    let linked = extent_system
+        .state_key(
+            &states[0],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("extent key");
+    let unlinked = extent_system
+        .state_key(
+            &states[1],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("unlinked key");
     assert_eq!(bounded(&extent_system, &states[0]), linked.0);
     assert_eq!(bounded(&extent_system, &states[1]), unlinked.0);
     assert_ne!(
@@ -2326,7 +2659,10 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
     let system = self::system(&world, vec![initial], &[&large], UNLIMITED);
     let state = system.initial().remove(0);
     let legacy = system
-        .state_key(&state)
+        .state_key(
+            &state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("legacy identity fits its independent default cap")
         .0;
     assert!(legacy.len() > large.len());
@@ -2337,7 +2673,7 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
     assert_eq!(
         system.state_key_bytes_with_budget(
             &state,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut denied,
             &Cancel::new()
         ),
@@ -2349,7 +2685,16 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
         "the large source reaches actual before-growth admission"
     );
     assert!(denied.storage <= denied.storage_limit);
-    assert_eq!(system.state_key(&state).unwrap().0, legacy);
+    assert_eq!(
+        system
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
+            .unwrap()
+            .0,
+        legacy
+    );
 
     let large = "y".repeat(256 * 1024);
     let spawn = operation("spawn", &[], None, frame(&[], true, false));
@@ -2361,7 +2706,7 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
     system
         .state_key_bytes_with_budget(
             &state,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut small,
             &Cancel::new(),
         )
@@ -2375,7 +2720,7 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
             .iter()
             .flat_map(|action| &action.draws)
             .flat_map(|draw| &draw.successors)
-            .any(|(_, post)| post.state().populations[&counters()].contains_key(&large)),
+            .any(|(_, post)| post.state().populations[&counters()].contains_key(large.as_str())),
         "ordinary semantic expansion must reach a genuinely larger post state"
     );
     let limit = small.storage * 2;
@@ -2391,7 +2736,7 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
         system
             .actions_with_budget(
                 &state,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut denied,
                 &Cancel::new()
             )
@@ -2405,7 +2750,7 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
     let qualified = system
         .actions_with_budget(
             &state,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut admitted,
             &Cancel::new(),
         )
@@ -2477,8 +2822,18 @@ fn states_that_differ_only_in_extents_have_different_keys() {
         format!("{:?}", origin.state().extents),
         "different extents"
     );
-    let (_, origin_key) = system.state_key(origin).expect("encodes");
-    let (_, recreated_key) = system.state_key(&recreated).expect("encodes");
+    let (_, origin_key) = system
+        .state_key(
+            origin,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("encodes");
+    let (_, recreated_key) = system
+        .state_key(
+            &recreated,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("encodes");
     assert!(origin_key != recreated_key, "two states, two keys");
 }
 
@@ -2509,8 +2864,18 @@ fn a_repeated_extent_pair_is_a_different_state() {
     let system = self::system(&world, vec![once, twice], &["c1", "c2"], UNLIMITED);
     let initial = system.initial();
     assert_eq!(initial.len(), 2, "both snapshots are admitted");
-    let (_, first) = system.state_key(&initial[0]).expect("encodes");
-    let (_, second) = system.state_key(&initial[1]).expect("encodes");
+    let (_, first) = system
+        .state_key(
+            &initial[0],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("encodes");
+    let (_, second) = system
+        .state_key(
+            &initial[1],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("encodes");
     assert!(first != second, "one pair and a repeated pair are two keys");
     assert_eq!(stats(&explore(&system)).0, 2);
 }
@@ -2623,7 +2988,6 @@ fn float_snapshot(world: &mut World, name: &str, overrides: Json) -> DocumentRef
 
 #[trace("TC-3006", "FR-056-AC-60")]
 #[test]
-#[ignore = "QSL-2878: the explored float model yields no IEEE-bits state where the test expects [13830554455654793216]"]
 fn a_float_field_model_explores_by_its_ieee_bits() {
     let mut world = float_world();
     let one = float_start(&mut world, "one", "3ff0000000000000");
@@ -2635,7 +2999,22 @@ fn a_float_field_model_explores_by_its_ieee_bits() {
         .map(|(_, state)| float_bits(&state.0, "c1"))
         .collect();
     assert_eq!(successors, [0xbff0_0000_0000_0000]);
-    assert_eq!(stats(&explore(&from_one)).0, 2);
+    let from_one_stats = stats(&explore(&from_one));
+    assert_eq!(from_one_stats.0, 2, "the two IEEE states are reachable");
+    assert_eq!(from_one_stats.1, 2, "one candidate leaves each state");
+
+    let sampled = sample_model(&from_one, 10_000, &sampler(), 424_242, 0, 2)
+        .expect("the two-step float simulation completes");
+    assert_eq!(sampled.trace.steps.len(), 2);
+    assert!(sampled.trace.findings.is_empty(), "the run has no flag");
+    let last_change = sampled.effects[1]
+        .changed
+        .iter()
+        .find(|change| change.field == "a")
+        .expect("the second flip changes a");
+    let last_bits: Json = serde_json::from_str(last_change.post.as_deref().expect("post value"))
+        .expect("the float effect is canonical JSON");
+    assert_eq!(last_bits["bits"], "3ff0000000000000");
 
     let from_zero = system(&world, vec![zero], &["c1"], UNLIMITED);
     let mut successors: Vec<u64> = successors_of(&from_zero, 0)
@@ -2644,12 +3023,20 @@ fn a_float_field_model_explores_by_its_ieee_bits() {
         .collect();
     successors.sort_unstable();
     assert_eq!(successors, [0x0000_0000_0000_0000, 0x8000_0000_0000_0000]);
-    assert_eq!(stats(&explore(&from_zero)).0, 2);
+    let from_zero_stats = stats(&explore(&from_zero));
+    assert_eq!(from_zero_stats.0, 2, "the signed-zero states are distinct");
+    assert_eq!(from_zero_stats.1, 4, "each signed zero has two candidates");
 }
 
 /// FR-056-AC-58 (TC-3005): model state identity retains the Float64 bits of
 /// a field, including the sign bit on zero.
-#[trace("TC-3005", "FR-056-AC-58", "FR-106-AC-57", "FR-106-AC-58")]
+#[trace(
+    "TC-3005",
+    "FR-056-AC-58",
+    "FR-106-AC-57",
+    "FR-106-AC-58",
+    "FR-101-AC-21"
+)]
 #[test]
 fn float_model_state_keys_distinguish_signed_zero() {
     let mut world = float_world();
@@ -2666,12 +3053,49 @@ fn float_model_state_keys_distinguish_signed_zero() {
         .iter()
         .find(|state| float_bits(state.state(), "c1") == 0x8000_0000_0000_0000)
         .expect("the -0 state is present");
-    let (_, plus_key) = system.state_key(plus).expect("plus-zero key encodes");
-    let (_, minus_key) = system.state_key(minus).expect("minus-zero key encodes");
+    let (_, plus_key) = system
+        .state_key(
+            plus,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("plus-zero key encodes");
+    let (_, minus_key) = system
+        .state_key(
+            minus,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("minus-zero key encodes");
     assert_ne!(
         plus_key, minus_key,
         "states differing only by signed zero have distinct keys"
     );
+    assert!(
+        system.packed_layout().is_none(),
+        "float fields use the byte fallback"
+    );
+    let plus_payload = system
+        .packed_state(plus)
+        .expect("the exact canonical key is a retained fallback");
+    let minus_payload = system
+        .packed_state(minus)
+        .expect("the exact canonical key is a retained fallback");
+    assert_ne!(plus_payload, minus_payload);
+    for (source, payload) in [(plus, plus_payload), (minus, minus_payload)] {
+        let restored = system
+            .restore_packed_state(&payload)
+            .expect("the model recognizes its fallback")
+            .expect("canonical fallback restores");
+        assert_eq!(
+            system
+                .state_key(&restored, Default::default())
+                .expect("restored key")
+                .0,
+            system
+                .state_key(source, Default::default())
+                .expect("source key")
+                .0,
+        );
+    }
 }
 
 /// FR-106-AC-57 (TC-1171): admitted Float snapshot fields, sets, and bags
@@ -2942,10 +3366,16 @@ fn checked_float_field_graph_compares_nan_and_signed_zero() {
         assert_eq!(levels.elements().len(), 2);
     }
     let (_, plus_key) = zero_system
-        .state_key(&initial[0])
+        .state_key(
+            &initial[0],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("plus-zero state key encodes");
     let (_, minus_key) = zero_system
-        .state_key(&initial[1])
+        .state_key(
+            &initial[1],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("minus-zero state key encodes");
     assert_ne!(
         plus_key, minus_key,
@@ -3206,4 +3636,39 @@ fn a_large_unique_float_set_is_admitted() {
         panic!("levels is an admitted Set<Float64>")
     };
     assert_eq!(levels.elements().len(), 8192);
+}
+
+/// ADR-018 UE-6, V-6: a contract conjunction the evaluator refuses or leaves
+/// without a Boolean is no undefined value. The finding built from an
+/// undefined precondition, with its outcome replaced by a refused one, is not
+/// an undefined contract and is a refused one, so the successors stay
+/// undecided and no engine refutes on it.
+#[trace("FR-142-AC-9")]
+#[test]
+fn a_refused_contract_conjunction_is_not_an_undefined_contract() {
+    let world = OrdersWorld::new("pre Low using v on M::A::ready { self.ready() }");
+    let system = world.system();
+    let state = system.initial().remove(0);
+    let findings = system.successors(&state).expect("expands").findings;
+    let [ModelFinding::ContractUndetermined {
+        transition,
+        candidate,
+        clause,
+        evaluation,
+    }] = &findings[..]
+    else {
+        panic!("one contract finding: {findings:?}")
+    };
+    assert!(evaluation.undefined_cause().is_some());
+    let undefined = findings[0].undefined_contract().expect("undefined");
+    assert_eq!(undefined.guard_of.as_ref(), Some(transition));
+    assert!(!findings[0].is_refused_contract());
+    let refused = ModelFinding::ContractUndetermined {
+        transition: transition.clone(),
+        candidate: candidate.clone(),
+        clause: clause.clone(),
+        evaluation: ClauseOutcome::NotBoolean,
+    };
+    assert!(refused.undefined_contract().is_none(), "{refused:?}");
+    assert!(refused.is_refused_contract(), "{refused:?}");
 }

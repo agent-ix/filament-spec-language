@@ -5,11 +5,12 @@ use alloc::{format, string::String, sync::Arc, vec::Vec};
 use core::fmt;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
     diagnostic::{LimitExceeded, StageFailure, Staged},
     setting::Setting,
     source::{
-        provenance::{OccurrenceKey, PackageSourceMap, RawSourceRef, SourceRegion},
+        provenance::{PackageSourceMap, RawSourceRef, SourceRegion},
         Source,
     },
 };
@@ -354,6 +355,7 @@ fn wire_label<T: Serialize>(value: &T) -> Result<String, Failure> {
 /// The word the text form of an outcome header names a stage by (FR-865
 /// "Stage words"). A label outside the table is returned unchanged, so a
 /// stage added to the document before it is added here still renders.
+#[ix_trace_rs::string_edge]
 pub fn stage_word(label: &str) -> String {
     match label {
         "S0" => "source",
@@ -402,6 +404,7 @@ fn packaged_result_lines(result: &serde_json::Value) -> Result<Vec<String>, Fail
     Ok(lines)
 }
 
+#[ix_trace_rs::string_edge]
 fn outcome_text(
     writer: &mut Writer<'_>,
     document: &OutcomeDocument,
@@ -494,6 +497,56 @@ fn outcome_text(
             .and_then(serde_json::Value::as_str)
         {
             writer.unit(|| format!("  hint: {hint}\n"))?;
+        }
+    }
+    #[cfg(feature = "quire-extraction")]
+    if let Some(report) = document.native_fences() {
+        for (index, fence) in report.fences.iter().enumerate() {
+            writer.unit(|| {
+                format!(
+                    "item {index}: checked ({}){} first-line {}\n",
+                    fence.category.as_str(),
+                    fence
+                        .clause
+                        .as_deref()
+                        .map_or_else(String::new, |clause| format!(" clause {clause}")),
+                    fence.first_line
+                )
+            })?;
+            if let Some(actual) = fence.actual {
+                writer.unit(|| format!("  actual: {actual}\n"))?;
+            }
+            for diagnostic in &fence.diagnostics {
+                let diagnostic_wire = serde_json::to_value(&diagnostic.diagnostic)
+                    .map_err(|_| fault("native-fence diagnostic serialization failed"))?;
+                let region = diagnostic
+                    .original_regions
+                    .first()
+                    .or_else(|| diagnostic.diagnostic.locus());
+                writer.unit(|| {
+                    format!(
+                        "{}: {}: {}\n",
+                        native_fence_locus_prefix(region),
+                        diagnostic.diagnostic.code(),
+                        diagnostic.diagnostic.message()
+                    )
+                })?;
+                if let Some(cause) = diagnostic.diagnostic.cause() {
+                    writer.unit(|| format!("  cause: {cause}\n"))?;
+                }
+                if let Some(label) = diagnostic_wire
+                    .get("label")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    writer.unit(|| format!("  label: {label}\n"))?;
+                }
+                if let Some(hint) = diagnostic_wire
+                    .get("hint")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    writer.unit(|| format!("  hint: {hint}\n"))?;
+                }
+            }
         }
     }
     for (index, item) in document.items().iter().enumerate() {
@@ -596,6 +649,22 @@ fn outcome_text(
     Ok(())
 }
 
+#[cfg(feature = "quire-extraction")]
+fn native_fence_locus_prefix(locus: Option<&fsl_replay::OutcomeLocus>) -> String {
+    match locus {
+        Some(fsl_replay::OutcomeLocus::Located { file, span }) => {
+            format!("{}:{}:{}", file, span.start.line, span.start.column)
+        }
+        Some(fsl_replay::OutcomeLocus::ImportedLocated { file, span, .. }) => {
+            format!("{}:{}:{}", file, span.start.line, span.start.column)
+        }
+        Some(fsl_replay::OutcomeLocus::Region { source, start, end }) => {
+            format!("{}:{}-{}", source_label(source), start, end)
+        }
+        Some(_) | None => String::from("<no-source>"),
+    }
+}
+
 /// The witness line of a refuted item: each operand value beside the source
 /// spelling of the expression that produced it. A witness without ordered
 /// operands (a quantifier witness) gets no line.
@@ -643,6 +712,7 @@ fn witness_value_text(value: &serde_json::Value) -> String {
 /// The source spelling of each operand of the deciding comparison, in operand
 /// order; `None` for an operand whose spelling is not certain. Empty when the
 /// comparison's shape or the source map is unavailable.
+#[ix_trace_rs::string_edge]
 fn witness_operand_names(
     witness: &serde_json::Value,
     sources: &RenderSources,
@@ -990,7 +1060,7 @@ struct CompletionJson {
 #[derive(Serialize)]
 struct SimulationStateJson {
     index: usize,
-    key_hex: String,
+    key_hex: Option<String>,
     depth: usize,
     expanded: bool,
     findings: usize,
@@ -1014,7 +1084,10 @@ struct SimulationGraphJson {
 #[derive(Serialize)]
 struct ModelCheckNodeJson {
     index: usize,
-    key_hex: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    identity_hex: Option<String>,
     depth: u64,
 }
 
@@ -1148,7 +1221,7 @@ fn node_summary(node: &fsl_semantics::check::SemanticNode) -> Result<NodeSummary
 }
 
 fn occurrence_key_json(
-    key: &fsl_foundation::source::provenance::OccurrenceKey,
+    key: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> OccurrenceKeyJson<'_> {
     OccurrenceKeyJson {
         node: key.node().to_string(),
@@ -1158,7 +1231,7 @@ fn occurrence_key_json(
 }
 
 fn requirement_json<'a>(
-    key: &'a fsl_foundation::source::provenance::OccurrenceKey,
+    key: &'a filament_semantic_value::provenance::OccurrenceKey,
     record: &'a fsl_semantics::check::RequirementRecord,
 ) -> RequirementJson<'a> {
     RequirementJson {
@@ -1321,7 +1394,11 @@ where
     let limits = quire_canonical::Limits::new(u64::try_from(encode_limit).unwrap_or(u64::MAX));
     let mut transitions = Vec::with_capacity(view.transitions.len());
     for edge in &view.transitions {
-        let bytes = quire_canonical::to_vec(&edge.transition, limits)
+        let transition = view
+            .transition_identities
+            .get(edge.transition)
+            .ok_or_else(|| fault("an edge has an interned transition identity"))?;
+        let bytes = quire_canonical::to_vec(transition, limits)
             .map_err(|_| fault("a transition identity has no canonical encoding"))?;
         transitions.push(SimulationEdgeJson {
             source: edge.source.index(),
@@ -1336,7 +1413,7 @@ where
             .enumerate()
             .map(|(index, state)| SimulationStateJson {
                 index,
-                key_hex: hex_bytes(&state.key),
+                key_hex: state.key.map(hex_bytes),
                 depth: state.depth,
                 expanded: state.expanded,
                 findings: state.findings.len(),
@@ -1351,6 +1428,7 @@ where
 fn open_cause_label(cause: fsl_replay::OpenCause) -> &'static str {
     match cause {
         fsl_replay::OpenCause::MaxDepth => "max_depth",
+        fsl_replay::OpenCause::ConstraintBoundary => "constraint_boundary",
         fsl_replay::OpenCause::UndecidedSuccessor => "undecided_successor",
         fsl_replay::OpenCause::NotExpanded => "not_expanded",
     }
@@ -1379,19 +1457,23 @@ fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCh
             .enumerate()
             .map(|(index, node)| ModelCheckNodeJson {
                 index,
-                key_hex: hex_bytes(node.key.as_bytes()),
+                key_hex: node.key.as_ref().map(|key| hex_bytes(key.as_bytes())),
+                identity_hex: node.identity.as_ref().map(|identity| hex_bytes(identity)),
                 depth: node.depth,
             })
             .collect(),
         edges: view
             .transitions
             .iter()
-            .map(|edge| ModelCheckEdgeJson {
-                source: edge.source.index(),
-                target: edge.target.index(),
-                operation: edge.transition.operation(),
-                receiver: edge.transition.receiver(),
-                arguments: edge.transition.arguments(),
+            .map(|edge| {
+                let transition = &view.transition_identities[edge.transition];
+                ModelCheckEdgeJson {
+                    source: edge.source.index(),
+                    target: edge.target.index(),
+                    operation: transition.operation(),
+                    receiver: transition.receiver(),
+                    arguments: transition.arguments(),
+                }
             })
             .collect(),
         end,
@@ -1597,12 +1679,13 @@ where
         })?;
     }
     for edge in &view.transitions {
+        let transition = &view.transition_identities[edge.transition];
         writer.unit(|| {
             format!(
                 "  n{} -> n{} [label=\"{}\"];\n",
                 edge.source.index(),
                 edge.target.index(),
-                dot_escape(&format!("{:?}", edge.transition))
+                dot_escape(&format!("{:?}", transition))
             )
         })?;
     }
@@ -1620,12 +1703,13 @@ fn model_check_graph_dot(writer: &mut Writer<'_>, view: &ModelCheckStateGraphVie
         })?;
     }
     for edge in &view.transitions {
+        let transition = &view.transition_identities[edge.transition];
         writer.unit(|| {
             format!(
                 "  n{} -> n{} [label=\"{}\"];\n",
                 edge.source.index(),
                 edge.target.index(),
-                dot_escape(&format!("{:?}", edge.transition))
+                dot_escape(&format!("{:?}", transition))
             )
         })?;
     }
@@ -1710,6 +1794,90 @@ mod tests {
         .value()
         .as_str()
         .to_owned()
+    }
+
+    #[cfg(feature = "quire-extraction")]
+    fn native_fence(
+        document: &fsl_foundation::source::SourceIdentity,
+        path: &str,
+        clause: &str,
+        first_line: usize,
+        category: Category,
+        diagnostics: Vec<fsl_replay::spine::NativeFenceDiagnostic>,
+        actual: Option<usize>,
+    ) -> fsl_replay::spine::NativeFenceResult {
+        fsl_replay::spine::NativeFenceResult {
+            document: document.clone(),
+            path: path.to_owned(),
+            clause: Some(clause.to_owned()),
+            body: fsl_foundation::source::SourceIdentity::new("docs", format!("{path}#{clause}")),
+            first_line,
+            category,
+            diagnostics,
+            actual,
+        }
+    }
+
+    #[cfg(feature = "quire-extraction")]
+    fn native_fence_document(fences: Vec<fsl_replay::spine::NativeFenceResult>) -> OutcomeDocument {
+        OutcomeDocument::from_native_fences(&fsl_replay::spine::NativeFenceReport { fences })
+    }
+
+    #[cfg(feature = "quire-extraction")]
+    fn broken_fence() -> fsl_replay::spine::NativeFenceResult {
+        use fsl_foundation::source::{SourceIdentity, SourceLabel};
+        use fsl_replay::spine::{NativeFenceDiagnostic, NativeFenceUnit};
+
+        let document = SourceIdentity::new("docs", "spec.md");
+        let body = SourceIdentity::new("docs", "spec.md#Broken");
+        let unit = NativeFenceUnit {
+            document: document.clone(),
+            path: String::from("spec.md"),
+            clause: Some(String::from("Broken")),
+            body: body.clone(),
+        };
+        let diagnostic = NativeFenceDiagnostic {
+            unit,
+            diagnostic: fsl_replay::OutcomeDiagnostic::new(
+                Some("type-mismatch"),
+                "ill_typed",
+                Some(fsl_replay::OutcomeLocus::Region {
+                    source: fsl_foundation::source::provenance::RawSourceRef::new(
+                        "docs",
+                        "spec.md#Broken",
+                    )
+                    .expect("valid test source identity"),
+                    start: 0,
+                    end: 1,
+                }),
+                "payload has the wrong type",
+            )
+            .with_source_label(Some(SourceLabel::Identity)),
+            original_regions: vec![fsl_replay::OutcomeLocus::Located {
+                file: String::from("spec.md"),
+                span: fsl_foundation::LocatedSpan {
+                    start: fsl_foundation::Position {
+                        byte: 64,
+                        line: 7,
+                        column: 9,
+                    },
+                    end: fsl_foundation::Position {
+                        byte: 65,
+                        line: 7,
+                        column: 10,
+                    },
+                },
+            }],
+        };
+        native_fence(
+            &document,
+            "spec.md",
+            "Broken",
+            12,
+            Category::Refusal,
+            vec![diagnostic],
+            None,
+        )
     }
 
     fn render_default<S, T, F>(view: &View<'_, S, T, F>, form: RenderForm) -> Rendered
@@ -1806,13 +1974,28 @@ mod tests {
         }
     }
 
+    impl fsl_analyze::model_check::RetainedTransitionSystem for Chain {
+        type Reconstruction = usize;
+
+        fn reconstruction(&self, state: &usize) -> Result<usize, quire_canonical::Error> {
+            Ok(*state)
+        }
+
+        fn restore(
+            &self,
+            reconstruction: &usize,
+        ) -> Result<usize, fsl_analyze::model_check::StateRebuildError> {
+            Ok(*reconstruction)
+        }
+    }
+
     fn explore_chain(
         states: usize,
-    ) -> fsl_analyze::model_check::GraphExploration<usize, String, usize> {
+    ) -> fsl_analyze::model_check::GraphExploration<usize, String, usize, usize> {
         fsl_analyze::model_check::retain(
             &Chain(states),
             fsl_eval::simulation::Limits::default(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             None,
             || false,
         )
@@ -1826,7 +2009,7 @@ mod tests {
     }
 
     fn graph_view(
-        exploration: &fsl_analyze::model_check::GraphExploration<usize, String, usize>,
+        exploration: &fsl_analyze::model_check::GraphExploration<usize, String, usize, usize>,
     ) -> V<'_> {
         inspect_state_graph(Some(exploration), all_entries(), &Cancel::new())
             .expect("the retained graph is inspectable")
@@ -2312,7 +2495,10 @@ mod tests {
         fsl_replay::RunEnd,
     ) {
         let node = |key: &[u8], depth| fsl_analyze::model_check::GraphNode {
-            key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.to_vec()),
+            key: Some(fsl_eval::simulation::StateKey::from_canonical_bytes(
+                key.to_vec(),
+            )),
+            identity: None,
             depth,
             labels: Vec::new(),
         };
@@ -2338,6 +2524,7 @@ mod tests {
         let view: V<'_> = View::ModelCheckStateGraph(ModelCheckStateGraphView {
             states: nodes.iter().collect(),
             transitions: Vec::new(),
+            transition_identities: &[],
             open: &open,
             end: &end,
             partial: true,
@@ -2350,6 +2537,7 @@ mod tests {
         assert_eq!(data["nodes"][1]["index"], 1);
         assert_eq!(data["nodes"][1]["depth"], 1);
         assert_eq!(data["nodes"][0]["key_hex"], hex_bytes(b"{\"a\":1}"));
+        assert!(data["nodes"][0].get("identity_hex").is_none());
         assert_eq!(data["edges"].as_array().unwrap().len(), 0);
         assert_eq!(data["end"]["kind"], "stopped");
         assert_eq!(data["end"]["limit"]["value"], 2);
@@ -2363,6 +2551,27 @@ mod tests {
         assert!(text.contains("  n0 [label=") && text.contains("  n1 [label="));
         assert!(!text.contains(" -> "));
         assert_eq!(dot, render_default(&view, RenderForm::Dot));
+    }
+
+    #[trace("FR-126-AC-32", "TC-3244")]
+    #[test]
+    fn model_check_graph_fingerprint_json_labels_identity_without_a_canonical_key() {
+        let (mut nodes, open, end) = two_node_model_check_graph();
+        nodes[0].key = None;
+        nodes[0].identity = Some(vec![0x01, 0xab]);
+        let view: V<'_> = View::ModelCheckStateGraph(ModelCheckStateGraphView {
+            states: nodes.iter().collect(),
+            transitions: Vec::new(),
+            transition_identities: &[],
+            open: &open,
+            end: &end,
+            partial: true,
+        });
+        let json = render_default(&view, RenderForm::Json);
+        let parsed: serde_json::Value = serde_json::from_str(json.as_str()).unwrap();
+        let node = &parsed["view"]["data"]["nodes"][0];
+        assert!(node.get("key_hex").is_none());
+        assert_eq!(node["identity_hex"], "01ab");
     }
 
     #[trace("TC-783", "FR-298-AC-1", "FR-298-AC-6")]
@@ -2693,6 +2902,134 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "quire-extraction")]
+    #[test]
+    #[trace("TC-2455", "FR-865-AC-25")]
+    fn text_outcome_renders_native_fence_items_and_diagnostics_in_report_order() {
+        use fsl_foundation::source::SourceIdentity;
+        use fsl_replay::spine::{NativeFenceDiagnostic, NativeFenceUnit};
+
+        let document_id = SourceIdentity::new("docs", "spec.md");
+        let broken = broken_fence();
+        let repeated_body = SourceIdentity::new("docs", "spec.md#Repeated");
+        let repeated = native_fence(
+            &document_id,
+            "spec.md",
+            "Repeated",
+            20,
+            Category::Refusal,
+            vec![NativeFenceDiagnostic {
+                unit: NativeFenceUnit {
+                    document: document_id.clone(),
+                    path: String::from("spec.md"),
+                    clause: Some(String::from("Repeated")),
+                    body: repeated_body,
+                },
+                diagnostic: fsl_replay::OutcomeDiagnostic::new(
+                    None,
+                    "invalid-request",
+                    None,
+                    "the clause heading names multiple fences",
+                ),
+                original_regions: Vec::new(),
+            }],
+            Some(2),
+        );
+        let document = native_fence_document(vec![
+            native_fence(
+                &document_id,
+                "spec.md",
+                "Healthy",
+                4,
+                Category::Success,
+                Vec::new(),
+                None,
+            ),
+            broken,
+            repeated,
+        ]);
+
+        let text = text_of(&document, &RenderSources::from_sources([]));
+        assert_eq!(
+            text,
+            concat!(
+                "check: refusal (exit 20) at stage packaging\n",
+                "item 0: checked (success) clause Healthy first-line 4\n",
+                "item 1: checked (refusal) clause Broken first-line 12\n",
+                "spec.md:7:9: ill_typed: payload has the wrong type\n",
+                "  cause: type-mismatch\n",
+                "  label: identity\n",
+                "  hint: Give the expression a value of the required type.\n",
+                "item 2: checked (refusal) clause Repeated first-line 20\n",
+                "  actual: 2\n",
+                "<no-source>: invalid-request: the clause heading names multiple fences\n",
+            )
+        );
+    }
+
+    #[cfg(feature = "quire-extraction")]
+    #[test]
+    #[trace("TC-783", "FR-298-AC-12")]
+    fn native_fence_text_output_limit_fails_on_the_final_hint_line() {
+        let document = native_fence_document(vec![broken_fence()]);
+        let sources = RenderSources::from_sources([]);
+        let complete = render_outcome(
+            &document,
+            RenderForm::Text,
+            &sources,
+            RenderLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the default output bound admits a fence result")
+        .value()
+        .as_str()
+        .to_owned();
+        assert!(
+            complete.ends_with("  hint: Give the expression a value of the required type.\n"),
+            "{complete}"
+        );
+
+        let byte_count = complete.len();
+        let mut charged = 0;
+        let failure = render_outcome_observed(
+            &document,
+            RenderForm::Text,
+            &sources,
+            RenderLimits {
+                output_bytes: byte_count - 1,
+            },
+            &Cancel::new(),
+            &mut |charges| charged = charges,
+        )
+        .expect_err("one byte below the complete output refuses without a partial result");
+        assert_eq!(failure.category(), Category::Incomplete);
+        assert_eq!(failure.category().exit_code(), 22);
+        let StageFailure::Limit(limit) = failure else {
+            panic!("the final hint line exceeds the render byte limit");
+        };
+        assert_eq!(limit.kind(), LimitKind::InputBytes);
+        assert_eq!(limit.setting(), Setting::RenderOutputBytes);
+        assert_eq!(limit.setting().name(), "render.output_bytes");
+        assert_eq!(limit.configured_bound(), byte_count as u64 - 1);
+        assert_eq!(limit.actual(), byte_count as u128);
+        assert_eq!(charged, complete.lines().count() - 1);
+
+        let exact = render_outcome(
+            &document,
+            RenderForm::Text,
+            &sources,
+            RenderLimits {
+                output_bytes: byte_count,
+            },
+            &Cancel::new(),
+        )
+        .expect("the exact byte bound admits every line")
+        .value()
+        .as_str()
+        .to_owned();
+        assert_eq!(exact, complete);
+    }
+
     #[test]
     #[trace("TC-2455", "FR-865-AC-2")]
     fn text_outcome_renders_monitor_item_category_clause_and_inner_cause() {
@@ -2721,7 +3058,8 @@ mod tests {
     #[test]
     #[trace("FR-865-AC-2")]
     fn text_witness_renders_shop_paid_short_operands_in_source_order() {
-        use fsl_foundation::source::provenance::{OccurrenceKey, PackageSourceMap};
+        use filament_semantic_value::provenance::OccurrenceKey;
+        use fsl_foundation::source::provenance::PackageSourceMap;
 
         let text = "self.charged = 4000; self.total = 4200";
         let source = source_under("paid-short", "rules/paid-in-full.fsl", text);
@@ -2746,7 +3084,15 @@ mod tests {
             0,
         )
         .expect("type key is valid");
-        let field = |ordinal| {
+        let record_type = filament_exact::NodeKey::new(
+            "paid-short",
+            vec![filament_exact::PathSegment::Text(
+                "composite_type".to_owned(),
+            )],
+            0,
+        )
+        .expect("record key is valid");
+        let field = |name: &str| {
             filament_exact::NodeKey::new(
                 "paid-short",
                 vec![
@@ -2754,16 +3100,19 @@ mod tests {
                     filament_exact::PathSegment::Text("query".to_owned()),
                     filament_exact::PathSegment::Node(receiver.clone()),
                     filament_exact::PathSegment::Text("filament.op.record.project".to_owned()),
+                    filament_exact::PathSegment::Node(record_type.clone()),
+                    filament_exact::PathSegment::Text(name.to_owned()),
                     filament_exact::PathSegment::Text("false".to_owned()),
                     filament_exact::PathSegment::Text("query".to_owned()),
                     filament_exact::PathSegment::Node(int_type.clone()),
+                    filament_exact::PathSegment::Node(int_type.clone()),
                 ],
-                ordinal,
+                0,
             )
             .expect("field key is valid")
         };
-        let charged = field(0);
-        let total = field(1);
+        let charged = field("charged");
+        let total = field("total");
         let comparison = filament_exact::NodeKey::new(
             "paid-short",
             vec![
@@ -2893,7 +3242,7 @@ mod tests {
         comparison_region: Option<(u64, u64)>,
         operand_count: usize,
     ) -> WitnessFixture {
-        use fsl_foundation::source::provenance::OccurrenceKey;
+        use filament_semantic_value::provenance::OccurrenceKey;
 
         let source = source_under("fixture", "rules/fixture.fsl", text);
         let region = |start: u64, end: u64| {

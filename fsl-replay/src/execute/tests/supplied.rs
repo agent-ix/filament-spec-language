@@ -20,7 +20,7 @@ use filament_semantic_value::supplied_stop::{
 };
 
 use super::*;
-use crate::supplied_limits::{SuppliedLimitsRefusal, read_supplied_limits};
+use crate::supplied_limits::{read_supplied_limits, SuppliedLimitsRefusal};
 
 const SOURCE: &str = "function seq using v(xs: Sequence<Boolean>[0, 64]): Boolean pure { false }\n\
      function pair using v(a: Sequence<Boolean>[0, 64], b: Sequence<Boolean>[0, 64]): Boolean pure { false }\n\
@@ -36,7 +36,7 @@ struct Unit {
 
 fn unit() -> Unit {
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{SOURCE}");
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     Unit { source, compiled }
 }
 
@@ -804,7 +804,7 @@ fn tree_unit() -> Unit {
          union Tree {{ Leaf(Integer), Branch(Integer, Option<Tree>) }}\n\
          function weigh using v(t: Tree): Boolean pure {{ false }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     Unit { source, compiled }
 }
 

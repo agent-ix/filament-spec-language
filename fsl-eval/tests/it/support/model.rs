@@ -3,11 +3,11 @@
 //! can key a `Reference<T>` over that type's model node.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::EffectiveId;
 use fsl_semantics::check::AdmittedModel;
-use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
-};
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 
 /// The domain package `package` declaring the object type `label`, under
 /// the effective identity `object`.

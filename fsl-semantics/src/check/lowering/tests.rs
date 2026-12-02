@@ -14,19 +14,21 @@ use fsl_forms::{
     BinaryOperator, BinderQuery, BuiltinType, ExprNode, Expression, FunctionDeclaration, TypeForm,
 };
 use ix_trace_rs::trace;
-use serde_json::{Value as Json, json};
+use serde_json::{json, Value as Json};
 
+use super::test_support::{fixture_key, view};
 use super::*;
 use crate::check::depth_forms::{binary, boolean, function, int_form, integer_expr, name_expr};
 use crate::check::family::fixtures::{admitted_source, empty_scope, fixture_source, scope_with};
-use crate::check::{CheckedBody, CheckedGraph, PackageDeclarations};
+use crate::check::ir::CheckedBody;
+use crate::check::{FslCheckedGraph, PackageDeclarations};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, FieldDeclaration, TypeEnvironment,
 };
-use fsl_foundation::SourceIdentity;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::RawSourceRef;
+use fsl_foundation::SourceIdentity;
 
 mod binder_scope;
 mod deep_bodies;
@@ -35,23 +37,12 @@ mod dimension_equivalence;
 mod expression_depth;
 mod intervals;
 mod leaves;
+mod member_operands;
 mod node_keys;
 mod rows;
-pub(crate) mod view;
 mod wide_integers;
 
 use view::preimage;
-
-/// A structural fixture key for a declaration handle: package `fixture`, one
-/// text segment, ordinal 0.
-pub(crate) fn fixture_key(label: &str) -> NodeKey {
-    NodeKey::new(
-        "fixture".to_owned(),
-        vec![filament_exact::PathSegment::Text(label.to_owned())],
-        0,
-    )
-    .expect("a fixture key is a valid structural identity")
-}
 
 const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
 
@@ -199,7 +190,7 @@ fn deep_option_keys(stack: usize) -> Vec<KeyShape> {
                 ..PackageDeclarations::new(
                     fixture_source(),
                     "fixture",
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
             }
             .check(
@@ -311,7 +302,7 @@ fn equality_and_contains_over_a_recursive_record_without_text_have_no_leaves() {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(
@@ -366,11 +357,9 @@ fn equal_recursive_calls_are_one_node() {
         4,
         "h, the conditional, the conjunction and the call"
     );
-    assert!(
-        members
-            .iter()
-            .all(|node| node.recursion().map(|recursion| recursion.size()) == Some(4))
-    );
+    assert!(members
+        .iter()
+        .all(|node| node.recursion().map(|recursion| recursion.size()) == Some(4)));
     let mut forms: Vec<&str> = members.iter().map(|node| node.semantic_form()).collect();
     forms.sort_unstable();
     assert_eq!(
@@ -438,7 +427,7 @@ fn keying_a_recursion_group_is_charged_to_the_work_budget() {
             ..PackageDeclarations::new(
                 fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(
@@ -553,10 +542,14 @@ fn the_type_and_lowering_matches_have_no_catch_all_arm() {
 fn check_under(
     source: RawSourceRef,
     functions: Vec<FunctionDeclaration>,
-) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     PackageDeclarations {
         functions,
-        ..PackageDeclarations::new(source, "fixture", fsl_foundation::IdentityLimits::default())
+        ..PackageDeclarations::new(
+            source,
+            "fixture",
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
     }
     .check(
         CheckMode::Linked,
@@ -565,7 +558,9 @@ fn check_under(
     )
 }
 
-fn check(functions: Vec<FunctionDeclaration>) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+fn check(
+    functions: Vec<FunctionDeclaration>,
+) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     check_under(fixture_source(), functions)
 }
 
@@ -755,7 +750,7 @@ fn a_text_equality_carries_the_text_profile_law() {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(
@@ -1492,7 +1487,7 @@ fn parameter_type(form: TypeForm, aliases: Vec<(String, ValueType)>) -> NodeKey 
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(
@@ -1582,7 +1577,7 @@ fn an_alias_introduces_no_type_node() {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(
@@ -1834,14 +1829,12 @@ fn equal_literals_are_one_node_with_one_occurrence_each() {
         .map(|location| location.path())
         .collect();
     assert_eq!(paths, vec![vec![0], vec![1], vec![2]], "source order");
-    assert!(
-        graph
-            .occurrence(
-                literal,
-                &filament_exact::Origin::new(filament_exact::Role::new("expression"), 3)
-            )
-            .is_none()
-    );
+    assert!(graph
+        .occurrence(
+            literal,
+            &filament_exact::Origin::new(filament_exact::Role::new("expression"), 3)
+        )
+        .is_none());
 }
 
 /// TC-415 step 2 (FR-093-AC-2): `a and b`, `both(a, true)` and `let y = a in
@@ -1953,11 +1946,9 @@ fn conversions_are_classified_and_flat_map_builds_one_node() {
         c1_node["body"]["members"][1]["value"]["target"]["digest"],
         json!(x.to_string())
     );
-    assert!(
-        semantic
-            .nodes()
-            .all(|node| node.semantic_form() != "conversion")
-    );
+    assert!(semantic
+        .nodes()
+        .all(|node| node.semantic_form() != "conversion"));
 
     let graph = check(vec![c2]).expect("c2 checks");
     let narrow = application(graph.semantic_graph(), "filament.op.numeric.narrow");
@@ -1977,13 +1968,11 @@ fn conversions_are_classified_and_flat_map_builds_one_node() {
 
     let graph = check(vec![fm]).expect("fm checks");
     application(graph.semantic_graph(), "filament.op.collection.flat_map");
-    assert!(
-        graph
-            .semantic_graph()
-            .nodes()
-            .map(preimage)
-            .all(|json| json["body"]["operation"]["identity"] != "filament.op.collection.map")
-    );
+    assert!(graph
+        .semantic_graph()
+        .nodes()
+        .map(preimage)
+        .all(|json| json["body"]["operation"]["identity"] != "filament.op.collection.map"));
 }
 
 /// FR-093-AC-3: a record projection names its record's node, and a record
@@ -2027,7 +2016,7 @@ fn record_projection_and_record_values_name_their_record_node() {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     }
     .check(
@@ -2265,11 +2254,9 @@ fn a_self_recursive_function_is_a_group_of_one() {
         .filter(|node| node.recursion().is_some())
         .collect();
     assert!(!members.is_empty());
-    assert!(
-        members
-            .iter()
-            .any(|node| node.semantic_form() == "recursive_function")
-    );
+    assert!(members
+        .iter()
+        .any(|node| node.semantic_form() == "recursive_function"));
 }
 
 /// TC-413 step 9 (FR-092-AC-11): `ping` and `pong` key alike, whichever is
@@ -2308,4 +2295,41 @@ fn map_literal_refusal_names_the_unbuilt_map_form() {
         refusal.cause.as_ref(),
         super::CheckCause::PopulationFormNotChecked { what: "map" }
     ));
+}
+
+/// A protocol clause's declaration key is its declaration's segments and,
+/// with an owner, one final node segment: the producer's own output against
+/// a hand-written key.
+#[trace("FR-383-AC-26")]
+#[test]
+fn a_clause_declaration_key_ends_in_its_owner() {
+    use filament_exact::PathSegment;
+
+    let names = [Identifier::new("a").unwrap(), Identifier::new("c").unwrap()];
+    let owner = NodeKey::new("p", vec![PathSegment::Text("O".to_owned())], 0).unwrap();
+    assert_eq!(
+        declaration_key("p", &names, Some(&owner), 0).unwrap(),
+        NodeKey::new(
+            "p",
+            vec![
+                PathSegment::Text("a".to_owned()),
+                PathSegment::Text("c".to_owned()),
+                PathSegment::Node(owner.clone()),
+            ],
+            0
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        declaration_key("p", &names, None, 3).unwrap(),
+        NodeKey::new(
+            "p",
+            vec![
+                PathSegment::Text("a".to_owned()),
+                PathSegment::Text("c".to_owned())
+            ],
+            3
+        )
+        .unwrap()
+    );
 }

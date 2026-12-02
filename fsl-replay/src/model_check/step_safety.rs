@@ -19,7 +19,7 @@ use filament_exact::{Cancel, NodeKey};
 
 use crate::certificate::closure::CertificateRejection;
 use crate::certificate::smt::{
-    check_refinement_smt_proof, RefinementSmtCertificate, SmtProofCheck,
+    check_refinement_smt_proof, RefinementSmtCertificate, RefinementSmtRequest, SmtProofCheck,
 };
 use crate::certificate::zone_certificate::CertificateCheckLimits;
 use crate::certificate::{CertificateLocus, QueryPart};
@@ -34,7 +34,6 @@ use crate::outcome::ItemLabel;
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
-use fsl_eval::smt::RefinementCertificateRequest;
 
 /// What the SMT backend returned for one per-step simulation record, before
 /// the refinement's certificate is checked.
@@ -71,9 +70,9 @@ impl StepRecordVerdict {
             TerminalValue::Unsupported(cause) => {
                 Self::Other(OtherBackendResult::Unsupported(cause.clone()))
             }
-            TerminalValue::Failed | TerminalValue::ToolFailed(_) => {
-                Self::Other(OtherBackendResult::Failed)
-            }
+            TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => Self::Other(OtherBackendResult::Failed),
             TerminalValue::Tested | TerminalValue::Measured(_) | TerminalValue::Declined { .. } => {
                 return None
             }
@@ -149,7 +148,7 @@ fn record_of(part: &QueryPart, rows: usize) -> Option<usize> {
 /// FR-146: check `certificate` for the refinement `request` names, whose
 /// `steps` has `rows` rows; no certificate leaves every record `Uncertified`.
 pub fn certify_step_records(
-    request: &RefinementCertificateRequest<'_>,
+    request: &RefinementSmtRequest<'_>,
     certificate: Option<&RefinementSmtCertificate>,
     rows: usize,
     limits: &CertificateCheckLimits,

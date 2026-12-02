@@ -10,10 +10,11 @@ use core::fmt;
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
     diagnostic::{LimitExceeded, StageFailure, Staged},
     setting::Setting,
-    source::provenance::{OccurrenceKey, SourceRegion, UnresolvedOccurrence},
+    source::provenance::{SourceRegion, UnresolvedOccurrence},
 };
 use fsl_package::{CheckedPackage, Emission};
 use fsl_semantics::check::{RequirementRecord, SemanticNode};
@@ -177,7 +178,7 @@ pub struct PackageView<'a> {
     /// Dependency closure, by library name in ascending order.
     pub dependencies: Vec<(fsl_semantics::library::LibraryName, &'a CheckedPackage)>,
     /// Selected domain models, in checked declaration order.
-    pub model_selections: &'a [fsl_semantics::model::domain_package::DomainPackageRef],
+    pub model_selections: &'a [filament_checked::model::domain_package::DomainPackageRef],
     /// Exported declaration nodes from the checked semantic graph.
     pub exports: Vec<&'a SemanticNode>,
     /// Per-item requirement records retained by S3.
@@ -209,7 +210,7 @@ mod result_views;
 pub use result_views::{
     inspect_counterexample, inspect_model_check_graph, inspect_outcome, inspect_state_graph,
     inspect_trace, AssignmentView, CounterexampleView, ModelCheckStateGraphView, OutcomeView,
-    StateGraphView, TracePositionView, TraceView,
+    RetainedNodeView, StateGraphView, TracePositionView, TraceView,
 };
 
 mod render;
@@ -407,7 +408,7 @@ pub fn unresolved_cause(error: UnresolvedOccurrence, selector: &str) -> InspectC
 /// Whether the omitted node's structural id `id` (it is in no graph, so it
 /// holds no index segment) names the same node as `key`.
 fn id_names_key(id: &CheckedNodeId, key: &NodeKey) -> bool {
-    fsl_semantics::check::wire_id::node_key(id).is_ok_and(|named| named == *key)
+    fsl_semantics::check::wire_id::structural_key(id).is_ok_and(|named| named == *key)
 }
 
 #[cfg(test)]
@@ -432,8 +433,10 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn emitted_spine_package() -> (fsl_package::CheckedPackage, fsl_package::Emission) {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         const FIXTURE: &[u8] = include_bytes!("../../tests/fixtures/spine-compile.native");
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("agent-ix", "test:inspect"),
             "program.native",
             FIXTURE,
@@ -604,7 +607,7 @@ pub(crate) mod tests {
             if selector == absent.to_string())
         );
 
-        let absent_occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+        let absent_occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
             node_key.clone(),
             Origin::new(Role::new("missing-role"), 0),
         );
@@ -671,7 +674,7 @@ pub(crate) mod tests {
             inspect_outcome(
                 &document,
                 &[Some(
-                    fsl_foundation::source::provenance::OccurrenceKey::new(
+                    filament_semantic_value::provenance::OccurrenceKey::new(
                         fixture_node("absent"),
                         key.origin().clone(),
                     )

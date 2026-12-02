@@ -184,7 +184,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::source::provenance::{OccurrenceKey, RawSourceRef};
+    use crate::source::provenance::{occurrence_key, RawSourceRef};
+    use filament_semantic_value::provenance::OccurrenceKey;
 
     fn region(start: u64, end: u64) -> SourceRegion {
         SourceRegion::new(RawSourceRef::new("a", "u").unwrap(), start, end).unwrap()
@@ -220,7 +221,7 @@ mod tests {
         assert_eq!(
             Locus::Occurrence(unmapped.clone()).regions(&map),
             Err(UnresolvedLocus::Occurrence(
-                UnresolvedOccurrence::UnknownOccurrence(OccurrenceKey::from(&unmapped))
+                UnresolvedOccurrence::UnknownOccurrence(occurrence_key(&unmapped))
             ))
         );
         let artifact = Locus::Artifact {

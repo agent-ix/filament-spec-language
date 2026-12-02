@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(
+    dead_code,
+    reason = "shared model fixture support spans split integration test binaries"
+)]
 //! Model subjects for the EN-1 safety tests (`crate::model_check_safety`):
 //! a domain package with one population, a native unit selecting it as `M`
 //! with its contracts and temporal clauses, the initial snapshots, and the
@@ -24,10 +28,11 @@ use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::TemporalCounterexample;
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, PackageDeclarations};
+use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 type Population<'a> = (&'a str, &'a str, &'a [(&'a str, Json)]);
@@ -267,7 +272,35 @@ impl World {
         clauses: &[Clause<'_>],
         start: &[(&str, Json)],
     ) -> Self {
-        Self::build(domain, body, "", CheckMode::Linked, profile, clauses, start)
+        Self::build(
+            domain,
+            body,
+            ("", CheckMode::Linked, |_| {}),
+            profile,
+            clauses,
+            start,
+        )
+    }
+
+    /// As [`World::new`], with the checked graph passed to `edit` before it
+    /// is linked: a package built by hand from the unit's, whose `unit` is
+    /// still the source of the unedited one.
+    pub(crate) fn with_edited_graph(
+        domain: Domain,
+        body: &str,
+        edit: fn(&mut CheckedGraph),
+        profile: &str,
+        clauses: &[Clause<'_>],
+        start: &[(&str, Json)],
+    ) -> Self {
+        Self::build(
+            domain,
+            body,
+            ("", CheckMode::Linked, edit),
+            profile,
+            clauses,
+            start,
+        )
     }
 
     /// As [`World::new`], with `functions` (unit-level declarations placed
@@ -284,8 +317,7 @@ impl World {
         Self::build(
             domain,
             body,
-            functions,
-            CheckMode::Kernel,
+            (functions, CheckMode::Kernel, |_| {}),
             profile,
             clauses,
             start,
@@ -295,12 +327,12 @@ impl World {
     fn build(
         domain: Domain,
         body: &str,
-        functions: &str,
-        mode: CheckMode,
+        (functions, mode, edit): (&str, CheckMode, fn(&mut CheckedGraph)),
         profile: &str,
         clauses: &[Clause<'_>],
         start: &[(&str, Json)],
     ) -> Self {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let packages = package_input([domain.document.as_slice()]).unwrap();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -320,6 +352,7 @@ impl World {
             });
         let declarations = |text: &str| {
             let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 SourceIdentity::new("agent-ix", "safety"),
                 "safety.native",
                 text.as_bytes(),
@@ -335,7 +368,11 @@ impl World {
             )
             .expect("the model selection admits")
             .with_parsed_operation_clauses(|text| {
-                fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+                fsl_forms::parse_clause_text(
+                    &qsl3309_parser_context,
+                    text,
+                    fsl_cst::Limits::default(),
+                )
             })
             .expect("the operation clauses parse");
             PackageDeclarations::assemble(
@@ -348,13 +385,14 @@ impl World {
             .expect("the unit assembles")
         };
         let unit = format!("{text}{declared}");
-        let graph = declarations(&unit)
+        let mut graph = declarations(&unit)
             .check(
                 mode,
                 CheckingLimits::default(),
                 &fsl_eval::value::S6aRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{unit}: the unit checks: {refusals:?}"));
+        edit(&mut graph);
         let checked: Vec<CheckedTemporalClause> = graph
             .temporal_clauses()
             .iter()
@@ -418,6 +456,7 @@ impl World {
             admitted,
             identities,
             equality,
+            definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog::default(),
         }
     }
 
@@ -518,7 +557,14 @@ impl World {
                 .into_iter()
                 .find(|(transition, state)| {
                     *transition == step.transition
-                        && system.state_key(state).expect("encodes").0.as_slice()
+                        && system
+                            .state_key(
+                                state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
+                            .expect("encodes")
+                            .0
+                            .as_slice()
                             == step.post_state.as_bytes()
                 })
                 .map(|(_, state)| state)
@@ -536,7 +582,7 @@ pub(crate) type Atom = Box<dyn Fn(&ModelSimState, &str) -> Option<bool>>;
 /// The letters of one clause: each `holds` atom, in the formula's node
 /// order, read by its own predicate.
 pub(crate) struct Letters {
-    holds: Vec<FormulaNodeId>,
+    holds: Vec<filament_checked::model::temporal::FormulaNodeId>,
     atoms: Vec<Atom>,
     /// The reading of a guarded `on each` activation's `when` condition.
     guard: Option<Atom>,
@@ -549,7 +595,7 @@ impl Letters {
     /// for the object under the instance's key. The atoms' node order is the
     /// translation's letter order (`PropertyAutomaton::atoms`).
     pub(crate) fn new(clause: &CheckedTemporalClause, atoms: Vec<Atom>) -> Self {
-        let holds = translate(clause, 1 << 20)
+        let holds = translate(&clause.evaluator_view(), 1 << 20)
             .expect("the clause translates")
             .atoms()
             .to_vec();
@@ -586,13 +632,16 @@ fn reading(truth: Option<bool>) -> AtomReading {
 }
 
 impl ModelLetters for Letters {
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
     fn atom(
         &self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         _meter: &mut Meter,
@@ -633,6 +682,7 @@ pub(crate) struct WorldHandoff {
     equality: fsl_package::ReadEqualityRows,
     identity_bytes: Vec<u8>,
     equality_bytes: Vec<u8>,
+    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
 }
 
 impl WorldHandoff {
@@ -655,6 +705,7 @@ impl WorldHandoff {
             dependencies: &[],
             identities: &self.identity_bytes,
             equality: Some(&self.equality_bytes),
+            definition_catalog: &self.definition_catalog,
         }
     }
 }

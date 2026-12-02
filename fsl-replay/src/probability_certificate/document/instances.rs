@@ -25,11 +25,238 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ScheduledIdentity, TransitionId, WeightedStep};
 use fsl_semantics::check::{ActivationGuard, ClaimActivation, StatePredicate};
 use quire_canonical::Encode;
+use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
 pub(super) const PROFILE: &str = "filament.probability-objective/on-each-reachability/v1";
+pub(super) const WINDOW_PROFILE: &str = "filament.probability-objective/on-each-timed-window/v1";
+
+/// One first activation's inner FR-921 timed-window certificate.
+#[derive(Clone, Debug)]
+pub struct OnEachWindowActivation {
+    /// The complete prefix-product key at first activation.
+    pub key: ProbabilityProductKey,
+    /// The initial state key of this activation's inner timed-window product.
+    pub window_initial: ProbabilityProductKey,
+    /// The independently checked FR-921 timed-window document.
+    pub document: Vec<u8>,
+}
+
+/// The chosen reset-process action at one waiting product state.
+#[derive(Clone, Debug)]
+pub struct OnEachWindowResetPolicy {
+    /// The waiting product state.
+    pub state: ProbabilityProductKey,
+    /// Index of the selected action in the reset process's canonical action
+    /// order at this state.
+    pub choice: u32,
+    /// Canonical action bytes; `['reset']` names the FR-196 reset action.
+    pub action: Vec<u8>,
+}
+
+/// Exact reset-process value and the proper memoryless policy attaining it.
+#[derive(Clone, Debug)]
+pub struct OnEachWindowReset {
+    /// The exact conditioned optimum for this initial-state/instance pair.
+    pub value: Option<filament_exact::Rational>,
+    /// Exact Bellman values for every state in the reset process.
+    pub values: Vec<ExactProbabilityValue>,
+    /// The proper policy's selected action at every waiting state.
+    pub policy: Vec<OnEachWindowResetPolicy>,
+    /// Progress rank for every waiting state under the selected policy.
+    pub ranking: Vec<(ProbabilityProductKey, u64)>,
+}
+
+/// One initial state and one `on each` instance's prefix proof and windows.
+#[derive(Clone, Debug)]
+pub struct OnEachWindowRoot {
+    /// Position of the checked model initial state in canonical source order.
+    pub initial_index: u32,
+    /// The complete prefix product key at the initial state.
+    pub initial: ProbabilityProductKey,
+    /// The claim's `over` binding, if present.
+    pub over: Option<ObjectReference>,
+    /// The exact `on each` instance identity.
+    pub instance: ObjectReference,
+    /// Inner documents keyed by each first activating product state.
+    pub activations: Vec<OnEachWindowActivation>,
+    /// FR-196's reset-process certificate for this initial state and instance.
+    pub reset: OnEachWindowReset,
+}
+
+/// An independently checkable `on each` timed-window envelope.
+#[derive(Clone, Debug)]
+pub struct OnEachWindowDocument {
+    /// The obligation this certificate settles.
+    pub identity: ObligationIdentity,
+    /// One prefix certificate for each initial-state and instance pair.
+    pub roots: Vec<OnEachWindowRoot>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireOnEachWindow {
+    identity: WireIdentity,
+    objective: WireProfile,
+    kind: String,
+    roots: Vec<WireWindowRoot>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireWindowRoot {
+    initial_index: u32,
+    initial: String,
+    over: Option<String>,
+    instance: String,
+    activations: Vec<WireWindowActivation>,
+    reset: WireWindowReset,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireWindowActivation {
+    key: String,
+    window_initial: String,
+    document: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireWindowReset {
+    value: Option<WireRational>,
+    values: Vec<WireValue>,
+    policy: Vec<WireWindowResetPolicy>,
+    ranking: Vec<WireRank>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireWindowResetPolicy {
+    state: String,
+    choice: u32,
+    action: String,
+}
+
+/// Write a canonical on-each timed-window envelope.
+#[implements("FR-204-AC-57")]
+pub fn write_on_each_window_document(
+    document: &OnEachWindowDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    poll(cancel)?;
+    let mut roots = document
+        .roots
+        .iter()
+        .map(|root| {
+            let mut activation_rows = root.activations.iter().collect::<Vec<_>>();
+            activation_rows.sort_by(|left, right| left.key.cmp(&right.key));
+            let activations = activation_rows
+                .into_iter()
+                .map(|activation| {
+                    Ok(WireWindowActivation {
+                        key: URL_SAFE_NO_PAD.encode(activation.key.as_bytes()),
+                        window_initial: URL_SAFE_NO_PAD
+                            .encode(activation.window_initial.as_bytes()),
+                        document: URL_SAFE_NO_PAD.encode(&activation.document),
+                    })
+                })
+                .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
+            Ok(WireWindowRoot {
+                initial_index: root.initial_index,
+                initial: URL_SAFE_NO_PAD.encode(root.initial.as_bytes()),
+                over: root
+                    .over
+                    .as_ref()
+                    .map(fsl_eval::simulation::model::reference_canonical_text)
+                    .transpose()
+                    .map_err(|_| ProbabilityDocumentError::Malformed)?,
+                instance: fsl_eval::simulation::model::reference_canonical_text(&root.instance)
+                    .map_err(|_| ProbabilityDocumentError::Malformed)?,
+                activations,
+                reset: WireWindowReset {
+                    value: root.reset.value.as_ref().map(|value| WireRational {
+                        numerator: value.numerator().as_big().to_string(),
+                        denominator: value.denominator().as_big().to_string(),
+                    }),
+                    values: {
+                        let mut rows = root.reset.values.iter().collect::<Vec<_>>();
+                        rows.sort_by(|left, right| left.state.cmp(&right.state));
+                        rows.into_iter()
+                            .map(|row| WireValue {
+                                state: URL_SAFE_NO_PAD.encode(row.state.as_bytes()),
+                                value: WireRational {
+                                    numerator: row.value.numerator().as_big().to_string(),
+                                    denominator: row.value.denominator().as_big().to_string(),
+                                },
+                            })
+                            .collect()
+                    },
+                    policy: {
+                        let mut rows = root.reset.policy.iter().collect::<Vec<_>>();
+                        rows.sort_by(|left, right| left.state.cmp(&right.state));
+                        rows.into_iter()
+                            .map(|row| WireWindowResetPolicy {
+                                state: URL_SAFE_NO_PAD.encode(row.state.as_bytes()),
+                                choice: row.choice,
+                                action: URL_SAFE_NO_PAD.encode(&row.action),
+                            })
+                            .collect()
+                    },
+                    ranking: {
+                        let mut rows = root.reset.ranking.iter().collect::<Vec<_>>();
+                        rows.sort_by(|left, right| left.0.cmp(&right.0));
+                        rows.into_iter()
+                            .map(|(state, rank)| WireRank {
+                                state: URL_SAFE_NO_PAD.encode(state.as_bytes()),
+                                rank: *rank,
+                            })
+                            .collect()
+                    },
+                },
+            })
+        })
+        .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
+    roots.sort_by(|left, right| {
+        left.initial_index
+            .cmp(&right.initial_index)
+            .then_with(|| left.initial.cmp(&right.initial))
+            .then_with(|| left.over.cmp(&right.over))
+            .then_with(|| left.instance.cmp(&right.instance))
+    });
+    if roots.windows(2).any(|pair| {
+        pair[0].initial_index == pair[1].initial_index
+            && pair[0].initial == pair[1].initial
+            && pair[0].over == pair[1].over
+            && pair[0].instance == pair[1].instance
+    }) {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let wire = WireOnEachWindow {
+        identity: WireIdentity {
+            node_id: serde_json::value::to_raw_value(
+                &fsl_foundation::node_wire::node_key_to_json(document.identity.node())
+                    .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+            )
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+            model: document
+                .identity
+                .model()
+                .map(|model| model.as_str().to_owned()),
+            ordinal: document.identity.ordinal(),
+        },
+        objective: WireProfile {
+            profile: WINDOW_PROFILE.to_owned(),
+            optimization: "workload".to_owned(),
+        },
+        kind: "timed-windows".to_owned(),
+        roots,
+    };
+    canonical(&wire, limits.bytes)
+}
 
 type Key = ProbabilityProductKey;
 
@@ -64,6 +291,27 @@ struct Walk {
     models: BTreeMap<Key, ModelSimState>,
 }
 
+/// The first undefined guard or target read reached while walking an
+/// instance's phase graph.
+struct UndefinedRead {
+    cause: fsl_eval::temporal::UndefinedCause,
+    state: ModelSimState,
+    product_state: Key,
+    root: Key,
+    locus: crate::UndefinedLocus,
+    trail: Vec<(Edge, ModelSimState)>,
+}
+
+enum WalkOutcome {
+    Complete(Walk),
+    Undefined(Box<UndefinedRead>),
+}
+
+enum RootsOutcome {
+    Complete(Vec<Root>),
+    Undefined(Box<ProbabilityUndefinedWitness>),
+}
+
 /// One instance read from one initial state.
 struct Root {
     initial_index: usize,
@@ -73,23 +321,17 @@ struct Root {
     walk: Walk,
 }
 
-fn exact_binding(instance: &ModelInstance) -> crate::ExactBinding {
-    crate::ExactBinding {
-        population: instance.population.node.clone(),
-        key: instance.key.clone(),
-    }
-}
-
 /// The entry's `binding` and `instance` members (FR-741 "Binding"): the
 /// `over` object, null when the claim has no `over` parameter, and the
-/// `on each` object.
+/// `on each` object, each as its written reference.
+#[implements("FR-125-AC-9")]
 fn entry_binding(
     over: Option<&(ModelInstance, ObjectReference)>,
-    instance: &ModelInstance,
-) -> (Option<crate::ExactBinding>, crate::ExactBinding) {
+    instance: &ObjectReference,
+) -> (Option<ObjectReference>, ObjectReference) {
     (
-        over.map(|(over, _)| exact_binding(over)),
-        exact_binding(instance),
+        over.map(|(_, reference)| reference.clone()),
+        instance.clone(),
     )
 }
 
@@ -151,7 +393,7 @@ fn each_claim<'a>(
     item: &ObligationIdentity,
     cancel: &Cancel,
 ) -> Result<&'a CheckedProbabilisticClaim, ProbabilityDocumentError> {
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;
@@ -191,7 +433,7 @@ fn admit<'a>(
         || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
             != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -211,6 +453,7 @@ fn admit<'a>(
     })
 }
 
+#[implements("FR-125-AC-9")]
 fn instances_of(
     system: &ModelSystem<'_>,
     value_type: &filament_exact::ValueType,
@@ -218,21 +461,15 @@ fn instances_of(
     let filament_exact::ValueType::Reference(object) = value_type else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
     };
+    // FR-125 "Instancing": the one derivation. A claim with no instance is
+    // settled by `instancing_outcome` before any route reads its instances.
     system
         .instances(value_type)
-        .map_err(|error| match error {
-            fsl_eval::simulation::NotSimulated::RequiresBound(_) => {
-                ExactProbabilityGraphError::RequiresBound
-            }
-            fsl_eval::simulation::NotSimulated::Extent(
-                fsl_semantics::family::ClassifyFailure::Limit(_),
-            ) => ExactProbabilityGraphError::ExtentLimit,
-            _ => ExactProbabilityGraphError::ExpansionRefused,
-        })?
+        .map_err(instance_graph_error)?
         .into_iter()
         .map(|instance| {
             let reference = system
-                .bound_reference(object.clone(), &instance)
+                .written_reference(object.clone(), &instance)
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
             Ok((instance, reference))
         })
@@ -304,7 +541,10 @@ fn phase_key_with_root(
         storage_bytes: limits.storage_bytes,
     };
     let (model, _) = system
-        .state_key(state)
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
     let key = ProbabilityProductKey::for_model_state_with_limits(over, &model, io, cancel)?
         .with_activation(instance, phase, io, cancel)?;
@@ -391,6 +631,7 @@ fn moves(
         .collect())
 }
 
+#[implements("FR-875-AC-9", "FR-875-AC-10")]
 fn walk(
     system: &ModelSystem<'_>,
     subject: &Subject<'_>,
@@ -399,7 +640,7 @@ fn walk(
     limits: ProbabilityDocumentLimits,
     spent: &mut Spent,
     cancel: &Cancel,
-) -> Result<Walk, ProbabilityDocumentError> {
+) -> Result<WalkOutcome, ProbabilityDocumentError> {
     let (over, instance) = binding;
     let key = |state: &ModelSimState, active: bool| {
         phase_key(
@@ -416,27 +657,60 @@ fn walk(
         Some(guard) => holds(system, state, guard, over, instance, cancel),
         None => Ok(true),
     };
-    let first = activates(start)?;
+    let first = match activates(start) {
+        Ok(first) => first,
+        Err(ProbabilityDocumentError::UndefinedPredicate(cause)) => {
+            let root = key(start, false)?;
+            spent.state(&root, limits)?;
+            return Ok(WalkOutcome::Undefined(Box::new(UndefinedRead {
+                cause,
+                state: start.clone(),
+                product_state: root.clone(),
+                root,
+                locus: crate::UndefinedLocus::Activation,
+                trail: Vec::new(),
+            })));
+        }
+        Err(error) => return Err(error),
+    };
     let root = key(start, first)?;
     spent.state(&root, limits)?;
     let mut states = BTreeMap::new();
     let mut models = BTreeMap::from([(root.clone(), start.clone())]);
     let mut seen = BTreeSet::from([root.clone()]);
+    let mut parents = BTreeMap::<Key, (Key, usize)>::new();
     let mut pending = VecDeque::from([(root.clone(), start.clone(), first)]);
     while let Some((at, state, active)) = pending.pop_front() {
         poll(cancel)?;
-        if active && holds(system, &state, subject.target, over, instance, cancel)? {
-            states.insert(
-                at,
-                WalkState {
-                    active,
-                    terminal: Some(true),
-                    edges: Vec::new(),
-                    choices: Vec::new(),
-                    choice_ids: Vec::new(),
-                },
-            );
-            continue;
+        if active {
+            match holds(system, &state, subject.target, over, instance, cancel) {
+                Ok(true) => {
+                    states.insert(
+                        at,
+                        WalkState {
+                            active,
+                            terminal: Some(true),
+                            edges: Vec::new(),
+                            choices: Vec::new(),
+                            choice_ids: Vec::new(),
+                        },
+                    );
+                    continue;
+                }
+                Ok(false) => {}
+                Err(ProbabilityDocumentError::UndefinedPredicate(cause)) => {
+                    let trail = walk_path(&root, &at, &parents, &states, &models)?;
+                    return Ok(WalkOutcome::Undefined(Box::new(UndefinedRead {
+                        cause,
+                        state,
+                        product_state: at,
+                        root,
+                        locus: crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Target),
+                        trail,
+                    })));
+                }
+                Err(error) => return Err(error),
+            }
         }
         let steps = moves(system, &state, subject.workload, cancel)?;
         if steps.is_empty() {
@@ -456,35 +730,63 @@ fn walk(
         let mut choices: Vec<(Option<ScheduledIdentity>, Vec<(Key, Rational)>)> = Vec::new();
         for step in steps {
             poll(cancel)?;
-            let next_active = active || activates(&step.post)?;
-            let to = key(&step.post, next_active)?;
-            spent.edge(limits)?;
             let (TransitionId::Operation(transition), Some(action)) =
                 (step.transition, step.identity)
             else {
                 return Err(ProbabilityDocumentError::Malformed);
             };
+            let edge = Edge {
+                to: key(&step.post, active)?,
+                probability: step.probability.clone(),
+                action: action.clone(),
+                transition,
+                draw: step.random.clone(),
+            };
+            let next_active = if active {
+                true
+            } else {
+                match activates(&step.post) {
+                    Ok(active) => active,
+                    Err(ProbabilityDocumentError::UndefinedPredicate(cause)) => {
+                        let product_state = key(&step.post, false)?;
+                        spent.edge(limits)?;
+                        spent.state(&product_state, limits)?;
+                        let trail = walk_path(&root, &at, &parents, &states, &models)?
+                            .into_iter()
+                            .chain([(edge, step.post.clone())])
+                            .collect();
+                        return Ok(WalkOutcome::Undefined(Box::new(UndefinedRead {
+                            cause,
+                            state: step.post.clone(),
+                            product_state,
+                            root,
+                            locus: crate::UndefinedLocus::Activation,
+                            trail,
+                        })));
+                    }
+                    Err(error) => return Err(error),
+                }
+            };
+            let to = key(&step.post, next_active)?;
+            spent.edge(limits)?;
+            let mut edge = edge;
+            edge.to = to.clone();
             if seen.insert(to.clone()) {
                 spent.state(&to, limits)?;
                 models.insert(to.clone(), step.post.clone());
+                parents.insert(to.clone(), (at.clone(), edges.len()));
                 pending.push_back((to.clone(), step.post, next_active));
             }
-            let choice_identity = subject.workload.is_none().then(|| action.clone());
-            edges.push(Edge {
-                to: to.clone(),
-                probability: step.probability.clone(),
-                action,
-                transition,
-                draw: step.random,
-            });
+            let choice_identity = subject.workload.is_none().then_some(action);
             if let Some((_, choice_edges)) = choices
                 .iter_mut()
                 .find(|(known, _)| *known == choice_identity)
             {
-                choice_edges.push((to, step.probability));
+                choice_edges.push((to.clone(), step.probability));
             } else {
-                choices.push((choice_identity, vec![(to, step.probability)]));
+                choices.push((choice_identity, vec![(to.clone(), step.probability)]));
             }
+            edges.push(Edge { to, ..edge });
         }
         states.insert(
             at,
@@ -500,11 +802,40 @@ fn walk(
             },
         );
     }
-    Ok(Walk {
+    Ok(WalkOutcome::Complete(Walk {
         root,
         states,
         models,
-    })
+    }))
+}
+
+/// Reconstruct one shortest path from the root without copying a trail into
+/// every queued state. `parents` indexes the edge in the already stored
+/// predecessor row.
+fn walk_path(
+    root: &Key,
+    target: &Key,
+    parents: &BTreeMap<Key, (Key, usize)>,
+    states: &BTreeMap<Key, WalkState>,
+    models: &BTreeMap<Key, ModelSimState>,
+) -> Result<Vec<(Edge, ModelSimState)>, ProbabilityDocumentError> {
+    let mut path = Vec::new();
+    let mut at = target.clone();
+    while &at != root {
+        let Some((parent, index)) = parents.get(&at) else {
+            return Err(ProbabilityDocumentError::Malformed);
+        };
+        let Some(edge) = states.get(parent).and_then(|state| state.edges.get(*index)) else {
+            return Err(ProbabilityDocumentError::Malformed);
+        };
+        let Some(post) = models.get(&edge.to) else {
+            return Err(ProbabilityDocumentError::Malformed);
+        };
+        path.push((edge.clone(), post.clone()));
+        at = parent.clone();
+    }
+    path.reverse();
+    Ok(path)
 }
 
 /// The instance set of an `on each` claim (FR-875 "Instances"): its initial
@@ -526,7 +857,10 @@ fn canonical_initials(
     for state in system.initial() {
         poll(cancel)?;
         let (key, _) = system
-            .state_key(&state)
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ProbabilityDocumentError::Malformed)?;
         if !ordered.contains_key(&key) {
             let states = ordered.len().saturating_add(1);
@@ -570,29 +904,27 @@ impl Instances {
             each: instances_of(system, value_type)?,
         })
     }
-
-    fn is_empty(&self) -> bool {
-        self.initials.is_empty() || self.overs.is_empty() || self.each.is_empty()
-    }
 }
 
+#[implements("FR-875-AC-9", "FR-875-AC-10")]
 fn roots(
     system: &ModelSystem<'_>,
     subject: &Subject<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-) -> Result<Vec<Root>, ProbabilityDocumentError> {
+) -> Result<RootsOutcome, ProbabilityDocumentError> {
     let instances = Instances::of(system, subject.claim)?;
     roots_over(system, subject, &instances, limits, cancel)
 }
 
+#[implements("FR-875-AC-9", "FR-875-AC-10")]
 fn roots_over(
     system: &ModelSystem<'_>,
     subject: &Subject<'_>,
     instances: &Instances,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-) -> Result<Vec<Root>, ProbabilityDocumentError> {
+) -> Result<RootsOutcome, ProbabilityDocumentError> {
     let mut spent = Spent::default();
     let mut found = Vec::new();
     for (initial_index, start) in canonical_initials(system, limits, cancel)?.iter().enumerate() {
@@ -607,17 +939,94 @@ fn roots_over(
                     &mut spent,
                     cancel,
                 )?;
+                let walk = match walked {
+                    WalkOutcome::Complete(walk) => walk,
+                    WalkOutcome::Undefined(read) => {
+                        let item = crate::probability_certificate::probabilistic_claim_identity(
+                            subject.claim,
+                        )
+                        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+                        return Ok(RootsOutcome::Undefined(Box::new(undefined_witness(
+                            system,
+                            &item,
+                            start,
+                            over.as_ref().map(|(_, reference)| reference.clone()),
+                            reference.clone(),
+                            *read,
+                        )?)));
+                    }
+                };
                 found.push(Root {
                     initial_index,
                     over: over.clone(),
                     reference: reference.clone(),
                     start: start.clone(),
-                    walk: walked,
+                    walk,
                 });
             }
         }
     }
-    Ok(found)
+    Ok(RootsOutcome::Complete(found))
+}
+
+#[implements("FR-875-AC-9", "FR-875-AC-10")]
+fn undefined_witness(
+    system: &ModelSystem<'_>,
+    item: &ObligationIdentity,
+    start: &ModelSimState,
+    over: Option<ObjectReference>,
+    instance: ObjectReference,
+    read: UndefinedRead,
+) -> Result<ProbabilityUndefinedWitness, ProbabilityDocumentError> {
+    let position = u64::try_from(read.trail.len()).unwrap_or(u64::MAX);
+    let state_key = system
+        .state_key(
+            &read.state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .map_err(|_| ProbabilityDocumentError::Malformed)?
+        .1;
+    let steps = read
+        .trail
+        .into_iter()
+        .map(|(edge, post)| {
+            let schedule = crate::Schedule::of(system, &edge.action)
+                .map_err(|_| ProbabilityDocumentError::Malformed)?;
+            Ok(ProbabilityWitnessStep {
+                choice: crate::ProductAction::Identity(schedule),
+                action: Some(edge.action),
+                transition: Some(edge.transition),
+                draw: Some(edge.draw),
+                post,
+                post_key: edge.to,
+                resolved: None,
+                elapsed: rational(0),
+            })
+        })
+        .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
+    Ok(ProbabilityUndefinedWitness {
+        path: ProbabilisticCounterexample {
+            item: item.clone(),
+            binding: over,
+            instance: Some(instance),
+            initial: start.clone(),
+            initial_key: read.root,
+            scheduler: Vec::new(),
+            paths: vec![ProbabilityWitnessPath { steps }],
+            subsystem: None,
+        },
+        evaluation: crate::UndefinedEvaluation {
+            site: crate::UndefinedSite {
+                position,
+                state_key,
+                locus: read.locus,
+                transition: None,
+                time: None,
+            },
+            cause: read.cause,
+        },
+        product_state: read.product_state,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -810,6 +1219,9 @@ fn rows_of(rows: &Rows) -> Vec<ExactProbabilityValue> {
 
 /// What `on each` settles to.
 pub enum OnEachOutcome {
+    /// The subject has no initial state: `no-initial-state`, before
+    /// `no-instance` (FSpec FR-361-AC-16).
+    NoInitialState,
     /// The population has no instance (FR-875-AC-1).
     NoInstance,
     /// Every instance holds: the unchecked `conditional` certificate bytes.
@@ -821,6 +1233,11 @@ pub enum OnEachOutcome {
     Fails {
         /// Unreplayed path-set evidence naming the instance.
         evidence: Box<ProbabilisticCounterexample>,
+    },
+    /// The first reachable guard or target read is undefined.
+    Undefined {
+        /// The path and failed read, awaiting independent replay.
+        evidence: Box<ProbabilityUndefinedWitness>,
     },
 }
 
@@ -838,14 +1255,15 @@ pub enum OnEachOutcome {
 /// `claims` that are not the subject's own, a claim whose activation is not
 /// `on each`, a population that has no universe or does not expand, or the
 /// supplied cancellation.
-pub fn on_each_has_instance(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    cancel: &Cancel,
-) -> Result<bool, ProbabilityDocumentError> {
-    let claim = each_claim(system, claims, item, cancel)?;
-    Ok(!Instances::of(system, claim)?.is_empty())
+/// What an `on each` claim's instances are (FR-125 "Instancing").
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OnEachInstances {
+    /// The subject has an initial state and the claim has an instance.
+    Some,
+    /// The subject has no initial state.
+    NoInitialState,
+    /// The subject has an initial state and the claim no instance.
+    NoInstance,
 }
 
 /// Settle every instance of the `on each` claim `item` over `system`.
@@ -854,7 +1272,7 @@ pub fn on_each_has_instance(
 /// # Errors
 /// An unsupported claim form or subject, a refused expansion or predicate,
 /// the configured limits or the supplied cancellation.
-pub fn on_each_outcome(
+pub(in crate::probability_certificate) fn on_each_outcome(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -862,18 +1280,40 @@ pub fn on_each_outcome(
     max_paths: u64,
     cancel: &Cancel,
 ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
+    on_each_outcome_with_work_scope(system, claims, item, limits, max_paths, cancel, None)
+}
+
+/// [`on_each_outcome`] using the item's shared work allowance.
+#[implements("FR-203-AC-29", "FR-875-AC-9", "FR-875-AC-10")]
+pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    limits: ProbabilityDocumentLimits,
+    max_paths: u64,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<OnEachOutcome, ProbabilityDocumentError> {
     let claim = each_claim(system, claims, item, cancel)?;
-    let instances = Instances::of(system, claim)?;
-    // An empty instance set is `no-instance` before the profile is admitted.
-    if instances.is_empty() {
-        return Ok(OnEachOutcome::NoInstance);
+    // No initial state, then no instance, settle before the profile is
+    // admitted (FR-125 "Instancing", FR-875-AC-1).
+    match super::super::instancing_outcome(system, claim)? {
+        Some(super::super::ExactProbabilityCertificateCheck::NoInitialState) => {
+            return Ok(OnEachOutcome::NoInitialState)
+        }
+        Some(_) => return Ok(OnEachOutcome::NoInstance),
+        None => {}
     }
+    let instances = Instances::of(system, claim)?;
     let subject = admit(system, claim)?;
-    let found = roots_over(system, &subject, &instances, limits, cancel)?;
+    let found = match roots_over(system, &subject, &instances, limits, cancel)? {
+        RootsOutcome::Complete(found) => found,
+        RootsOutcome::Undefined(evidence) => return Ok(OnEachOutcome::Undefined { evidence }),
+    };
     if subject.workload.is_none() {
         return reset_optimum_outcome(system, item, &subject, &found, limits, cancel);
     }
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut arith = Arith {
         meter: &mut meter,
         cancel,
@@ -2147,6 +2587,7 @@ fn path_of(
                 draw: Some(edge.draw.clone()),
                 post: post.clone(),
                 post_key: edge.to.clone(),
+                resolved: None,
                 elapsed: rational(0),
             })
         })
@@ -2173,6 +2614,34 @@ pub fn replay_on_each_witness(
     max_paths: u64,
     cancel: &Cancel,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
+    replay_on_each_witness_with_work_scope(
+        system, claims, item, evidence, limits, max_paths, cancel, None,
+    )
+}
+
+/// [`replay_on_each_witness`] using the item's shared work allowance.
+#[implements("FR-203-AC-32", "FR-875-AC-9", "FR-875-AC-10")]
+#[allow(clippy::too_many_arguments)]
+pub fn replay_on_each_witness_with_work_scope(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    evidence: &ProbabilisticCounterexample,
+    limits: ProbabilityDocumentLimits,
+    max_paths: u64,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
+    let claim = bind_claim(claims, item, cancel)?;
+    if matches!(claim.activation, ClaimActivation::Each { .. })
+        && super::timed::is_window_claim(claim)
+        && evidence.instance.is_some()
+        && evidence.subsystem.is_some()
+    {
+        return replay_on_each_window_subsystem(
+            system, claims, claim, item, evidence, limits, cancel, work,
+        );
+    }
     let subject = subject(system, claims, item, cancel)?;
     if &evidence.item != item || evidence.subsystem.is_some() {
         return Ok(ProbabilityWitnessReplay::Parity);
@@ -2183,20 +2652,36 @@ pub fn replay_on_each_witness(
     if u64::try_from(evidence.paths.len()).unwrap_or(u64::MAX) > max_paths {
         return Err(paths_limit(max_paths));
     }
-    let found = roots(system, &subject, limits, cancel)?;
+    let found = match roots(system, &subject, limits, cancel)? {
+        RootsOutcome::Complete(found) => found,
+        RootsOutcome::Undefined(evidence) => {
+            return Err(ProbabilityDocumentError::UndefinedPredicate(
+                evidence.evaluation.cause,
+            ))
+        }
+    };
     let Some(root) = found.iter().find(|root| {
         &root.reference == named
             && root.walk.root == evidence.initial_key
             && root.over.as_ref().map(|(_, reference)| reference) == evidence.binding.as_ref()
-            && system.state_key(&root.start).ok().map(|(model, _)| model)
+            && system
+                .state_key(
+                    &root.start,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .ok()
+                .map(|(model, _)| model)
                 == system
-                    .state_key(&evidence.initial)
+                    .state_key(
+                        &evidence.initial,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .ok()
                     .map(|(model, _)| model)
     }) else {
         return Ok(ProbabilityWitnessReplay::Parity);
     };
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut arith = Arith {
         meter: &mut meter,
         cancel,
@@ -2229,12 +2714,20 @@ pub fn replay_on_each_witness(
             }) else {
                 return Ok(ProbabilityWitnessReplay::Parity);
             };
-            let named_state = system.state_key(&step.post).map(|(model, _)| model);
-            let walked = root
-                .walk
-                .models
-                .get(&edge.to)
-                .map(|model| system.state_key(model).map(|(model, _)| model));
+            let named_state = system
+                .state_key(
+                    &step.post,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .map(|(model, _)| model);
+            let walked = root.walk.models.get(&edge.to).map(|model| {
+                system
+                    .state_key(
+                        model,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .map(|(model, _)| model)
+            });
             if !matches!((named_state, walked), (Ok(left), Some(Ok(right))) if left == right) {
                 return Ok(ProbabilityWitnessReplay::Parity);
             }
@@ -2274,6 +2767,434 @@ pub fn replay_on_each_witness(
     }
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness::reproduced(evidence.clone(), violating),
+    )))
+}
+
+/// Independently replay an undefined guard or target path for one `on each`
+/// instance. The checker re-executes every supplied transition and reads the
+/// named predicate at the path's final state; it does not accept the
+/// producer's product graph.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-203-AC-33", "FR-875-AC-9", "FR-875-AC-10")]
+pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_work_scope(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    witness: &ProbabilityUndefinedWitness,
+    limits: ProbabilityDocumentLimits,
+    max_paths: u64,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
+    let subject = subject(system, claims, item, cancel)?;
+    let evidence = &witness.path;
+    let Some(named) = evidence.instance.as_ref() else {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    };
+    let [path] = evidence.paths.as_slice() else {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    };
+    if evidence.item != *item
+        || evidence.subsystem.is_some()
+        || u64::try_from(evidence.paths.len()).unwrap_or(u64::MAX) > max_paths
+    {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    }
+    let instances = Instances::of(system, subject.claim)?;
+    if !instances
+        .each
+        .iter()
+        .any(|(_, reference)| reference == named)
+    {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    }
+    let over = match (&subject.claim.over, &evidence.binding) {
+        (None, None) => None,
+        (Some(_), Some(binding)) => {
+            let found = instances
+                .overs
+                .iter()
+                .flatten()
+                .find(|(_, reference)| reference == binding)
+                .map(|(_, reference)| reference);
+            let Some(found) = found else {
+                return Ok(ProbabilityWitnessReplay::Parity);
+            };
+            Some(found)
+        }
+        _ => return Ok(ProbabilityWitnessReplay::Parity),
+    };
+    let initial = system.initial();
+    let Some(start) = initial.iter().find(|state| {
+        system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .ok()
+            .map(|(_, key)| key)
+            == system
+                .state_key(
+                    &evidence.initial,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .ok()
+                .map(|(_, key)| key)
+    }) else {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    };
+    if start.anchor() != evidence.initial.anchor()
+        || start.reached_by() != evidence.initial.reached_by()
+    {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    }
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let mut spent = Spent::default();
+    spent.state(&evidence.initial_key, limits)?;
+    meter
+        .charge(filament_exact::Charge::new(
+            filament_exact::ChargePoint::GraphExpand,
+        ))
+        .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
+    let mut state = start.clone();
+    let mut active = false;
+    let instance = named;
+    let binding = (over, instance);
+    for position in 0..=path.steps.len() {
+        poll(cancel)?;
+        if !active {
+            if let Some(guard) = &subject.guard {
+                match holds(system, &state, guard, binding.0, binding.1, cancel) {
+                    Ok(true) => active = true,
+                    Ok(false) => {}
+                    Err(ProbabilityDocumentError::UndefinedPredicate(cause)) => {
+                        return replay_undefined_read(
+                            system,
+                            evidence,
+                            witness,
+                            &state,
+                            binding,
+                            false,
+                            position,
+                            crate::UndefinedLocus::Activation,
+                            cause,
+                            limits,
+                            cancel,
+                        )
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                active = true;
+            }
+        }
+        let current_key = phase_key(
+            system,
+            binding.0,
+            binding.1,
+            &state,
+            phase_of(active),
+            limits,
+            cancel,
+        )?;
+        if position == 0 && current_key != evidence.initial_key {
+            return Ok(ProbabilityWitnessReplay::Parity);
+        }
+        if active {
+            match holds(system, &state, subject.target, binding.0, binding.1, cancel) {
+                Ok(true) => return Ok(ProbabilityWitnessReplay::Parity),
+                Ok(false) => {}
+                Err(ProbabilityDocumentError::UndefinedPredicate(cause)) => {
+                    return replay_undefined_read(
+                        system,
+                        evidence,
+                        witness,
+                        &state,
+                        binding,
+                        true,
+                        position,
+                        crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Target),
+                        cause,
+                        limits,
+                        cancel,
+                    )
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if position == path.steps.len() {
+            break;
+        }
+        let step = &path.steps[position];
+        spent.edge(limits)?;
+        spent.state(&step.post_key, limits)?;
+        meter
+            .charge(filament_exact::Charge::new(
+                filament_exact::ChargePoint::GraphEdge,
+            ))
+            .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
+        meter
+            .charge(filament_exact::Charge::new(
+                filament_exact::ChargePoint::GraphExpand,
+            ))
+            .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
+        let schedule = crate::Schedule::of(
+            system,
+            step.action
+                .as_ref()
+                .ok_or(ProbabilityDocumentError::Malformed)?,
+        )
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        if step.choice != crate::ProductAction::Identity(schedule) {
+            return Ok(ProbabilityWitnessReplay::Parity);
+        }
+        let available = moves(system, &state, subject.workload, cancel)?;
+        let found = available.iter().find(|candidate| {
+            let Some(draw) = step.draw.as_ref() else {
+                return false;
+            };
+            candidate.probability != rational(0)
+                && candidate.identity.as_ref() == step.action.as_ref()
+                && matches!((&candidate.transition, &step.transition),
+                    (TransitionId::Operation(left), Some(right)) if left == right)
+                && fsl_eval::simulation::model::same_values(&candidate.random, draw)
+                && system
+                    .state_key(
+                        &candidate.post,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .ok()
+                    == system
+                        .state_key(
+                            &step.post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .ok()
+        });
+        let Some(found) = found else {
+            return Ok(ProbabilityWitnessReplay::Parity);
+        };
+        let next_active = if active {
+            true
+        } else {
+            match &subject.guard {
+                Some(guard) => {
+                    match holds(system, &found.post, guard, binding.0, binding.1, cancel) {
+                        Ok(active) => active,
+                        Err(ProbabilityDocumentError::UndefinedPredicate(_)) => false,
+                        Err(error) => return Err(error),
+                    }
+                }
+                None => true,
+            }
+        };
+        let expected_key = phase_key(
+            system,
+            binding.0,
+            binding.1,
+            &found.post,
+            phase_of(next_active),
+            limits,
+            cancel,
+        )?;
+        if expected_key != step.post_key {
+            return Ok(ProbabilityWitnessReplay::Parity);
+        }
+        state = found.post.clone();
+        active = next_active;
+    }
+    Ok(ProbabilityWitnessReplay::Parity)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-875-AC-9", "FR-875-AC-10")]
+fn replay_undefined_read(
+    system: &ModelSystem<'_>,
+    evidence: &ProbabilisticCounterexample,
+    witness: &ProbabilityUndefinedWitness,
+    state: &ModelSimState,
+    binding: (Option<&ObjectReference>, &ObjectReference),
+    active: bool,
+    position: usize,
+    locus: crate::UndefinedLocus,
+    cause: fsl_eval::temporal::UndefinedCause,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
+    if position != evidence.paths.first().map_or(0, |path| path.steps.len()) {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    }
+    let state_key = system
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .map_err(|_| ProbabilityDocumentError::Malformed)?
+        .1;
+    let product_state = phase_key(
+        system,
+        binding.0,
+        binding.1,
+        state,
+        phase_of(active),
+        limits,
+        cancel,
+    )?;
+    let expected = crate::UndefinedEvaluation {
+        site: crate::UndefinedSite {
+            position: u64::try_from(position).unwrap_or(u64::MAX),
+            state_key,
+            locus,
+            transition: None,
+            time: None,
+        },
+        cause,
+    };
+    if expected != witness.evaluation
+        || product_state != witness.product_state
+        || (position == 0 && product_state != evidence.initial_key)
+    {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    }
+    Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
+        ReproducedProbabilityWitness::reproduced_undefined(evidence.clone(), witness.clone()),
+    )))
+}
+
+pub(super) fn admit_on_each_window_subsystem(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<(), ProbabilityDocumentError> {
+    let mut meter = limits.accounting_meter(cancel);
+    decode_timed_windows(bytes, limits, cancel, &mut meter).map(|_| ())
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
+#[implements("FR-204-AC-57")]
+fn replay_on_each_window_subsystem(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    claim: &CheckedProbabilisticClaim,
+    item: &ObligationIdentity,
+    evidence: &ProbabilisticCounterexample,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
+    use crate::probability_certificate::ProbabilityWitnessReplay as Replay;
+
+    if &evidence.item != item || !evidence.paths.is_empty() || !evidence.scheduler.is_empty() {
+        return Ok(Replay::Parity);
+    }
+    let Some(named_instance) = &evidence.instance else {
+        return Ok(Replay::Parity);
+    };
+    let Some(subsystem) = &evidence.subsystem else {
+        return Ok(Replay::Parity);
+    };
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let (identity, roots) = decode_timed_windows(subsystem.as_bytes(), limits, cancel, &mut meter)?;
+    if &identity != item {
+        return Ok(Replay::Parity);
+    }
+    let instance_text = fsl_eval::simulation::model::reference_canonical_text(named_instance)
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let over_text = evidence
+        .binding
+        .as_ref()
+        .map(fsl_eval::simulation::model::reference_canonical_text)
+        .transpose()
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let Some(root) = roots.iter().find(|root| {
+        root.initial == evidence.initial_key
+            && root.instance == instance_text
+            && root.over == over_text
+    }) else {
+        return Ok(Replay::Parity);
+    };
+    if roots
+        .iter()
+        .filter(|candidate| {
+            candidate.initial == evidence.initial_key
+                && candidate.instance == instance_text
+                && candidate.over == over_text
+        })
+        .count()
+        != 1
+    {
+        return Ok(Replay::Parity);
+    }
+    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let initials = timed.initial();
+    let Some(initial) = initials.get(root.initial_index as usize) else {
+        return Ok(Replay::Parity);
+    };
+    let named_initial = system
+        .state_key(
+            &evidence.initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .map(|(model, _)| model);
+    let expected_initial = system
+        .state_key(
+            initial.discrete(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .map(|(model, _)| model);
+    if !matches!((named_initial, expected_initial), (Ok(named), Ok(expected)) if named == expected)
+    {
+        return Ok(Replay::Parity);
+    }
+    let checked = check_timed_windows_mode(
+        system,
+        claims,
+        item,
+        subsystem.as_bytes(),
+        limits,
+        cancel,
+        work,
+        false,
+    )?;
+    let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
+        return Ok(Replay::Parity);
+    };
+    let (Some(values), Some(bindings), Some(instances)) = (
+        accepted.initial_values(),
+        accepted.initial_bindings(),
+        accepted.initial_instances(),
+    ) else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let row = values.iter().zip(bindings).zip(instances).find_map(
+        |(((initial_index, value), binding), instance)| {
+            (*initial_index == root.initial_index
+                && *binding == evidence.binding
+                && *instance == Some(named_instance.clone()))
+            .then_some(value.as_ref())
+            .flatten()
+        },
+    );
+    let Some(value) = row else {
+        return Ok(Replay::Parity);
+    };
+    let bound = match &claim.form {
+        ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => bound,
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    let violates = match bound {
+        Bound::AtLeast(threshold) => value < threshold,
+        Bound::AtMost(threshold) => value > threshold,
+    };
+    if !violates {
+        return Ok(Replay::Parity);
+    }
+    Ok(Replay::Reproduced(Box::new(
+        ReproducedProbabilityWitness::reproduced(evidence.clone(), rational(1)),
     )))
 }
 
@@ -2681,6 +3602,179 @@ fn member_error(
     }
 }
 
+struct DecodedWindowRoot {
+    initial_index: u32,
+    initial: Key,
+    over: Option<String>,
+    instance: String,
+    activations: BTreeMap<Key, (ProbabilityProductKey, Vec<u8>)>,
+    reset: DecodedWindowReset,
+}
+
+type WindowRootIdentity = (u32, Option<String>, String);
+
+#[implements("FR-204-AC-57")]
+fn map_window_roots(
+    roots: Vec<DecodedWindowRoot>,
+) -> Result<BTreeMap<WindowRootIdentity, DecodedWindowRoot>, ()> {
+    let mut by_identity = BTreeMap::new();
+    for root in roots {
+        let key = (root.initial_index, root.over.clone(), root.instance.clone());
+        if by_identity.insert(key, root).is_some() {
+            return Err(());
+        }
+    }
+    Ok(by_identity)
+}
+
+struct DecodedWindowReset {
+    value: Option<Rational>,
+    values: Vec<ExactProbabilityValue>,
+    policy: BTreeMap<Key, (u32, Vec<u8>)>,
+    ranking: BTreeMap<Key, u64>,
+}
+
+pub(super) fn timed_window_identity(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ObligationIdentity, ProbabilityDocumentError> {
+    let mut meter = limits.accounting_meter(cancel);
+    decode_timed_windows(bytes, limits, cancel, &mut meter).map(|(identity, _)| identity)
+}
+
+fn decode_timed_windows(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+) -> Result<(ObligationIdentity, Vec<DecodedWindowRoot>), ProbabilityDocumentError> {
+    poll(cancel)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
+        return Err(exceeded(
+            ProbabilityDocumentLimit::Bytes,
+            limits.bytes,
+            u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+        ));
+    }
+    let wire: WireOnEachWindow =
+        serde_json::from_slice(bytes).map_err(|_| ProbabilityDocumentError::Malformed)?;
+    if canonical(&wire, limits.bytes)? != bytes {
+        return Err(ProbabilityDocumentError::Noncanonical);
+    }
+    if wire.objective.profile != WINDOW_PROFILE
+        || wire.objective.optimization != "workload"
+        || wire.kind != "timed-windows"
+    {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let identity = identity_of(wire.identity)?;
+    let mut roots = Vec::with_capacity(wire.roots.len());
+    for root in wire.roots {
+        poll(cancel)?;
+        let initial = decode_key_with(&root.initial, limits, true)?;
+        let mut activations = BTreeMap::new();
+        let mut previous: Option<Key> = None;
+        for activation in root.activations {
+            poll(cancel)?;
+            let key = decode_key_with(&activation.key, limits, true)?;
+            let window_initial = decode_key_with(&activation.window_initial, limits, true)?;
+            if previous.as_ref().is_some_and(|known| known >= &key) {
+                return Err(ProbabilityDocumentError::MalformedMember("activations"));
+            }
+            previous = Some(key.clone());
+            let document = URL_SAFE_NO_PAD
+                .decode(activation.document)
+                .map_err(|_| ProbabilityDocumentError::MalformedMember("document"))?;
+            if u64::try_from(document.len()).unwrap_or(u64::MAX) > limits.bytes {
+                return Err(exceeded(
+                    ProbabilityDocumentLimit::Bytes,
+                    limits.bytes,
+                    u64::try_from(document.len()).unwrap_or(u64::MAX),
+                ));
+            }
+            activations.insert(key, (window_initial, document));
+        }
+        let mut reset_values = Vec::with_capacity(root.reset.values.len());
+        for row in root.reset.values {
+            poll(cancel)?;
+            reset_values.push(ExactProbabilityValue {
+                state: decode_key_with(&row.state, limits, true)?,
+                value: ratio(row.value, limits.scalar_bits, meter, cancel)?,
+            });
+        }
+        ordered(reset_values.iter().map(|row| row.state.clone()))
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("reset.values"))?;
+        let value = root
+            .reset
+            .value
+            .map(|value| ratio(value, limits.scalar_bits, meter, cancel))
+            .transpose()?;
+        let mut policy = BTreeMap::new();
+        let mut previous_policy: Option<Key> = None;
+        for row in root.reset.policy {
+            poll(cancel)?;
+            let state = decode_key_with(&row.state, limits, true)?;
+            if previous_policy
+                .as_ref()
+                .is_some_and(|known| known >= &state)
+            {
+                return Err(ProbabilityDocumentError::MalformedMember("reset.policy"));
+            }
+            previous_policy = Some(state.clone());
+            let action = URL_SAFE_NO_PAD
+                .decode(row.action)
+                .map_err(|_| ProbabilityDocumentError::MalformedMember("reset.policy"))?;
+            if policy.insert(state, (row.choice, action)).is_some() {
+                return Err(ProbabilityDocumentError::MalformedMember("reset.policy"));
+            }
+        }
+        let mut ranking = BTreeMap::new();
+        let mut previous_rank: Option<Key> = None;
+        for row in root.reset.ranking {
+            poll(cancel)?;
+            let state = decode_key_with(&row.state, limits, true)?;
+            if row.rank == 0 || previous_rank.as_ref().is_some_and(|known| known >= &state) {
+                return Err(ProbabilityDocumentError::MalformedMember("reset.ranking"));
+            }
+            previous_rank = Some(state.clone());
+            if ranking.insert(state, row.rank).is_some() {
+                return Err(ProbabilityDocumentError::MalformedMember("reset.ranking"));
+            }
+        }
+        roots.push(DecodedWindowRoot {
+            initial_index: root.initial_index,
+            initial,
+            over: root.over,
+            instance: root.instance,
+            activations,
+            reset: DecodedWindowReset {
+                value,
+                values: reset_values,
+                policy,
+                ranking,
+            },
+        });
+    }
+    if roots.windows(2).any(|pair| {
+        (
+            pair[0].initial_index,
+            &pair[0].initial,
+            &pair[0].over,
+            &pair[0].instance,
+        ) >= (
+            pair[1].initial_index,
+            &pair[1].initial,
+            &pair[1].over,
+            &pair[1].instance,
+        )
+    }) {
+        return Err(ProbabilityDocumentError::MalformedMember("roots"));
+    }
+    Ok((identity, roots))
+}
+
+#[ix_trace_rs::string_edge]
 fn decode(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -2870,7 +3964,7 @@ pub(super) fn identity(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+    let mut meter = limits.accounting_meter(cancel);
     Ok(decode(bytes, limits, cancel, &mut meter)?.identity)
 }
 
@@ -2897,8 +3991,8 @@ mod rebuilt {
     pub(super) struct RootRef {
         pub(super) initial: u32,
         pub(super) key: Key,
-        pub(super) binding: Option<crate::ExactBinding>,
-        pub(super) instance: Option<crate::ExactBinding>,
+        pub(super) binding: Option<ObjectReference>,
+        pub(super) instance: Option<ObjectReference>,
     }
 
     pub(super) struct Graph {
@@ -2941,7 +4035,7 @@ mod rebuilt {
                 u32::try_from(position).map_err(|_| ProbabilityDocumentError::Malformed)?;
             for over in &overs {
                 let over_ref = over.as_ref().map(|(_, reference)| reference);
-                for (instance, reference) in &instances {
+                for (_, reference) in &instances {
                     let key = explore(
                         system,
                         subject,
@@ -2954,7 +4048,7 @@ mod rebuilt {
                         root_indexed.then_some(initial as usize),
                         cancel,
                     )?;
-                    let (binding, bound_instance) = entry_binding(over.as_ref(), instance);
+                    let (binding, bound_instance) = entry_binding(over.as_ref(), reference);
                     graph.roots.push(RootRef {
                         initial,
                         key,
@@ -3765,6 +4859,7 @@ fn choose_extreme(
     }))
 }
 
+#[implements("FR-203-AC-30")]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -3772,8 +4867,9 @@ pub(super) fn check(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let document = decode(bytes, limits, cancel, &mut meter)?;
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
@@ -3863,7 +4959,7 @@ pub(super) fn check(
                     ProbabilityCertificateLocus::ProductState(key.clone()),
                 ),
                 None => ExactProbabilityCertificateCheck::AcceptedVacuous(
-                    ProbabilityVacuityAcceptance {
+                    ProbabilityValueFreeAcceptance {
                         document: bytes.into(),
                         side,
                     },
@@ -4024,6 +5120,239 @@ pub(super) fn check(
             certificate: ExactProbabilityCertificate {
                 values: rows_of(&numerator),
             },
+            document: Some(bytes.into()),
+        },
+    ))
+}
+
+#[implements("FR-204-AC-57")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
+pub(super) fn check_timed_windows(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_timed_windows_mode(system, claims, item, bytes, limits, cancel, work, true)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
+)]
+#[implements("FR-204-AC-57")]
+fn check_timed_windows_mode(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+    enforce_bound: bool,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let mut storage = 0_u64;
+    let (identity, roots) = decode_timed_windows(bytes, limits, cancel, &mut meter)?;
+    if &identity != item {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
+    let claim = bind_claim(claims, item, cancel)?;
+    if !matches!(claim.activation, ClaimActivation::Each { .. })
+        || !super::timed::is_window_claim(claim)
+        || !matches!(claim.scheduler, ProbScheduler::Workload(_))
+        || !claim.fairness.is_empty()
+    {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let bound = match &claim.form {
+        ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => bound,
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let scale = super::timed::window_digital_scale(system, &timed, claim, limits, cancel)?;
+    let starts = timed.initial();
+    let instances = Instances::of(system, claim)?;
+    if starts.len() != instances.initials.len() {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let expected = starts
+        .len()
+        .checked_mul(instances.overs.len())
+        .and_then(|count| count.checked_mul(instances.each.len()))
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    if roots.len() != expected {
+        return Ok(reject(
+            ProbabilityCertificateRule::Malformed,
+            ProbabilityCertificateLocus::Member("roots"),
+        ));
+    }
+    let mut by_identity = match map_window_roots(roots) {
+        Ok(roots) => roots,
+        Err(()) => {
+            return Ok(reject(
+                ProbabilityCertificateRule::Malformed,
+                ProbabilityCertificateLocus::Member("roots"),
+            ));
+        }
+    };
+    let mut coverage = Vec::with_capacity(expected);
+    let mut bindings = Vec::with_capacity(expected);
+    let mut instance_values = Vec::with_capacity(expected);
+    let mut least: Option<Rational> = None;
+    let mut any_activated = false;
+    for (initial_index, initial) in starts.into_iter().enumerate() {
+        poll(cancel)?;
+        let initial_index =
+            u32::try_from(initial_index).map_err(|_| ProbabilityDocumentError::Malformed)?;
+        for over in &instances.overs {
+            for (_, reference) in &instances.each {
+                poll(cancel)?;
+                let over_reference = over.as_ref().map(|(_, reference)| reference);
+                let over_text = over_reference
+                    .map(fsl_eval::simulation::model::reference_canonical_text)
+                    .transpose()
+                    .map_err(|_| ProbabilityDocumentError::Malformed)?;
+                let instance_text =
+                    fsl_eval::simulation::model::reference_canonical_text(reference)
+                        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+                let Some(root) =
+                    by_identity.remove(&(initial_index, over_text.clone(), instance_text))
+                else {
+                    return Ok(reject(
+                        ProbabilityCertificateRule::Malformed,
+                        ProbabilityCertificateLocus::Member("roots"),
+                    ));
+                };
+                let mut references = over_reference.cloned().into_iter().collect::<Vec<_>>();
+                references.push(reference.clone());
+                let (prefix_graph, activation_roots) = super::timed::activation_prefix(
+                    system,
+                    &timed,
+                    claim,
+                    initial.clone(),
+                    reference,
+                    references,
+                    scale,
+                    limits,
+                    cancel,
+                    &mut meter,
+                    &mut storage,
+                )?;
+                if prefix_graph.initial != root.initial
+                    || activation_roots.len() != root.activations.len()
+                {
+                    return Ok(reject(
+                        ProbabilityCertificateRule::Malformed,
+                        ProbabilityCertificateLocus::Member("roots"),
+                    ));
+                }
+                let mut activation_values = BTreeMap::new();
+                for (key, start) in activation_roots {
+                    let (window_initial, inner) = root
+                        .activations
+                        .get(&key)
+                        .ok_or(ProbabilityDocumentError::Malformed)?;
+                    let (checked, checked_initial) = super::timed::check_window_from_activation(
+                        system, claims, item, inner, start, reference, limits, cancel, work,
+                    )?;
+                    if &checked_initial != window_initial {
+                        return Err(ProbabilityDocumentError::Malformed);
+                    }
+                    let value = match checked {
+                        ExactProbabilityCertificateCheck::Accepted(accepted) => {
+                            accepted.value().clone()
+                        }
+                        ExactProbabilityCertificateCheck::Rejected(rejection) => {
+                            return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
+                        }
+                        _ => return Err(ProbabilityDocumentError::Malformed),
+                    };
+                    activation_values.insert(key, value);
+                }
+                let objective = match bound {
+                    Bound::AtLeast(_) => ProbabilityObjective::Minimum,
+                    Bound::AtMost(_) => ProbabilityObjective::Maximum,
+                };
+                let value = super::timed::check_window_reset(
+                    prefix_graph,
+                    &activation_values,
+                    root.reset.value.as_ref(),
+                    &root.reset.values,
+                    &root.reset.policy,
+                    &root.reset.ranking,
+                    objective,
+                    &mut meter,
+                    cancel,
+                )?;
+                if value.is_some() {
+                    any_activated = true;
+                }
+                if let Some(value) = &value {
+                    if enforce_bound && !meets(bound, value) {
+                        return Ok(reject(
+                            ProbabilityCertificateRule::ThresholdMissed,
+                            ProbabilityCertificateLocus::ProductState(root.initial.clone()),
+                        ));
+                    }
+                    let worse = match (&least, bound) {
+                        (None, _) => true,
+                        (Some(known), Bound::AtLeast(_)) => value < known,
+                        (Some(known), Bound::AtMost(_)) => value > known,
+                    };
+                    if worse {
+                        least = Some(value.clone());
+                    }
+                }
+                coverage.push((initial_index, value));
+                bindings.push(over_reference.cloned());
+                instance_values.push(Some(reference.clone()));
+            }
+        }
+    }
+    if !by_identity.is_empty() {
+        return Ok(reject(
+            ProbabilityCertificateRule::Malformed,
+            ProbabilityCertificateLocus::Member("roots"),
+        ));
+    }
+    let side = match bound {
+        Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
+        Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
+    };
+    let Some(value) = least else {
+        if any_activated {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
+        return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
+            ProbabilityValueFreeAcceptance {
+                document: bytes.into(),
+                side,
+            },
+        ));
+    };
+    Ok(ExactProbabilityCertificateCheck::Accepted(
+        ExactProbabilityAcceptance {
+            initial_values: Some(CheckedInitialValues {
+                values: coverage,
+                bindings,
+                instances: instance_values,
+            }),
+            bound: None,
+            policy: Vec::new(),
+            value,
+            side,
+            certificate: ExactProbabilityCertificate { values: Vec::new() },
             document: Some(bytes.into()),
         },
     ))
@@ -4395,5 +5724,153 @@ mod tests {
         )
         .expect("independent positive minimum post check")
         .is_none());
+    }
+}
+#[cfg(test)]
+mod window_root_tests {
+    use super::*;
+    use filament_exact::{
+        EffectiveId, Integer, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment, Rational,
+        UniverseId,
+    };
+    use ix_trace_rs::trace;
+
+    fn key(tag: u8) -> ProbabilityProductKey {
+        ProbabilityProductKey::from_canonical_bytes(vec![tag])
+    }
+
+    fn value(numerator: i64, denominator: i64) -> Rational {
+        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    }
+
+    fn instance(name: &str) -> ObjectReference {
+        ObjectReference::new(
+            UniverseId::new(
+                NodeKey::new("test/timed", vec![PathSegment::Text("Call".into())], 0).unwrap(),
+            ),
+            EffectiveId::new(None, OriginalDeclarationKey::new("test/timed", "Call")),
+            ObjectId::new(name).unwrap(),
+        )
+    }
+
+    fn root(instance: ObjectReference, result: Rational) -> OnEachWindowRoot {
+        OnEachWindowRoot {
+            initial_index: 0,
+            initial: key(0),
+            over: None,
+            instance,
+            activations: Vec::new(),
+            reset: OnEachWindowReset {
+                value: Some(result.clone()),
+                values: vec![ExactProbabilityValue {
+                    state: key(1),
+                    value: result,
+                }],
+                policy: Vec::new(),
+                ranking: Vec::new(),
+            },
+        }
+    }
+
+    #[trace("TC-709", "FR-204-AC-57")]
+    #[test]
+    fn timed_window_roots_keep_distinct_instance_values_through_wire_and_checker_mapping() {
+        let identity = ObligationIdentity::new(
+            NodeKey::new("test/timed", vec![PathSegment::Text("Probe".into())], 0).unwrap(),
+            None,
+            0,
+        );
+        let document = OnEachWindowDocument {
+            identity: identity.clone(),
+            roots: vec![
+                root(instance("c"), value(1, 4)),
+                root(instance("d"), value(3, 4)),
+            ],
+        };
+        let cancel = Cancel::new();
+        let bytes = write_on_each_window_document(
+            &document,
+            ProbabilityDocumentLimits {
+                bytes: 1_000_000,
+                storage_bytes: 8_000_000,
+                states: 100,
+                edges: 100,
+                scalar_bits: 128,
+                accounting: crate::AccountingLimits::default().0,
+            },
+            &cancel,
+        )
+        .unwrap();
+        let wire: WireOnEachWindow = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(identity_of(wire.identity).unwrap(), identity);
+        let wire_values = wire
+            .roots
+            .iter()
+            .map(|root| {
+                (
+                    root.instance.clone(),
+                    root.reset.value.as_ref().map(|ratio| {
+                        (
+                            ratio.numerator.parse::<i64>().unwrap(),
+                            ratio.denominator.parse::<i64>().unwrap(),
+                        )
+                    }),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let c = fsl_eval::simulation::model::reference_canonical_text(&instance("c")).unwrap();
+        let d = fsl_eval::simulation::model::reference_canonical_text(&instance("d")).unwrap();
+        assert_eq!(wire_values[&c], Some((1, 4)));
+        assert_eq!(wire_values[&d], Some((3, 4)));
+
+        let decoded = |name: &str, result: Rational| {
+            let reference = instance(name);
+            DecodedWindowRoot {
+                initial_index: 0,
+                initial: key(0),
+                over: None,
+                instance: fsl_eval::simulation::model::reference_canonical_text(&reference)
+                    .unwrap(),
+                activations: BTreeMap::new(),
+                reset: DecodedWindowReset {
+                    value: Some(result.clone()),
+                    values: vec![ExactProbabilityValue {
+                        state: key(1),
+                        value: result,
+                    }],
+                    policy: BTreeMap::new(),
+                    ranking: BTreeMap::new(),
+                },
+            }
+        };
+        let mapped =
+            map_window_roots(vec![decoded("c", value(1, 4)), decoded("d", value(3, 4))]).unwrap();
+        assert_eq!(mapped.len(), 2);
+        assert_eq!(mapped[&(0, None, c)].reset.value, Some(value(1, 4)));
+        assert_eq!(mapped[&(0, None, d)].reset.value, Some(value(3, 4)));
+    }
+
+    #[trace("TC-709", "FR-204-AC-57")]
+    #[test]
+    fn timed_window_root_mapping_rejects_duplicate_instance_identity() {
+        let instance_c = instance("c");
+        let c = fsl_eval::simulation::model::reference_canonical_text(&instance_c).unwrap();
+        let decoded = |result: Rational| DecodedWindowRoot {
+            initial_index: 0,
+            initial: key(0),
+            over: None,
+            instance: c.clone(),
+            activations: BTreeMap::new(),
+            reset: DecodedWindowReset {
+                value: Some(result.clone()),
+                values: vec![ExactProbabilityValue {
+                    state: key(1),
+                    value: result,
+                }],
+                policy: BTreeMap::new(),
+                ranking: BTreeMap::new(),
+            },
+        };
+        assert!(map_window_roots(vec![decoded(value(1, 4)), decoded(value(3, 4))]).is_err());
     }
 }

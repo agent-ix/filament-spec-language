@@ -4,10 +4,55 @@
 use super::*;
 use filament_checked::node::{Arithmetic, NodeKind};
 use filament_contract_model::{
-    CheckedBodyLocationOrigin, CheckedKeyOrdinal, CheckedPackageReadLimits, CheckedPackageV2,
-    CheckedPackageV2BudgetedReadResult, NativeJoinBudget,
+    with_native_budget_observer, CheckedBodyLocationOrigin, CheckedKeyOrdinal,
+    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2BudgetedReadResult,
+    NativeBudgetEvent, NativeBudgetResource, NativeJoinBudget, NativeJoinLocusSource,
+    PackageReadStage,
 };
 use filament_semantic_value::location::ExpressionLocation;
+use std::cell::Cell;
+
+const READ_STAGES: [(PackageReadStage, &str); 17] = [
+    (PackageReadStage::Envelope, "envelope"),
+    (PackageReadStage::Canonical, "canonical"),
+    (PackageReadStage::WireDecode, "wire_decode"),
+    (PackageReadStage::WireChecks, "wire_checks"),
+    (PackageReadStage::NodeIndex, "node_index"),
+    (PackageReadStage::Lock, "lock"),
+    (PackageReadStage::ModelDocument, "model_document"),
+    (PackageReadStage::Graph, "graph"),
+    (PackageReadStage::SourceMap, "source_map"),
+    (PackageReadStage::Equivalence, "equivalence"),
+    (PackageReadStage::Extension, "extension"),
+    (PackageReadStage::Capabilities, "capabilities"),
+    (PackageReadStage::Diagnostics, "diagnostics"),
+    (PackageReadStage::OperationEffects, "operation_effects"),
+    (PackageReadStage::OperationBodies, "operation_bodies"),
+    (PackageReadStage::CheckedTermData, "checked_term_data"),
+    (PackageReadStage::Retained, "retained"),
+];
+
+thread_local! {
+    static READ_STAGE_CHARGES: Cell<[u64; 17]> = const { Cell::new([0; 17]) };
+}
+
+/// The observer records admitted heap-storage requests without allocating.
+fn observe_read_storage(event: NativeBudgetEvent) {
+    if event.resource != NativeBudgetResource::ReadStorage || !event.admitted {
+        return;
+    }
+    let Some(NativeJoinLocusSource::PackageRead(stage, _)) = event.locus.map(|locus| locus.source)
+    else {
+        return;
+    };
+    let index = stage as usize;
+    READ_STAGE_CHARGES.with(|charges| {
+        let mut current = charges.get();
+        current[index] =
+            current[index].saturating_add(u64::try_from(event.amount).unwrap_or(u64::MAX));
+        charges.set(current);
+    });
+}
 
 #[derive(Clone, Copy, Debug)]
 enum Family {
@@ -99,6 +144,27 @@ fn checked_family(family: Family, count: usize) -> (String, CheckedPackage) {
     (text, CheckedPackage::link(graph))
 }
 
+/// Resident and high-water resident set size, printed at a named stage when
+/// `QSL_2894_RSS` is set.
+fn rss(family: Family, count: usize, stage: &str) {
+    if std::env::var_os("QSL_2894_RSS").is_none() {
+        return;
+    }
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let kib = |key: &str| {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .map_or("?", |rest| rest.trim().trim_end_matches(" kB").trim())
+            .to_owned()
+    };
+    eprintln!(
+        "RSS family={family:?} count={count} stage={stage} vm_rss_kb={} vm_hwm_kb={}",
+        kib("VmRSS:"),
+        kib("VmHWM:")
+    );
+}
+
 fn qualify(family: Family, count: usize, require_default_denial: bool) {
     let (text, package) = checked_family(family, count);
     let body = package.graph().function_state(0).unwrap().body.body();
@@ -177,6 +243,7 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
         limits.storage,
         limits.locations
     );
+    rss(family, count, "checked");
     let emission = crate::emit::emit_checked(&package, crate::EmitLimits::new(limits.bytes))
         .unwrap_or_else(|failure| {
             panic!("{family:?}: emission failed with code {:?}", failure.code())
@@ -184,6 +251,64 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
     let actual_bytes = emission.package().bytes().len();
     assert!(u64::try_from(actual_bytes).unwrap() <= limits.bytes);
     eprintln!("EMITTED family={family:?} bytes={actual_bytes}");
+    rss(family, count, "emitted");
+    if require_default_denial {
+        const DEFAULT: u64 = 16_777_216;
+        let failure = match crate::emit::emit_checked(&package, crate::EmitLimits::new(DEFAULT)) {
+            Err(failure) => failure,
+            Ok(_) => panic!("{family:?}: published default unexpectedly emitted"),
+        };
+        let EmitRefusal::OutputLimit(limit) = failure else {
+            panic!("{family:?}: expected OutputLimit")
+        };
+        assert_eq!(limit.setting(), fsl_foundation::Setting::EmitOutputBytes);
+        assert_eq!(limit.configured_bound(), DEFAULT);
+        assert_eq!(limit.actual(), u128::from(DEFAULT) + 1);
+        eprintln!(
+            "DEFAULT_DENIAL family={family:?} configured={DEFAULT} first_unpaid={}",
+            limit.actual()
+        );
+    }
+    let mut previous: Option<&ExpressionLocation> = None;
+    for term in &terms {
+        let location = term.location();
+        // Prove the checker's full path by induction over shared persistent
+        // ancestors, without expanding all checked paths. The cursor equality
+        // after the read compares the entire current path.
+        match family {
+            Family::Sum => {
+                if let Some(previous) = previous {
+                    assert!(location.parent().unwrap().shares_chain_with(previous));
+                    assert_eq!(location.last_index(), Some(0));
+                } else {
+                    assert_eq!(location.depth(), 0);
+                }
+            }
+            Family::Lets => {
+                let parent = location.parent().unwrap();
+                assert_eq!(location.last_index(), Some(0));
+                if let Some(previous) = previous {
+                    assert_eq!(parent.last_index(), Some(1));
+                    assert!(parent
+                        .parent()
+                        .unwrap()
+                        .shares_chain_with(&previous.parent().unwrap()));
+                } else {
+                    assert_eq!(parent.depth(), 0);
+                }
+            }
+        }
+        previous = Some(location);
+    }
+    // Only the wire bytes and the evidence outlive the checked graph, its
+    // terms and the emission, so the strict read below does not stack its
+    // working set on them.
+    let wire = emission.package().clone();
+    let evidence = emission.evidence().clone();
+    drop(terms);
+    drop(emission);
+    drop(package);
+    rss(family, count, "released");
     let mut budget = NativeJoinBudget::new(limits.read_work, limits.storage)
         .with_read_storage_limit(limits.storage);
     let read_limits = CheckedPackageReadLimits {
@@ -194,33 +319,31 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
         diagnostics: limits.shape + 4096,
         work: limits.read_work,
     };
-    let admitted = match CheckedPackageV2::read_with_budget(
-        emission.package().bytes(),
-        read_limits,
-        emission.evidence(),
-        &mut budget,
-    ) {
-        CheckedPackageV2BudgetedReadResult::Admitted(package) => package,
-        CheckedPackageV2BudgetedReadResult::Refused(refusal) => panic!(
-            "{family:?}: strict read refused code={:?} cause={:?}",
-            refusal.code, refusal.cause
-        ),
-        CheckedPackageV2BudgetedReadResult::Incomplete(failure) => {
-            panic!("{family:?}: strict read incomplete {failure:?}")
-        }
-        CheckedPackageV2BudgetedReadResult::BudgetIncomplete(failure) => {
-            panic!("{family:?}: strict read budget {failure:?}")
-        }
-        CheckedPackageV2BudgetedReadResult::Exhausted(failure) => {
-            panic!("{family:?}: strict read exhausted {failure:?}")
-        }
-        CheckedPackageV2BudgetedReadResult::CatalogUnavailable(_) => {
-            panic!("{family:?}: catalog unavailable")
-        }
-        CheckedPackageV2BudgetedReadResult::HostAllocationFailed(failure) => {
-            panic!("{family:?}: host allocation failed {failure:?}")
-        }
-    };
+    rss(family, count, "before-read");
+    let admitted =
+        match CheckedPackageV2::read_with_budget(wire.bytes(), read_limits, &evidence, &mut budget)
+        {
+            CheckedPackageV2BudgetedReadResult::Admitted(package) => package,
+            CheckedPackageV2BudgetedReadResult::Refused(refusal) => panic!(
+                "{family:?}: strict read refused code={:?} cause={:?}",
+                refusal.code, refusal.cause
+            ),
+            CheckedPackageV2BudgetedReadResult::Incomplete(failure) => {
+                panic!("{family:?}: strict read incomplete {failure:?}")
+            }
+            CheckedPackageV2BudgetedReadResult::BudgetIncomplete(failure) => {
+                panic!("{family:?}: strict read budget {failure:?}")
+            }
+            CheckedPackageV2BudgetedReadResult::Exhausted(failure) => {
+                panic!("{family:?}: strict read exhausted {failure:?}")
+            }
+            CheckedPackageV2BudgetedReadResult::CatalogUnavailable(_) => {
+                panic!("{family:?}: catalog unavailable")
+            }
+            CheckedPackageV2BudgetedReadResult::HostAllocationFailed(failure) => {
+                panic!("{family:?}: host allocation failed {failure:?}")
+            }
+        };
     let charged = budget.consumed();
     let read_storage = budget.read_storage_consumed();
     assert!(charged.work <= limits.read_work && charged.storage <= limits.storage);
@@ -249,42 +372,24 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
         }
     );
     assert_eq!(*index, 0);
+    rss(family, count, "read");
     let mut cursor = admitted.body_locations(function, limits.locations).unwrap();
     let mut expected = Vec::with_capacity(count);
-    let mut previous: Option<&ExpressionLocation> = None;
-    for (visit, term) in terms.iter().enumerate() {
-        let location = term.location();
-        // Prove the checker's full path by induction over shared persistent
-        // ancestors, without expanding all checked paths. Cursor equality below
-        // compares the entire current path, not merely its last component.
+    for visit in 0..count {
         match family {
             Family::Sum => {
-                if let Some(previous) = previous {
-                    assert!(location.parent().unwrap().shares_chain_with(previous));
-                    assert_eq!(location.last_index(), Some(0));
+                if visit > 0 {
                     expected.push(CheckedKeyOrdinal::Safe(0));
-                } else {
-                    assert_eq!(location.depth(), 0);
                 }
             }
             Family::Lets => {
-                let parent = location.parent().unwrap();
-                assert_eq!(location.last_index(), Some(0));
-                if let Some(previous) = previous {
-                    assert_eq!(parent.last_index(), Some(1));
-                    assert!(parent
-                        .parent()
-                        .unwrap()
-                        .shares_chain_with(&previous.parent().unwrap()));
+                if visit > 0 {
                     expected.pop();
                     expected.push(CheckedKeyOrdinal::Safe(1));
-                } else {
-                    assert_eq!(parent.depth(), 0);
                 }
                 expected.push(CheckedKeyOrdinal::Safe(0));
             }
         }
-        previous = Some(location);
         let view = cursor
             .next_location()
             .unwrap()
@@ -306,32 +411,13 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
     assert!(cursor.next_location().unwrap().is_none());
     let location_work = cursor.work_consumed();
     assert!(location_work <= limits.locations);
+    rss(family, count, "walked");
     eprintln!(
         "MEASURED family={family:?} count={count} bytes={actual_bytes} rows={} relative_entries={entries} strict_work={} strict_read_storage={read_storage} logical_storage={} location_work={location_work}",
         rows.len(),
         charged.work,
         charged.storage
     );
-    drop(cursor);
-    drop(admitted);
-    drop(emission);
-    if require_default_denial {
-        const DEFAULT: u64 = 16_777_216;
-        let failure = match crate::emit::emit_checked(&package, crate::EmitLimits::new(DEFAULT)) {
-            Err(failure) => failure,
-            Ok(_) => panic!("{family:?}: published default unexpectedly emitted"),
-        };
-        let EmitRefusal::OutputLimit(limit) = failure else {
-            panic!("{family:?}: expected OutputLimit")
-        };
-        assert_eq!(limit.setting(), fsl_foundation::Setting::EmitOutputBytes);
-        assert_eq!(limit.configured_bound(), DEFAULT);
-        assert_eq!(limit.actual(), u128::from(DEFAULT) + 1);
-        eprintln!(
-            "DEFAULT_DENIAL family={family:?} configured={DEFAULT} first_unpaid={}",
-            limit.actual()
-        );
-    }
 }
 
 fn on_small_stack(count: usize, default_denial: bool) {
@@ -402,8 +488,9 @@ fn row_preflight_names_the_first_unpaid_byte_and_legacy_whole_path_refuses() {
 #[trace("FR-531-AC-41", "TC-3133", "FSpec-FR-322-AC-510")]
 #[trace("TC-738", "FR-264-AC-8")]
 #[test]
-#[ignore = "QSL-2894: two 100,000-step families exceed the 12 GB queue watchdog (14.3 GB peak, 10m11s wall, killed); run this exact test in its named lane"]
+#[ignore = "QSL-2809: make explicit-limit-qualification runs the large 100,000-step wire/native qualification explicitly"]
 fn two_100000_step_families_measure_complete_wire_and_native_work() {
+    let _heavy = crate::heavy_test::heavy_test();
     on_small_stack(100_000, true);
 }
 
@@ -417,6 +504,13 @@ struct EmitHeap {
     retained: u64,
     total: u64,
     wire: u64,
+}
+
+#[derive(Debug)]
+struct ReadHeap {
+    peak: u64,
+    wire: u64,
+    stage_charges: [u64; 17],
 }
 
 fn emit_heap(family: Family, count: usize) -> EmitHeap {
@@ -447,20 +541,93 @@ fn emit_heap(family: Family, count: usize) -> EmitHeap {
         .unwrap()
 }
 
+fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHeap {
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || {
+            let (text, package) = checked_family(family, count);
+            let body = package.graph().function_state(0).unwrap().body.body();
+            let mut pending = vec![body.root()];
+            let mut body_nodes = 0;
+            let mut edges = 0;
+            while let Some(node) = pending.pop() {
+                body_nodes += 1;
+                let children = node.children();
+                edges += children.len();
+                pending.extend(children);
+            }
+            let limits = ceilings(
+                text.len(),
+                body_nodes,
+                package.graph().semantic_graph().nodes().count(),
+                edges,
+            );
+            let emission =
+                crate::emit::emit_checked(&package, crate::EmitLimits::new(limits.bytes))
+                    .unwrap_or_else(|failure| {
+                        panic!("{family:?}: emission failed with code {:?}", failure.code())
+                    });
+            let wire = emission.package().clone();
+            let evidence = emission.evidence().clone();
+            let read_limits = CheckedPackageReadLimits {
+                bytes: limits.bytes,
+                nodes: limits.shape * 32 + 4096,
+                edges: limits.shape * 64 + 4096,
+                occurrences: limits.shape * 64 + 4096,
+                diagnostics: limits.shape + 4096,
+                work: limits.read_work,
+            };
+            let mut budget = NativeJoinBudget::new(limits.read_work, limits.storage)
+                .with_read_storage_limit(limits.storage);
+            let mut admitted = None;
+            READ_STAGE_CHARGES.with(|charges| charges.set([0; 17]));
+            let measured = allocation_counter::measure(|| {
+                std::hint::black_box((&text, &package, &emission, &wire, &evidence));
+                admitted = Some(with_native_budget_observer(observe_read_storage, || {
+                    match CheckedPackageV2::read_with_budget(
+                        wire.bytes(),
+                        read_limits,
+                        &evidence,
+                        &mut budget,
+                    ) {
+                        CheckedPackageV2BudgetedReadResult::Admitted(package) => package,
+                        other => panic!("{family:?}: strict read did not admit: {other:?}"),
+                    }
+                }));
+            });
+            let result = admitted.expect("strict read result is captured");
+            assert_eq!(
+                result.checked_term_data().unwrap().body_locations.len(),
+                count,
+                "strict read retains one location row per step"
+            );
+            ReadHeap {
+                peak: measured.bytes_max / u64::try_from(count).unwrap(),
+                wire: u64::try_from(wire.bytes().len()).unwrap() / u64::try_from(count).unwrap(),
+                stage_charges: READ_STAGE_CHARGES.with(Cell::get),
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap_or_else(|_| panic!("{family:?}: retained-object read failed"))
+}
+
 /// QSL-2894: emitting a deep chain holds a bounded heap per step, allocates
 /// a bounded number of bytes per step, and returns an emission (which the
 /// package remembers) that holds the bytes and the source map but not the
-/// typed nodes. Each ceiling is the value measured at 5,000 steps with about
-/// 12% headroom (Sum: live peak 53.8 KB, retained 8.8 KB, allocated 337 KB;
-/// Lets: 77.3 KB, 14.5 KB, 580 KB per step). Doubling the chain must not
-/// raise the bytes allocated per step beyond 10%, which a per-node rebuild
-/// of a growing prefix would.
+/// typed nodes. The live-peak and retained ceilings are the values measured
+/// at 5,000 steps with about 12% headroom (Sum: live peak 34.5 KB, retained
+/// 7.1 KB; Lets: 62.3 KB, 14.2 KB per step). A live peak over them means the
+/// final encode holds typed bodies again, or the source map an ordered tree
+/// per node. Doubling the chain must not raise the bytes allocated per step
+/// beyond 10%, which a per-node rebuild of a growing prefix would.
+#[trace("NFR-141-AC-29")]
 #[test]
 fn deep_chain_emission_heap_and_allocation_per_step_are_bounded() {
     // (family, live peak, retained, allocated) in bytes per step.
     for (family, peak, retained, total) in [
-        (Family::Sum, 60_000, 10_500, 375_000),
-        (Family::Lets, 86_000, 17_000, 640_000),
+        (Family::Sum, 38_600, 7_900, 375_000),
+        (Family::Lets, 69_800, 15_900, 640_000),
     ] {
         let single = emit_heap(family, 2_500);
         let double = emit_heap(family, 5_000);
@@ -484,6 +651,61 @@ fn deep_chain_emission_heap_and_allocation_per_step_are_bounded() {
                 "{family:?}: the emission holds no more than the bytes and the source map {measured:?}"
             );
         }
+        assert!(
+            double.total * 10 <= single.total * 11,
+            "{family:?}: allocation per step grows with the chain: {single:?} then {double:?}"
+        );
+    }
+}
+
+#[trace("NFR-141-AC-28")]
+#[test]
+fn deep_chain_strict_read_heap_per_step_is_bounded_with_fsl_objects_live() {
+    let cases = [
+        (Family::Sum, 2_500),
+        (Family::Sum, 5_000),
+        (Family::Lets, 2_500),
+        (Family::Lets, 5_000),
+    ];
+    let measurements = cases.map(|(family, count)| {
+        (
+            family,
+            count,
+            read_heap_while_fsl_objects_are_live(family, count),
+        )
+    });
+    for (family, count, measured) in &measurements {
+        eprintln!("READ_HEAP family={family:?} count={count} measured={measured:?}");
+        for ((_, name), charged) in READ_STAGES.iter().zip(measured.stage_charges) {
+            if charged > 0 {
+                eprintln!(
+                    "  stage={name} charged_per_step={}",
+                    charged / u64::try_from(*count).unwrap()
+                );
+            }
+        }
+    }
+    for (family, _count, measured) in measurements {
+        assert!(
+            measured.peak > 0 && measured.wire > 0,
+            "{family:?}: the allocation counter observed the strict read {measured:?}"
+        );
+        assert!(
+            measured.peak * 2 <= measured.wire * 15,
+            "{family:?}: retained-object strict-read peak exceeds 7.5 wire bytes per step: {measured:?}"
+        );
+    }
+}
+
+/// Emitting a deep chain allocates a number of bytes per step that does not
+/// grow with the chain: from 5,000 to 10,000 steps it rises by at most 10%,
+/// which an index or walk over the nested operand ids that compares them down
+/// the shared chain (quadratic in the depth) would exceed.
+#[test]
+fn deep_chain_emission_allocation_per_step_holds_from_5000_to_10000_steps() {
+    for family in [Family::Sum, Family::Lets] {
+        let single = emit_heap(family, 5_000);
+        let double = emit_heap(family, 10_000);
         assert!(
             double.total * 10 <= single.total * 11,
             "{family:?}: allocation per step grows with the chain: {single:?} then {double:?}"

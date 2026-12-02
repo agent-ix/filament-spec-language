@@ -3,9 +3,14 @@
 
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{Cancel, CancelCause};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_analyze::analyze::{
+    acyclic_model_graph, acyclic_model_graph_with_identity,
+    admit_cyclic_eventual_subject_with_identity, claim_binding,
+};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::{IdentityLimits, Setting};
+use fsl_foundation::Setting;
 use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimits};
 use ix_trace_rs::trace;
 
@@ -40,10 +45,9 @@ fn admit(
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    fsl_replay::admit_cyclic_eventual_certificate_subject_with_identity(
+    admit_cyclic_eventual_subject_with_identity(
         system,
-        world.package.graph().probabilistic_model().claims(),
-        &fsl_replay::probabilistic_claim_identity(world.claim("Growth")).unwrap(),
+        world.claim("Growth"),
         limits,
         cancel,
         identity,
@@ -107,11 +111,17 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
         .unwrap_err(),
         0,
     );
-    let raw = system.state_key(&system.initial()[0]).unwrap().0;
+    let raw = system
+        .state_key(
+            &system.initial()[0],
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
     let bound = u64::try_from(raw.len()).unwrap();
     let native = fsl_replay::ExactProbLimits::default();
     identity_error(
-        fsl_replay::admit_acyclic_probabilistic_refutation_subject_with_identity(
+        acyclic_model_graph_with_identity(
             &system,
             &native,
             &cancel,
@@ -120,7 +130,7 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
         .unwrap_err(),
         bound,
     );
-    let binding = fsl_replay::claim_binding(&system, world.claim("Growth"))
+    let binding = claim_binding(&system, world.claim("Growth"))
         .unwrap()
         .unwrap();
     let full =
@@ -184,12 +194,7 @@ fn real_owner_route_preserves_cumulative_stops_and_mid_operation_cancellation() 
         admit(&world, &system, limits(), IdentityLimits::default(), cancel)
     });
     assert_mid_operation_cancellation(|cancel| {
-        fsl_replay::admit_acyclic_probabilistic_refutation_subject(
-            &system,
-            &fsl_replay::ExactProbLimits::default(),
-            cancel,
-        )
-        .map(|_| ())
+        acyclic_model_graph(&system, &fsl_replay::ExactProbLimits::default(), cancel).map(|_| ())
     });
     let mut storage = limits();
     storage.storage_bytes = 0;
@@ -231,7 +236,7 @@ fn real_owner_route_preserves_cumulative_stops_and_mid_operation_cancellation() 
                 &cancel,
             )
             .unwrap();
-        let binding = fsl_replay::claim_binding(&system, world.claim("Growth"))
+        let binding = claim_binding(&system, world.claim("Growth"))
             .unwrap()
             .unwrap();
         fsl_replay::ProbabilityProductKey::for_model_state_with_budget(

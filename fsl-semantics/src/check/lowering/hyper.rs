@@ -17,18 +17,19 @@
 //! When the clause has no object-parameter slots, its temporal wrapper is
 //! anchored to the first selected model root.
 
+use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use std::collections::BTreeMap;
 
 use filament_checked::node::NodeKind;
 use filament_exact::{Identifier, NodeKey, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
-use ix_trace_rs::string_edge;
+use ix_trace_rs::{implements, string_edge};
 
-use super::temporal::{FormulaCondition, FormulaInput, stage_fault};
+use super::temporal::{stage_fault, FormulaCondition, FormulaInput};
 use super::{Binder, Binders, Lowering};
 use crate::check::abstraction::{AbstractionKey, CheckedAbstractionRelation};
 use crate::check::family::OccurrenceRole;
-use crate::check::hyper_clause::lowering::{Site, hyper_location};
+use crate::check::hyper_clause::lowering::{hyper_location, Site};
 use crate::check::hyper_clause::{
     CheckedFiniteHyperClause, CheckedHyperClause, CheckedModelRelation, MatchPart,
 };
@@ -36,8 +37,10 @@ use crate::check::node_key::{
     AggregateTerm, Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm,
     MemberTerm, NodeRef, NodeTag, Operation, OperationLaw, Operator, Owner, TupleMember, TupleTerm,
 };
-use crate::check::refusal::CheckRefusal;
+use crate::check::refusal::SemanticCheckRefusal;
 use crate::value::member::FairnessTarget;
+
+type CapturedConjuncts = (GroupTerm, Vec<(UseSlot, Option<usize>)>);
 
 /// One checked hyper clause over `behaviours`, as lowering reads it.
 pub(crate) struct HyperClauseInput<'a> {
@@ -107,10 +110,11 @@ pub(crate) struct LoweredStepRelation {
 
 impl Lowering<'_> {
     /// Lower and key a checked FR-898 finite trace-set clause.
+    #[implements("FR-531-AC-65")]
     pub(crate) fn finite_hyper_clause(
         &mut self,
         input: &FiniteHyperClauseInput<'_>,
-    ) -> Result<LoweredFiniteHyperClause, CheckRefusal> {
+    ) -> Result<LoweredFiniteHyperClause, SemanticCheckRefusal> {
         let clause = input.clause;
         let claim = hyper_location(input.index, Site::Claim);
         let boolean = self.type_node(&ValueType::Boolean, &claim)?;
@@ -148,7 +152,9 @@ impl Lowering<'_> {
             });
         }
         let mut binders = Binders::new(&body_slot_names, &scope);
-        let body = self.expression(clause.typed_body().root(), &mut binders)?;
+        let body = self.captured_expression(clause.typed_body().root(), &mut binders)?;
+        let body_capture = body.edge;
+        let body = body.term;
 
         let mut quantifiers = Vec::with_capacity(clause.quantifiers().len());
         for quantifier in clause.quantifiers() {
@@ -194,7 +200,14 @@ impl Lowering<'_> {
                 clause.profile(),
             ),
         )?;
-        self.record(key.clone(), OccurrenceRole::Claim, claim);
+        let claim_record =
+            self.selected_record(key.clone().into(), OccurrenceRole::Claim, &claim)?;
+        self.capture_owner(
+            claim_record,
+            vec![(UseSlot::HyperBody, body_capture)],
+            None,
+            &claim,
+        )?;
         Ok(LoweredFiniteHyperClause { key })
     }
 
@@ -204,7 +217,7 @@ impl Lowering<'_> {
     pub(crate) fn step_relation(
         &mut self,
         input: &StepRelationInput<'_>,
-    ) -> Result<LoweredStepRelation, CheckRefusal> {
+    ) -> Result<LoweredStepRelation, SemanticCheckRefusal> {
         let relation = input.relation;
         if input.anchors.len() != relation.executions().len() {
             return Err(stage_fault(
@@ -280,14 +293,14 @@ impl Lowering<'_> {
                     continue;
                 }
                 match form.kind {
-                    fsl_forms::StateClauseKind::Precondition => {
+                    filament_semantic_value::temporal::StateClauseKind::Precondition => {
                         preconditions.push(node.key.clone())
                     }
-                    fsl_forms::StateClauseKind::Postcondition => {
+                    filament_semantic_value::temporal::StateClauseKind::Postcondition => {
                         postconditions.push(node.key.clone())
                     }
-                    fsl_forms::StateClauseKind::Invariant
-                    | fsl_forms::StateClauseKind::Constraint => {}
+                    filament_semantic_value::temporal::StateClauseKind::Invariant
+                    | filament_semantic_value::temporal::StateClauseKind::Constraint => {}
                 }
             }
             preconditions.sort();
@@ -329,7 +342,7 @@ impl Lowering<'_> {
             let mut invariants = Vec::new();
             for (form, node) in input.state_forms.iter().zip(input.state_nodes) {
                 let Some(node) = node else { continue };
-                if form.kind != fsl_forms::StateClauseKind::Invariant {
+                if form.kind != filament_semantic_value::temporal::StateClauseKind::Invariant {
                     continue;
                 }
                 // The actual lowered invariant anchor is a model-owned
@@ -419,7 +432,7 @@ impl Lowering<'_> {
                     LeafTerm::reference(model.clone()),
                 )))
             })
-            .collect::<Result<Vec<_>, CheckRefusal>>()?;
+            .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
         let declaration = Identifier::new(relation.name().to_owned())
             .map_err(|_| stage_fault(&claim, "step-relation-name-is-identifier"))?;
         let body = BodyTerm::aggregate(vec![
@@ -452,10 +465,11 @@ impl Lowering<'_> {
     /// Lower and key the hyper clause `input`, recording its one `claim`
     /// occurrence at its declared name and the body wrapper's at
     /// `hyper <c> body`.
+    #[implements("FR-531-AC-65")]
     pub(crate) fn hyper_clause(
         &mut self,
         input: &HyperClauseInput<'_>,
-    ) -> Result<LoweredHyperClause, CheckRefusal> {
+    ) -> Result<LoweredHyperClause, SemanticCheckRefusal> {
         let clause = input.clause;
         let at = |site| hyper_location(input.index, site);
         let claim = at(Site::Claim);
@@ -488,8 +502,7 @@ impl Lowering<'_> {
         let mut scope: Vec<Binder> = Vec::with_capacity(named.len());
         for (level, (name, slot_index, parameter_index, site)) in named.into_iter().enumerate() {
             let object = clause
-                .parameter_objects()
-                .get(parameter_index)
+                .parameter_object_type(parameter_index)
                 .ok_or_else(|| stage_fault(&site, "slot-parameter-has-an-object"))?;
             let semantic_type =
                 self.binder_type(&ValueType::Reference(object.clone()), None, &site)?;
@@ -522,7 +535,7 @@ impl Lowering<'_> {
             })
             .collect();
         let wrapper_at = at(Site::Body);
-        let formula = self.temporal_formula(
+        let (formula, _, formula_capture) = self.captured_temporal_formula_nodes(
             &FormulaInput {
                 formula: clause.body(),
                 node_site: &|node| hyper_location(input.index, Site::Node(node)),
@@ -571,15 +584,15 @@ impl Lowering<'_> {
         let domain = self.text_literal("behaviours", &claim)?;
         let subjects = self.subjects(clause, input.subject_roots, &claim)?;
         let mut parameters = Vec::with_capacity(clause.parameters().len());
-        for (parameter, object) in clause.parameters().iter().zip(clause.parameter_objects()) {
-            let node = self.object_node(object.clone(), &claim)?;
+        for parameter in clause.parameters() {
+            let node = self.object_node(parameter.object.clone(), &claim)?;
             parameters.push(GroupMember::Binding(Binding::new(
                 parameter.name.clone(),
                 LeafTerm::reference(node),
             )));
         }
         let quantifiers = self.quantifiers(input, &boolean, &claim)?;
-        let conjuncts = self.conjuncts(input)?;
+        let (conjuncts, match_captures) = self.conjuncts(input)?;
         let align_skip = GroupTerm::references(input.align_skip.iter().cloned());
         let key = self.insert(
             &claim,
@@ -600,7 +613,9 @@ impl Lowering<'_> {
                 MemberTerm::bound("body", LeafTerm::reference(wrapper)),
             ]),
         )?;
-        self.record(key.clone(), OccurrenceRole::Claim, claim);
+        let claim_record =
+            self.selected_record(key.clone().into(), OccurrenceRole::Claim, &claim)?;
+        self.capture_owner(claim_record, match_captures, Some(formula_capture), &claim)?;
         Ok(LoweredHyperClause { key })
     }
 
@@ -612,7 +627,7 @@ impl Lowering<'_> {
         clause: &CheckedHyperClause,
         roots: &[NodeKey],
         claim: &Location,
-    ) -> Result<GroupTerm, CheckRefusal> {
+    ) -> Result<GroupTerm, SemanticCheckRefusal> {
         if roots.len() != clause.aliases().len() {
             return Err(stage_fault(claim, "alias-selects-a-model-root"));
         }
@@ -635,7 +650,7 @@ impl Lowering<'_> {
         input: &HyperClauseInput<'_>,
         boolean: &NodeKey,
         claim: &Location,
-    ) -> Result<TupleTerm, CheckRefusal> {
+    ) -> Result<TupleTerm, SemanticCheckRefusal> {
         let clause = input.clause;
         let mut members = Vec::new();
         for (position, quantifier) in clause.quantifiers().iter().enumerate() {
@@ -674,9 +689,14 @@ impl Lowering<'_> {
 
     /// `match`: one term per conjunct in source order, each its lowered
     /// condition over its step-label slot nodes.
-    fn conjuncts(&mut self, input: &HyperClauseInput<'_>) -> Result<GroupTerm, CheckRefusal> {
+    #[implements("FR-531-AC-65")]
+    fn conjuncts(
+        &mut self,
+        input: &HyperClauseInput<'_>,
+    ) -> Result<CapturedConjuncts, SemanticCheckRefusal> {
         let clause = input.clause;
         let mut members = Vec::new();
+        let mut captured = Vec::new();
         for (part, index) in clause.conjuncts() {
             let (conjunct, site, slot_site): (_, Site, &dyn Fn(usize) -> Site) = match part {
                 MatchPart::Universal => (
@@ -716,10 +736,17 @@ impl Lowering<'_> {
                 });
             }
             let mut binders = Binders::new(&lowered.slot_names, &scope);
-            let term = self.expression(lowered.body.root(), &mut binders)?;
-            members.push(GroupMember::Leaf(term));
+            let term = self.captured_expression(lowered.body.root(), &mut binders)?;
+            captured.push((
+                UseSlot::HyperMatch {
+                    index: u64::try_from(members.len())
+                        .map_err(|_| stage_fault(&site, "match-index-fits"))?,
+                },
+                term.edge,
+            ));
+            members.push(GroupMember::Leaf(term.term));
         }
-        Ok(GroupTerm::new(members))
+        Ok((GroupTerm::new(members), captured))
     }
 }
 
@@ -733,7 +760,7 @@ pub(crate) fn finish_step_relation(
     abstraction: Option<&CheckedAbstractionRelation>,
     abstraction_node: Option<NodeKey>,
     package_name: &str,
-) -> Result<(super::SemanticNode, Vec<NodeKey>), CheckRefusal> {
+) -> Result<(super::SemanticNode, Vec<NodeKey>), SemanticCheckRefusal> {
     let code_roots = lowered.code_roots.clone();
     lowered.bound_implementations = relation
         .executions()
@@ -893,7 +920,7 @@ fn reached_slots(clause: &CheckedHyperClause) -> Vec<usize> {
     (0..count).filter(|slot| reached[*slot]).collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use ix_trace_rs::trace;
 

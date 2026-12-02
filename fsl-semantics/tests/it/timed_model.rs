@@ -10,11 +10,12 @@ use filament_exact::{Integer, Rational, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AggregateTerm, BodyTerm, CheckCause, CheckRefusal, CheckedGraph, CheckedNode,
-    CheckingLimitKind, ClockOp, MeasureObligation, StatePredicate, TemporalCause, TimeSourceKind,
+    AggregateTerm, BodyTerm, CheckCause, CheckedNode, CheckingLimitKind, ClockOp,
+    MeasureObligation, SemanticCheckRefusal, StatePredicate, TemporalCause, TimeSourceKind,
     TimedModel,
 };
 use fsl_semantics::model::intake::meaning;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -163,7 +164,10 @@ fn rpc(time: &str) -> String {
     )
 }
 
-pub(super) fn check(document: &[u8], body: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+pub(super) fn check(
+    document: &[u8],
+    body: &str,
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     admit_and_assemble_with_profiles(document, TEMPORAL, body)
         .expect("S2 builds every timed form")
         .with_unwritten_timed_members()
@@ -312,7 +316,7 @@ fn descendants(node: CheckedNode<'_>) -> Vec<CheckedNode<'_>> {
 
 /// A second model alias `Other` of the unit, selecting a package that
 /// declares the population `jobs`: the unit text and its check.
-fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<CheckRefusal>>) {
+fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<SemanticCheckRefusal>>) {
     let config = rpc_document(&["x"]);
     // The `Call` package under another identity, with its population named
     // `jobs` and no clock, so that `Other` needs no time source.
@@ -352,10 +356,15 @@ fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<CheckRefusa
     )
     .expect("I1 admits both packages")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("kept clauses parse");
     let raw = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("test", "tc-1334"),
         "unit.native",
         unit.as_bytes(),
@@ -385,7 +394,7 @@ fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<CheckRefusa
 /// The code, tag and located text of the one refusal of `checked`.
 fn located(
     unit: &str,
-    checked: Result<CheckedGraph, Vec<CheckRefusal>>,
+    checked: Result<CheckedGraph, Vec<SemanticCheckRefusal>>,
 ) -> (Code, &'static str, String) {
     let refusals = checked.expect_err("refused, so no TimedModel");
     let [refusal] = refusals.as_slice() else {
@@ -1422,6 +1431,7 @@ fn a_later_units_timed_predicate_names_types_through_its_own_alias() {
              profile v = \"filament.model.complete/v1\";\n{TEMPORAL}{declarations}\n"
         );
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("test", identity),
             "unit.native",
             source.as_bytes(),
@@ -1501,6 +1511,7 @@ fn a_clock_reading_parameter_names_its_own_units_package() {
              profile v = \"filament.model.complete/v1\";\n{TEMPORAL}{declarations}\n"
         );
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("test", identity),
             "unit.native",
             source.as_bytes(),
@@ -1572,7 +1583,7 @@ fn a_clock_reading_parameter_names_its_own_units_package() {
 fn check_units(
     units: &[(&str, &str)],
     documents: &[&[u8]],
-) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let texts: Vec<String> = units
         .iter()
         .map(|(_, declarations)| {

@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use ix_trace_rs::trace;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::{CallFailure, Evaluation};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::EffectiveId;
@@ -29,13 +30,14 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_forms::{
     BinaryOperator, ClauseKind, DeclarationSpans, DeclaredClauseKind, Expression, ExpressionSpans,
-    FunctionDeclaration, StateClauseKind, TypeForm,
+    FunctionDeclaration, TypeForm,
 };
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
@@ -43,18 +45,19 @@ use fsl_semantics::check::{
     OperationClauses,
 };
 use fsl_semantics::check::{
-    AdmittedModel, CheckCause, CheckRefusal, DispatchCandidate, DispatchFunctionRole,
-    DispatchOperation, DispatchTable, InvalidDispatchDeclaration, ModelClause, PackageDeclarations,
-    StateClauseDeclaration,
+    AdmittedModel, CheckCause, DispatchCandidate, DispatchFunctionRole, DispatchOperation,
+    DispatchTable, InvalidDispatchDeclaration, ModelClause, PackageDeclarations,
+    SemanticCheckRefusal, StateClauseDeclaration,
 };
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationResult,
-    ProcessRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType,
+    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationResult, ProcessRecord,
+    ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::normalize::{
     normalize, EffectiveView, ModelRefusalCause, NormalizeOutcome,
 };
@@ -76,7 +79,11 @@ const SCALAR_UNLIMITED: ScalarLimits = ScalarLimits {
     result_units: u64::MAX,
 };
 
-fn assert_state_model_ill_typed(refusal: &CheckRefusal, expected: IllTypedCause, raw: &str) {
+fn assert_state_model_ill_typed(
+    refusal: &SemanticCheckRefusal,
+    expected: IllTypedCause,
+    raw: &str,
+) {
     let CheckCause::StateModel(owner) = &*refusal.cause else {
         panic!("StateModel ownership: {refusal:?}");
     };
@@ -102,10 +109,8 @@ fn view_type(view: &EffectiveView, label: &str) -> EffectiveId {
     let original = DeclarationKey::fixture(label);
     view.declarations()
         .iter()
-        .find(|entry| {
-            entry.preimage.owner_effective_type.is_none() && entry.preimage.original == original
-        })
-        .map(|entry| entry.effective_id.clone())
+        .find(|entry| entry.owner_effective_type().is_none() && *entry.original() == original)
+        .map(|entry| entry.effective_id())
         .unwrap_or_else(|| panic!("{label} has a type-level effective declaration"))
 }
 
@@ -289,7 +294,7 @@ fn one_candidate_package(
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types(receiver_type.clone());
         declarations.functions = functions;
@@ -876,7 +881,7 @@ fn synthesized_dispatch_candidate_is_not_callable_by_name() {
     assert!(
         refusals
             .iter()
-            .any(|refusal: &CheckRefusal| refusal.cause.as_ref()
+            .any(|refusal: &SemanticCheckRefusal| refusal.cause.as_ref()
                 == &CheckCause::MissingName("candidate.body".to_owned())),
         "expected a MissingName(\"candidate.body\") refusal, got {refusals:?}"
     );
@@ -916,7 +921,7 @@ fn checked_package_call_refuses_a_non_callable_by_name_function_found_by_lookup(
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = vec![FunctionDeclaration::clause(
             "internal_guard",
@@ -1017,17 +1022,19 @@ fn dispatch_candidate_with_an_out_of_range_body_index_is_refused_invalid_dispatc
         )
         .expect_err("an out-of-range candidate body index must be refused");
     assert!(
-        refusals.iter().any(|refusal: &CheckRefusal| matches!(
-            refusal.cause.as_ref(),
-            CheckCause::InvalidDispatchDeclaration(detail)
-                if matches!(
-                    **detail,
-                    InvalidDispatchDeclaration::FunctionOutOfRange {
-                        role: DispatchFunctionRole::Body,
-                        index: 99,
-                    }
-                )
-        )),
+        refusals
+            .iter()
+            .any(|refusal: &SemanticCheckRefusal| matches!(
+                refusal.cause.as_ref(),
+                CheckCause::InvalidDispatchDeclaration(detail)
+                    if matches!(
+                        **detail,
+                        InvalidDispatchDeclaration::FunctionOutOfRange {
+                            role: DispatchFunctionRole::Body,
+                            index: 99,
+                        }
+                    )
+            )),
         "expected an InvalidDispatchDeclaration/FunctionOutOfRange refusal, got {refusals:?}"
     );
 }
@@ -1053,19 +1060,21 @@ fn dispatch_candidate_with_a_mismatched_arity_is_refused_invalid_dispatch() {
         )
         .expect_err("a candidate/operation arity mismatch must be refused");
     assert!(
-        refusals.iter().any(|refusal: &CheckRefusal| matches!(
-            refusal.cause.as_ref(),
-            CheckCause::InvalidDispatchDeclaration(detail)
-                if matches!(
-                    **detail,
-                    InvalidDispatchDeclaration::Arity {
-                        role: DispatchFunctionRole::Body,
-                        index: 0,
-                        declared: 1,
-                        expected: 2,
-                    }
-                )
-        )),
+        refusals
+            .iter()
+            .any(|refusal: &SemanticCheckRefusal| matches!(
+                refusal.cause.as_ref(),
+                CheckCause::InvalidDispatchDeclaration(detail)
+                    if matches!(
+                        **detail,
+                        InvalidDispatchDeclaration::Arity {
+                            role: DispatchFunctionRole::Body,
+                            index: 0,
+                            declared: 1,
+                            expected: 2,
+                        }
+                    )
+            )),
         "expected an InvalidDispatchDeclaration/Arity refusal, got {refusals:?}"
     );
     let location = refusals
@@ -1272,7 +1281,7 @@ fn ab_bridge_declarations(
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -1516,7 +1525,7 @@ fn d06_two_operations_sharing_one_table_report_the_operation_actually_dispatched
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types(receiver_type.clone());
         declarations.functions = functions;
@@ -1627,7 +1636,7 @@ fn d08_a_cycle_through_a_dispatch_edge_is_refused_definition_cycle() {
         .expect_err("a dispatch-edge cycle must be refused");
     let refusal = refusals
         .iter()
-        .find(|refusal: &&CheckRefusal| {
+        .find(|refusal: &&SemanticCheckRefusal| {
             matches!(refusal.cause.as_ref(), CheckCause::DefinitionCycle { .. })
         })
         .unwrap_or_else(|| panic!("expected a DefinitionCycle refusal, got {refusals:?}"));
@@ -1780,7 +1789,7 @@ fn d08_bridge_self_recursive_precondition_is_refused_definition_cycle() {
         .expect_err("a dispatch-edge cycle through the bridge must be refused");
     let refusal = refusals
         .iter()
-        .find(|refusal: &&CheckRefusal| {
+        .find(|refusal: &&SemanticCheckRefusal| {
             matches!(refusal.cause.as_ref(), CheckCause::DefinitionCycle { .. })
         })
         .unwrap_or_else(|| panic!("expected a DefinitionCycle refusal, got {refusals:?}"));
@@ -1825,7 +1834,7 @@ fn d08_bridge_ancestor_cycle_survives_a_sibling_combinator() {
         .expect_err("a dispatch-edge cycle through the bridge must be refused");
     let refusal = refusals
         .iter()
-        .find(|refusal: &&CheckRefusal| {
+        .find(|refusal: &&SemanticCheckRefusal| {
             matches!(refusal.cause.as_ref(), CheckCause::DefinitionCycle { .. })
         })
         .unwrap_or_else(|| panic!("expected a DefinitionCycle refusal, got {refusals:?}"));
@@ -1912,7 +1921,7 @@ fn d06_bridge_ancestor_let_binder_colliding_with_descendant_parameter_does_not_c
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -2108,8 +2117,8 @@ fn type_identities_hold_only_type_level_declarations() {
     let members: Vec<&DeclarationKey> = view
         .declarations()
         .iter()
-        .filter(|entry| entry.preimage.owner_effective_type.is_some())
-        .map(|entry| &entry.preimage.original)
+        .filter(|entry| entry.owner_effective_type().is_some())
+        .map(|entry| entry.original())
         .collect();
     assert!(!members.is_empty(), "the fixture must declare a member");
     for member in members {
@@ -2178,7 +2187,7 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -2271,7 +2280,7 @@ fn bridge_environment_admits_a_subtype_argument_at_a_supertype_parameter() {
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
     let conforms = declarations.types.conforms(b_type.clone(), a_type.clone());
@@ -2369,7 +2378,7 @@ fn bridge_links_an_object_type_specializing_a_process() {
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
     declarations
@@ -2468,7 +2477,7 @@ fn d01_runtime_dispatches_d_and_c_receivers_and_observes_the_work_limit() {
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut normalization_meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("expected D01's linked dispatch family, got {refusal:?}"));
     let types = declarations_a.types.clone();
@@ -2499,9 +2508,11 @@ fn d01_runtime_dispatches_d_and_c_receivers_and_observes_the_work_limit() {
         source_owner: None,
         name_span: Span { start: 0, end: 0 },
         authored_operation: None,
-        selection: ProfileSelection {
-            alias: "v".to_owned(),
-            identity: profile_identity.clone(),
+        selection: AuthoredProfileSelection {
+            selection: filament_semantic_value::selection::ProfileSelection {
+                alias: "v".to_owned(),
+                identity: profile_identity.clone(),
+            },
             span: Span { start: 0, end: 0 },
             identity_span: Span { start: 0, end: 0 },
         },
@@ -2779,7 +2790,7 @@ fn bridge_exposes_dispatch_through_an_inherited_static_type_that_never_redefines
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -2876,7 +2887,7 @@ fn not_a_query_refusal(domain_package: &DomainPackage) -> DispatchBridgeRefusal 
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .expect_err("a non-query dispatch target must refuse, not link")
 }
@@ -3080,7 +3091,7 @@ fn checked_dispatch_operation_checks_root_key_first_not_record_order() {
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .expect_err("neither candidate declares a result: the family must refuse, not link");
     match refusal {
@@ -3207,7 +3218,7 @@ fn money_bridge(root_at_b: bool) -> MoneyBridge {
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
     let package = CheckedPackage::link(
@@ -3238,7 +3249,7 @@ fn run_money_call(
     argument: impl Fn(
         &[filament_exact::NodeKey; 3],
     ) -> (filament_exact::NodeKey, Vec<(&'static str, i64)>),
-) -> Result<Evaluation, CheckRefusal> {
+) -> Result<Evaluation, SemanticCheckRefusal> {
     let bridge = money_bridge(root_at_b);
     let site_type = if root_at_b {
         bridge.b_type.clone()
@@ -3434,7 +3445,7 @@ fn dispatch_declaration_refusals_are_the_same_under_both_check_modes() {
     assert!(
         matches!(
             linked.as_slice(),
-            [CheckRefusal { cause, .. }] if matches!(
+            [SemanticCheckRefusal { cause, .. }] if matches!(
                 cause.as_ref(),
                 CheckCause::InvalidDispatchDeclaration(detail) if matches!(
                     **detail,
@@ -3451,7 +3462,7 @@ fn dispatch_declaration_refusals_are_the_same_under_both_check_modes() {
     assert!(
         matches!(
             linked.as_slice(),
-            [CheckRefusal { cause, .. }] if matches!(
+            [SemanticCheckRefusal { cause, .. }] if matches!(
                 cause.as_ref(),
                 CheckCause::InvalidDispatchDeclaration(detail) if matches!(
                     **detail,

@@ -1,0 +1,26 @@
+# l0: c.inflight=false c.late=false c.phase=0 c.retried=false
+# l1: c.inflight=true c.late=false c.phase=1 c.retried=false
+# l2: c.inflight=false c.late=false c.phase=2 c.retried=false
+# l3: c.inflight=true c.late=false c.phase=3 c.retried=false
+# l4: c.inflight=false c.late=true c.phase=3 c.retried=false
+# l5: c.inflight=false c.late=true c.phase=0 c.retried=false
+system:oracle
+event:send
+event:reply
+event:timeout
+event:reset
+process:model
+clock:1:x
+location:model:l0{initial: }
+location:model:l1{invariant: x<=3 && x<=3}
+location:model:l2
+location:model:l3{invariant: x<=3 : labels: target}
+location:model:l4{labels: target}
+location:model:l5
+edge:model:l0:l1:send{do: x=0}
+edge:model:l1:l2:reply{provided: x>=1}
+edge:model:l1:l3:timeout{provided: x>=3}
+edge:model:l2:l0:reset
+edge:model:l3:l4:reply{provided: x>=1}
+edge:model:l4:l5:reset
+edge:model:l5:l1:send{do: x=0}

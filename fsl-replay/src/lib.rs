@@ -3,7 +3,7 @@
 //! X-10) -- the CG-facing replay facade (ADR-011 §6.1, ADR-013 O-24 to
 //! O-27, C-13). It depends on layers 1 to 5, F and K, as §6.1 allows.
 //!
-//! Its public API is the compile entry [`compile_package`] and the replay executor entry [`replay`] (ADR-013 TK-01,
+//! Its public API is the compile entry [`compile_package`] and the replay executor entry [`replay`](fn@replay) (ADR-013 TK-01,
 //! C-13; FR-098), which recompiles a request's source-selected inputs
 //! through the spine ([`spine::parse`], [`spine::select`], [`spine::check`]
 //! and [`spine::package`], S1 to E4) and calls the selected
@@ -43,12 +43,37 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate self as fsl_replay;
+
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/it/timed_world.rs"]
+mod timed_world;
+
+// ADR-020 §8 CasRefinesCounter fixture, compiled once for every unit test
+// module that reads it.
+#[cfg(test)]
+#[path = "../../tests/support/refinement_cas.rs"]
+mod refinement_cas;
+
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "private checker tests reuse only concrete timed hand models"
+)]
+#[path = "../../fsl-analyze/tests/it/timed_oracle/models.rs"]
+mod timed_hand_models;
+
 mod admitted;
 mod reference_budget;
 pub use reference_budget::NormalizationReferenceBudget;
 mod reference_codec;
+pub use outcome::statistical_verdict_wire;
 pub use reference_codec::admit_native_value_bytes;
-pub use reference_codec::{ReferenceCodec, ReferenceCodecError, ReferenceFailure, ReferenceScope};
+pub use reference_codec::{
+    with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
+    ReferenceHelper, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind, ReferenceScope,
+};
 mod application;
 mod axes;
 pub mod backends;
@@ -66,20 +91,26 @@ mod composite;
 pub mod contract_check;
 mod exact_probabilistic;
 mod execute;
+#[cfg(test)]
+mod heavy_test;
 mod hybrid;
 mod hybrid_replay;
 mod id_text;
 mod identity;
+mod instance_records;
 mod limits;
 mod model_check;
 mod replay_model_input;
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
+mod solver_status;
+pub use solver_status::SolverStatus;
 mod task_transition;
 pub use model_check::digital_state_graph::{
     explore_digital_state_graph, DigitalGraphEdge, DigitalGraphLimit, DigitalStateGraph,
 };
 pub use task_transition::{TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity};
 mod monitor_plan;
+mod not_digitisable;
 mod object_environment;
 pub mod outcome;
 
@@ -110,6 +141,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 pub mod planner;
 mod probability_certificate;
+mod probability_certificate_wire;
 mod product_action;
 mod proof_result;
 pub mod protocol_analysis;
@@ -118,6 +150,7 @@ mod refinement_query;
 mod request;
 mod result;
 mod scalar;
+pub mod shared_wire;
 pub mod source_inventory;
 pub mod spine;
 mod spine_eval_api;
@@ -128,8 +161,20 @@ mod timed;
 pub mod value_check;
 mod witness;
 mod witness_entry_name;
+mod written_operation;
+pub use written_operation::{OperationIdentities, OperationRestoreRefusal};
 
 use fsl_package::{ModelIdentity, ObligationIdentity};
+
+#[cfg(test)]
+pub(crate) fn test_invocation_ref() -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    }
+}
 
 pub use admitted::{
     compile_admitted, compile_admitted_with_temporal_selections, AdmittedCompilation,
@@ -150,7 +195,7 @@ pub use build_inventory::{
     build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, Profile,
 };
 pub use call_replay_context::{
-    run_with_replay_context, CallReplayContext, PackageId, RunWithReplayContext,
+    run_with_replay_context, CallReplayContext, PackageId, ReplayRunToken, RunWithReplayContext,
 };
 pub use call_requirements::{
     call_requirements_for, run_with_requirements, run_with_requirements_reading,
@@ -159,8 +204,8 @@ pub use call_requirements::{
     CallRequirements, RequirementsRun, RunWithRequirements,
 };
 pub use call_site::{
-    call_site, locate_in_checked, CallSite, CallSiteRefusal, CallSiteSelection, ClauseName,
-    CallSiteUnit, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
+    call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
+    CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
     ImportedFunctionSite, OperationSite, PopulationName, PopulationSite, ValueParitySite,
 };
 pub use certificate::closed_form::check::{
@@ -197,10 +242,14 @@ pub use certificate::simulation::{
 };
 pub use certificate::smt::{
     check_refinement_smt_proof, check_smt_proof, ProofFormat, RefinementSmtCertificate,
-    RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck, SmtProofOutcome,
+    RefinementSmtRequest, RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck,
+    SmtProofOutcome,
 };
 pub use certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
+};
+pub use certificate::subject::{
+    CheckedSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
 };
 pub use certificate::task_product::{
     same_source_transition, TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling,
@@ -212,18 +261,19 @@ pub use certificate::task_product::{
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::{
-    check_free_delay_zone_certificate, check_zone_certificate, explore_task_product,
-    recomputed_member, AcceptanceSet, CertEdge, CertNode, CertificateCheckLimits, CertificateItem,
-    CertifiedItem, CheckerFault, ComponentReason, Components, DivergenceWitness, DivergentTarget,
-    FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
-    QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
+    check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
+    explore_task_product, recomputed_member, AcceptanceSet, CertEdge, CertNode,
+    CertificateCheckLimits, CertifiedItem, CheckerFault, ComponentReason, Components,
+    DivergenceWitness, DivergentTarget, FairnessMember, ItemIdentity, NonZeno, ProductMark,
+    QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
+    RefinementIdentity, RefinementPart, SilentMove, StateGraphCertificateDecision,
     StateGraphCertificateForm, StateGraphPart, TaskProductQuotient, ZoneCertificate,
     ZoneCertificateReferenceError, ZoneCertificateRefusal, ZoneCertificateRequest,
-    ZoneCertificateVerdict, ZoneCertificateWireError,
+    ZoneCertificateVerdict, ZoneCertificateWireError, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
-pub use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
+pub use fsl_semantics::check::wire_id::{structural_key, WireGraph, WireIdError};
 // FR-491: the state-clause evaluation entry and its typed result, at the root
 // so CG names them without naming `spine` (ADR-011 FB-05, T-12 rule (a)).
 pub use clause_evaluation::{
@@ -258,10 +308,14 @@ pub use execute::{
     ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayRefusal, ScalarIdentityMismatch,
     ValueParityArgument, ValueParityPreimage, ValueParityReport, ValueParityResult,
 };
+#[cfg(feature = "bench-counters")]
+pub use execute::{replay_with_parse_counter, replay_with_parse_counts};
 pub use hybrid::{
-    hybrid_locus_site, hybrid_locus_wire, settle_hybrid_candidates, AdmittedHybridProcessItem,
-    AdmittedHybridProcessRequest, BoundDimension, BudgetRefusal, CertificateRecord,
-    CertificateStatus, ClaimHorizon, HybridAnswer, HybridEntryRefusal, HybridProcessDependency,
+    exact_hybrid_plan_initial_state, hybrid_locus_site, hybrid_locus_wire,
+    settle_hybrid_candidates, AdmittedHybridProcessItem, AdmittedHybridProcessRequest,
+    BoundDimension, BudgetRefusal, CertificateRecord, CertificateStatus, ClaimHorizon,
+    HybridAnswer, HybridEntryRefusal, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule,
+    HybridPlanSolveRequest, HybridPlanVerdict, HybridProcessDependency,
     HybridProcessDependencyPackage, HybridProcessItem, HybridProcessPackageContext,
     HybridProcessRequest, HybridProcessRequestRefusal, HybridProcessStage, HybridProvider,
     HybridSettlement, HybridSolveRequest, HybridVerdict, NegativeHorizon, OptionRefusal,
@@ -290,7 +344,9 @@ pub use identity::{
     DeclaredDomain, DefinitionSourceRef, EmptyQualifiedName, ProfileSelection, QualifiedName,
     TracePosition,
 };
-pub use limits::{AccountingLimits, CallerLimits, EngineLimits, RenderLimits, WorkerCounts};
+pub use limits::{
+    AccountingLimits, CallerLimits, EngineLimits, RenderLimits, SmtRunLimits, WorkerCounts,
+};
 pub use model_check::counterexample::{
     undefined_finding, ClaimPredicate, ClauseRunCounterexample, ClosureStutter, CounterexampleKind,
     Lasso, LoopProofCounterexample, LoopProofFailure, LoopProofObligation, MappingSite,
@@ -299,11 +355,14 @@ pub use model_check::counterexample::{
     UndefinedLocus, UndefinedSite,
 };
 pub use model_check::existential_outcome::{ExistentialInstanceOutcome, ExistentialOutcome};
-pub use model_check::existential_settle::{settle_existential, ExistentialRecord};
+pub use model_check::existential_settle::{
+    settle_existential, settle_package_existential, ExistentialRecord,
+};
 pub use model_check::finite_hyper_replay::{
     replay_finite_hyper_refutation, reproduce_finite_hyper_refutation,
     ReproducedFiniteHyperRefutation,
 };
+pub use model_check::graph_evidence_read::{read_item_evidence, ItemEvidenceSubject, ItemOutcome};
 pub use model_check::graph_replay::{
     replay_model_graph, replay_model_graph_from_package, replay_model_graph_with_cancel,
     replay_model_graph_with_cancel_and_temporal_selections,
@@ -344,23 +403,25 @@ pub use model_check::identity::{
     node_occurrence, ClauseIdentity, ClauseRootRefusal, HyperIdentity, StateGraphIdentity,
 };
 pub use model_check::item::{
-    Instance, InvariantClause, ItemRefusal, LivenessTranslation, ModelCheckItem, Translation,
+    CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
+    ModelCheckItem, OwnedCheckItem, Translation,
 };
 pub use model_check::limits::{
     meter_bound, ExactProbLimit, ExactProbLimits, ModelCheckLimit, ModelCheckLimits, ReachedLimit,
-    DEFAULT_EXACT_PROB_MAX_ITERATIONS, DEFAULT_EXACT_PROB_MAX_POLICY_ITERATIONS,
-    DEFAULT_EXACT_PROB_MAX_PRECISION_BITS, DEFAULT_EXACT_PROB_MAX_RATIONAL_BITS,
-    DEFAULT_EXACT_PROB_MAX_WITNESS_PATHS, DEFAULT_EXACT_PROB_PRECISION_BITS,
-    DEFAULT_MAX_AUTOMATON_STATES, DEFAULT_MAX_RELATION_TUPLES, DEFAULT_MAX_WALK_STEPS,
-    DEFAULT_MAX_WITNESS_SET, DEFAULT_WITNESS_SAMPLES, DEFAULT_WITNESS_SEED,
+    DEFAULT_EXACT_PROB_MAX_CLOCKS, DEFAULT_EXACT_PROB_MAX_CLOCK_CAP,
+    DEFAULT_EXACT_PROB_MAX_CLOCK_SCALE, DEFAULT_EXACT_PROB_MAX_ITERATIONS,
+    DEFAULT_EXACT_PROB_MAX_POLICY_ITERATIONS, DEFAULT_EXACT_PROB_MAX_PRECISION_BITS,
+    DEFAULT_EXACT_PROB_MAX_RATIONAL_BITS, DEFAULT_EXACT_PROB_MAX_WITNESS_PATHS,
+    DEFAULT_EXACT_PROB_PRECISION_BITS, DEFAULT_MAX_AUTOMATON_STATES, DEFAULT_MAX_RELATION_TUPLES,
+    DEFAULT_MAX_WALK_STEPS, DEFAULT_MAX_WITNESS_SET, DEFAULT_WITNESS_SAMPLES, DEFAULT_WITNESS_SEED,
 };
 pub use model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
 };
 pub use model_check::refinement_replay::{
     replay_free_delay_refinement_trace, replay_protocol_assumption_witness,
-    replay_refinement_trace, replay_timed_refinement_trace, ProtocolAssumptionReplaySettlement,
-    RefinementTraceSettlement,
+    replay_refinement_trace, replay_refinement_trace_retained, replay_timed_refinement_trace,
+    ProtocolAssumptionReplaySettlement, RefinementTraceSettlement,
 };
 pub use model_check::refinement_settle::{
     settle_refinement, settle_refinement_refusal, settle_refinement_safety,
@@ -381,17 +442,15 @@ pub use model_check::replay::{
     StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
-    settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
-    settle_smt_proof, settle_smt_proof_with_evidence, smt_query_digest, CertificateChecker,
-    Execution,
-    ModelCheckRecord, RecordWarning, ResultLabel, SmtProofSettlement, Truth, EXPLICIT_STATE,
-    K_INDUCTION,
+    checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
+    settle_protocol_check, settle_smt_proof, settle_smt_proof_with_evidence, smt_query_digest,
+    subject_binding, subject_run_limits, CertificateChecker, Execution, ModelCheckRecord,
+    RecordWarning, ResultLabel, SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
-    SmtQueryKind,
+    SmtQueryKind, SmtQuerySubject,
 };
-pub use fsl_eval::smt::SmtRunLimits;
 pub use model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, GraphUndefined, GraphWitness, LassoWitness, ModelLasso,
     ModelPath, OpenCause, RunEnd, StateGraphInstanceOutcome, StateGraphOutcome,
@@ -422,27 +481,29 @@ pub use refinement_query::{
 };
 
 pub use refinement::{
-    abstract_classes, candidate_edge_target_ordinal, candidate_stutter_target_ordinal,
-    candidate_lasso_has_fair_run,
-    candidate_lasso_has_fair_run_with_recurring_edge, check_initial, check_protocol_initial,
-    check_protocol_state_relations, check_protocol_step, check_step, initial_history, map_state,
-    open_protocol_systems, open_protocol_systems_with_initial_limit, open_systems,
-    open_systems_with_initial_limit, protocol_observation_label, protocol_transition_class,
-    step_history, step_view_over, AbstractClass, AbstractInitial, AbstractProtocolSystem,
-    AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
-    AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep, CandidateStep,
-    CandidateLivenessError, ConcreteStep, EvalFailure, FieldMapping, HiddenSlot, HistoryValues,
-    LivenessHalf, MappedState, MappingExpression, MappingFailure, MappingRowRef, MappingTarget,
-    MappingUndetermined, ObjectKey, ObjectMapping, ObservationField, ObservationLabel,
+    abstract_classes, candidate_edge_target_ordinal, candidate_lasso_has_fair_run,
+    candidate_lasso_has_fair_run_with_recurring_edge, candidate_stutter_target_ordinal,
+    check_initial, check_protocol_initial, check_protocol_initial_with_transition_limit,
+    check_protocol_state_relations, check_protocol_step, check_protocol_step_with_transition_limit,
+    check_step, check_step_for_model, initial_history, map_state, open_protocol_systems,
+    open_protocol_systems_with_initial_limit, open_systems, open_systems_with_initial_limit,
+    protocol_observation_label, protocol_transition_class, step_history, step_view_over,
+    AbstractClass, AbstractInitial, AbstractProtocolSystem, AssumptionIdentity, AssumptionOrigin,
+    AssumptionSelectedMember, AssumptionSide, AssumptionTarget, CandidateFairHop,
+    CandidateFairState, CandidateFairStep, CandidateLivenessError, CandidateStep, ConcreteStep,
+    EvalFailure, FieldMapping, HiddenSlot, HistoryValues, LivenessHalf, MappedState,
+    MappingExpression, MappingFailure, MappingRowRef, MappingTarget, MappingUndetermined,
+    ObjectKey, ObjectMapping, ObservationField, ObservationLabel, OpenArgumentRows,
     PackageRefinement, PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
     PopulationMapping, ProtocolAssumptionFairness, ProtocolAssumptionReason,
-    ProtocolAssumptionWitness, ProtocolCandidate, ProtocolRelationError, ProtocolStateRelation,
-    ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal, ProtocolTrace,
-    RefinementFailure, RefinementOutcome, RefinementPosition, RefinementRead, RefinementSystems,
-    RefinementWitness, RefinementWitnessError, RefinementWorld, RequiredTemporalFairness,
-    SafetyOutcome, SafetyUndecided, StateIndex, StepArgument, StepMapping, StepRejection,
-    StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, TerminalSuccessDirection,
-    Undetermined, UnsteppedConstruct,
+    ProtocolAssumptionWitness, ProtocolCandidate, ProtocolPathNode, ProtocolPathRef,
+    ProtocolRelationError, ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps,
+    ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure, RefinementOutcome,
+    RefinementPosition, RefinementRead, RefinementSystems, RefinementWitness,
+    RefinementWitnessError, RefinementWorld, RequiredTemporalFairness, SafetyOutcome,
+    SafetyUndecided, StateIndex, StepArgument, StepMapping, StepRejection, StepResult, StepVerdict,
+    StepViewRefusal, SubjectRefusal, Taken, TerminalSuccessDirection, Undetermined,
+    UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).
 pub use filament_semantic_value::declaration::EqualityOperator;
@@ -452,89 +513,97 @@ pub use filament_semantic_value::declaration::EqualityOperator;
 pub use axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
 pub use filament_contract_model::{std001_code, Std001Code};
 pub use fsl_foundation::{BackendId, Code, RequestIndex};
+pub use instance_records::{
+    combine_instance_records, Combined, InstanceFold, InstanceRecord, InstanceVerdict, Step,
+    UnfinishedFold,
+};
+pub use not_digitisable::{NotDigitisable, NotDigitisableRule};
 pub use outcome::undefined_reason;
-pub use outcome::verdict_bound_wire;
+pub use outcome::StateGraphInstance;
 pub use outcome::{
     assignments_wire, assignments_wire_with_enum_members, certificate_identity_wire,
-    claim_locus_wire, graph_evidence_wire, hyper_counterexample_wire, omitted_witnesses,
-    probabilistic_undefined_wire, probabilistic_wire, probabilistic_wire_with_enum_members,
-    protocol_temporal_wire, read_outcome_diagnostics, read_task_temporal_counterexample,
-    read_task_temporal_document, read_temporal_counterexample, replay_model_trace_document,
-    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    claim_locus_wire, graph_evidence_wire, graph_evidence_wire_for_parameters,
+    graph_undefined_occurrence, hyper_counterexample_wire, omitted_witnesses,
+    package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
+    protocol_temporal_wire, read_outcome_diagnostics, read_outcome_document,
+    read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
+    read_temporal_counterexample_in, replay_model_trace_document, replay_task_product_trace,
+    sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
-    task_transition_wire, temporal_wire, ClauseRunNotAnItem, ConformanceClosureOutput,
-    ConformanceGlobalOutput, ConformanceMessageBoundOutput, ConformanceObligationOutput,
-    ConformancePrefixOutput, ConformanceProjectionOutput, ConformanceRecordingIdentity,
-    ConformanceReplayOutput, CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel,
-    OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument,
-    OutcomeItem, OutcomeItemError, OutcomeLocus, OutcomeStage, OutcomeWriteError, ParityReason,
+    task_transition_wire, temporal_wire, test_trace_wire, ClauseRunNotAnItem,
+    ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceMessageBoundOutput,
+    ConformanceObligationOutput, ConformancePrefixOutput, ConformanceProjectionOutput,
+    ConformanceRecordingIdentity, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
+    ItemCause, ItemLabel, OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead,
+    OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus,
+    OutcomeReadError, OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
     ProtocolConformanceOutput, ProtocolWire, ReadCounterexample, ResultLimit, ResultValue,
-    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
-    TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessOmission, OUTCOME_FORMAT,
+    SampledSpelling, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
+    OUTCOME_FORMAT,
 };
 pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,
     PlannerResult, PremiseItem, PremiseResult, ResultEntry, SettlementRequest,
 };
-pub use probability_certificate::admit_acyclic_probabilistic_refutation_subject;
+pub use probability_certificate::FairnessRecord;
+pub use probability_certificate::MonitorMember;
 #[cfg(feature = "test-support")]
+pub use probability_certificate::PhaseProbe;
 pub use probability_certificate::{
-    admit_acyclic_probabilistic_refutation_subject_with_identity,
-    admit_cyclic_eventual_certificate_subject_with_identity,
-    check_bounded_fair_probability_certificate_observing,
-    check_cyclic_mdp_probability_certificate_observing,
-    check_cyclic_mdp_probability_certificate_with_identity,
-    check_cyclic_reward_probability_certificate_observing, BoundedFairProbabilityPhase,
-    CyclicMdpProbabilityPhase, RewardProbabilityPhase, product_key_membership_checks,
-    reset_product_key_membership_checks,
-};
-pub use probability_certificate::{
-    admit_expected_reward_certificate_subject, check_claim_exact_reachability,
-    check_probability_certificate_document, check_probability_certificate_document_as,
-    check_probability_certificate_package, check_probability_certificate_source, claim_binding,
-    conditional_measure_probability_certificate, cyclic_mdp_probability_certificate_document,
-    cyclic_mdp_reward_probability_certificate_document, digital_key_clocks,
-    digital_probability_product_key, long_run_probability_certificate_document,
-    measure_probability_certificate_document, measure_probability_objective,
-    measure_probability_product_key, on_each_has_instance, on_each_outcome,
-    probabilistic_claim_identity, probabilistic_formula_monitor_context,
-    probability_certificate_document, probability_proof_document,
-    read_long_run_probability_certificate, read_measure_probability_certificate,
-    read_probability_certificate, read_probability_proof_document,
-    read_weighted_long_run_probability_certificate, region_probability_product_key,
-    replay_on_each_witness, replay_probabilistic_undefined, replay_probabilistic_witness,
-    replay_probabilistic_witness_from_package, vacuous_measure_probability_certificate_document,
-    weighted_long_run_probability_certificate_document, write_long_run_probability_certificate,
-    write_measure_probability_certificate, write_value_bounds_measure_certificate,
-    write_probability_certificate,
-    write_probability_proof_document, write_timed_fair_probability_certificate,
-    write_value_bounds_certificate,
+    assemble_measure_probability_document, assemble_probability_proof_document,
+    check_probability_certificate_package, check_probability_certificate_source,
+    conditional_measure_probability_certificate, digital_key_clocks,
+    digital_probability_product_key, is_digital_timed_key,
+    read_general_long_run_probability_certificate, read_long_run_probability_certificate,
+    read_measure_probability_certificate, read_probability_certificate,
+    read_probability_proof_document, read_reset_long_run_probability_certificate,
+    read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
+    read_value_bounds_probability_proof_document, read_weighted_long_run_probability_certificate,
+    timed_certificate_model_state, write_elapsed_quantile_subsystem,
+    write_fair_probability_certificate, write_general_long_run_probability_certificate,
+    write_long_run_probability_certificate, write_measure_probability_certificate,
+    write_on_each_window_document, write_probability_certificate, write_probability_proof_document,
+    write_probability_proof_document_with_work_scope, write_reset_long_run_probability_certificate,
+    write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
-    ActivationPhase, ClaimBinding, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput,
-    CertificateRole, DigitalTail, ExactProbabilityAcceptance, ExactProbabilityCertificate,
-    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ExactProbabilityValue,
-    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
-    LongRunProbabilityDocument, MeasurePayoffKind, MeasureProbabilityDocument, OnEachOutcome,
+    ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,
+    ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
+    ExactProbabilityAcceptance, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
+    ExactProbabilityGraphError, ExactProbabilityValue, GeneralLongRunControl,
+    GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
+    LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
+    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, OnEachWindowActivation,
+    OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot,
     ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityBoundSide,
     ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
-    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityDocumentError,
-    ProbabilityDocumentIoLimits, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
-    ProbabilityKeyAdmission, ProbabilityObjective, ProbabilityPackageRequest,
-    ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
-    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
-    ProbabilityStateEvent, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
-    ProbabilityVacuityAcceptance, ProbabilityWitnessError, ProbabilityWitnessPath,
-    ProbabilityWitnessReplay, ProbabilityWitnessStep, RegionClockKey, RegionDeadlineKey,
-    RegionKeyKind, RegionProductKeyInput, ReproducedProbabilityWitness, SubsystemBoundKind,
-    TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
+    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
+    ProbabilityDocumentError, ProbabilityDocumentIoLimits, ProbabilityDocumentLimit,
+    ProbabilityDocumentLimits, ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus,
+    ProbabilityKeyAdmission, ProbabilityLimitReading, ProbabilityObjective,
+    ProbabilityPackageRequest, ProbabilityProductKey, ProbabilityProofDocument,
+    ProbabilityRewardObjective, ProbabilitySourceError, ProbabilitySourceLimits,
+    ProbabilitySourceRequest, ProbabilityStateEvent, ProbabilitySubsystemCertificate,
+    ProbabilityUndefinedWitness, ProbabilityValueFreeAcceptance, ProbabilityWitnessError,
+    ProbabilityWitnessPath, ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile,
+    RegionClock, RegionKey, ReproducedProbabilityWitness, ReproducedTimedChain, ResetLongRunAnchor,
+    ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval, ResetLongRunProjection,
+    ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide, SubsystemBoundKind, TimedChain,
+    TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
+    TimedProbabilityRoute, ValueBoundsMeasureCertificate, ValueBoundsPolicyHint,
+    ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
     WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
-    admit_expected_reward_certificate_subject_with_identity,
-    check_long_run_probability_certificate_observing,
-    check_long_run_probability_certificate_with_identity, replay_probabilistic_witness_observing,
-    LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase,
+    BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, RewardProbabilityPhase,
+    product_key_membership_checks, reset_product_key_membership_checks,
+};
+#[cfg(feature = "test-support")]
+pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};
+pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
+pub use probability_certificate_wire::{
+    check_probability_certificate, CertificateCheck, ProbabilityCertificateWireError,
 };
 pub use product_action::{
     FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer, NotMixedRace,
@@ -545,13 +614,15 @@ pub use proof_result::{
     read_plugin_basis, read_plugin_cause_kind, read_plugin_certification,
     read_plugin_hybrid_counterexample, read_plugin_hybrid_counterexample_over,
     read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,
-    BackendProviderSource, BoundsExploration, BoundsMethod, Certification, DeclineCode,
-    EmptyEnvelopeSet, ExactBinding, ExactBound, ExactEntry, ExactOrBounds, ExactRational,
-    Extremum, FslOnlyCause,
-    IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember,
-    PluginReplayContext, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
-    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, ReportedInconclusiveCause,
-    SettlementBasis, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    BackendProviderSource, BoundsExploration, BoundsMethod, Certification, CertificationPolicy,
+    CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
+    DeclineCode, EmptyEnvelopeSet, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
+    FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
+    MemoryBoundMember, NotStochasticState, PluginReplayContext, PluginReplayRefusal,
+    PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
+    ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
+    SmtCrossCheckTool, SpillStorageFailure, StaleIdentity, StatedInstanceBound,
+    StatedMemoryBound,
     StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
     TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
     ValueCheckUnsupported, ValueFault, WeakAccessFailure,
@@ -560,7 +631,9 @@ pub use proof_result::{
 // select by. They are defined in `spine` because the spine compile reads
 // them; re-exported at the root so CG names them without naming `spine`,
 // which it may not (ADR-011 §3 FB-05, T-12 rule (a)).
-pub use spine::{DependencyInput, DependencyInputRefusal, OperationName, SourceHolder, SuppliedLibrary};
+pub use spine::{
+    DependencyInput, DependencyInputRefusal, OperationName, SourceHolder, SuppliedLibrary,
+};
 // FR-121, FR-640: the clock selections `call_site` compiles under.
 pub use spine::{InvalidClock, RequestClocks};
 // The O-07 occurrence key and O-12 source region these envelopes carry
@@ -569,7 +642,8 @@ pub use spine::{InvalidClock, RequestClocks};
 // and the `Origin` re-exported below; a source region's constructor inputs
 // (`fsl_foundation`'s `RawSourceRef`, `Revision` and `InvalidProvenance`)
 // are not re-exported, so CG builds no source region.
-pub use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};
+pub use filament_semantic_value::provenance::OccurrenceKey;
+pub use fsl_foundation::source::provenance::SourceRegion;
 // The kernel identity types a `ReplayRequestWire`'s or a frame
 // counterexample's members are built from -- `filament_exact`'s identifier,
 // occurrence origin and role, and value-accounting limits -- re-exported so
@@ -594,16 +668,16 @@ pub use fsl_semantics::library::LibraryName;
 pub use fsl_semantics::model::object_environment::ObjectEnvironment;
 pub use spine::{
     Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallValue,
-    ClauseRunStage, CompileRefusal, RunRefusal, SpineLimits,
+    ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, SpineLimits,
 };
 // FR-535: the bounded `native-run-result/2` consumer boundary, so CG reads and
 // writes the exact result bytes without naming `spine` (ADR-011 FB-05).
 pub use spine::{
     read_native_run_result_bounded, temporal_disposition_json, write_clause_run_result,
-    CallLocationRead, CallLocusRead, CallOriginRead, ClauseDisposition, ClauseRunRecord,
-    ClauseRunReport, ClauseRunUsage, CommandErrorRecord, ConsequentSourceEvents, NativeRunLimits,
-    NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError, RefusalLocusRead,
-    SourceRefRead, SpanRead, TemporalRecord,
+    CallLocation, CallLocusRecord, CallOrigin, ClauseDisposition, ClauseRunRecord, ClauseRunReport,
+    ClauseRunUsage, CommandErrorRecord, ConsequentSourceEvents, NativeRunLimits, NativeRunOutcome,
+    NativeRunReadError, NativeRunResult, NativeRunResultError, RefusalLocus, RunBinding, RunSpan,
+    SourceRef, TemporalRecord,
 };
 // The input refusal a `ReplayRefusal::Input` and a value-parity
 // `ValueParityResult::RefusedInput` carry.
@@ -618,13 +692,13 @@ pub use filament_semantic_value::call::InputRefusal;
 // conversions -- and the refusals they return. None is a T-12-governed
 // constructor (ADR-011 §3 FB-05).
 pub use execute::{ObjectEnvironmentFailure, Unresolved};
+pub use filament_checked::model::domain_package::DomainPackageRef;
 pub use filament_exact::{EmptyInterval, Incomplete, Integer, IntegerInterval};
+pub use filament_semantic_value::bound::DomainKey;
 pub use fsl_foundation::bound::{
-    DomainKey, DomainKind, EmptyFiniteBound, FiniteBound, FiniteBoundKind, ProofBound,
-    ProofBoundRefusal,
+    DomainKind, EmptyFiniteBound, FiniteBound, FiniteBoundKind, ProofBound, ProofBoundRefusal,
 };
 pub use fsl_semantics::model::accounting::ModelNormalizationLimits;
-pub use fsl_semantics::model::domain_package::DomainPackageRef;
 pub use object_environment::{
     object_reference_witness, read_object_environment, write_object_environment, EnvironmentLabels,
     EnvironmentModel, EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentDocument,
@@ -632,9 +706,9 @@ pub use object_environment::{
     ObjectReferenceError,
 };
 pub use request::{
-    ByteProvision, DependencyEntry, DependencyEntryWire, PackageMemberCause, ReplayPackage,
-    ReplayPackageAdmissionRefusal, ReplayRequest, ReplayRequestRefusal, ReplayRequestWire,
-    StageLimitNameRefusal, StageLimits, StateEnvironment,
+    ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,
+    PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,
+    ReplayRequestRefusal, ReplayRequestWire, StageLimitNameRefusal, StageLimits, StateEnvironment,
 };
 pub use result::{
     read_bounded, runtime_value_path_json, CauseCodecError, DecidingElement, DisagreementCause,
@@ -655,8 +729,8 @@ pub use target::{
 // through this crate (ADR-011 FB-05).
 pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::{
-    InvocationBinding, ObservationIdentity, RuntimeValuePath, SeparationStep, ValuePathStep,
-    ValuePathSubject,
+    InvocationBinding, InvocationDocumentRef, ObservationIdentity, RuntimeValuePath,
+    SeparationStep, ValuePathStep, ValuePathSubject,
 };
 pub use scalar::{
     GeneratedFault, NativeOutcome, OperandIdentity, OperandRefusal, OperatorClaim,
@@ -687,7 +761,7 @@ pub use fsl_semantics::model::observation::{
 // refusal names, re-exported so CG can name and build them through this
 // crate (ADR-011 FB-05).
 pub use execute::{replay_state_clause, ClauseIdentityMismatch, StateClauseReplayResult};
-pub use fsl_forms::StateClauseKind;
+pub use filament_semantic_value::temporal::StateClauseKind;
 pub use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelectionInput, ObservationForm, ObservationLimits, SelectedAnchor,
     SnapshotValue,
@@ -787,6 +861,8 @@ mod redaction_tests {
                 parameter: crate::fixture_node(9),
                 value: WitnessValue::Integer(1),
             }]),
+            invocation: Some(crate::test_invocation_ref()),
+            source_invocation: Some(crate::test_invocation_ref()),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
@@ -819,11 +895,9 @@ mod redaction_tests {
         // A separately, validly constructed witness from the trimmed block
         // still returns the marker through its typed accessor.
         let valid_witness = Witness::parse(format!("<<<assertion|h|c|{marker}=1>>>")).unwrap();
-        assert!(
-            valid_witness
-                .concrete_values()
-                .iter()
-                .any(|(name, _)| name == marker)
-        );
+        assert!(valid_witness
+            .concrete_values()
+            .iter()
+            .any(|(name, _)| name == marker));
     }
 }

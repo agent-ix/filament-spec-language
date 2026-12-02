@@ -409,11 +409,12 @@ not covered.
 
 For AC-8, the scan covers the struct fields and enum variant fields under
 `model` whose name contains `type`; a field type under another name is not
-covered, and TC-260 step 4 is not backed. Three raw wire views are allowed a
-bare string `type_identity` and are named in the scan: `RawRecord`, `RawNode`
-and the reader's `Open`, all of which hold a snapshot document's `record`
-`type` string until a checked declaration resolves it by lookup. They are wire
-shapes, not model field types.
+covered, and TC-260 step 4 is not backed. Five raw wire views are allowed a
+bare string `type_identity` and are named in the scan: `RawRecord`,
+`RawVariant`, `RawTuple`, `RawNode` and the reader's `Open`, all of which hold
+a snapshot document's `record`, `variant` or `tuple` `type` string until a
+checked declaration resolves it by lookup. They are wire shapes, not model
+field types.
 
 AC-5 is enforced for its `QualifiedName` half only (TC-251); the
 "or a bare string" half is investigated and documented as a gap, not

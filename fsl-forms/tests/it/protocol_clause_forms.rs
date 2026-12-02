@@ -4,11 +4,12 @@
 //! `reaches` expressions — run on real complete-V1 source through
 //! `fsl_cst::parse` and `build_unit` (TC-456, TC-457).
 
+use filament_semantic_value::{protocol::ProtocolNodeKind, temporal::StateClauseKind};
 use fsl_forms::{
     build_unit, AnchorSite, BinderForm, BinderKind, BuiltinType, DeclarationForm, ExprNode,
     ExprRef, ExpressionSpans, OperationBodyForm, ParsedUnit, ProtocolConstructKind,
-    ProtocolDeclarationForm, ProtocolNodeDeclaration, ProtocolNodeKind, ScopedAnchorForm, SpanId,
-    StateClauseForm, StateClauseKind, TypeFormHead,
+    ProtocolDeclarationForm, ProtocolNodeDeclaration, ScopedAnchorForm, SpanId, StateClauseForm,
+    TypeFormHead,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
@@ -20,8 +21,10 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
     model Config = \"example/config-version\";\n";
 
 fn parse(declarations: &str) -> (String, fsl_cst::ParsedSource) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -1170,8 +1173,10 @@ fn raised() -> fsl_cst::Limits {
 
 /// Build `declarations` under [`raised`] S1 limits.
 fn build_raised(declarations: &str) -> ParsedUnit {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

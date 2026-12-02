@@ -19,30 +19,32 @@
 //! whose parameters match the distinct branch labels and records its checked
 //! function identity.
 
+use crate::check::Edge;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::ValueType;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
 use fsl_forms::{
-    BinaryOperator, BinderKind, ChannelCapacity, ChannelDelivery, ChannelForm, ChannelOrdering,
-    ChannelOverflow, Expression, ExpressionForm, JoinPolicy, ParallelForm, ParameterForm,
-    ProtocolDeclarationForm, ProtocolMemberForm, TypeFormHead,
+    BinaryOperator, BinderKind, ChannelForm, ChannelOrdering, Expression, ExpressionForm,
+    JoinPolicy, ParallelForm, ParameterForm, ProtocolDeclarationForm, ProtocolMemberForm,
+    TypeFormHead,
 };
 use fsl_foundation::Span;
 
-use super::Scope;
 use super::ir::CheckedBody;
-use super::lowering::{ProtocolSite, protocol_location};
+use super::lowering::{protocol_location, ProtocolSite};
 use super::protocol_obligation::{
-    CheckedBinder, Goal, model_state_reads, span_of, type_body, wraps,
+    model_state_reads, span_of, type_body, wraps, CheckedBinder, Goal,
 };
 use super::refusal::{
-    AliasKind, ChannelEnd, CheckCause, CheckRefusal, JoinFault, ProtocolAnchorCause,
+    AliasKind, ChannelEnd, CheckCause, JoinFault, ProtocolAnchorCause, SemanticCheckRefusal,
 };
 use super::state_clause::ClauseDeclarations;
 use super::type_form::resolve_form;
+use super::Scope;
 use crate::family::CheckContext;
 
 /// A checked channel's ordering premise (FR-218 "Channels").
@@ -88,13 +90,13 @@ pub struct CheckedChannel {
     pub span: Span,
 }
 
-fn refusal(cause: ProtocolAnchorCause) -> CheckRefusal {
-    CheckRefusal {
+fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
         // A protocol has no expression tree for a `Location` path to walk;
         // `region::DeclarationRegions::refusal_region` reads a
         // `ProtocolAnchor` cause's own span directly instead.
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+        cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
     }
 }
 
@@ -118,7 +120,7 @@ pub(super) fn check(
     models: &[super::lowering::AdmittedModel],
     declarations: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
-) -> Result<(Vec<CheckedChannel>, u64), Vec<CheckRefusal>> {
+) -> Result<(Vec<CheckedChannel>, u64), Vec<SemanticCheckRefusal>> {
     let scope = declarations.scope;
     let mut cx = cx.reborrow(scope);
     let mut keys = Keys {
@@ -126,7 +128,7 @@ pub(super) fn check(
         cx: &mut cx,
         nodes: declarations.nodes_used,
     };
-    let mut refusals: Vec<(Span, CheckRefusal)> = Vec::new();
+    let mut refusals: Vec<(Span, SemanticCheckRefusal)> = Vec::new();
     let roles: BTreeSet<&str> = protocol
         .roles
         .iter()
@@ -215,7 +217,7 @@ fn check_channel(
     roles: &BTreeSet<&str>,
     channel_models: ChannelModels<'_>,
     keys: &mut Keys<'_, '_, '_>,
-    refusals: &mut Vec<(Span, CheckRefusal)>,
+    refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
 ) -> Option<CheckedChannel> {
     let ChannelModels {
         relationships,
@@ -338,7 +340,7 @@ fn check_channel_connection(
     roles: &[super::protocol_clause::CheckedRole],
     models: &[super::lowering::AdmittedModel],
     carries: Option<&ValueType>,
-    refusals: &mut Vec<(Span, CheckRefusal)>,
+    refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
 ) -> Option<filament_checked::key::DeclarationKey> {
     let via = channel.via.as_ref()?;
     let Some(relationship) = relationships
@@ -473,7 +475,7 @@ fn check_fifo(
     (binder, key, key_text): (&ParameterForm, &ExpressionForm, &str),
     carries: Option<&ValueType>,
     keys: &mut Keys<'_, '_, '_>,
-    refusals: &mut Vec<(Span, CheckRefusal)>,
+    refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
 ) -> Option<CheckedOrdering> {
     let name = channel.name.name.as_str();
     let binder_type = match resolve_form(
@@ -513,7 +515,7 @@ fn check_fifo(
     let site = protocol_location(protocol, ProtocolSite::ChannelKey(name));
     let body = match keys.type_key(key, &bound, Goal::Infer, &site) {
         Ok(body) => body,
-        Err(CheckRefusal { location, cause }) => {
+        Err(SemanticCheckRefusal { location, cause }) => {
             let span = span_of(key, &location);
             let wrapped = if wraps(&cause) && cause.cause().is_some() {
                 refusal(ProtocolAnchorCause::KeyClause {
@@ -524,7 +526,7 @@ fn check_fifo(
             } else {
                 // A reached limit, a cancellation or a fault keeps its own
                 // cause.
-                CheckRefusal { location, cause }
+                SemanticCheckRefusal { location, cause }
             };
             refusals.push((span, wrapped));
             return None;
@@ -607,7 +609,7 @@ impl Keys<'_, '_, '_> {
         bound: &[(String, ValueType)],
         goal: Goal<'_>,
         location: &Location,
-    ) -> Result<CheckedBody, CheckRefusal> {
+    ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let mut nodes = self.nodes;
         let declarations = ClauseDeclarations {
             location,
@@ -628,7 +630,7 @@ impl Keys<'_, '_, '_> {
 fn check_messages(
     protocol: &ProtocolDeclarationForm,
     scope: &Scope,
-    refusals: &mut Vec<(Span, CheckRefusal)>,
+    refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
 ) {
     for (index, declaration) in protocol.declarations.iter().enumerate() {
         let Some(via) = &declaration.channel else {
@@ -689,7 +691,7 @@ fn check_messages(
 /// the second, naming both.
 fn refuse_fifo_binder_clashes(
     protocol: &ProtocolDeclarationForm,
-    refusals: &mut Vec<(Span, CheckRefusal)>,
+    refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
 ) {
     let readable: BTreeMap<&str, Span> = protocol
         .binders
@@ -724,7 +726,10 @@ fn refuse_fifo_binder_clashes(
 /// FR-218 "Channels": two channels of one name refuse at each declaration,
 /// naming both in source order. Channels and relationships have separate
 /// namespaces, so only channels are compared.
-fn refuse_duplicate_channels(channels: &[ChannelForm], refusals: &mut Vec<(Span, CheckRefusal)>) {
+fn refuse_duplicate_channels(
+    channels: &[ChannelForm],
+    refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
+) {
     let mut by_name: BTreeMap<&str, Vec<Span>> = BTreeMap::new();
     for channel in channels {
         by_name
@@ -755,7 +760,7 @@ fn refuse_duplicate_channels(channels: &[ChannelForm], refusals: &mut Vec<(Span,
 fn check_join(
     protocol: &ProtocolDeclarationForm,
     parallel: &ParallelForm,
-    refusals: &mut Vec<(Span, CheckRefusal)>,
+    refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
 ) {
     // A join other than `all` leaves branches outstanding, so it must say
     // what becomes of them (FR-218-AC-40); this is independent of the list.
@@ -865,7 +870,7 @@ fn check_join(
 /// first.
 fn refuse_repeated_members(
     protocol: &ProtocolDeclarationForm,
-    refusals: &mut Vec<(Span, CheckRefusal)>,
+    refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
 ) {
     let mut first_terminal = None;
     let mut first_scheduling = None;
@@ -889,23 +894,26 @@ fn refuse_repeated_members(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod model_state_tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod control_region_tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
-    use fsl_forms::{ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector, build_unit};
+    use filament_semantic_value::protocol::{
+        ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector,
+    };
+    use fsl_forms::build_unit;
     use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
 
     use super::super::{
-        ChannelEnd, CheckCause, CheckRefusal, CheckedGraph, JoinFault, PackageDeclarations,
-        ProtocolAnchorCause,
+        ChannelEnd, CheckCause, FslCheckedGraph, JoinFault, PackageDeclarations,
+        ProtocolAnchorCause, SemanticCheckRefusal,
     };
     use super::CheckedChannel;
 
@@ -913,7 +921,7 @@ mod tests {
         use crate as semantics;
         include!("../../tests/fixtures/protocol_attempt.rs");
     }
-    use attempt_fixture::{HEADER, attempt_flow, m_actor_model, shared_binder_protocols};
+    use attempt_fixture::{attempt_flow, m_actor_model, shared_binder_protocols, HEADER};
 
     const RECORD: &str = "record Plain { ready: Boolean; }\n\
         enum Color { Red, Blue, }\n";
@@ -966,8 +974,10 @@ mod tests {
     }
 
     fn assemble(declarations: &str) -> (String, PackageDeclarations) {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let text = format!("{HEADER}{declarations}\n");
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -987,7 +997,7 @@ mod tests {
         (text, assembled)
     }
 
-    fn refusals(declarations: &str) -> (String, Vec<CheckRefusal>) {
+    fn refusals(declarations: &str) -> (String, Vec<SemanticCheckRefusal>) {
         let (text, assembled) = assemble(declarations);
         match assembled.check(
             CheckMode::Linked,
@@ -999,7 +1009,7 @@ mod tests {
         }
     }
 
-    fn checks(declarations: &str) -> CheckedGraph {
+    fn checks(declarations: &str) -> FslCheckedGraph {
         let (_, assembled) = assemble(declarations);
         assembled
             .check(
@@ -1010,7 +1020,7 @@ mod tests {
             .unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))
     }
 
-    fn causes(refusals: &[CheckRefusal]) -> Vec<&ProtocolAnchorCause> {
+    fn causes(refusals: &[SemanticCheckRefusal]) -> Vec<&ProtocolAnchorCause> {
         refusals
             .iter()
             .map(|refusal| match refusal.cause.as_ref() {
@@ -1119,7 +1129,7 @@ mod tests {
         }
     }
 
-    fn recorded(graph: &CheckedGraph) -> &[CheckedChannel] {
+    fn recorded(graph: &FslCheckedGraph) -> &[CheckedChannel] {
         &graph
             .protocol("Pipeline")
             .expect("the checked protocol")
@@ -1286,6 +1296,7 @@ mod tests {
     #[trace("TC-1065", "FR-218-AC-22")]
     #[test]
     fn equal_case_or_branch_labels_refuse_and_a_single_one_fails_at_the_parser() {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let choice = "choice Decide by Buyer visible () { \
             case shipped when { true } sequence A { } \
             case shipped when { false } sequence B { } }";
@@ -1316,6 +1327,7 @@ mod tests {
         ] {
             let text = format!("{HEADER}{}\n", pipeline("", run));
             let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 SourceIdentity::new("a", "u"),
                 "unit.native",
                 text.as_bytes(),
@@ -1340,6 +1352,7 @@ mod tests {
     #[trace("TC-1065", "FR-218-AC-23")]
     #[test]
     fn an_unsound_join_refuses_at_the_list_or_the_quorum_count() {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         for (join, located_at, expected) in [
             (
                 "all [east]",
@@ -1376,6 +1389,7 @@ mod tests {
             pipeline("", &parallel("any [] outstanding cancel"))
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -1685,13 +1699,11 @@ mod tests {
         checks(&shared_binder_protocols());
         let flow = attempt_flow("Flow", "");
         let graph = checks(&flow);
-        assert!(
-            graph
-                .protocol("Flow")
-                .expect("the checked protocol")
-                .channels
-                .is_empty()
-        );
+        assert!(graph
+            .protocol("Flow")
+            .expect("the checked protocol")
+            .channels
+            .is_empty());
 
         let with_channel = flow.replacen(
             "run sequence",

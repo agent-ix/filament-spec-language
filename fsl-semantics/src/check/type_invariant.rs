@@ -15,15 +15,17 @@
 //! [`Expression`]: fsl_forms::Expression
 //! [`SelectedModel::type_invariants`]: crate::model::intake::SelectedModel::type_invariants
 
+use crate::check::Edge;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_forms::StateClauseKind;
-use fsl_foundation::source::node_table::{DebugTable, DebugWith, NodeKeyDebug, standalone};
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
+use ix_trace_rs::implements;
 
 use super::ir::{CheckedBody, CheckedNode};
-use super::refusal::{CheckCause, CheckRefusal};
+use super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::state_clause::ClauseView;
 use crate::model::domain_package::ParsedTypeInvariant;
 use crate::model::refusal::MemberPath;
@@ -95,10 +97,10 @@ impl TypeInvariantDeclaration {
 
     /// A refusal of this clause's checking, located at
     /// `TypeDefinition.clauses[k]` of its owner.
-    pub(crate) fn refusal(&self, refusal: CheckRefusal) -> CheckRefusal {
-        CheckRefusal {
+    pub(crate) fn refusal(&self, refusal: SemanticCheckRefusal) -> SemanticCheckRefusal {
+        SemanticCheckRefusal {
             location: refusal.location,
-            cause: Box::new(CheckCause::TypeInvariant(Box::new(TypeInvariantRefusal {
+            cause: Box::new(CheckCause::TypeInvariant(Edge::new(TypeInvariantRefusal {
                 clause: self.invariant.clause.clone(),
                 position: self.invariant.position,
                 cause: *refusal.cause,
@@ -135,7 +137,7 @@ impl TypeInvariantRefusal {
     }
 }
 
-impl CheckRefusal {
+impl SemanticCheckRefusal {
     /// The type invariant a refusal is about, by its declaration key; `None`
     /// for a refusal located anywhere else.
     #[must_use]
@@ -183,6 +185,31 @@ pub struct CheckedTypeInvariant {
 fsl_foundation::debug_with_struct!(CheckedTypeInvariant, "CheckedTypeInvariant" { clause: plain, owner: plain, applies_to: with, parameters: plain, body: plain, slots: plain });
 
 impl CheckedTypeInvariant {
+    /// Project evaluator values while retaining the FSL type and source
+    /// records on the checked graph.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::type_invariant::CheckedTypeInvariant {
+        use filament_checked::construct;
+        use filament_checked::model::type_invariant::TypeSlot as EvaluatorTypeSlot;
+
+        let applies_to = self
+            .applies_to
+            .iter()
+            .map(|slot| match slot {
+                TypeSlot::Composite(node) => EvaluatorTypeSlot::Composite(node.clone()),
+                TypeSlot::Object(identity) => EvaluatorTypeSlot::Object(identity.clone()),
+            })
+            .collect();
+        construct::checked_type_invariant(
+            self.clause.clone(),
+            self.owner.clone(),
+            applies_to,
+            self.parameters.clone(),
+            self.body.evaluator_view().clone(),
+            self.slots,
+        )
+    }
+
     /// The clause's declaration key.
     pub fn clause(&self) -> &DeclarationKey {
         &self.clause

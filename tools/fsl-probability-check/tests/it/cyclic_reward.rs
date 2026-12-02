@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! First-hit cyclic reward documents checked without analyzer linkage.
 use super::bounded::{
-    check_kernel_document, document, key, mutate, replace_kernel_source_and_rebind,
-    request_with, run,
+    check_kernel_document, document, key, mutate, replace_kernel_source_and_rebind, request_with,
+    run,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
@@ -20,6 +20,73 @@ fn proof(source: &str) -> Value {
 }
 fn replace_source(request: &mut Value, source: &str) {
     super::bounded::replace_source_and_rebind(request, source);
+}
+
+/// A stopped retry chain still certifies a finite lower reward without a
+/// properness ranking or counterpart, and both checker limits reject a false
+/// lower under the same cyclic reward objective.
+#[trace("TC-3151", "FR-1042-AC-9", "FR-1042-AC-11")]
+#[test]
+fn a_partial_cyclic_reward_lower_needs_no_ranking_or_counterpart() {
+    let mut limits = ExactProbLimits::default();
+    limits.model.limits.max_states = 1;
+    let source = include_str!("../fixtures/partial-cyclic-reward.native");
+    let (requests, settlement) =
+        super::bounded::requests_with_mode(source, SNAPSHOT, limits, DOMAIN, false);
+    let fsl_analyze::analyze::Settlement::Terminal(record) = &settlement else {
+        panic!("a partial reward proof settles terminal: {settlement:?}");
+    };
+    let fsl_replay::TerminalValue::Proved {
+        basis:
+            fsl_replay::ProofBasis::ValueBounds {
+                lower,
+                upper: fsl_replay::ExactBound::Infinity,
+                exploration: fsl_replay::BoundsExploration::Partial,
+                ..
+            },
+        certification: fsl_replay::Certification::Certified,
+    } = record.value()
+    else {
+        panic!("a certified finite lower with infinite upper: {record:?}");
+    };
+    assert_eq!(
+        lower.value(),
+        &filament_exact::Rational::from_integer(2_i64.into())
+    );
+    let [claim] = requests.as_slice() else {
+        panic!("one claim-side document without a counterpart: {requests:?}");
+    };
+    let emitted = document(claim);
+    assert_eq!(emitted["kind"], "lower");
+    assert_eq!(
+        emitted["objective"]["base"]["profile"],
+        "filament.probability-objective/dtmc-expected-reward/v1"
+    );
+    assert!(emitted.get("ranking").is_none(), "{emitted}");
+    let [initial] = emitted["values"].as_array().unwrap().as_slice() else {
+        panic!("the one named initial key: {emitted}");
+    };
+    for states in [1, 100] {
+        let mut request = claim.clone();
+        request["limits"]["states"] = json!(states);
+        let (code, output) = run(&request);
+        assert_eq!(code, 0, "fresh checker accepts at {states}: {output}");
+        assert_eq!(output["value"], json!({"numerator":"2","denominator":"1"}));
+
+        let smaller = mutate(&request, |doc| {
+            doc["values"][0]["value"] = json!({"numerator":"15","denominator":"8"});
+        });
+        let (code, output) = run(&smaller);
+        assert_eq!(code, 0, "AC-9's lower remains valid at {states}: {output}");
+
+        let forged = mutate(&request, |doc| {
+            doc["values"][0]["value"] = json!({"numerator":"3","denominator":"1"});
+        });
+        let (code, output) = run(&forged);
+        assert_eq!(code, 1, "a false cyclic reward lower: {output}");
+        assert_eq!(output["rule"], "inequality-fails", "{output}");
+        assert_eq!(output["at"]["product_key"], initial["state"], "{output}");
+    }
 }
 #[trace("TC-1403", "FR-201-AC-35", "FR-201-AC-36", "FR-201-AC-37")]
 #[test]

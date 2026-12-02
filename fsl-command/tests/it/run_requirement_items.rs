@@ -891,9 +891,15 @@ fn package_call_union_parameter_requirement_items_match_the_source() {
         .unwrap_or_else(|error| panic!("source call with argument {argument} settles the union parameter's requirement: {error}"));
         let source_arguments = source_request["request"]["call"]["arguments"].clone();
         let mut package_request = source_request;
-        package_request["request"].as_object_mut().unwrap().remove("program");
+        package_request["request"]
+            .as_object_mut()
+            .unwrap()
+            .remove("program");
         package_request["request"]["package"] = json!({"directory":"handoff"});
-        assert_eq!(package_request["request"]["call"]["arguments"], source_arguments);
+        assert_eq!(
+            package_request["request"]["call"]["arguments"],
+            source_arguments
+        );
         std::fs::write(&path, package_request.to_string()).unwrap();
         std::fs::remove_file(directory.path().join("unit.native")).unwrap();
         let package_seen = Arc::new(Mutex::new(Seen::default()));
@@ -1082,6 +1088,55 @@ enum Scenario {
     Cancelled,
     /// The provider's manifest publishes the option `depth`.
     PublishesDepth,
+}
+
+/// FR-1052 (TC-3240): under `require_certified` a call's provider-proved
+/// items, trusted by default, settle `inconclusive`.
+#[trace("TC-3240", "FR-1052-AC-10")]
+#[test]
+fn require_certified_withholds_a_call_s_trusted_items() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = write(
+        directory.path(),
+        "Even",
+        json!([{"parameter": "n", "value": {"type":"integer","value":"4"}}]),
+        Some(json!({"backend": PROVIDER})),
+    );
+    let default = run_with_providers(
+        &path,
+        Scenario::Limits {
+            deadline_ms: 250,
+            max_frame_bytes: 1_048_576,
+        },
+    )
+    .expect("the run-side provider entry");
+    let defaults = entries(&default.document);
+    assert!(!defaults.is_empty(), "{}", default.document);
+    for item in defaults {
+        assert_eq!(item["record"]["result"], "proved", "{item}");
+        assert_eq!(item["record"]["certification"], "trusted", "{item}");
+    }
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]["require_certified"] = json!(true);
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let run = run_with_providers(
+        &path,
+        Scenario::Limits {
+            deadline_ms: 250,
+            max_frame_bytes: 1_048_576,
+        },
+    )
+    .expect("the run-side provider entry");
+    let items = entries(&run.document);
+    assert!(!items.is_empty(), "{}", run.document);
+    for item in items {
+        assert_eq!(item["record"]["result"], "inconclusive", "{item}");
+        assert_eq!(
+            item["record"]["cause"]["kind"], "proof-not-certified",
+            "{item}"
+        );
+        assert!(item["record"].get("certification").is_none(), "{item}");
+    }
 }
 
 /// FR-961-AC-1, FR-961-AC-3, FR-963-AC-2, FR-964-AC-1, FR-964-AC-2: the run
@@ -1281,7 +1336,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
 #[trace("TC-2701", "FR-961-AC-6")]
 #[test]
 fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
-    use fsl_foundation::{Setting, SettingLimits};
+    use fsl_foundation::Setting;
     use fsl_replay::Operation;
 
     let directory = tempfile::tempdir().unwrap();
@@ -1291,8 +1346,7 @@ fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
         json!([{"parameter": "n", "value": {"type":"integer","value":"4"}}]),
         Some(json!({"backend": PROVIDER})),
     );
-    let mut stage_limits = fsl_replay::spine::SpineLimits::default();
-    assert!(stage_limits.set_bound(Setting::S1Nodes, 1));
+    let stage_limits = std::collections::BTreeMap::from([(Setting::S1Nodes, 1)]);
     let overrides = command::RequestOverrides {
         limits: Some(&stage_limits),
         ..command::RequestOverrides::default()
@@ -1348,7 +1402,7 @@ fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
     assert_eq!(negotiate.negotiations.load(Ordering::SeqCst), 0);
     assert_eq!(seen.lock().unwrap().settle_calls, 0);
 
-    let default_limits = fsl_replay::spine::SpineLimits::default();
+    let default_limits = std::collections::BTreeMap::new();
     let default_overrides = command::RequestOverrides {
         limits: Some(&default_limits),
         ..command::RequestOverrides::default()
@@ -1457,6 +1511,32 @@ fn run_with_providers_refuses_and_settles_the_negative_cases() {
         (0, 0),
         "a refused compile settles no item"
     );
+}
+
+/// FR-961-AC-7: when request preparation and provider registration both
+/// refuse, the request-stage refusal comes first.
+#[trace("TC-2701", "FR-961-AC-7")]
+#[test]
+fn run_prepares_the_request_before_registering_providers() {
+    let directory = tempfile::tempdir().unwrap();
+    let request = directory.path().join("run.json");
+    std::fs::write(&request, "{}").unwrap();
+
+    let result = run_with_providers(&request, Scenario::RepeatedProvider)
+        .expect("the run-side entry returns a refusal envelope");
+    assert_eq!(
+        result.document["code"], "invalid-request",
+        "{}",
+        result.document
+    );
+    assert_eq!(result.document["stage"], "request", "{}", result.document);
+    assert_eq!(
+        result.document["details"]["missing"],
+        json!(["/format", "/request"]),
+        "{}",
+        result.document
+    );
+    assert_eq!((result.negotiations, result.settle_calls), (0, 0));
 }
 
 /// FR-287-AC-12: a provider's over-limit run total settles as `failed` with
@@ -1645,6 +1725,67 @@ fn refusal(directory: &Path, requirements: Value) -> (Value, u8) {
 
 /// FR-960 "Inputs", FSL FR-621 "Node ids in an item": a claim a result wrote
 /// names its item when supplied back, and settles it on the named backend.
+#[trace("TC-2700", "FR-621-AC-31", "FR-960-AC-5")]
+#[test]
+fn an_unused_temporal_declaration_keeps_run_requirements_and_held_selection() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = sq(directory.path(), Some(json!({})));
+    let unit = SQ.replace(
+        "profile v = \"filament.value.complete/v1\";",
+        "profile v = \"filament.value.complete/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";",
+    ) + "\nrecord Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]["clocks"] =
+        json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    std::fs::write(&path, request.to_string()).unwrap();
+    let selected =
+        command::run(&path, &Fr290).expect("the explicit clock permits complete emission");
+    let expected = entries(&documents(&selected).0);
+    assert!(!expected.is_empty());
+    assert!(expected
+        .iter()
+        .all(|item| item["record"]["result"] == "proved"));
+    request["request"].as_object_mut().unwrap().remove("clocks");
+    std::fs::write(&path, request.to_string()).unwrap();
+    let independent =
+        command::run(&path, &Fr290).expect("unused declaration does not refuse requirements");
+    assert_eq!(entries(&documents(&independent).0), expected);
+    request["request"]["call"]["requirements"] = json!({"items": [{
+        "claim": expected[0]["request"]["claim"], "backend": "value-checker"}]});
+    std::fs::write(&path, request.to_string()).unwrap();
+    let held = command::run(&path, &Fr290).expect("held selection uses the original full graph");
+    let actual = entries(&documents(&held).0);
+    assert_eq!(
+        actual[0]["request"]["claim"],
+        expected[0]["request"]["claim"]
+    );
+    assert_eq!(actual[0]["record"], expected[0]["record"]);
+    request["request"]["clocks"] =
+        json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    let call = request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("call")
+        .unwrap();
+    request["request"]["items"] = json!({"selections": [{"call": call}, {"call": call}]});
+    std::fs::write(&path, request.to_string()).unwrap();
+    let batch =
+        command::run(&path, &Fr290).expect("shared compilation retains configured selections");
+    let batch = documents(&batch).0;
+    let items = batch["items"].as_array().expect("batch items");
+    assert_eq!(items.len(), 2, "{batch}");
+    for item in items {
+        let records = entries(&item["result"]);
+        assert_eq!(
+            records[0]["request"]["claim"],
+            actual[0]["request"]["claim"]
+        );
+        assert_eq!(records[0]["record"], actual[0]["record"]);
+    }
+}
+
+/// A result's held claim can be selected again with a named backend.
 #[trace("TC-2700", "FR-960-AC-5")]
 #[test]
 fn a_claim_written_by_a_result_names_its_item_when_supplied_back() {

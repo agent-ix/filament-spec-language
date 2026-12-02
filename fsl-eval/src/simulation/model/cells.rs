@@ -3,6 +3,8 @@
 //! written in place, for a memory model that keeps a shared location's value
 //! apart from the model state.
 
+use ix_trace_rs::implements;
+
 use super::walk::{absent_rows, rows_of, Row};
 use super::{ModelSimState, ModelSystem};
 use crate::simulation::expansion::ExpansionStop;
@@ -13,7 +15,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 
 use super::application::OperationRef;
 use super::frames;
-use super::walk::{walk_of, Budget};
+use super::walk::{walk_of, CandidateCount};
 
 /// One field of one object of a model state: the population and key that
 /// hold the object, and the field's declaration key and name.
@@ -33,23 +35,19 @@ impl ModelSimState {
     /// The value `cell` holds; `None` when the object is absent or leaves
     /// the field absent.
     pub fn cell(&self, cell: &Cell) -> Option<&Value> {
-        self.state
+        self.state()
             .populations
             .get(&cell.population)?
-            .get(&cell.key)?
+            .get(cell.key.as_str())?
             .fields
             .get(&cell.field)
     }
 
     /// This state with `cell` holding `value`; an absent object is left
     /// absent, and `None` leaves the field absent.
+    #[implements("FR-101-AC-2")]
     pub(crate) fn set_cell(&mut self, cell: &Cell, value: Option<Value>) {
-        let Some(object) = self
-            .state
-            .populations
-            .get_mut(&cell.population)
-            .and_then(|objects| objects.get_mut(&cell.key))
-        else {
+        let Some(object) = self.state_mut().object_mut(&cell.population, &cell.key) else {
             return;
         };
         match value {
@@ -80,7 +78,7 @@ impl ModelSystem<'_> {
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
         let mut walk = walk_of(self, state, None)?;
         walk.rows.extend(absent_rows(self, state));
-        let mut budget = Budget::new(self.limits.max_candidates);
+        let mut budget = CandidateCount::new(self.limits.max_candidates);
         let mut found = Vec::new();
         for row in &walk.rows {
             if let Some(application) = self.application_at(row, operation) {
@@ -108,7 +106,7 @@ impl ModelSystem<'_> {
         let Location::Field { object, field } = location else {
             return Ok(None);
         };
-        let mut rows: Vec<Row> = rows_of(self, &state.state)?;
+        let mut rows: Vec<Row> = rows_of(self, state.state())?;
         rows.extend(absent_rows(self, state));
         let Some(row) = rows.into_iter().find(|row| row.reference == *object) else {
             return Ok(None);

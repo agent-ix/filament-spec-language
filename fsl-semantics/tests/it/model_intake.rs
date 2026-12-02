@@ -42,15 +42,16 @@
 use filament_semantic_value::checking::CheckMode;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Barrier, OnceLock};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::selection::ModelSelection;
 use fsl_foundation::{Code, Span};
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind, NormalizationMeter,
 };
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRef};
+use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
     admit, admit_unit, lift_document, meaning, package_input, read_domain_package, read_records,
@@ -70,7 +71,7 @@ fn parse_document(bytes: &[u8]) -> PackageDocument {
         .expect("the test document parses as JSON")
 }
 
-#[trace("TC-145", "FR-056-AC-1")]
+#[trace("TC-145", "FR-056-AC-1", "FR-056-AC-5")]
 #[test]
 fn the_model_reader_cohort_admits_dimensions_and_scaled_units() {
     let mut document: Value = serde_json::from_slice(include_bytes!(
@@ -110,10 +111,203 @@ fn the_model_reader_cohort_admits_dimensions_and_scaled_units() {
     let errors = read_records("acme/orders", &invalid)
         .expect_err("the cohort must retain the owner's unresolved-unit refusal");
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].code, fsl_foundation::Code::InvalidModelBinding);
-    assert!(
-        errors[0].detail.contains("UNRESOLVED_UNIT_REF"),
-        "{errors:?}"
+    assert_eq!(errors[0].code, fsl_foundation::Code::MissingDeclaration);
+    assert_eq!(errors[0].cause.as_str(), "missing-name");
+}
+
+#[trace("NFR-141-AC-28")]
+#[test]
+fn package_input_and_admission_parse_each_document_once() {
+    let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+    let packages = package_input([bytes.as_slice()]).expect("package input parses");
+    let (_, document) = admit(
+        "acme/orders",
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("package admits");
+    let (_, reused) = admit(
+        "acme/orders",
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("the cached package admits again");
+
+    assert_eq!(packages.parse_count(), 1);
+    assert!(std::sync::Arc::ptr_eq(&document, &reused));
+    assert_eq!(document.tree()["package"]["identity"], "acme/orders");
+}
+
+#[trace("NFR-141-AC-28")]
+#[test]
+fn concurrent_admission_parses_each_package_document_once() {
+    let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+    let packages = std::sync::Arc::new(
+        std::iter::once(("acme/orders".to_owned(), bytes.to_vec())).collect::<PackageInput>(),
+    );
+    let barrier = std::sync::Arc::new(Barrier::new(16));
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            let packages = std::sync::Arc::clone(&packages);
+            let barrier = std::sync::Arc::clone(&barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                admit(
+                    "acme/orders",
+                    &packages,
+                    fsl_foundation::IntakeLimits::default(),
+                )
+                .expect("concurrent package admission succeeds");
+            });
+        }
+    });
+    assert_eq!(packages.parse_count(), 1);
+}
+
+fn package_with_dimension_and_unit_graph() -> Value {
+    let mut document: Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/fixtures/spine-model.semantic-ir.json"
+    ))
+    .expect("the authored model fixture is JSON");
+    let origin = document["types"][0]["origin"].clone();
+    document["dimensions"] = serde_json::json!([{
+        "identity": "ix://acme/orders/dimension/Time",
+        "name": "Time",
+        "base": true,
+        "terms": [],
+        "origin": origin
+    }]);
+    document["units"] = serde_json::json!([
+        {
+            "identity": "ix://acme/orders/unit/s",
+            "name": "s",
+            "dimension": "ix://acme/orders/dimension/Time",
+            "scale": "1",
+            "offset": "0",
+            "origin": origin
+        },
+        {
+            "identity": "ix://acme/orders/unit/ms",
+            "name": "ms",
+            "dimension": "ix://acme/orders/dimension/Time",
+            "target": "ix://acme/orders/unit/s",
+            "scale": "1/1000",
+            "offset": "0",
+            "origin": origin
+        }
+    ]);
+    document
+}
+
+fn intake_reference_refusals(
+    document: &Value,
+) -> Vec<fsl_semantics::model::normalize::ModelRefusal> {
+    let bytes = serde_json::to_vec(document).expect("serialize the mutated model");
+    let packages = package_input([bytes.as_slice()]).expect("the package input parses");
+    let selection = DomainPackageRef {
+        identity: "acme/orders".to_owned(),
+    };
+    let (_, admitted) = admit(
+        &selection.identity,
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("the matching package selection admits before semantic validation");
+    read_domain_package(selection, &admitted).expect_err("the missing graph reference refuses")
+}
+
+fn assert_reference_refusal(
+    refusals: &[fsl_semantics::model::normalize::ModelRefusal],
+    node: &str,
+    reference: &str,
+    origin: &Value,
+    path: &str,
+    member: &str,
+) {
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(
+        refusals[0].code,
+        fsl_foundation::Code::MissingDeclaration,
+        "unexpected intake refusal: {:?}",
+        refusals[0]
+    );
+    assert_eq!(refusals[0].cause.as_str(), "missing-name");
+    assert_eq!(
+        refusals[0].cause,
+        fsl_semantics::model::refusal::ModelRefusalCause::IntakeMissingDeclaration {
+            node: node.to_owned(),
+            reference: reference.to_owned(),
+            origin: origin.clone(),
+            path: path.parse().expect("a semantic-IR JSON pointer"),
+            member: member.parse().expect("an FSL member path"),
+        }
+    );
+}
+
+/// FSpec FR-154 maps an unresolved dimension reference from either a unit's
+/// dimension or a dimension term to `missing_declaration`/`missing-name` at
+/// the exact referring member.
+#[trace("TC-145", "FR-056-AC-5")]
+#[test]
+fn intake_maps_an_unresolved_dimension_term_to_missing_name() {
+    let mut term_document = package_with_dimension_and_unit_graph();
+    term_document["dimensions"] = serde_json::json!([
+        term_document["dimensions"][0].clone(),
+        {
+            "identity": "ix://acme/orders/dimension/Rate",
+            "name": "Rate",
+            "base": false,
+            "terms": [{
+                "dimension": "ix://acme/orders/dimension/Missing",
+                "exponent": "1"
+            }],
+            "origin": term_document["dimensions"][0]["origin"].clone()
+        }
+    ]);
+    let term_origin = term_document["dimensions"][1]["origin"].clone();
+    assert_reference_refusal(
+        &intake_reference_refusals(&term_document),
+        "ix://acme/orders/dimension/Rate",
+        "ix://acme/orders/dimension/Missing",
+        &term_origin,
+        "/dimensions/1/terms/0/dimension",
+        "$.dimensions[1].terms[0].dimension",
+    );
+}
+
+/// FSpec FR-154 maps an unresolved unit dimension to
+/// `missing_declaration`/`missing-name` at `Unit.dimension`.
+#[trace("TC-145", "FR-056-AC-5")]
+#[test]
+fn intake_maps_an_unresolved_unit_dimension_to_missing_name() {
+    let mut unit_document = package_with_dimension_and_unit_graph();
+    unit_document["units"][0]["dimension"] = "ix://acme/orders/dimension/Missing".into();
+    let unit_origin = unit_document["units"][0]["origin"].clone();
+    assert_reference_refusal(
+        &intake_reference_refusals(&unit_document),
+        "ix://acme/orders/unit/s",
+        "ix://acme/orders/dimension/Missing",
+        &unit_origin,
+        "/units/0/dimension",
+        "$.units[0].dimension",
+    );
+}
+
+/// FSpec FR-154 maps an unresolved unit target to `missing_declaration`/
+/// `missing-name` at `Unit.target`.
+#[trace("TC-145", "FR-056-AC-5")]
+#[test]
+fn intake_maps_an_unresolved_unit_target_to_missing_name() {
+    let mut document = package_with_dimension_and_unit_graph();
+    document["units"][1]["target"] = "ix://acme/orders/unit/Missing".into();
+    let origin = document["units"][1]["origin"].clone();
+    assert_reference_refusal(
+        &intake_reference_refusals(&document),
+        "ix://acme/orders/unit/ms",
+        "ix://acme/orders/unit/Missing",
+        &origin,
+        "/units/1/target",
+        "$.units[1].target",
     );
 }
 
@@ -758,6 +952,7 @@ fn assemble_model_document(
     document: &Value,
     source_name: &str,
 ) -> Result<fsl_semantics::check::PackageDeclarations, fsl_semantics::check::AssemblyRefusal> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("serialize package");
     let packages = package_input([bytes.as_slice()]).expect("package input");
     let source = format!(
@@ -766,6 +961,7 @@ fn assemble_model_document(
          model M = {package:?};\n"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", source_name),
         format!("{source_name}.native"),
         source.as_bytes(),
@@ -2429,6 +2625,48 @@ fn lift_document_blocks_on_a_duplicate_identity() {
     }
 }
 
+/// FR-710 requires duplicate clause members to refuse at the second source name.
+#[trace("FR-710-AC-4", "TC-1943")]
+#[test]
+fn duplicate_operation_clauses_refuse_at_the_second_name() {
+    let source = r#"language "ix:native" edition "1-draft";
+domain "example/dup";
+object Counter {
+  number: Int[0,4];
+  operation right() modifies self.number { pre Start { self.number = 0 }; }
+  operation left() modifies self.number { pre Start { self.number = 0 }; }
+}
+population counters: Counter;
+"#;
+    let parsed = fsl_forms::cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("test", "duplicate-operation-clause"),
+        "duplicate-clause.fsl",
+        source.as_bytes(),
+        fsl_forms::cst::Limits::default(),
+    )
+    .expect("the duplicate-clause source parses");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+
+    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
+        &parsed,
+        ModelNormalizationLimits::default(),
+    )
+    .expect_err("the compiler must refuse duplicate clause members before writing a document");
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("one located refusal: {diagnostics:?}");
+    };
+    assert_eq!(
+        diagnostic.code,
+        fsl_forms::cst::CompleteCode::AmbiguousDeclaration
+    );
+    assert_eq!(diagnostic.cause().as_str(), "ambiguous-name");
+    let span = diagnostic.byte_span().expect("located refusal");
+    let second_name = source.rfind("Start").expect("second clause name");
+    assert_eq!(span.start, second_name);
+    assert_eq!(span.end, second_name + "Start".len());
+}
+
 /// A bare-string core kind refuses at the member `kind` of the declaration,
 /// through the package read as well as the record read.
 #[test]
@@ -2758,6 +2996,7 @@ fn systems_part_port_allocation_records() {
 #[trace("FSpec-TC-1321", "FSpec-FR-144-AC-33")]
 #[test]
 fn a_map_keyed_by_an_unbounded_package_rational_is_refused() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let mut document = rational_intake_document();
     document["types"][0]["constraints"] = serde_json::json!([]);
     let bytes = serde_json::to_vec(&document).expect("the fixture serializes");
@@ -2770,6 +3009,7 @@ fn a_map_keyed_by_an_unbounded_package_rational_is_refused() {
              {declarations}\n"
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "rational-map-key"),
             "rational-map-key.native",
             source.as_bytes(),
@@ -2841,9 +3081,10 @@ mod float_members {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::CompositeShape;
     use fsl_foundation::Code;
-    use fsl_semantics::check::{AssemblyRefusal, CheckCause, CheckedGraph, PackageDeclarations};
+    use fsl_semantics::check::{AssemblyRefusal, CheckCause, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::intake::{admit_unit, meaning};
+    use fsl_semantics::CheckedGraph;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -3193,7 +3434,7 @@ mod float_members {
     /// for acceptance assertions that depend on their provenance.
     fn check_clause_with_diagnostics(
         clause: &str,
-    ) -> Result<CheckedGraph, Vec<fsl_semantics::check::CheckRefusal>> {
+    ) -> Result<CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
         let body =
             format!("invariant I using v on Config::ConfigVersion at current {{ {clause} }}\n");
         let declarations = admit_and_assemble_with_body(&rule_document(), &body)
@@ -3482,6 +3723,7 @@ fn unbounded_multiplicity_with_nonzero_lower_bound_is_unsupported_feature() {
 #[trace("FR-056-AC-43")]
 #[test]
 fn bare_native_text_rational_and_decimal_model_members_are_admitted() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let package = "test/rational-value-type";
     let mut document = rational_intake_document();
     let fields = document["types"][1]["fields"]
@@ -3506,6 +3748,7 @@ fn bare_native_text_rational_and_decimal_model_members_are_admitted() {
          model M = {package:?};\n"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "bare-native-model-members"),
         "bare-native-model-members.native",
         source.as_bytes(),
@@ -3535,10 +3778,25 @@ fn bare_native_text_rational_and_decimal_model_members_are_admitted() {
 /// native's type and raises no `UnsupportedModelMember`.
 #[trace("TC-3031", "FR-056-AC-63")]
 #[test]
-#[ignore = "QSL-2961: re-run on main with core-data a92d60e6 (#364, FR-142-AC-17): still refused at admission: UnitIntakeRefusal InvalidModelBinding IntakeMalformedDeclaration TypeDefinition.target (/ir/types/0/target) on ix://test/rational-value-type/Ratio, agent-ix-semantic-ir SCHEMA_VIOLATION \"a value_type construct carries no target\"; the pinned semantic-ir validator code still rejects target on a value_type, so a92d60e6 is spec-only for FR-142-AC-17 and needs the implementing core-data change"]
 fn a_value_type_bound_to_a_data_native_by_target_is_that_native() {
+    use filament_exact::{
+        CollectionKind, CollectionType, FloatType, IeeeWidth, RoundingMode, ValueType,
+    };
+
     let package = "test/rational-value-type";
-    for native in ["Boolean", "Integer", "String", "Float64", "Float32"] {
+    for (native, expected) in [
+        ("Boolean", ValueType::Boolean),
+        ("Integer", ValueType::Integer),
+        ("String", ValueType::String),
+        (
+            "Float64",
+            ValueType::Float(FloatType::new(IeeeWidth::Binary64, RoundingMode::Exact)),
+        ),
+        (
+            "Float32",
+            ValueType::Float(FloatType::new(IeeeWidth::Binary32, RoundingMode::Exact)),
+        ),
+    ] {
         let mut document = rational_intake_document();
         let ratio = &mut document["types"][0];
         let node = ratio.as_object_mut().expect("Ratio node");
@@ -3548,7 +3806,44 @@ fn a_value_type_bound_to_a_data_native_by_target_is_that_native() {
             "target".to_owned(),
             format!("ix://filament/native/{native}").into(),
         );
-        assemble_model_document(package, &document, &format!("bound-{native}"))
-            .unwrap_or_else(|refusal| panic!("a value type bound to {native}: {refusal:?}"));
+        for (presence, multiplicity, expected_field) in [
+            (
+                "optional",
+                serde_json::json!({"lower": 0, "ordered": false, "unique": true}),
+                ValueType::collection(CollectionType::new(
+                    CollectionKind::Set,
+                    expected.clone(),
+                    None,
+                )),
+            ),
+            (
+                "required",
+                serde_json::json!({"lower": 1, "upper": 1, "ordered": false, "unique": true}),
+                expected,
+            ),
+        ] {
+            document["types"][1]["fields"][0]["presence"] = presence.into();
+            document["types"][1]["fields"][0]["multiplicity"] = multiplicity;
+            let declarations =
+                assemble_model_document(package, &document, &format!("bound-{native}"))
+                    .unwrap_or_else(|refusal| {
+                        panic!("a value type bound to {native}: {refusal:?}")
+                    });
+            let holder = declarations
+                .types
+                .object_types()
+                .find(|object| object.name() == "M::Holder")
+                .expect("Holder is declared");
+            let field = holder
+                .attributes()
+                .iter()
+                .find(|field| field.name() == "ratio")
+                .expect("ratio has a checked field type");
+            assert_eq!(
+                field.value_type(),
+                &expected_field,
+                "{presence} target-bound {native}"
+            );
+        }
     }
 }

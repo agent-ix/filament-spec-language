@@ -16,6 +16,7 @@
 //! evaluation, including cases where later bindings have shallower findings.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
     Cancel, CancelCause, Incomplete, Meter, ObjectId, ObjectReference, ScalarLimits,
 };
@@ -29,14 +30,14 @@ use fsl_replay::{
     CounterexampleKind, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
     ModelCheckOutcome, ReachedLimit, TemporalCounterexample, UndefinedLocus,
 };
-use fsl_semantics::check::FormulaNodeId;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::declared_type_universe_for;
 use ix_trace_rs::trace;
 
 use crate::counter::{document, UNLIMITED, ZERO};
-use crate::liveness::{counter, is_zero};
-use crate::units::{clause, config_object, health, shipped_unit_text, unit, Atoms, Domain, World};
+use crate::liveness_support::{counter, is_zero};
+use crate::units::config_version::unit_text as shipped_unit_text;
+use crate::units::{clause, config_object, health, unit, Atoms, Domain, World};
 
 pub(crate) const FORMULA: &str = "always eventually holds(c.versionNumber = 2)";
 pub(crate) const WHOLE: &str = "fair weak Config::ConfigVersion::attemptUpdate;";
@@ -117,6 +118,8 @@ fn run(
 ) -> Outcome {
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: world.subject(UNLIMITED),
@@ -165,7 +168,14 @@ fn positions(world: &World, counterexample: &TemporalCounterexample) -> Vec<Mode
             .into_iter()
             .find(|(transition, state)| {
                 *transition == step.transition
-                    && system.state_key(state).expect("encodes").0.as_slice()
+                    && system
+                        .state_key(
+                            state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .expect("encodes")
+                        .0
+                        .as_slice()
                         == step.post_state.as_bytes()
             })
             .map(|(_, state)| state)
@@ -552,7 +562,7 @@ pub(crate) struct Versions<'w> {
 
 impl<'w> Versions<'w> {
     pub(crate) fn new(world: &'w World, reads: Vec<fn(i64) -> Option<bool>>) -> Self {
-        let atoms = fsl_eval::automaton::translate(&world.clauses[0], 1 << 20)
+        let atoms = fsl_eval::automaton::translate(&world.clauses[0].evaluator_view(), 1 << 20)
             .expect("the clause translates")
             .atoms()
             .to_vec();
@@ -806,6 +816,103 @@ fn the_first_binding_wins_over_a_later_shallower_finding() {
             Ok(ModelCheckOutcome::Stopped { .. })
         ));
     }
+}
+
+/// FR-126-AC-27 (its TP-4 sentence, FR-126 "TP-4 items": "decide the next
+/// binding"), FSpec FR-361-AC-10: binding `a`, whose version is at most 1 to
+/// depth 1, only reaches the horizon, and binding `b` reads version 2 at
+/// `(0,2)`, one step from the initial `(0,1)`. The item is refuted by `b`:
+/// prefix `(0,1) -upd(b)-> (0,2)`, undefined at position 1, though `a` is
+/// first in the universe order and ended at the bound.
+#[trace("TC-1085", "FR-126-AC-27", "FSpec-TC-290", "FSpec-FR-361-AC-10")]
+#[test]
+fn a_tp4_binding_that_reaches_the_horizon_does_not_end_the_item() {
+    const CLAIM: &str = "always eventually holds(6 mod (2 - c.versionNumber) >= 0)";
+    let world = config_over(false, "", CLAIM, (0, 1));
+    let letters = Versions::new(&world, vec![mod_is_defined]);
+    let outcome = run(
+        &world,
+        &letters,
+        Some(1),
+        ModelCheckLimits::default(),
+        &Cancel::new(),
+    );
+    let counterexample = violated(&outcome);
+    assert_eq!(bound(counterexample), "b", "{outcome:?}");
+    assert_eq!(
+        counterexample
+            .prefix
+            .iter()
+            .map(receiver)
+            .collect::<Vec<_>>(),
+        ['b']
+    );
+    assert_eq!(undefined_at(counterexample).0, 1);
+}
+
+const SAFETY_UNDEFINED: &str = "always holds(6 mod (2 - c.versionNumber) >= 0)";
+
+fn safety_past_horizon(max_depth: usize, limits: ModelCheckLimits) -> Outcome {
+    let world = config_over(false, "", SAFETY_UNDEFINED, (0, 1));
+    let letters = Versions::new(&world, vec![mod_is_defined]);
+    run(&world, &letters, Some(max_depth), limits, &Cancel::new())
+}
+
+/// FR-126-AC-27 (its safety sentences): over `a` 0 and `b` 1, `always
+/// holds(mod_defined(c.versionNumber))` with `max_depth` 1 is refuted by `b`
+/// at `(0,2)`, one step from `(0,1)`, though `a` only reached the horizon;
+/// with `max_depth` 2 it is AC-11's finding for `a`.
+#[trace("TC-1085", "FR-126-AC-27")]
+#[test]
+fn a_safety_binding_that_reaches_the_horizon_does_not_hide_a_later_refutation() {
+    let outcome = safety_past_horizon(1, ModelCheckLimits::default());
+    let counterexample = violated(&outcome);
+    assert_eq!(bound(counterexample), "b", "{outcome:?}");
+    assert_eq!(
+        counterexample
+            .prefix
+            .iter()
+            .map(receiver)
+            .collect::<Vec<_>>(),
+        ['b']
+    );
+    assert_eq!(undefined_at(counterexample).0, 1);
+
+    let outcome = safety_past_horizon(2, ModelCheckLimits::default());
+    let counterexample = violated(&outcome);
+    assert_eq!(bound(counterexample), "a", "{outcome:?}");
+    assert_eq!(
+        counterexample
+            .prefix
+            .iter()
+            .map(receiver)
+            .collect::<Vec<_>>(),
+        ['a', 'a']
+    );
+    assert_eq!(undefined_at(counterexample).0, 2);
+}
+
+/// FR-126-AC-28: a run limit does not discard a refutation the run found.
+/// With `max_depth` 2 and `max_states` 3 the states `(0,1)`, `(1,1)` and
+/// `(0,2)` use the budget, so `(2,1)` is not reached and AC-27's violation
+/// bound to `b` is returned.
+#[trace("TC-1085", "FR-126-AC-28")]
+#[test]
+fn a_run_limit_does_not_discard_a_safety_refutation_the_run_found() {
+    let mut limits = ModelCheckLimits::default();
+    limits.limits.max_states = 3;
+    let outcome = safety_past_horizon(2, limits);
+    let counterexample = violated(&outcome);
+    assert_eq!(bound(counterexample), "b", "{outcome:?}");
+    assert_eq!(
+        counterexample
+            .prefix
+            .iter()
+            .map(receiver)
+            .collect::<Vec<_>>(),
+        ['b']
+    );
+    assert_eq!(undefined_at(counterexample).0, 1);
 }
 
 /// FR-126-AC-15: the engine decides `a` before evaluating `b`. A budget too

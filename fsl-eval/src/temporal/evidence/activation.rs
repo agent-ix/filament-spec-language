@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use fsl_semantics::check::Activation as ClauseActivation;
+use filament_checked::model::temporal::Activation as ClauseActivation;
 
 use crate::temporal::facts::ClauseFacts;
 use filament_exact::ValueType;

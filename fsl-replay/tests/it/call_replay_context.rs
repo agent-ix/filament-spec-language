@@ -10,7 +10,6 @@
 //! `PluginReplayContext::request` builds a request for and `replay` decides
 //! as the application claim at the member's occurrence (FR-098-AC-22).
 
-use std::collections::BTreeMap;
 
 fn fixture_node(fill: u8) -> NodeKey {
     NodeKey::new(
@@ -25,12 +24,13 @@ use filament_exact::Cancel;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_replay::spine::{self, default_accounting, ParseRequest};
 use fsl_replay::{
-    compile_package, replay, run_with_replay_context, run_with_requirements, BackendId, Call,
-    CallArgument, CallOutcome, CallerLimits, CanonicalAssignment, DependencyInput, DomainKey,
-    DomainKind, FiniteBound, InconclusiveCause, Integer, NodeKey, ObjectEnvironment,
-    PluginReplayContext, PluginReplayRefusal, ProofBound, ReplayLimits, ReplayRequestWire,
-    RequestIndex, RunRefusal, RunWithReplayContext, SourceIdentity, SpineLimits, TerminalRecord,
-    TerminalValue, Value, WitnessValue,
+    call_site, compile_package, replay, run_with_replay_context, run_with_requirements, BackendId,
+    Call, CallArgument, CallOutcome, CallSiteUnit, CallerLimits, CanonicalAssignment,
+    DependencyInput, DomainKey, DomainKind, FiniteBound, Identifier, InconclusiveCause, Integer,
+    InvocationDocumentRef, NodeKey, ObjectEnvironment, PluginReplayContext, PluginReplayRefusal,
+    ProofBound, QualifiedName, ReplayLimits, ReplayRequestWire, RequestIndex, RunRefusal,
+    RunWithReplayContext, SourceIdentity, SpineLimits, TerminalRecord, TerminalValue, Value,
+    WitnessValue,
 };
 use ix_trace_rs::trace;
 
@@ -85,13 +85,24 @@ fn run(
         "fixture".to_owned(),
         "unit.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         limits,
+        invocation_ref("source"),
+        invocation_ref("product"),
         call,
         &ObjectEnvironment::default(),
         cancel,
     )
+}
+
+fn invocation_ref(identity: &str) -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "1".to_owned(),
+    }
 }
 
 fn run_q(source: &str) -> RunWithReplayContext {
@@ -119,9 +130,14 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
     )
     .expect("parses")
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.spine.model, &cancel)
-        .expect("selects")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.spine.model,
+        &cancel,
+    )
+    .expect("selects")
+    .into_value();
     let checked = spine::check(
         &parsed,
         "fixture".to_owned(),
@@ -135,7 +151,14 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
     let emitted = spine::package(&checked, spine::PackageLimits::default(), &cancel)
         .expect("packages")
         .into_value();
-    PluginReplayContext::new(&checked, &emitted, &models, limits)
+    PluginReplayContext::new(
+        &checked,
+        &emitted,
+        &models,
+        limits,
+        invocation_ref("source"),
+        invocation_ref("product"),
+    )
 }
 
 fn bound() -> ProofBound {
@@ -168,7 +191,7 @@ fn the_entry_returns_what_run_with_requirements_returns() {
         package_name: "fixture".to_owned(),
         path: "unit.native",
         bytes: source.as_bytes(),
-        packages: &BTreeMap::new(),
+        packages: &fsl_semantics::model::intake::PackageInput::new(),
         dependencies: &DependencyInput::default(),
         limits: limits.spine,
         call: &call,
@@ -210,7 +233,7 @@ fn the_entry_returns_what_run_with_requirements_returns() {
         ReplayLimits::default(),
     )
     .expect("compiles");
-    let _ = compiled;
+    assert_eq!(result.package_id(), compiled.package_id());
 }
 
 /// The node of `function`'s first parameter in `source`, read through a
@@ -230,9 +253,14 @@ fn parameter(source: &str, function: &str) -> NodeKey {
     )
     .expect("parses")
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)
-        .expect("selects")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &cancel,
+    )
+    .expect("selects")
+    .into_value();
     let checked = spine::check(
         &parsed,
         "fixture".to_owned(),
@@ -275,7 +303,7 @@ fn member_request(
     let ours = result
         .context()
         .request(
-            result.package_id(),
+            result.context().run_token(),
             member.request_index(),
             &bounds,
             &plugin(),
@@ -331,6 +359,113 @@ fn settle(wire: ReplayRequestWire) -> TerminalRecord {
     TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), &replayed)
 }
 
+/// FR-290-AC-2: a provider counterexample that reproduces the function
+/// contract is refuted; an application claim that evaluates true and a
+/// function contract that evaluates true settle replay-parity; an assignment
+/// naming another function's parameter settles with replay-refused.
+#[trace("TC-774", "FR-290-AC-2")]
+#[test]
+fn provider_counterexamples_settle_contract_application_parity_and_refusal() {
+    let source = format!(
+        "{}function other using v(y: Int[0, 9]): Integer pure {{ y + 1 }}\n",
+        unit("")
+    );
+    let context = oracle(&source, CallerLimits::default());
+    let site = call_site(
+        &fsl_cst::ParserContext::new(),
+        identity(),
+        CallSiteUnit::new("fixture".to_owned(), "unit.native", source.as_bytes()),
+        [],
+        &DependencyInput::default(),
+        &Default::default(),
+        &QualifiedName::new(vec![Identifier::new("p").expect("identifier")])
+            .expect("qualified name"),
+    )
+    .expect("the function site compiles");
+    let p_x = parameter(&source, "p");
+    let bounds = [bound_at(p_x.clone())];
+
+    let refuted = settle(
+        context
+            .request(
+                &site.site.declaration,
+                &bounds,
+                &plugin(),
+                assign(p_x.clone(), 0),
+            )
+            .expect("the function contract has a replay request"),
+    );
+    assert_eq!(refuted.value(), &TerminalValue::Refuted);
+    assert_eq!(refuted.backend(), Some(&plugin()));
+
+    let application_run = run(
+        &source,
+        &call("p", integer(0), 1_000_000),
+        CallerLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("the public call runs");
+    assert_eq!(application_run.requirements().members().len(), 1);
+    let application = &application_run.requirements().members()[0];
+    let parity = settle(
+        context
+            .request(
+                application.occurrence(),
+                &bounds,
+                &plugin(),
+                assign(p_x.clone(), 0),
+            )
+            .expect("the application claim has a replay request"),
+    );
+    assert!(matches!(
+        parity.value(),
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+    ));
+    assert_eq!(parity.backend(), Some(&plugin()));
+
+    let contract_parity = settle(
+        context
+            .request(
+                &site.site.declaration,
+                &bounds,
+                &plugin(),
+                assign(p_x.clone(), 5),
+            )
+            .expect("the function contract has a replay request"),
+    );
+    assert!(matches!(
+        contract_parity.value(),
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+    ));
+    assert_eq!(contract_parity.backend(), Some(&plugin()));
+
+    let other_y = parameter(&source, "other");
+    assert_ne!(
+        other_y, p_x,
+        "the other function has a distinct parameter id"
+    );
+    let wrong_parameter = settle(
+        context
+            .request(
+                &site.site.declaration,
+                &bounds,
+                &plugin(),
+                assign(other_y, 0),
+            )
+            .expect("the provider request is formed before replay refusal"),
+    );
+    // FR-290-AC-2 requires the `replay_refused` cause; this fixture's
+    // particular invalid parameter is reported as `invalid_runtime_input`.
+    assert_eq!(
+        wrong_parameter.value(),
+        &TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
+            fsl_foundation::Code::InvalidRuntimeInput
+        ))
+    );
+    assert!(wrong_parameter.replay_result().is_none());
+    assert_eq!(wrong_parameter.backend(), Some(&plugin()));
+}
+
 /// FR-404-AC-2: `q`'s member builds the oracle's request, and its replay
 /// decides the application claim at the member: `x + 1` completes at
 /// `x = 9`, so the item settles `inconclusive` with `replay-parity`, naming
@@ -347,6 +482,133 @@ fn a_completed_members_request_settles_replay_parity() {
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
     ));
     assert_eq!(record.backend(), Some(&plugin()));
+}
+
+/// A retained pairing key cannot match a later run after its original
+/// context has been dropped, even when the later run has the same input and
+/// occurrence key.
+#[trace("TC-1173", "FR-404-AC-10")]
+#[test]
+fn a_pairing_key_from_a_dropped_context_is_refused_by_a_later_run() {
+    let source = unit("");
+    let first = run_q(&source);
+    let old_token = first.context().run_token();
+    let old_member = first.requirements().members()[0].clone();
+    let old_occurrence = old_member.occurrence().clone();
+    drop(first);
+
+    let later = run_q(&source);
+    let later_member = &later.requirements().members()[0];
+    assert_eq!(later_member.occurrence(), &old_occurrence);
+    let refusal = later
+        .context()
+        .request(
+            old_token,
+            old_member.request_index(),
+            &[],
+            &plugin(),
+            Vec::new(),
+        )
+        .err()
+        .expect("a dropped run's pairing key remains foreign");
+    assert_eq!(
+        refusal,
+        PluginReplayRefusal::ForeignRun {
+            received: old_token,
+            run: later.context().run_token(),
+        }
+    );
+}
+
+/// Package identity is the checked package's `name` and checked-package
+/// document type. A content-only edit changes the checked value without
+/// changing that pair, while the run token still separates its requests.
+#[trace("TC-1173", "FR-404-AC-5", "FR-404-AC-7")]
+#[test]
+fn content_edits_keep_package_identity_but_receive_distinct_run_tokens() {
+    let source = unit("");
+    let edited = unit("function s using v(x: Int[0, 9]): Integer pure { x + 2 }\n");
+    let first = run_q(&source);
+    let second = run_q(&edited);
+
+    assert_eq!(first.package_id(), second.package_id());
+    assert_eq!(first.package_id().identity(), "fixture");
+    assert_eq!(
+        first.package_id().version(),
+        "filament.checked-package/v2",
+        "the only version in the authoritative artifact is its document type"
+    );
+    assert_ne!(first.context().run_token(), second.context().run_token());
+
+    let first_member = &first.requirements().members()[0];
+    let second_member = &second.requirements().members()[0];
+    assert_eq!(first_member.occurrence(), second_member.occurrence());
+    let first_parameter = parameter(&source, "q");
+    let second_parameter = parameter(&edited, "q");
+    let first_bounds = [bound_at(first_parameter.clone())];
+    let second_bounds = [bound_at(second_parameter.clone())];
+    let first_request = first
+        .context()
+        .request(
+            first.context().run_token(),
+            first_member.request_index(),
+            &first_bounds,
+            &plugin(),
+            assign(first_parameter, 9),
+        )
+        .expect("the first run builds its own request");
+    let second_request = second
+        .context()
+        .request(
+            second.context().run_token(),
+            second_member.request_index(),
+            &second_bounds,
+            &plugin(),
+            assign(second_parameter, 9),
+        )
+        .expect("the edited run builds its own request");
+    assert_ne!(
+        first_request.package.bytes(),
+        second_request.package.bytes()
+    );
+    assert_eq!(first_request.package_id().unwrap(), first.package_id());
+    assert_eq!(second_request.package_id().unwrap(), second.package_id());
+    assert_eq!(first_request.byte_provision[0].2, source.as_bytes());
+    assert_eq!(second_request.byte_provision[0].2, edited.as_bytes());
+
+    let refusal = first
+        .context()
+        .request(
+            second.context().run_token(),
+            second_member.request_index(),
+            &second_bounds,
+            &plugin(),
+            Vec::new(),
+        )
+        .err()
+        .expect("a content-equivalent identity pair does not bind runs");
+    assert_eq!(
+        refusal,
+        PluginReplayRefusal::ForeignRun {
+            received: second.context().run_token(),
+            run: first.context().run_token(),
+        }
+    );
+    let foreign_precedes_missing_index_and_duplicate_bounds = first
+        .context()
+        .request(
+            second.context().run_token(),
+            RequestIndex::new(99),
+            &[bound(), bound()],
+            &plugin(),
+            Vec::new(),
+        )
+        .err()
+        .expect("the foreign-run refusal precedes item and bound checks");
+    assert!(matches!(
+        foreign_precedes_missing_index_and_duplicate_bounds,
+        PluginReplayRefusal::ForeignRun { .. }
+    ));
 }
 
 /// The public Linked entry retains the same request when safe R exhausts
@@ -434,7 +696,13 @@ fn an_index_that_is_no_members_is_not_a_call_item() {
     for index in [r_index, RequestIndex::new(99)] {
         let refusal = result
             .context()
-            .request(result.package_id(), index, &[], &plugin(), Vec::new())
+            .request(
+                result.context().run_token(),
+                index,
+                &[],
+                &plugin(),
+                Vec::new(),
+            )
             .err()
             .expect("not a call item");
         assert_eq!(
@@ -475,7 +743,7 @@ fn only_the_spine_limits_bound_the_run() {
         package_name: "fixture".to_owned(),
         path: "unit.native",
         bytes: source.as_bytes(),
-        packages: &BTreeMap::new(),
+        packages: &fsl_semantics::model::intake::PackageInput::new(),
         dependencies: &DependencyInput::default(),
         limits: SpineLimits::default(),
         call: &call,
@@ -495,7 +763,7 @@ fn only_the_spine_limits_bound_the_run() {
     let wire = result
         .context()
         .request(
-            result.package_id(),
+            result.context().run_token(),
             member.request_index(),
             &[bound_at(parameter.clone())],
             &plugin(),
@@ -526,7 +794,13 @@ fn not_a_call_item_comes_before_duplicate_bound_key() {
     let refusal = |index| {
         first
             .context()
-            .request(first.package_id(), index, &twice, &plugin(), Vec::new())
+            .request(
+                first.context().run_token(),
+                index,
+                &twice,
+                &plugin(),
+                Vec::new(),
+            )
             .err()
             .expect("refuses")
     };
@@ -537,7 +811,13 @@ fn not_a_call_item_comes_before_duplicate_bound_key() {
     assert!(matches!(
         first
             .context()
-            .request(first.package_id(), q_index, &twice, &plugin(), Vec::new())
+            .request(
+                first.context().run_token(),
+                q_index,
+                &twice,
+                &plugin(),
+                Vec::new()
+            )
             .err(),
         Some(PluginReplayRefusal::DuplicateBoundKey { .. })
     ));
@@ -576,7 +856,7 @@ fn refusals_are_run_with_requirements_refusals() {
             package_name: "fixture".to_owned(),
             path: "unit.native",
             bytes: source.as_bytes(),
-            packages: &BTreeMap::new(),
+            packages: &fsl_semantics::model::intake::PackageInput::new(),
             dependencies: &DependencyInput::default(),
             limits: limits.spine,
             call,

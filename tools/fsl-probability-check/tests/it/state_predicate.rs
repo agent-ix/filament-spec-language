@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Direct infinite-trace proof documents cross a fresh core-only process.
 use super::bounded::{alter_keys, document, key, mutate, proof, request, run};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -343,11 +344,10 @@ fn initial_terminal_predicates_use_infinite_stutter() {
 fn every_independent_checker_poll_preserves_cancellation_including_graph_expansion() {
     use filament_checked::key::DeclarationKey;
     use filament_exact::{Cancel, CancelCause};
-    use fsl_eval::simulation::model::{
-        ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
-    };
+    use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
     use fsl_replay::{
-        check_probability_certificate_document, ProbabilityDocumentError, ProbabilityDocumentLimits,
+        ProbabilityCheckSubject, ProbabilityDocumentError, ProbabilityDocumentLimits,
+        ProbabilitySubjectInput,
     };
     use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -369,29 +369,32 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
     let snapshots = [(document.clone(), SNAPSHOT.to_vec())]
         .into_iter()
         .collect();
-    let system = ModelSystem::new(ModelSimulationRequest {
-        input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
-        packages: &packages,
-        normalization: stages.model,
-        snapshots: &snapshots,
-        initial: vec![document],
-        universes: vec![PopulationUniverse {
-            population: DeclarationKey {
-                package: "test/link".to_owned(),
-                node: "ix://test/link/msgs".to_owned(),
+    let subject = ProbabilityCheckSubject::from_checked(
+        checked.package(),
+        ProbabilitySubjectInput {
+            packages: &packages,
+            normalization: stages.model,
+            snapshots: &snapshots,
+            initial: vec![document],
+            universes: vec![PopulationUniverse {
+                population: DeclarationKey {
+                    package: "test/link".to_owned(),
+                    node: "ix://test/link/msgs".to_owned(),
+                },
+                keys: vec!["m".to_owned()],
+            }],
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100_000,
             },
-            keys: vec!["m".to_owned()],
-        }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100_000,
+            meter: fsl_replay::AccountingLimits::default().0,
+            emit: stages.package.emit(),
         },
-        meter: fsl_replay::AccountingLimits::default().0,
-        emit: stages.package.emit(),
-    })
+        &Cancel::new(),
+    )
     .unwrap();
     let claims = checked.package().graph().probabilistic_model().claims();
-    let item = fsl_replay::probabilistic_claim_identity(&claims[0]).unwrap();
+    let item = claim_identity(&claims[0]).unwrap();
     let limits = ProbabilityDocumentLimits {
         bytes: 1_000_000,
         storage_bytes: 8_000_000,
@@ -400,9 +403,7 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
         scalar_bits: 128,
         accounting: fsl_replay::AccountingLimits::default().0,
     };
-    let run = |cancel: &Cancel| {
-        check_probability_certificate_document(&system, claims, &item, bytes, limits, cancel)
-    };
+    let run = |cancel: &Cancel| subject.check_document(claims, &item, bytes, limits, cancel);
     let live = Cancel::new();
     let _count = live.count_charges();
     assert!(matches!(

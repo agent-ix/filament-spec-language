@@ -203,8 +203,9 @@ fn operation(name: &str, input: bool, modifies: &[&str]) -> Json {
 }
 
 /// The domain package, with the `busy` field and the `mix` operation when
-/// `busy`.
-fn document(busy: bool, reset: bool) -> Vec<u8> {
+/// `busy`, and the population `docks` of the type `Dock`, which precedes
+/// `vaults` in declaration order, when `docks`.
+fn document(busy: bool, reset: bool, docks: bool) -> Vec<u8> {
     let vault = ident("Vault");
     let constructs: Vec<Json> = [
         ("object_type", meaning::OBJECT_TYPE),
@@ -231,7 +232,38 @@ fn document(busy: bool, reset: bool) -> Vec<u8> {
         operations.push(operation("mix", false, &["busy"]));
         fields.push(field("busy"));
     }
-    let population = ident("vaults");
+    let vaults = ident("vaults");
+    let mut types = vec![
+        bit(),
+        wire_type(
+            &vault,
+            "object_type",
+            json!({
+                "supertypes": [],
+                "fields": fields,
+                "operations": operations,
+                "relationships": [],
+            }),
+        ),
+    ];
+    let mut populations = vec![json!({
+        "identity": vaults, "displayName": vaults,
+        "kind": {"module": PACKAGE, "name": "population"},
+        "members": [vault], "extent": "closed", "origin": origin(&vaults),
+    })];
+    if docks {
+        let (dock, docks) = (ident("Dock"), ident("docks"));
+        types.push(wire_type(
+            &dock,
+            "object_type",
+            json!({"supertypes": [], "fields": [], "operations": [], "relationships": []}),
+        ));
+        populations.push(json!({
+            "identity": docks, "displayName": docks,
+            "kind": {"module": PACKAGE, "name": "population"},
+            "members": [dock], "extent": "closed", "origin": origin(&docks),
+        }));
+    }
     json!({
         "contractVersion": "2.0.0",
         "canonicalization": {"algorithm": "rfc8785-v1"},
@@ -240,20 +272,8 @@ fn document(busy: bool, reset: bool) -> Vec<u8> {
             "mappingVersions": [], "profileVersions": []},
         "occurrences": [], "extensions": [],
         "constructs": constructs,
-        "types": [
-            bit(),
-            wire_type(&vault, "object_type", json!({
-                "supertypes": [],
-                "fields": fields,
-                "operations": operations,
-                "relationships": [],
-            })),
-        ],
-        "populations": [{
-            "identity": population, "displayName": population,
-            "kind": {"module": PACKAGE, "name": "population"},
-            "members": [vault], "extent": "closed", "origin": origin(&population),
-        }],
+        "types": types,
+        "populations": populations,
     })
     .to_string()
     .into_bytes()
@@ -269,8 +289,10 @@ fn other_document(document: &[u8]) -> Vec<u8> {
 }
 
 fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input(documents.iter().copied()).unwrap();
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "hyper"),
         "hyper.native",
         text.as_bytes(),
@@ -286,7 +308,7 @@ fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .expect("the operation clauses parse");
     let mut declarations = PackageDeclarations::assemble(
@@ -376,6 +398,9 @@ fn unit_text(other: Option<&[u8]>, build: &Build<'_>, body: &str) -> String {
 pub struct World {
     package: CheckedPackage,
     temporal_clause: Option<CheckedTemporalClause>,
+    /// The claim occurrence of the node of `package`'s graph that holds
+    /// `temporal_clause`, what a certificate request names it by.
+    temporal_occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     /// The same clause as S3 checked it, before any package assembled it.
     pub unassembled: CheckedHyperClause,
     packages: fsl_semantics::model::intake::PackageInput,
@@ -421,6 +446,25 @@ impl World {
             declaration,
             build,
             CheckMode::Linked,
+            false,
+        )
+    }
+
+    /// [`World::new`] of a model that also declares the population `docks`,
+    /// which precedes `vaults` in declaration order.
+    pub fn behind_another_population(universe: &[&str], declaration: &str) -> Self {
+        let build = Build {
+            reset: true,
+            ..SECURE
+        };
+        Self::assemble(
+            universe,
+            None,
+            None,
+            declaration,
+            &build,
+            CheckMode::Linked,
+            true,
         )
     }
 
@@ -437,7 +481,15 @@ impl World {
             post: build.post,
             extra: &extra,
         };
-        Self::assemble(universe, None, None, declaration, &build, CheckMode::Kernel)
+        Self::assemble(
+            universe,
+            None,
+            None,
+            declaration,
+            &build,
+            CheckMode::Kernel,
+            false,
+        )
     }
 
     /// A clause over two aliases whose subjects have disjoint universes:
@@ -452,6 +504,7 @@ impl World {
             declaration,
             build,
             CheckMode::Linked,
+            false,
         )
     }
 
@@ -462,9 +515,10 @@ impl World {
         declaration: &str,
         build: &Build<'_>,
         mode: CheckMode,
+        docks: bool,
     ) -> Self {
         let second = other_universe.is_some();
-        let document = document(false, build.reset);
+        let document = document(false, build.reset, docks);
         let other = second.then(|| other_document(&document));
         let other = other.as_deref();
         let documents: Vec<&[u8]> = std::iter::once(document.as_slice()).chain(other).collect();
@@ -517,9 +571,18 @@ impl World {
             initial: initials("n", universe, Some(other_universe)),
         });
         let keys = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect::<Vec<_>>();
+        let temporal_occurrence = temporal_clause.as_ref().and_then(|clause| {
+            package
+                .graph()
+                .temporal_clauses()
+                .iter()
+                .find(|node| node.clause() == clause)
+                .map(fsl_replay::node_occurrence)
+        });
         Self {
             package,
             temporal_clause,
+            temporal_occurrence,
             unassembled,
             packages: package_input(documents.iter().copied()).unwrap(),
             snapshots,
@@ -622,6 +685,44 @@ impl World {
     pub fn subject(&self) -> ModelSubject<'_> {
         self.subject_over(&self.package, Vec::new())
     }
+
+    /// The checker's subject over the vault (FR-1051 "No producer objects"):
+    /// the package [`World::subject`] names, its binding, limits and proof
+    /// bounds.
+    pub fn checked_subject(&self) -> fsl_replay::CheckedSubject<'_> {
+        let ModelSubject {
+            simulation,
+            proof_bounds,
+        } = self.subject();
+        fsl_replay::CheckedSubject {
+            package: fsl_replay::SubjectPackage::Source {
+                package: &self.package,
+                read: None,
+            },
+            binding: fsl_replay::SubjectBinding {
+                packages: simulation.packages,
+                snapshots: simulation.snapshots,
+                initial: simulation.initial,
+                universes: simulation.universes,
+            },
+            limits: fsl_replay::SubjectRunLimits {
+                normalization: simulation.normalization,
+                observation: simulation.observation,
+                expansion: simulation.expansion,
+                meter: simulation.meter,
+                emit: simulation.emit,
+            },
+            proof_bounds,
+        }
+    }
+
+    /// The claim occurrence of the world's temporal clause: the node of the
+    /// package's graph that holds the separately checked clause.
+    pub fn temporal_claim(&self) -> &filament_semantic_value::provenance::OccurrenceKey {
+        self.temporal_occurrence
+            .as_ref()
+            .expect("the package lists the world's temporal clause")
+    }
 }
 
 /// FR-1000: replay identities retain the checked source occurrence when a
@@ -645,7 +746,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         .temporal_clause
         .as_ref()
         .expect("the temporal clause checks");
-    ClauseIdentity::resolve(
+    let temporal_identity = ClauseIdentity::resolve(
         world.package(),
         subject.simulation.packages,
         temporal_clause,
@@ -655,7 +756,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     )
     .expect("the temporal source identity bypasses unsupported I2 function literals");
 
-    HyperIdentity::resolve(
+    let hyper_identity = HyperIdentity::resolve(
         world.package(),
         &world.packages,
         world.clause(),
@@ -664,85 +765,139 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         fsl_package::EmitLimits::fixture(),
     )
     .expect("HyperIdentity::resolve preserves the checked source occurrence");
+
+    // A held read resolves the same identities without being consulted: it
+    // is another unit's, which holds no temporal clause and another hyper
+    // clause.
+    let other = World::build(&["v"], false, FORALL_EXISTS, &SECURE);
+    let emit = fsl_package::EmitLimits::fixture();
+    let read = fsl_package::read_evaluation_package(
+        other.package(),
+        fsl_semantics::library::LibraryName::new(other.package().graph().package_name())
+            .expect("the package name is a library name"),
+        &other.packages,
+        emit.read_limits(),
+        emit,
+    )
+    .expect("the other unit reads back");
+    assert_eq!(
+        ClauseIdentity::resolve_in(world.package(), &read, temporal_clause),
+        Ok(temporal_identity)
+    );
+    assert_eq!(
+        HyperIdentity::resolve_in(world.package(), &read, world.clause()),
+        Ok(hyper_identity)
+    );
+}
+
+/// A held strict read is lent only for the package that emitted it, the
+/// domain packages it was read against and an `emit.output_bytes` its bytes
+/// fit; a lookup it is not lent for reads its own, so that bound still
+/// refuses. Untagged: no acceptance criterion states when a read is lent.
+#[test]
+fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
+    use filament_exact::Cancel;
+    use fsl_replay::{ClauseIdentity, ClauseRootRefusal};
+
+    let temporal = format!(
+        "temporal Live using inf over (v: V::Vault) clock \"model-steps\" on origin {{ {} }}",
+        "always holds(true)"
+    );
+    let declaration = format!("{FORALL_EXISTS}\n{temporal}");
+    let world = World::build(&["v"], false, &declaration, &SECURE);
+    // Equal content, another package and another domain-package input.
+    let twin = World::build(&["v"], false, &declaration, &SECURE);
+    let emit = fsl_package::EmitLimits::fixture();
+    let emission = fsl_package::emit_checked_with_temporal_selections(world.package(), &[], emit)
+        .expect("the package emits");
+    let read = fsl_package::read_evaluation_package(
+        world.package(),
+        fsl_semantics::library::LibraryName::new(world.package().graph().package_name())
+            .expect("the package name is a library name"),
+        &world.packages,
+        emit.read_limits(),
+        emit,
+    )
+    .expect("the package reads back");
+    let held = fsl_package::SourceRead::new(&read, &world.packages, &[]);
+    let size = u64::try_from(emission.package().bytes().len()).expect("the size fits u64");
+    let fitting = emit.with_output_bytes(size);
+    let under = emit.with_output_bytes(size - 1);
+
+    assert!(held
+        .admitted_for(world.package(), &world.packages, &[], fitting)
+        .is_some());
+    assert!(held
+        .admitted_for(twin.package(), &world.packages, &[], fitting)
+        .is_none());
+    assert!(held
+        .admitted_for(world.package(), &twin.packages, &[], fitting)
+        .is_none());
+    assert!(held
+        .admitted_for(world.package(), &world.packages, &[], under)
+        .is_none());
+
+    let clause = world
+        .temporal_clause
+        .as_ref()
+        .expect("the temporal clause checks");
+    let mut subject = world.subject();
+    subject.simulation.input.source_read = Some(held);
+    subject.simulation.emit = under;
+    let refusal = ClauseIdentity::resolve_for_run(
+        &subject.simulation,
+        world.package(),
+        clause,
+        &[],
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(refusal, Err(ClauseRootRefusal::Package(_))),
+        "{refusal:?}"
+    );
 }
 
 /// The TP-4 closure replay fixtures (FR-338-AC-24, FR-338-AC-25).
+///
+/// The explicit path keeps the child module directory the same for every
+/// includer: fsl-conformance includes this file by `#[path]`, which would
+/// otherwise resolve `tp4/` beside this file instead of under `vault_world/`.
+#[path = "vault_world/tp4"]
 mod tp4 {
+    mod false_claim;
+
     use std::collections::{BTreeMap, BTreeSet};
 
     use filament_exact::ValueType;
-    use filament_exact::{Cancel, Meter, Origin, Role};
+    use filament_exact::{Cancel, Origin, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::automaton::{
         translate, BuchiState, BuchiStates, ContextBinding, Letter, StateContext, SubjectKind,
     };
-    use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-    use fsl_eval::simulation::model::ModelSimState;
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::smt::{encode_smt_query, SmtItem, SmtQueryKind};
-    use fsl_eval::temporal::AtomReading;
-    use fsl_foundation::source::provenance::OccurrenceKey;
     use fsl_replay::ClauseIdentity;
     use fsl_replay::{
-        check_components, check_smt_proof, settle_smt_proof, CertificateCheckLimits,
-        CertificateLocus, CertificateRequest, CertificateRule, ClosureCertificate,
-        ComponentCertificate, ModelCheckItem, ModelCheckLimits, ProofBasis, ProofFormat,
-        RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofOutcome,
-        TemporalCertificateCheck, TerminalValue,
+        check_components, check_smt_proof, settle_smt_proof, settle_smt_proof_with_evidence,
+        BackendId, CertificateCheckLimits, CertificateLocus, CertificateRequest, CertificateRule,
+        ClosureCertificate, ComponentCertificate, CrossCheck, CrossCheckRefusal, CrossCheckRun,
+        CrossCheckVerdict, InconclusiveCause, ModelCheckLimits, OutcomeItem, ProofBasis,
+        ProofFormat, RecordedWarning, RefutedQuery, ReplayResult, RequestIndex, SmtProofBasis,
+        SmtProofCertificate, SmtProofOutcome, TemporalCertificateCheck, TerminalRecord,
+        TerminalValue, WitnessArmResult,
     };
-    use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-    use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, TemporalProfile};
+    use fsl_semantics::check::{CheckedTemporalClause, TemporalProfile};
     use ix_trace_rs::trace;
+    use serde_json::json;
 
-    use super::{World, FORALL_EXISTS};
-
-    /// Every `holds` atom is true at every position, so the engine walks a
-    /// path whose states differ by the past history it has retained.
-    struct TrueLetters;
-
-    impl ModelLetters for TrueLetters {
-        fn atom(
-            &self,
-            _atom: FormulaNodeId,
-            _instance: &ModelInstance,
-            _state: &ModelSimState,
-            _meter: &mut Meter,
-        ) -> Result<AtomReading, AtomStop> {
-            Ok(AtomReading::True)
-        }
-
-        fn activation(
-            &self,
-            _instance: &ModelInstance,
-            _state: &ModelSimState,
-            _meter: &mut Meter,
-        ) -> Result<AtomReading, AtomStop> {
-            Ok(AtomReading::True)
-        }
-
-        fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-            Ok(BTreeSet::new())
-        }
-
-        fn reads(
-            &self,
-            _atom: FormulaNodeId,
-        ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-            Ok(BTreeSet::new())
-        }
-    }
-
-    static LETTERS: TrueLetters = TrueLetters;
+    use super::{Json, World, FORALL_EXISTS};
 
     fn temporal_request<'a>(world: &'a World) -> CertificateRequest<'a> {
         CertificateRequest {
-            subject: world.subject(),
+            subject: world.checked_subject(),
             temporal_clock_selections: &[],
-            item: ModelCheckItem::Clause {
-                clause: world
-                    .temporal_clause
-                    .as_ref()
-                    .expect("the TP-2 clause checks"),
-                letters: &LETTERS,
+            item: fsl_replay::CheckItem::Clause {
+                claim: world.temporal_claim(),
             },
             smt_encoding: Default::default(),
         }
@@ -767,7 +922,7 @@ mod tp4 {
         let assertion = script
             .lines()
             .filter_map(|line| line.strip_prefix("(assert ")?.strip_suffix(')'))
-            .last()
+            .next_back()
             .expect("query has a final assertion");
         let mut proof = format!("(assume a0 {assertion})");
         let mut ids = Vec::with_capacity(positions.len() + 1);
@@ -799,6 +954,13 @@ mod tp4 {
     }
 
     fn bounded_always_refutation(query: &[u8], positions: &[u64]) -> Vec<u8> {
+        bounded_always_refutation_of(query, positions, true)
+    }
+
+    /// The refutation template of a bounded `always` query; `grounded` says
+    /// the query must contain each reflexive equality the template resolves
+    /// (the true claim), and a forger leaves it off.
+    fn bounded_always_refutation_of(query: &[u8], positions: &[u64], grounded: bool) -> Vec<u8> {
         let script = String::from_utf8(query.to_vec()).expect("SMT script is UTF-8");
         let assertions = script
             .lines()
@@ -836,7 +998,10 @@ mod tp4 {
         resolution_premises.extend(negative_flags);
         for position in positions {
             let equality = format!("(= s{position}.v.l s{position}.v.l)");
-            assert!(script.contains(&equality), "query contains {equality}");
+            assert!(
+                !grounded || script.contains(&equality),
+                "query contains {equality}"
+            );
             let id = format!("value-{position}");
             proof.push_str(&format!("(step {id} (cl {equality}) :rule eq_reflexive)"));
             resolution_premises.push(id);
@@ -883,19 +1048,16 @@ mod tp4 {
     fn an_inductive_temporal_smt_certificate_settles_certified() {
         let world = infinite_world();
         let request = temporal_request(&world);
-        let clause = match request.item {
-            ModelCheckItem::Clause { clause, .. } => clause,
-            _ => unreachable!("fixture is a clause"),
-        };
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
         let base_query = encode_smt_query(
-            &request.subject,
+            &world.subject(),
             SmtItem::Clause(clause),
             SmtQueryKind::InductionBase { depth: 1 },
             &request.smt_encoding,
         )
         .expect("default encoding admits the induction base");
         let step_query = encode_smt_query(
-            &request.subject,
+            &world.subject(),
             SmtItem::Clause(clause),
             SmtQueryKind::InductionStep { depth: 1 },
             &request.smt_encoding,
@@ -941,12 +1103,12 @@ mod tp4 {
 
         let bounded_world = tp2_world();
         let bounded_request = tp2_request(&bounded_world);
-        let bounded_clause = match bounded_request.item {
-            ModelCheckItem::Clause { clause, .. } => clause,
-            _ => unreachable!("fixture is a clause"),
-        };
+        let bounded_clause = bounded_world
+            .temporal_clause
+            .as_ref()
+            .expect("fixture is a clause");
         let bounded_query = encode_smt_query(
-            &bounded_request.subject,
+            &bounded_world.subject(),
             SmtItem::Clause(bounded_clause),
             SmtQueryKind::Unrolling { depth: 3 },
             &bounded_request.smt_encoding,
@@ -985,6 +1147,580 @@ mod tp4 {
                 certification: fsl_replay::Certification::Certified,
             }
         );
+    }
+
+    /// FR-290-AC-16: the SMT settlement of an accepted bounded certificate,
+    /// the same proof without it, a reproduced counterexample and an
+    /// inconclusive cvc5 run, each beside every cross-check verdict and
+    /// beside none, serializes as the cross-check table states and reads back.
+    #[trace("TC-774", "FR-290-AC-16")]
+    #[test]
+    fn an_smt_result_settles_beside_its_cross_check_by_the_table() {
+        let world = tp2_world();
+        let request = tp2_request(&world);
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
+        let query = encode_smt_query(
+            &world.subject(),
+            SmtItem::Clause(clause),
+            SmtQueryKind::Unrolling { depth: 3 },
+            &request.smt_encoding,
+        )
+        .expect("depth 3 reaches the TP-2 horizon");
+        let certificate = SmtProofCertificate::BoundedComplete {
+            format: ProofFormat::Alethe,
+            unrolling: RefutedQuery {
+                proof: bounded_always_refutation(&query, &[0, 1, 2, 3]),
+                query,
+            },
+        };
+        let index = RequestIndex::new(0);
+        let proved = |certificate| {
+            let settlement = settle_smt_proof_with_evidence(
+                &request,
+                &SmtProofOutcome {
+                    basis: SmtProofBasis::BoundedComplete { depth: 3 },
+                    certificate,
+                },
+                None,
+                &CertificateCheckLimits::default(),
+                &Cancel::new(),
+            );
+            TerminalRecord::from_smt_settlement(index, BackendId::new("cvc5"), &settlement)
+                .expect("no cross-check handed")
+        };
+        let certified = proved(Some(certificate));
+        let uncertified = proved(None);
+        let refuted = TerminalRecord::new(
+            index,
+            BackendId::new("cvc5"),
+            &ReplayResult::Witness(WitnessArmResult::settle_range_violation(
+                None,
+                Vec::new(),
+                fsl_replay::spine::default_accounting(0),
+            )),
+        )
+        .expect("a reproduced counterexample refutes");
+        let undecided = TerminalRecord::inconclusive(
+            index,
+            BackendId::new("cvc5"),
+            InconclusiveCause::SolverInconclusive {
+                trace: None,
+                replay: None,
+            },
+        );
+
+        let ran = |verdict| {
+            CrossCheckRun::Ran(CrossCheck {
+                tool: "z3".to_owned(),
+                verdict,
+            })
+        };
+        let z3_proved = || ran(CrossCheckVerdict::Proved);
+        let z3_refuted = || ran(CrossCheckVerdict::Refuted);
+        let z3_inconclusive = || ran(CrossCheckVerdict::Inconclusive);
+        let absent = || CrossCheckRun::Absent {
+            tool: "z3".to_owned(),
+        };
+        // The members of the outcome item the table speaks of.
+        let proof = |certification: &str, cross_check: &str| {
+            json!({
+                "result": "proved",
+                "basis": {"type": "bounded-complete", "depth": 3},
+                "certification": certification,
+                "cross_check": {"tool": "z3", "verdict": cross_check},
+                "cause": null,
+            })
+        };
+        let unchecked_proof = |certification: &str| {
+            json!({
+                "result": "proved",
+                "basis": {"type": "bounded-complete", "depth": 3},
+                "certification": certification,
+                "warnings": [{"code": "cross-check-absent", "tool": "z3"}],
+                "cause": null,
+            })
+        };
+        let disagreement = |primary: &str, cross_check: &str| {
+            json!({
+                "result": "inconclusive",
+                "cause": {
+                    "kind": "cross-check-disagreement",
+                    "tool": "z3",
+                    "primary": primary,
+                    "cross_check": cross_check,
+                },
+            })
+        };
+        let refutation = json!({"result": "refuted", "cause": null});
+        let unchecked_refutation = json!({
+            "result": "refuted",
+            "warnings": [{"code": "cross-check-absent", "tool": "z3"}],
+            "cause": null,
+        });
+        let solver_inconclusive = json!({
+            "result": "inconclusive",
+            "cause": {"kind": "solver-inconclusive"},
+        });
+        let unchecked_solver_inconclusive = json!({
+            "result": "inconclusive",
+            "warnings": [{"code": "cross-check-absent", "tool": "z3"}],
+            "cause": {"kind": "solver-inconclusive"},
+        });
+
+        let table = [
+            (&certified, z3_proved(), proof("certified", "proved")),
+            (&certified, z3_refuted(), proof("certified", "refuted")),
+            (
+                &certified,
+                z3_inconclusive(),
+                proof("certified", "inconclusive"),
+            ),
+            (&certified, absent(), unchecked_proof("certified")),
+            (&uncertified, z3_proved(), proof("uncertified", "proved")),
+            (
+                &uncertified,
+                z3_refuted(),
+                disagreement("proved", "refuted"),
+            ),
+            (
+                &uncertified,
+                z3_inconclusive(),
+                disagreement("proved", "inconclusive"),
+            ),
+            (&uncertified, absent(), unchecked_proof("uncertified")),
+            (&refuted, z3_proved(), disagreement("refuted", "proved")),
+            (&refuted, z3_refuted(), refutation),
+            (
+                &refuted,
+                z3_inconclusive(),
+                disagreement("refuted", "inconclusive"),
+            ),
+            (&refuted, absent(), unchecked_refutation),
+            (
+                &undecided,
+                z3_proved(),
+                disagreement("inconclusive", "proved"),
+            ),
+            (
+                &undecided,
+                z3_refuted(),
+                disagreement("inconclusive", "refuted"),
+            ),
+            (&undecided, z3_inconclusive(), solver_inconclusive),
+            (&undecided, absent(), unchecked_solver_inconclusive),
+        ];
+        let published = |path: &str| -> Json {
+            let bytes = filament_specification::published_file(path).expect("FSpec publishes it");
+            serde_json::from_slice(bytes).expect("the schema is JSON")
+        };
+        let schema = published("proposals/backend-provider-v1/schema.json");
+        let validator = |reference: &str| {
+            jsonschema::JSONSchema::options()
+                .with_draft(jsonschema::Draft::Draft202012)
+                .with_document(
+                    "urn:filament:checked-package:v2".to_owned(),
+                    published("proposals/checked-package-v2/schema.json"),
+                )
+                .compile(&json!({
+                    "$schema": schema["$schema"],
+                    "$defs": schema["$defs"],
+                    "$ref": reference,
+                }))
+                .expect("the schema compiles")
+        };
+        let check_schema = validator("#/$defs/Result/properties/cross_check");
+        let warning_schema = validator("#/$defs/Warning");
+        let cause_schema = validator("#/$defs/InconclusiveCause");
+
+        for (row, (primary, run, expected)) in table.into_iter().enumerate() {
+            let settled = primary
+                .clone()
+                .with_cross_check(run)
+                .expect("the table has a row for the pair");
+            assert_eq!(settled.backend(), Some(&BackendId::new("cvc5")), "{row}");
+            assert_eq!(
+                settled.replay_result().is_some(),
+                expected["result"] == "refuted",
+                "row {row}"
+            );
+            let item = serde_json::to_value(OutcomeItem::from_terminal(&settled))
+                .expect("the item serializes");
+            let members: serde_json::Map<String, Json> = [
+                "result",
+                "basis",
+                "certification",
+                "cross_check",
+                "warnings",
+                "cause",
+            ]
+            .into_iter()
+            .filter_map(|name| Some((name.to_owned(), item.get(name)?.clone())))
+            .collect();
+            assert_eq!(Json::Object(members), expected, "row {row}");
+
+            let read_check = item.get("cross_check").map(|check| {
+                assert!(check_schema.is_valid(check), "row {row}: {check}");
+                serde_json::from_value::<CrossCheck>(check.clone()).expect("cross_check reads")
+            });
+            assert_eq!(read_check.as_ref(), settled.cross_check(), "row {row}");
+            let read_warnings = item.get("warnings").map_or_else(Vec::new, |warnings| {
+                for warning in warnings.as_array().expect("warnings is an array") {
+                    assert!(warning_schema.is_valid(warning), "row {row}: {warning}");
+                }
+                serde_json::from_value::<Vec<RecordedWarning>>(warnings.clone())
+                    .expect("warnings read")
+            });
+            assert_eq!(
+                read_warnings,
+                Vec::from_iter(settled.cross_check_warning()),
+                "row {row}"
+            );
+            // FSpec FR-331's provider entry tags a cause `type`, FR-286 `kind`.
+            if let Some(mut cause) = item["cause"].as_object().cloned() {
+                let kind = cause.remove("kind").expect("a cause has a kind");
+                cause.insert("type".to_owned(), kind);
+                let cause = Json::Object(cause);
+                assert!(cause_schema.is_valid(&cause), "row {row}: {cause}");
+            }
+            let settled_disagreement = match settled.value() {
+                TerminalValue::Inconclusive(
+                    cause @ InconclusiveCause::CrossCheckDisagreement { .. },
+                ) => Some(cause),
+                _ => None,
+            };
+            assert_eq!(
+                InconclusiveCause::read_cross_check_disagreement(&item["cause"]).as_ref(),
+                settled_disagreement,
+                "row {row}"
+            );
+        }
+    }
+
+    /// FR-290-AC-16, through the production route: the SMT handoff
+    /// (`settle_smt_proof_with_evidence`, given CG's cross-check run beside
+    /// cvc5's outcome) settles the terminal record, and the record's outcome
+    /// item shows the cross-check, with no hand-called `with_cross_check`.
+    /// Expected values are the AC's: certified beside Z3 `Proved` is `proved`,
+    /// `certified`, `cross_check` `{z3, proved}`; certified beside Z3
+    /// `Refuted` keeps `proved`, `certified`, verdict `refuted`; uncertified
+    /// beside Z3 `Refuted` is `inconclusive`, `CrossCheckDisagreement
+    /// {z3, primary: Proved, cross_check: Refuted}`; no cross-check ran keeps
+    /// the `cross-check-absent{z3}` warning and no `cross_check`.
+    #[trace("TC-774", "FR-290-AC-16")]
+    #[test]
+    fn the_smt_handoff_settles_its_cross_check_into_the_terminal_record() {
+        let world = tp2_world();
+        let request = tp2_request(&world);
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
+        let query = encode_smt_query(
+            &world.subject(),
+            SmtItem::Clause(clause),
+            SmtQueryKind::Unrolling { depth: 3 },
+            &request.smt_encoding,
+        )
+        .expect("depth 3 reaches the TP-2 horizon");
+        let certificate = SmtProofCertificate::BoundedComplete {
+            format: ProofFormat::Alethe,
+            unrolling: RefutedQuery {
+                proof: bounded_always_refutation(&query, &[0, 1, 2, 3]),
+                query,
+            },
+        };
+        let z3 = |verdict| {
+            Some(CrossCheckRun::Ran(CrossCheck {
+                tool: "z3".to_owned(),
+                verdict,
+            }))
+        };
+        let item = |certificate, cross_check| {
+            let settlement = settle_smt_proof_with_evidence(
+                &request,
+                &SmtProofOutcome {
+                    basis: SmtProofBasis::BoundedComplete { depth: 3 },
+                    certificate,
+                },
+                cross_check,
+                &CertificateCheckLimits::default(),
+                &Cancel::new(),
+            );
+            let record = TerminalRecord::from_smt_settlement(
+                RequestIndex::new(0),
+                BackendId::new("cvc5"),
+                &settlement,
+            )
+            .expect("the table has a row for the pair");
+            serde_json::to_value(OutcomeItem::from_terminal(&record)).expect("item serializes")
+        };
+        let proved = |certification: &str, verdict: &str| {
+            json!({"result": "proved", "certification": certification,
+                "cross_check": {"tool": "z3", "verdict": verdict}})
+        };
+        let members = |item: &Json, names: &[&str]| {
+            Json::Object(
+                names
+                    .iter()
+                    .filter_map(|name| Some(((*name).to_owned(), item.get(*name)?.clone())))
+                    .collect(),
+            )
+        };
+        let proof = ["result", "certification", "cross_check"];
+
+        let certified = item(Some(certificate.clone()), z3(CrossCheckVerdict::Proved));
+        assert_eq!(members(&certified, &proof), proved("certified", "proved"));
+        let certified = item(Some(certificate.clone()), z3(CrossCheckVerdict::Refuted));
+        assert_eq!(members(&certified, &proof), proved("certified", "refuted"));
+
+        // Certified stands beside Inconclusive; uncertified stands beside the
+        // verdict equal to its primary result, Proved.
+        let certified = item(
+            Some(certificate.clone()),
+            z3(CrossCheckVerdict::Inconclusive),
+        );
+        assert_eq!(
+            members(&certified, &proof),
+            proved("certified", "inconclusive")
+        );
+        let uncertified = item(None, z3(CrossCheckVerdict::Proved));
+        assert_eq!(
+            members(&uncertified, &proof),
+            proved("uncertified", "proved")
+        );
+
+        let disagreeing = item(None, z3(CrossCheckVerdict::Refuted));
+        assert_eq!(
+            members(&disagreeing, &["result", "cause"]),
+            json!({"result": "inconclusive", "cause": {
+                "kind": "cross-check-disagreement", "tool": "z3",
+                "primary": "proved", "cross_check": "refuted"}})
+        );
+
+        let unchecked = item(
+            Some(certificate.clone()),
+            Some(CrossCheckRun::Absent {
+                tool: "z3".to_owned(),
+            }),
+        );
+        assert_eq!(
+            members(&unchecked, &["result", "certification", "warnings"]),
+            json!({"result": "proved", "certification": "certified",
+                "warnings": [{"code": "cross-check-absent", "tool": "z3"}]})
+        );
+        assert!(unchecked.get("cross_check").is_none());
+
+        // A run the table refuses surfaces, with the settlement unchanged in
+        // the refusal, for the absent warning as for a verdict.
+        for run in [
+            CrossCheckRun::Absent {
+                tool: String::new(),
+            },
+            CrossCheckRun::Ran(CrossCheck {
+                tool: String::new(),
+                verdict: CrossCheckVerdict::Proved,
+            }),
+        ] {
+            let settlement = settle_smt_proof_with_evidence(
+                &request,
+                &SmtProofOutcome {
+                    basis: SmtProofBasis::BoundedComplete { depth: 3 },
+                    certificate: Some(certificate.clone()),
+                },
+                Some(run),
+                &CertificateCheckLimits::default(),
+                &Cancel::new(),
+            );
+            let refused = TerminalRecord::from_smt_settlement(
+                RequestIndex::new(0),
+                BackendId::new("cvc5"),
+                &settlement,
+            )
+            .expect_err("an unnamed tool is refused, not dropped");
+            assert_eq!(refused.refusal, CrossCheckRefusal::EmptyTool);
+            assert_eq!(refused.record.value(), settlement.value());
+            assert!(fsl_replay::TerminalRecord::proved_by_smt_proof(
+                RequestIndex::new(0),
+                BackendId::new("cvc5"),
+                &settlement,
+            )
+            .is_none());
+        }
+
+        // Nothing handed: the settlement stands as it was.
+        let bare = item(Some(certificate), None);
+        assert!(bare.get("cross_check").is_none() && bare.get("warnings").is_none());
+    }
+
+    /// FR-290-AC-16, FSpec FR-349-AC-8: a cvc5 `incomplete`, `failed` (a
+    /// failed tool run included), `unsupported` or `declined` result, and an
+    /// `inconclusive` the core settled on its own account (`replay-parity`),
+    /// keep their settlement beside each Z3 verdict, with no `cross_check`
+    /// and no refusal.
+    #[trace("TC-774", "FR-290-AC-16")]
+    #[test]
+    fn other_cvc5_results_and_replay_parity_keep_their_settlement_beside_any_z3_verdict() {
+        use filament_semantic_value::catalog::Category;
+        use fsl_replay::{
+            DeclineCode, DisagreementCause, IncompleteCause, ProofRefusalCause, ToolFailure,
+            UnavailabilityCause, Verdict,
+        };
+        let index = RequestIndex::new(0);
+        let backend = || BackendId::new("cvc5");
+        let records = [
+            (
+                "incomplete",
+                TerminalRecord::incomplete(index, backend(), IncompleteCause::TimedOut),
+            ),
+            ("failed", TerminalRecord::failed(index, backend())),
+            (
+                "failed tool run",
+                TerminalRecord::tool_failed(index, backend(), ToolFailure::Crash),
+            ),
+            (
+                "unsupported",
+                TerminalRecord::unsupported(index, backend(), UnavailabilityCause::SolverAbsent),
+            ),
+            (
+                "declined",
+                TerminalRecord::declined(
+                    index,
+                    backend(),
+                    ProofRefusalCause::Refused,
+                    DeclineCode::Fsl(fsl_replay::Code::InvalidRequest),
+                ),
+            ),
+            (
+                "replay-parity",
+                TerminalRecord::inconclusive(
+                    index,
+                    backend(),
+                    InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
+                        proved: Verdict::from_category(Category::Violation),
+                        replayed: Verdict::from_category(Category::Inconclusive),
+                    }),
+                ),
+            ),
+        ];
+        for (name, record) in records {
+            for verdict in [
+                CrossCheckVerdict::Proved,
+                CrossCheckVerdict::Refuted,
+                CrossCheckVerdict::Inconclusive,
+            ] {
+                let settled = record
+                    .clone()
+                    .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                        tool: "z3".to_owned(),
+                        verdict,
+                    }))
+                    .unwrap_or_else(|e| panic!("{name} beside Z3 {verdict:?}: {:?}", e.refusal));
+                assert_eq!(settled, record, "{name} beside {verdict:?}");
+                // FR-286 round trip: the serialized item is the record's own
+                // and carries no `cross_check` member.
+                let item = serde_json::to_value(OutcomeItem::from_terminal(&settled))
+                    .expect("the item serializes");
+                assert_eq!(
+                    item,
+                    serde_json::to_value(OutcomeItem::from_terminal(&record))
+                        .expect("the item serializes"),
+                    "{name} beside {verdict:?}"
+                );
+                assert!(
+                    item.get("cross_check").is_none(),
+                    "{name} beside {verdict:?}"
+                );
+            }
+        }
+    }
+
+    /// A report the cross-check table cannot settle, and a serialized member
+    /// outside FSpec FR-331's spelling, are refused.
+    #[trace("TC-774")]
+    #[test]
+    fn an_unsettleable_cross_check_and_a_malformed_member_are_refused() {
+        let index = RequestIndex::new(0);
+        let z3 = |tool: &str| {
+            CrossCheckRun::Ran(CrossCheck {
+                tool: tool.to_owned(),
+                verdict: CrossCheckVerdict::Proved,
+            })
+        };
+        let tested = TerminalRecord::tested(index, BackendId::new("cvc5"));
+        assert_eq!(
+            tested
+                .clone()
+                .with_cross_check(z3("z3"))
+                .map_err(|e| e.refusal),
+            Err(CrossCheckRefusal::NoTableRow)
+        );
+        assert_eq!(
+            tested
+                .clone()
+                .with_cross_check(z3(""))
+                .map_err(|e| e.refusal),
+            Err(CrossCheckRefusal::EmptyTool)
+        );
+        assert_eq!(
+            tested
+                .clone()
+                .with_cross_check(CrossCheckRun::Absent {
+                    tool: String::new()
+                })
+                .map_err(|e| e.refusal),
+            Err(CrossCheckRefusal::EmptyTool)
+        );
+        let checks_proof = TerminalRecord::proved(index, BackendId::new("kani"), 1);
+        assert_eq!(
+            checks_proof
+                .clone()
+                .with_cross_check(z3("z3"))
+                .map_err(|e| e.refusal),
+            Err(CrossCheckRefusal::NotAnSmtProof)
+        );
+        // FR-290-AC-16, FSpec FR-331: a refused cross-check keeps the item's
+        // one terminal record, unchanged.
+        let refused = checks_proof
+            .clone()
+            .with_cross_check(z3("z3"))
+            .expect_err("a proof FR-331 gives no cross_check refuses one");
+        assert_eq!(refused.record, checks_proof);
+        let refused = tested
+            .clone()
+            .with_cross_check(z3("z3"))
+            .expect_err("no table row");
+        assert_eq!(refused.record, tested);
+
+        for cause in [
+            json!({"kind": "solver-inconclusive", "tool": "z3", "primary": "proved", "cross_check": "refuted"}),
+            json!({"kind": "cross-check-disagreement", "tool": "", "primary": "proved", "cross_check": "refuted"}),
+            json!({"kind": "cross-check-disagreement", "tool": "z3", "primary": "unknown", "cross_check": "refuted"}),
+            json!({"kind": "cross-check-disagreement", "tool": "z3", "primary": "proved"}),
+            json!({"kind": "cross-check-disagreement", "tool": "z3", "primary": "proved", "cross_check": "refuted", "extra": 1}),
+        ] {
+            assert_eq!(
+                InconclusiveCause::read_cross_check_disagreement(&cause),
+                None,
+                "{cause}"
+            );
+        }
+        for check in [
+            json!({"tool": "", "verdict": "proved"}),
+            json!({"tool": "z3", "verdict": "Proved"}),
+            json!({"tool": "z3", "verdict": "proved", "extra": 1}),
+        ] {
+            assert!(
+                serde_json::from_value::<CrossCheck>(check.clone()).is_err(),
+                "{check}"
+            );
+        }
+        for warning in [
+            json!({"code": "cross-check-absent", "tool": ""}),
+            json!({"code": "cross-check-missing", "tool": "z3"}),
+            json!({"code": "cross-check-absent", "tool": "z3", "extra": 1}),
+        ] {
+            assert!(
+                serde_json::from_value::<RecordedWarning>(warning.clone()).is_err(),
+                "{warning}"
+            );
+        }
     }
 
     /// FR-127-AC-14: absence of an SMT certificate performs no checker work
@@ -1218,12 +1954,9 @@ mod tp4 {
     fn temporal_smt_certificate_rebuilds_with_recorded_encoding_limits() {
         let world = tp2_world();
         let mut request = tp2_request(&world);
-        let clause = match request.item {
-            ModelCheckItem::Clause { clause, .. } => clause,
-            _ => unreachable!("fixture is a clause"),
-        };
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
         let query = encode_smt_query(
-            &request.subject,
+            &world.subject(),
             SmtItem::Clause(clause),
             SmtQueryKind::Unrolling { depth: 3 },
             &request.smt_encoding,
@@ -1261,12 +1994,9 @@ mod tp4 {
     fn temporal_smt_certificate_names_the_first_invalid_flattened_command() {
         let world = tp2_world();
         let request = tp2_request(&world);
-        let clause = match request.item {
-            ModelCheckItem::Clause { clause, .. } => clause,
-            _ => unreachable!("fixture is a clause"),
-        };
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
         let query = encode_smt_query(
-            &request.subject,
+            &world.subject(),
             SmtItem::Clause(clause),
             SmtQueryKind::Unrolling { depth: 3 },
             &request.smt_encoding,
@@ -1350,12 +2080,9 @@ mod tp4 {
     fn temporal_smt_unverifiable_proof_settles_uncertified() {
         let world = tp2_world();
         let request = tp2_request(&world);
-        let clause = match request.item {
-            ModelCheckItem::Clause { clause, .. } => clause,
-            _ => unreachable!("fixture is a clause"),
-        };
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
         let query = encode_smt_query(
-            &request.subject,
+            &world.subject(),
             SmtItem::Clause(clause),
             SmtQueryKind::Unrolling { depth: 3 },
             &request.smt_encoding,
@@ -1385,11 +2112,17 @@ mod tp4 {
         );
     }
 
-    /// FR-127-AC-14 / FR-315-AC-30: a fault while rebuilding the base query
-    /// settles Failed through the public SMT handoff.
-    #[trace("TC-900", "FR-315-AC-30", "TC-1199", "FR-127-AC-14")]
+    /// FR-315-AC-30: a fault while rebuilding the base query. A clause whose
+    /// profile is altered after S3 faults the encoder. Since QSL-3501 commit H
+    /// the checker request names the clause by its claim occurrence and the
+    /// checker reads the clause its package lists (FR-1051 "No producer
+    /// objects"), so the altered clause, which no package lists, cannot reach
+    /// the checker: the check over the listed clause does not fault, and the
+    /// checker leg of FR-127-AC-14 (a fault settles Failed) is not reachable
+    /// through this request (QSL-3501 V3 class c).
+    #[trace("TC-900", "FR-315-AC-30")]
     #[test]
-    fn temporal_smt_faulting_rebuild_settles_failed() {
+    fn temporal_smt_faulting_rebuild_cannot_reach_the_checker() {
         let world = infinite_world();
         let original = world
             .temporal_clause
@@ -1398,12 +2131,26 @@ mod tp4 {
         let altered = original
             .clone()
             .with_profile_after_s3(TemporalProfile::EventPositionFalseExtension);
+        let rebuilt = fsl_eval::smt::encode_smt_query(
+            &world.subject(),
+            fsl_eval::smt::SmtItem::Clause(&altered),
+            fsl_eval::smt::SmtQueryKind::InductionBase { depth: 1 },
+            &Default::default(),
+        );
+        assert!(
+            matches!(
+                &rebuilt,
+                Err(fsl_eval::smt::SmtEncodingRefusal::Fault(fault))
+                    if fault.stage() == "smt-encoding"
+                        && fault.invariant() == "a TP-1 or TP-3 item binds infinite-trace"
+            ),
+            "unexpected encoder result: {rebuilt:?}"
+        );
         let request = CertificateRequest {
-            subject: world.subject(),
+            subject: world.checked_subject(),
             temporal_clock_selections: &[],
-            item: ModelCheckItem::Clause {
-                clause: &altered,
-                letters: &LETTERS,
+            item: fsl_replay::CheckItem::Clause {
+                claim: world.temporal_claim(),
             },
             smt_encoding: Default::default(),
         };
@@ -1425,15 +2172,15 @@ mod tp4 {
             &CertificateCheckLimits::default(),
             &Cancel::new(),
         );
-        assert!(
-            matches!(
-                &check,
-                Ok(fsl_replay::SmtProofCheck::Fault(fault))
-                    if fault.stage() == "smt-encoding"
-                        && fault.invariant() == "a TP-1 or TP-3 item binds infinite-trace"
-            ),
-            "unexpected checker result: {check:?}"
-        );
+        // The listed clause rebuilds: its base query is not the empty one the
+        // certificate carries.
+        let mismatch = fsl_replay::CertificateRejection {
+            rule: fsl_replay::CertificateRule::QueryMismatch,
+            at: fsl_replay::CertificateLocus::Query {
+                part: fsl_replay::QueryPart::Base,
+            },
+        };
+        assert_eq!(check, Err(mismatch.clone()));
         assert_eq!(
             settle_smt_proof(
                 &request,
@@ -1444,14 +2191,18 @@ mod tp4 {
                 &CertificateCheckLimits::default(),
                 &Cancel::new(),
             ),
-            TerminalValue::Failed
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
+                rule: mismatch.rule,
+                at: mismatch.at,
+            })
         );
     }
 
     /// A TP-4 liveness clause whose reached automaton states carry several
     /// distinct keys: the past operand's retained history differs between
-    /// the first position and the later ones.
-    const BODY: &str = "always eventually (holds(v.l = 0) and once[1,1] holds(v.l = 0))";
+    /// the first position and the later ones. Its atom is true in every
+    /// model state, matching the independent all-true replay below.
+    const BODY: &str = "always eventually (holds(v.l = v.l) and once[1,1] holds(v.l = v.l))";
 
     pub struct Case {
         world: World,
@@ -1476,10 +2227,9 @@ mod tp4 {
         pub fn request(&self) -> CertificateRequest<'_> {
             CertificateRequest {
                 temporal_clock_selections: &[],
-                subject: self.world.subject(),
-                item: ModelCheckItem::Clause {
-                    clause: self.clause(),
-                    letters: &LETTERS,
+                subject: self.world.checked_subject(),
+                item: fsl_replay::CheckItem::Clause {
+                    claim: self.world.temporal_claim(),
                 },
                 smt_encoding: Default::default(),
             }
@@ -1580,8 +2330,9 @@ mod tp4 {
             let reference = system
                 .bound_reference(object_type.clone(), &instance)
                 .expect("the instance has a reference");
+            let evaluator_clause = self.clause().evaluator_view();
             StateContext::clause(
-                self.clause(),
+                &evaluator_clause,
                 identity.occurrence().clone(),
                 vec![ContextBinding::instance(
                     identity.over().expect("the clause has an over node"),
@@ -1591,7 +2342,8 @@ mod tp4 {
         }
 
         pub fn keys(&self) -> BuchiStates {
-            BuchiStates::clause(self.clause(), &self.context(), SubjectKind::Ordinary)
+            let evaluator_clause = self.clause().evaluator_view();
+            BuchiStates::clause(&evaluator_clause, &self.context(), SubjectKind::Ordinary)
                 .expect("the TP-4 key context translates")
         }
 
@@ -1599,8 +2351,9 @@ mod tp4 {
         /// state under the all-true letter, by replaying the engine alone.
         pub fn expected_keys(&self) -> BTreeMap<Vec<u8>, BuchiState> {
             let keys = self.keys();
+            let evaluator_clause = self.clause().evaluator_view();
             let mut automaton = translate(
-                self.clause(),
+                &evaluator_clause,
                 ModelCheckLimits::default().max_automaton_states,
             )
             .expect("the clause translates");
@@ -1631,8 +2384,9 @@ mod tp4 {
                 super::fixture_node(0x53),
                 Origin::new(Role::new("temporal"), 1),
             );
-            let context = StateContext::clause(self.clause(), identity, Vec::new());
-            BuchiStates::clause(self.clause(), &context, SubjectKind::Ordinary)
+            let evaluator_clause = self.clause().evaluator_view();
+            let context = StateContext::clause(&evaluator_clause, identity, Vec::new());
+            BuchiStates::clause(&evaluator_clause, &context, SubjectKind::Ordinary)
                 .expect("the foreign TP-4 key context builds")
         }
     }
@@ -1759,5 +2513,115 @@ mod tp4 {
                 if rejection.rule == CertificateRule::ShapeMismatch
                     && rejection.at == CertificateLocus::ProductState(at)
         ));
+    }
+}
+
+mod en1_closure_certificate {
+
+    use filament_exact::Cancel;
+    use fsl_replay::{
+        check_closure, CertificateLocus, CertificateRequest, CertificateRule, ClosureCertificate,
+        ModelCheckLimits, ProductStateRef, TemporalCertificateCheck,
+    };
+    use ix_trace_rs::trace;
+
+    use super::{World, FORALL_EXISTS};
+
+    fn world() -> World {
+        let temporal = "temporal Invariant using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(v.l = v.l) }";
+        World::new(&["v"], false, &format!("{FORALL_EXISTS}\n{temporal}"))
+    }
+
+    fn request(world: &World) -> CertificateRequest<'_> {
+        CertificateRequest {
+            subject: world.checked_subject(),
+            temporal_clock_selections: &[],
+            item: fsl_replay::CheckItem::Clause {
+                claim: world.temporal_claim(),
+            },
+            smt_encoding: Default::default(),
+        }
+    }
+
+    /// The state set the closure checker itself asks for: each state it
+    /// reports missing is added until it accepts. No EN-1 run produces it.
+    fn complete_certificate(world: &World) -> ClosureCertificate {
+        let request = request(world);
+        let mut certificate = ClosureCertificate { states: Vec::new() };
+        for _ in 0..256 {
+            match check_closure(
+                &request,
+                &certificate,
+                &ModelCheckLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("the finite invariant subject admits")
+            {
+                TemporalCertificateCheck::Accepted => return certificate,
+                TemporalCertificateCheck::Rejected(rejection)
+                    if matches!(
+                        rejection.rule,
+                        CertificateRule::InitialMissing | CertificateRule::SuccessorMissing
+                    ) =>
+                {
+                    let CertificateLocus::ProductState(missing) = rejection.at else {
+                        panic!("a missing closure member names its product state");
+                    };
+                    certificate.states.push(missing);
+                    certificate.states.sort();
+                    certificate.states.dedup();
+                }
+                other => panic!("the invariant closure reaches an unexpected result: {other:?}"),
+            }
+        }
+        panic!("the finite model's reachable closure terminates");
+    }
+
+    /// TC-764, the checker's rejection half: removing a reached state from an
+    /// accepted closure names that state as a missing successor.
+    #[trace("TC-764")]
+    #[test]
+    fn en1_closure_accepts_the_finite_invariant_and_names_a_removed_successor() {
+        let world = world();
+        let request = request(&world);
+        let certificate = complete_certificate(&world);
+        assert!(
+            certificate.states.len() > 1,
+            "the model reaches successor states"
+        );
+        assert!(matches!(
+            check_closure(
+                &request,
+                &certificate,
+                &ModelCheckLimits::default(),
+                &Cancel::new(),
+            ),
+            Ok(TemporalCertificateCheck::Accepted)
+        ));
+
+        let removed_successor: ProductStateRef = (0..certificate.states.len())
+            .find_map(|index| {
+                let removed = certificate.states[index].clone();
+                let mut altered = certificate.clone();
+                altered.states.remove(index);
+                match check_closure(
+                    &request,
+                    &altered,
+                    &ModelCheckLimits::default(),
+                    &Cancel::new(),
+                )
+                .expect("the finite invariant subject admits")
+                {
+                    TemporalCertificateCheck::Rejected(rejection)
+                        if rejection.rule == CertificateRule::SuccessorMissing
+                            && matches!(&rejection.at, CertificateLocus::ProductState(state) if state == &removed) =>
+                    {
+                        Some(removed)
+                    }
+                    _ => None,
+                }
+            })
+            .expect("removing one reached product state names its missing successor");
+        assert!(certificate.states.contains(&removed_successor));
     }
 }

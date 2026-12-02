@@ -136,6 +136,7 @@ impl TraceBinding {
     /// # Errors
     ///
     /// Returns the first differing profile, clock name, configuration or unit.
+    #[ix_trace_rs::string_edge]
     pub fn authenticate_model_time(
         &self,
         selection: &ClauseSelection<'_>,
@@ -161,7 +162,7 @@ impl TraceBinding {
             return Err(mismatch);
         }
         Ok(AuthenticatedBinding {
-            package: selection.declaration.package.clone(),
+            package: selection.declaration.package.as_ref().into(),
             declaration: selection.declaration.clone(),
             profile: selection.profile.definition.clone(),
             clock_name: "model-time".into(),
@@ -195,7 +196,7 @@ impl TraceBinding {
         }
         let row = authenticate_clock(&self.clock_name, &self.parameters, selection.clock)?;
         Ok(AuthenticatedBinding {
-            package: selection.declaration.package.clone(),
+            package: selection.declaration.package.as_ref().into(),
             declaration: selection.declaration.clone(),
             profile: selection.profile.definition.clone(),
             clock_name: row.clock_name.clone(),

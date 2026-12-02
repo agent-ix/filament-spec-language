@@ -34,9 +34,12 @@ mod witness;
 
 pub use crate::simulation::model::CheckedHyperLetters;
 pub use checked::CheckedStepMatch;
+#[cfg(feature = "test-support")]
+pub use closed::shortest_undefined;
 pub use closed::{
-    closed_executions, horizon, judge_closed_tuple, match_closed_step, search_partner,
-    ClosedExecution, ClosedInputs, ClosedStep, ClosedStop, ClosedVerdict, PartnerSearch, Tuples,
+    closed_executions, closed_state_key, horizon, judge_closed_tuple, match_closed_step,
+    search_partner, ClosedExecution, ClosedInputs, ClosedLocus, ClosedStep, ClosedStop,
+    ClosedUndefined, ClosedVerdict, PartnerSearch, Tuples,
 };
 pub use copy_swap::{
     copy_population, copy_symmetry, fairness_preserving_copy_group, CopySwapInputs,
@@ -48,8 +51,8 @@ pub use finite::{
 };
 pub use joint::cartesian;
 pub use product::{
-    BodySense, ComponentStep, Halt, HyperFinding, HyperInputs, HyperKey, HyperProduct, HyperState,
-    HyperTransition, Property,
+    BodySense, ComponentStep, Halt, HyperFinding, HyperInputs, HyperKey, HyperProduct,
+    HyperReconstruction, HyperState, HyperTransition, Property,
 };
 pub use projected::{ProjectedInputs, ProjectedProduct};
 pub use seam::{

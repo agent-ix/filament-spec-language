@@ -3,10 +3,11 @@
 //! `relation` over named executions, run on real complete-V1 source through
 //! `fsl_cst::parse` and `build_unit` (TC-596).
 
+use filament_semantic_value::fairness::FairnessKind;
 use fsl_forms::{
-    build_unit, BinaryOperator, DeclarationForm, ExprNode, ExpressionForm, FairnessKind,
-    HyperBehavioursForm, HyperFiniteForm, ModelRelationForm, ParsedUnit, QuantifierKind,
-    StepLabelForm, TemporalNodeForm,
+    build_unit, BinaryOperator, DeclarationForm, ExprNode, ExpressionForm, HyperBehavioursForm,
+    HyperFiniteForm, ModelRelationForm, ParsedUnit, QuantifierKind, StepLabelForm,
+    TemporalNodeForm,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
@@ -34,7 +35,9 @@ const SAVES_POWER: &str =
      {\n  always holds(d.used @ s <= e.used @ n)\n}";
 
 fn parse(text: &str) -> fsl_cst::ParsedSource {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

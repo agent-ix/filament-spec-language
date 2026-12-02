@@ -9,8 +9,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, below_three, bounded, counter_request, counter_snapshot, label, request_over,
-    staying_counter_request, Workspace, HANDOFF,
+    analyze, below_three, bounded, counter_request, counter_snapshot, label,
+    package_selection_named_with_mode, request_over, staying_counter_request, Workspace,
 };
 use crate::counter::{document, unit_text, CONTRACT};
 
@@ -92,7 +92,7 @@ fn digital_clocks_refuse_strict_constraints_and_intervals() {
     assert_eq!(declined["record"]["settled_by"], "result", "{declined}");
     assert_eq!(declined["record"]["backend"], "en-1", "{declined}");
 
-    let strict = crate::analyze_family_cli::rpc_unit(4, claim).replace(
+    let strict = crate::analyze_family_support::rpc_unit(4, claim).replace(
         "self.inflight and self.x >= 1 ms",
         "self.inflight and self.x > 1 ms",
     );
@@ -101,7 +101,7 @@ fn digital_clocks_refuse_strict_constraints_and_intervals() {
         &ws,
         &strict,
         &crate::zone_search::rpc_document(),
-        &[crate::analyze_family_cli::rpc_snapshot()],
+        &[crate::analyze_family_support::rpc_snapshot()],
         items("NoLateReply"),
     ));
     let declined = run.item(0);
@@ -141,25 +141,12 @@ fn kernel_package_request(ws: &Workspace, body: &str, items: Value) -> std::path
         serde_json::from_slice(&std::fs::read(&request_path).expect("the analyze request exists"))
             .expect("the analyze request is JSON");
     let request = envelope["request"].clone();
-    let compile = json!({"format": "native-compile/1", "request": {
-        "models": request["models"],
-        "program": request["program"],
-        "check_mode": "kernel",
-        "handoff": {"directory": HANDOFF, "package_name": "analyze-unit",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
-    }});
-    let compile_path = ws.write("compile.json", compile.to_string().as_bytes());
-    let bytes = fsl_command::command::compile(&compile_path).expect("the Kernel program compiles");
-    let handed_off = std::fs::read(ws.path(&format!("{HANDOFF}/checked-package.json")))
-        .expect("the handoff holds its package");
-    assert_eq!(handed_off, bytes, "the handoff holds the compiled package");
-
-    let mut selected = request;
-    selected
-        .as_object_mut()
-        .expect("an analyze request object")
-        .remove("program");
-    selected["package"] = json!({"directory": HANDOFF});
+    let (selected, _) = package_selection_named_with_mode(
+        ws,
+        &request,
+        "analyze-unit",
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
     let document = json!({"format": "native-analyze/1", "request": selected});
     ws.write("analyze-package.json", document.to_string().as_bytes())
 }
@@ -190,8 +177,8 @@ fn state_graph_instance_keys_and_budget_stops() {
         instance["key"].get("type").is_some(),
         "the key is in typed canonical form: {instance}"
     );
-    assert!(
-        instance["key"].to_string().contains("\"a\""),
+    assert_eq!(
+        instance["key"]["identity"], "61",
         "the key names counter a: {instance}"
     );
 
@@ -279,7 +266,7 @@ fn state_graph_evidence_keys_loci_and_budget_stops() {
 
 /// The Counter document with every operation framed to its receiver
 /// (`modifies_receiver`): a step leaves every other counter's value as it was.
-fn receiver_framed_document() -> Vec<u8> {
+pub(super) fn receiver_framed_document() -> Vec<u8> {
     fn frame(value: &mut Value) -> usize {
         match value {
             Value::Object(members) => {
@@ -343,7 +330,8 @@ fn several_instances_report_the_first_refuted_and_state_graph_replay_names_the_c
     assert!(
         refuted["counterexample"]["over_binding"]
             .to_string()
-            .contains("\"b\""),
+            // FSpec FR-181: the UTF-8 byte of the object identity "b".
+            .contains("\"62\""),
         "{refuted}"
     );
     assert_eq!(first.item(0), analyze(&path).item(0));
@@ -385,14 +373,15 @@ fn an_instance_refuted_only_after_a_step_is_reported_first_in_key_order() {
     let refuted = analyze(&path).item(0);
     assert_eq!(label(&refuted), "refuted", "{refuted}");
     let found = &refuted["counterexample"];
-    assert_eq!(found["over_binding"]["identity"], "a", "{refuted}");
+    // FSpec FR-181: `identity` is hex of the object identity's UTF-8 bytes.
+    assert_eq!(found["over_binding"]["identity"], "61", "{refuted}");
     assert_eq!(
         found["prefix"].as_array().map(Vec::len),
         Some(1),
         "{refuted}"
     );
     assert_eq!(
-        found["prefix"][0]["transition"]["receiver"]["identity"], "b",
+        found["prefix"][0]["transition"]["receiver"]["identity"], "62",
         "{refuted}"
     );
 }
@@ -606,4 +595,42 @@ fn an_unknown_backend_wins_and_a_published_option_reaches_the_provider() {
     let text = run.item(0).to_string();
     assert!(text.contains("unknown-backend"), "{text}");
     assert!(!text.contains("unknown-option"), "{text}");
+}
+
+/// An undefined guard and an undefined `terminal when` predicate of the
+/// subject refute a state-graph item over a checked package, which replays
+/// their evidence from the same package bytes.
+#[trace("TC-612", "FR-170-AC-7")]
+#[test]
+fn a_package_state_graph_item_refutes_on_an_undefined_subject_expression() {
+    for (name, expression) in [
+        (
+            "guard",
+            "pre Guard using v on M::Counter::inc { r(2 - self.value) >= 0 }\n",
+        ),
+        (
+            "terminal",
+            "terminal Done using v on M when { r(3 - self.value) = 1 };\n",
+        ),
+    ] {
+        let body = format!(
+            "function r using v(x: Integer): Integer pure {{ 1 div x }}\n{expression}\
+             possible ReachThree using v over (c: M::Counter) {{ c.value = 3 }}\n"
+        );
+        let ws = Workspace::new(&format!("rulings-undefined-{name}"));
+        let run = analyze(&kernel_package_request(
+            &ws,
+            &body,
+            json!([{"claim": "ReachThree"}]),
+        ));
+        let item = run.item(0);
+        assert_eq!(label(&item), "refuted", "{name}: {item}");
+        let place = find(&item, "where").expect("the undefined arm's where");
+        assert!(place.get("predicate").is_none(), "{name}: {place}");
+        assert_eq!(
+            place.get("transition").is_some(),
+            name == "guard",
+            "{name}: {place}"
+        );
+    }
 }

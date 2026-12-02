@@ -31,20 +31,6 @@ pub(crate) const ALLOWED_TICKETS: &[&str] = &[
 
 /// The checked-in registry.
 pub(crate) const PENDING: &[Pending] = &[
-    // G2
-    Pending {
-        runner: "state-core",
-        case: "typing/nested-shadowing",
-        ticket: "QSL-3028",
-        pin: r#"expected Refused("ill_typed"), actual Refused("ambiguous_declaration")"#,
-    },
-    // G3
-    Pending {
-        runner: "state-core",
-        case: "typing/unreachable-unknown-name",
-        ticket: "QSL-3029",
-        pin: r#"expected Refused("ill_typed"), actual Refused("missing_declaration")"#,
-    },
     // G4
     Pending {
         runner: "state-core",
@@ -52,53 +38,25 @@ pub(crate) const PENDING: &[Pending] = &[
         ticket: "QSL-3030",
         pin: r#"expected Refused("undefined_expression"), actual Completed(true)"#,
     },
-    // G5
-    Pending {
-        runner: "state-core",
-        case: "typing/ambiguous-literals",
-        ticket: "QSL-3031",
-        pin: r#"expected Refused("ill_typed"), actual Completed(true)"#,
-    },
-    // G6
-    Pending {
-        runner: "state-core",
-        case: "state/duplicate-object",
-        ticket: "QSL-3032",
-        pin: r#"expected Refused("duplicate_object"), actual Refused("invalid_runtime_input")"#,
-    },
-    // G7
-    Pending {
-        runner: "state-core",
-        case: "invocation/deleted-self-post-context",
-        ticket: "QSL-3033",
-        pin: r#"expected Refused("wrong_snapshot"), actual Refused("invalid_runtime_input")"#,
-    },
-    // G8
-    Pending {
-        runner: "state-core",
-        case: "boundary/unsupported-collect",
-        ticket: "QSL-3034",
-        pin: r#"expected Refused("unsupported_construct"), actual Refused("invalid_syntax")"#,
-    },
     // G9
     Pending {
         runner: "state-core",
         case: "boundary/foreign-import",
         ticket: "QSL-3035",
-        pin: r#"expected Refused("foreign_reference"), actual Refused("invalid_model_binding")"#,
+        pin: "foreign-import: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation",
     },
     Pending {
         runner: "state-core",
         case: "boundary/ambiguous-export",
         ticket: "QSL-3035",
-        pin: r#"expected Refused("ambiguous_declaration"), actual Refused("invalid_model_binding")"#,
+        pin: "ambiguous-export: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation",
     },
     // G10
     Pending {
         runner: "state-core",
         case: "boundary/unbounded-integer",
         ticket: "QSL-3036",
-        pin: r#"expected Refused("unbounded_domain"), actual Completed(true)"#,
+        pin: "unbounded-integer: model-expectations.json is explicitly not a domain package; this runner checks a predicate over a supplied snapshot, not a finite-state domain",
     },
     // G11: published 0-draft sources
     Pending {
@@ -238,207 +196,76 @@ pub(crate) const PENDING: &[Pending] = &[
     // G14: typing model adapter
     Pending {
         runner: "state-core",
-        case: "typing/mismatched-units",
+        case: "typing/collect-duplicate-output-refused",
         ticket: "QSL-3040",
-        pin: r#"mismatched-units: the model has no `distance`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/unit-division-not-admitted",
-        ticket: "QSL-3040",
-        pin: r#"unit-division-not-admitted: the model has no `distance`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/negative-division",
-        ticket: "QSL-3040",
-        pin: r#"negative-division: the model has no `signed`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/negative-remainder",
-        ticket: "QSL-3040",
-        pin: r#"negative-remainder: the model has no `signed`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/possible-zero-divisor",
-        ticket: "QSL-3040",
-        pin: r#"possible-zero-divisor: the model has no `signed`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/nonzero-guard",
-        ticket: "QSL-3040",
-        pin: r#"nonzero-guard: the model has no `signed`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/minimum-divided-by-minus-one",
-        ticket: "QSL-3040",
-        pin: r#"minimum-divided-by-minus-one: the model has no `wide`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/size-preserves-duplicates",
-        ticket: "QSL-3040",
-        pin: r#"size-preserves-duplicates: the model has no `count`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/size-needs-context",
-        ticket: "QSL-3040",
-        pin: r#"size-needs-context: the model has no `items`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/empty-forall",
-        ticket: "QSL-3040",
-        pin: r#"empty-forall: the model has no `items`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/empty-exists",
-        ticket: "QSL-3040",
-        pin: r#"empty-exists: the model has no `items`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/exists-ordered-short-circuit",
-        ticket: "QSL-3040",
-        pin: r#"exists-ordered-short-circuit: the model has no `items`; the typing model's Node is not written as a domain package"#,
+        pin: r#"collect-duplicate-output-refused: the proposal expects unsupported_construct after parsing `collect(self.items)`; accepted FSL complete-v1 grammar refuses this proposal-only expression as invalid_syntax"#,
     },
     Pending {
         runner: "state-core",
         case: "typing/missing-sequence",
         ticket: "QSL-3040",
-        pin: r#"missing-sequence: the model has no `items`; the typing model's Node is not written as a domain package"#,
+        pin: r#"missing-sequence: the proposal marks one required sequence field unavailable; accepted FR-106 snapshot/v1 has no unavailable field-value representation"#,
     },
     Pending {
         runner: "state-core",
-        case: "typing/collect-duplicate-output-refused",
+        case: "typing/negative-division",
         ticket: "QSL-3040",
-        pin: r#"collect-duplicate-output-refused: the model has no `items`; the typing model's Node is not written as a domain package"#,
+        pin: r#"expected Completed(true), actual Completed(false)"#,
+    },
+    Pending {
+        runner: "state-core",
+        case: "typing/negative-remainder",
+        ticket: "QSL-3040",
+        pin: r#"expected Completed(true), actual Completed(false)"#,
+    },
+    Pending {
+        runner: "state-core",
+        case: "typing/minimum-divided-by-minus-one",
+        ticket: "QSL-3040",
+        pin: r#"expected Refused("undefined_expression"), actual Refused("ill_typed")"#,
+    },
+    Pending {
+        runner: "state-core",
+        case: "typing/size-needs-context",
+        ticket: "QSL-3040",
+        pin: r#"expected Refused("ill_typed"), actual Completed(true)"#,
     },
     Pending {
         runner: "state-core",
         case: "typing/equal-fields-distinct-objects",
         ticket: "QSL-3040",
-        pin: r#"equal-fields-distinct-objects: the model has no `peer`; the typing model's Node is not written as a domain package"#,
+        pin: r#"equal-fields-distinct-objects: expected the expression to be accepted, actual Refused("ill_typed")"#,
     },
-    Pending {
-        runner: "state-core",
-        case: "typing/one-edge-self-cycle",
-        ticket: "QSL-3040",
-        pin: r#"one-edge-self-cycle: the model has no `reaches`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/two-edge-cycle",
-        ticket: "QSL-3040",
-        pin: r#"two-edge-cycle: the model has no `reaches`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/zero-edge-is-not-reachability",
-        ticket: "QSL-3040",
-        pin: r#"zero-edge-is-not-reachability: the model has no `reaches`; the typing model's Node is not written as a domain package"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/graph-budget-is-not-depth-bound",
-        ticket: "QSL-3040",
-        pin: r#"graph-budget-is-not-depth-bound: the model has no `reaches`; the typing model's Node is not written as a domain package"#,
-    },
-    // G15: typing request adapters
-    Pending {
-        runner: "state-core",
-        case: "typing/pre-guard-cannot-protect-post",
-        ticket: "QSL-3041",
-        pin: r#"pre-guard-cannot-protect-post: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/same-pre-value-guard",
-        ticket: "QSL-3041",
-        pin: r#"same-pre-value-guard: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/captured-post-value-not-retagged",
-        ticket: "QSL-3041",
-        pin: r#"captured-post-value-not-retagged: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/pre-preserves-captured-alias",
-        ticket: "QSL-3041",
-        pin: r#"pre-preserves-captured-alias: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/boolean-operation-result",
-        ticket: "QSL-3041",
-        pin: r#"boolean-operation-result: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/wrong-invocation",
-        ticket: "QSL-3041",
-        pin: r#"wrong-invocation: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/missing-pre-observation",
-        ticket: "QSL-3041",
-        pin: r#"missing-pre-observation: a post anchor needs an operation invocation adapter"#,
-    },
+    // G15: proposal-only inputs that conflict with or have no representation
+    // in accepted FSL snapshot semantics remain explicitly unsupported.
     Pending {
         runner: "state-core",
         case: "typing/deleted-post-self",
         ticket: "QSL-3041",
-        pin: r#"deleted-post-self: a post anchor needs an operation invocation adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/zero-expression-budget",
-        ticket: "QSL-3041",
-        pin: r#"zero-expression-budget: an expression or graph budget has no request adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/let-initializer-once",
-        ticket: "QSL-3041",
-        pin: r#"let-initializer-once: an expression or graph budget has no request adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/let-exhausted-before-second-read",
-        ticket: "QSL-3041",
-        pin: r#"let-exhausted-before-second-read: an expression or graph budget has no request adapter"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/skipped-dangling-reference",
-        ticket: "QSL-3041",
-        pin: r#"skipped-dangling-reference: the hypotheses are not a plain snapshot of self and other"#,
-    },
-    Pending {
-        runner: "state-core",
-        case: "typing/incomplete-universe",
-        ticket: "QSL-3041",
-        pin: r#"incomplete-universe: the hypotheses are not a plain snapshot of self and other"#,
+        pin: r#"deleted-post-self: proposed packet expects Refused("wrong_snapshot"); accepted FR-106 check 9 requires invalid_runtime_input/wrong-role-mapping when post self is absent; actual Refused("invalid_runtime_input")"#,
     },
     Pending {
         runner: "state-core",
         case: "typing/nullable-is-not-absence",
         ticket: "QSL-3041",
-        pin: r#"nullable-is-not-absence: the hypotheses are not a plain snapshot of self and other"#,
+        pin: r#"nullable-is-not-absence: FSL FR-106 has no present-nullable reference value in snapshot/v1; the proposed packet input has no FSL wire representation"#,
     },
     Pending {
         runner: "state-core",
-        case: "typing/cancelled-expression",
+        case: "typing/pre-preserves-captured-alias",
         ticket: "QSL-3041",
-        pin: r#"cancelled-expression: the hypotheses are not a plain snapshot of self and other"#,
+        pin: r#"pre-preserves-captured-alias: proposal expects Completed(true), but its post-captured `other` reference has no object in the pre snapshot; accepted FR-106 resolves pre references against that snapshot and FSL returns wrong_snapshot"#,
+    },
+    Pending {
+        runner: "state-core",
+        case: "typing/zero-expression-budget",
+        ticket: "QSL-3041",
+        pin: r#"zero-expression-budget: proposed expressionSteps=0 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=0"#,
+    },
+    Pending {
+        runner: "state-core",
+        case: "typing/let-exhausted-before-second-read",
+        ticket: "QSL-3041",
+        pin: r#"let-exhausted-before-second-read: proposed expressionSteps=4 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=4"#,
     },
 ];

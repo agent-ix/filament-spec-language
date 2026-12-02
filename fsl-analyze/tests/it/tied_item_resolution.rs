@@ -8,7 +8,9 @@ use std::sync::Mutex;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{counter_request, label, Fr290, Workspace};
+use crate::analyze_cli_support::{
+    analyze, counter_request, label, package_selection, Fr290, Workspace,
+};
 
 const AT_MOST_THREE: &str =
     "invariant AtMostThree using v on M::Counter at current { self.value <= 3 }\n";
@@ -308,7 +310,7 @@ struct Answering {
         Mutex<
             Vec<(
                 fsl_replay::contract_check::ContractForm,
-                fsl_foundation::source::provenance::OccurrenceKey,
+                filament_semantic_value::provenance::OccurrenceKey,
                 fsl_replay::contract_check::ContractSubject,
             )>,
         >,
@@ -345,7 +347,25 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
                     fsl_analyze::provider::ProviderTarget::Contract(claim),
                 ) = (&mut verdict, target)
                 {
-                    counterexample.violated = claim.claim().clone();
+                    counterexample.violated = fsl_replay::contract_check::DocumentLocus::new(
+                        claim.claim().node(),
+                        claim.claim().origin(),
+                    );
+                    // The document was written over the same unit checked as
+                    // another package: its operation anchor names the
+                    // item's package.
+                    let mut document =
+                        serde_json::to_value(&**counterexample).expect("the document serializes");
+                    let package = serde_json::to_value(&counterexample.violated.node)
+                        .expect("the node serializes")["package"]
+                        .clone();
+                    for execution in document["executions"].as_array_mut().expect("executions") {
+                        if execution["operation"].is_object() {
+                            execution["operation"]["package"] = package.clone();
+                        }
+                    }
+                    **counterexample =
+                        serde_json::from_value(document).expect("the document reads back");
                 }
                 verdict
             })
@@ -355,7 +375,7 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
 
 type ContractTarget = (
     fsl_replay::contract_check::ContractForm,
-    fsl_foundation::source::provenance::OccurrenceKey,
+    filament_semantic_value::provenance::OccurrenceKey,
     fsl_replay::contract_check::ContractSubject,
 );
 type ContractProvider = (
@@ -496,7 +516,8 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         .expect("the clause Wrong is checked");
     let claim = fsl_replay::OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let request = select_contract(&package, &claim).map(|selected| ContractRequest {
-        package: &package,
+        package: Some(&package),
+        input: None,
         claim: selected,
         subject: subject.simulation,
         abstract_subject: None,
@@ -511,32 +532,28 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
             request,
         )],
         &filament_exact::Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
-    let mut found = record
-        .contract_check
-        .as_deref()
-        .expect("the contract arm refutes Wrong")
-        .clone();
+    let (_, found) = fsl_analyze::analyze::split_records(vec![record], &package);
+    let mut wire = found
+        .first()
+        .and_then(|found| found.wire.clone().ok())
+        .expect("the contract arm refutes Wrong and spells it");
     match row {
         ContractRow::Reproduces => {}
         ContractRow::PremiseFails => {
-            let post = found.executions[0]
-                .post_state
-                .as_mut()
-                .expect("a preservation violation reads its post-state");
-            let value = post
-                .populations
-                .get_mut(&crate::counter::key("counters"))
-                .and_then(|objects| objects.get_mut("a"))
-                .and_then(|object| object.fields.get_mut(&crate::counter::key("Counter/value")))
-                .expect("the counter holds value");
-            *value = filament_exact::Value::Integer(1_i64.into());
+            // The post-state record of `a`: its first part and its entry in
+            // the population `counters`.
+            let post = &mut wire["executions"][0]["post_state"];
+            let one = json!({"type": "integer", "value": "1"});
+            post["fields"][0]["value"] = one.clone();
+            post["fields"][1]["value"]["entries"][0]["value"]["fields"][0]["value"] = one;
         }
-        ContractRow::Bound => found.bound = true,
+        ContractRow::Bound => wire["bound"] = json!(true),
     }
     fsl_analyze::provider::ProviderVerdict::RefutedContract {
-        counterexample: Box::new(found),
+        counterexample: Box::new(serde_json::from_value(wire).expect("a contract document")),
     }
 }
 
@@ -706,4 +723,116 @@ fn an_operation_pre_item_reaches_negotiation_with_contract_checker() {
         !document.to_string().contains("unknown-claim"),
         "{document}"
     );
+}
+
+/// The bound that makes the Counter population, and so the extent of its
+/// operation clauses, finite.
+const BOUNDED_COUNTERS: &str = "bound CountersBound on M::counters [2]\n";
+
+/// A `pre` or `post` clause over a bounded population reaches the negotiator
+/// with `[contract-checker]` over a package as over its source. The package
+/// route has no contract check yet (QSL-2934), so it then refuses the request
+/// whole and writes no verdict. FR-940-AC-37 asks for the source route's
+/// record; this holds the refusal until the package evaluator exists. An item
+/// naming `en-1` or an unknown backend, and an undecided tie, are still
+/// written as the source route writes them.
+#[trace("TC-2702", "FR-962-AC-1")]
+#[test]
+fn a_bounded_contract_check_item_over_a_package_is_refused_after_negotiation() {
+    let unit =
+        crate::counter::unit_text(&format!("{}{BOUNDED_COUNTERS}", crate::counter::CONTRACT));
+    let routes = |case: &str, item: Value| {
+        let ws = Workspace::new(&format!("tied-item-bounded-package-{case}"));
+        let program = crate::analyze_cli_support::request_over(
+            &ws,
+            &unit,
+            &crate::counter::document(false),
+            &[crate::analyze_cli_support::counter_snapshot(&[("a", 0)])],
+            json!({"items": [item]}),
+        );
+        let request: Value =
+            serde_json::from_slice(&std::fs::read(&program).expect("the request")).expect("JSON");
+        let (members, _) = package_selection(&ws, &request["request"]);
+        let package = ws.write(
+            "analyze-package.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        );
+        (ws, program, package)
+    };
+    for name in ["CanInc", "Inc"] {
+        for backend in [None, Some("contract-checker")] {
+            let mut item = json!({"claim": name});
+            if let Some(backend) = backend {
+                item["backend"] = json!(backend);
+            }
+            let case = format!("{name}-{}", backend.unwrap_or("default"));
+            let (_ws, program, package) = routes(&case, item);
+            let (source, source_seen) = analyze_recording(&program, Vec::new());
+            assert_eq!(
+                source["items"][0]["request"]["extent"]["classification"], "bounded",
+                "{source}"
+            );
+            let (refused, seen) = analyze_recording(&package, Vec::new());
+            assert_eq!(seen, vec![vec!["contract-checker".to_owned()]], "{refused}");
+            assert_eq!(seen, source_seen, "{refused}");
+            assert_eq!(refused["items"], json!([]), "{refused}");
+            let diagnostic = &refused["diagnostics"][0];
+            assert_eq!(diagnostic["code"], "unsupported_construct", "{refused}");
+            assert_eq!(diagnostic["cause"], "not-yet-implemented", "{refused}");
+            assert!(
+                diagnostic
+                    .to_string()
+                    .contains(&format!("`{name}` (claim occurrence 0)")),
+                "{refused}"
+            );
+            assert_eq!(analyze(&package).exit, 21, "{refused}");
+        }
+    }
+
+    // EN-1 decides invariants alone, so naming it for either clause settles
+    // as over the source, and no invariant check runs on the clause.
+    for name in ["CanInc", "Inc"] {
+        let named = json!({"claim": name, "backend": "en-1"});
+        let (_ws, program, package) = routes(&format!("{name}-en-1"), named);
+        let (source, package) = (analyze(&program), analyze(&package));
+        assert_eq!(
+            source.item(0)["record"]["diagnostic"]["cause"],
+            "unsupported-requested-capability",
+            "{}",
+            source.document()
+        );
+        assert_eq!(package.item(0), source.item(0), "{}", package.document());
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+    }
+
+    let unknown = json!({"claim": "Inc", "backend": "fsl.absent"});
+    let (_ws, program, package) = routes("unknown-backend", unknown);
+    let (source, package) = (analyze(&program), analyze(&package));
+    assert!(
+        package.item(0).to_string().contains("unknown-backend"),
+        "{}",
+        package.document()
+    );
+    assert_eq!(package.item(0), source.item(0), "{}", package.document());
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+
+    let (_ws, program, package) = routes("tied", json!({"claim": "Inc"}));
+    let providers = || vec![contract_provider(fsl_analyze::provider::ProviderVerdict::Unknown).0];
+    let (source, _) = analyze_recording(&program, providers());
+    let (tied, seen) = analyze_recording(&package, providers());
+    assert_eq!(
+        seen,
+        vec![vec![
+            "contract-checker".to_owned(),
+            "fsl.test-contract".to_owned()
+        ]],
+        "{tied}"
+    );
+    assert!(
+        tied["items"][0].to_string().contains("ambiguous-backend"),
+        "{tied}"
+    );
+    assert_eq!(tied["items"], source["items"], "{tied}");
 }

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked-claim validation for the FR-410 statistical result bound.
 
-use serde_json::Value;
+use ix_trace_rs::implements;
+use serde::Deserialize;
+use serde_json::{json, Value};
 
-use super::VerdictBound;
+use super::{Decision, UndecidedCause, VerdictBound};
+use crate::shared_wire::ProbabilisticBound;
 
 /// Why a statistical result's claim bound could not be trusted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -18,6 +21,160 @@ pub enum StatisticalBoundReadError {
     /// The well-formed bound differs from the checked claim.
     #[error("the statistical result bound differs from the checked claim")]
     Mismatch,
+}
+
+/// The typed decision and checked claim bound read from one FR-410 verdict.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StatisticalVerdictRead {
+    decision: Decision,
+    bound: ProbabilisticBound,
+}
+
+impl StatisticalVerdictRead {
+    /// The measured decision, including the undecided cause when present.
+    pub const fn decision(&self) -> Decision {
+        self.decision
+    }
+
+    /// The typed bound carried by the verdict and matched to the checked claim.
+    pub const fn bound(&self) -> &ProbabilisticBound {
+        &self.bound
+    }
+}
+
+/// Why one FR-410 statistical verdict could not be read against its claim.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum StatisticalVerdictReadError {
+    /// Its bound is absent, malformed or differs from the checked claim.
+    #[error(transparent)]
+    Bound(#[from] StatisticalBoundReadError),
+    /// The verdict violates the pinned FSpec FR-410 schema.
+    #[error("FR-410 schema violation at {pointer}: {message}")]
+    Schema {
+        /// The JSON pointer of the first invalid member.
+        pointer: String,
+        /// The schema validator's reason for rejection.
+        message: String,
+    },
+    /// The published FR-410 schema is unavailable or cannot be compiled.
+    #[error("the published FR-410 schema could not be loaded: {0}")]
+    SchemaDefinition(String),
+}
+
+impl StatisticalVerdictReadError {
+    /// The JSON pointer of the rejected wire member, or the empty pointer
+    /// when the pinned schema itself could not be loaded.
+    pub fn wire_path(&self) -> &str {
+        match self {
+            Self::Bound(_) => "/bound",
+            Self::Schema { pointer, .. } => pointer,
+            Self::SchemaDefinition(_) => "",
+        }
+    }
+}
+
+/// Strict-read a wire FR-410 verdict against the bound of its checked claim.
+///
+/// This API decodes only the measured decision and typed claim bound. Callers
+/// retain the complete verdict JSON in their `OutcomeDocumentRead` payload.
+///
+/// # Errors
+/// Returns a typed bound refusal, a schema violation, or a schema load error.
+#[implements("FR-192-AC-9")]
+#[implements("FSpec-FR-410-AC-12")]
+pub fn read_statistical_verdict(
+    value: &Value,
+    checked_claim: &VerdictBound,
+) -> Result<StatisticalVerdictRead, StatisticalVerdictReadError> {
+    verify_statistical_result_bound(value, checked_claim)
+        .map_err(StatisticalVerdictReadError::Bound)?;
+
+    let schema = statistical_verdict_schema()?;
+    if let Err(errors) = schema.validate(value) {
+        let error = errors
+            .into_iter()
+            .next()
+            .expect("a failed schema validation has at least one error");
+        return Err(StatisticalVerdictReadError::Schema {
+            pointer: error.instance_path.to_string(),
+            message: error.to_string(),
+        });
+    }
+
+    let decision = read_decision(value).ok_or_else(|| StatisticalVerdictReadError::Schema {
+        pointer: "/decision".to_owned(),
+        message: "the FR-410 decision has no recognized measured spelling".to_owned(),
+    })?;
+    let bound = value
+        .as_object()
+        .and_then(|object| object.get("bound"))
+        .ok_or(StatisticalBoundReadError::Missing)
+        .map_err(StatisticalVerdictReadError::Bound)?;
+    let bound = ProbabilisticBound::read(bound)
+        .map_err(|_| StatisticalBoundReadError::Malformed)
+        .map_err(StatisticalVerdictReadError::Bound)?;
+    Ok(StatisticalVerdictRead { decision, bound })
+}
+
+/// The FR-410 `decision` member; an undecided one carries its `cause`.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum DecisionWire {
+    Accepted,
+    Rejected,
+    Undecided { cause: UndecidedCause },
+}
+
+#[implements("FR-192-AC-9")]
+fn read_decision(value: &Value) -> Option<Decision> {
+    let decision = DecisionWire::deserialize(value.as_object()?.get("decision")?).ok()?;
+    Some(match decision {
+        DecisionWire::Accepted => Decision::Accepted,
+        DecisionWire::Rejected => Decision::Rejected,
+        DecisionWire::Undecided { cause } => Decision::Undecided(cause),
+    })
+}
+
+#[implements("FR-192-AC-9")]
+#[implements("FSpec-FR-410-AC-12")]
+fn statistical_verdict_schema() -> Result<jsonschema::JSONSchema, StatisticalVerdictReadError> {
+    compile_statistical_verdict_schema().map_err(StatisticalVerdictReadError::SchemaDefinition)
+}
+
+/// The published `StatisticalVerdict` schema, compiled for one read: the
+/// reader keeps no process-wide cache (FR-284-AC-4).
+fn compile_statistical_verdict_schema() -> Result<jsonschema::JSONSchema, String> {
+    let bytes = filament_specification::published_file("proposals/backend-provider-v1/schema.json")
+        .ok_or_else(|| "the pinned backend-provider schema is not published".to_owned())?;
+    let published: Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("the published schema is invalid JSON: {error}"))?;
+    if published
+        .get("$defs")
+        .and_then(|definitions| definitions.get("StatisticalVerdict"))
+        .is_none()
+    {
+        return Err("the published schema has no StatisticalVerdict definition".to_owned());
+    }
+    let checked_package_bytes =
+        filament_specification::published_file("proposals/checked-package-v2/schema.json")
+            .ok_or_else(|| "the pinned checked-package schema is not published".to_owned())?;
+    let checked_package: Value =
+        serde_json::from_slice(checked_package_bytes).map_err(|error| {
+            format!("the published checked-package schema is invalid JSON: {error}")
+        })?;
+    let mut options = jsonschema::JSONSchema::options();
+    options
+        .with_draft(jsonschema::Draft::Draft202012)
+        .with_document("urn:filament:backend-provider:v1".to_owned(), published)
+        .with_document(
+            "urn:filament:checked-package:v2".to_owned(),
+            checked_package,
+        );
+    options
+        .compile(&json!({
+            "$ref": "urn:filament:backend-provider:v1#/$defs/StatisticalVerdict"
+        }))
+        .map_err(|error| format!("the StatisticalVerdict schema cannot compile: {error}"))
 }
 
 /// Verify a serialized FR-410 statistical result's `bound` against the
@@ -36,46 +193,14 @@ pub fn verify_statistical_result_bound(
         .ok_or(StatisticalBoundReadError::Malformed)?
         .get("bound")
         .ok_or(StatisticalBoundReadError::Missing)?;
-    let object = bound
-        .as_object()
-        .ok_or(StatisticalBoundReadError::Malformed)?;
-    let has_level = checked_claim.level.is_some();
-    if object.len() != if has_level { 4 } else { 3 }
-        || !object.get("type").is_some_and(Value::is_string)
-        || !object.get("comparison").is_some_and(Value::is_string)
-        || !object.get("threshold").is_some_and(valid_rational)
-        || object
-            .get("level")
-            .is_some_and(|level| !valid_rational(level))
-        || object.contains_key("level") != has_level
-    {
+    // A `level` on the wrong form is a shape fault, not another claim.
+    if bound.get("level").is_some() != checked_claim.level.is_some() {
         return Err(StatisticalBoundReadError::Malformed);
     }
-
-    if bound != &crate::verdict_bound_wire(checked_claim) {
+    let written =
+        ProbabilisticBound::read(bound).map_err(|_| StatisticalBoundReadError::Malformed)?;
+    if written != ProbabilisticBound::from(checked_claim) {
         return Err(StatisticalBoundReadError::Mismatch);
     }
     Ok(())
-}
-
-fn valid_rational(value: &Value) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    if object.len() != 2 {
-        return false;
-    }
-    let Some(numerator) = object.get("numerator").and_then(Value::as_str) else {
-        return false;
-    };
-    let Some(denominator) = object.get("denominator").and_then(Value::as_str) else {
-        return false;
-    };
-    let (Ok(numerator), Ok(denominator)) = (
-        numerator.parse::<filament_exact::Integer>(),
-        denominator.parse::<filament_exact::Integer>(),
-    ) else {
-        return false;
-    };
-    filament_exact::Rational::new(numerator, denominator).is_ok()
 }

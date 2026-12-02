@@ -12,8 +12,8 @@ use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
-    ApplicationEnvironment, CallableSelection, CheckedClosureHandle, CompileUnit, DependencyInput,
-    ReplayLimits, StageLimits, acquire_checked_closure, call_site,
+    acquire_checked_closure, call_site, ApplicationEnvironment, CallableSelection,
+    CheckedClosureHandle, CompileUnit, DependencyInput, ReplayLimits, StageLimits,
 };
 use ix_trace_rs::trace;
 
@@ -93,10 +93,11 @@ fn source(c_has_three_arguments: bool) -> String {
 
 fn key(source: &str, name: &str) -> fsl_replay::NodeKey {
     let selection = fsl_replay::QualifiedName::new(vec![
-        Identifier::new(name).expect("function name is an identifier"),
+        Identifier::new(name).expect("function name is an identifier")
     ])
     .expect("function name is non-empty");
     call_site(
+        &fsl_cst::ParserContext::new(),
         identity(),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), PATH, source.as_bytes()),
         [],
@@ -242,7 +243,8 @@ fn live_occurrences_aggregate_across_host_and_interpreted_roots() {
     assert_incomplete(&interpreted_stop, 10, 7, 4);
     assert_incomplete(&host_stop, 10, 7, 4);
     assert_eq!(interpreted_stop.location, host_stop.location);
-    assert_eq!(interpreted_stop.frame_depth, host_stop.frame_depth);
+    assert_eq!(interpreted_stop.frame_depth, 1);
+    assert_eq!(host_stop.frame_depth, 1);
     assert!(interpreted_stop.location.is_some());
     assert_eq!(interpreted_stop.peak_live_occurrences, 7);
     assert_eq!(host_stop.peak_live_occurrences, 7);
@@ -279,7 +281,8 @@ fn registry_live_occurrence_limit_is_the_callers() {
     assert_incomplete(&interpreted_stop, 10, 7, 4);
     assert_incomplete(&host_stop, 10, 7, 4);
     assert_eq!(interpreted_stop.location, host_stop.location);
-    assert_eq!(interpreted_stop.frame_depth, host_stop.frame_depth);
+    assert_eq!(interpreted_stop.frame_depth, 1);
+    assert_eq!(host_stop.frame_depth, 1);
     assert!(interpreted_stop.location.is_some());
     assert_eq!(interpreted_stop.peak_live_occurrences, 7);
     assert_eq!(host_stop.peak_live_occurrences, 7);

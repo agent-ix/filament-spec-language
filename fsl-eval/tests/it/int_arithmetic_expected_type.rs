@@ -10,7 +10,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckRefusal, PackageDeclarations};
+use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_integer_division, DefinitionRole};
 use ix_trace_rs::trace;
@@ -41,7 +41,9 @@ fn source(extra: &str, parameters: &str, body: &str) -> String {
 
 /// The assembled declarations of `text`.
 fn assemble(text: &str) -> PackageDeclarations {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -67,7 +69,7 @@ fn assemble(text: &str) -> PackageDeclarations {
 
 /// `function f using v(parameters): Boolean pure { body }` checked as a
 /// package, or the refusals of its check.
-fn compile(parameters: &str, body: &str) -> Result<CheckedPackage, Vec<CheckRefusal>> {
+fn compile(parameters: &str, body: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
     compile_with("", parameters, body)
 }
 
@@ -76,7 +78,7 @@ fn compile_with(
     extra: &str,
     parameters: &str,
     body: &str,
-) -> Result<CheckedPackage, Vec<CheckRefusal>> {
+) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
     assemble(&source(extra, parameters, body))
         .check(
             CheckMode::Linked,

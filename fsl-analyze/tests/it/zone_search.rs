@@ -2,13 +2,16 @@
 //! FR-239 (TC-694, TC-710) and FR-241's finite paths (TC-696): EN-6's
 //! symbolic zone search over the timed fixtures of `crate::timed_world`.
 
+use crate::zone_support::exact;
 use std::collections::BTreeSet;
 
-use filament_exact::{Cancel, Integer, Meter, Rational, Undefined};
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_exact::{Cancel, Meter, Rational, Undefined};
 use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::zone_check::{
-    certificate_item, check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits,
-    ZoneCheckOutcome, ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
+    check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
+    ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedBehaviour, TimedSystem};
@@ -16,7 +19,6 @@ use fsl_eval::temporal::{
     evaluate_timed_at, AtomReading, InsufficientData, LetterStop, TemporalLetters, TemporalOutcome,
     TemporalPosition, TimedTrace, UndefinedCause,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     check_zone_certificate, CertEdge, CertificateCheckLimits, CertifiedItem, CounterexampleKind,
     DivergentTarget, TemporalCounterexample, TimedPoint, UndefinedLocus, ZoneCertificate,
@@ -25,7 +27,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::{FormulaNode, FormulaNodeId};
+use fsl_semantics::check::FormulaNode;
 use ix_trace_rs::trace;
 
 use crate::timed_world::{document, world, World, DENSE, PACKAGE};
@@ -158,10 +160,6 @@ fn rpc_model(
     )
 }
 
-pub(crate) fn exact(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("a rational")
-}
-
 /// The subject every item here is over.
 pub(crate) const SUBJECT: &str = "c";
 
@@ -169,7 +167,7 @@ pub(crate) const SUBJECT: &str = "c";
 pub(crate) type Outcome = ZoneCheckOutcome<&'static str>;
 
 /// The `claim` occurrence of `world`'s first clause.
-fn claim_occurrence(world: &World) -> OccurrenceKey {
+pub(crate) fn claim_occurrence(world: &World) -> OccurrenceKey {
     fsl_replay::node_occurrence(&world.package.graph().temporal_clauses()[0])
 }
 
@@ -316,6 +314,7 @@ pub(crate) fn operations(counterexample: &TemporalCounterexample) -> Vec<String>
                 "grow",
                 "arm",
                 "disarm",
+                "block",
             ]
             .into_iter()
             .find(|name| operation.contains(&format!("Call/{name}\"")))
@@ -1001,26 +1000,33 @@ pub(crate) fn check(
     certificate: &Certificate,
     limits: CertificateCheckLimits,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
-    let system = world.system();
+    check_over(world, world.request(), certificate, limits)
+}
+
+/// [`check`] of `world`'s item over the subject `simulation` admits.
+pub(crate) fn check_over(
+    world: &World,
+    simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>,
+    certificate: &Certificate,
+    limits: CertificateCheckLimits,
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
     let node = &world.package.graph().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
     let item = match certificate.obligation.kind {
         ObligationKind::DeadlockFreedom => CertifiedItem::DeadlockFreedom,
         ObligationKind::TimeLockFreedom => CertifiedItem::TimeLockFreedom,
         _ => CertifiedItem::Clause {
-            clause: node.clause(),
-            letters: &letters,
+            claim: fsl_replay::node_occurrence(node),
         },
     };
     check_zone_certificate(
         ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&simulation, Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item,
         },
         &certificate.obligation,
-        certificate_item,
         certificate,
         limits,
         &Cancel::new(),
@@ -1029,7 +1035,7 @@ pub(crate) fn check(
 
 /// FR-244 "Reachability part", checked by the core (FR-245): every edge's
 /// successor is covered by its target, and the certificate is accepted.
-fn assert_edges_cover(world: &World, certificate: &Certificate) {
+pub(crate) fn assert_edges_cover(world: &World, certificate: &Certificate) {
     assert_eq!(
         check(world, certificate, CertificateCheckLimits::default()),
         Ok(ZoneCertificateVerdict::Accepted)
@@ -1552,11 +1558,12 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
         q: vec![false, true],
         odd: vec![Some(short_of_data()), None],
     };
-    let clause = world.package.graph().temporal_clauses()[0].clause();
+    let node = &world.package.graph().temporal_clauses()[0];
+    let clause = node.clause().evaluator_view();
     let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
     let mut meter = Meter::new(world.system().meter_limits());
     let reference = evaluate_timed_at(
-        clause,
+        &clause,
         &trace,
         TemporalPosition::new(0),
         &mut Lasso {
@@ -1908,20 +1915,18 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
     let mut stream = Stream(0x5eed_1234_abcd_ef01);
     for formula in formulas {
         let world = windowed(&[], &[("go", &["phase"])], "", formula);
-        let clause = world.package.graph().temporal_clauses()[0].clause();
+        let node = &world.package.graph().temporal_clauses()[0];
+        let clause = node.clause();
+        let evaluator_clause = clause.evaluator_view();
         let mut atoms: Vec<(usize, FormulaNodeId)> = clause
             .formula()
             .nodes()
             .iter()
             .enumerate()
             .filter_map(|(index, node)| match node {
-                FormulaNode::Holds { span } => Some((
-                    span.start,
-                    clause
-                        .formula()
-                        .node_id(index)
-                        .expect("a node of the formula"),
-                )),
+                FormulaNode::Holds { span } => {
+                    Some((span.start, FormulaNodeId::from_arena_index(index)))
+                }
                 _ => None,
             })
             .collect();
@@ -1935,7 +1940,7 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
                 p,
             };
             let verdict = fsl_eval::automaton::bounded_window_verdict(
-                clause,
+                node,
                 &unrolled.stamps,
                 &mut |atom, at| letters.reading(atom, at),
             )
@@ -1943,7 +1948,7 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
             let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
             let mut meter = Meter::new(world.system().meter_limits());
             let reference = evaluate_timed_at(
-                clause,
+                &evaluator_clause,
                 &trace,
                 TemporalPosition::new(0),
                 &mut letters,

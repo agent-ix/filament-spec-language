@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-218 "Relationships" (TC-1056) over fixture R of the protocol
 //! obligation tests, extended with TC-1056 fixture P's object type `Peer`,
 //! its record `Plain` and its relationships `pipe` and `owns` from `Peer` to
@@ -13,7 +14,7 @@ use ix_trace_rs::trace;
 use crate::check::refusal::{
     ProtocolAnchorCause, ProtocolConstruct, ProtocolReferenceCause, RelatedEnd,
 };
-use crate::check::{CheckCause, CheckRefusal, CheckedGraph, PackageDeclarations};
+use crate::check::{CheckCause, FslCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
 use crate::model::domain_package::{
     ComponentRecord, DomainPackageRecord, EndpointRecord, FieldMemberRecord, Multiplicity,
     NativeValueType, ObjectTypeRecord, PortDirection, RecordValueTypeRecord, RelationshipDirection,
@@ -27,7 +28,7 @@ mod fixture {
     use crate as semantics;
     include!("../../../tests/fixtures/protocol_obligations.rs");
 }
-use fixture::{HEADER, obligation_model_with};
+use fixture::{obligation_model_with, HEADER};
 
 fn key(name: &str) -> DeclarationKey {
     DeclarationKey {
@@ -194,8 +195,9 @@ fn connection_protocol(channel: &str) -> String {
     )
 }
 
-fn check_connection_protocol(text: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+fn check_connection_protocol(text: &str) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -361,8 +363,9 @@ fn pipeline(members: &str, related: &str) -> String {
     )
 }
 
-fn check(text: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
+fn check(text: &str) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -386,7 +389,7 @@ fn check(text: &str) -> Result<CheckedGraph, Vec<CheckRefusal>> {
     )
 }
 
-fn checks(text: &str) -> CheckedGraph {
+fn checks(text: &str) -> FslCheckedGraph {
     check(text).unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"))
 }
 
@@ -416,7 +419,7 @@ fn refused(text: &str) -> Vec<Refused<'_>> {
         .collect()
 }
 
-fn reference(graph: &CheckedGraph, name: &str) -> ValueType {
+fn reference(graph: &FslCheckedGraph, name: &str) -> ValueType {
     ValueType::Reference(
         graph
             .scope()

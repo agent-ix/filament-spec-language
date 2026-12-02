@@ -3,12 +3,13 @@
 //! claim-bound validation at the serialized result boundary.
 
 use filament_exact::{Cancel, Integer, Rational};
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
     check_sampled, BehaviourSampler, Bound, Comparison, Drawn, RegenerationWalk, Sample,
     SampleHalt, SampledRequest, StatisticalClaim, TestSubject, WalkStep, Weight,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_foundation::{selection::DefinitionRef, BackendId, RequestIndex};
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::statistical::{
     verify_statistical_result_bound, BoundComparison, ClaimForm, Confidence, Decision,
     StatisticalLimit, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalStop,
@@ -92,6 +93,7 @@ impl BehaviourSampler for FixedSample {
         Ok(Drawn {
             sample: self.sample.clone(),
             steps: Vec::new(),
+            end: None,
         })
     }
 

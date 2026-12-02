@@ -2,9 +2,10 @@
 //! FR-366: the role of every type-level clause of a domain package and the
 //! effective invariants of every type.
 //!
-//! A clause a domain package attaches to a type is an invariant, a guard or
-//! an unevaluated clause. The role is a function of the admitted package
-//! alone: the same package gives the same roles in any document order.
+//! A clause a domain package attaches to a type is an invariant, a guard, an
+//! operation's contract clause or an unevaluated clause. The role is a
+//! function of the admitted package alone: the same package gives the same
+//! roles in any document order.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,16 +13,20 @@ use crate::model::domain_package::{DomainPackage, DomainPackageRecord};
 use crate::model::intake::member_identity_name;
 use crate::model::normalize::EffectiveView;
 use filament_checked::key::DeclarationKey;
+use ix_trace_rs::implements;
 
 /// What a type-level clause is (FR-366 "Classification").
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ClauseRole {
-    /// A `quire` clause no transition names as its guard: evaluated for
-    /// every value of its type.
+    /// A `quire` clause no transition names as its guard and no operation
+    /// names in `pre` or `post`: evaluated for every value of its type.
     Invariant,
     /// A `quire` clause a transition of its state machine names as its
     /// `guard`: not an invariant, not conjoined to any, not evaluated here.
     Guard,
+    /// A `quire` clause an operation names in `pre` or `post`: that
+    /// operation's `requires` or `ensures` (FR-103), not an invariant.
+    Contract,
     /// A clause in another language: kept, never parsed, checked or
     /// evaluated.
     Unevaluated,
@@ -38,8 +43,10 @@ pub struct TypeClauseRoles {
 impl TypeClauseRoles {
     /// The roles and effective invariants of `package`.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-366-AC-11")]
     pub fn of(package: &DomainPackage) -> Self {
         let mut guarded: BTreeSet<(&DeclarationKey, &str)> = BTreeSet::new();
+        let mut contracts: BTreeSet<&DeclarationKey> = BTreeSet::new();
         let mut supertypes: BTreeMap<&DeclarationKey, &[DeclarationKey]> = BTreeMap::new();
         for record in &package.records {
             match record {
@@ -52,6 +59,15 @@ impl TypeClauseRoles {
                     {
                         guarded.insert((&machine.key, guard));
                     }
+                }
+                DomainPackageRecord::OperationMember(operation) => {
+                    contracts.extend(
+                        operation
+                            .requires
+                            .iter()
+                            .chain(&operation.ensures)
+                            .map(|contract| &contract.clause),
+                    );
                 }
                 DomainPackageRecord::ObjectType(object) => {
                     supertypes.insert(&object.key, &object.supertypes);
@@ -80,6 +96,8 @@ impl TypeClauseRoles {
                 .is_some_and(|name| guarded.contains(&(&clause.owner, name)))
             {
                 ClauseRole::Guard
+            } else if contracts.contains(&clause.key) {
+                ClauseRole::Contract
             } else {
                 own.entry(&clause.owner).or_default().push(&clause.key);
                 ClauseRole::Invariant

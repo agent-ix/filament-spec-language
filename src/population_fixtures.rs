@@ -247,8 +247,10 @@ fn with_population_package<T>(
 fn assemble(
     packages: &fsl_semantics::model::intake::PackageInput,
 ) -> Result<PackageDeclarations, Error> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let stage = |stage| move |detail: String| Error::Assemble { stage, detail };
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine-model"),
         "program.native",
         spine_model::unit().as_bytes(),

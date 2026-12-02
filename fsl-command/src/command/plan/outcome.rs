@@ -5,6 +5,7 @@
 
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::plan::{PlanDecision, PlanResult, PlanStatus};
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 /// The decision of a `measured` step (FSpec FR-409).
@@ -193,8 +194,8 @@ impl PlanRunOutcome {
             "status": self.status(),
             "inputs": {
                 "initial": self.initial,
-                "seed": self.seed,
-                "max_trace_length": self.max_trace_length,
+                "seed": self.seed.to_string(),
+                "max_trace_length": self.max_trace_length.map(|length| length.to_string()),
                 "max_value_bits": self.max_value_bits,
             },
             "dispositions": dispositions,
@@ -268,6 +269,7 @@ fn status(disposition: &fsl_analyze::plan::PlanDisposition) -> StepStatus {
 /// record as `analyze` writes it, a `measured` record with its FR-410
 /// decision at `verdict.decision.type`, simulation runs as FR-181 writes
 /// them, and a `model_based_test` step's FR-190 record.
+#[implements("FR-753-AC-6", "FR-752-AC-12")]
 fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json::Error> {
     Ok(match result {
         PlanResult::Analysis(record) => {
@@ -285,14 +287,35 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
             entry
         }
         PlanResult::Simulation(runs) => runs.clone(),
-        PlanResult::ModelBasedTest(record) => {
-            super::super::model_based_test::result_json(record, package)
+        PlanResult::ReferenceOutput(error) => {
+            let code = error.catalog_code();
+            json!({"refusal": {"code":code.code(), "cause":code.cause(),
+                "pointer":error.pointer(), "message":error.to_string()}})
         }
+        PlanResult::ModelBasedTest(record) => serde_json::to_value(
+            super::super::model_based_test::result_record(record, package)
+                .map_err(|_| serde::ser::Error::custom("the run selected no clause node"))?,
+        )?,
         PlanResult::NotRun {
             code,
             cause,
             member,
-        } => json!({"refusal": {"code": code, "cause": cause, "member": member}}),
+            details,
+        } => {
+            let mut refusal = json!({"code": code, "cause": cause, "member": member});
+            if let Some(bounds) = details {
+                let domains: Vec<_> = bounds.domains.iter().flat_map(|domains| domains.iter()).map(|(key, kind)| {
+                    use filament_semantic_value::bound::DomainKey;
+                    let key = match key {
+                        DomainKey::Node { node, path } => json!({"kind":"node", "node":fsl_foundation::node_wire::NodeId(node.clone()), "path":path}),
+                        DomainKey::Population { member_type, ordinal } => json!({"kind":"population", "member_type":fsl_foundation::node_wire::NodeId(member_type.clone()), "ordinal":ordinal}),
+                    };
+                    json!({"key":key, "kind":kind.to_wire()})
+                }).collect();
+                refusal["details"] = json!({"domains":domains});
+            }
+            json!({"refusal":refusal})
+        }
     })
 }
 
@@ -361,7 +384,7 @@ mod tests {
             document["inputs"],
             json!({
                 "initial": null,
-                "seed": 7,
+                "seed": "7",
                 "max_trace_length": null,
                 "max_value_bits": null
             })

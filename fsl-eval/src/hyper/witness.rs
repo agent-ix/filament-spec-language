@@ -34,9 +34,9 @@ use std::cell::{Ref, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::{CheckedFormula, FormulaNodeId, TemporalProfile};
 
 use crate::automaton::{
     translate_body, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
@@ -46,7 +46,7 @@ use crate::hyper::product::{
     ComponentStep, Halt, HyperFinding, HyperKey, HyperState, HyperTransition, Property,
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
-use crate::simulation::model::{ModelSimState, ModelSystem};
+use crate::simulation::model::{ModelRestoreError, ModelSimState, ModelSystem};
 use crate::simulation::{Expansion, ExpansionStop, TransitionSystem};
 use crate::temporal::UndefinedCause;
 
@@ -120,6 +120,18 @@ pub struct WitnessMember {
 }
 
 impl WitnessMember {
+    pub(super) fn restored(
+        states: Vec<ModelSimState>,
+        automaton: StateId,
+        partner: Rc<Partner>,
+    ) -> Self {
+        Self {
+            states,
+            automaton,
+            partner,
+        }
+    }
+
     /// The existential components' model states, in quantifier order.
     pub fn states(&self) -> &[ModelSimState] {
         &self.states
@@ -147,6 +159,10 @@ pub struct WitnessSet {
 }
 
 impl WitnessSet {
+    pub(super) fn restored(members: Vec<WitnessMember>) -> Self {
+        Self { members }
+    }
+
     /// The members, sorted.
     pub fn members(&self) -> &[WitnessMember] {
         &self.members
@@ -224,6 +240,23 @@ pub struct WitnessProduct<'r, 's> {
 }
 
 impl<'r, 's> WitnessProduct<'r, 's> {
+    /// Compact reconstruction metadata for an admitted product state.
+    pub fn reconstruction_data(
+        &self,
+        state: &HyperState,
+    ) -> Result<super::HyperReconstruction, quire_canonical::Error> {
+        super::HyperReconstruction::capture(&self.joint.systems, state)
+    }
+
+    /// Restore an admitted product state without evaluating model successors
+    /// or matching seams again.
+    pub fn restore_reconstruction(
+        &self,
+        reconstruction: &super::HyperReconstruction,
+    ) -> Result<HyperState, ModelRestoreError> {
+        reconstruction.restore(&self.joint.systems, &self.automaton())
+    }
+
     /// Translate the body to its safety automaton and bind the product to its
     /// inputs. The initial states are read by [`Self::start`].
     ///
@@ -399,14 +432,29 @@ impl<'r, 's> WitnessProduct<'r, 's> {
 
     /// The existential joint steps of `member`, expanded once for all the
     /// universal steps of a state.
-    fn expand(&self, member: &WitnessMember) -> Result<Expanded, ExpansionStop> {
+    fn expand(
+        &self,
+        member: &WitnessMember,
+        findings: &mut Vec<HyperFinding>,
+    ) -> Result<Expanded, ExpansionStop> {
         let mut options: Vec<Options> = Vec::with_capacity(member.states.len());
+        let mut unknown = false;
         for (offset, model) in member.states.iter().enumerate() {
             let stepping = self.joint.stepping(self.universal + offset, model)?;
-            if !stepping.contracts.is_empty() {
-                return Ok(None);
+            for contract in &stepping.contracts {
+                unknown = true;
+                if let Some(contract) = contract.undefined_contract() {
+                    findings.push(HyperFinding::MemberUndefined {
+                        component: self.universal + offset,
+                        contract,
+                        partner: member.partner.clone(),
+                    });
+                }
             }
             options.push(stepping.options);
+        }
+        if unknown {
+            return Ok(None);
         }
         self.joint.joint_steps(&options).map(Some)
     }
@@ -432,7 +480,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                 ))));
             };
             if slot.is_none() {
-                let expanded = self.expand(member)?;
+                let expanded = self.expand(member, findings)?;
                 if expanded.is_none() {
                     findings.push(HyperFinding::MemberContract);
                 }

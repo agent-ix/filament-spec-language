@@ -37,7 +37,7 @@ use std::cmp::Ordering;
 
 use filament_exact::{Charge, ChargePoint, ComparisonOperator, Integer, Meter, Rational};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::{
+use fsl_semantics::source::{
     AggregateComparison, AggregateKind as CheckedKind, AggregateWindow, CheckedAggregate,
 };
 

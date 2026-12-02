@@ -10,26 +10,28 @@
 //! product counts come from `check_model`, which runs every instance of the
 //! claim.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
     Cancel, EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, UniverseId,
 };
 use filament_semantic_value::catalog::Category;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_analyze::model_check::{retain_reduced, Ample, Atoms, Choice, Por};
+use fsl_analyze::model_check::{retain_reduced, Ample, Atoms, Choice, Por, ProductStateId};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
     ExpansionStop, Limits, Location, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
-    settle_model_check, AppliedReduction, CertificateRequest, Certification, CounterexampleKind,
-    IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelTraceSettlement, ProofBasis, ProofCertificate, Proviso, ReachedLimit,
-    ReductionCause, ResultLabel, SettlementBasis, TerminalValue,
+    settle_model_check, AppliedReduction, Certification, CounterexampleKind, IncompleteCause,
+    InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
+    ModelTraceSettlement, ProofBasis, ProofCertificate, Proviso, ReachedLimit, ReductionCause,
+    ResultLabel, SettlementBasis, TerminalValue,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use fsl_semantics::check::footprint::{FootprintObject, SymbolicLocation};
+use fsl_semantics::check::FormulaNodeId as SourceFormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::por_world::{self, gate, gate_state, gate_with, ring, ring_state, Fixture, Guard};
@@ -38,6 +40,13 @@ use crate::reduction_world::{
 };
 
 const KEYS: [&str; 3] = ["a", "b", "c"];
+
+fn source_formula_nodes(nodes: &[FormulaNodeId]) -> Vec<SourceFormulaNodeId> {
+    nodes
+        .iter()
+        .map(|node| SourceFormulaNodeId::from_arena_index(node.index()))
+        .collect()
+}
 
 /// §7.2's `bump`: below 2, advance by one.
 const BUMPS: &str = "pre Below using v on M::Counter::bump { self.v < 2 }\n\
@@ -148,17 +157,28 @@ fn ample_sets<'a, S: Clone>(
         .states()
         .iter()
         .enumerate()
-        .map(|(index, state)| {
+        .map(|(index, _state)| {
+            let source_state = graph
+                .state_at(system, ProductStateId::from_index(index))
+                .expect("retained metadata restores the source state");
             let operations = graph
                 .edges()
                 .iter()
                 .filter(|edge| edge.source.index() == index)
                 .map(|edge| {
-                    let target = graph.state(edge.target).expect("a target");
-                    label(&state.state, &target.state, &edge.transition)
+                    let target = graph
+                        .state_at(system, edge.target)
+                        .expect("retained metadata restores the target state");
+                    label(
+                        &source_state,
+                        &target,
+                        graph
+                            .transition(edge)
+                            .expect("every retained edge names an interned transition"),
+                    )
                 })
                 .collect();
-            (summarise(&state.state), operations)
+            (summarise(&source_state), operations)
         })
         .collect();
     (states, graph.edges().len())
@@ -167,10 +187,7 @@ fn ample_sets<'a, S: Clone>(
 fn counters_por<'r, 'a>(
     world: &'r World,
     system: &'r ModelSystem<'a>,
-    letters: &'r (
-        crate::reduction_world::Letters,
-        Vec<fsl_semantics::check::FormulaNodeId>,
-    ),
+    letters: &'r (crate::reduction_world::Letters, Vec<SourceFormulaNodeId>),
     instances: &'r [ModelInstance],
 ) -> Por<'r, 'a> {
     Por::new(
@@ -226,13 +243,18 @@ fn bumped(source: &ModelSimState, target: &ModelSimState, _: &ModelTransition) -
 fn ample_sets_reduce_independent_bumps_to_one_interleaving() {
     let world = reaches_two();
     let system = world.system();
-    let letters = world.letters(0, vec![atom(|v| Some(v == 2))]);
+    let (letters, provider_nodes) = world.letters(0, vec![atom(|v| Some(v == 2))]);
+    let source_nodes = source_formula_nodes(&provider_nodes);
+    let letters_with_nodes = (letters, source_nodes);
     let instances = counter_instance("a");
-    let por = counters_por(&world, &system, &letters, &instances);
+    let por = counters_por(&world, &system, &letters_with_nodes, &instances);
 
     // S3 derives the atom's read footprint with `over` symbolic: `x.v`.
     assert_eq!(
-        letters.0.reads(letters.1[0]).expect("a footprint"),
+        letters_with_nodes
+            .0
+            .reads(provider_nodes[0])
+            .expect("a footprint"),
         [SymbolicLocation::Field {
             object: FootprintObject::Receiver,
             field: counter_field(),
@@ -395,16 +417,17 @@ fn done() -> Vec<por_world::Atom> {
 struct GatePor<'f> {
     fixture: &'f Fixture,
     system: ModelSystem<'f>,
-    letters: (por_world::Letters, Vec<fsl_semantics::check::FormulaNodeId>),
+    letters: (por_world::Letters, Vec<SourceFormulaNodeId>),
     instances: [ModelInstance; 1],
 }
 
 impl<'f> GatePor<'f> {
     fn new(fixture: &'f Fixture, clause: usize) -> Self {
+        let (letters, nodes) = fixture.letters(clause, done());
         Self {
             fixture,
             system: fixture.system(),
-            letters: fixture.letters(clause, done()),
+            letters: (letters, source_formula_nodes(&nodes)),
             instances: [ModelInstance {
                 population: por_world::key("gates"),
                 key: "g".to_owned(),
@@ -849,7 +872,8 @@ pub(crate) fn below_two() -> Vec<por_world::Atom> {
 fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
     let fixture = ring(&["always holds(x.v < 2)"]);
     let system = fixture.system();
-    let letters = fixture.letters(0, below_two());
+    let (letters, nodes) = fixture.letters(0, below_two());
+    let nodes = source_formula_nodes(&nodes);
     let instances = [ModelInstance {
         population: por_world::key("counters"),
         key: "q".to_owned(),
@@ -857,8 +881,8 @@ fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
     let por = Por::new(
         &system,
         Some(Atoms {
-            letters: &letters.0,
-            nodes: &letters.1,
+            letters: &letters,
+            nodes: &nodes,
             guarded: false,
         }),
         &instances,
@@ -1070,7 +1094,8 @@ fn both() -> Reductions {
 fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
     let world = symmetric_bumps();
     let system = world.system();
-    let letters = world.letters(0, vec![atom(|v| Some(v == 2))]);
+    let (letters, nodes) = world.letters(0, vec![atom(|v| Some(v == 2))]);
+    let letters = (letters, source_formula_nodes(&nodes));
     let instances = counter_instance("a");
     let por = counters_por(&world, &system, &letters, &instances);
     let stabiliser = SymmetryGroup {
@@ -1097,7 +1122,14 @@ fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
         graph
             .states()
             .iter()
-            .map(|state| values(&state.state))
+            .enumerate()
+            .map(|(index, _)| {
+                values(
+                    &graph
+                        .state_at(&system, ProductStateId::from_index(index))
+                        .expect("metadata restores each state"),
+                )
+            })
             .collect::<Vec<_>>(),
         [
             (0, 0, 0),
@@ -1113,7 +1145,11 @@ fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
     assert_eq!(graph.edges(), again.edges());
     // Every target is canonical: a concrete successor sorts its `b` and `c`.
     for edge in graph.edges() {
-        let (_, b, c) = values(&graph.state(edge.target).expect("a target").state);
+        let (_, b, c) = values(
+            &graph
+                .state_at(&system, edge.target)
+                .expect("metadata restores each target"),
+        );
         assert!(b <= c, "{b} <= {c}");
     }
 
@@ -1149,12 +1185,14 @@ fn settle(world: &World, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckR
     settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
-        &CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: world.subject(),
-            item: ModelCheckItem::DeadlockFreedom,
-            smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-        },
+        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &world.subject(),
+            &[],
+            &ModelCheckItem::DeadlockFreedom,
+            None,
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         |_| panic!("a reduced outcome settles without a replay"),
     )
@@ -1302,7 +1340,7 @@ fn a_state_constraint_makes_the_transitions_it_reads_visible() {
     };
     let body = "pre Below using v on M::Counter::bump { self.v < 3 }\n\
          post Up using v on M::Counter::bump { self.v - pre(self.v) = 1 }\n\
-         invariant Low using v on M::Counter at current { self.v <= 1 }\n";
+         constraint Low using v on M::Counter at current { self.v <= 1 }\n";
     let world = World::new(shape, body, &[], &[start([0, 0, 0])], &KEYS);
     let system = world.system();
     // The constraint holds for every counter, so its reads are on any counter
@@ -1481,7 +1519,8 @@ fn a_guards_footprint_makes_the_transitions_it_reads_visible() {
         formula: "eventually holds(true)",
     }]);
     let system = world.system();
-    let (letters, nodes) = world.letters(0, vec![atom(|_| Some(true))]);
+    let (letters, provider_nodes) = world.letters(0, vec![atom(|_| Some(true))]);
+    let nodes = source_formula_nodes(&provider_nodes);
     let letters = letters.guarded(
         atom(|v| Some(v >= 1)),
         Ok([SymbolicLocation::Field {
@@ -1527,4 +1566,195 @@ fn a_guards_footprint_makes_the_transitions_it_reads_visible() {
         ),
         (false, false, false)
     );
+}
+
+/// QSL-3482: a partial-order reduced liveness run must decide every
+/// instance of `over`, as the unreduced run does (FR-160-AC-6). From
+/// `(0,1,1)`, `eventually holds(x.v = 0)` holds for `a` at position 0 and is
+/// violated for `b` and `c`, whose `v` never decreases: every behaviour ends
+/// in the terminal stutter at `(2,2,2)` with `b.v = 2`. The first refuted
+/// instance is `b`, so both runs settle `Violated` over `b` with a lasso
+/// that replays.
+#[trace("TC-886", "FR-160-AC-6")]
+#[test]
+fn partial_order_liveness_decides_every_instance() {
+    let shape = Shape {
+        symmetric: false,
+        max: 2,
+        link: false,
+    };
+    let world = World::new(
+        shape,
+        BUMPS,
+        &[Clause {
+            profile: INFINITE,
+            formula: "eventually holds(x.v = 0)",
+        }],
+        &[start([0, 1, 1])],
+        &KEYS,
+    );
+    for reductions in [Reductions::default(), reduced()] {
+        assert_lasso_over(&world, reductions, "b");
+    }
+}
+
+/// Clause 0 of `world`, whose atom is `v = 0`, is refuted over `over` under
+/// `reductions` by a lasso that replays on the concrete subject.
+fn assert_lasso_over(world: &World, reductions: Reductions, over: &str) {
+    let atoms = || vec![atom(|v| Some(v == 0))];
+    let outcome = world
+        .run(
+            Some(0),
+            atoms(),
+            reductions.clone(),
+            None,
+            ModelCheckLimits::default(),
+        )
+        .expect("checks");
+    let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+        panic!("expected a violation over `{over}` under {reductions:?}, got {outcome:?}");
+    };
+    assert_eq!(
+        counterexample
+            .over_binding
+            .as_ref()
+            .map(|binding| binding.key.as_str()),
+        Some(over),
+        "{reductions:?}"
+    );
+    assert!(counterexample.lasso.is_some(), "{reductions:?}");
+    let replayed = world.replay_clause(0, atoms(), *counterexample);
+    assert!(
+        matches!(
+            replayed,
+            ModelTraceSettlement::Reproduced {
+                value: fsl_replay::ModelTraceValue::Truth(false),
+                ..
+            }
+        ),
+        "{reductions:?}: {replayed:?}"
+    );
+}
+
+/// §7.2's three counters declared `symmetric`, from `start_at`, with
+/// `formula`.
+fn declared_bumps(formula: &str, start_at: [i64; 3]) -> World {
+    let shape = Shape {
+        symmetric: true,
+        max: 2,
+        link: false,
+    };
+    World::new(
+        shape,
+        BUMPS,
+        &[Clause {
+            profile: INFINITE,
+            formula,
+        }],
+        &[start(start_at)],
+        &KEYS,
+    )
+}
+
+/// `[[a], [b, c]]` over `counters`, with or without partial-order reduction:
+/// two orbits, `a` alone and then `{b, c}`.
+fn two_orbits(partial_order: bool) -> Reductions {
+    Reductions {
+        symmetry: vec![SymmetryDeclaration {
+            population: counters(),
+            classes: vec![vec!["a".to_owned()], vec!["b".to_owned(), "c".to_owned()]],
+        }],
+        partial_order,
+        ..Reductions::default()
+    }
+}
+
+/// QSL-3482: a symmetry-reduced liveness run must decide every orbit. From
+/// `(0,1,1)`, `eventually holds(x.v = 0)` holds for the orbit `{a}` and is
+/// violated for the orbit `{b, c}`, whose `v` never decreases. The unreduced,
+/// the symmetry and the combined run all settle `Violated` over `b`, each
+/// with a lasso that replays.
+#[trace("TC-886", "FR-160-AC-6")]
+#[test]
+fn symmetric_liveness_decides_every_orbit() {
+    let world = declared_bumps("eventually holds(x.v = 0)", [0, 1, 1]);
+    for reductions in [Reductions::default(), two_orbits(false), two_orbits(true)] {
+        assert_lasso_over(&world, reductions, "b");
+    }
+}
+
+/// QSL-3482: the lasso of a later orbit concretises through that orbit's
+/// stabiliser. §7.1's cycling counters from `(0,0,1)`, classes
+/// `[[a, b], [c]]`: `eventually holds(x.v = 0)` holds for the orbit `{a, b}`
+/// at position 0 and is violated for `c`, whose orbit's stabiliser swaps `a`
+/// and `b`, by a loop that never bumps `c`.
+#[trace("TC-886", "FR-160-AC-6")]
+#[test]
+fn a_later_orbit_lasso_concretises_and_replays() {
+    let world = crate::reduction::cycle(
+        true,
+        &[[0, 0, 1]],
+        &[Clause {
+            profile: INFINITE,
+            formula: "eventually holds(x.v = 0)",
+        }],
+    );
+    let orbits = |partial_order: bool| Reductions {
+        symmetry: vec![SymmetryDeclaration {
+            population: counters(),
+            classes: vec![vec!["a".to_owned(), "b".to_owned()], vec!["c".to_owned()]],
+        }],
+        partial_order,
+        ..Reductions::default()
+    };
+    for reductions in [
+        Reductions::default(),
+        reduced(),
+        orbits(false),
+        orbits(true),
+    ] {
+        assert_lasso_over(&world, reductions, "c");
+    }
+}
+
+/// QSL-3482: a symmetry-reduced proof covers every orbit. From `(0,0,0)`,
+/// `eventually holds(x.v = 2)` holds for all three counters. The product of
+/// `a`, up to the swap of `b` and `c`, has `a.v` in {0, 1} times the 6
+/// unordered pairs of `{b.v, c.v}`: 12 states. The product of `b`, under the
+/// trivial stabiliser, has `b.v` in {0, 1} times 3 values of `a.v` times 3 of
+/// `c.v`: 18 states. The unreduced run stores 18 for each of 3 instances.
+#[trace("TC-886", "FR-160-AC-6")]
+#[test]
+fn a_symmetric_liveness_proof_covers_every_orbit() {
+    let world = declared_bumps(REACHES_TWO, [0, 0, 0]);
+    let run = |reductions: Reductions| {
+        world
+            .run(
+                Some(0),
+                vec![atom(|v| Some(v == 2))],
+                reductions,
+                None,
+                ModelCheckLimits::default(),
+            )
+            .expect("checks")
+    };
+    let reduced = run(two_orbits(false));
+    let ModelCheckOutcome::HoldsReduced { reductions, stats } = reduced else {
+        panic!("expected a reduced proof, got {reduced:?}");
+    };
+    let orbits: Vec<Vec<String>> = reductions
+        .into_iter()
+        .map(|reduction| match reduction {
+            AppliedReduction::Symmetry { orbit, .. } => orbit,
+            other => panic!("expected a symmetry reduction, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(orbits, [vec!["a"], vec!["b", "c"]]);
+    assert_eq!(stats.product_states, 12 + 18);
+
+    let unreduced = run(Reductions::default());
+    let ModelCheckOutcome::Holds { stats, .. } = unreduced else {
+        panic!("expected a proof, got {unreduced:?}");
+    };
+    assert_eq!(stats.product_states, 3 * 18);
 }

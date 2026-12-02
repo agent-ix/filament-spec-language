@@ -5,20 +5,23 @@
 //!
 //! Each position of the trace is the object environment its snapshot
 //! admitted. A `holds` atom reads its condition through
-//! [`CheckedPackageEvaluation::evaluate_holds`] with the clause's `over`
+//! [`crate::value::CheckedPackageEvaluation::evaluate_holds`] with the clause's `over`
 //! object bound, and an `on each` guard through
-//! [`CheckedPackageEvaluation::evaluate_guard`] with both binders bound to
+//! [`crate::value::CheckedPackageEvaluation::evaluate_guard`] with both binders bound to
 //! it; a lasso position past the represented ones reads the environment its
 //! wrapped index names.
 
+use ix_trace_rs::implements;
+
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId, TemporalProfile};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Charge, ChargePoint, Meter, ObjectReference, Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{AggregateWindow, FormulaNode, FormulaNodeId, TemporalClauseNode};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::source::{self, AggregateWindow, TemporalClauseNode};
 
 use super::engine::DecisiveSearch;
 use super::finite_window::{evaluate_finite_window, TimestampedTrace, Valuation, WindowEvaluation};
@@ -29,7 +32,7 @@ use super::{
     AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TemporalRefusal, TemporalTrace, UndefinedCause, UndefinedEvaluation,
 };
-use crate::value::{evaluate_capture, CheckedPackageEvaluation};
+use crate::value::evaluate_capture;
 use filament_eval::{CallFailure, Evaluation};
 
 /// Why a `holds` condition stopped the run without a reading, kept whole so
@@ -47,6 +50,31 @@ pub enum HoldsStop {
     },
     /// The call failed before or during S6a.
     Failed(CallFailure),
+    /// Exact consuming-use attribution stopped before evaluation.
+    Use(fsl_package::occurrence_source::UseSourceRefusal),
+    /// A contextual condition refused in its actual consuming slot.
+    RefusedUse {
+        /// The represented position where the refusal was read.
+        at: TemporalPosition,
+        /// The original evaluation, including any genuine callee body location.
+        evaluation: Evaluation,
+        /// The caller's actual consuming slot; this does not replace a callee root.
+        slot: fsl_package::CheckedUseLocationSlot,
+    },
+    /// A contextual call failed in its actual consuming slot.
+    FailedUse {
+        /// The original evaluator admission or execution failure.
+        failure: CallFailure,
+        /// The actual consuming slot that initiated the call.
+        slot: fsl_package::CheckedUseLocationSlot,
+    },
+    /// Exact attribution stopped at the caller's actual consuming slot.
+    UseAt {
+        /// The original source or native-accounting refusal.
+        failure: fsl_package::occurrence_source::UseSourceRefusal,
+        /// The actual consuming slot whose projection stopped.
+        slot: fsl_package::CheckedUseLocationSlot,
+    },
 }
 
 /// What [`evaluate_observed`] returns: the evaluator's result and, when a
@@ -197,7 +225,7 @@ pub(super) trait NoteUndefined {
 /// The outcome of the timed clause `clause` over the stamps of a trace, its
 /// letters read through `letters` (FR-234, FR-283).
 fn timed_result<L: TemporalLetters + NoteUndefined>(
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     letters: &mut L,
     (stamps, loop_start, through): (Vec<Rational>, Option<(u64, Rational)>, Option<Rational>),
     meter: &mut Meter,
@@ -214,20 +242,17 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
     };
     trace.and_then(|trace| {
         let activation_positions: Vec<usize> = match (clause.activation(), loop_start.as_ref()) {
-            (fsl_semantics::check::Activation::Origin, _) => vec![0],
-            (fsl_semantics::check::Activation::Each { .. }, Some((start, _))) => (0
-                ..usize::try_from(*start).unwrap_or(usize::MAX))
+            (Activation::Origin, _) => vec![0],
+            (Activation::Each { .. }, Some((start, _))) => (0..usize::try_from(*start)
+                .unwrap_or(usize::MAX))
                 .chain(
                     (0..represented.saturating_sub(usize::try_from(*start).unwrap_or(0)))
                         .map(|offset| represented.saturating_add(offset)),
                 )
                 .collect(),
-            (fsl_semantics::check::Activation::Each { .. }, None) => (0..represented).collect(),
+            (Activation::Each { .. }, None) => (0..represented).collect(),
         };
-        let guarded = matches!(
-            clause.activation(),
-            fsl_semantics::check::Activation::Each { guarded: true }
-        );
+        let guarded = matches!(clause.activation(), Activation::Each { guarded: true });
         let mut pending = false;
         for index in activation_positions {
             let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
@@ -248,6 +273,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::Incomplete(incomplete)) => {
                         return Ok(TemporalOutcome::Incomplete(incomplete));
                     }
+                    Err(LetterStop::FamilyIncomplete(cause)) => {
+                        return Ok(TemporalOutcome::FamilyIncomplete(cause));
+                    }
                     Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                     Err(LetterStop::Window(refusal)) => {
                         return Err(TemporalRefusal::Window(refusal));
@@ -260,7 +288,7 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     }
                 }
             }
-            if clause.captures().len() != 0 {
+            if !clause.captures().is_empty() {
                 match letters.captures(at, meter) {
                     Ok(CaptureReading::Fixed) => {}
                     Ok(CaptureReading::Undefined { capture, cause }) => {
@@ -276,6 +304,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::Incomplete(incomplete)) => {
                         return Ok(TemporalOutcome::Incomplete(incomplete));
                     }
+                    Err(LetterStop::FamilyIncomplete(cause)) => {
+                        return Ok(TemporalOutcome::FamilyIncomplete(cause));
+                    }
                     Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                     Err(LetterStop::Window(refusal)) => {
                         return Err(TemporalRefusal::Window(refusal));
@@ -288,7 +319,7 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     }
                 }
             }
-            if clause.captures().len() != 0 {
+            if !clause.captures().is_empty() {
                 letters.select_activation(at).map_err(|stop| match stop {
                     LetterStop::Fault(fault) => TemporalRefusal::Fault(fault),
                     _ => TemporalRefusal::Fault(InternalFault::new(
@@ -324,21 +355,22 @@ pub fn evaluate_observed_timed(
 ) -> ObservedRun {
     let shape = timed_shape(&stamps, loop_start.as_ref());
     let mut letters = ObservedLetters::over(package, clause, positions, shape);
+    let evaluator_clause = clause.clause().evaluator_view();
     let closed = loop_start.is_some() || through.is_some();
     let result = timed_result(
-        clause.clause(),
+        &evaluator_clause,
         &mut letters,
         (stamps, loop_start, through),
         meter,
     );
     let stopped = match (letters.stopped, &result) {
-        (Some(HoldsStop::Refused { .. }), Ok(_)) => None,
+        (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,
     };
     let inactive = closed
         && matches!(
-            clause.clause().activation(),
-            fsl_semantics::check::Activation::Each { guarded: true }
+            clause.clause().evaluator_view().activation(),
+            Activation::Each { guarded: true }
         )
         && matches!(result, Ok(TemporalOutcome::Holds))
         && !letters.activated;
@@ -358,14 +390,54 @@ pub fn evaluate_observed_timed(
 /// captures is not read.
 pub fn evaluate_package_timed(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    positions: PackagePositions<'_>,
+    timing: (Vec<Rational>, Option<(u64, Rational)>, Option<Rational>),
+    meter: &mut Meter,
+) -> ObservedRun {
+    evaluate_package_timed_with_context(evaluator, clause, key, positions, timing, meter, None)
+}
+
+/// Evaluate the actual consuming claim using the invocation's original ledger.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+pub fn evaluate_package_timed_for_use(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    positions: PackagePositions<'_>,
+    timing: (Vec<Rational>, Option<(u64, Rational)>, Option<Rational>),
+    meter: &mut Meter,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    native_budget: &std::sync::Mutex<fsl_package::NativeJoinBudget>,
+) -> ObservedRun {
+    evaluate_package_timed_with_context(
+        evaluator,
+        clause,
+        key,
+        positions,
+        timing,
+        meter,
+        Some(PackageUseContext {
+            claim,
+            budget: native_budget,
+        }),
+    )
+}
+
+fn evaluate_package_timed_with_context(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     key: &filament_exact::NodeKey,
     positions: PackagePositions<'_>,
     (stamps, loop_start, through): (Vec<Rational>, Option<(u64, Rational)>, Option<Rational>),
     meter: &mut Meter,
+    context: Option<PackageUseContext<'_>>,
 ) -> ObservedRun {
     let shape = timed_shape(&stamps, loop_start.as_ref());
     let mut letters = PackageLetters {
+        context,
         evaluator,
         clause,
         key,
@@ -381,14 +453,11 @@ pub fn evaluate_package_timed(
     let closed = loop_start.is_some() || through.is_some();
     let result = timed_result(clause, &mut letters, (stamps, loop_start, through), meter);
     let stopped = match (letters.stopped, &result) {
-        (Some(HoldsStop::Refused { .. }), Ok(_)) => None,
+        (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,
     };
     let inactive = closed
-        && matches!(
-            clause.activation(),
-            fsl_semantics::check::Activation::Each { guarded: true }
-        )
+        && matches!(clause.activation(), Activation::Each { guarded: true })
         && matches!(result, Ok(TemporalOutcome::Holds))
         && !letters.activated;
     ObservedRun {
@@ -513,8 +582,9 @@ fn evaluate_observed_goal(
         windows: None,
         activated: false,
     };
+    let evaluator_clause = clause.clause().evaluator_view();
     let (result, decisive, inactive) = super::engine::run_seeking(
-        super::engine::Subject::of_clause(clause.clause()),
+        super::engine::Subject::of_clause(&evaluator_clause),
         trace,
         goal,
         seek,
@@ -525,7 +595,7 @@ fn evaluate_observed_goal(
     // before it evaluated false, or an atom before it was undefined, and
     // that result is the run's (FR-327 "Refused condition").
     let stopped = match (letters.stopped, &result) {
-        (Some(HoldsStop::Refused { .. }), Ok(_)) => None,
+        (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,
     };
     let captures = match &result {
@@ -648,12 +718,12 @@ fn evaluate_window_over(
     // A window aggregate is read as an atom of its own (FR-194 "Evaluation"):
     // a clause that holds one reads its duration window against the stamps of
     // the admitted trace.
-    let aggregated = clause
-        .clause()
+    let evaluator_clause = clause.clause().evaluator_view();
+    let aggregated = evaluator_clause
         .formula()
         .nodes()
         .iter()
-        .any(|node| matches!(node, FormulaNode::Aggregate { .. }));
+        .any(|node| matches!(node, FormulaNode::Aggregate));
     if aggregated {
         match trace.timed_window_trace() {
             Ok(windows) => letters.windows = Some(windows),
@@ -667,20 +737,20 @@ fn evaluate_window_over(
         }
     }
     let facts = match positions {
-        ObservedPositions::Tape(_) => {
-            crate::temporal::facts::ClauseFacts::of_checked_letters(clause.clause())
-        }
+        ObservedPositions::Tape(_) => crate::temporal::facts::ClauseFacts::of_checked_letters(
+            &clause.clause().evaluator_view(),
+        ),
         ObservedPositions::Objects { .. } | ObservedPositions::ObjectTape { .. } => {
-            crate::temporal::facts::ClauseFacts::of_checked(clause.clause())
+            crate::temporal::facts::ClauseFacts::of_checked(&clause.clause().evaluator_view())
         }
-        ObservedPositions::Samples(_) => {
-            crate::temporal::facts::ClauseFacts::of_checked_letters(clause.clause())
-        }
+        ObservedPositions::Samples(_) => crate::temporal::facts::ClauseFacts::of_checked_letters(
+            &clause.clause().evaluator_view(),
+        ),
     };
     let result = evaluate_finite_window(&facts, trace, &mut letters, meter);
     // As `evaluate_observed`: a refusal the result passed over is dropped.
     let stopped = match (letters.stopped, &result) {
-        (Some(HoldsStop::Refused { .. }), Ok(_)) => None,
+        (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,
     };
     ObservedWindowRun {
@@ -728,13 +798,13 @@ impl CarriedWindow {
         meter: &mut Meter,
     ) -> ObservedWindowRun {
         let facts = match positions {
-            ObservedPositions::Tape(_) => {
-                crate::temporal::facts::ClauseFacts::of_checked_letters(clause.clause())
-            }
+            ObservedPositions::Tape(_) => crate::temporal::facts::ClauseFacts::of_checked_letters(
+                &clause.clause().evaluator_view(),
+            ),
             ObservedPositions::Objects { .. }
             | ObservedPositions::ObjectTape { .. }
             | ObservedPositions::Samples(_) => {
-                crate::temporal::facts::ClauseFacts::of_checked(clause.clause())
+                crate::temporal::facts::ClauseFacts::of_checked(&clause.clause().evaluator_view())
             }
         };
         let mut state = match self.state.clone() {
@@ -781,14 +851,13 @@ impl CarriedWindow {
         // FR-194 "Evaluation": a window aggregate reads the stamps of the
         // admitted trace, so a carried run reads the contents the one-shot
         // run reads.
-        if clause.clause().profile()
-            == fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
-            && clause
-                .clause()
+        let evaluator_clause = clause.clause().evaluator_view();
+        if evaluator_clause.profile() == TemporalProfile::TimestampedEventFiniteWindow
+            && evaluator_clause
                 .formula()
                 .nodes()
                 .iter()
-                .any(|node| matches!(node, FormulaNode::Aggregate { .. }))
+                .any(|node| matches!(node, FormulaNode::Aggregate))
         {
             match trace.timed_window_trace() {
                 Ok(windows) => letters.windows = Some(windows),
@@ -810,7 +879,7 @@ impl CarriedWindow {
             meter,
         );
         let stopped = match (letters.stopped, &result) {
-            (Some(HoldsStop::Refused { .. }), Ok(_)) => None,
+            (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
             (stopped, _) => stopped,
         };
         let earlier = self.undefined.clone();
@@ -1090,6 +1159,9 @@ impl ObservedLetters<'_> {
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
             }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
+                LetterStop::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause.as_ref())),
+            ),
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
             FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => Ok(
@@ -1123,7 +1195,9 @@ impl TemporalLetters for ObservedLetters<'_> {
                     ))
                 });
         }
-        if self.windows.is_some() && self.clause.aggregate_conditions(atom).is_some() {
+        if self.windows.is_some()
+            && source::temporal_aggregate_conditions(self.clause, atom.index()).is_some()
+        {
             let mut visit = |meter: &mut Meter| {
                 meter
                     .charge(Charge::new(ChargePoint::TemporalVisit))
@@ -1147,9 +1221,19 @@ impl TemporalLetters for ObservedLetters<'_> {
                 "atom-is-a-formula-use",
             ))
         })?;
-        let evaluation = self
-            .package
-            .evaluate_holds(&named, over, captures, objects, meter);
+        let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+            self.clause.identity(),
+            self.clause.claim().clone(),
+        );
+        let evaluation = crate::value::evaluate_holds_at_claim(
+            self.package,
+            &named,
+            over,
+            captures,
+            objects,
+            meter,
+            &claim,
+        );
         let reading = Self::reading(&mut self.stopped, position, evaluation, HOLDS_CODES)?;
         if let AtomReading::Undefined(cause) = &reading {
             self.note(|| ObservedLocus::Atom(atom), position, cause);
@@ -1165,7 +1249,7 @@ impl TemporalLetters for ObservedLetters<'_> {
         visit: &mut dyn FnMut(&mut Meter) -> Result<(), LetterStop>,
     ) -> Result<Valuation, LetterStop> {
         if self.windows.is_some()
-            && self.clause.aggregate_conditions(atom).is_some()
+            && source::temporal_aggregate_conditions(self.clause, atom.index()).is_some()
             && !self.is_silent(position)
             && self.taped(position).is_none()
         {
@@ -1182,7 +1266,7 @@ impl TemporalLetters for ObservedLetters<'_> {
     }
 
     fn aggregate_lag(&self, atom: FormulaNodeId) -> Option<i128> {
-        let checked = self.clause.clause().aggregates().get(&atom.index())?;
+        let checked = source::temporal_aggregate(self.clause, atom.index())?;
         let AggregateWindow::Duration(window) = &checked.window else {
             return None;
         };
@@ -1238,9 +1322,18 @@ impl TemporalLetters for ObservedLetters<'_> {
             }?
         } else {
             let (objects, over) = self.subject(position)?;
-            let evaluation =
-                self.package
-                    .evaluate_guard(&self.clause.identity(), over, objects, meter);
+            let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+                self.clause.identity(),
+                self.clause.claim().clone(),
+            );
+            let evaluation = crate::value::evaluate_guard_at_claim(
+                self.package,
+                &self.clause.identity(),
+                over,
+                objects,
+                meter,
+                &claim,
+            );
             Self::reading(&mut self.stopped, position, evaluation, ACTIVATION_CODES)?
         };
         self.activated |= matches!(reading, AtomReading::True);
@@ -1269,7 +1362,7 @@ impl TemporalLetters for ObservedLetters<'_> {
     }
 
     fn reads_captures(&self, atom: FormulaNodeId) -> bool {
-        self.clause.atom_reads_captures(atom)
+        source::temporal_atom_reads_captures(self.clause, atom.index())
     }
 
     fn select_activation(&mut self, activation: TemporalPosition) -> Result<(), LetterStop> {
@@ -1309,15 +1402,9 @@ impl ObservedLetters<'_> {
         ) else {
             return Err(stop("aggregate-reads-samples-with-a-stamped-trace"));
         };
-        let expressions = self
-            .clause
-            .aggregate_conditions(atom)
+        let expressions = source::temporal_aggregate_conditions(self.clause, atom.index())
             .ok_or_else(|| stop("atom-is-an-aggregate"))?;
-        let checked = self
-            .clause
-            .clause()
-            .aggregates()
-            .get(&atom.index())
+        let checked = source::temporal_aggregate(self.clause, atom.index())
             .ok_or_else(|| stop("aggregate-term-retained"))?;
         let sample = usize::try_from(position.index())
             .ok()
@@ -1396,7 +1483,7 @@ impl ObservedLetters<'_> {
     /// The captures a `holds` atom reads: those of the selected activation
     /// (FR-860), none for a clause that declares no capture.
     fn active_captures(&self) -> Result<&[Value], LetterStop> {
-        if self.clause.clause().captures().len() == 0 {
+        if self.clause.clause().captures().next().is_none() {
             return Ok(&[]);
         }
         self.active
@@ -1420,7 +1507,7 @@ impl ObservedLetters<'_> {
         meter: &mut Meter,
     ) -> Result<CaptureReading, LetterStop> {
         let clause = self.clause.clause();
-        if clause.captures().len() == 0 {
+        if clause.captures().next().is_none() {
             return Ok(CaptureReading::Fixed);
         }
         let (objects, over) = self.subject(position)?;
@@ -1476,12 +1563,12 @@ const CAPTURE_CODES: [&str; 2] = [
 
 /// One capture's initializer as a predicate of the clause evaluator.
 struct Capture<'n> {
-    body: fsl_semantics::check::CheckedNode<'n>,
+    body: fsl_semantics::source::CheckedNode<'n>,
     slots: usize,
 }
 
-impl fsl_semantics::check::StatePredicate for Capture<'_> {
-    fn body(&self) -> Option<fsl_semantics::check::CheckedNode<'_>> {
+impl fsl_semantics::source::StatePredicate for Capture<'_> {
+    fn body(&self) -> Option<fsl_semantics::source::CheckedNode<'_>> {
         Some(self.body)
     }
 
@@ -1512,7 +1599,17 @@ impl SampleStop {
         Self {
             stopped: letters.stopped.map(|stop| match stop {
                 HoldsStop::Refused { evaluation, .. } => HoldsStop::Refused { at, evaluation },
-                failed @ HoldsStop::Failed(_) => failed,
+                HoldsStop::RefusedUse {
+                    evaluation, slot, ..
+                } => HoldsStop::RefusedUse {
+                    at,
+                    evaluation,
+                    slot,
+                },
+                original @ (HoldsStop::Failed(_)
+                | HoldsStop::Use(_)
+                | HoldsStop::FailedUse { .. }
+                | HoldsStop::UseAt { .. }) => original,
             }),
             undefined: letters.undefined.map(|first| FirstUndefined {
                 position: at,
@@ -1585,7 +1682,7 @@ fn push_position(
     let mut letters =
         ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
     stream.push(
-        clause.clause(),
+        &clause.clause().evaluator_view(),
         &mut letters,
         TemporalPosition::new(0),
         meter,
@@ -1641,7 +1738,7 @@ fn read_position_stop(
 ) -> SampleStop {
     let mut letters =
         ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
-    let checked = clause.clause();
+    let checked = clause.clause().evaluator_view();
     let plan = match super::plan::Plan::new(checked.formula()) {
         Ok(plan) => plan,
         Err(_) => return SampleStop::default(),
@@ -1649,10 +1746,7 @@ fn read_position_stop(
     let reader = super::engine::PositionReader {
         formula: checked.formula(),
         atoms: &plan.atoms,
-        guarded: matches!(
-            checked.activation(),
-            fsl_semantics::check::Activation::Each { guarded: true }
-        ),
+        guarded: matches!(checked.activation(), Activation::Each { guarded: true }),
         captured: checked.capture_site(),
         deferred: &[],
     };
@@ -1838,6 +1932,15 @@ pub struct ObservedValuation {
 /// Why [`observed_valuation`] has no valuation.
 #[derive(Debug)]
 pub enum ValuationStop {
+    /// Exact consuming-use projection stopped before a value was read.
+    Use(fsl_package::occurrence_source::UseSourceRefusal),
+    /// Exact projection stopped with its actual consuming slot retained.
+    UseAt {
+        /// The original source or native-accounting refusal.
+        failure: fsl_package::occurrence_source::UseSourceRefusal,
+        /// The actual consuming slot whose projection stopped.
+        slot: fsl_package::CheckedUseLocationSlot,
+    },
     /// A letter stopped: a condition refused or failed, a meter stopped, or
     /// an internal invariant broke.
     Letter(LetterStop),
@@ -1873,7 +1976,8 @@ pub fn observed_valuation(
         windows: None,
         activated: false,
     };
-    letters_valuation(clause.clause(), &mut letters, trace, meter)
+    let evaluator_clause = clause.clause().evaluator_view();
+    letters_valuation(&evaluator_clause, &mut letters, trace, meter)
 }
 
 /// The represented snapshot objects or record samples of a package run.
@@ -1893,9 +1997,46 @@ pub enum PackagePositions<'a> {
 /// The `holds` atoms and `on each` guard of a clause a checked package
 /// carries, read at the positions of an observed trace through the package's
 /// own evaluator.
+#[derive(Clone, Copy)]
+struct PackageClause<'a> {
+    clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
+    key: &'a filament_exact::NodeKey,
+}
+
+#[derive(Clone, Copy)]
+struct PackageUseContext<'a> {
+    claim: &'a filament_semantic_value::provenance::OccurrenceKey,
+    budget: &'a std::sync::Mutex<fsl_package::NativeJoinBudget>,
+}
+
+fn package_reading(
+    stopped: &mut Option<HoldsStop>,
+    position: TemporalPosition,
+    evaluation: Result<Evaluation, CallFailure>,
+    codes: [&'static str; 2],
+    slot: Option<fsl_package::CheckedUseLocationSlot>,
+) -> Result<AtomReading, LetterStop> {
+    let result = ObservedLetters::reading(stopped, position, evaluation, codes);
+    if result.is_err() {
+        if let Some(slot) = slot {
+            *stopped = match stopped.take() {
+                Some(HoldsStop::Refused { at, evaluation }) => Some(HoldsStop::RefusedUse {
+                    at,
+                    evaluation,
+                    slot,
+                }),
+                Some(HoldsStop::Failed(failure)) => Some(HoldsStop::FailedUse { failure, slot }),
+                original => original,
+            };
+        }
+    }
+    result
+}
+
 struct PackageLetters<'a> {
+    context: Option<PackageUseContext<'a>>,
     evaluator: &'a dyn crate::simulation::model::ModelEvaluator,
-    clause: &'a fsl_semantics::check::CheckedTemporalClause,
+    clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
     key: &'a filament_exact::NodeKey,
     positions: PackagePositions<'a>,
     activated: bool,
@@ -1955,16 +2096,59 @@ impl TemporalLetters for PackageLetters<'_> {
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
         let (objects, over) = self.subject(position)?;
+        let consuming_slot = fsl_package::CheckedUseLocationSlot::Holds {
+            formula_ordinal: u64::try_from(atom.index()).map_err(|_| {
+                LetterStop::Fault(InternalFault::new(
+                    "temporal.observed",
+                    "raw-formula-position-fits",
+                ))
+            })?,
+        };
         let named = crate::value::HoldsAtom {
             clause: self.key.clone(),
             position: atom.index(),
         };
         let captures = self.active_captures()?;
-        let evaluation = self
-            .evaluator
-            .evaluate_holds(&named, over, captures, objects, meter);
-        let reading =
-            ObservedLetters::reading(&mut self.stopped, position, evaluation, HOLDS_CODES)?;
+        let evaluation = if let Some(context) = self.context {
+            let mut budget = context.budget.lock().map_err(|_| {
+                LetterStop::Fault(InternalFault::new(
+                    "temporal.observed",
+                    "native-join-budget-lock",
+                ))
+            })?;
+            match self.evaluator.evaluate_holds_for_use(
+                &named,
+                over,
+                captures,
+                objects,
+                meter,
+                context.claim,
+                &mut budget,
+            ) {
+                Ok(evaluation) => Ok(evaluation),
+                Err(crate::value::TemporalUseFailure::Call(failure)) => Err(failure),
+                Err(crate::value::TemporalUseFailure::Use(failure)) => {
+                    self.stopped = Some(HoldsStop::UseAt {
+                        failure,
+                        slot: consuming_slot,
+                    });
+                    return Err(LetterStop::Fault(InternalFault::new(
+                        "temporal.observed",
+                        "consuming-use-stopped",
+                    )));
+                }
+            }
+        } else {
+            self.evaluator
+                .evaluate_holds(&named, over, captures, objects, meter)
+        };
+        let reading = package_reading(
+            &mut self.stopped,
+            position,
+            evaluation,
+            HOLDS_CODES,
+            self.context.map(|_| consuming_slot),
+        )?;
         if let AtomReading::Undefined(cause) = &reading {
             keep_first_undefined(
                 &mut self.undefined,
@@ -1982,11 +2166,46 @@ impl TemporalLetters for PackageLetters<'_> {
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
         let (objects, over) = self.subject(position)?;
-        let evaluation = self
-            .evaluator
-            .evaluate_guard(self.key, over, objects, meter);
-        let reading =
-            ObservedLetters::reading(&mut self.stopped, position, evaluation, ACTIVATION_CODES)?;
+        let consuming_slot = fsl_package::CheckedUseLocationSlot::ActivationGuard;
+        let evaluation = if let Some(context) = self.context {
+            let mut budget = context.budget.lock().map_err(|_| {
+                LetterStop::Fault(InternalFault::new(
+                    "temporal.observed",
+                    "native-join-budget-lock",
+                ))
+            })?;
+            match self.evaluator.evaluate_guard_for_use(
+                self.key,
+                over,
+                objects,
+                meter,
+                context.claim,
+                &mut budget,
+            ) {
+                Ok(evaluation) => Ok(evaluation),
+                Err(crate::value::TemporalUseFailure::Call(failure)) => Err(failure),
+                Err(crate::value::TemporalUseFailure::Use(failure)) => {
+                    self.stopped = Some(HoldsStop::UseAt {
+                        failure,
+                        slot: consuming_slot,
+                    });
+                    return Err(LetterStop::Fault(InternalFault::new(
+                        "temporal.observed",
+                        "consuming-use-stopped",
+                    )));
+                }
+            }
+        } else {
+            self.evaluator
+                .evaluate_guard(self.key, over, objects, meter)
+        };
+        let reading = package_reading(
+            &mut self.stopped,
+            position,
+            evaluation,
+            ACTIVATION_CODES,
+            self.context.map(|_| consuming_slot),
+        )?;
         if let AtomReading::Undefined(cause) = &reading {
             keep_first_undefined(
                 &mut self.undefined,
@@ -2004,28 +2223,73 @@ impl TemporalLetters for PackageLetters<'_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<CaptureReading, LetterStop> {
-        if self.clause.captures().len() == 0 {
+        if self.clause.captures().is_empty() {
             return Ok(CaptureReading::Fixed);
         }
         let (objects, over) = self.subject(position)?;
         let mut values = Vec::with_capacity(self.clause.captures().len());
-        for (index, (name, _)) in self.clause.captures().enumerate() {
-            let evaluation = self.evaluator.evaluate_package_capture(
-                self.key,
-                index,
-                over.clone(),
-                &values,
-                objects,
-                meter,
-            );
+        for (index, (name, _)) in self.clause.captures().iter().enumerate() {
+            let consuming_slot = fsl_package::CheckedUseLocationSlot::Capture {
+                index: u64::try_from(index).map_err(|_| {
+                    LetterStop::Fault(InternalFault::new(
+                        "temporal.observed",
+                        "capture-index-fits",
+                    ))
+                })?,
+            };
+            let evaluation = if let Some(context) = self.context {
+                let mut budget = context.budget.lock().map_err(|_| {
+                    LetterStop::Fault(InternalFault::new(
+                        "temporal.observed",
+                        "native-join-budget-lock",
+                    ))
+                })?;
+                match self.evaluator.evaluate_package_capture_for_use(
+                    self.key,
+                    index,
+                    over.clone(),
+                    &values,
+                    objects,
+                    meter,
+                    context.claim,
+                    &mut budget,
+                ) {
+                    Ok(evaluation) => Ok(evaluation),
+                    Err(crate::value::TemporalUseFailure::Call(failure)) => Err(failure),
+                    Err(crate::value::TemporalUseFailure::Use(failure)) => {
+                        self.stopped = Some(HoldsStop::UseAt {
+                            failure,
+                            slot: consuming_slot,
+                        });
+                        return Err(LetterStop::Fault(InternalFault::new(
+                            "temporal.observed",
+                            "consuming-use-stopped",
+                        )));
+                    }
+                }
+            } else {
+                self.evaluator.evaluate_package_capture(
+                    self.key,
+                    index,
+                    over.clone(),
+                    &values,
+                    objects,
+                    meter,
+                )
+            };
             if let Ok(evaluation) = &evaluation {
                 if let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome {
                     values.push(value.clone());
                     continue;
                 }
             }
-            let reading =
-                ObservedLetters::reading(&mut self.stopped, position, evaluation, CAPTURE_CODES)?;
+            let reading = package_reading(
+                &mut self.stopped,
+                position,
+                evaluation,
+                CAPTURE_CODES,
+                self.context.map(|_| consuming_slot),
+            )?;
             match reading {
                 AtomReading::Undefined(cause) => {
                     self.note_undefined(ObservedLocus::Capture(name.to_owned()), position, &cause);
@@ -2052,7 +2316,7 @@ impl TemporalLetters for PackageLetters<'_> {
         // condition bodies needed to distinguish which atom reads them.
         // Conservatively defer every atom of a captured clause so its
         // activation's values are selected before evaluation.
-        self.clause.captures().len() != 0
+        !self.clause.captures().is_empty()
     }
 
     fn select_activation(&mut self, activation: TemporalPosition) -> Result<(), LetterStop> {
@@ -2069,7 +2333,7 @@ impl TemporalLetters for PackageLetters<'_> {
 
 impl PackageLetters<'_> {
     fn active_captures(&self) -> Result<&[Value], LetterStop> {
-        if self.clause.captures().len() == 0 {
+        if self.clause.captures().is_empty() {
             return Ok(&[]);
         }
         self.active
@@ -2089,15 +2353,66 @@ impl PackageLetters<'_> {
 /// through the package evaluator, without reconstructing checked source.
 pub fn evaluate_package_finite_window(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     key: &filament_exact::NodeKey,
     positions: PackagePositions<'_>,
     trace: &TimestampedTrace,
     valuations: WindowValuations<'_>,
     meter: &mut Meter,
 ) -> ObservedWindowRun {
+    evaluate_package_finite_window_with_context(
+        evaluator,
+        PackageClause { clause, key },
+        positions,
+        trace,
+        valuations,
+        meter,
+        None,
+    )
+}
+
+/// Evaluate the actual consuming claim using the invocation's original ledger.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+pub fn evaluate_package_finite_window_for_use(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    positions: PackagePositions<'_>,
+    trace: &TimestampedTrace,
+    valuations: WindowValuations<'_>,
+    meter: &mut Meter,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    native_budget: &std::sync::Mutex<fsl_package::NativeJoinBudget>,
+) -> ObservedWindowRun {
+    evaluate_package_finite_window_with_context(
+        evaluator,
+        PackageClause { clause, key },
+        positions,
+        trace,
+        valuations,
+        meter,
+        Some(PackageUseContext {
+            claim,
+            budget: native_budget,
+        }),
+    )
+}
+
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+fn evaluate_package_finite_window_with_context(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    subject: PackageClause<'_>,
+    positions: PackagePositions<'_>,
+    trace: &TimestampedTrace,
+    valuations: WindowValuations<'_>,
+    meter: &mut Meter,
+    context: Option<PackageUseContext<'_>>,
+) -> ObservedWindowRun {
+    let PackageClause { clause, key } = subject;
     let mut letters = PackageWindowLetters {
         inner: PackageLetters {
+            context,
             evaluator,
             clause,
             key,
@@ -2122,7 +2437,7 @@ pub fn evaluate_package_finite_window(
     };
     let result = evaluate_finite_window(&facts, trace, &mut letters, meter);
     let stopped = match (letters.inner.stopped, &result) {
-        (Some(HoldsStop::Refused { .. }), Ok(_)) => None,
+        (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,
     };
     ObservedWindowRun {
@@ -2208,13 +2523,53 @@ impl TemporalLetters for PackageWindowLetters<'_> {
 /// [`ValuationStop`], as for [`observed_valuation`].
 pub fn package_observed_valuation(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     key: &filament_exact::NodeKey,
     samples: &[Value],
     trace: TemporalTrace,
     meter: &mut Meter,
 ) -> Result<ObservedValuation, ValuationStop> {
+    package_observed_valuation_with_context(evaluator, clause, key, samples, trace, meter, None)
+}
+
+/// Evaluate the actual consuming claim using the invocation's original ledger.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+pub fn package_observed_valuation_for_use(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    samples: &[Value],
+    trace: TemporalTrace,
+    meter: &mut Meter,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    native_budget: &std::sync::Mutex<fsl_package::NativeJoinBudget>,
+) -> Result<ObservedValuation, ValuationStop> {
+    package_observed_valuation_with_context(
+        evaluator,
+        clause,
+        key,
+        samples,
+        trace,
+        meter,
+        Some(PackageUseContext {
+            claim,
+            budget: native_budget,
+        }),
+    )
+}
+
+fn package_observed_valuation_with_context(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    samples: &[Value],
+    trace: TemporalTrace,
+    meter: &mut Meter,
+    context: Option<PackageUseContext<'_>>,
+) -> Result<ObservedValuation, ValuationStop> {
     let mut letters = PackageLetters {
+        context,
         evaluator,
         clause,
         key,
@@ -2227,7 +2582,12 @@ pub fn package_observed_valuation(
         fixed: BTreeMap::new(),
         active: None,
     };
-    letters_valuation(clause, &mut letters, trace, meter)
+    let result = letters_valuation(clause, &mut letters, trace, meter);
+    match letters.stopped {
+        Some(HoldsStop::Use(failure)) => Err(ValuationStop::Use(failure)),
+        Some(HoldsStop::UseAt { failure, slot }) => Err(ValuationStop::UseAt { failure, slot }),
+        _ => result,
+    }
 }
 
 /// [`evaluate_positions`] for a clause a checked package carries: the clause's
@@ -2236,20 +2596,59 @@ pub fn package_observed_valuation(
 /// captures is not read.
 pub fn evaluate_package_positions(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     key: &filament_exact::NodeKey,
     samples: &[Value],
     trace: TemporalTrace,
     meter: &mut Meter,
 ) -> ObservedRun {
-    package_positions_run(
+    evaluate_package_positions_with_context(evaluator, clause, key, samples, trace, meter, None)
+}
+
+/// Evaluate the actual consuming claim using the invocation's original ledger.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+pub fn evaluate_package_positions_for_use(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    samples: &[Value],
+    trace: TemporalTrace,
+    meter: &mut Meter,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    native_budget: &std::sync::Mutex<fsl_package::NativeJoinBudget>,
+) -> ObservedRun {
+    evaluate_package_positions_with_context(
         evaluator,
         clause,
         key,
+        samples,
+        trace,
+        meter,
+        Some(PackageUseContext {
+            claim,
+            budget: native_budget,
+        }),
+    )
+}
+
+fn evaluate_package_positions_with_context(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    samples: &[Value],
+    trace: TemporalTrace,
+    meter: &mut Meter,
+    context: Option<PackageUseContext<'_>>,
+) -> ObservedRun {
+    package_positions_run(
+        evaluator,
+        PackageClause { clause, key },
         PackagePositions::Samples(samples),
         trace,
         false,
         meter,
+        context,
     )
 }
 
@@ -2257,25 +2656,77 @@ pub fn evaluate_package_positions(
 /// violation (FR-330 "The decisive atom") on the same evaluator and meter.
 pub fn evaluate_package_positions_decisive(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     key: &filament_exact::NodeKey,
     positions: PackagePositions<'_>,
     trace: TemporalTrace,
     meter: &mut Meter,
 ) -> ObservedRun {
-    package_positions_run(evaluator, clause, key, positions, trace, true, meter)
+    evaluate_package_positions_decisive_with_context(
+        evaluator, clause, key, positions, trace, meter, None,
+    )
 }
 
+/// Evaluate the actual consuming claim using the invocation's original ledger.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+pub fn evaluate_package_positions_decisive_for_use(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    positions: PackagePositions<'_>,
+    trace: TemporalTrace,
+    meter: &mut Meter,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    native_budget: &std::sync::Mutex<fsl_package::NativeJoinBudget>,
+) -> ObservedRun {
+    evaluate_package_positions_decisive_with_context(
+        evaluator,
+        clause,
+        key,
+        positions,
+        trace,
+        meter,
+        Some(PackageUseContext {
+            claim,
+            budget: native_budget,
+        }),
+    )
+}
+
+fn evaluate_package_positions_decisive_with_context(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    positions: PackagePositions<'_>,
+    trace: TemporalTrace,
+    meter: &mut Meter,
+    context: Option<PackageUseContext<'_>>,
+) -> ObservedRun {
+    package_positions_run(
+        evaluator,
+        PackageClause { clause, key },
+        positions,
+        trace,
+        true,
+        meter,
+        context,
+    )
+}
+
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 fn package_positions_run(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
-    key: &filament_exact::NodeKey,
+    subject: PackageClause<'_>,
     positions: PackagePositions<'_>,
     trace: TemporalTrace,
     seek: bool,
     meter: &mut Meter,
+    context: Option<PackageUseContext<'_>>,
 ) -> ObservedRun {
+    let PackageClause { clause, key } = subject;
     let mut letters = PackageLetters {
+        context,
         evaluator,
         clause,
         key,
@@ -2300,7 +2751,7 @@ fn package_positions_run(
     // before it evaluated false, or an atom before it was undefined, and
     // that result is the run's (FR-327 "Refused condition").
     let stopped = match (letters.stopped, &result) {
-        (Some(HoldsStop::Refused { .. }), Ok(_)) => None,
+        (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,
     };
     ObservedRun {
@@ -2323,7 +2774,7 @@ fn package_positions_run(
 ///
 /// [`ValuationStop`], as for [`observed_valuation`].
 pub fn letters_valuation<L: TemporalLetters>(
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     letters: &mut L,
     trace: TemporalTrace,
     meter: &mut Meter,
@@ -2350,7 +2801,7 @@ pub fn letters_valuation<L: TemporalLetters>(
         .nodes()
         .iter()
         .enumerate()
-        .filter(|(_, node)| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
+        .filter(|(_, node)| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
         .map(|(index, _)| FormulaNodeId::from_arena_index(index))
         .collect();
     let mut readings = Vec::new();
@@ -2367,10 +2818,7 @@ pub fn letters_valuation<L: TemporalLetters>(
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(ValuationStop::Letter)?;
             readings.push(row);
-            if matches!(
-                clause.activation(),
-                fsl_semantics::check::Activation::Each { guarded: true }
-            ) {
+            if matches!(clause.activation(), Activation::Each { guarded: true }) {
                 guards.push(matches!(
                     letters
                         .activation(position, meter)
@@ -2380,9 +2828,9 @@ pub fn letters_valuation<L: TemporalLetters>(
             }
         }
         let active = match clause.activation() {
-            fsl_semantics::check::Activation::Origin => index == 0,
-            fsl_semantics::check::Activation::Each { guarded: false } => true,
-            fsl_semantics::check::Activation::Each { guarded: true } => {
+            Activation::Origin => index == 0,
+            Activation::Each { guarded: false } => true,
+            Activation::Each { guarded: true } => {
                 let represented = match trace {
                     TemporalTrace::Lasso { prefix, loop_len } if index >= len => {
                         prefix + (index - prefix) % loop_len
@@ -2434,12 +2882,9 @@ pub fn read_anchor_letter(
     absent: &[(u64, u64)],
     meter: &mut Meter,
 ) -> Option<TapeLetter> {
-    let checked = clause.clause();
-    if checked.captures().len() != 0
-        || matches!(
-            checked.activation(),
-            fsl_semantics::check::Activation::Each { guarded: true }
-        )
+    let checked = clause.clause().evaluator_view();
+    if !checked.captures().is_empty()
+        || matches!(checked.activation(), Activation::Each { guarded: true })
     {
         return None;
     }
@@ -2453,13 +2898,11 @@ pub fn read_anchor_letter(
     );
     letters.absent = absent;
     letters.windows = Some(trace.timed_window_trace().ok()?);
-    let formula = checked.formula();
+    let evaluator_clause = clause.clause().evaluator_view();
+    let formula = evaluator_clause.formula();
     let mut atoms = Vec::new();
     for (index, node) in formula.nodes().iter().enumerate() {
-        if matches!(
-            node,
-            FormulaNode::Holds { .. } | FormulaNode::Aggregate { .. }
-        ) {
+        if matches!(node, FormulaNode::Holds | FormulaNode::Aggregate) {
             let id = formula.node_id(index)?;
             if absent.contains(&(at, u64::try_from(index).ok()?)) {
                 return None;

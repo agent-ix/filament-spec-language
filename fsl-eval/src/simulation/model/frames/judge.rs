@@ -12,6 +12,8 @@
 //! loop make, so a step that passes here is a successor of `a` in the
 //! abstract system's own expansion and the two never disagree.
 
+use std::cell::RefCell;
+
 use filament_checked::key::DeclarationKey;
 use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::catalog::CatalogCode;
@@ -74,7 +76,13 @@ pub enum Judgement {
     Rejected(Rejection),
     /// No check was false and these conjuncts did not decide, in name order
     /// (ADR-020 RE-4 `UndecidedSuccessor`).
-    Undecided(Vec<(String, ClauseOutcome)>),
+    Undecided {
+        /// Whether the conjuncts are the application's preconditions (its
+        /// guard) and not its postconditions.
+        guard: bool,
+        /// The conjuncts, by clause name.
+        conjuncts: Vec<(String, ClauseOutcome)>,
+    },
 }
 
 /// One abstract transition identity and its judgement.
@@ -165,7 +173,7 @@ impl ModelSystem<'_> {
             if transition.receiver() != Some(receiver.as_str()) {
                 continue;
             }
-            let Some(application) = self.applications.get(&row.type_id()).and_then(|found| {
+            let Some(application) = self.applications.get(row.type_id()).and_then(|found| {
                 found
                     .iter()
                     .find(|application| application.text == transition.operation())
@@ -218,7 +226,7 @@ impl ModelSystem<'_> {
         let recorded = post
             .reached_by()
             .and_then(|effect| effect.result.as_deref());
-        let references: Vec<ObjectReference> = rows_of(self, &post.state)?
+        let references: Vec<ObjectReference> = rows_of(self, post.state())?
             .into_iter()
             .map(|row| row.reference)
             .collect();
@@ -306,7 +314,7 @@ impl ModelSystem<'_> {
             .map_err(|_| stop(BROKEN))?;
         let application = self
             .applications
-            .get(&row.type_id())
+            .get(row.type_id())
             .and_then(|applications| applications.iter().find(|found| found.text == text))
             .ok_or_else(|| stop(BROKEN))?;
         let parameters = application.declaration.parameters();
@@ -331,18 +339,9 @@ impl ModelSystem<'_> {
                 .map(|domain| domain.as_ref().map_or(1, Domain::len))
                 .collect(),
         );
-        let preconditions = walk.applicable(
-            &self.clauses.preconditions,
-            row,
-            application.declaring.clone(),
-            &application.name,
-        );
-        let postconditions = walk.applicable(
-            &self.clauses.postconditions,
-            row,
-            application.declaring.clone(),
-            &application.name,
-        );
+        let selected = walk.selected(row, application, |_| true);
+        let preconditions = selected.preconditions;
+        let postconditions = selected.postconditions;
         let mut judged = Vec::new();
         let frames = super::ArgumentFrames::default();
         while let Some(digits) = arguments.next_digits() {
@@ -375,6 +374,7 @@ impl ModelSystem<'_> {
                 operation_postconditions: &[],
                 footprint: None,
                 references: super::reference_arguments(&args),
+                result_order_cache: RefCell::new(None),
                 frames: &frames,
             };
             let judgement = run.judge(&preconditions, request)?;
@@ -402,7 +402,12 @@ impl Run<'_, '_, '_> {
             Conjunction::False(clause) => {
                 return Ok(Judgement::Rejected(Rejection::Precondition { clause }));
             }
-            Conjunction::Undecided(undecided) => return Ok(Judgement::Undecided(undecided)),
+            Conjunction::Undecided(conjuncts) => {
+                return Ok(Judgement::Undecided {
+                    guard: true,
+                    conjuncts,
+                });
+            }
         }
         let delta = match self.decide(request.post)? {
             Ok(delta) => delta,
@@ -435,7 +440,10 @@ impl Run<'_, '_, '_> {
             }
         }
         Ok(match undecided {
-            Some(undecided) => Judgement::Undecided(undecided),
+            Some(conjuncts) => Judgement::Undecided {
+                guard: false,
+                conjuncts,
+            },
             None => Judgement::Rejected(Rejection::Postcondition),
         })
     }

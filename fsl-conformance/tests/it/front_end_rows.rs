@@ -76,13 +76,13 @@ fn package_returns_each_applicable_kind() {
         diagnostic(&unsupported),
         (
             "unsupported_construct".to_owned(),
-            Some("not-yet-implemented".to_owned())
+            Some("declaration-form".to_owned())
         )
     );
-    assert_eq!(written(&unsupported)["last_stage"], "S4");
+    assert_eq!(written(&unsupported)["last_stage"], "S3");
     assert!(crate::support::document(&unsupported).diagnostics()[0]
         .message()
-        .contains("workload `Both`"));
+        .contains("repeat"));
     assert_eq!(
         crate::support::document(&unsupported).category(),
         Category::Unsupported

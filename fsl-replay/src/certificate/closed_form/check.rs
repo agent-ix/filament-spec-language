@@ -3,8 +3,9 @@
 //! package evidence, then independently recompute the reported outcome.
 
 use filament_exact::{Cancel, Identifier};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{self as checked, ScheduleClaim as CheckedScheduleClaim};
+use ix_trace_rs::implements;
 
 use crate::execute::{self, ReplayRefusal};
 use crate::{
@@ -38,6 +39,8 @@ pub enum CertificateRefusal {
     TaskSet(TaskSetRefusal),
     /// A checked identifier cannot be represented by the replay API.
     InvalidIdentifier(String),
+    /// The claim occurrence ordinal cannot be represented in O-09.
+    ObligationIdentity(fsl_package::ObligationIdentityError),
     /// The selected item, reported outcome, and claim occurrence do not
     /// identify the same schedulability obligation.
     ObligationIdentityMismatch {
@@ -52,6 +55,7 @@ pub enum CertificateRefusal {
 
 /// Recompile the request, read the task set and claim at `claim`, and
 /// independently check the evidence in exact rationals (FR-248).
+#[implements("FR-248-AC-1", "FR-201-AC-87")]
 pub fn check_closed_form(
     request: ReplayRequest,
     item: &fsl_package::ObligationIdentity,
@@ -59,7 +63,8 @@ pub fn check_closed_form(
     result: &ClosedFormResult,
     cancel: &Cancel,
 ) -> Result<ClosedFormCheck, CertificateRefusal> {
-    let claim_identity = fsl_package::ObligationIdentity::from_claim_occurrence(claim);
+    let claim_identity = fsl_package::ObligationIdentity::from_claim_occurrence(claim)
+        .map_err(CertificateRefusal::ObligationIdentity)?;
     if item != &result.originating_obligation || result.originating_obligation != claim_identity {
         return Err(CertificateRefusal::ObligationIdentityMismatch {
             item: item.clone(),

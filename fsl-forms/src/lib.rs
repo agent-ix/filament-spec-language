@@ -85,9 +85,8 @@ pub use hyper_clause::{
     QuantifierForm, QuantifierKind, TraceDomainForm,
 };
 pub use protocol_control::{
-    AccessOrdering, AwaitForm, ChannelCapacity, ChannelDelivery, ChannelForm, ChannelOrdering,
-    ChannelOverflow, FenceForm, JoinPolicy, LoopProofForm, LossSelector, Outstanding, ParallelForm,
-    ProtocolMemberForm, RepeatForm, SchedulingForm, TerminalForm,
+    AwaitForm, ChannelForm, ChannelOrdering, FenceForm, JoinPolicy, LoopProofForm, Outstanding,
+    ParallelForm, ProtocolMemberForm, RepeatForm, SchedulingForm, TerminalForm,
 };
 pub use refinement::{
     AbstractSideForm, ArgumentForm, FairnessRowForm, FairnessSide, FieldRowForm,
@@ -107,29 +106,27 @@ pub use syntax::{
     DelayForm, DimensionEquivalenceForm, DimensionForm, DimensionTermForm, EnumForm,
     EnumMemberForm, EquationForm, EventForm, ExactNumberForm, ExactNumberKind, ExactValueForm,
     ExactValueKind, ExpectedQuantity, ExprId, ExprNode, ExprRef, Expression, ExpressionBuilder,
-    ExpressionForm, ExtensionClauseForm, ExtensionForm, FairnessConstraintForm,
-    FairnessGranularity, FairnessKind, FieldInitializer, FractionForm, FrameEntryForm,
-    FunctionDeclaration, HorizonForm, HybridForm, HybridInitialForm, HybridModeForm,
-    InitialEntryForm, IntervalForm, IntervalUpper, MeasureForm, MeasureWindowForm, ModeSwitchForm,
-    NameForm, ObjectFieldForm, ObjectForm, ObjectMemberForm, ObjectOperationForm,
+    ExpressionForm, ExtensionClauseForm, ExtensionForm, FairnessConstraintForm, FieldInitializer,
+    FractionForm, FrameEntryForm, FunctionDeclaration, HorizonForm, HybridForm, HybridInitialForm,
+    HybridModeForm, InitialEntryForm, IntervalForm, IntervalUpper, MeasureForm, MeasureWindowForm,
+    ModeSwitchForm, NameForm, ObjectFieldForm, ObjectForm, ObjectMemberForm, ObjectOperationForm,
     ObjectPopulationForm, OperationBodyForm, OperatorInterval, ParameterForm, PastWindowForm,
     PolicyForm, PopulationBoundForm, PopulationForm, PriorityForm, ProbabilisticBody,
     ProbabilisticForm, ProtocolBodyForm, ProtocolConstructForm, ProtocolConstructKind,
-    ProtocolDeclarationForm, ProtocolNodeDeclaration, ProtocolNodeKind, QuantifiedClockBoundForm,
-    QuantityForm, RandomForm, RatioNumberForm, RatioNumberKind, RatioTermForm, RecordFieldForm,
-    RecordForm, RedefinesForm, RelatedForm, RelationshipForm, ReleaseForm, ReplicatedRoleForm,
-    RequirementForm, ResponseForm, RewardForm, RoleForm, RoleLifetime, SchedulableForm,
-    SchedulerForm, ScopeEntry, ScopeId, ScopeName, ScopedAnchorForm, ShapeChanged,
-    SignedQuantityForm, SignificantContent, Spellings, StateClauseForm, StateClauseKind,
-    StateGraphClaimForm, StateGraphClaimKind, StateGraphPredicateForm, StepLabelForm,
-    StringLiteral, SynthesisDirectionForm, SynthesisForm, SynthesisObjectiveForm, TaskForm,
-    TasksetForm, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm, TemporalNodeId,
-    TemporalOperator, TemporalOperatorForm, TemporalOperatorUse, TermOperator,
-    TerminalDeclarationForm, TerminalDeclarationKind, TimeInvariantBoundForm, TimeInvariantForm,
-    TimeSourceForm, TimeSourceSyntax, TimedIntervalForm, TimedUpper, TransitionForm, TreeRefusal,
-    TupleForm, TypeForm, TypeFormHead, UnionForm, UnionMemberForm, UnitForm, UnitTermForm,
-    UrgentForm, UrgentTarget, UsingAlias, VerificationPlanForm, VerificationStepForm,
-    WeightedDelayForm, WeightedValueForm, WeightingForm, WorkloadForm, WorkloadWeightForm,
+    ProtocolDeclarationForm, ProtocolNodeDeclaration, QuantifiedClockBoundForm, QuantityForm,
+    RandomForm, RatioNumberForm, RatioNumberKind, RatioTermForm, RecordFieldForm, RecordForm,
+    RedefinesForm, RelatedForm, RelationshipForm, ReleaseForm, ReplicatedRoleForm, RequirementForm,
+    ResponseForm, RewardForm, RoleForm, RoleLifetime, SchedulableForm, SchedulerForm, ScopeEntry,
+    ScopeId, ScopeName, ScopedAnchorForm, ShapeChanged, SignedQuantityForm, SignificantContent,
+    Spellings, StateClauseForm, StateGraphClaimForm, StateGraphClaimKind, StateGraphPredicateForm,
+    StepLabelForm, StringLiteral, SynthesisDirectionForm, SynthesisForm, SynthesisObjectiveForm,
+    TaskForm, TasksetForm, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm,
+    TemporalOperatorForm, TemporalOperatorUse, TermOperator, TerminalDeclarationForm,
+    TerminalDeclarationKind, TimeInvariantBoundForm, TimeInvariantForm, TimeSourceForm,
+    TimeSourceSyntax, TimedIntervalForm, TimedUpper, TransitionForm, TreeRefusal, TupleForm,
+    TypeForm, TypeFormHead, UnionForm, UnionMemberForm, UnitForm, UnitTermForm, UrgentForm,
+    UrgentTarget, UsingAlias, VerificationPlanForm, VerificationStepForm, WeightedDelayForm,
+    WeightedValueForm, WeightingForm, WorkloadForm, WorkloadWeightForm,
 };
 
 /// Each explicit heap stack S2 and the form traits keep grows by at most a
@@ -177,6 +174,7 @@ mod stack_charge_tests {
     fn build(declarations: &str) -> (ParsedUnit, usize) {
         let text = format!("{HEADER}{declarations}\n");
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),

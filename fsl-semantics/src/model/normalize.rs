@@ -32,19 +32,19 @@
 //!   supertype edges (no recursion, so any chain depth runs on a small
 //!   stack). Each edge of a placed type charges one `normalize.cycle-check`
 //!   (`L = 1`) and one `normalize.fact`, and counts one step against
-//!   `ancestor_steps`, however many paths reach its target. Types are then
-//!   given their identities, parents first: an effective type's identity is
-//!   settled before phase 4, because phase 4's charge order uses it; its
-//!   preimage holds only its own key and its direct edges, each already
-//!   admitted. Members follow, charging one `normalize.fact` per inherit
-//!   fact.
+//!   `ancestor_steps`, however many paths reach its target. Members follow:
+//!   each type's segment of rows is the linear merge of its parents'
+//!   segments and its directly declared members, parents first, charging one
+//!   `normalize.fact` per inherit fact.
 //! - A type on or below a supertype cycle is not placed. Only those types
 //!   are explored by path (`cycle_walk`), charging each extension its
 //!   path length, to report the cycles; an acyclic package never pays it. A
 //!   closing edge (TC-196 R01) refuses `specialization-cycle` once at each
 //!   declaration on the cycle, deduplicated by edge set, once every phase 2/3
 //!   charge has admitted.
-//! - Phase 4 prices every redefinition and subset, charges every
+//! - Phase 4 classifies each redefining property once, then walks each
+//!   type's ancestors for the ones that reach it; nothing is retained per
+//!   (type, redefiner) pair. It prices every redefinition and subset, charges every
 //!   `normalize.redefinition-check`, phase-4 `normalize.fact` and
 //!   `normalize.conflict-check` (`m + r` and `Σ (c − 1) × f(o)` work units,
 //!   `f(o)` the retained type facts of `o`), and only then resolves any
@@ -53,9 +53,11 @@
 //!   `Lineage`; no ancestor closure is built for every type. Every
 //!   refusal a stage exposes is reported together, in charge order, when its
 //!   charges have admitted (`value-accounting.md:505-511`).
-//! - Phase 5 charges `normalize.declaration` for every declaration, then
-//!   gives the members their identities, parents first, then the object
-//!   universes and the view.
+//! - Phase 5 charges `normalize.declaration` for every declaration, by
+//!   count, then forms the object universes and the view. The view keeps one
+//!   compact row per declaration (`view_rows`): the rows are already in
+//!   effective-identity order, and an identity is read out of a row, not
+//!   stored in it.
 //!
 //! This engine takes a [`DomainPackage`] value the caller constructs; it holds
 //! no ambient registry. Every identity is the structural key of a
@@ -96,6 +98,7 @@
 )]
 
 use filament_semantic_value::catalog::render_identity;
+use ix_trace_rs::implements;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
@@ -105,15 +108,15 @@ use crate::model::accounting::{
     NormalizationLimitKind, NormalizationMeter,
 };
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Multiplicity, NativeValueType,
-    PopulationRecord, ScalarValueDomain, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Multiplicity, NativeValueType, PopulationRecord,
+    ScalarValueDomain, ValueTypeRef,
 };
-use crate::model::index::{ModelIndex, RecordIndex, Redefiner};
-use crate::model::key::{
-    EffectiveDeclarationPreimage, EffectiveId, Fact, RuleRef, RULE_INHERIT, RULE_QUALIFY,
-    RULE_REDEFINE, RULE_SUBSET,
-};
+use crate::model::index::{DeclIdx, ModelIndex, RecordIndex};
+use crate::model::key::{effective_id_of, EffectiveDeclarationPreimage, EffectiveId};
+use crate::model::view_declarations::{Declarations, StoredDeclarations};
+use crate::model::view_rows::{Row, RowStore, Segment, StoredFact};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{length_amount, Cancel, Presence};
 use fsl_foundation::diagnostic::{Code, JsonPointer};
 
@@ -121,7 +124,8 @@ use fsl_foundation::diagnostic::{Code, JsonPointer};
 /// is lower-level than this one so [`crate::model::key`] can depend on the
 /// cause type without a cycle. This path is unchanged for every caller.
 pub use crate::model::refusal::{
-    MemberPath, MemberRoot, ModelRefusalCause, OfferedSelection, OwnedMemberPath,
+    EffectiveParameterType, MemberPath, MemberRoot, ModelRefusalCause, OfferedSelection,
+    OwnedMemberPath,
 };
 
 /// A refusal FR-150 normalization returns for a real defect (never a
@@ -383,7 +387,7 @@ pub struct EffectiveView {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ViewBody {
     /// Every effective declaration, ascending by [`EffectiveId`].
-    declarations: Vec<ViewEntry>,
+    declarations: StoredDeclarations,
     /// Every top-level declaration's effective identity, keyed by its
     /// original producer [`DeclarationKey`], and the reverse: exactly the
     /// `declarations` entries with no owner effective type. Derived from
@@ -601,8 +605,8 @@ impl EffectiveView {
     }
 
     /// Every effective declaration, ascending by [`EffectiveId`].
-    pub fn declarations(&self) -> &[ViewEntry] {
-        &self.body.declarations
+    pub fn declarations(&self) -> Declarations<'_> {
+        self.body.declarations.view()
     }
 
     /// Every top-level declaration's effective identity, keyed by its
@@ -679,19 +683,19 @@ impl EffectiveView {
     /// identity — TC-195 N10's `unsorted-view` mutation, "refused by the
     /// semantic check" over an already-constructed view (PR #140 F5).
     pub fn validate_order(&self) -> Result<(), ModelRefusal> {
-        for pair in self.body.declarations.windows(2) {
-            if pair[0].effective_id > pair[1].effective_id {
+        let mut previous: Option<EffectiveId> = None;
+        for declaration in self.declarations() {
+            let at = declaration.effective_id();
+            if previous.as_ref().is_some_and(|previous| *previous > at) {
                 return Err(ModelRefusal {
                     code: Code::InvalidModelBinding,
-                    cause: ModelRefusalCause::UnsortedView {
-                        at: pair[1].effective_id.clone(),
-                    },
                     detail: format!(
-                        "view declarations are not sorted ascending by effective identity at {:?}",
-                        pair[1].effective_id
+                        "view declarations are not sorted ascending by effective identity at {at:?}"
                     ),
+                    cause: ModelRefusalCause::UnsortedView { at },
                 });
             }
+            previous = Some(at);
         }
         Ok(())
     }
@@ -1893,18 +1897,6 @@ fn owned_member(owner: &DeclarationKey, member: MemberPath) -> OwnedMemberPath {
     }
 }
 
-/// Whether some record of `package` declares `key`, whatever its meaning.
-fn declares(package: &DomainPackage, key: &DeclarationKey) -> bool {
-    package.records.iter().any(|record| record.key() == key)
-}
-
-fn is_ordinary_object_type(package: &DomainPackage, key: &DeclarationKey) -> bool {
-    package.records.iter().any(|record| {
-        matches!(record, DomainPackageRecord::ObjectType(object)
-            if &object.key == key && object.interface_features.is_none())
-    })
-}
-
 /// A `malformed-declaration` cause at `key`'s node and `member`, retaining the
 /// node's FCD origin when the package kept one (FR-154: every declaration
 /// refusal keeps the node identity and its origin). A package built without
@@ -2026,6 +2018,7 @@ fn signature_type_refusal(
 /// already failed -- a node's own dangling references do not exempt it from
 /// also being reported as a duplicate key.
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-1")]
 fn check_node<'a>(
     record: &'a DomainPackageRecord,
     index: &RecordIndex,
@@ -2224,17 +2217,10 @@ fn check_node<'a>(
         }
         DomainPackageRecord::Process(_) => {}
         DomainPackageRecord::Clause(clause) => {
-            let operation_owner = domain_package
-                .records
-                .iter()
-                .find_map(|record| match record {
-                    DomainPackageRecord::OperationMember(operation)
-                        if operation.key == clause.owner =>
-                    {
-                        Some(&operation.owner)
-                    }
-                    _ => None,
-                });
+            let operation_owner = index
+                .is_operation_member(&clause.owner)
+                .then(|| index.member_owner(&clause.owner))
+                .flatten();
             let contract_owner = operation_owner.unwrap_or(&clause.owner);
             let container_meaning = if index.is_namespace(contract_owner) {
                 Some(crate::model::intake::meaning::NAMESPACE)
@@ -2281,20 +2267,12 @@ fn check_node<'a>(
                 && !index.is_state_machine(&clause.owner)
                 && container_meaning.is_none()
                 && !operation_owner.is_some_and(|owner| {
-                    is_ordinary_object_type(domain_package, owner)
+                    index.is_ordinary_object_type(owner)
                         || index.is_state_machine(owner)
-                        || domain_package.records.iter().any(|record| {
-                            matches!(record,
-                            DomainPackageRecord::Process(process) if &process.key == owner)
-                        })
+                        || index.is_process(owner)
                 })
-                && !domain_package.records.iter().any(|record| match record {
-                    DomainPackageRecord::ObjectType(object) => {
-                        object.key == clause.owner && object.interface_features.is_none()
-                    }
-                    DomainPackageRecord::Process(process) => process.key == clause.owner,
-                    _ => false,
-                })
+                && !index.is_ordinary_object_type(&clause.owner)
+                && !index.is_process(&clause.owner)
             {
                 refusals.push(ModelRefusal {
                     code: Code::DanglingReference,
@@ -2326,11 +2304,7 @@ fn check_node<'a>(
                             namespace.key.node, member.node
                         ),
                     });
-                } else if !domain_package
-                    .records
-                    .iter()
-                    .any(|record| record.key() == member)
-                {
+                } else if !index.declares(member) {
                     refusals.push(ModelRefusal {
                         code: Code::DanglingReference,
                         cause: ModelRefusalCause::UnknownMember {
@@ -2376,7 +2350,7 @@ fn check_node<'a>(
             // here; only a package value type is checked.
             for (position, parameter) in op.parameters.iter().enumerate() {
                 if let Some(value_type) = parameter.value_type.as_package() {
-                    if !is_ordinary_object_type(domain_package, value_type)
+                    if !index.is_ordinary_object_type(value_type)
                         && !domain_package.foreign.contains(value_type)
                         && !index.is_scalar_type(value_type)
                         && !index.is_variant_type(value_type)
@@ -2395,7 +2369,7 @@ fn check_node<'a>(
             }
             if let Some(result) = &op.result {
                 if let Some(value_type) = result.value_type.as_package() {
-                    if !is_ordinary_object_type(domain_package, value_type)
+                    if !index.is_ordinary_object_type(value_type)
                         && !domain_package.foreign.contains(value_type)
                         && !index.is_scalar_type(value_type)
                         && !index.is_variant_type(value_type)
@@ -2512,7 +2486,7 @@ fn check_node<'a>(
                     if index.is_object_type(&end.type_identity) {
                         continue;
                     }
-                    if !declares(domain_package, &end.type_identity) {
+                    if !index.declares(&end.type_identity) {
                         let member = MemberPath::new(MemberRoot::Relationship).name(label);
                         refusals.push(ModelRefusal {
                             code: Code::MissingDeclaration,
@@ -2571,7 +2545,7 @@ fn check_node<'a>(
         // and one naming nothing refuses `missing_declaration`/`missing-name`.
         DomainPackageRecord::Population(population) => {
             for (position, type_name) in population.member_types.iter().enumerate() {
-                if !index.is_object_type(type_name) && declares(domain_package, type_name) {
+                if !index.is_object_type(type_name) && index.declares(type_name) {
                     refusals.push(ModelRefusal {
                         code: Code::InvalidModelBinding,
                         cause: malformed_at(
@@ -2664,7 +2638,7 @@ fn validate_references(domain_package: &DomainPackage, index: &RecordIndex) -> V
     refusals
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 thread_local! {
     /// How many times [`build`] has run on this thread. Observation only: it
     /// changes no result. Unit tests read it through [`build_calls`] to
@@ -2679,14 +2653,14 @@ thread_local! {
 }
 
 /// How many times [`build`] has run on the current thread (test-only).
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 pub(crate) fn build_calls() -> usize {
     BUILD_CALLS.with(std::cell::Cell::get)
 }
 
 /// How many units of per-declaration work [`build`] has done on the
 /// current thread (test-only; see `WORK_STEPS`).
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 fn work_steps() -> u64 {
     WORK_STEPS.with(std::cell::Cell::get)
 }
@@ -2695,7 +2669,7 @@ fn work_steps() -> u64 {
 /// otherwise.
 #[inline]
 fn work_step() {
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     WORK_STEPS.with(|steps| steps.set(steps.get() + 1));
 }
 
@@ -2758,12 +2732,6 @@ fn record_member_owners<'a>(
     }
 }
 
-/// The placeholder a member's link carries from its formation until its
-/// parent's identity exists.
-fn placeholder_id() -> EffectiveId {
-    EffectiveId::new(None, filament_exact::OriginalDeclarationKey::new("", ""))
-}
-
 /// Every type in topological order (parents before children, ties by
 /// ascending index), and which types that order places. A type on or below a
 /// supertype cycle is not placed.
@@ -2796,75 +2764,107 @@ fn topological_order(parents: &[Vec<usize>]) -> (Vec<usize>, Vec<bool>) {
     (order, placed)
 }
 
-/// One effective member under construction: its preimage (inherit facts
-/// carry [`placeholder_id`] until hashing), the supertype each inherit fact
-/// links through and whether a name resolves to it.
-struct MemberSlot {
-    preimage: EffectiveDeclarationPreimage,
-    /// The type index each inherit fact links through, in fact order.
-    links: Vec<usize>,
-    /// Set once the member is hashed.
-    id: Option<EffectiveId>,
-    visible: bool,
-}
-
-/// Every effective member, by type index and then ascending original key.
+/// Every effective member, by type index and then ascending original key: one
+/// segment of the view's row store per type.
 struct MemberStore<'t> {
-    slots: Vec<Vec<MemberSlot>>,
+    segments: Vec<Segment>,
     type_keys: &'t [DeclarationKey],
 }
 
 impl<'t> MemberStore<'t> {
     fn new(type_keys: &'t [DeclarationKey]) -> Self {
         Self {
-            slots: type_keys.iter().map(|_| Vec::new()).collect(),
+            segments: vec![Segment::default(); type_keys.len()],
             type_keys,
         }
     }
 
-    fn type_index(&self, type_key: &DeclarationKey) -> Option<usize> {
-        self.type_keys.binary_search(type_key).ok()
-    }
-
-    fn position(&self, at: usize, member: &DeclarationKey) -> Option<usize> {
-        self.slots[at]
-            .binary_search_by(|slot| slot.preimage.original.cmp(member))
-            .ok()
-    }
-
     /// How many effective members `type_key` has.
     fn member_count(&self, type_key: &DeclarationKey) -> u64 {
-        self.type_index(type_key)
-            .map_or(0, |at| length_amount(self.slots[at].len()))
+        self.type_keys
+            .binary_search(type_key)
+            .map_or(0, |at| length_amount(self.segments[at].rows().len()))
     }
 
-    /// Whether `(type_key, member)` is an effective member.
-    fn contains(&self, type_key: &DeclarationKey, member: &DeclarationKey) -> bool {
-        self.type_index(type_key)
-            .is_some_and(|at| self.position(at, member).is_some())
+    /// Whether `member` is an effective member of the type at `at`.
+    fn contains(&self, at: usize, member: DeclIdx) -> bool {
+        self.segments[at].position(member).is_some()
     }
 
-    fn slot_mut(
+    /// Marks `(at, member)` as not the member a name resolves to.
+    fn hide(&mut self, at: usize, member: DeclIdx) {
+        self.segments[at].hide(member);
+    }
+}
+
+/// The member segment of the type whose directly declared members are
+/// `direct`, ascending with repeats, and whose direct parents are `parents`:
+/// the linear merge of the parents' segments and `direct`. Each member holds
+/// one qualify fact per direct declaration of it and one inherit fact per
+/// direct parent that has it, each inherit fact charged as it forms.
+struct MemberMerge {
+    rows: Vec<Row>,
+    facts: Vec<StoredFact>,
+    /// The next unmerged row of each direct parent.
+    cursors: Vec<usize>,
+}
+
+impl MemberMerge {
+    fn run(
         &mut self,
-        type_key: &DeclarationKey,
-        member: &DeclarationKey,
-    ) -> Option<&mut MemberSlot> {
-        let at = self.type_index(type_key)?;
-        let position = self.position(at, member)?;
-        self.slots[at].get_mut(position)
-    }
-
-    /// Marks `(type_key, member)` as not the member a name resolves to.
-    fn hide(&mut self, type_key: &DeclarationKey, member: &DeclarationKey) {
-        if let Some(slot) = self.slot_mut(type_key, member) {
-            slot.visible = false;
+        direct: &[DeclIdx],
+        parents: &[usize],
+        store: &MemberStore<'_>,
+        charges: &mut Charges<'_>,
+    ) -> Result<Segment, NormalizationIncomplete> {
+        self.rows.clear();
+        self.facts.clear();
+        self.cursors.clear();
+        self.cursors.resize(parents.len(), 0);
+        let mut declared = 0;
+        loop {
+            let inherited = self
+                .cursors
+                .iter()
+                .zip(parents)
+                .filter_map(|(&cursor, &parent)| store.segments[parent].rows().get(cursor))
+                .map(|row| row.original)
+                .min();
+            let Some(member) = direct
+                .get(declared)
+                .copied()
+                .into_iter()
+                .chain(inherited)
+                .min()
+            else {
+                break;
+            };
+            while direct.get(declared) == Some(&member) {
+                self.facts.push(StoredFact::Qualify);
+                declared += 1;
+            }
+            for (cursor, &parent) in self.cursors.iter_mut().zip(parents) {
+                let at_member = store.segments[parent]
+                    .rows()
+                    .get(*cursor)
+                    .is_some_and(|row| row.original == member);
+                if !at_member {
+                    continue;
+                }
+                work_step();
+                charges.fact()?;
+                self.facts.push(StoredFact::Inherit {
+                    parent,
+                    position: *cursor,
+                });
+                *cursor += 1;
+            }
+            self.rows.push(Row {
+                original: member,
+                facts_end: self.facts.len(),
+            });
         }
-    }
-
-    /// The identity of the already-hashed member `(parent, member)`.
-    fn id_of(&self, parent: usize, member: &DeclarationKey) -> Option<EffectiveId> {
-        let position = self.position(parent, member)?;
-        self.slots[parent][position].id.clone()
+        Ok(Segment::new(&self.rows, &self.facts))
     }
 }
 
@@ -2965,7 +2965,7 @@ fn build(
     domain_package: &DomainPackage,
     meter: &mut NormalizationMeter,
 ) -> Result<(ViewBody, RecordIndex), Denial> {
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     BUILD_CALLS.with(|calls| calls.set(calls.get() + 1));
     validate_selection(domain_package)?;
     // `normalize.record` charges once per IR node, in node order
@@ -3054,7 +3054,12 @@ fn build(
                 .map(|operation| index.key(*operation).clone()),
         );
         members.extend(systems_by_owner.remove(type_key).unwrap_or_default());
-        members.sort();
+        // Handle order is key order, so the merge below compares integers.
+        let mut members: Vec<DeclIdx> = members
+            .iter()
+            .map(|member| index.interned(member))
+            .collect();
+        members.sort_unstable();
         direct_members.push(members);
     }
     for _ in &type_keys {
@@ -3124,35 +3129,12 @@ fn build(
         }
     }
 
-    // Every placed type's identity, parents first: a type's structural
-    // identity is its own original key, so a parent's identity is known
-    // before any child's inherit fact links to it.
-    let mut type_ids: Vec<EffectiveId> = vec![placeholder_id(); type_keys.len()];
-    let mut type_preimages: Vec<Option<EffectiveDeclarationPreimage>> =
-        (0..type_keys.len()).map(|_| None).collect();
-    for &at in &topological {
-        let mut derivation = vec![Fact {
-            ordinal: 0,
-            rule: RULE_QUALIFY,
-            inputs: vec![type_keys[at].clone()],
-            parent: None,
-        }];
-        for &parent in &parents[at] {
-            derivation.push(Fact {
-                ordinal: derivation.len(),
-                rule: RULE_INHERIT,
-                inputs: vec![type_keys[parent].clone()],
-                parent: Some(type_ids[parent].clone()),
-            });
-        }
-        let preimage = EffectiveDeclarationPreimage {
-            owner_effective_type: None,
-            original: type_keys[at].clone(),
-            derivation,
-        };
-        type_ids[at] = preimage.identity();
-        type_preimages[at] = Some(preimage);
-    }
+    // Every type's identity: its structural identity is its own original
+    // key, so it is known before any member links to it.
+    let type_ids: Vec<EffectiveId> = type_keys
+        .iter()
+        .map(|key| effective_id_of(None, key))
+        .collect();
 
     // Phase 3, member level, in topological order: each type's directly
     // declared members (their qualify facts were charged in phase 2) and the
@@ -3161,67 +3143,16 @@ fn build(
     // member, and no qualify fact (TC-195 N01). The charges are all
     // `normalize.fact`, so charging as each member forms is the charge order.
     let mut store = MemberStore::new(&type_keys);
+    let mut merge = MemberMerge {
+        rows: Vec::new(),
+        facts: Vec::new(),
+        cursors: Vec::new(),
+    };
     for &at in &topological {
-        let owner_effective_id = &type_ids[at].clone();
-        let lists: Vec<&[MemberSlot]> = parents[at]
-            .iter()
-            .map(|&parent| store.slots[parent].as_slice())
-            .collect();
-        let mut keys: Vec<&DeclarationKey> = direct_members[at].iter().collect();
-        keys.extend(
-            lists
-                .iter()
-                .flat_map(|list| list.iter().map(|slot| &slot.preimage.original)),
-        );
-        keys.sort_unstable();
-        keys.dedup();
-        let mut slots = Vec::with_capacity(keys.len());
-        for member in keys {
-            let mut derivation = Vec::new();
-            let declared = direct_members[at].partition_point(|key| key < member);
-            for _ in direct_members[at][declared..]
-                .iter()
-                .take_while(|key| *key == member)
-            {
-                derivation.push(Fact {
-                    ordinal: derivation.len(),
-                    rule: RULE_QUALIFY,
-                    inputs: vec![member.clone()],
-                    parent: None,
-                });
-            }
-            let mut links = Vec::new();
-            for (&parent, list) in parents[at].iter().zip(&lists) {
-                if list
-                    .binary_search_by(|slot| slot.preimage.original.cmp(member))
-                    .is_err()
-                {
-                    continue;
-                }
-                work_step();
-                charges.fact()?;
-                derivation.push(Fact {
-                    ordinal: derivation.len(),
-                    rule: RULE_INHERIT,
-                    inputs: vec![type_keys[parent].clone(), member.clone()],
-                    parent: Some(placeholder_id()),
-                });
-                links.push(parent);
-            }
-            slots.push(MemberSlot {
-                preimage: EffectiveDeclarationPreimage {
-                    owner_effective_type: Some(owner_effective_id.clone()),
-                    original: member.clone(),
-                    derivation,
-                },
-                links,
-                id: None,
-                visible: true,
-            });
-        }
-        drop(lists);
-        store.slots[at] = slots;
+        let segment = merge.run(&direct_members[at], &parents[at], &store, &mut charges)?;
+        store.segments[at] = segment;
     }
+    drop(merge);
     drop(direct_members);
 
     // FSL #193: keep each distinct cycle's own first (charge-order-earliest)
@@ -3256,28 +3187,7 @@ fn build(
     // `value-accounting.md:455`) and type derivation-fact count (`f(o)`,
     // `:456`) must already exist regardless of which type's turn happens to
     // reach it first.
-    let type_fact_counts: HashMap<DeclarationKey, u64> = type_keys
-        .iter()
-        .zip(&parents)
-        .map(|(key, direct)| (key.clone(), length_amount(direct.len() + 1)))
-        .collect();
-    // The owners of redefining or subsetting members that reach each type: the
-    // type itself or one of its ancestors, computed once, parents first.
-    let mut reaching_owners: Vec<Vec<usize>> = vec![Vec::new(); type_keys.len()];
-    for &at in &topological {
-        let mut owners: Vec<usize> = parents[at]
-            .iter()
-            .flat_map(|&parent| reaching_owners[parent].iter().copied())
-            .collect();
-        if !index.redefiners_of_owner(&type_keys[at]).is_empty()
-            || !index.subsetters_of_owner(&type_keys[at]).is_empty()
-        {
-            owners.push(at);
-        }
-        owners.sort_unstable();
-        owners.dedup();
-        reaching_owners[at] = owners;
-    }
+    let mut reaching = Reaching::classify(&index, &type_keys, &parents, &topological, &store);
     let mut lineage = Lineage::new(&type_keys, &type_ix, &parents);
 
     // `normalize.redefinition-check` (`value-accounting.md:455`) charges
@@ -3312,17 +3222,6 @@ fn build(
         )?;
     }
 
-    let mut conflict_charges: Vec<(EffectiveId, DeclarationKey, u64)> = Vec::new();
-    let mut phase4_fact_count: u64 = 0;
-    let mut phase4_refusal_candidates: Vec<(Phase4Rank, ModelRefusal)> = Vec::new();
-    let mut accounting = Phase4Accounting {
-        type_fact_counts: &type_fact_counts,
-        lineage: &mut lineage,
-        type_effective_ids: &type_effective_ids,
-        conflict_charges: &mut conflict_charges,
-        phase4_fact_count: &mut phase4_fact_count,
-        refusals: &mut phase4_refusal_candidates,
-    };
     // Phase-4 redefine facts are derivation facts too
     // (`value-accounting.md:453`), charged as `normalize.fact`, continuing
     // phase 2/3's running count, strictly between every
@@ -3331,32 +3230,52 @@ fn build(
     // `normalize.fact`", `:456`). Their charges differ only in the running
     // count, so each type's are charged as soon as that type's plan counts
     // them. Nothing is resolved until every phase-4 charge is admitted:
-    // planning prices each type's groups, the charges run in
-    // charge order, and only then does any dominance contest run or any
-    // redefine fact get built.
+    // planning counts each type's facts and prices its contested groups, the
+    // charges run in charge order, and only then are each type's edges
+    // gathered again and resolved.
+    //
+    // Each `normalize.conflict-check` charge is `(type, target, work_units)`;
+    // type index order is effective-identity order and handle order is key
+    // order, so sorting by them is `value-accounting.md:456`'s "ascending by
+    // effective member key" (FSL #195).
+    let mut conflict_charges: Vec<(usize, DeclIdx, u64)> = Vec::new();
+    let mut phase4_fact_count: u64 = 0;
     let mut phase4_facts_charged: u64 = 0;
-    let mut plans = Vec::with_capacity(type_keys.len());
-    for (at, type_key) in type_keys.iter().enumerate() {
-        let owners: Vec<&DeclarationKey> = reaching_owners[at]
-            .iter()
-            .map(|&owner| &type_keys[owner])
-            .collect();
-        let plan = plan_redefinitions(&index, type_key, &owners, &store, &mut accounting);
-        while phase4_facts_charged < *accounting.phase4_fact_count {
+    for at in 0..type_keys.len() {
+        reaching.gather(at);
+        plan_redefinitions(
+            at,
+            &reaching,
+            &store,
+            &mut phase4_fact_count,
+            &mut conflict_charges,
+        );
+        while phase4_facts_charged < phase4_fact_count {
             charges.fact()?;
             phase4_facts_charged += 1;
         }
-        plans.push((type_key, plan));
     }
-    accounting
-        .conflict_charges
-        .sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    for (_, _, work) in accounting.conflict_charges.iter() {
-        charges
-            .charge(Charge::new(NormalizationChargePoint::NormalizeConflictCheck).work(*work))?;
+    conflict_charges.sort_by_key(|&(at, target, _)| (at, target));
+    for &(_, _, work) in &conflict_charges {
+        charges.charge(Charge::new(NormalizationChargePoint::NormalizeConflictCheck).work(work))?;
     }
-    for (type_key, plan) in plans {
-        resolve_redefinitions(type_key, plan, &mut store, &mut accounting);
+    drop(conflict_charges);
+    let types = TypeNames {
+        index: &index,
+        keys: &type_keys,
+        ids: &type_ids,
+    };
+    let mut phase4_refusal_candidates: Vec<(Phase4Rank, ModelRefusal)> = Vec::new();
+    for at in 0..type_keys.len() {
+        reaching.gather(at);
+        resolve_redefinitions(
+            at,
+            &reaching,
+            &types,
+            &mut store,
+            &mut lineage,
+            &mut phase4_refusal_candidates,
+        );
     }
     phase4_refusal_candidates.sort_by(|a, b| a.0.cmp(&b.0));
     // A `normalize.redefinition-check` refusal's rank is the redefining
@@ -3388,59 +3307,29 @@ fn build(
     for _ in &type_keys {
         charges.declaration()?;
     }
-    let mut member_order: Vec<(EffectiveId, &DeclarationKey, usize, usize)> = Vec::new();
-    for (at, slots) in store.slots.iter().enumerate() {
-        for (position, slot) in slots.iter().enumerate() {
-            member_order.push((type_ids[at].clone(), &slot.preimage.original, at, position));
-        }
-    }
-    member_order.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-    for _ in &member_order {
+    // Every `normalize.declaration` charge is the same unit, and the rows are
+    // already in effective-identity order, so members are charged by count.
+    let members: usize = store
+        .segments
+        .iter()
+        .map(|segment| segment.rows().len())
+        .sum();
+    for _ in 0..members {
         charges.declaration()?;
         work_step();
     }
-    drop(member_order);
-
-    // Every charge is admitted: hash the members, parents before children.
-    for &at in &topological {
-        let mut slots = std::mem::take(&mut store.slots[at]);
-        for slot in &mut slots {
-            let member = slot.preimage.original.clone();
-            let mut linked = slot.links.iter();
-            for fact in &mut slot.preimage.derivation {
-                if fact.rule != RULE_INHERIT {
-                    continue;
-                }
-                fact.parent = linked
-                    .next()
-                    .and_then(|&parent| store.id_of(parent, &member));
-            }
-            slot.id = Some(slot.preimage.identity());
-        }
-        store.slots[at] = slots;
-    }
-    let mut entries: Vec<ViewEntry> = Vec::new();
-    for (at, preimage) in type_preimages.into_iter().enumerate() {
-        let Some(preimage) = preimage else { continue };
-        entries.push(ViewEntry {
-            effective_id: type_ids[at].clone(),
-            preimage,
-            visible: true,
-        });
-    }
-    for slots in std::mem::take(&mut store.slots) {
-        for slot in slots {
-            let Some(effective_id) = slot.id else {
-                continue;
-            };
-            entries.push(ViewEntry {
-                effective_id,
-                preimage: slot.preimage,
-                visible: slot.visible,
-            });
-        }
-    }
-    entries.sort_by_key(|a| a.effective_id.clone());
+    let type_rows = type_segment(
+        &type_keys
+            .iter()
+            .map(|key| index.interned(key))
+            .collect::<Vec<_>>(),
+        &parents,
+    );
+    let declarations = StoredDeclarations::Rows(Arc::new(RowStore::new(
+        index.shared_keys(),
+        type_rows,
+        store.segments,
+    )));
 
     // ADR-013 §8 OQ-E: one universe per connected component of the
     // object-type supertype graph, never one universe over every root type
@@ -3522,7 +3411,7 @@ fn build(
         .map(|key| (key.clone(), type_effective_ids[key].clone()))
         .collect();
     let view = ViewBody {
-        declarations: entries,
+        declarations,
         types: Arc::new(TypeCatalog::new(type_identities)),
         universes,
         universe_index_by_type,
@@ -3532,66 +3421,192 @@ fn build(
     Ok((view, index))
 }
 
+/// The effective types segment: each type's qualify fact and one inherit
+/// fact per direct parent, linked to that parent's row.
+fn type_segment(handles: &[DeclIdx], parents: &[Vec<usize>]) -> Segment {
+    let mut rows = Vec::with_capacity(handles.len());
+    let mut facts = Vec::new();
+    for (&original, direct) in handles.iter().zip(parents) {
+        facts.push(StoredFact::Qualify);
+        facts.extend(direct.iter().map(|&parent| StoredFact::Inherit {
+            parent,
+            position: parent,
+        }));
+        rows.push(Row {
+            original,
+            facts_end: facts.len(),
+        });
+    }
+    Segment::new(&rows, &facts)
+}
+
 /// One redefining member's contest for its `redefines` target, reachable
-/// at a type from `owner`, the type itself or one of its ancestors.
-/// `redefining` is both this edge's identity and the node F1 requires every
-/// refusal to cite -- there is no separate redefinition-record key under
-/// FSpec's inline shape (`model-complete.md`:159/160/270/271).
+/// at a type from `owner`, the type itself or one of its ancestors, as a
+/// refusal or a dominance contest reads it. `redefining` is both this edge's
+/// identity and the node F1 requires every refusal to cite -- there is no
+/// separate redefinition-record key under FSpec's inline shape
+/// (`model-complete.md`:159/160/270/271).
 struct RedefinitionEdge {
     owner: DeclarationKey,
     redefining: DeclarationKey,
-    target: DeclarationKey,
+}
+
+/// One `redefines` property, classified once: everything about it that does
+/// not depend on the type it reaches.
+#[derive(Clone, Copy)]
+struct Redefinition {
+    /// The type index of the redefining member's owner.
+    owner: usize,
+    redefining: DeclIdx,
+    target: DeclIdx,
+    /// `true` for an operation redefining an operation, `false` for a field
+    /// redefining a field.
+    is_operation: bool,
+    /// Whether the target is an effective member the owner inherits.
     inherited: bool,
 }
 
-/// One subsetting field's `subsets` entry, reachable at a type from the
-/// field's owner, the type itself or one of its ancestors.
-struct SubsetEdge {
-    subsetting: DeclarationKey,
-    target: DeclarationKey,
+/// Phase 4's inputs and the edges reaching one type at a time. Nothing is
+/// retained per (type, redefiner) pair: [`Reaching::gather`] walks a type's
+/// ancestors each time it is asked.
+struct Reaching<'t> {
+    parents: &'t [Vec<usize>],
+    /// Each type's own redefinitions.
+    redefinitions: Vec<Vec<Redefinition>>,
+    /// Each type's own `(subsetting, target)` entries.
+    subsettings: Vec<Vec<(DeclIdx, DeclIdx)>>,
+    /// Whether the type or an ancestor has a redefinition or subsetting.
+    reached: Vec<bool>,
+    /// The walk that last visited each type.
+    visited: Vec<usize>,
+    walk: usize,
+    stack: Vec<usize>,
+    owners: Vec<usize>,
+    /// The gathered type's redefinitions: fields, then operations, each
+    /// ascending by (target, owner, redefining member).
+    edges: Vec<Redefinition>,
+    /// The gathered type's subsetting entries.
+    subsets: Vec<(DeclIdx, DeclIdx)>,
 }
 
-/// Every cross-type input and output `plan_redefinitions` needs beyond its
-/// own `type_key`'s local bookkeeping, grouped into one `&mut` borrow
-/// (rather than five separate parameters) so the function stays within
-/// clippy's `too_many_arguments` ceiling. `type_fact_counts` is a
-/// build-wide, read-only lookup (`f(o)`, `value-accounting.md:456`);
-/// `lineage` answers which owner descends from which, on demand;
-/// `conflict_charges`, `phase4_fact_count` and `refusal` are build-wide
-/// accumulators mutated across every `type_key`'s own call.
-/// `normalize.redefinition-check`'s own charge sequence — and the `m` it
-/// needs — is not built here at all: `build` computes it once,
-/// domain-package-wide, before any `plan_redefinitions` call.
-struct Phase4Accounting<'a, 't> {
-    type_fact_counts: &'a HashMap<DeclarationKey, u64>,
-    lineage: &'a mut Lineage<'t>,
-    /// Every type's own effective identity, populated by `build`'s phase
-    /// 2/3 loop before any `plan_redefinitions` call — FSL #195: the
-    /// effective member key (`model-complete.md`:206) orders both
-    /// `conflict_charges` below and `build`'s own member-declaration
-    /// sequence by an owner's *effective* identity, not its producer
-    /// `DeclarationKey`.
-    type_effective_ids: &'a HashMap<DeclarationKey, EffectiveId>,
-    /// Every phase-4 `normalize.conflict-check` charge's own exact
-    /// `work_units` amount, tagged with its charge-order key: `(owner
-    /// effective type identity, target key)` — `value-accounting.md:456`'s
-    /// "ascending by effective member key" — collected build-wide, across
-    /// every `type_key`'s own call to this function, and sorted into final
-    /// charge order once, in `build`, only after every call has returned
-    /// (FSL #195; see the module docs).
-    conflict_charges: &'a mut Vec<(EffectiveId, DeclarationKey, u64)>,
-    /// The running count of phase-4 redefine facts awaiting their own
-    /// `normalize.fact` charge (`build` charges each type's after this
-    /// function returns), for field and operation members alike.
-    phase4_fact_count: &'a mut u64,
-    /// Every phase-4 refusal this pass exposes, across every `type_key`'s
-    /// own call, each tagged with its own [`Phase4Rank`] — every one, not
-    /// only the earliest (`value-accounting.md:505-511`: "every refusal
-    /// that work exposes is reported, in charge order, when its stage
-    /// ends"; FSL #195). Sorted into final charge order once, in `build`,
-    /// only after every call has returned. Set only by
-    /// `record_phase4_refusal`.
-    refusals: &'a mut Vec<(Phase4Rank, ModelRefusal)>,
+impl<'t> Reaching<'t> {
+    /// Classifies every type's `redefines` and `subsets` properties, in one
+    /// pass over them.
+    fn classify(
+        index: &RecordIndex,
+        type_keys: &[DeclarationKey],
+        parents: &'t [Vec<usize>],
+        topological: &[usize],
+        store: &MemberStore<'_>,
+    ) -> Self {
+        let redefinitions: Vec<Vec<Redefinition>> = type_keys
+            .iter()
+            .enumerate()
+            .map(|(at, owner)| {
+                index
+                    .redefiners_of_owner(owner)
+                    .iter()
+                    .filter_map(|redefiner| {
+                        let redefining = index.key(redefiner.member);
+                        let redefines = index.key(redefiner.target);
+                        let is_field = redefiner.is_field
+                            && index.is_field_member(redefining)
+                            && index.is_field_member(redefines);
+                        let is_operation = !redefiner.is_field
+                            && index.is_operation_member(redefining)
+                            && index.is_operation_member(redefines);
+                        (is_field || is_operation).then(|| Redefinition {
+                            owner: at,
+                            redefining: redefiner.member,
+                            target: redefiner.target,
+                            is_operation,
+                            inherited: index.member_owner(redefines) != Some(owner)
+                                && store.contains(at, redefiner.target),
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        // `model-complete.md` phase 4: one subset fact on `(T, s)` per
+        // `subsets[]` entry of each field `s` whose owner is `T` or a
+        // supertype of `T`. Subsetting derives no replacement, so it is never
+        // contested and is priced whether or not the subsetted feature is
+        // reachable at `T`.
+        let subsettings: Vec<Vec<(DeclIdx, DeclIdx)>> = type_keys
+            .iter()
+            .map(|owner| {
+                index
+                    .subsetters_of_owner(owner)
+                    .iter()
+                    .map(|subsetter| (subsetter.member, subsetter.target))
+                    .collect()
+            })
+            .collect();
+        let mut reached = vec![false; type_keys.len()];
+        for &at in topological {
+            reached[at] = !redefinitions[at].is_empty()
+                || !subsettings[at].is_empty()
+                || parents[at].iter().any(|&parent| reached[parent]);
+        }
+        Self {
+            parents,
+            redefinitions,
+            subsettings,
+            reached,
+            visited: vec![0; type_keys.len()],
+            walk: 0,
+            stack: Vec::new(),
+            owners: Vec::new(),
+            edges: Vec::new(),
+            subsets: Vec::new(),
+        }
+    }
+
+    /// Gathers the redefinitions and subsetting entries of the type at `at`
+    /// and each of its ancestors, each ancestor once, over an explicit stack.
+    fn gather(&mut self, at: usize) {
+        self.walk += 1;
+        self.owners.clear();
+        self.edges.clear();
+        self.subsets.clear();
+        if !self.reached[at] {
+            return;
+        }
+        self.visited[at] = self.walk;
+        self.stack.push(at);
+        while let Some(next) = self.stack.pop() {
+            self.owners.push(next);
+            for &parent in &self.parents[next] {
+                if self.reached[parent] && self.visited[parent] != self.walk {
+                    self.visited[parent] = self.walk;
+                    self.stack.push(parent);
+                }
+            }
+        }
+        self.owners.sort_unstable();
+        for &owner in &self.owners {
+            self.edges.extend_from_slice(&self.redefinitions[owner]);
+            self.subsets.extend_from_slice(&self.subsettings[owner]);
+        }
+        self.edges.sort_unstable_by_key(|edge| {
+            (edge.is_operation, edge.target, edge.owner, edge.redefining)
+        });
+    }
+
+    /// The gathered target groups: every redefinition of one member kind
+    /// naming one target.
+    fn groups(&self) -> impl Iterator<Item = &[Redefinition]> {
+        self.edges.chunk_by(|left, right| {
+            (left.is_operation, left.target) == (right.is_operation, right.target)
+        })
+    }
+}
+
+/// The names phase 4's refusals read for a type index.
+struct TypeNames<'a> {
+    index: &'a RecordIndex,
+    keys: &'a [DeclarationKey],
+    ids: &'a [EffectiveId],
 }
 
 /// Charge-order rank of one phase-4 refusal candidate: lower sorts earlier.
@@ -3612,470 +3627,127 @@ enum Phase4Rank {
     ConflictCheck(EffectiveId, DeclarationKey),
 }
 
-/// Appends `(rank, refusal)` to `accounting.refusals`. Every phase-4 refusal
-/// any call exposes is kept, not only whichever ranks earliest — `build`
-/// sorts the whole collection by `Phase4Rank` once every `type_key` has been
-/// processed, then reports every entry, in that charge order, as
-/// one `Refusals` (FSL #195; see the module docs).
-fn record_phase4_refusal(
-    accounting: &mut Phase4Accounting<'_, '_>,
-    rank: Phase4Rank,
-    refusal: ModelRefusal,
-) {
-    accounting.refusals.push((rank, refusal));
-}
-
-/// Phase 4 grows [`EffectiveView`] for field and operation redefinitions.
-/// Conformance resolves each operation's own axes directly against its own
-/// [`EffectiveDeclarationPreimage`]. Both member kinds use the same dominance
-/// search for contested targets.
+/// Counts the phase-4 facts of the type at `at`, whose edges `reaching` has
+/// gathered, and prices its contested target groups. Nothing about the type
+/// is retained beyond those.
 ///
-/// For every field member's own `redefines` property reachable at `type_key` (declared on
-/// `type_key` itself or a generalization ancestor, per `owners` — already
-/// computed by `build` for this same `type_key`, not recomputed here), groups
-/// the competing redefiners of the same `redefined` target and resolves a
-/// unique winner: the one whose owner is a proper descendant of every other
-/// competing owner. A target with no competing redefiner needs no
-/// resolution. Two or more competing redefiners with no owner dominating
-/// every other is a typed `derivation-conflict` refusal naming every
-/// competing path — never an arbitrary pick. The winner gains one redefine
-/// fact citing its own edge; every other contender (the target itself, and
-/// every losing redefiner) gains its own edge's redefine fact and is marked
-/// hidden, retained in the view for provenance but not the declaration its
-/// `(owner, original)` key resolves to.
-///
-/// Also appends this contested target group's own `normalize.conflict-check`
-/// charge amount (`value-accounting.md:456`) to `conflict_charges`,
-/// charged later by `build` — `normalize.redefinition-check`'s own
-/// charge sequence is `build`'s own domain-package-wide pass, not this function's.
-/// `type_fact_counts` supplies `f(o)` for any owner in the domain package, not just
-/// `type_key` itself — `build` computes it
-/// only after every type's own phase 2/3 has run (see the module docs) so
-/// this is always a lookup, never a fresh walk.
+/// `value-accounting.md:456`: a group of `c >= 2` redefinitions of one
+/// target charges `Σ (c − 1) × f(o)` over the `c` redefining owners `o` --
+/// once per edge, repeating a shared owner's own `f(o)` for every edge it
+/// owns -- reachable or not (PR #228 round 2 review). A single redefiner has
+/// nothing to contest and owes no charge (FSL #145). `model-complete.md:231`:
+/// a reachable target derives one redefine fact on the redefining feature and
+/// one on the redefined feature per inherited edge, contested or not.
 fn plan_redefinitions(
-    index: &RecordIndex,
-    type_key: &DeclarationKey,
-    owners: &[&DeclarationKey],
+    at: usize,
+    reaching: &Reaching<'_>,
     store: &MemberStore<'_>,
-    accounting: &mut Phase4Accounting<'_, '_>,
-) -> TypeRedefinitions {
-    // FSL #195: every `normalize.conflict-check` charge and refusal this
-    // call exposes is tagged by `type_key`'s own *effective* identity, not
-    // its producer `DeclarationKey` — `build` populates `type_effective_ids`
-    // for every type before any `plan_redefinitions` call (see the module
-    // docs).
-    let owner_effective_id = accounting
-        .type_effective_ids
-        .get(type_key)
-        .cloned()
-        .expect("build populates type_effective_ids for every type before phase 4 runs");
-
-    // Every redefining member reachable at `type_key`, gathered flat (not
-    // yet grouped by target) and split by member kind, from each field's or
-    // operation's own inline `redefines` property (`model-complete.md`:159/
-    // 160/270/271).
-    // `normalize.redefinition-check` is charged by `build`'s package-wide
-    // pass over both kinds. These lists plan each type's facts, visibility,
-    // and any contested-target charge.
-    //
-    // Read from the index's redefiners grouped by owner, for the
-    // owners that reach `type_key` only, in the records' own order: the
-    // same edges, in the same order, as a scan of every record keeping those
-    // whose owner reaches `type_key`.
-    let mut reaching: Vec<(&DeclarationKey, Redefiner)> = owners
-        .iter()
-        .flat_map(|owner| {
-            index
-                .redefiners_of_owner(owner)
+    facts: &mut u64,
+    conflict_charges: &mut Vec<(usize, DeclIdx, u64)>,
+) {
+    *facts += length_amount(reaching.subsets.len());
+    for group in reaching.groups() {
+        let target = group[0].target;
+        if group.len() >= 2 {
+            let fact_total: u64 = group
                 .iter()
-                .map(move |redefiner| (*owner, *redefiner))
-        })
-        .collect();
-    reaching.sort_unstable_by_key(|(_, redefiner)| redefiner.record);
-    // `model-complete.md` phase 4: one subset fact on `(T, s)` per `subsets[]`
-    // entry of each field `s` whose owner is `T` or a supertype of `T`.
-    // Subsetting derives no replacement, so it is never contested and is
-    // priced whether or not the subsetted feature is reachable at `T`.
-    let mut subset_edges: Vec<SubsetEdge> = Vec::new();
-    for owner in owners {
-        for subsetter in index.subsetters_of_owner(owner) {
-            subset_edges.push(SubsetEdge {
-                subsetting: index.key(subsetter.member).clone(),
-                target: index.key(subsetter.target).clone(),
-            });
+                .map(|edge| length_amount(reaching.parents[edge.owner].len() + 1))
+                .sum();
+            conflict_charges.push((
+                at,
+                target,
+                fact_total.saturating_mul(length_amount(group.len() - 1)),
+            ));
         }
-    }
-    *accounting.phase4_fact_count += length_amount(subset_edges.len());
-    let mut all_edges: Vec<RedefinitionEdge> = Vec::new();
-    let mut operation_edges: Vec<RedefinitionEdge> = Vec::new();
-    for (owner, redefiner) in reaching {
-        let redefining = index.key(redefiner.member);
-        let redefines = index.key(redefiner.target);
-        let is_field = redefiner.is_field
-            && index.is_field_member(redefining)
-            && index.is_field_member(redefines);
-        let is_operation = !redefiner.is_field
-            && index.is_operation_member(redefining)
-            && index.is_operation_member(redefines);
-        if !is_field && !is_operation {
-            continue;
-        }
-        let edge = RedefinitionEdge {
-            owner: owner.clone(),
-            redefining: redefining.clone(),
-            target: redefines.clone(),
-            inherited: index.member_owner(redefines) != Some(owner)
-                && store.contains(owner, redefines),
-        };
-        if is_field {
-            all_edges.push(edge);
-        } else {
-            operation_edges.push(edge);
-        }
-    }
-
-    let mut groups: HashMap<DeclarationKey, Vec<RedefinitionEdge>> = HashMap::new();
-    for edge in all_edges {
-        groups.entry(edge.target.clone()).or_default().push(edge);
-    }
-
-    let mut target_keys: Vec<DeclarationKey> = groups.keys().cloned().collect();
-    target_keys.sort();
-
-    let mut field_groups = Vec::with_capacity(target_keys.len());
-    for target_key in target_keys {
-        let mut edges = groups.remove(&target_key).expect("just listed");
-        edges.sort_by(|a, b| {
-            a.owner
-                .cmp(&b.owner)
-                .then_with(|| a.redefining.cmp(&b.redefining))
-        });
         // An unreachable target has no member for a redefinition to resolve
-        // *to* (H1 finding, PR #228 round 2 review): it derives no fact, and
-        // `resolve_redefinitions` refuses every edge in its group.
-        let reachable =
-            store.contains(type_key, &target_key) && edges.iter().any(|edge| edge.inherited);
-        if edges.len() >= 2 {
-            // `value-accounting.md:456`: `work_units += Σ (c − 1) × f(o)`,
-            // summed over the `c` redefining owners `o` -- once per edge,
-            // repeating a shared owner's own `f(o)` for every edge it owns.
-            // It fires whenever `c >= 2`, reachable or not (PR #228 round 2
-            // review): the package still declared `c` redefinitions of this
-            // target. A single redefiner has nothing to contest and owes no
-            // charge (FSL #145).
-            push_conflict_charge(accounting, owner_effective_id.clone(), &target_key, &edges);
+        // *to* (H1 finding, PR #228 round 2 review): it derives no fact.
+        let inherited = group.iter().filter(|edge| edge.inherited).count();
+        if inherited > 0 && store.contains(at, target) {
+            *facts += 2 * length_amount(inherited);
         }
-        if reachable {
-            // `model-complete.md:231`: one redefine fact on the redefining
-            // feature and one on the redefined feature per edge, contested
-            // or not, winner or not.
-            *accounting.phase4_fact_count +=
-                2 * length_amount(edges.iter().filter(|edge| edge.inherited).count());
-        }
-        field_groups.push(TargetGroup {
-            target: target_key,
-            edges,
-            reachable,
-        });
-    }
-
-    let mut operation_groups_by_target: HashMap<DeclarationKey, Vec<RedefinitionEdge>> =
-        HashMap::new();
-    for edge in operation_edges {
-        operation_groups_by_target
-            .entry(edge.target.clone())
-            .or_default()
-            .push(edge);
-    }
-    let mut operation_target_keys: Vec<DeclarationKey> =
-        operation_groups_by_target.keys().cloned().collect();
-    operation_target_keys.sort();
-    let mut operation_groups = Vec::new();
-    for target_key in operation_target_keys {
-        let mut edges = operation_groups_by_target
-            .remove(&target_key)
-            .expect("just listed");
-        edges.sort_by(|a, b| {
-            a.owner
-                .cmp(&b.owner)
-                .then_with(|| a.redefining.cmp(&b.redefining))
-        });
-        let reachable =
-            store.contains(type_key, &target_key) && edges.iter().any(|edge| edge.inherited);
-        if reachable {
-            *accounting.phase4_fact_count +=
-                2 * length_amount(edges.iter().filter(|edge| edge.inherited).count());
-        }
-        if edges.len() >= 2 {
-            push_conflict_charge(accounting, owner_effective_id.clone(), &target_key, &edges);
-        }
-        operation_groups.push(TargetGroup {
-            target: target_key,
-            edges,
-            reachable,
-        });
-    }
-
-    TypeRedefinitions {
-        owner_effective_id,
-        field_groups,
-        operation_groups,
-        subset_edges,
     }
 }
 
-/// Appends one contested target group's `normalize.conflict-check` amount,
-/// `Σ (c − 1) × f(o)` (`value-accounting.md:456`), tagged with its charge
-/// order key `(owner effective type identity, target)`.
-fn push_conflict_charge(
-    accounting: &mut Phase4Accounting<'_, '_>,
-    owner_effective_id: EffectiveId,
-    target_key: &DeclarationKey,
-    edges: &[RedefinitionEdge],
-) {
-    let c = length_amount(edges.len());
-    let fact_total: u64 = edges
-        .iter()
-        .map(|edge| {
-            accounting
-                .type_fact_counts
-                .get(&edge.owner)
-                .copied()
-                .unwrap_or(0)
-        })
-        .sum();
-    accounting.conflict_charges.push((
-        owner_effective_id,
-        target_key.clone(),
-        fact_total.saturating_mul(c.saturating_sub(1)),
-    ));
-}
-
-/// One target group of one type: every redefining member reaching the type
-/// that redefines `target`, sorted by (owner, redefining member).
-struct TargetGroup {
-    target: DeclarationKey,
-    edges: Vec<RedefinitionEdge>,
-    /// Whether `target` is one of the type's effective members.
-    reachable: bool,
-}
-
-/// One type's phase-4 work, planned and priced by [`plan_redefinitions`]
-/// before any of it is charged, then resolved by [`resolve_redefinitions`]
-/// once every phase-4 charge is admitted.
-struct TypeRedefinitions {
-    owner_effective_id: EffectiveId,
-    /// Field target groups, ascending by target key.
-    field_groups: Vec<TargetGroup>,
-    /// Operation target groups, ascending by target key.
-    operation_groups: Vec<TargetGroup>,
-    /// Subsetting edges reaching the type, priced with the redefine facts.
-    subset_edges: Vec<SubsetEdge>,
-}
-
-/// One phase-4 derivation fact awaiting its position in the type's single
-/// phase-4 sequence.
-struct PendingFact {
-    member: DeclarationKey,
-    rule: RuleRef,
-    inputs: Vec<DeclarationKey>,
-}
-
-impl PendingFact {
-    /// `model-complete.md` phase-4 order: the effective member, then the
-    /// fact's inputs, then the rule identity's bytes, which puts
-    /// `redefine/v2` before `subset/v2`.
-    fn order(&self, other: &Self) -> std::cmp::Ordering {
-        let rank = |fact: &Self| u8::from(fact.rule == RULE_SUBSET);
-        self.member
-            .cmp(&other.member)
-            .then_with(|| self.inputs.iter().cmp(other.inputs.iter()))
-            .then_with(|| rank(self).cmp(&rank(other)))
-    }
-}
-
-/// Resolves one type's planned phase-4 work, once every phase-4 charge is
-/// admitted: each field group's dominance contest, its redefine
-/// facts and hidden members, and each operation group's facts and contest.
-/// Every refusal goes to `accounting.refusals`, ranked for charge order, and
-/// every remaining group is still resolved (see the module docs).
+/// Resolves the phase-4 work of the type at `at`, whose edges `reaching` has
+/// gathered, once every phase-4 charge is admitted: each target group's
+/// dominance contest, its redefine facts and hidden members, and the type's
+/// subset facts. A group whose owners none dominates has no winner, still
+/// derives both facts per edge (`model-complete.md:231`), and is refused once
+/// phase 4's charges finish (`value-accounting.md:481`). Every refusal goes to
+/// `refusals`, ranked for charge order, and every remaining group is still
+/// resolved (see the module docs).
+#[implements("FR-081-AC-3", "FR-081-AC-6")]
 fn resolve_redefinitions(
-    type_key: &DeclarationKey,
-    plan: TypeRedefinitions,
+    at: usize,
+    reaching: &Reaching<'_>,
+    types: &TypeNames<'_>,
     store: &mut MemberStore<'_>,
-    accounting: &mut Phase4Accounting<'_, '_>,
+    lineage: &mut Lineage<'_>,
+    refusals: &mut Vec<(Phase4Rank, ModelRefusal)>,
 ) {
-    let TypeRedefinitions {
-        owner_effective_id,
-        field_groups,
-        operation_groups,
-        subset_edges,
-    } = plan;
-    let mut pending: Vec<PendingFact> = Vec::new();
-    'targets: for group in field_groups {
-        let TargetGroup {
-            target: target_key,
-            edges,
-            reachable,
-        } = group;
-        if !reachable {
-            record_unreachable_redefinition_target(&target_key, &edges, accounting);
-            continue 'targets;
-        }
-        let (edges, invalid): (Vec<_>, Vec<_>) = edges.into_iter().partition(|edge| edge.inherited);
-        record_unreachable_redefinition_target(&target_key, &invalid, accounting);
-        // `Option<usize>`, not a bare `usize`: an ambiguous group (no edge
-        // dominates every other) has no winner at all, but still owes every
-        // charge below and still derives both facts per edge
-        // (`model-complete.md:231`) -- the ambiguity is reported as a
-        // refusal (`accounting.refusal`, below) once phase 4's own charges
-        // finish, per `value-accounting.md:481`'s "checking is exhaustive
-        // within a stage" (see the module docs), not by aborting this
-        // function early. `None` hides every edge and the target itself:
-        // harmless, since a build that ever sets `accounting.refusal`
-        // never returns `Completed` (see `build`). An unreachable
-        // target (`!reachable`, above) never reaches the hiding loop below
-        // at all -- it refuses and `continue`s instead.
-        let winner_index: Option<usize> = if edges.len() < 2 {
-            // A single redefiner has nothing to dominate: no ancestor
-            // closure is computed at all, and no `normalize.conflict-check`
-            // charge either (`value-accounting.md:456`'s own `c >= 2`
-            // condition; FSL #145): computing a closure regardless of
-            // `edges.len()` is what made a wide
-            // (128+ direct generalizations) but uncontested domain package wrongly
-            // refuse `conformance-depth`.
-            Some(0)
-        } else {
-            // `owner_ancestor_sets` already holds every owner in the domain package's
-            // own proper-ancestor set (FSL #145: derived once, build-wide,
-            // from phase 3's own `type_paths` rather than a fresh,
-            // separately bounded walk here); `resolve_redefinition_contest`'s
-            // own winner search and undominated-owner fallback each compare
-            // every edge's owner against every other edge's owner, but
-            // TC-196 R07's own documented shape — several redefining members
-            // sharing one contending owner — means distinct owners are
-            // frequently far fewer than edges, and the same owner recurs
-            // across many types and targets within one build; both are plain
-            // `O(1)` set lookups against the already-built map.
-            //
-            // `resolve_redefinition_contest` now returns its own
-            // `Phase4Rank` bundled with its refusal (M1 finding, PR #228
-            // round 2 review): the two `Err` shapes it builds -- a
-            // same-owner `RedefinitionTarget` on
-            // `normalize.redefinition-check` and a genuine
-            // `DerivationConflict` on `normalize.conflict-check`
-            // (`value-accounting.md:492`/`:493`) -- are ranked at the one
-            // place that already knows which of them it built, so this
-            // match has nothing left to re-derive.
-            match resolve_redefinition_contest(
-                &mut *accounting.lineage,
-                &owner_effective_id,
-                type_key,
-                &target_key,
-                &edges,
-            ) {
-                Ok(index) => Some(index),
-                Err((rank, refusal)) => {
-                    record_phase4_refusal(accounting, rank, refusal);
-                    None
-                }
-            }
+    let mut added: Vec<(DeclIdx, StoredFact)> = Vec::new();
+    for group in reaching.groups() {
+        let target = group[0].target;
+        let target_key = types.index.key(target);
+        let named = |edge: &Redefinition| RedefinitionEdge {
+            owner: types.keys[edge.owner].clone(),
+            redefining: types.index.key(edge.redefining).clone(),
         };
-
-        for (i, edge) in edges.iter().enumerate() {
-            let inputs = vec![edge.redefining.clone(), edge.target.clone()];
-            pending.push(PendingFact {
-                member: edge.redefining.clone(),
-                rule: RULE_REDEFINE,
-                inputs: inputs.clone(),
-            });
-            if winner_index != Some(i) {
-                store.hide(type_key, &edge.redefining);
-            }
-            pending.push(PendingFact {
-                member: target_key.clone(),
-                rule: RULE_REDEFINE,
-                inputs,
-            });
-        }
-        store.hide(type_key, &target_key);
-    }
-
-    // Reachable operation members keep both facts for every declared edge;
-    // only the winning redefiner stays visible. Every unreachable operation
-    // target refuses under the same per-owner rule as an unreachable field.
-    for TargetGroup {
-        target: target_key,
-        edges,
-        reachable,
-    } in operation_groups
-    {
+        let reachable = store.contains(at, target) && group.iter().any(|edge| edge.inherited);
+        let unreachable: Vec<RedefinitionEdge> = group
+            .iter()
+            .filter(|edge| !(reachable && edge.inherited))
+            .map(named)
+            .collect();
+        record_unreachable_redefinition_target(target_key, &unreachable, refusals);
         if !reachable {
-            record_unreachable_redefinition_target(&target_key, &edges, accounting);
             continue;
         }
-        let (edges, invalid): (Vec<_>, Vec<_>) = edges.into_iter().partition(|edge| edge.inherited);
-        record_unreachable_redefinition_target(&target_key, &invalid, accounting);
-        let winner_index = if edges.len() < 2 {
+        let inherited = || group.iter().filter(|edge| edge.inherited);
+        // A single redefiner has nothing to dominate: no ancestor closure is
+        // computed for it (FSL #145). The contenders are in (owner,
+        // redefining) order, the order `resolve_redefinition_contest` sorts
+        // by, so its winning position is the position in `inherited`.
+        let winner = if inherited().nth(1).is_none() {
             Some(0)
         } else {
+            let contenders: Vec<RedefinitionEdge> = inherited().map(named).collect();
             match resolve_redefinition_contest(
-                &mut *accounting.lineage,
-                &owner_effective_id,
-                type_key,
-                &target_key,
-                &edges,
+                lineage,
+                &types.ids[at],
+                &types.keys[at],
+                target_key,
+                &contenders,
             ) {
-                Ok(index) => Some(index),
-                Err((rank, refusal)) => {
-                    record_phase4_refusal(accounting, rank, refusal);
+                Ok(position) => Some(position),
+                Err(refusal) => {
+                    refusals.push(refusal);
                     None
                 }
             }
         };
-        for (index, edge) in edges.iter().enumerate() {
-            let inputs = vec![edge.redefining.clone(), edge.target.clone()];
-            pending.push(PendingFact {
-                member: edge.redefining.clone(),
-                rule: RULE_REDEFINE,
-                inputs: inputs.clone(),
-            });
-            if winner_index != Some(index) {
-                store.hide(type_key, &edge.redefining);
+        for (position, edge) in inherited().enumerate() {
+            let fact = StoredFact::Redefine {
+                redefining: edge.redefining,
+                target,
+            };
+            added.push((edge.redefining, fact));
+            if winner != Some(position) {
+                store.hide(at, edge.redefining);
             }
-            pending.push(PendingFact {
-                member: target_key.clone(),
-                rule: RULE_REDEFINE,
-                inputs,
-            });
+            added.push((target, fact));
         }
-        store.hide(type_key, &target_key);
+        store.hide(at, target);
     }
-
-    for edge in subset_edges {
-        pending.push(PendingFact {
-            member: edge.subsetting.clone(),
-            rule: RULE_SUBSET,
-            inputs: vec![edge.subsetting, edge.target],
-        });
+    for &(subsetting, target) in &reaching.subsets {
+        added.push((subsetting, StoredFact::Subset { subsetting, target }));
     }
     // One phase-4 sequence for the type: subset and redefine facts sorted
-    // together, so each member's derivation takes them in that order.
-    pending.sort_by(PendingFact::order);
-    for fact in pending {
-        // A phase-4 fact's member is an effective member of the type: its
-        // owner is the type or an ancestor, and phase 3 formed it.
-        let Some(slot) = store.slot_mut(type_key, &fact.member) else {
-            continue;
-        };
-        let ordinal = slot.preimage.derivation.len();
-        slot.preimage.derivation.push(Fact {
-            ordinal,
-            rule: fact.rule,
-            inputs: fact.inputs,
-            parent: None,
-        });
-    }
+    // together, so each member's derivation takes them in that order. A
+    // phase-4 fact's member is an effective member of the type: its owner is
+    // the type or an ancestor, and phase 3 formed it.
+    added.sort_unstable_by_key(|(member, fact)| (*member, fact.phase4_order()));
+    store.segments[at].append_facts(&added);
 }
 
 /// Record each original owner's unreachable redefinition claim once. Ranking
@@ -4084,7 +3756,7 @@ fn resolve_redefinitions(
 fn record_unreachable_redefinition_target(
     target_key: &DeclarationKey,
     edges: &[RedefinitionEdge],
-    accounting: &mut Phase4Accounting<'_, '_>,
+    refusals: &mut Vec<(Phase4Rank, ModelRefusal)>,
 ) {
     let mut owners: Vec<DeclarationKey> = edges.iter().map(|edge| edge.owner.clone()).collect();
     owners.sort();
@@ -4098,8 +3770,7 @@ fn record_unreachable_redefinition_target(
         redefiners.sort();
         let least = redefiners[0].clone();
         let redefiner_names: Vec<&str> = redefiners.iter().map(|key| key.node.as_str()).collect();
-        record_phase4_refusal(
-            accounting,
+        refusals.push((
             Phase4Rank::RedefinitionCheck(least),
             ModelRefusal {
                 code: Code::InvalidModelBinding,
@@ -4115,7 +3786,7 @@ fn record_unreachable_redefinition_target(
                     owner.node
                 ),
             },
-        );
+        ));
     }
 }
 
@@ -4452,12 +4123,12 @@ fn completed_view(
 ) -> EffectiveView {
     let type_fact_counts = body
         .declarations
-        .iter()
-        .filter(|entry| entry.preimage.owner_effective_type.is_none())
-        .map(|entry| {
+        .view()
+        .types()
+        .map(|declaration| {
             (
-                entry.preimage.original.clone(),
-                length_amount(entry.preimage.derivation.len()),
+                declaration.original().clone(),
+                length_amount(declaration.derivation().len()),
             )
         })
         .collect();
@@ -4494,9 +4165,12 @@ fn into_outcome(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use ix_trace_rs::trace;
+
+    use crate::model::key::{RULE_INHERIT, RULE_QUALIFY};
 
     use crate::model::domain_package::{
         AliasTypeRecord, ClauseRecord, FieldMemberRecord, Multiplicity, NamespaceRecord,
@@ -4647,7 +4321,7 @@ mod tests {
                 Vec::new(),
             ))),
             body: ViewBody {
-                declarations: vec![entry(2), entry(1)],
+                declarations: StoredDeclarations::Entries(vec![entry(2), entry(1)]),
                 types: Arc::default(),
                 universes: ObjectUniverses {
                     first: ObjectUniverse {
@@ -4667,7 +4341,11 @@ mod tests {
         assert_eq!(
             refusal.cause,
             ModelRefusalCause::UnsortedView {
-                at: view.declarations()[1].effective_id.clone(),
+                at: view
+                    .declarations()
+                    .get(1)
+                    .expect("two entries")
+                    .effective_id(),
             }
         );
         assert_eq!(refusal.code, Code::InvalidModelBinding);
@@ -4704,6 +4382,63 @@ mod tests {
         };
         assert!(!std::ptr::eq(borrowed.domain_package(), &*domain_package));
         assert_eq!(shared, borrowed);
+    }
+
+    /// Re-indexing a view over resolved member types moves key positions in
+    /// the new index. The view's declarations still read the keys they were
+    /// normalized with, and the same identities.
+    #[trace("FR-081-AC-1", "FSpec-TC-195")]
+    #[test]
+    fn resolving_source_member_types_leaves_every_original_and_identity() {
+        let package = package(vec![
+            object_type("model.A", &[]),
+            field("model.A.f", "model.A"),
+        ]);
+        let NormalizeOutcome::Completed(view) =
+            normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        else {
+            panic!("one type and one field normalize");
+        };
+        let read = |view: &EffectiveView| -> Vec<(DeclarationKey, EffectiveId)> {
+            view.declarations()
+                .iter()
+                .map(|declaration| (declaration.original().clone(), declaration.effective_id()))
+                .collect()
+        };
+        let before = read(&view);
+        assert_eq!(
+            before
+                .iter()
+                .map(|(original, _)| original.clone())
+                .collect::<Vec<_>>(),
+            [
+                DeclarationKey::fixture("model.A"),
+                DeclarationKey::fixture("model.A.f")
+            ]
+        );
+        // A key sorting before every key of the package, so every position
+        // after it moves.
+        let resolved = view.with_resolved_source_member_types(
+            &BTreeMap::from([(
+                DeclarationKey::fixture("model.A.f"),
+                (
+                    crate::model::domain_package::ValueTypeRef::Package(DeclarationKey::fixture(
+                        "model.0",
+                    )),
+                    crate::model::domain_package::Multiplicity {
+                        lower: 1,
+                        upper: Some(1),
+                        ordered: false,
+                        unique: true,
+                    },
+                ),
+            )]),
+            &BTreeMap::new(),
+            Vec::new(),
+            Arc::default(),
+        );
+        assert_ne!(resolved.domain_package(), view.domain_package());
+        assert_eq!(read(&resolved), before);
     }
 
     fn object_type(name: &str, supertypes: &[String]) -> DomainPackageRecord {
@@ -5354,7 +5089,7 @@ mod tests {
             NormalizeOutcome::Completed(view) => view
                 .declarations()
                 .iter()
-                .map(|entry| entry.preimage.derivation.len())
+                .map(|entry| entry.derivation().len())
                 .sum::<usize>(),
             other => panic!("the lattice completes within its facts, got {other:?}"),
         };
@@ -5399,17 +5134,17 @@ mod tests {
         let facts: usize = view
             .declarations()
             .iter()
-            .map(|entry| entry.preimage.derivation.len())
+            .map(|entry| entry.derivation().len())
             .sum();
         assert_eq!(facts, 2_661);
-        let by_id: HashMap<EffectiveId, &ViewEntry> = view
+        let by_id: HashMap<EffectiveId, ViewEntry> = view
             .declarations()
             .iter()
-            .map(|entry| (entry.effective_id.clone(), entry))
+            .map(|entry| (entry.effective_id(), entry.to_entry()))
             .collect();
         let root = DeclarationKey::fixture("model.C000");
         let mut inherited = 0;
-        for entry in view.declarations() {
+        for entry in view.declarations().to_vec() {
             let Some(owner) = entry.preimage.owner_effective_type.as_ref() else {
                 continue;
             };
@@ -5422,9 +5157,9 @@ mod tests {
                 panic!("an inherited member holds exactly one fact");
             };
             assert_eq!(fact.rule, RULE_INHERIT);
-            let parent = by_id[fact.parent.as_ref().expect("an inherit fact links")];
+            let parent = &by_id[fact.parent.as_ref().expect("an inherit fact links")];
             assert_eq!(parent.preimage.original, entry.preimage.original);
-            let parent_type = by_id[parent
+            let parent_type = &by_id[parent
                 .preimage
                 .owner_effective_type
                 .as_ref()

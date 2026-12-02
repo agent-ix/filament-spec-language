@@ -4,9 +4,9 @@
 //! TC-883 steps 5 and 6; FSpec FR-467 "Production").
 use std::collections::BTreeSet;
 
+use filament_semantic_value::selection::DefinitionRef;
 use filament_spec_language::complete::parse_with_extensions;
 use fsl_cst::{CompleteCause, CompleteCode, CompleteDiagnostic, Limits, ParsedSource, Production};
-use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority,
@@ -68,6 +68,7 @@ fn held(keywords: &[&str]) -> HeldExtensions {
 
 fn parse(held: &HeldExtensions, declarations: &str) -> ParsedSource {
     parse_with_extensions(
+        &filament_spec_language::complete::CompleteParser::new(),
         identity(),
         "unit.native",
         format!("{HEADER}{declarations}\n").as_bytes(),

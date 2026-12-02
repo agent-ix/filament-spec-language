@@ -80,9 +80,7 @@ mod orders_model {
     include!("../../../../fsl-semantics/tests/fixtures/orders_model.rs");
 }
 
-#[path = "../../../../fsl-semantics/tests/support/tc235_k2.rs"]
-#[allow(dead_code, reason = "the correspondence fixture uses a small subset")]
-mod correspondence_fixture;
+use super::tc235_k2 as correspondence_fixture;
 
 /// TC-1408 variant S-M: S with `model M = "test/orders";` selecting fixture
 /// D's package and the protocol `Sell`, whose roles and `over` name the model
@@ -90,6 +88,7 @@ mod correspondence_fixture;
 #[trace("FR-569-AC-6", "TC-1408")]
 #[test]
 fn fixture_s_m_emits_the_selected_and_source_object_routes() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "{HEADER}profile Pp = \"filament.protocol.finite-global/v1\";\n\
          model M = \"test/orders\";\n{S}\
@@ -103,6 +102,7 @@ fn fixture_s_m_emits_the_selected_and_source_object_routes() {
          }}\n"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:s-m"),
         "program.native",
         text.as_bytes(),
@@ -141,9 +141,78 @@ fn fixture_s_m_emits_the_selected_and_source_object_routes() {
     let wire = wire(&emission);
     source_object_node(&wire, "Order");
     source_object_node(&wire, "Sub");
+    // One correspondence node, for the selected model: the source model is no
+    // model selection and contributes none.
+    let correspondence: Vec<&Value> = nodes(&wire)
+        .iter()
+        .filter(|node| node["semantic_form"] == "model_correspondence")
+        .collect();
+    let [selected] = correspondence.as_slice() else {
+        panic!("one model correspondence node: {correspondence:?}");
+    };
+    let declarations: Vec<&str> = selected["body"]["members"]
+        .as_array()
+        .expect("the correspondence body has a compact member table")
+        .iter()
+        .filter_map(|member| member["value"].as_str())
+        .filter(|value| value.starts_with("ix://"))
+        .collect();
+    assert!(declarations.contains(&"ix://test/orders/Order"));
+    assert!(
+        declarations
+            .iter()
+            .all(|declaration| declaration.starts_with("ix://test/orders/")),
+        "only the selected model's declarations: {declarations:?}"
+    );
 }
 
 fn correspondence_fixture(diamond: bool) -> (Emission, Vec<u8>) {
+    correspondence_unit(
+        diamond,
+        "model M = \"test/orders\";\nfunction keep(): Boolean pure { true }\n",
+    )
+}
+
+/// A domain package of one scalar value type has no declaration in its view:
+/// such a view holds no text value, so its table is the integer type alone and
+/// its one member is the zero row count.
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
+#[test]
+fn a_selected_view_with_no_declaration_emits_a_one_entry_literal_type_table() {
+    let amount = correspondence_fixture::declaration(
+        "Amount",
+        "value_type",
+        json!({"scalar": "integer", "constraints": []}),
+    );
+    let value_types = json!({
+        "kind": {"module": correspondence_fixture::BUSINESS, "name": "value_type"},
+        "moduleVersion": "1.0.0",
+        "construct": {"identity": "none", "shape": "record", "members": {},
+            "meaning": fsl_semantics::model::intake::meaning::VALUE_TYPE},
+    });
+    let (emission, document) = unit_over_types(
+        vec![amount],
+        value_types,
+        "model M = \"test/orders\";\nfunction keep(): Boolean pure { true }\n",
+    );
+    let mut wire = wire(&emission);
+    assert_eq!(correspondence_literal_kinds(&wire), ["integer"]);
+    assert_eq!(
+        *correspondence_members_mut(&mut wire),
+        [json!({"type_ref": 0, "value": "0"})]
+    );
+    assert_eq!(read_correspondence(&emission, &document), []);
+}
+
+/// The unit of `declarations` emitted against the TC-195 domain package, and
+/// that package's document.
+fn correspondence_unit(diamond: bool, declarations: &str) -> (Emission, Vec<u8>) {
+    let (package, document) = checked_correspondence_unit(diamond, declarations);
+    let emission = emit_checked(&package).expect("the package emits");
+    (emission, document)
+}
+
+fn checked_correspondence_unit(diamond: bool, declarations: &str) -> (CheckedPackage, Vec<u8>) {
     use correspondence_fixture::{construct, declaration, domain_document, field, id};
 
     let mut types = vec![
@@ -205,10 +274,35 @@ fn correspondence_fixture(diamond: bool) -> (Emission, Vec<u8>) {
     .expect("the TC-195 domain package encodes");
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
         .expect("the TC-195 model package admits");
-    let text =
-        format!("{HEADER}model M = \"test/orders\";\nfunction keep(): Boolean pure {{ true }}\n");
+    let text = format!("{HEADER}{declarations}");
     let mut declarations = assemble_with_models(text.as_bytes(), &packages)
         .expect("the unit assembles against the TC-195 package");
+    let pending = declarations
+        .link_dispatch(Default::default())
+        .unwrap_or_else(|refusals| panic!("{refusals:?}"));
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
+    let package = CheckedPackage::link(graph);
+    (package, document)
+}
+
+/// Emit a selected model backed by an arbitrary domain-package view.
+fn unit_over_types(types: Vec<Value>, construct: Value, source: &str) -> (Emission, Vec<u8>) {
+    let document = crate::emit::tests::wire_bytes(&correspondence_fixture::domain_document(
+        types,
+        vec![construct],
+    ))
+    .expect("the domain package encodes");
+    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+        .expect("the model package admits");
+    let text = format!("{HEADER}{source}");
+    let mut declarations = assemble_with_models(text.as_bytes(), &packages)
+        .expect("the unit assembles against the model package");
     let pending = declarations
         .link_dispatch(Default::default())
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
@@ -224,7 +318,23 @@ fn correspondence_fixture(diamond: bool) -> (Emission, Vec<u8>) {
     (emission, document)
 }
 
-fn read_correspondence(
+#[trace("FSpec-FR-322-AC-553", "FR-400-AC-14")]
+#[test]
+fn model_correspondence_emission_is_byte_deterministic() {
+    let declarations = "model M = \"test/orders\";\nfunction keep(): Boolean pure { true }\n";
+    let (first_package, _) = checked_correspondence_unit(false, declarations);
+    let (second_package, _) = checked_correspondence_unit(false, declarations);
+    let first = emit_checked(&first_package).expect("the first package emits");
+    let second = emit_checked(&second_package).expect("the second package emits");
+
+    assert_eq!(
+        first.package().bytes(),
+        second.package().bytes(),
+        "repeated model-correspondence emission has identical canonical bytes"
+    );
+}
+
+pub(super) fn read_correspondence(
     emission: &Emission,
     document: &[u8],
 ) -> Vec<fsl_semantics::model::key::EffectiveDeclarationPreimage> {
@@ -274,11 +384,68 @@ fn correspondence_members_mut(wire: &mut Value) -> &mut Vec<Value> {
     node["body"]["members"].as_array_mut().unwrap()
 }
 
-fn literal_text(members: &[Value], at: usize) -> &str {
+fn correspondence_literal_kinds(wire: &Value) -> Vec<String> {
+    let nodes = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("semantic graph nodes");
+    let correspondence = nodes
+        .iter()
+        .find(|node| {
+            node["node_tag"] == "correspondence" && node["semantic_form"] == "model_correspondence"
+        })
+        .expect("the package emits a correspondence node");
+    correspondence["body"]["literal_types"]
+        .as_array()
+        .expect("literal type table")
+        .iter()
+        .map(|type_id| {
+            nodes
+                .iter()
+                .find(|node| node["node_id"] == *type_id)
+                .and_then(|node| node["semantic_form"].as_str())
+                .expect("literal type resolves to a scalar type")
+                .to_owned()
+        })
+        .collect()
+}
+
+fn assert_compact_correspondence_members(wire: &Value) {
+    let nodes = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("semantic graph nodes");
+    for node in nodes.iter().filter(|node| {
+        node["node_tag"] == "correspondence" && node["semantic_form"] == "model_correspondence"
+    }) {
+        let literal_types = node["body"]["literal_types"]
+            .as_array()
+            .expect("literal type table");
+        for member in node["body"]["members"]
+            .as_array()
+            .expect("model correspondence members")
+        {
+            let mut fields = member
+                .as_object()
+                .expect("member object")
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            fields.sort_unstable();
+            assert_eq!(fields, ["type_ref", "value"]);
+            let type_ref = member["type_ref"].as_u64().expect("type_ref is an integer");
+            assert!((type_ref as usize) < literal_types.len());
+        }
+    }
+}
+
+fn literal_text<'a>(members: &'a [Value], kinds: &[String], at: usize) -> &'a str {
+    let type_ref = members[at]["type_ref"].as_u64().expect("type reference") as usize;
+    assert_eq!(kinds[type_ref], "text", "text row at {at}");
     members[at]["value"].as_str().expect("text literal")
 }
 
-fn literal_usize(members: &[Value], at: usize) -> usize {
+fn literal_usize(members: &[Value], kinds: &[String], at: usize) -> usize {
+    let type_ref = members[at]["type_ref"].as_u64().expect("type reference") as usize;
+    assert_eq!(kinds[type_ref], "integer", "integer row at {at}");
     members[at]["value"]
         .as_str()
         .expect("integer literal uses its decimal spelling")
@@ -286,16 +453,16 @@ fn literal_usize(members: &[Value], at: usize) -> usize {
         .expect("integer literal is a non-negative count")
 }
 
-fn skip_effective_id(members: &[Value], at: &mut usize) {
-    match literal_text(members, *at) {
+fn skip_effective_id(members: &[Value], kinds: &[String], at: &mut usize) {
+    match literal_text(members, kinds, *at) {
         "none" => *at += 1,
         "some" => {
             let mut depth = 0;
-            while literal_text(members, *at) == "some" {
+            while literal_text(members, kinds, *at) == "some" {
                 depth += 1;
                 *at += 1;
             }
-            assert_eq!(literal_text(members, *at), "none");
+            assert_eq!(literal_text(members, kinds, *at), "none");
             *at += 1 + depth * 2;
         }
         marker => panic!("closed effective-id marker: {marker}"),
@@ -306,31 +473,31 @@ fn skip_declaration(at: &mut usize) {
     *at += 2;
 }
 
-fn find_first_derivation_ordinal(members: &[Value]) -> usize {
+fn find_first_derivation_ordinal(members: &[Value], kinds: &[String]) -> usize {
     let mut at = 1;
-    skip_effective_id(members, &mut at);
+    skip_effective_id(members, kinds, &mut at);
     skip_declaration(&mut at);
-    assert!(literal_usize(members, at) > 0);
+    assert!(literal_usize(members, kinds, at) > 0);
     at + 1
 }
 
-fn first_inherit_parent_key(members: &[Value]) -> (usize, usize) {
-    let row_count = literal_usize(members, 0);
+fn first_inherit_parent_key(members: &[Value], kinds: &[String]) -> (usize, usize) {
+    let row_count = literal_usize(members, kinds, 0);
     let mut at = 1;
     for _ in 0..row_count {
-        skip_effective_id(members, &mut at);
+        skip_effective_id(members, kinds, &mut at);
         skip_declaration(&mut at);
-        let fact_count = literal_usize(members, at);
+        let fact_count = literal_usize(members, kinds, at);
         at += 1;
         for _ in 0..fact_count {
             at += 1;
-            let rule = literal_text(members, at);
+            let rule = literal_text(members, kinds, at);
             at += 1;
-            let input_count = literal_usize(members, at);
+            let input_count = literal_usize(members, kinds, at);
             at += 1 + input_count * 2;
             let parent_start = at;
-            let has_parent = literal_text(members, at) == "some";
-            skip_effective_id(members, &mut at);
+            let has_parent = literal_text(members, kinds, at) == "some";
+            skip_effective_id(members, kinds, &mut at);
             if rule == "filament.model.normalize.inherit/v2" && has_parent {
                 let depth = members[parent_start..at]
                     .iter()
@@ -342,6 +509,57 @@ fn first_inherit_parent_key(members: &[Value]) -> (usize, usize) {
         }
     }
     panic!("N01 has an inherited parent link")
+}
+
+/// The member range of each preimage row of a correspondence body, after its
+/// leading row count.
+fn preimage_rows(members: &[Value], kinds: &[String]) -> Vec<std::ops::Range<usize>> {
+    let row_count = literal_usize(members, kinds, 0);
+    let mut at = 1;
+    let mut rows = Vec::with_capacity(row_count);
+    for _ in 0..row_count {
+        let start = at;
+        skip_effective_id(members, kinds, &mut at);
+        skip_declaration(&mut at);
+        let fact_count = literal_usize(members, kinds, at);
+        at += 1;
+        for _ in 0..fact_count {
+            at += 2;
+            let input_count = literal_usize(members, kinds, at);
+            at += 1 + input_count * 2;
+            skip_effective_id(members, kinds, &mut at);
+        }
+        rows.push(start..at);
+    }
+    assert_eq!(at, members.len(), "the rows cover the body");
+    rows
+}
+
+/// The reader's link check does not depend on row order: a body whose rows are
+/// in the reverse of the emitted order, so that every child precedes its
+/// parent, is admitted and reads as the same preimages.
+#[trace("FR-400-AC-14", "FR-081-AC-9", "FSpec-TC-195")]
+#[test]
+fn tc195_reader_admits_correspondence_rows_in_any_order() {
+    let (emission, document) = correspondence_fixture(true);
+    let expected = read_correspondence(&emission, &document);
+    let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
+    let members = correspondence_members_mut(&mut edited);
+    let rows = preimage_rows(members, &kinds);
+    assert!(rows.len() > 1, "there is an order to change");
+    let mut permuted = vec![members[0].clone()];
+    for row in rows.iter().rev() {
+        permuted.extend_from_slice(&members[row.clone()]);
+    }
+    assert_ne!(permuted, *members);
+    *members = permuted;
+
+    let Read::Verified { package, .. } = read_mutated_correspondence(&edited, &document, &emission)
+    else {
+        panic!("a correspondence with its rows reordered is admitted");
+    };
+    assert_eq!(package.model_correspondence(), expected);
 }
 
 fn effective_id_json(identity: &filament_exact::EffectiveId) -> Value {
@@ -367,10 +585,11 @@ fn preimages_for_original<'a>(
         .collect()
 }
 
-#[trace("FR-400-AC-14", "FSpec-TC-195")]
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
 #[test]
 fn tc195_n01_checked_package_reader_exposes_structural_preimages() {
     let (emission, document) = correspondence_fixture(false);
+    assert_compact_correspondence_members(&wire(&emission));
     let rows = read_correspondence(&emission, &document);
     let a_rows = preimages_for_original(&rows, "ix://test/orders/A");
     let [a] = a_rows.as_slice() else {
@@ -514,13 +733,150 @@ fn tc195_n02_checked_package_reader_retains_one_diamond_member_with_direct_links
     );
 }
 
+/// Each row's `(owner original node, original node)`, sorted, repeats kept.
+/// Every original is the TC-195 package's.
+fn identity_nodes(
+    rows: &[fsl_semantics::model::key::EffectiveDeclarationPreimage],
+) -> Vec<(Option<String>, String)> {
+    let mut nodes: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            assert_eq!(row.original.package, "test/orders");
+            (
+                row.owner_effective_type
+                    .as_ref()
+                    .map(|owner| owner.original().node().to_owned()),
+                row.original.node.clone(),
+            )
+        })
+        .collect();
+    nodes.sort();
+    nodes
+}
+
+/// The effective declarations of the TC-195 N01 chain: types `A` and `B`,
+/// `A`'s two fields, and `B`'s two inherited fields and own field.
+fn n01_identity_nodes() -> Vec<(Option<String>, String)> {
+    [
+        (None, "A"),
+        (None, "B"),
+        (Some("A"), "A/id"),
+        (Some("A"), "A/x"),
+        (Some("B"), "A/id"),
+        (Some("B"), "A/x"),
+        (Some("B"), "B/bid"),
+    ]
+    .into_iter()
+    .map(|(owner, node)| {
+        (
+            owner.map(|owner| format!("ix://test/orders/{owner}")),
+            format!("ix://test/orders/{node}"),
+        )
+    })
+    .collect()
+}
+
+#[trace("FR-400-AC-14", "FSpec-TC-195")]
+#[test]
+fn a_source_object_package_reads_back_only_the_selected_models_rows() {
+    const WIDGET: &str = "object Widget { ready: Boolean; population widgets; }\n";
+    let (mixed, document) =
+        correspondence_unit(false, &format!("model M = \"test/orders\";\n{WIDGET}"));
+    source_object_node(&wire(&mixed), "Widget");
+    let mixed_wire = wire(&mixed);
+    let model_correspondence = nodes(&mixed_wire)
+        .iter()
+        .find(|node| node["semantic_form"] == "model_correspondence")
+        .expect("the selected model emits a correspondence node");
+    assert_eq!(model_correspondence["body"]["term"], "model_correspondence");
+    assert_eq!(
+        model_correspondence["body"]["literal_types"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(model_correspondence["body"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|member| member["type_ref"].is_u64() && member["value"].is_string()));
+    assert_eq!(
+        identity_nodes(&read_correspondence(&mixed, &document)),
+        n01_identity_nodes()
+    );
+
+    let (source_only, _) = correspondence_unit(false, WIDGET);
+    source_object_node(&wire(&source_only), "Widget");
+    let read = crate::checked_v2::read_checked_package_v2(
+        source_only.package().bytes(),
+        library(),
+        crate::checked_v2::V2ReadLimits::fixture(),
+        source_only.evidence(),
+    )
+    .expect("the source-only package reads");
+    assert_eq!(read.into_value().package.model_correspondence(), []);
+}
+
+#[trace("FR-400-AC-14", "FSpec-TC-195")]
+#[test]
+fn two_aliases_of_one_package_read_back_each_row_once() {
+    let (emission, document) = correspondence_unit(
+        false,
+        "model M = \"test/orders\";\nmodel N = \"test/orders\";\n\
+         function keep(): Boolean pure { true }\n",
+    );
+    assert_eq!(
+        identity_nodes(&read_correspondence(&emission, &document)),
+        n01_identity_nodes()
+    );
+}
+
+/// A view under an alias with no `model_root` is not the source model's, so
+/// emission refuses it rather than leaving its declarations out.
+#[test]
+fn a_selected_view_without_a_model_root_refuses() {
+    let emit = |rootless: bool| {
+        let packages =
+            fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let text = format!("{HEADER}function keep(): Boolean pure {{ true }}\n");
+        let mut declarations =
+            assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
+        let pending = declarations
+            .link_dispatch(Default::default())
+            .unwrap_or_else(|refusals| panic!("{refusals:?}"));
+        if rootless {
+            let fsl_semantics::model::normalize::NormalizeOutcome::Completed(view) =
+                fsl_semantics::model::normalize::normalize(
+                    &orders_model::model_package(false),
+                    fsl_semantics::model::accounting::ModelNormalizationLimits::UNLIMITED,
+                )
+            else {
+                panic!("fixture D normalizes");
+            };
+            declarations.selected_views.insert("Ghost".to_owned(), view);
+        }
+        let graph = declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            )
+            .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
+        emit_checked(&CheckedPackage::link(graph)).map(|_| ())
+    };
+    assert!(matches!(emit(false), Ok(())));
+    assert!(matches!(emit(true), Err(EmitRefusal::SourceMapInvariant)));
+}
+
 #[trace("FR-400-AC-14", "FSpec-TC-195")]
 #[test]
 fn tc195_reader_refuses_a_malformed_derivation_ordinal() {
     let (emission, document) = correspondence_fixture(false);
     let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
     let members = correspondence_members_mut(&mut edited);
-    let ordinal = find_first_derivation_ordinal(members);
+    let ordinal = find_first_derivation_ordinal(members, &kinds);
     members[ordinal]["value"] = json!("7");
 
     assert_eq!(
@@ -535,13 +891,72 @@ fn tc195_reader_refuses_a_malformed_derivation_ordinal() {
     );
 }
 
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
+#[test]
+fn tc195_reader_refuses_the_legacy_repeated_type_literal_body() {
+    let (emission, document) = correspondence_fixture(false);
+    let mut edited = wire(&emission);
+    let node = edited["semantic_graph"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| {
+            node["node_tag"] == "correspondence" && node["semantic_form"] == "model_correspondence"
+        })
+        .expect("the package emits a model-correspondence node");
+    let integer_type = node["body"]["literal_types"][0].clone();
+    node["body"] = json!({
+        "term": "aggregate",
+        "members": [{
+            "term": "literal",
+            "type": integer_type,
+            "value": "0",
+            "value_kind": "integer",
+        }],
+    });
+
+    assert!(
+        matches!(
+            read_mutated_correspondence(&edited, &document, &emission),
+            Read::Refused(_)
+        ),
+        "the strict reader rejects the pre-FR-322-AC-553 repeated-type body"
+    );
+}
+
+/// A decimal spelling is a valid Text value too, so IR admits the moved
+/// member: only FSL's preimage grammar, which reads an integer there, refuses.
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
+#[test]
+fn tc195_reader_refuses_an_integer_member_retyped_as_text() {
+    let (emission, document) = correspondence_fixture(false);
+    let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
+    assert_eq!(kinds, ["integer", "text"]);
+    let members = correspondence_members_mut(&mut edited);
+    let ordinal = find_first_derivation_ordinal(members, &kinds);
+    members[ordinal]["type_ref"] = json!(1);
+
+    assert_eq!(
+        read_mutated_correspondence(&edited, &document, &emission),
+        Read::Refused(crate::checked_v2::V2ReadRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "I2",
+                "admitted-model-correspondence-has-closed-preimage-shape",
+            ),
+        )),
+        "a text member where the preimage grammar reads an integer is refused",
+    );
+}
+
 #[trace("FR-400-AC-14", "FR-081-AC-9", "FSpec-TC-195")]
 #[test]
 fn tc195_reader_refuses_an_inherit_parent_with_the_wrong_original() {
     let (emission, document) = correspondence_fixture(false);
     let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
     let members = correspondence_members_mut(&mut edited);
-    let (package, node) = first_inherit_parent_key(members);
+    let (package, node) = first_inherit_parent_key(members, &kinds);
     members[package]["value"] = json!("test/orders");
     members[node]["value"] = json!("ix://test/orders/not-the-parent");
 
@@ -593,7 +1008,7 @@ fn fixture_e_s_checks_and_emits_object_node() {
 // back through FSL's I2 reader, and the owner forms that read refuses.
 
 /// Fixture S checked and linked, ready for S4.
-fn fixture_s_package() -> CheckedPackage {
+pub(in crate::emit) fn fixture_s_package() -> CheckedPackage {
     let text = format!("{HEADER}{S}");
     let packages =
         fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
@@ -826,11 +1241,9 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
         .collect()
     );
     assert_eq!(member["admitted_name"], "point");
-    assert!(
-        member["original_member_identity"]
-            .as_str()
-            .is_some_and(|identity| !identity.is_empty())
-    );
+    assert!(member["original_member_identity"]
+        .as_str()
+        .is_some_and(|identity| !identity.is_empty()));
     assert_eq!(member["presence"], "required");
     assert!(member["type_node"].is_object());
     assert!(member["value_type"].is_object());
@@ -847,11 +1260,10 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
     assert_eq!(read, rows);
     assert_eq!(read.to_bytes(&package).unwrap(), bytes);
     assert_eq!(read.source_objects().len(), 1);
-    assert!(
-        read.source_objects()
-            .iter()
-            .any(|row| row.source_identity.as_ref() == "Order")
-    );
+    assert!(read
+        .source_objects()
+        .iter()
+        .any(|row| row.source_identity.as_ref() == "Order"));
     assert_eq!(
         read.source_object_operations(),
         emission.source_object_operations()
@@ -1055,10 +1467,12 @@ fn source_object_rows_carry_their_own_operations_and_query_flag() {
 #[trace("FR-569-AC-16", "TC-1408")]
 #[test]
 fn fixture_d_emission_has_no_source_object_operations() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "{HEADER}model M = \"test/orders\";\nfunction f using P (x: Boolean): Boolean pure {{ x }}\n"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:d"),
         "program.native",
         text.as_bytes(),
@@ -1162,8 +1576,10 @@ fn source_object_node_identity_tracks_only_the_object_declaration_identity() {
 #[trace("FR-569-AC-7", "TC-1408")]
 #[test]
 fn source_object_node_identity_differs_from_selected_model_node_identity() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let emit_with_model = |text: String| {
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("agent-ix", "test:s-m-identity"),
             "program.native",
             text.as_bytes(),
@@ -1563,8 +1979,8 @@ fn a_source_selection_key_reads_back_and_a_foreign_spelling_refuses() {
         .expect("the `Order` table");
     for (member, value) in [("node", json!("Order")), ("package", json!("other/unit"))] {
         let mut edited = wire.clone();
-        edited["checked_term_data"]["dispatch_tables"][table]["candidates"][0]["selection_key"]["original"]
-            [member] = value;
+        edited["checked_term_data"]["dispatch_tables"][table]["candidates"][0]["selection_key"]
+            ["original"][member] = value;
         assert_eq!(
             refused(&edited),
             (
@@ -1796,13 +2212,11 @@ fn source_operations_carry_operation_body_rows() {
         ]
     );
     let identity = owner_identity(&wire, "Order");
-    assert!(
-        wire["operation_bodies"]
-            .as_array()
-            .expect("rows")
-            .iter()
-            .all(|row| row["document"] == json!(identity))
-    );
+    assert!(wire["operation_bodies"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .all(|row| row["document"] == json!(identity)));
 }
 
 #[trace("FR-997-AC-2", "TC-2821", "FSpec-FR-790-AC-2", "FSpec-TC-1920")]
@@ -1900,6 +2314,7 @@ fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
         )
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("S4 emits the unit");
+    assert_published_checked_package_schema(emission.package().bytes());
     let wire = wire(&emission);
     let package = strict_read(emission.package().bytes(), &wire);
     let rows = emission
@@ -1910,6 +2325,32 @@ fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
         .expect("source identity rows join");
     let bytes = rows.to_bytes(&package).expect("identity rows encode");
     (wire, package, bytes)
+}
+
+/// The published checked-package-v2 schema admits raw writer output.
+fn assert_published_checked_package_schema(bytes: &[u8]) {
+    let package_schema: serde_json::Value = serde_json::from_slice(
+        filament_specification::published_file("proposals/checked-package-v2/schema.json")
+            .expect("the published checked-package-v2 schema exists"),
+    )
+    .expect("the published checked-package-v2 schema is JSON");
+    let schema = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&package_schema)
+        .expect("the published checked-package-v2 schema compiles");
+    let package_wire: serde_json::Value =
+        serde_json::from_slice(bytes).expect("the checked package is JSON");
+    if let Err(errors) = schema.validate(&package_wire) {
+        let errors = errors
+            .map(|error| {
+                format!(
+                    "{} at {}: {}",
+                    error.schema_path, error.instance_path, error
+                )
+            })
+            .collect::<Vec<_>>();
+        panic!("raw package emission violates the published schema: {errors:?}");
+    };
 }
 
 /// The strict read of `bytes`, which must admit them with no identity row.
@@ -2208,37 +2649,121 @@ fn a_source_tuple_and_union_clock_place_keep_the_source_spelling() {
     }
 }
 
-/// FSpec FR-322 item 5 (QSL-2726): a source operation whose only precondition
-/// is one term still declares its own effective-precondition clause function
-/// `[O, op, "effective_precondition"]`.
-#[trace("TC-1408")]
+/// The id of the one node declared `name`.
+fn declared_node(wire: &Value, name: &[&str]) -> Value {
+    let [node] = &nodes(wire)
+        .iter()
+        .filter(|node| node["declaration"]["qualified_name"] == json!(name))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one node declared {name:?}: {wire}");
+    };
+    node["node_id"].clone()
+}
+
+/// FSpec FR-322 "Clause functions" item 5: a source candidate whose operation
+/// has one authored `pre` names its own effective-precondition function, a node
+/// distinct from that clause's authored function.
+#[trace("TC-1408", "FR-569-AC-6", "FSpec-FR-322-AC-544")]
 #[test]
 fn a_source_operation_declares_its_effective_precondition_function() {
-    let text = format!("{HEADER}{S}");
+    let emission = emit_checked(&fixture_s_package()).expect("S4 emits fixture S");
+    let wire = wire(&emission);
+    let authored = declared_node(&wire, &["Order", "measure", "precondition", "Qs"]);
+    let effective = declared_node(&wire, &["Order", "measure", "effective_precondition"]);
+    assert_ne!(effective, authored);
+    let candidates = order_candidates(&wire);
+    let candidate_with = |body: &[&str]| {
+        let body = declared_node(&wire, body);
+        candidates
+            .iter()
+            .find(|candidate| candidate["operation_body"] == body)
+            .unwrap_or_else(|| panic!("a candidate with that body: {candidates:?}"))
+    };
+    let order = candidate_with(&["Order", "measure", "body"]);
+    assert_eq!(order["effective_precondition"], effective);
+    assert_ne!(order["effective_precondition"], authored);
+    // `Sub.measure` declares no `pre`.
+    let sub = candidate_with(&["Sub", "measure", "body"]);
+    assert_eq!(sub["effective_precondition"], Value::Null);
+}
+
+/// FR-569: each source clause function has one `declaration` occurrence, at the
+/// declaration it is declared by: an authored precondition at its `pre`, a body
+/// at its `body`, an effective precondition at the candidate's `operation`
+/// member. `T` is the body of an operation no call dispatches.
+#[trace("TC-1408", "FR-569-AC-6")]
+#[test]
+fn a_source_clause_function_is_located_at_the_declaration_it_is_declared_by() {
+    let text = format!(
+        "{HEADER}{S}pre Qs2 using P on Sub::measure {{ self.total >= 1 }}\n\
+         body T using P on Order::tally() {{ 3 }}\n"
+    );
     let packages =
         fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let mut declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
-    declarations
+    let pending = declarations
         .link_dispatch(Default::default())
-        .expect("dispatch links");
+        .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let graph = declarations
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
-        .unwrap_or_else(|refusals| panic!("{refusals:?}"));
-    let package = CheckedPackage::link(graph);
-    let emission = emit_checked(&package).expect("S4 emits the source model");
-    let wire = wire(&emission);
-    let named = nodes(&wire).iter().any(|node| {
-        node["declaration"]["qualified_name"]
-            == json!(["Order", "measure", "effective_precondition"])
-    });
+        .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
+    let emission = emit_checked(&CheckedPackage::link(graph)).expect("S4 emits S-R");
     assert!(
-        named,
-        "an effective_precondition function of Order::measure"
+        matches!(read_back(&emission), Read::Verified { .. }),
+        "the strict reader admits the package"
+    );
+    let wire = wire(&emission);
+    let occurrence = |name: &[&str]| -> &str {
+        let node = declared_node(&wire, name);
+        let [row] = &wire["source_map"]
+            .as_array()
+            .expect("a source map")
+            .iter()
+            .filter(|row| row["node_id"] == node)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one occurrence of {name:?}");
+        };
+        assert_eq!(row["role"], "declaration", "{name:?}");
+        let [region] = &row["regions"].as_array().expect("regions")[..] else {
+            panic!("one region of {name:?}: {row}");
+        };
+        let at = |end: &str| usize::try_from(region[end].as_u64().unwrap()).unwrap();
+        &text[at("start")..at("end")]
+    };
+    assert_eq!(
+        occurrence(&["Order", "measure", "precondition", "Qs"]),
+        "pre Qs using P on Order::measure { self.total >= 0 }"
+    );
+    assert_eq!(
+        occurrence(&["Sub", "measure", "precondition", "Qs2"]),
+        "pre Qs2 using P on Sub::measure { self.total >= 1 }"
+    );
+    assert_eq!(
+        occurrence(&["Order", "measure", "body"]),
+        "body C using P on Order::measure(n) { n }"
+    );
+    assert_eq!(
+        occurrence(&["Sub", "measure", "body"]),
+        "body B using P on Sub::measure(m) { m }"
+    );
+    assert_eq!(
+        occurrence(&["Order", "tally", "body"]),
+        "body T using P on Order::tally() { 3 }"
+    );
+    assert_eq!(
+        occurrence(&["Order", "measure", "effective_precondition"]),
+        "operation measure(n: Integer): Integer;"
+    );
+    assert_eq!(
+        occurrence(&["Sub", "measure", "effective_precondition"]),
+        "operation measure(m: Integer): Integer redefines Order::measure;"
     );
 }
 
@@ -2406,7 +2931,19 @@ fn fixture_s_regions_and_rows_follow_the_owner_walk_numbering() {
         }
     }
     assert!(checked > 0, "some record's use has a body-location row");
-    let mut inside = 0;
+    // An effective precondition is declared at its `operation` member
+    // (FR-569) and its body is read from the `pre` clauses (FR-096), so its
+    // uses lie outside its declaration region.
+    let is_effective = |function: &CheckedNodeId| {
+        admitted.resolved_graph().nodes.iter().any(|node| {
+            node.node_id == *function
+                && node.declaration.as_ref().is_some_and(|declared| {
+                    declared.qualified_name.last().map(AsRef::as_ref)
+                        == Some("effective_precondition")
+                })
+        })
+    };
+    let (mut inside, mut outside) = (0, 0);
     for row in &data.body_locations {
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &row.location.origin;
         let Some(declaration) = admitted
@@ -2418,6 +2955,14 @@ fn fixture_s_regions_and_rows_follow_the_owner_walk_numbering() {
         };
         let (start, end) = region(&row.application, Role::Expression, row.occurrence.ordinal);
         let declared = &declaration.regions[0];
+        if is_effective(function) {
+            assert!(
+                end <= declared.start || declared.end <= start,
+                "an effective precondition's use is at its `pre`: {row:?}"
+            );
+            outside += 1;
+            continue;
+        }
         assert!(
             declared.start <= start && end <= declared.end,
             "a body-location row's occurrence is a use in the function it names: {row:?}"
@@ -2427,5 +2972,9 @@ fn fixture_s_regions_and_rows_follow_the_owner_walk_numbering() {
     assert!(
         inside > 0,
         "fixture S has body-location rows of declared functions"
+    );
+    assert!(
+        outside > 0,
+        "fixture S has body-location rows of an effective precondition"
     );
 }

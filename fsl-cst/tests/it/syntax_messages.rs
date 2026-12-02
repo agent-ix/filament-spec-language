@@ -8,7 +8,9 @@ const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
 
 fn messages(text: &str) -> Vec<String> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "test:qsl-2198-syntax-messages"),
         "messages.native",
         text.as_bytes(),
@@ -80,7 +82,7 @@ fn expression_start_does_not_advertise_decimal_literal() {
     );
 }
 
-#[trace("TC-2198", "FR-762-AC-4")]
+#[trace("TC-2198", "FR-397-AC-11", "FR-091-AC-49")]
 #[test]
 fn uppercase_hex_reports_the_lowercase_digit_rule() {
     let output = messages(&format!(
@@ -90,6 +92,10 @@ fn uppercase_hex_reports_the_lowercase_digit_rule() {
         output
             .iter()
             .any(|message| message == "expected a lowercase hex digit"),
+        "{output:?}"
+    );
+    assert!(
+        output.iter().all(|message| !message.contains("malformed")),
         "{output:?}"
     );
 }

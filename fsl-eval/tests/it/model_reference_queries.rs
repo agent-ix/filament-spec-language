@@ -17,8 +17,11 @@
 //! the object type's `EffectiveId` exactly as `crate::value::model_query`
 //! does (ADR-013 §8 OQ-C ruling).
 
+use std::sync::Arc;
+
 use filament_checked::key::DeclarationKey;
-use filament_eval::{CallFailure, Evaluation};
+use filament_checked::model::domain_package::DomainPackageRef;
+use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice, SessionLimits};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::NodeKey;
 use filament_exact::{
@@ -39,18 +42,20 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
+use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, SuppliedBackends};
 use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation, QualifiedName};
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration, TypeForm};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    AdmittedModel, CheckCause, CheckRefusal, CheckedExpression, PackageDeclarations,
+    AdmittedModel, CheckCause, CheckedExpression, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, OperationEffect, PopulationRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    OperationEffect, PopulationRecord, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -80,6 +85,146 @@ const SCALAR_UNLIMITED: ScalarLimits = ScalarLimits {
     work_units: u64::MAX,
     result_units: u64::MAX,
 };
+
+/// TC-1121 FR-403-AC-5: evaluate the recorded three-member population through
+/// the explicit no_std entry using fsl-eval's ObjectEnvironment implementation.
+pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluation, CallFailure> {
+    let scenario = descending_population_scenario();
+    let package = package_with_instances_function(&scenario);
+    let limits = ExecuteLimits {
+        accounting: SCALAR_UNLIMITED,
+        prepare: fsl_eval::execution::PrepareLimits::default(),
+        session: SessionLimits::default(),
+    };
+    let mut final_result = None;
+    for iteration in 0..10 {
+        let actual_log = fsl_semantics::model::object_environment::ReadLog::default();
+        let request = ExecuteRequest {
+            selection: ExecuteSelection::Function {
+                name: QualifiedName::unqualified("F").expect("function name"),
+                arguments: vec![Value::Population(scenario.binding.population_id())],
+                environment: population_environment(&scenario).with_read_log(actual_log.clone()),
+            },
+            backend: ExecutionBackendChoice::Interpreter,
+        };
+        let cancel = filament_exact::Cancel::new();
+        let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+            filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+            cancel.clone(),
+        )
+        .expect("supplied run initializes");
+        let actual = fsl_eval::execution::execute(
+            &package,
+            &request,
+            &SuppliedBackends::default(),
+            &limits,
+            &mut run,
+            &cancel,
+        )?;
+        let expected_order = vec![
+            object_reference(&scenario.universe, &scenario.a, "a1"),
+            object_reference(&scenario.universe, &scenario.a, "a2"),
+            object_reference(&scenario.universe, &scenario.b, "b1"),
+        ];
+        let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &actual.outcome else {
+            panic!(
+                "allInstances no_std result is not complete: {:?}",
+                actual.outcome
+            );
+        };
+        assert_eq!(
+            reference_elements(value),
+            expected_order,
+            "descending population input is returned in canonical reference order"
+        );
+        let expected_log = fsl_semantics::model::object_environment::ReadLog::default();
+        let expected = package
+            .call(
+                &QualifiedName::unqualified("F").expect("function name"),
+                vec![Value::Population(scenario.binding.population_id())],
+                &population_environment(&scenario).with_read_log(expected_log.clone()),
+                &mut Meter::new(SCALAR_UNLIMITED),
+            )
+            .expect("the reference allInstances call runs");
+        assert_eq!(
+            format!("{actual:?}"),
+            format!("{expected:?}"),
+            "no_std/reference allInstances mismatch on run {iteration}"
+        );
+        assert_eq!(
+            actual_log.reads(),
+            expected_log.reads(),
+            "no_std/reference ReadLog mismatch on run {iteration}"
+        );
+        final_result = Some(actual);
+    }
+    Ok(final_result.expect("ten no_std/reference runs"))
+}
+
+fn descending_population_scenario() -> Scenario {
+    let domain_package = fixture_f1();
+    let view = view_of(&domain_package);
+    let universe = view
+        .object_universe()
+        .identity()
+        .expect("the universe has an identity");
+    let a = type_id(&view, "model.A");
+    let b = type_id(&view, "model.B");
+    let document = PopulationDocument {
+        model_identity: "test/orders".to_owned(),
+        members: vec![
+            member("b1", "model.B"),
+            member("a2", "model.A"),
+            member("a1", "model.A"),
+        ],
+    };
+    let binding = admitted_binding(&view, &document);
+    let model = AdmittedModel::new(&domain_package, &view).unwrap();
+    Scenario {
+        universe,
+        a,
+        b,
+        binding,
+        model,
+    }
+}
+
+/// TC-1121 FR-403-AC-6: an unrecorded population is refused at argument
+/// admission by the no_std evaluator's closure-only environment.
+pub(super) fn no_std_unrecorded_population_is_wrong_value_kind() -> Result<(), CallFailure> {
+    let scenario = scenario();
+    let package = package_with_function(&scenario);
+    let request = ExecuteRequest {
+        selection: ExecuteSelection::Function {
+            name: QualifiedName::unqualified("F").expect("function name"),
+            arguments: vec![Value::Population(scenario.binding.population_id())],
+            environment: ObjectEnvironment::default(),
+        },
+        backend: ExecutionBackendChoice::Interpreter,
+    };
+    let limits = ExecuteLimits {
+        accounting: SCALAR_UNLIMITED,
+        prepare: fsl_eval::execution::PrepareLimits::default(),
+        session: SessionLimits::default(),
+    };
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        filament_exact::Cancel::new(),
+    )
+    .expect("supplied run initializes");
+    match fsl_eval::execution::execute(
+        &package,
+        &request,
+        &SuppliedBackends::default(),
+        &limits,
+        &mut run,
+        &filament_exact::Cancel::new(),
+    ) {
+        Err(CallFailure::Input(InputRefusal::WrongValueKind { parameter: 0 })) => Ok(()),
+        Err(error) => Err(error),
+        Ok(evaluation) => panic!("unrecorded population was accepted: {evaluation:?}"),
+    }
+}
 
 fn object_type(identity: &str, supertypes: Vec<&str>) -> DomainPackageRecord {
     DomainPackageRecord::ObjectType(ObjectTypeRecord {
@@ -406,7 +551,7 @@ fn package(scenario: &Scenario) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types(scenario);
         declarations.models = vec![scenario.model.clone()];
@@ -441,7 +586,7 @@ fn package_with_size_function(scenario: &Scenario, maximum: u64) -> CheckedPacka
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types(scenario);
         declarations.models = vec![scenario.model.clone()];
@@ -482,7 +627,7 @@ fn package_with_collection_function(scenario: &Scenario) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types(scenario);
         declarations.models = vec![scenario.model.clone()];
@@ -497,6 +642,39 @@ fn package_with_collection_function(scenario: &Scenario) -> CheckedPackage {
             crate::support::type_form::type_form(&ValueType::Integer),
             None,
             Expression::size(Expression::name("elements".to_owned()), None),
+        )];
+        declarations
+    }
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .unwrap();
+    CheckedPackage::link(graph)
+}
+
+fn package_with_instances_function(scenario: &Scenario) -> CheckedPackage {
+    let graph = {
+        let mut declarations = PackageDeclarations::new(
+            fsl_semantics::check::fixture_source(),
+            "fixture".to_owned(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
+        declarations.types = types(scenario);
+        declarations.models = vec![scenario.model.clone()];
+        declarations.functions = vec![FunctionDeclaration::new(
+            "F",
+            vec![(
+                "p".to_owned(),
+                crate::support::type_form::type_form(&ValueType::Population(Some(3)))
+                    .with_arguments(vec![crate::support::type_form::named_type_form("M::A")]),
+            )],
+            TypeForm::collection(CollectionKind::Set, crate::support::type_form::SPAN)
+                .with_arguments(vec![crate::support::type_form::named_type_form("M::A")])
+                .with_bounds(vec!["0".to_owned(), "3".to_owned()]),
+            None,
+            all_instances(ValueType::Reference(scenario.a.clone())),
         )];
         declarations
     }
@@ -595,7 +773,7 @@ fn check_refusal(
     package: &CheckedPackage,
     parameters: &[(&str, ValueType)],
     expression: &Expression,
-) -> CheckRefusal {
+) -> SemanticCheckRefusal {
     let parameters = parameters
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
@@ -642,6 +820,166 @@ fn check_postcondition(
         .unwrap()
 }
 
+/// TC-1121 FR-403-AC-13: checked expressions enter the no_std evaluator
+/// through the same prepared execution seam for ordinary and postcondition
+/// checking, including the postcondition-only outside-value-family fault.
+#[trace("TC-1121", "FR-279-AC-6", "FR-403-AC-13", "FR-401-AC-11")]
+#[test]
+fn checked_expression_is_an_execute_entry_for_both_check_origins() {
+    let scenario = scenario();
+    let package = package_with_size_function(&scenario, 3);
+    let parameters = [("p", ValueType::Population(Some(3)))];
+    let argument = population_argument(&scenario);
+    let environment = population_environment(&scenario);
+    let expression = Expression::call("F".to_owned(), vec![Expression::name("p".to_owned())]);
+    let limits = ExecuteLimits {
+        accounting: SCALAR_UNLIMITED,
+        prepare: fsl_eval::execution::PrepareLimits::default(),
+        session: SessionLimits {
+            live_occurrences: 0,
+            held: 0,
+        },
+    };
+
+    for postcondition in [false, true] {
+        let checked = if postcondition {
+            check_postcondition(&package, &parameters, &expression)
+        } else {
+            check(&package, &parameters, &expression)
+        };
+        let checked = Arc::new(checked);
+        let request = ExecuteRequest {
+            selection: ExecuteSelection::Expression {
+                expression: Arc::clone(&checked),
+                arguments: vec![argument.clone()],
+                environment: environment.clone(),
+            },
+            backend: ExecutionBackendChoice::Interpreter,
+        };
+        let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+            filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+            filament_exact::Cancel::new(),
+        )
+        .expect("supplied run initializes");
+        let through_execute = fsl_eval::execution::execute(
+            &package,
+            &request,
+            &SuppliedBackends::default(),
+            &limits,
+            &mut supplied_run,
+            &filament_exact::Cancel::new(),
+        )
+        .expect("checked expression enters through execute");
+
+        let mut meter = Meter::new(SCALAR_UNLIMITED);
+        let through_package = package
+            .evaluate_with_session_limits(
+                &checked,
+                vec![argument.clone()],
+                &environment,
+                limits.session,
+                &mut meter,
+            )
+            .expect("checked expression evaluates directly");
+        assert!(
+            matches!(
+                &through_package.outcome,
+                FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete))
+                    if incomplete.limit_kind == LimitKind::LiveOccurrences
+                        && incomplete.limit == 0
+            ),
+            "the non-default session bound is active: {:?}",
+            through_package.outcome
+        );
+        assert_eq!(
+            format!("{:?}", through_execute),
+            format!("{:?}", through_package),
+            "the execute and checked-package routes agree"
+        );
+    }
+
+    let checked = check(&package, &parameters, &expression);
+    let request = ExecuteRequest {
+        selection: ExecuteSelection::Expression {
+            expression: Arc::new(checked),
+            arguments: vec![argument.clone()],
+            environment: environment.clone(),
+        },
+        backend: ExecutionBackendChoice::Interpreter,
+    };
+    let token = Arc::new(std::sync::Mutex::new(None::<filament_exact::Cancel>));
+    let observed = Arc::downgrade(&token);
+    let polls = std::sync::atomic::AtomicUsize::new(0);
+    let cancel = filament_exact::Cancel::observing(move || {
+        if polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            if let Some(token) = observed.upgrade() {
+                token
+                    .lock()
+                    .expect("cancellation token lock")
+                    .as_ref()
+                    .expect("cancellation token initialized")
+                    .cancel(filament_exact::CancelCause::Deadline);
+            }
+        }
+    });
+    *token.lock().expect("cancellation token lock") = Some(cancel.clone());
+    let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        filament_exact::Cancel::new(),
+    )
+    .expect("supplied run initializes");
+    let cancelled = fsl_eval::execution::execute(
+        &package,
+        &request,
+        &SuppliedBackends::default(),
+        &limits,
+        &mut supplied_run,
+        &cancel,
+    );
+    assert!(
+        matches!(
+            &cancelled,
+            Err(CallFailure::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ),
+        "cancellation during expression evaluation is a call failure: {cancelled:?}"
+    );
+    assert!(
+        cancel.tripped().is_some(),
+        "the observer cancelled evaluation"
+    );
+
+    let postcondition_only = pre(all_instances(ValueType::Reference(scenario.a.clone())));
+    let checked = check_postcondition(&package, &parameters, &postcondition_only);
+    let request = ExecuteRequest {
+        selection: ExecuteSelection::Expression {
+            expression: Arc::new(checked),
+            arguments: vec![argument],
+            environment,
+        },
+        backend: ExecutionBackendChoice::Interpreter,
+    };
+    let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        filament_exact::Cancel::new(),
+    )
+    .expect("supplied run initializes");
+    let result = fsl_eval::execution::execute(
+        &package,
+        &request,
+        &SuppliedBackends::default(),
+        &limits,
+        &mut supplied_run,
+        &filament_exact::Cancel::new(),
+    );
+    let Err(CallFailure::Fault(fault)) = result else {
+        panic!("pre(allInstances) outside its value family faults: {result:?}");
+    };
+    assert_eq!(fault.stage(), "filament-eval");
+    assert_eq!(fault.invariant(), "outside-value-family");
+}
+
 /// Like [`check_refusal`], but as an operation's postcondition (via
 /// [`CheckedPackage::check_postcondition_expression`]) -- every negative
 /// `pre(...)`-eligibility test in this file needs this instead of
@@ -653,7 +991,7 @@ fn check_refusal_as_postcondition(
     package: &CheckedPackage,
     parameters: &[(&str, ValueType)],
     expression: &Expression,
-) -> CheckRefusal {
+) -> SemanticCheckRefusal {
     let parameters = parameters
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
@@ -1356,7 +1694,7 @@ fn package_with_unrelated_type(scenario: &Scenario) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.models = vec![scenario.model.clone()];
@@ -1609,7 +1947,7 @@ fn attribute_world_of(
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.models = vec![scenario.model.clone()];
@@ -1918,7 +2256,11 @@ fn lookup_expression_refuses_a_non_conforming_reference_type_at_check_time() {
     assert_state_model_ill_typed(&refusal, IllTypedCause::TypeMismatch, "type-mismatch");
 }
 
-fn assert_state_model_ill_typed(refusal: &CheckRefusal, expected: IllTypedCause, raw: &str) {
+fn assert_state_model_ill_typed(
+    refusal: &SemanticCheckRefusal,
+    expected: IllTypedCause,
+    raw: &str,
+) {
     let CheckCause::StateModel(owner) = &*refusal.cause else {
         panic!("StateModel ownership: {refusal:?}");
     };
@@ -2122,7 +2464,7 @@ fn all_instances_expression_target_declared_but_not_in_model_is_type_mismatch() 
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.models = vec![scenario.model.clone()];
@@ -3969,7 +4311,7 @@ fn a_refused_lookup_builds_a_record_at_the_lookup_expression() {
             let mut declarations = PackageDeclarations::new(
                 source.clone(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types(&scenario);
             declarations.models = vec![scenario.model.clone()];
@@ -4229,7 +4571,7 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types(&scenario);
             declarations.models = vec![scenario.model.clone()];
@@ -4558,7 +4900,7 @@ fn model_query_shapes_fault_at_the_real_producers_without_added_query_charges() 
 /// is private, so that branch is `filament-eval`'s toy-closure test.)
 #[test]
 #[trace("FR-262-AC-11", "FR-089-AC-5")]
-fn the_adapter_validates_a_population_request_by_its_declared_maximum() {
+pub(super) fn the_adapter_validates_a_population_request_by_its_declared_maximum() {
     use filament_eval::{CheckedClosure, RequestRefusal};
     use fsl_eval::value::PackageClosure;
 

@@ -19,6 +19,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::probabilistic::CheckedProbabilisticModel;
+use filament_checked::model::task::Workload;
 use filament_exact::{
     EffectiveId, Identifier, Integer, ObjectReference, Outcome, Quantity, Rational, Value,
     ValueType,
@@ -26,18 +28,17 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{
-    CheckedProbabilisticModel, ProbabilisticOperation, ReadReward, Reward, Workload,
-};
 use fsl_semantics::model::observation::AdmissionFailure;
+use fsl_semantics::source::Reward;
+use ix_trace_rs::implements;
 
 use super::contracts::{verdict, Verdict};
 use super::domain::{Domain, Odometer};
-use super::encode::{value_enc, values_equal, Typing};
+use super::encode::{canonical_json, value_enc, values_equal, Typing};
 use super::frames::{identity_bytes, text_of};
 use super::input::PackageRewards;
 use super::walk::{exhausted, expand_enabled, stop};
-use super::{refused, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, BROKEN};
+use super::{refused, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::simulation::StateKey;
 use crate::value::ProjectedReward;
@@ -91,6 +92,12 @@ pub struct Draw {
     /// Every reward of the model, in ascending name order: the operation's
     /// own reward evaluated on the transition's arguments, or 0.
     pub rewards: Vec<(Identifier, Value)>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SuccessorOrdering {
+    Canonical,
+    Unordered,
 }
 
 /// The transition a weighted or sampled step takes: an operation's, or the
@@ -168,6 +175,11 @@ impl Eq for NotMarkov {}
 pub struct UndecidedSuccessor {
     /// The state's canonical key.
     pub state: StateKey,
+    /// The first contract conjunction the expansion evaluated undefined,
+    /// not refused (ADR-018 UE-6): the route refutes with it rather than
+    /// reading the state as undecided. `None` when only a refused
+    /// conjunction left the successors unknown.
+    pub undefined: Option<super::UndefinedContract>,
 }
 
 /// Why [`ModelSystem::weighted_steps`] gives a state no step probabilities
@@ -313,13 +325,14 @@ impl Tables {
     /// The tables of `model`.
     pub(super) fn of(
         model: &CheckedProbabilisticModel,
+        source_model: Option<&fsl_semantics::source::CheckedProbabilisticModel>,
         read_rewards: Option<&PackageRewards>,
     ) -> Result<Self, AdmissionFailure> {
         let mut random: BTreeMap<(EffectiveId, String), Vec<RandomSupport>> = BTreeMap::new();
         for parameter in model.random_parameters() {
             let operation = parameter.operation();
             random
-                .entry((operation.declaring(), operation.name().to_owned()))
+                .entry((operation.declaring().clone(), operation.name().to_owned()))
                 .or_default()
                 .push(RandomSupport {
                     position: parameter.position(),
@@ -327,9 +340,9 @@ impl Tables {
                         .support()
                         .iter()
                         .map(|value| SupportItem {
-                            value: value.value.0.clone(),
-                            weight: value.weight.clone(),
-                            probability: value.probability.clone(),
+                            value: value.value().0.clone(),
+                            weight: value.weight().clone(),
+                            probability: value.probability().clone(),
                         })
                         .collect(),
                 });
@@ -342,10 +355,10 @@ impl Tables {
         if read_rewards.map_or(0, PackageRewards::len) != model.read_rewards().len() {
             return Err(super::fault("reward-projections"));
         }
-        let rewards = DeclaredReward::order(model, read_rewards);
+        let rewards = DeclaredReward::order(model, source_model, read_rewards);
         for reward in rewards
             .iter()
-            .filter_map(|slot| DeclaredReward::at(*slot, model, read_rewards))
+            .filter_map(|slot| DeclaredReward::at(*slot, model, source_model, read_rewards))
         {
             if !names.contains_key(reward.name()) {
                 let value_type = reward
@@ -398,7 +411,7 @@ impl Tables {
 enum DeclaredReward<'m> {
     Source(&'m Reward),
     Read {
-        reward: &'m ReadReward,
+        reward: &'m filament_checked::model::probabilistic::CheckedReadReward,
         projected: &'m PackageRewards,
         index: usize,
     },
@@ -418,18 +431,23 @@ impl<'m> DeclaredReward<'m> {
     /// refuses at the same one on either.
     fn order(
         model: &'m CheckedProbabilisticModel,
+        source_model: Option<&'m fsl_semantics::source::CheckedProbabilisticModel>,
         read: Option<&'m PackageRewards>,
     ) -> Vec<RewardSlot> {
-        let mut slots: Vec<RewardSlot> =
-            (0..model.rewards().len()).map(RewardSlot::Source).collect();
+        let source_rewards = source_model.map_or(0, |source| source.rewards().len());
+        let mut slots: Vec<RewardSlot> = (0..source_rewards).map(RewardSlot::Source).collect();
         if read.is_some() {
             slots.extend((0..model.read_rewards().len()).map(RewardSlot::Read));
         }
         slots.sort_by(|left, right| {
-            let (left, right) = (Self::at(*left, model, read), Self::at(*right, model, read));
+            let (left, right) = (
+                Self::at(*left, model, source_model, read),
+                Self::at(*right, model, source_model, read),
+            );
             match (left, right) {
-                (Some(left), Some(right)) => (left.operation().key(), left.name())
-                    .cmp(&(right.operation().key(), right.name())),
+                (Some(left), Some(right)) => {
+                    (left.operation_key(), left.name()).cmp(&(right.operation_key(), right.name()))
+                }
                 _ => std::cmp::Ordering::Equal,
             }
         });
@@ -440,10 +458,11 @@ impl<'m> DeclaredReward<'m> {
     fn at(
         slot: RewardSlot,
         model: &'m CheckedProbabilisticModel,
+        source_model: Option<&'m fsl_semantics::source::CheckedProbabilisticModel>,
         read: Option<&'m PackageRewards>,
     ) -> Option<Self> {
         match slot {
-            RewardSlot::Source(index) => model.rewards().get(index).map(Self::Source),
+            RewardSlot::Source(index) => source_model?.rewards().get(index).map(Self::Source),
             RewardSlot::Read(index) => Some(Self::Read {
                 reward: model.read_rewards().get(index)?,
                 projected: read?,
@@ -455,14 +474,35 @@ impl<'m> DeclaredReward<'m> {
     fn name(&self) -> &str {
         match self {
             Self::Source(reward) => reward.name(),
-            Self::Read { reward, .. } => &reward.name,
+            Self::Read { reward, .. } => reward.name(),
         }
     }
 
-    fn operation(&self) -> &ProbabilisticOperation {
+    fn operation_key(&self) -> &filament_checked::key::DeclarationKey {
         match self {
-            Self::Source(reward) => reward.operation(),
-            Self::Read { reward, .. } => &reward.operation,
+            Self::Source(reward) => reward.operation().key(),
+            Self::Read { reward, .. } => reward.operation().key(),
+        }
+    }
+
+    fn operation_model(&self) -> &str {
+        match self {
+            Self::Source(reward) => reward.operation().model(),
+            Self::Read { reward, .. } => reward.operation().model(),
+        }
+    }
+
+    fn operation_name(&self) -> &str {
+        match self {
+            Self::Source(reward) => reward.operation().name(),
+            Self::Read { reward, .. } => reward.operation().name(),
+        }
+    }
+
+    fn operation_declaring(&self) -> EffectiveId {
+        match self {
+            Self::Source(reward) => reward.operation().declaring(),
+            Self::Read { reward, .. } => reward.operation().declaring().clone(),
         }
     }
 
@@ -470,12 +510,12 @@ impl<'m> DeclaredReward<'m> {
     fn parameters(&self) -> &[(String, ValueType)] {
         match self {
             Self::Source(reward) => reward.parameters(),
-            Self::Read { reward, .. } => &reward.parameters,
+            Self::Read { reward, .. } => reward.parameters(),
         }
     }
 
     /// The type of the value the reward computes.
-    fn value_type(&self) -> Option<&ValueType> {
+    fn value_type(&self) -> Option<&'m ValueType> {
         match self {
             Self::Source(reward) => Some(reward.value_type()),
             Self::Read {
@@ -523,6 +563,16 @@ impl ModelSystem<'_> {
         self.input.probabilistic
     }
 
+    /// The declaration identity text of every operation this system applies.
+    /// A written transition names an operation by its `node` URI, and a reader
+    /// resolves that URI back to one of these texts (FR-120).
+    pub fn operation_identity_texts(&self) -> impl Iterator<Item = &str> {
+        self.applications
+            .values()
+            .flatten()
+            .map(|application| application.text.as_str())
+    }
+
     /// The operation whose declaration identity text is `text`: its
     /// declaring type and name.
     pub(crate) fn operation_of_text(&self, text: &str) -> Option<(EffectiveId, &str)> {
@@ -542,11 +592,97 @@ impl ModelSystem<'_> {
         }
     }
 
+    /// The parameter positions drawn by the operation named by `text`, in
+    /// declaration order. These are excluded from a plan's scheduled action
+    /// identity (FSpec FR-809).
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    pub fn random_parameter_positions<'s>(
+        &'s self,
+        text: &str,
+    ) -> impl Iterator<Item = usize> + 's {
+        self.random_of_text(text)
+            .iter()
+            .map(|support| support.position)
+    }
+
+    /// The exact checked mass assigned to `value` at one random parameter.
+    /// Plan search uses this alongside the native candidate cursor, which
+    /// avoids materializing the legacy full expansion.
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    pub fn random_value_probability(
+        &self,
+        text: &str,
+        position: usize,
+        value: &Value,
+    ) -> Option<Rational> {
+        self.random_of_text(text)
+            .iter()
+            .find(|support| support.position == position)?
+            .probability(value)
+            .cloned()
+    }
+
+    /// `value` in FR-181 typed canonical form under this system's
+    /// declarations, as a transition identity spells its arguments. `None`
+    /// when the value has no canonical form.
+    pub fn typed_value(&self, value: &Value) -> Option<serde_json::Value> {
+        canonical_json(&value_enc(value, self.typing()))
+    }
+
+    /// The scheduled identity of `transition` (ADR-024 PM-2, FSpec FR-405):
+    /// its operation, receiver and non-random arguments. `None` for an
+    /// operation this system does not apply, whose random parameters are
+    /// unknown.
+    #[implements("FSpec-FR-410-AC-6")]
+    pub fn scheduled_transition(&self, transition: &ModelTransition) -> Option<ModelTransition> {
+        self.operation_of_text(transition.operation())?;
+        let random = self.random_of_text(transition.operation());
+        let arguments: Vec<String> = transition
+            .arguments()
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| random.iter().all(|support| support.position != *position))
+            .map(|(_, argument)| argument.clone())
+            .collect();
+        let longest = std::iter::once(transition.operation().len())
+            .chain(transition.receiver().map(str::len))
+            .chain(arguments.iter().map(String::len))
+            .max()?;
+        // Each text is already canonical, so its re-encoding is its length.
+        ModelTransition::new(
+            transition.operation().to_owned(),
+            transition.receiver().map(str::to_owned),
+            arguments,
+            quire_canonical::Limits::new(u64::try_from(longest).ok()?),
+        )
+        .ok()
+    }
+
     /// Every reward of the model, in canonical order.
     fn declared_rewards(&self) -> impl Iterator<Item = DeclaredReward<'_>> {
         self.probabilistic.rewards.iter().filter_map(|slot| {
-            DeclaredReward::at(*slot, self.declarations(), self.input.read_rewards)
+            DeclaredReward::at(
+                *slot,
+                self.declarations(),
+                self.input.source_probabilistic,
+                self.input.read_rewards,
+            )
         })
+    }
+
+    /// The declared result type of the subject's named source or package reward.
+    #[implements("FR-940-AC-39")]
+    pub fn reward_value_type(
+        &self,
+        subject: &fsl_semantics::source::ModelSubjectRef,
+        name: &str,
+    ) -> Option<&ValueType> {
+        self.declared_rewards()
+            .find(|reward| {
+                reward.name() == name
+                    && subject.owns_operation(reward.operation_model(), reward.operation_key())
+            })?
+            .value_type()
     }
 
     /// The reward `reward` evaluated on `arguments`.
@@ -615,8 +751,8 @@ impl ModelSystem<'_> {
             .iter()
             .map(|(reward_name, zero)| {
                 let declared = self.declared_rewards().find(|reward| {
-                    reward.operation().declaring() == declaring
-                        && reward.operation().name() == name
+                    reward.operation_declaring() == declaring
+                        && reward.operation_name() == name
                         && reward.name() == reward_name.as_str()
                 });
                 let value = match declared {
@@ -629,6 +765,29 @@ impl ModelSystem<'_> {
                 };
                 Ok((reward_name.clone(), value))
             })
+            .collect()
+    }
+
+    /// The rewards among `rewards` that the operation whose identity text is
+    /// `operation` declares, in their order: a sampled step's rewards (FSpec
+    /// FR-410 "Sampled witness", FR-405).
+    #[implements("FSpec-FR-410-AC-15")]
+    pub(crate) fn declared_rewards_of(
+        &self,
+        operation: &str,
+        rewards: &[(Identifier, Value)],
+    ) -> Vec<(Identifier, Value)> {
+        rewards
+            .iter()
+            .filter(|(name, _)| {
+                self.declared_rewards().any(|reward| {
+                    reward.name() == name.as_str()
+                        && self
+                            .operation_text(reward.operation_declaring(), reward.operation_name())
+                            == Some(operation)
+                })
+            })
+            .cloned()
             .collect()
     }
 
@@ -672,15 +831,14 @@ impl ModelSystem<'_> {
     ) -> Result<(), super::ProbabilityAdmissionFailure> {
         let mut budget = 0u64;
         for reward in self.declared_rewards() {
-            let operation = reward.operation();
             let domains: Option<Vec<Domain>> = reward
                 .parameters()
                 .iter()
                 .enumerate()
                 .map(|(position, (_, value_type))| {
                     match self.probabilistic.support(
-                        operation.declaring(),
-                        operation.name(),
+                        reward.operation_declaring(),
+                        reward.operation_name(),
                         position,
                     ) {
                         Some(support) => Some(Domain::Listed(support.values())),
@@ -732,7 +890,7 @@ impl ModelSystem<'_> {
                         code,
                         cause,
                         &[
-                            ("operation", operation.key().node.clone()),
+                            ("operation", reward.operation_key().node.clone()),
                             ("reward", reward.name().to_owned()),
                             ("arguments", rendered.join(", ")),
                         ],
@@ -764,6 +922,7 @@ impl ModelSystem<'_> {
     /// The [`ExpansionStop`] FR-120's expansion stops with;
     /// `resource_exhausted`/`insufficient-next-charge` when a reward
     /// evaluation exhausts the meter.
+    #[implements("FR-187-AC-1", "FR-187-AC-2")]
     pub fn actions(
         &self,
         state: &ModelSimState,
@@ -792,7 +951,7 @@ impl ModelSystem<'_> {
     pub fn actions_with_budget(
         &self,
         state: &ModelSimState,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, super::ModelKeyExpansionError> {
@@ -812,7 +971,40 @@ impl ModelSystem<'_> {
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         Ok(self
-            .enabled_actions_impl(state, cancel, key_policy)?
+            .enabled_actions_impl(state, cancel, key_policy, SuccessorOrdering::Canonical)?
+            .map(|mut actions| {
+                actions
+                    .retain(|action| action.draws.iter().any(|draw| !draw.successors.is_empty()));
+                actions
+            }))
+    }
+
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43")]
+    pub(super) fn actions_with_timed_context<'s>(
+        &'s self,
+        state: &'s ModelSimState,
+        post_presence: super::walk::PostPresence<'s>,
+        clock_selectors: &'s super::domain::ClockSelectorMaxima,
+        cancel: &filament_exact::Cancel,
+        key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
+        let expansion = super::walk::expand_enabled_with_context(
+            self,
+            state,
+            Some(post_presence),
+            Some(clock_selectors),
+            None,
+            Some(cancel),
+            key_policy,
+        )?;
+        Ok(self
+            .actions_from_expansion(
+                state,
+                Some(cancel),
+                key_policy,
+                SuccessorOrdering::Canonical,
+                expansion,
+            )?
             .map(|mut actions| {
                 actions
                     .retain(|action| action.draws.iter().any(|draw| !draw.successors.is_empty()));
@@ -827,18 +1019,19 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        self.enabled_actions_impl(state, None, None)
+        self.enabled_actions_impl(state, None, None, SuccessorOrdering::Canonical)
     }
 
+    #[implements("FR-187-AC-3", "FR-187-AC-7", "FR-187-AC-8", "FSpec-FR-406-AC-2")]
     fn enabled_actions_impl(
         &self,
         state: &ModelSimState,
         cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        successor_ordering: SuccessorOrdering,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        // No post-state presences: a postcondition's `present(self.v)`
-        // read fails closed with `place-presence-unrecorded`. Dense timed
-        // models route only to EN-6, so nothing reaches it here today.
+        // The ordinary model entry has no authenticated timed frame context.
+        // TimedSystem supplies that context through actions_with_timed_context.
         let (expansion, enabled) = match (cancel, key_policy) {
             (Some(cancel), Some(policy)) => {
                 super::walk::expand_enabled_with_key_policy(self, state, cancel, policy)?
@@ -846,21 +1039,46 @@ impl ModelSystem<'_> {
             (Some(cancel), None) => super::walk::expand_enabled_with_cancel(self, state, cancel)?,
             (None, _) => expand_enabled(self, state, None)?,
         };
+        self.actions_from_expansion(
+            state,
+            cancel,
+            key_policy,
+            successor_ordering,
+            (expansion, enabled),
+        )
+    }
+
+    #[implements("FR-187-AC-3", "FR-187-AC-7", "FR-187-AC-8")]
+    fn actions_from_expansion(
+        &self,
+        state: &ModelSimState,
+        cancel: Option<&filament_exact::Cancel>,
+        key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        successor_ordering: SuccessorOrdering,
+        (expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
+    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         if cancel.is_some_and(|cancel| cancel.tripped().is_some()) {
             return Err(exhausted(ExpansionLimit::EvaluationMeter(
                 filament_exact::LimitKind::WorkUnits,
             )));
         }
-        if expansion
-            .findings
-            .iter()
-            .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
-        {
+        if let Some(classified) = super::guard_stop(&expansion.findings) {
+            // A model expansion records no protocol finding.
+            let undefined = match classified {
+                super::GuardStop::Undefined(super::GuardSite::Contract(contract)) => Some(contract),
+                super::GuardStop::Undefined(super::GuardSite::Protocol { .. }) => {
+                    return Err(stop(BROKEN));
+                }
+                super::GuardStop::Refused => None,
+            };
             let key = match key_policy {
-                Some(policy) => policy.key(self, &state.state)?,
+                Some(policy) => policy.key(self, state.state())?,
                 None => self.canonical_state_key(state).map_err(|_| stop(BROKEN))?,
             };
-            return Ok(Err(UndecidedSuccessor { state: key }));
+            return Ok(Err(UndecidedSuccessor {
+                state: key,
+                undefined,
+            }));
         }
         let mut successors: Vec<Option<(ModelTransition, ModelSimState)>> =
             expansion.successors.into_iter().map(Some).collect();
@@ -902,19 +1120,28 @@ impl ModelSystem<'_> {
                     .get_mut(index)
                     .and_then(Option::take)
                     .ok_or_else(|| stop(BROKEN))?;
-                let key = match key_policy {
-                    Some(policy) => policy.key(self, &successor.1.state)?,
-                    None => self
-                        .canonical_state_key(&successor.1)
-                        .map_err(|_| stop(BROKEN))?,
-                };
+                let key = (successor_ordering == SuccessorOrdering::Canonical)
+                    .then(|| match key_policy {
+                        Some(policy) => policy.key(self, successor.1.state()),
+                        None => self
+                            .canonical_state_key(&successor.1)
+                            .map_err(|_| stop(BROKEN)),
+                    })
+                    .transpose()?;
                 reached.push((key, successor));
             }
-            match key_policy {
-                Some(policy) => super::key_budget::sort(policy, &mut reached, |left, right| {
-                    policy.compare(left.0.as_bytes(), right.0.as_bytes())
-                })?,
-                None => reached.sort_by(|left, right| left.0.cmp(&right.0)),
+            if successor_ordering == SuccessorOrdering::Canonical {
+                match key_policy {
+                    Some(policy) => {
+                        super::key_budget::sort(policy, &mut reached, |left, right| {
+                            let (Some(left), Some(right)) = (&left.0, &right.0) else {
+                                return Err(stop(BROKEN));
+                            };
+                            policy.compare(left.as_bytes(), right.as_bytes())
+                        })?
+                    }
+                    None => reached.sort_by(|left, right| left.0.cmp(&right.0)),
+                }
             };
             let draw = Draw {
                 transition: vector.transition,
@@ -980,6 +1207,7 @@ impl ModelSystem<'_> {
     /// [`Self::actions`]; `runtime_invariant`/`established-invariant-broken`
     /// when `workload` gives no weight to an enabled operation, which a
     /// workload of another model's subject does.
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-187-AC-3", "FSpec-FR-406-AC-2")]
     pub fn weighted_steps(
         &self,
         state: &ModelSimState,
@@ -1010,7 +1238,7 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         workload: &Workload,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, super::ModelKeyExpansionError> {
@@ -1023,6 +1251,7 @@ impl ModelSystem<'_> {
         scope.finish(self.weighted_steps_impl(state, workload, Some(cancel), Some(&scope)))
     }
 
+    #[implements("FR-187-AC-3", "FSpec-FR-406-AC-2")]
     fn weighted_steps_impl(
         &self,
         state: &ModelSimState,
@@ -1030,7 +1259,14 @@ impl ModelSystem<'_> {
         cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
-        let actions = match self.enabled_actions_impl(state, cancel, key_policy)? {
+        // A Markov refusal needs only its first two canonical post-state keys;
+        // sorting every successor first can consume the caller's key budget.
+        let actions = match self.enabled_actions_impl(
+            state,
+            cancel,
+            key_policy,
+            SuccessorOrdering::Unordered,
+        )? {
             Ok(actions) => actions,
             Err(undecided) => return Ok(Err(Unsteppable::UndecidedSuccessor(undecided))),
         };
@@ -1045,7 +1281,7 @@ impl ModelSystem<'_> {
             }]));
         }
         let key = match key_policy {
-            Some(policy) => policy.key(self, &state.state)?,
+            Some(policy) => policy.key(self, state.state())?,
             None => self.canonical_state_key(state).map_err(|_| stop(BROKEN))?,
         };
         for action in &actions {
@@ -1090,7 +1326,9 @@ impl ModelSystem<'_> {
             .collect();
         let total = drawn
             .values()
-            .fold(Rational::from_integer(Integer::zero()), |total, weight| total.add(weight));
+            .fold(Rational::from_integer(Integer::zero()), |total, weight| {
+                total.add(weight)
+            });
         let mut steps: Vec<(Vec<u8>, WeightedStep)> = Vec::new();
         for action in actions {
             let (_, identities) = operations
@@ -1124,12 +1362,13 @@ impl ModelSystem<'_> {
         Ok(Ok(steps.into_iter().map(|(_, step)| step).collect()))
     }
 
-    /// Capture the refusal's bounded post-state evidence through the same
-    /// canonical identity owner as the draw's successor ordering.
+    /// Capture the first two post-state keys in canonical order with a linear
+    /// scan, without ordering every successor.
     pub(crate) fn not_markov_post_keys(&self, draw: &Draw) -> Result<Vec<StateKey>, ExpansionStop> {
         self.not_markov_post_keys_impl(draw, None, None)
     }
 
+    #[implements("FR-187-AC-3", "FSpec-FR-406-AC-2")]
     fn not_markov_post_keys_impl(
         &self,
         draw: &Draw,
@@ -1138,28 +1377,42 @@ impl ModelSystem<'_> {
     ) -> Result<Vec<StateKey>, ExpansionStop> {
         let mut keys: Vec<StateKey> = Vec::new();
         super::key_budget::reserve(key_policy, &mut keys, draw.successors.len().min(2))?;
-        for (_, post) in draw.successors.iter().take(2) {
+        for (_, post) in &draw.successors {
             if cancel.is_some_and(filament_exact::Cancel::poll) {
                 return Err(exhausted(ExpansionLimit::EvaluationMeter(
                     filament_exact::LimitKind::WorkUnits,
                 )));
             }
             let key = match key_policy {
-                Some(policy) => policy.key(self, &post.state)?,
+                Some(policy) => policy.key(self, post.state())?,
                 None => self.canonical_state_key(post).map_err(|_| stop(BROKEN))?,
             };
-            // Candidate generation visits each assignment once and retains
-            // only its first satisfying result; sorted successors are distinct.
-            if let Some(previous) = keys.first() {
-                let order = match key_policy {
-                    Some(policy) => policy.compare(previous.as_bytes(), key.as_bytes())?,
-                    None => previous.cmp(&key),
-                };
-                if order != std::cmp::Ordering::Less {
-                    return Err(stop(BROKEN));
-                }
+            if keys.is_empty() {
+                keys.push(key);
+                continue;
             }
-            keys.push(key);
+
+            let compare = |left: &StateKey, right: &StateKey| match key_policy {
+                Some(policy) => policy.compare(left.as_bytes(), right.as_bytes()),
+                None => Ok(left.cmp(right)),
+            };
+            match compare(&key, &keys[0])? {
+                std::cmp::Ordering::Equal => return Err(stop(BROKEN)),
+                std::cmp::Ordering::Less => {
+                    let first = std::mem::replace(&mut keys[0], key);
+                    if keys.len() == 1 {
+                        keys.push(first);
+                    } else {
+                        keys[1] = first;
+                    }
+                }
+                std::cmp::Ordering::Greater if keys.len() == 1 => keys.push(key),
+                std::cmp::Ordering::Greater => match compare(&key, &keys[1])? {
+                    std::cmp::Ordering::Equal => return Err(stop(BROKEN)),
+                    std::cmp::Ordering::Less => keys[1] = key,
+                    std::cmp::Ordering::Greater => {}
+                },
+            }
         }
         Ok(keys)
     }
@@ -1172,10 +1425,11 @@ impl ModelSystem<'_> {
         operation: &str,
     ) -> Result<Rational, ExpansionStop> {
         workload
-            .weights()
+            .operations()
             .iter()
             .find(|(weighted, _)| {
-                self.operation_text(weighted.declaring(), weighted.name()) == Some(operation)
+                self.operation_text(weighted.declaring().clone(), weighted.name())
+                    == Some(operation)
             })
             .map(|(_, weight)| weight.clone())
             .ok_or_else(|| stop(BROKEN))
@@ -1195,7 +1449,9 @@ mod tests;
 /// takes none (`None`) while another has a positive weight; when every weight
 /// is 0 each takes 1, so they are drawn uniformly. Both the model's
 /// `weighted_steps` and the digital product's tie ordering draw by this rule.
-pub fn draw_weights<'w>(weights: impl IntoIterator<Item = &'w Rational> + Clone) -> Vec<Option<Rational>> {
+pub fn draw_weights<'w>(
+    weights: impl IntoIterator<Item = &'w Rational> + Clone,
+) -> Vec<Option<Rational>> {
     let any_positive = weights.clone().into_iter().any(|weight| !weight.is_zero());
     weights
         .into_iter()

@@ -6,10 +6,9 @@
 //! from the root, so the built request is not replayed here (FR-060's T12-A
 //! rule is unmet, see QSL-1006). This file names
 //! no `fsl_replay::spine`, `fsl_semantics`, `fsl_foundation` or `filament_exact`
-//! item, so it stops compiling if the facade needs one. The six
+//! item, so it stops compiling if the facade needs one. The ten
 //! non-constructible cases are `compile_fail` doctests on `CallReplayContext`.
 
-use std::collections::BTreeMap;
 
 fn fixture_node(fill: u8) -> NodeKey {
     NodeKey::new(
@@ -25,9 +24,9 @@ use fsl_replay::CanonicalAssignment;
 use fsl_replay::ScalarLimits;
 use fsl_replay::{
     run_with_replay_context, BackendId, Call, CallArgument, CallerLimits, Cancel, DependencyInput,
-    DomainKey, DomainKind, FiniteBound, Integer, NodeKey, ObjectEnvironment, PluginReplayRefusal,
-    ProofBound, ReplayRequestWire, RequestIndex, SourceIdentity, TerminalValue, Value,
-    WitnessValue,
+    DomainKey, DomainKind, FiniteBound, Integer, InvocationDocumentRef, NodeKey, ObjectEnvironment,
+    PluginReplayRefusal, ProofBound, ReplayRequestWire, RequestIndex, SourceIdentity,
+    TerminalValue, Value, WitnessValue,
 };
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -67,9 +66,11 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
         "fixture".to_owned(),
         "unit.native",
         SOURCE.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
+        invocation_ref("source"),
+        invocation_ref("product"),
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),
@@ -98,7 +99,7 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
     let member = &requirements.members()[0];
     let request: ReplayRequestWire = context
         .request(
-            package_id,
+            context.run_token(),
             member.request_index(),
             &bounds,
             &plugin,
@@ -116,7 +117,7 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
 
     let index = RequestIndex::new(99);
     let built: Result<ReplayRequestWire, PluginReplayRefusal> =
-        context.request(context.package_id(), index, &bounds, &plugin, assignments);
+        context.request(context.run_token(), index, &bounds, &plugin, assignments);
     let refusal = built.err().expect("no such item");
     assert_eq!(
         refusal,
@@ -127,4 +128,13 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
     let record = refusal.record(index, plugin.clone());
     assert_eq!(record.value(), &TerminalValue::Failed);
     assert_eq!(record.backend(), Some(&plugin));
+}
+
+fn invocation_ref(identity: &str) -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "1".to_owned(),
+    }
 }

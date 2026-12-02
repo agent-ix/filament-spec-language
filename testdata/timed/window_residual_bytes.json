@@ -1,0 +1,56 @@
+{
+  "doc": "Hand-written byte vectors for the FR-196 `[\"window\",residual]` monitor key (QSL-3324 B4), read by the unit tests of the producer's window monitor (fsl-analyze exact_probabilistic/residual.rs) and, separately, of the checker's (fsl-replay probability_certificate/document/timed/residual.rs). Each side runs them against its own normalizer, encoder and reader; no function is shared (FR-921 item 7, FND-007). Formulas are written in a test notation, not a wire format: {\"atom\": n} is the n-th state predicate, {\"not\": f}, {\"and\": [f, g]}, {\"or\": [f, g]}, {\"implies\": [f, g]}, and an interval operator {\"op\": \"eventually\"|\"always\", \"interval\": [a, b], \"body\": f} or {\"op\": \"until\", \"interval\": [a, b], \"left\": f, \"right\": g}, with closed ends in scaled units. Occurrence o is the zero-based pre-order index of the interval operator nodes of the formula as written (FR-196 \"Formula\"). model_classes lists the fraction class of each model clock in the key (0 for an integer or saturated clock). `encode` entries: `input` is a residual in the wire grammar that need not be normal (unsorted, duplicate, constants inside a connective, one-operand connectives, nested same connective); the side builds its own residual from it, normalizes it with the model clocks (flatten, fold, deduplicate, sort on its own JCS bytes, compact the fraction classes of the model and obligation clocks together to 1..=K) and encodes it; `bytes` is the exact RFC 8785 JCS output and `model_classes_after` the model clocks' classes after compaction. Every `bytes` value is also a valid wire residual the side's reader accepts and re-encodes to the same bytes. `refuse` entries: `wire` is the exact member text, which the side's reader refuses; `reason` names the rule broken. Author: QSL-3324 B4 coder; to be checked by a person other than the author before B5 and B6 merge (QSL-3324 design note revision 2, section 5).",
+  "formulas": {
+    "AE": {"op": "always", "interval": [0, 4], "body": {"op": "eventually", "interval": [2, 2], "body": {"atom": 0}}},
+    "BIG": {"op": "always", "interval": [0, 12], "body": {"op": "eventually", "interval": [0, 12], "body": {"atom": 0}}},
+    "NU": {"not": {"op": "until", "interval": [1, 3], "left": {"atom": 0}, "right": {"atom": 1}}}
+  },
+  "occurrences": {
+    "AE": "0: always [0, 4]; 1: eventually [2, 2]",
+    "BIG": "0: always [0, 12]; 1: eventually [0, 12]",
+    "NU": "0: release [1, 3] (NNF of not until: left not atom 0, right not atom 1)"
+  },
+  "encode": [
+    {"name": "accept", "formula": "AE", "model_classes": [], "input": ["accept"], "bytes": "[\"accept\"]", "model_classes_after": []},
+    {"name": "reject", "formula": "AE", "model_classes": [], "input": ["reject"], "bytes": "[\"reject\"]", "model_classes_after": []},
+    {"name": "one obligation", "formula": "AE", "model_classes": [], "input": ["eventually", "1", "0", "0"], "bytes": "[\"eventually\",\"1\",\"0\",\"0\"]", "model_classes_after": []},
+    {"name": "unsorted pair is sorted on JCS bytes", "formula": "AE", "model_classes": [], "input": ["and", ["eventually", "1", "0", "0"], ["always", "0", "0", "0"]], "bytes": "[\"and\",[\"always\",\"0\",\"0\",\"0\"],[\"eventually\",\"1\",\"0\",\"0\"]]", "model_classes_after": []},
+    {"name": "duplicate operands appear once and the connective collapses", "formula": "AE", "model_classes": [], "input": ["and", ["eventually", "1", "1", "0"], ["eventually", "1", "1", "0"]], "bytes": "[\"eventually\",\"1\",\"1\",\"0\"]", "model_classes_after": []},
+    {"name": "accept is dropped from an and", "formula": "AE", "model_classes": [], "input": ["and", ["accept"], ["eventually", "1", "0", "0"]], "bytes": "[\"eventually\",\"1\",\"0\",\"0\"]", "model_classes_after": []},
+    {"name": "reject absorbs an and", "formula": "AE", "model_classes": [], "input": ["and", ["reject"], ["always", "0", "0", "0"]], "bytes": "[\"reject\"]", "model_classes_after": []},
+    {"name": "accept absorbs an or", "formula": "AE", "model_classes": [], "input": ["or", ["eventually", "1", "0", "0"], ["accept"]], "bytes": "[\"accept\"]", "model_classes_after": []},
+    {"name": "reject is dropped from an or", "formula": "AE", "model_classes": [], "input": ["or", ["reject"], ["eventually", "1", "1", "0"], ["eventually", "1", "0", "0"]], "bytes": "[\"or\",[\"eventually\",\"1\",\"0\",\"0\"],[\"eventually\",\"1\",\"1\",\"0\"]]", "model_classes_after": []},
+    {"name": "a one-operand connective is its operand", "formula": "AE", "model_classes": [], "input": ["or", ["always", "0", "0", "0"]], "bytes": "[\"always\",\"0\",\"0\",\"0\"]", "model_classes_after": []},
+    {"name": "nested and is flattened (FR-196-AC-19's residual)", "formula": "AE", "model_classes": [0], "input": ["and", ["and", ["eventually", "1", "1", "0"], ["always", "0", "1", "0"]], ["eventually", "1", "0", "0"]], "bytes": "[\"and\",[\"always\",\"0\",\"1\",\"0\"],[\"eventually\",\"1\",\"0\",\"0\"],[\"eventually\",\"1\",\"1\",\"0\"]]", "model_classes_after": [0]},
+    {"name": "an or inside an and is kept and both are sorted", "formula": "AE", "model_classes": [], "input": ["and", ["or", ["eventually", "1", "1", "0"], ["eventually", "1", "0", "0"]], ["always", "0", "1", "0"]], "bytes": "[\"and\",[\"always\",\"0\",\"1\",\"0\"],[\"or\",[\"eventually\",\"1\",\"0\",\"0\"],[\"eventually\",\"1\",\"1\",\"0\"]]]", "model_classes_after": []},
+    {"name": "byte order, not numeric order: 10 before 9", "formula": "BIG", "model_classes": [], "input": ["and", ["eventually", "1", "9", "0"], ["eventually", "1", "10", "0"]], "bytes": "[\"and\",[\"eventually\",\"1\",\"10\",\"0\"],[\"eventually\",\"1\",\"9\",\"0\"]]", "model_classes_after": []},
+    {"name": "interleaved classes: obligation class 1 below a model class 2 (FND-010)", "formula": "AE", "model_classes": [2], "input": ["eventually", "1", "0", "1"], "bytes": "[\"eventually\",\"1\",\"0\",\"1\"]", "model_classes_after": [2]},
+    {"name": "interleaved classes: obligation class 2 between model classes 1 and 3 (FND-010)", "formula": "AE", "model_classes": [1, 3], "input": ["and", ["always", "0", "1", "2"], ["eventually", "1", "1", "2"]], "bytes": "[\"and\",[\"always\",\"0\",\"1\",\"2\"],[\"eventually\",\"1\",\"1\",\"2\"]]", "model_classes_after": [1, 3]},
+    {"name": "a class gap already in the input (model 3, obligation 1) is compacted over model and obligation clocks together", "formula": "AE", "model_classes": [3], "input": ["and", ["accept"], ["eventually", "1", "0", "1"]], "bytes": "[\"eventually\",\"1\",\"0\",\"1\"]", "model_classes_after": [2]},
+    {"name": "release", "formula": "NU", "model_classes": [], "input": ["release", "0", "1", "0"], "bytes": "[\"release\",\"0\",\"1\",\"0\"]", "model_classes_after": []}
+  ],
+  "refuse": [
+    {"name": "unsorted operands", "formula": "AE", "model_classes": [], "wire": "[\"and\",[\"eventually\",\"1\",\"0\",\"0\"],[\"always\",\"0\",\"0\",\"0\"]]", "reason": "order"},
+    {"name": "duplicate operands", "formula": "AE", "model_classes": [], "wire": "[\"and\",[\"eventually\",\"1\",\"0\",\"0\"],[\"eventually\",\"1\",\"0\",\"0\"]]", "reason": "order"},
+    {"name": "numeric order is not byte order: 9 before 10 is out of order", "formula": "BIG", "model_classes": [], "wire": "[\"and\",[\"eventually\",\"1\",\"9\",\"0\"],[\"eventually\",\"1\",\"10\",\"0\"]]", "reason": "order"},
+    {"name": "a constant inside a connective", "formula": "AE", "model_classes": [], "wire": "[\"and\",[\"accept\"],[\"eventually\",\"1\",\"0\",\"0\"]]", "reason": "constant operand"},
+    {"name": "a one-operand connective", "formula": "AE", "model_classes": [], "wire": "[\"or\",[\"always\",\"0\",\"0\",\"0\"]]", "reason": "arity"},
+    {"name": "an empty connective", "formula": "AE", "model_classes": [], "wire": "[\"and\"]", "reason": "arity"},
+    {"name": "an and inside an and", "formula": "AE", "model_classes": [], "wire": "[\"and\",[\"and\",[\"always\",\"0\",\"1\",\"0\"],[\"eventually\",\"1\",\"0\",\"0\"]],[\"eventually\",\"1\",\"1\",\"0\"]]", "reason": "nested connective"},
+    {"name": "class gap with a model clock", "formula": "AE", "model_classes": [1], "wire": "[\"eventually\",\"1\",\"0\",\"3\"]", "reason": "class gap"},
+    {"name": "class gap with no model clock", "formula": "AE", "model_classes": [], "wire": "[\"eventually\",\"1\",\"0\",\"2\"]", "reason": "class gap"},
+    {"name": "a model class gap the obligations do not fill", "formula": "AE", "model_classes": [2], "wire": "[\"eventually\",\"1\",\"0\",\"0\"]", "reason": "class gap"},
+    {"name": "a leading zero", "formula": "AE", "model_classes": [], "wire": "[\"eventually\",\"1\",\"01\",\"0\"]", "reason": "decimal"},
+    {"name": "a sign", "formula": "AE", "model_classes": [], "wire": "[\"eventually\",\"+1\",\"0\",\"0\"]", "reason": "decimal"},
+    {"name": "a number, not a string", "formula": "AE", "model_classes": [], "wire": "[\"eventually\",1,\"0\",\"0\"]", "reason": "decimal"},
+    {"name": "the kind of another occurrence", "formula": "AE", "model_classes": [], "wire": "[\"eventually\",\"0\",\"0\",\"0\"]", "reason": "kind"},
+    {"name": "an occurrence the formula does not have", "formula": "AE", "model_classes": [], "wire": "[\"always\",\"2\",\"0\",\"0\"]", "reason": "occurrence"},
+    {"name": "an unknown kind", "formula": "AE", "model_classes": [], "wire": "[\"next\",\"1\",\"0\",\"0\"]", "reason": "kind"},
+    {"name": "an obligation past its upper end, open fraction", "formula": "AE", "model_classes": [], "wire": "[\"eventually\",\"1\",\"2\",\"1\"]", "reason": "expired"},
+    {"name": "an obligation past its upper end, integer", "formula": "AE", "model_classes": [], "wire": "[\"always\",\"0\",\"5\",\"0\"]", "reason": "expired"},
+    {"name": "an obligation with three members", "formula": "AE", "model_classes": [], "wire": "[\"eventually\",\"1\",\"0\"]", "reason": "arity"},
+    {"name": "a constant with an operand", "formula": "AE", "model_classes": [], "wire": "[\"accept\",\"0\"]", "reason": "arity"},
+    {"name": "an empty array", "formula": "AE", "model_classes": [], "wire": "[]", "reason": "shape"},
+    {"name": "a bare string", "formula": "AE", "model_classes": [], "wire": "\"accept\"", "reason": "shape"}
+  ]
+}

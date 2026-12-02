@@ -20,6 +20,7 @@ use crate::hybrid_requests::{
 };
 
 const REFERENCE: &str = "fsl-hybrid-reference";
+const COMBINED: &str = "fsl-value-hybrid-reference";
 
 /// The reference provider as the command entries take it: `vec![Engine::hybrid_reference()]`
 /// (FR-1019).
@@ -262,6 +263,104 @@ fn the_reference_provider_publishes_its_descriptor() {
             ("step", "1/16")
         ]
     );
+}
+
+/// QSL-2746: the opt-in set removes the standalone value and hybrid
+/// identities; one mixed native-analyze request settles both item kinds
+/// through the combined linked backend.
+#[test]
+#[trace("FR-075-AC-1", "FR-075-AC-19")]
+fn combined_value_and_hybrid_items_settle_under_one_backend_identity() {
+    use fsl_semantics::check::Capability;
+
+    let engines = Engines::fsl_with_combined_value_hybrid_reference()
+        .expect("the combined engine set registers");
+    let ids: Vec<_> = engines
+        .registrations()
+        .map(|descriptor| descriptor.id().as_str().to_owned())
+        .collect();
+    assert!(!ids.contains(&"value-checker".to_owned()), "{ids:?}");
+    assert!(!ids.contains(&REFERENCE.to_owned()), "{ids:?}");
+    assert_eq!(
+        ids.iter().filter(|id| id.as_str() == COMBINED).count(),
+        1,
+        "{ids:?}"
+    );
+    let combined = engines
+        .registrations()
+        .find(|descriptor| descriptor.id().as_str() == COMBINED)
+        .expect("the combined identity is registered");
+    assert!(combined
+        .advertises()
+        .any(|(kind, mode)| kind == Capability::ValueValidity && mode == fsl_route::Mode::Bounded));
+    assert!(combined
+        .advertises()
+        .any(|(kind, mode)| kind == Capability::TemporalSatisfaction
+            && mode == fsl_route::Mode::Bounded));
+
+    let mut registry = fsl_route::Registry::new();
+    for descriptor in engines.registrations() {
+        registry
+            .register(descriptor.clone())
+            .expect("the opt-in engine identities register once");
+    }
+    let candidate_ids = |outcome| match outcome {
+        fsl_route::CandidateOutcome::Candidates(set) => set
+            .candidates()
+            .iter()
+            .map(|candidate| candidate.id().as_str().to_owned())
+            .collect::<Vec<_>>(),
+        fsl_route::CandidateOutcome::UnknownBackend(backend) => {
+            panic!("no backend was named: {backend:?}")
+        }
+    };
+    assert_eq!(
+        candidate_ids(registry.candidates(Capability::ValueValidity, None)),
+        vec![COMBINED.to_owned()]
+    );
+    assert_eq!(
+        candidate_ids(registry.candidates_for_temporal_dynamics(
+            Capability::TemporalSatisfaction,
+            None,
+            &std::collections::BTreeSet::new(),
+            &std::collections::BTreeSet::new(),
+            true,
+        )),
+        vec![COMBINED.to_owned()]
+    );
+
+    let unit = format!(
+        "{}\nfunction Even using v(n: Int[0, 9]): Boolean pure {{ n = n }}\n",
+        braking_pair().replace(
+            "profile p = \"filament.temporal.infinite-trace/v1\";",
+            "profile p = \"filament.temporal.infinite-trace/v1\";\nprofile v = \"filament.value.complete/v1\";",
+        )
+    );
+    let ws = Workspace::new("combined-value-hybrid");
+    let request = crate::hybrid_requests::request(
+        &ws,
+        &unit,
+        json!([
+            {"claim": "Even", "kind": "value-validity", "backend": COMBINED},
+            {"claim": "SlowEnough", "backend": COMBINED}
+        ]),
+        json!({}),
+    );
+    let run = analyze_with_providers(
+        &request,
+        vec![Engine::combined_value_hybrid_reference()
+            .expect("the combined linked provider registers")],
+    );
+    for index in 0..2 {
+        let item = run.item(index);
+        assert_eq!(
+            item["record"]["result"],
+            "proved",
+            "item {index}: {item:#}; document: {:#}",
+            run.document()
+        );
+        assert_eq!(item["record"]["backend"], COMBINED, "{item:#}");
+    }
 }
 
 /// FR-1019-AC-6: a step budget of 1 stops the solver `limit-reached` naming

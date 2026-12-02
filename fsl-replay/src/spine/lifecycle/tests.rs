@@ -4,6 +4,7 @@
 //! emitted package.
 
 use fsl_package::EmitLimits;
+use fsl_semantics::check::Edge;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -533,6 +534,7 @@ fn forms_refusal_is_attributed_to_its_declaration_and_source() {
             &super::HeldExtensions::default(),
             SourceLimits::default(),
             &cancel,
+            None,
         )
         .unwrap_or_else(|_| panic!("the source reaches the protocol-aware forms builder"))
     };
@@ -855,10 +857,18 @@ fn spine_refuses_every_invisible_guard_atom_even_in_a_skipped_operand() {
 /// name of another owner is not a visible-entry case. A second binder of a
 /// used name refuses `ambiguous_declaration`/`ambiguous-name` at that binder,
 /// naming the first, and a guard that reads a name bound only in another
-/// protocol refuses `missing_declaration`/`missing-name` at the read.
-#[trace("FR-048-AC-4", "FR-513-AC-12", "TC-1308")]
+/// protocol refuses `missing_declaration`/`missing-name` at the read. When a
+/// `true or` skips that read, it stays `ill_typed` (FSpec FR-006-AC-5).
+#[trace(
+    "FR-048-AC-4",
+    "FR-513-AC-12",
+    "FR-013-AC-3",
+    "FSpec-FR-006-AC-5",
+    "TC-1308"
+)]
 #[test]
 fn spine_refuses_a_same_spelled_binder_and_an_other_protocol_read() {
+    use filament_exact::IllTypedCause;
     use fsl_semantics::check::{CheckCause, ProtocolAnchorCause, ShadowedDeclaration};
 
     let refusals = |protocols: &str| {
@@ -908,26 +918,64 @@ fn spine_refuses_a_same_spelled_binder_and_an_other_protocol_read() {
         assert_eq!(shadow.cause.cause(), Some("ambiguous-name"));
     }
 
-    let found = refusals(
-        "protocol First using Complete over (input: M::Widget) on origin {\n\
-           role R on M::Widget;\n\
-           run sequence Main { event Early by R as (rx: Plain) { true }; }\n\
-           finish End as (outcome: Boolean) { true };\n\
-         }\n\
-         protocol Second using Complete over (input: M::Widget) on origin {\n\
-           role R on M::Widget;\n\
-           run sequence Main { choice Pick by R visible () {\n\
-             case yes when { true or rx.ready } sequence Yes { }\n\
-             case no when { false } sequence No { } } }\n\
-           finish End as (outcome: Boolean) { true };\n\
-         }",
-    );
+    let other_protocol = |guard: &str| {
+        refusals(&format!(
+            "protocol First using Complete over (input: M::Widget) on origin {{\n\
+               role R on M::Widget;\n\
+               run sequence Main {{ event Early by R as (rx: Plain) {{ true }}; }}\n\
+               finish End as (outcome: Boolean) {{ true }};\n\
+             }}\n\
+             protocol Second using Complete over (input: M::Widget) on origin {{\n\
+               role R on M::Widget;\n\
+               run sequence Main {{ choice Pick by R visible () {{\n\
+                 case yes when {{ {guard} }} sequence Yes {{ }}\n\
+                 case no when {{ false }} sequence No {{ }} }} }}\n\
+               finish End as (outcome: Boolean) {{ true }};\n\
+             }}"
+        ))
+    };
+
+    // A reached read of a name bound only in the other protocol refuses
+    // `missing-name` at the read.
+    let found = other_protocol("rx.ready or true");
     assert!(
         found.iter().any(|refusal| {
             refusal.cause.code().as_str() == "missing_declaration"
                 && refusal.cause.cause() == Some("missing-name")
         }),
         "the other-protocol read refuses missing-name: {found:?}"
+    );
+
+    // FSpec FR-006-AC-5: the same read in an operand a `true or` skips stays
+    // `ill_typed`, so the type-judgment refusal fires first there.
+    let skipped = other_protocol("true or rx.ready");
+    let typed = skipped.iter().find(|refusal| {
+        matches!(
+            refusal.cause.as_ref(),
+            CheckCause::ProtocolAnchor(cause)
+                if matches!(cause.as_ref(), ProtocolAnchorCause::SlotClause { cause, .. }
+                    if matches!(cause.as_ref(),
+                        CheckCause::IllTyped(IllTypedCause::TypeMismatch)))
+        )
+    });
+    let typed = typed
+        .unwrap_or_else(|| panic!("the skipped other-protocol read stays ill_typed: {skipped:?}"));
+    let CheckCause::ProtocolAnchor(anchor) = typed.cause.as_ref() else {
+        unreachable!("matched above");
+    };
+    let ProtocolAnchorCause::SlotClause { span, .. } = anchor.as_ref() else {
+        unreachable!("matched above");
+    };
+    assert_eq!(
+        span.end - span.start,
+        "rx".len(),
+        "the refusal is located at the `rx` read: {typed:?}"
+    );
+    assert!(
+        skipped
+            .iter()
+            .all(|refusal| refusal.cause.cause() != Some("missing-name")),
+        "the typing refusal fires first, so no missing-name is reported: {skipped:?}"
     );
 }
 
@@ -1183,7 +1231,7 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
 #[trace("FR-036-AC-8", "TC-114")]
 #[test]
 fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         Definition, DefinitionCatalog, DefinitionRole, PackageError, PackageLimits, ReaderAuthority,
     };
@@ -2681,7 +2729,7 @@ fn chain_of(
 fn fixture_chain() -> Chain {
     chain_of(
         FIXTURE.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -2890,7 +2938,7 @@ fn arbitrary_source_bytes_never_panic_an_operation() {
         }
         if let Ok(chain) = chain_of(
             &bytes,
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         ) {
@@ -3026,7 +3074,7 @@ fn a_handle_cancelled_before_the_call_stops_every_operation() {
     ));
     assert_requested(select(
         &chain.parsed,
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         limits.model,
         &cancelled,
     ));
@@ -3094,6 +3142,30 @@ fn wide(bytes: usize) -> SpineLimits {
     limits
 }
 
+/// FR-282-AC-21's source-parsing cancellation path: no parsed unit escapes
+/// when the caller cancels while the source parser is still charging work.
+#[trace("FR-282-AC-21")]
+#[test]
+fn source_parse_cancelled_while_in_progress_returns_no_unit() {
+    let source = declarations(1_000);
+    let limits = wide(source.len());
+    let request = request(source.as_bytes());
+    let total = charges_of(|cancel| parse(&request, limits.source, cancel));
+    assert!(total > 2, "the source parse polled only {total} times");
+
+    let charge = total / 2;
+    let gate = gated(Some(charge));
+    let outcome = gate.run(CancelCause::Requested, |cancel| {
+        parse(&request, limits.source, cancel)
+    });
+    match outcome {
+        Err(StageFailure::Cancelled(CancelCause::Requested)) => {}
+        Err(other) => panic!("expected Cancelled(Requested), got {other:?}"),
+        Ok(_) => panic!("a source parse cancelled in progress returned a parsed unit"),
+    }
+    gate.assert_stopped_at(charge);
+}
+
 /// Declarations in the cancelled-check test, as the AC names them.
 const DECLARATIONS: usize = 200_000;
 
@@ -3106,7 +3178,7 @@ fn parsed_declarations(count: usize) -> (ParsedUnitSource, AdmittedModels, Spine
     let parsed = parse(&request(source.as_bytes()), limits.source, &live)
         .expect("the generated unit parses")
         .into_value();
-    let models = select(&parsed, &BTreeMap::new(), limits.model, &live)
+    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
         .expect("a unit with no model selects nothing")
         .into_value();
     (parsed, models, limits)
@@ -3157,6 +3229,7 @@ fn assert_check_cancelled_at(
 #[trace("TC-757", "FR-276-AC-2")]
 #[test]
 fn a_check_cancelled_from_another_thread_stops_within_one_charge() {
+    let _heavy = crate::heavy_test::heavy_test();
     let unit = parsed_declarations(DECLARATIONS);
     let total = charges_of(|cancel| {
         check(
@@ -3197,7 +3270,7 @@ fn a_cancel_inside_one_large_body_stops_within_one_charge() {
     let parsed = parse(&request(source.as_bytes()), limits.source, &live)
         .expect("the sum parses")
         .into_value();
-    let models = select(&parsed, &BTreeMap::new(), limits.model, &live)
+    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
         .expect("a unit with no model selects nothing")
         .into_value();
     let unit = (parsed, models, limits);
@@ -3353,7 +3426,7 @@ fn an_execute_cancelled_from_another_thread_returns_no_value() {
     let source = doubling(24);
     let chain = chain_of(
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -3403,7 +3476,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &crate::spine::Call {
@@ -3425,7 +3498,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
     let front_end = charges_of(|cancel| {
         let limits = SpineLimits::default();
         let parsed = parse(&request(FIXTURE.as_bytes()), limits.source, cancel)?.into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, cancel)?.into_value();
+        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, cancel)?.into_value();
         let checked = check(
             &parsed,
             "fixture".to_owned(),
@@ -3482,7 +3555,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
 fn the_composition_emits_packages_the_i2_reader_reads_back() {
     // The compile fixture.
     let fixture = fixture_chain();
-    read_back(&fixture, &BTreeMap::new(), "fixture");
+    read_back(&fixture, &fsl_semantics::model::intake::PackageInput::new(), "fixture");
 
     // A domain-package request: the unit's `model` names the document by
     // its `sha256-jcs` digest.
@@ -3514,13 +3587,13 @@ fn the_composition_emits_packages_the_i2_reader_reads_back() {
     );
     let importing = chain_of(
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &dependencies,
         SpineLimits::default(),
     )
     .unwrap_or_else(|failure| panic!("the importing unit compiles: {failure:?}"));
     assert_eq!(importing.checked.libraries().len(), 1);
-    read_back(&importing, &BTreeMap::new(), "fixture");
+    read_back(&importing, &fsl_semantics::model::intake::PackageInput::new(), "fixture");
 }
 
 /// FR-147-AC-10 (TC-552): a supplied library's malformed internal-list
@@ -3541,7 +3614,7 @@ fn an_unimported_library_internal_list_defect_refuses_the_compile_at_its_owner()
     let parsed = parse(&request(FIXTURE.as_bytes()), limits.source, &cancel)
         .expect("the root unit parses")
         .into_value();
-    let models = select(&parsed, &BTreeMap::new(), limits.model, &cancel)
+    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
         .expect("the root unit has no model selections")
         .into_value();
     let failure = check_with_refinement_internals(
@@ -3565,8 +3638,9 @@ fn an_unimported_library_internal_list_defect_refuses_the_compile_at_its_owner()
         panic!("the refusal names its supplied library owner: {refusal:?}");
     };
     assert_eq!(path[0].as_str(), "test/geometry");
-    let CompileRefusal::Check { region, refusals } = *refusal else {
-        panic!("the library's S3 list defect is located: {refusal:?}");
+    let nested = refusal.into_boxed();
+    let CompileRefusal::Check { region, refusals } = &*nested else {
+        panic!("the library's S3 list defect is located: {nested:?}");
     };
     assert!(region.is_none(), "a value pointer is not a source span");
     let [refusal] = refusals.as_slice() else {
@@ -3628,7 +3702,7 @@ fn each_operation_refuses_at_the_stage_that_owns_the_defect() {
     .expect("the model fixture parses")
     .into_value();
     let missing = refusal(
-        select(&parsed, &BTreeMap::new(), limits.model, &live)
+        select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
             .expect_err("no document is supplied"),
     );
     assert_eq!(missing.stage(), SpineStage::Compile);
@@ -3648,7 +3722,7 @@ fn each_operation_refuses_at_the_stage_that_owns_the_defect() {
     let parsed = parse(&request(ill_typed.as_bytes()), limits.source, &live)
         .expect("the ill-typed unit parses")
         .into_value();
-    let models = select(&parsed, &BTreeMap::new(), limits.model, &live)
+    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
         .expect("a unit with no model selects nothing")
         .into_value();
     let refused = refusal(
@@ -3694,7 +3768,7 @@ fn the_provision_names_every_source_the_package_was_compiled_from() {
     );
     let chain = chain_of(
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::new(vec![geometry.clone()]).expect("admissible"),
         SpineLimits::default(),
     )
@@ -3723,7 +3797,7 @@ fn each_operation_reports_the_work_of_its_own_stages() {
     assert_eq!(parse_work.s3, 0);
     let parsed = parsed.into_value();
 
-    let models = select(&parsed, &BTreeMap::new(), limits.model, &cancel)
+    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
         .expect("a unit with no model selects nothing");
     assert_eq!(models.work().s1, 0);
     let models = models.into_value();
@@ -4371,7 +4445,7 @@ fn check_names_the_dependency_limit_field_it_reached() {
     .into_value();
     let models = select(
         &parsed,
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         SpineLimits::default().model,
         &cancel,
     )
@@ -4436,9 +4510,9 @@ fn a_reached_limit_is_a_limit_not_a_fault() {
 #[trace("TC-769", "FR-285-AC-3")]
 #[test]
 fn an_internal_invariant_failure_is_a_fault() {
-    use fsl_semantics::check::{CheckCause, CheckRefusal, KeyFault};
+    use fsl_semantics::check::{CheckCause, KeyFault, SemanticCheckRefusal};
     let refusal = Box::new(CompileRefusal::Check {
-        refusals: vec![CheckRefusal {
+        refusals: vec![SemanticCheckRefusal {
             location: filament_semantic_value::location::ExpressionLocation::root(
                 filament_semantic_value::location::ExpressionOwner::Expression,
             ),
@@ -4462,7 +4536,9 @@ fn an_internal_invariant_failure_is_a_fault() {
 #[test]
 fn a_rebound_model_node_leaves_the_front_end_as_an_internal_failure_with_no_package() {
     use filament_checked::key::DeclarationKey;
-    use fsl_semantics::check::{CheckCause, CheckRefusal, CorrespondenceConflict, KeyFault};
+    use fsl_semantics::check::{
+        CheckCause, CorrespondenceConflict, KeyFault, SemanticCheckRefusal,
+    };
     let node = filament_exact::NodeKey::new(
         "fixture",
         vec![filament_exact::PathSegment::Text("node".into())],
@@ -4474,7 +4550,7 @@ fn a_rebound_model_node_leaves_the_front_end_as_an_internal_failure_with_no_pack
         DeclarationKey::fixture("ix://test/orders/Order"),
     );
     let refusal = Box::new(CompileRefusal::Check {
-        refusals: vec![CheckRefusal {
+        refusals: vec![SemanticCheckRefusal {
             location: filament_semantic_value::location::ExpressionLocation::root(
                 filament_semantic_value::location::ExpressionOwner::Expression,
             ),
@@ -4539,18 +4615,26 @@ fn widget_with_touch(
         "identity": identity,
         "name": "touch",
         "params": [],
-        "pre": clauses
-            .iter()
-            .map(|(language, text)| serde_json::json!({
-                "language": language,
-                "text": text,
-                "origin": generated(identity),
-            }))
+        "pre": (0..clauses.len())
+            .map(|position| format!("pre{position}"))
             .collect::<Vec<_>>(),
         "post": [],
         "origin": generated(identity),
         "frame": {"modifies": [], "creates": [], "deletes": []},
     }]);
+    widget["clauses"] = clauses
+        .iter()
+        .enumerate()
+        .map(|(position, (language, text))| {
+            serde_json::json!({
+                "identity": format!("ix://acme/orders/Widget/pre{position}"),
+                "clauseId": format!("pre{position}"),
+                "language": language,
+                "text": text,
+                "origin": generated(identity),
+            })
+        })
+        .collect();
     offered_model(&document)
 }
 
@@ -4693,13 +4777,13 @@ fn select_parses_kept_operation_clauses_and_refuses_text_that_does_not_parse() {
 
 /// A check refusal of the type invariant `Widget/Stable` carrying `cause`.
 fn type_invariant_check_refusal(cause: fsl_semantics::check::CheckCause) -> CompileRefusal {
-    use fsl_semantics::check::{CheckCause, CheckRefusal, TypeInvariantRefusal};
+    use fsl_semantics::check::{CheckCause, SemanticCheckRefusal, TypeInvariantRefusal};
     CompileRefusal::Check {
-        refusals: vec![CheckRefusal {
+        refusals: vec![SemanticCheckRefusal {
             location: filament_semantic_value::location::ExpressionLocation::root(
                 filament_semantic_value::location::ExpressionOwner::Expression,
             ),
-            cause: Box::new(CheckCause::TypeInvariant(Box::new(TypeInvariantRefusal {
+            cause: Box::new(CheckCause::TypeInvariant(Edge::new(TypeInvariantRefusal {
                 clause: filament_checked::key::DeclarationKey {
                     package: "acme/orders".to_owned(),
                     node: "ix://acme/orders/Widget/Stable".to_owned(),

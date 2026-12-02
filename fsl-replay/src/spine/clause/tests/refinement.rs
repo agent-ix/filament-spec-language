@@ -19,11 +19,12 @@ use fsl_forms::ClauseTextRefusal;
 use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
 use fsl_foundation::{Code, Setting, SettingLimits};
 use fsl_package::{EmitRefusal, ImportViewRefusal};
+use fsl_semantics::check::Edge;
 use fsl_semantics::check::TypeInvariantRefusal;
 use fsl_semantics::check::{AssemblyCause, AssemblyError, AssemblyRefusal};
 use fsl_semantics::check::{
-    CheckCause, CheckRefusal, DispatchLinkCause, KeyFault, ProtocolAnchorCause,
-    ProtocolReferenceCause, TemporalCause,
+    CheckCause, DispatchLinkCause, KeyFault, ProtocolAnchorCause, ProtocolReferenceCause,
+    SemanticCheckRefusal, TemporalCause,
 };
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::refusal::MemberPath;
@@ -36,7 +37,7 @@ fn compile(unit: &str, limits: SpineLimits) -> Result<ComposedUnit, Box<CompileR
         source(),
         "refinement.native",
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         limits,
     )
@@ -58,7 +59,7 @@ fn check(causes: Vec<CheckCause>) -> CompileRefusal {
     CompileRefusal::Check {
         refusals: causes
             .into_iter()
-            .map(|cause| CheckRefusal {
+            .map(|cause| SemanticCheckRefusal {
                 location: location(),
                 cause: Box::new(cause),
             })
@@ -78,7 +79,7 @@ fn invariant() -> CheckCause {
 }
 
 fn not_yet_implemented() -> CheckCause {
-    CheckCause::ProtocolAnchor(Box::new(ProtocolAnchorCause::Unimplemented {
+    CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::Unimplemented {
         name: "Flow".to_owned(),
         construct: "compensate",
         span: fsl_foundation::Span { start: 0, end: 1 },
@@ -132,7 +133,7 @@ fn a_broken_setup_is_a_tool_failure() {
         source(),
         "clause-run-config-version.native",
         unit.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     );
@@ -155,7 +156,7 @@ fn a_broken_setup_is_a_tool_failure() {
         source(),
         "refinement.native",
         format!("{HEADER}function f using v(): Boolean pure {{ true }}\n").as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &dependencies,
         SpineLimits::default(),
     );
@@ -311,7 +312,7 @@ fn an_unbuilt_refinement_feature_is_unsupported_and_a_list_defect_is_refused() {
         ListDefect, ListDefectKind, RefinementCause, RefinementRefusal, UnsupportedFeature,
     };
     let refinement = |cause| {
-        CheckCause::Refinement(Box::new(RefinementRefusal {
+        CheckCause::Refinement(Edge::new(RefinementRefusal {
             refinement: "CasTwice".to_owned(),
             span: fsl_foundation::Span { start: 0, end: 1 },
             cause,
@@ -351,7 +352,7 @@ fn an_unbuilt_refinement_feature_is_unsupported_and_a_list_defect_is_refused() {
 #[test]
 fn each_temporal_clause_refusal_has_its_class() {
     let span = fsl_foundation::Span { start: 0, end: 1 };
-    let temporal = |cause| check(vec![CheckCause::Temporal(Box::new(cause))]);
+    let temporal = |cause| check(vec![CheckCause::Temporal(Edge::new(cause))]);
     let cases = [
         (
             TemporalCause::NotEmitted {
@@ -603,6 +604,7 @@ fn dispositions_the_gate_never_produces_are_tool_failures() {
     ];
     for disposition in dispositions {
         let report = ClauseRunReport {
+            binding: None,
             usage: Default::default(),
             basis: crate::proof_result::SettlementBasis::Unavailable,
             witness: None,
@@ -637,7 +639,7 @@ fn a_compile_refusal_classifies_as_fr_341_does() {
         snapshot: config_version_document_ref("snap"),
         snapshot_path: None,
     });
-    request.packages = BTreeMap::new();
+    request.packages = fsl_semantics::model::intake::PackageInput::new();
     let report = run_clause(request).unwrap();
     let classified = assert_run(
         &report,
@@ -774,6 +776,7 @@ fn a_check_type_admission_limit_is_incomplete_naming_the_limit() {
 #[test]
 fn a_clause_run_compile_type_admission_limit_names_the_limit() {
     let report = ClauseRunReport {
+        binding: None,
         usage: Default::default(),
         basis: crate::proof_result::SettlementBasis::Unavailable,
         witness: None,
@@ -911,6 +914,7 @@ fn an_incomplete_population_is_incomplete_at_admit() {
 #[test]
 fn a_cancelled_argument_refusal_is_refused_at_admit() {
     let report = ClauseRunReport {
+        binding: None,
         usage: Default::default(),
         basis: crate::proof_result::SettlementBasis::Unavailable,
         witness: None,
@@ -980,7 +984,7 @@ fn invariant_clause() -> DeclarationKey {
 }
 
 fn in_type_invariant(cause: CheckCause) -> CheckCause {
-    CheckCause::TypeInvariant(Box::new(TypeInvariantRefusal {
+    CheckCause::TypeInvariant(Edge::new(TypeInvariantRefusal {
         clause: invariant_clause(),
         position: 0,
         cause,

@@ -4,15 +4,17 @@
 use filament_checked::key::DeclarationKey;
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::simulation::model::{
     ModelCheckInput, ModelSystem, PackageModelInput, RowReading, StateObservation,
+    TimedSubjectRefusal,
 };
+use fsl_eval::simulation::ExpansionStop;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     AbstractSide, AbstractStepClass, CheckedRefinement, CheckedRow, FieldRow, HistoryRow,
     ObjectRow, PopulationRow, StepClass, StepRow, StepTarget,
 };
+use ix_trace_rs::implements;
 
 pub(crate) mod sealed {
     pub trait Sealed {}
@@ -74,7 +76,8 @@ impl MappingExpression for CheckedRow {
         observed: &StateObservation,
         bindings: Vec<Value>,
     ) -> Result<RowReading, ExpansionStop> {
-        system.read_row(self, observed, bindings)
+        let evaluator_row = self.evaluator_view();
+        system.read_row(&evaluator_row, observed, bindings)
     }
 }
 
@@ -233,6 +236,47 @@ pub trait RefinementRead: sealed::Sealed {
     fn concrete_model(&self) -> &str;
     /// Canonical concrete and abstract model identities, when the rows name them.
     fn subject_models(&self) -> Option<(&str, &str)>;
+    /// Canonical package identities selected for the concrete and abstract models.
+    #[implements("FR-480-AC-22")]
+    fn selected_model_packages(&self) -> Option<(&str, &str)> {
+        self.subject_models()
+    }
+    /// The abstract side's timed model, selected by its alias and package
+    /// identity on the source route, or by unique package identity on the
+    /// package route.
+    #[implements("FR-480-AC-22")]
+    fn abstract_timed_model<'a>(
+        &self,
+        input: &ModelCheckInput<'a>,
+    ) -> Option<&'a fsl_semantics::check::TimedModel> {
+        let (_, package) = self.selected_model_packages()?;
+        refinement_timed_model(input, self.abstract_model(), package)
+    }
+    /// The concrete side's timed model, selected by its alias and package
+    /// identity on the source route, or by unique package identity on the
+    /// package route.
+    #[implements("FR-480-AC-22")]
+    fn concrete_timed_model<'a>(
+        &self,
+        input: &ModelCheckInput<'a>,
+    ) -> Option<&'a fsl_semantics::check::TimedModel> {
+        let (package, _) = self.selected_model_packages()?;
+        refinement_timed_model(input, self.concrete_model(), package)
+    }
+    /// The concrete timed model selected by this refinement, or the normal
+    /// timed-subject refusal when that package has no timed root.
+    #[implements("FR-480-AC-22")]
+    fn required_concrete_timed_model<'a>(
+        &self,
+        input: &ModelCheckInput<'a>,
+    ) -> Result<&'a fsl_semantics::check::TimedModel, TimedSubjectRefusal> {
+        let Some((package, _)) = self.selected_model_packages() else {
+            return Err(TimedSubjectRefusal::NoTimedModel {
+                model: self.concrete_model().to_owned(),
+            });
+        };
+        required_refinement_timed_model(input, self.concrete_model(), package)
+    }
     /// The original abstract subject kind.
     fn abstract_side(&self) -> &AbstractSide;
     /// The original selected concrete protocol, if any.
@@ -280,6 +324,12 @@ impl RefinementRead for CheckedRefinement {
                     .map(|row| (&*row.concrete_type.package, &*row.abstract_type.package))
             })
     }
+    fn selected_model_packages(&self) -> Option<(&str, &str)> {
+        Some((
+            &self.concrete_model_selection().identity,
+            &self.abstract_model_selection().identity,
+        ))
+    }
     fn abstract_side(&self) -> &AbstractSide {
         self.abstract_side()
     }
@@ -316,5 +366,139 @@ impl RefinementRead for CheckedRefinement {
     }
     fn abstract_operation_fairness(&self) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
         Box::new(self.abstract_operation_fairness())
+    }
+}
+
+/// Resolve a timed model when a refinement retains an alias, or when the
+/// package route's identity selects exactly one root.
+#[implements("FR-480-AC-22")]
+fn refinement_timed_model<'a>(
+    input: &ModelCheckInput<'a>,
+    alias: &str,
+    package: &str,
+) -> Option<&'a fsl_semantics::check::TimedModel> {
+    if let Some(model) = input.timed_model_in(alias, package) {
+        return Some(model);
+    }
+    if alias != package {
+        return None;
+    }
+    let mut models = input
+        .timed_models
+        .iter()
+        .filter(|model| model.model_node().package() == package);
+    let model = models.next()?;
+    models.next().is_none().then_some(model)
+}
+
+/// Resolve the timed model for the refinement's selected package, preserving
+/// the reader's ordinary `NoTimedModel` refusal when that package has none.
+pub(crate) fn required_refinement_timed_model<'a>(
+    input: &ModelCheckInput<'a>,
+    alias: &str,
+    package: &str,
+) -> Result<&'a fsl_semantics::check::TimedModel, TimedSubjectRefusal> {
+    refinement_timed_model(input, alias, package).ok_or_else(|| TimedSubjectRefusal::NoTimedModel {
+        model: alias.to_owned(),
+    })
+}
+
+#[cfg(test)]
+use crate::refinement_cas as refinement_fixture;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
+    use crate::model_check::refinement_replay::replay_timed_refinement_trace;
+    use crate::model_check::replay::ModelTraceRefusal;
+    use crate::refinement::{open_systems, AbstractInitial};
+    use crate::{
+        acquire_checked_closure, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
+        StageLimits,
+    };
+    use fsl_eval::simulation::model::ModelCheckInput;
+    use fsl_eval::simulation::Limits;
+    use ix_trace_rs::trace;
+
+    use super::refinement_fixture::{cas_refines_counter, documents, Variant, World, CAS};
+
+    /// FR-480-AC-22: a timed root under another package's same alias cannot
+    /// satisfy replay's concrete model selection.
+    #[trace("FR-480-AC-22")]
+    #[test]
+    fn timed_replay_refuses_when_only_another_package_has_the_shared_alias_root() {
+        const OTHER: &str = "example/other-counter-cas";
+        let world = World::new(&cas_refines_counter());
+        let mut other = documents(Variant::CAS).remove(1);
+        other = String::from_utf8(other)
+            .expect("the fixture document is UTF-8")
+            .replace(CAS, OTHER)
+            .into_bytes();
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.model.complete/v1\";\n\
+             profile t = \"filament.temporal.complete/v1\";\n\
+             model Impl = {OTHER:?};\n\
+             dimension Time;\n\
+             unit ms : Time = rational(1, 1);\n\
+             time Impl dense unit ms;\n"
+        );
+        let compiled = acquire_checked_closure(
+            CompileUnit {
+                source: SourceIdentity::new("agent-ix", "timed-other-package"),
+                package_name: "timed-other-package".to_owned(),
+                path: "timed-other.native",
+                bytes: source.as_bytes(),
+            },
+            [other.as_slice()],
+            &DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        )
+        .expect("the other package has a timed model");
+        let other_input = ModelCheckInput::source(compiled.handle().checked_package());
+        let mut input = ModelCheckInput::source(world.package());
+        input.timed_models = other_input.timed_models;
+
+        assert!(input.timed_model_in("Impl", OTHER).is_some());
+        assert!(input.timed_model_in("Impl", CAS).is_none());
+        let mut concrete_request = world.concrete_request(refinement_fixture::UNLIMITED);
+        concrete_request.input = input;
+        let systems = open_systems(
+            world.refinement(),
+            &concrete_request,
+            world.package(),
+            AbstractInitial::Snapshots(vec![world.abstract_initial()]),
+        )
+        .expect("the refinement systems admit");
+        let payload = TemporalCounterexample {
+            initial_state: 0,
+            prefix: Vec::new(),
+            over_binding: None,
+            fairness: Vec::new(),
+            kind: CounterexampleKind::TimeLock,
+            lasso: None,
+            blocked: Vec::new(),
+            refinement: None,
+            final_delay: None,
+            closure_stutters: Vec::new(),
+        };
+        let replay = replay_timed_refinement_trace(
+            world.refinement(),
+            &systems,
+            &payload,
+            &Limits::default(),
+        );
+        assert!(matches!(
+            replay,
+            Err(crate::execute::ReplayRefusal::ModelTrace(refusal))
+                if matches!(
+                    refusal.as_ref(),
+                    ModelTraceRefusal::TimedSubject(
+                        TimedSubjectRefusal::NoTimedModel { model }
+                    ) if model == "Impl"
+                )
+        ));
     }
 }

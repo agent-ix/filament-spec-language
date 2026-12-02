@@ -100,7 +100,9 @@ impl SubjectIdentity {
   as the whole subject: the initial states, each
   population's universe, the identities of the domain packages the checked
   package's model selections name, and the proof bounds. The order of the
-  initial states and of a universe's keys SHALL NOT change the identity. The
+  initial states SHALL NOT change the identity. A universe's key list is
+  part of the identity with its order, so two subjects that differ only in
+  that order have different identities (FSpec FR-475-AC-3, FR-169). The
   expansion limits, the evaluation meter, the observation and normalization
   limits and the snapshot provision decide whether a run finishes, not what a
   finished run holds, so they are no part of it.
@@ -111,8 +113,8 @@ impl SubjectIdentity {
 - The `fsl-analyze` crate SHALL use `SubjectIdentity` from `fsl-replay`,
   with no definition or re-export of its own at another path.
 - The `SubjectIdentity` type SHALL compare member by member, with a hash
-  that agrees with that equality and does not depend on the order of the initial
-  states, of a universe's keys or of the proof bounds.
+  that agrees with that equality, does not depend on the order of the initial
+  states or of the proof bounds, and keeps each universe's key order.
 - `SubjectIdentity::of` is infallible. The package enters the identity only
   through the clause's node key, which carries its package.
 - The EN-1 request path SHALL write a clause's item from the clause and the
@@ -130,7 +132,7 @@ impl SubjectIdentity {
 | FR-336-AC-3 | A `Counter` variant whose operation `step(n: Integer)` takes an unranged parameter returns `RequiresBound` naming that parameter root, both with no `ProofBound` and with a `ProofBound{IntegerRange{0, 3}}` on the clause's domain; with `n: Int[0, 3]` declared in the model it explores. | Test (TC-846) |
 | FR-336-AC-4 | `ReachesTwo` under `fair weak each` over universe `{a, b}` and over `{a, b, c}` gives two obligation identities that differ only in the subject's universe, and each `proved` result joins only its own request index. | Test (TC-846) |
 | FR-336-AC-5 | A subject that differs from another only in a proof bound or only in an initial state has a different identity, and the two get two request indices; a provision carrying a package the model does not select leaves the identity unchanged; a clause the subject's package has no requirement record for is refused and no item is written. | Test (TC-846) |
-| FR-336-AC-6 | `fsl_replay::SubjectIdentity::of` over FR-336-AC-4's subject gives the identity `fsl-analyze`'s request path writes into the item, and the same subject with its initial states, its universe's keys and its proof bounds each listed in reverse order gives an equal identity with an equal hash. | Test (TC-1190) |
+| FR-336-AC-6 | `fsl_replay::SubjectIdentity::of` over FR-336-AC-4's subject gives the identity `fsl-analyze`'s request path writes into the item, and the same subject with its initial states and its proof bounds each listed in reverse order gives an equal identity with an equal hash, while the same subject with its universe's keys listed in reverse order gives a different identity. | Test (TC-1190) |
 | FR-336-AC-7 | For a temporal clause over `ConfigVersion`, an unbounded `config_history` whose member type is `ConfigVersion` and an unbounded `recent_history` whose member type is a proper subtype of `ConfigVersion` each appear exactly once in the record's `Unbounded` population domains, in declaration-key order, regardless of the subject universes; an unbounded population whose member type is unrelated by subtyping appears nowhere in that record. | Test (TC-846) |
 
 ## Dependencies

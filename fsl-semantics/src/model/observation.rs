@@ -6,7 +6,7 @@
 //!
 //! # Design note: re-deriving the domain package's effective view
 //!
-//! `check::CheckedGraph` resolves a state clause's context and operation
+//! `CheckedGraph` resolves a state clause's context and operation
 //! frame only as opaque [`EffectiveId`]s (ADR-013 O-05): the raw producer
 //! identity strings, population declarations and operation effect frames
 //! that admission needs to validate a document against are not retained on
@@ -14,7 +14,7 @@
 //! consumed by `Lowering` and discarded). This module (which the model ->
 //! check import edge must stay empty, FR-074-AC-3, so it never names that
 //! type directly) re-admits and re-normalizes each of the caller's own
-//! `check::CheckedGraph::model_selections()`'s domain packages, passed in
+//! `CheckedGraph::model_selections()`'s domain packages, passed in
 //! as [`ClauseFacts`] and `&[DomainPackageRef]`, through the same
 //! [`crate::model::intake`]/[`crate::model::normalize`]
 //! pipeline `crate::model::intake::admit_unit` already runs at compile time
@@ -33,13 +33,14 @@ use filament_exact::{
 };
 pub use filament_semantic_value::admission::{AdmissionRecord, PathStep};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::diagnostic::{BudgetDenial, Code, LimitExceeded, ALLOCATION_FAILED};
 use fsl_foundation::Setting;
+use ix_trace_rs::implements;
 
 use crate::model::accounting::ModelNormalizationLimits;
-use crate::model::domain_package::{DomainPackage, DomainPackageRef, OperationEffect};
-use crate::model::intake::{admit_selections, read_records, PackageInput};
+use crate::model::domain_package::{DomainPackage, OperationEffect};
+use crate::model::intake::{admit_selections, read_domain_package, PackageInput};
 use crate::model::intake::{
     normalize_model_with_provenance, NormalizedModel, NormalizedModelProvenance, UnitIntakeCause,
 };
@@ -47,12 +48,13 @@ use crate::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use crate::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
 use crate::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::declaration::TypeEnvironment;
 
 // ---------------------------------------------------------------------------
 // Clause facts (the model -> check edge must stay empty, FR-074-AC-3): the
 // plain model-level facts a caller reads off its own `check::
-// CheckedStateClause`/`check::CheckedGraph` and passes in here, so this
+// CheckedStateClause`/`CheckedGraph` and passes in here, so this
 // module depends on no `check` type. `fsl-replay/src/spine/clause.rs`
 // builds these from the checked package it already holds.
 // ---------------------------------------------------------------------------
@@ -532,7 +534,7 @@ pub fn admit_protocol_reference_seeds(
     seeds: &[(ObjectReference, filament_exact::NodeKey, Vec<PathStep>)],
     clock_context: Option<(
         &super::clock_reference::normalization::ClockDeclarationTable,
-        fsl_foundation::IdentityLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
     )>,
 ) -> Result<(), AdmissionFailure> {
     let environment = &observation.environment;
@@ -630,7 +632,7 @@ pub fn admit_protocol_reference_seeds(
 /// its typed limit record.
 pub(super) fn decode_clock_identity(
     text: &str,
-    limits: fsl_foundation::IdentityLimits,
+    limits: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<super::clock_reference::identity::PlaceIdentity, AdmissionRecord> {
     use super::clock_reference::identity::{IdentityError, PlaceIdentity};
     PlaceIdentity::decode(text, quire_canonical::Limits::new(limits.input_bytes)).map_err(|error| {
@@ -654,6 +656,7 @@ pub(super) fn decode_clock_identity(
     })
 }
 
+#[implements("FR-106-AC-65", "FR-390-AC-6")]
 fn admit_protocol_clock_seed(
     types: &TypeEnvironment,
     environment: &ObjectEnvironment,
@@ -662,11 +665,9 @@ fn admit_protocol_clock_seed(
     provenance: &super::object_environment::PopulationProvenance,
     context: Option<(
         &super::clock_reference::normalization::ClockDeclarationTable,
-        fsl_foundation::IdentityLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
     )>,
 ) -> Result<(), AdmissionRecord> {
-    use super::clock_reference::identity::DeclarationScope;
-
     let Some((table, limits)) = context else {
         return Err(
             admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
@@ -682,12 +683,6 @@ fn admit_protocol_clock_seed(
             admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
                 .with("reason", "missing-type-representation")
         })?;
-    if matches!(scope, DeclarationScope::Source { .. }) {
-        return Err(
-            admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
-                .with("reason", "missing-type-representation"),
-        );
-    }
     let dangling = || {
         admission_record(
             Code::DanglingReference,
@@ -872,12 +867,21 @@ enum RawNode {
         kind: CollectionKind,
         items: Vec<usize>,
     },
+    /// `{"tuple": {"type": ..., "components": [...]}}` as read.
+    Tuple {
+        type_identity: Option<String>,
+        components: Option<Vec<usize>>,
+        extra_member: bool,
+        invalid_components: bool,
+        invalid_type: bool,
+    },
     /// `{"record": {"type": .., "fields": {..}}}`: the record's `type`
     /// identity and its fields in document order, each the index of its
     /// value's node.
     Record {
         type_identity: String,
         fields: Vec<(String, usize)>,
+        extra_member: bool,
     },
     /// `{"variant": {"type": .., "case": ..}}` as read: each of the two
     /// members when present, and whether the payload holds any other member
@@ -886,6 +890,10 @@ enum RawNode {
         type_identity: Option<String>,
         case: Option<String>,
         extra_member: bool,
+        components: Option<Vec<usize>>,
+        invalid_components: bool,
+        invalid_type: bool,
+        invalid_case: bool,
     },
 }
 
@@ -918,6 +926,8 @@ pub enum RawForm<'v> {
     /// `{"ordered-set": [..]}`: the kind its tag names and its items in
     /// document order.
     Collection(CollectionKind, RawItems<'v>),
+    /// `{"tuple": {"type": ..., "components": [...]}}` as read.
+    Tuple(RawTuple<'v>),
     /// `{"record": {"type": <declaration identity>, "fields": {..}}}`.
     Record(RawRecord<'v>),
     /// `{"variant": {"type": <declaration identity>, "case": <case name>}}`.
@@ -958,6 +968,52 @@ pub struct RawVariant<'v> {
     type_identity: Option<&'v str>,
     case: Option<&'v str>,
     extra_member: bool,
+    components: Option<RawItems<'v>>,
+    invalid_components: bool,
+    invalid_type: bool,
+    invalid_case: bool,
+}
+
+/// A nominal tuple payload, preserving its envelope and component order.
+#[derive(Clone, Copy, Debug)]
+pub struct RawTuple<'v> {
+    type_identity: Option<&'v str>,
+    components: Option<RawItems<'v>>,
+    extra_member: bool,
+    invalid_components: bool,
+    invalid_type: bool,
+}
+
+impl<'v> RawTuple<'v> {
+    /// The tuple declaration identity, when present as text.
+    #[must_use]
+    pub fn type_identity(self) -> Option<&'v str> {
+        self.type_identity
+    }
+
+    /// The component values in source order, when `components` is an array.
+    #[must_use]
+    pub fn components(self) -> Option<RawItems<'v>> {
+        self.components
+    }
+
+    /// Whether the payload has an unrecognized member.
+    #[must_use]
+    pub fn has_extra_member(self) -> bool {
+        self.extra_member
+    }
+
+    /// Whether `components` is present with a non-array payload.
+    #[must_use]
+    pub fn has_invalid_components(self) -> bool {
+        self.invalid_components
+    }
+
+    /// Whether `type` is present with a non-string payload.
+    #[must_use]
+    pub fn has_invalid_type(self) -> bool {
+        self.invalid_type
+    }
 }
 
 impl<'v> RawVariant<'v> {
@@ -979,6 +1035,36 @@ impl<'v> RawVariant<'v> {
     #[must_use]
     pub fn has_extra_member(self) -> bool {
         self.extra_member
+    }
+
+    /// The `components` payload in source order, when it is an array.
+    #[must_use]
+    pub fn components(self) -> Option<RawItems<'v>> {
+        self.components
+    }
+
+    /// Whether `components` was present with a non-array payload.
+    #[must_use]
+    pub fn has_invalid_components(self) -> bool {
+        self.invalid_components
+    }
+
+    /// Whether `type` or `case` is present with a non-string payload.
+    #[must_use]
+    pub fn has_invalid_identity(self) -> bool {
+        self.invalid_type || self.invalid_case
+    }
+
+    /// Whether `type` is present with a non-string payload.
+    #[must_use]
+    pub fn has_invalid_type(self) -> bool {
+        self.invalid_type
+    }
+
+    /// Whether `case` is present with a non-string payload.
+    #[must_use]
+    pub fn has_invalid_case(self) -> bool {
+        self.invalid_case
     }
 }
 
@@ -1108,6 +1194,7 @@ pub struct RawRecord<'v> {
     arena: &'v SnapshotValue,
     type_identity: &'v str,
     fields: &'v [(String, usize)],
+    extra_member: bool,
 }
 
 impl<'v> RawRecord<'v> {
@@ -1131,6 +1218,12 @@ impl<'v> RawRecord<'v> {
                 },
             )
         })
+    }
+
+    /// Whether the record payload holds a member other than `type` and `fields`.
+    #[must_use]
+    pub fn has_extra_member(self) -> bool {
+        self.extra_member
     }
 }
 
@@ -1269,6 +1362,27 @@ impl SnapshotValue {
         Self { nodes, root: at }
     }
 
+    /// A nominal `tuple` value with components in declaration order.
+    #[must_use]
+    pub fn tuple(type_identity: impl Into<String>, items: Vec<Self>) -> Self {
+        let mut nodes = Vec::new();
+        let mut roots = Vec::with_capacity(items.len());
+        for item in items {
+            let offset = nodes.len();
+            nodes.extend(item.nodes.into_iter().map(|node| node.shifted(offset)));
+            roots.push(item.root + offset);
+        }
+        let at = nodes.len();
+        nodes.push(RawNode::Tuple {
+            type_identity: Some(type_identity.into()),
+            components: Some(roots),
+            extra_member: false,
+            invalid_components: false,
+            invalid_type: false,
+        });
+        Self { nodes, root: at }
+    }
+
     /// `{"record": {"type": type_identity, "fields": {..}}}`, its fields in
     /// the given order.
     #[must_use]
@@ -1284,6 +1398,7 @@ impl SnapshotValue {
         nodes.push(RawNode::Record {
             type_identity: type_identity.into(),
             fields: members,
+            extra_member: false,
         });
         Self { nodes, root: at }
     }
@@ -1295,6 +1410,10 @@ impl SnapshotValue {
             type_identity: Some(type_identity.into()),
             case: Some(case.into()),
             extra_member: false,
+            components: None,
+            invalid_components: false,
+            invalid_type: false,
+            invalid_case: false,
         })
     }
 
@@ -1311,7 +1430,38 @@ impl SnapshotValue {
             type_identity,
             case,
             extra_member,
+            components: None,
+            invalid_components: false,
+            invalid_type: false,
+            invalid_case: false,
         })
+    }
+
+    /// A data-carrying union value, preserving components in source order.
+    #[must_use]
+    pub fn variant_with_components(
+        type_identity: impl Into<String>,
+        case: impl Into<String>,
+        components: Vec<Self>,
+    ) -> Self {
+        let mut nodes = Vec::new();
+        let mut roots = Vec::with_capacity(components.len());
+        for component in components {
+            let offset = nodes.len();
+            nodes.extend(component.nodes.into_iter().map(|node| node.shifted(offset)));
+            roots.push(component.root + offset);
+        }
+        let at = nodes.len();
+        nodes.push(RawNode::Variant {
+            type_identity: Some(type_identity.into()),
+            case: Some(case.into()),
+            extra_member: false,
+            components: Some(roots),
+            invalid_components: false,
+            invalid_type: false,
+            invalid_case: false,
+        });
+        Self { nodes, root: at }
     }
 
     /// The root value's form.
@@ -1336,22 +1486,49 @@ impl SnapshotValue {
             RawNode::Collection { kind, items } => {
                 RawForm::Collection(*kind, RawItems { arena: self, items })
             }
+            RawNode::Tuple {
+                type_identity,
+                components,
+                extra_member,
+                invalid_components,
+                invalid_type,
+            } => RawForm::Tuple(RawTuple {
+                type_identity: type_identity.as_deref(),
+                components: components
+                    .as_deref()
+                    .map(|items| RawItems { arena: self, items }),
+                extra_member: *extra_member,
+                invalid_components: *invalid_components,
+                invalid_type: *invalid_type,
+            }),
             RawNode::Record {
                 type_identity,
                 fields,
+                extra_member,
             } => RawForm::Record(RawRecord {
                 arena: self,
                 type_identity,
                 fields,
+                extra_member: *extra_member,
             }),
             RawNode::Variant {
                 type_identity,
                 case,
                 extra_member,
+                components,
+                invalid_components,
+                invalid_type,
+                invalid_case,
             } => RawForm::Variant(RawVariant {
                 type_identity: type_identity.as_deref(),
                 case: case.as_deref(),
                 extra_member: *extra_member,
+                components: components
+                    .as_deref()
+                    .map(|items| RawItems { arena: self, items }),
+                invalid_components: *invalid_components,
+                invalid_type: *invalid_type,
+                invalid_case: *invalid_case,
             }),
         }
     }
@@ -1637,11 +1814,37 @@ fn structure_identity<'t>(
                             .map(|item| Task::Read(element, item.form())),
                     );
                 }
+                RawForm::Tuple(tuple) => {
+                    let items: Vec<_> = tuple
+                        .components()
+                        .map_or_else(Vec::new, |items| items.iter().collect());
+                    let names = vec![
+                        tuple.type_identity().unwrap_or("").to_owned(),
+                        tuple.has_extra_member().to_string(),
+                        tuple.has_invalid_components().to_string(),
+                        tuple.has_invalid_type().to_string(),
+                    ];
+                    let count = items.len();
+                    work.push(Task::Combine {
+                        tag: b'T',
+                        names,
+                        count,
+                        sorted: false,
+                    });
+                    work.extend(
+                        items
+                            .into_iter()
+                            .rev()
+                            .map(|item| Task::Read(None, item.form())),
+                    );
+                }
                 RawForm::Record(record) => {
+                    let mut fields: Vec<_> = record.fields().collect();
+                    fields.sort_unstable_by_key(|(left, _)| *left);
                     let names: Vec<String> = std::iter::once(record.type_identity().to_owned())
-                        .chain(record.fields().map(|(name, _)| name.to_owned()))
+                        .chain(std::iter::once(record.has_extra_member().to_string()))
+                        .chain(fields.iter().map(|(name, _)| (*name).to_owned()))
                         .collect();
-                    let fields: Vec<_> = record.fields().collect();
                     work.push(Task::Combine {
                         tag: b'R',
                         names,
@@ -1653,17 +1856,29 @@ fn structure_identity<'t>(
                     }));
                 }
                 RawForm::Variant(variant) => {
-                    let mut bytes = vec![b'v', u8::from(variant.has_extra_member())];
-                    for part in [variant.type_identity(), variant.case()] {
-                        match part {
-                            Some(held) => {
-                                bytes.push(1);
-                                text(&mut bytes, held);
-                            }
-                            None => bytes.push(0),
-                        }
-                    }
-                    done.push(intern(interner, bytes));
+                    let items: Vec<_> = variant
+                        .components()
+                        .map_or_else(Vec::new, |items| items.iter().collect());
+                    let names = vec![
+                        variant.type_identity().unwrap_or("").to_owned(),
+                        variant.case().unwrap_or("").to_owned(),
+                        variant.has_extra_member().to_string(),
+                        variant.has_invalid_components().to_string(),
+                        variant.has_invalid_identity().to_string(),
+                    ];
+                    let count = items.len();
+                    work.push(Task::Combine {
+                        tag: b'V',
+                        names,
+                        count,
+                        sorted: false,
+                    });
+                    work.extend(
+                        items
+                            .into_iter()
+                            .rev()
+                            .map(|item| Task::Read(None, item.form())),
+                    );
                 }
             },
         }
@@ -1693,15 +1908,49 @@ impl RawNode {
                 kind,
                 items: items.into_iter().map(|item| item + offset).collect(),
             },
+            Self::Tuple {
+                type_identity,
+                components,
+                extra_member,
+                invalid_components,
+                invalid_type,
+            } => Self::Tuple {
+                type_identity,
+                components: components
+                    .map(|items| items.into_iter().map(|item| item + offset).collect()),
+                extra_member,
+                invalid_components,
+                invalid_type,
+            },
+            Self::Variant {
+                type_identity,
+                case,
+                extra_member,
+                components,
+                invalid_components,
+                invalid_type,
+                invalid_case,
+            } => Self::Variant {
+                type_identity,
+                case,
+                extra_member,
+                components: components
+                    .map(|items| items.into_iter().map(|item| item + offset).collect()),
+                invalid_components,
+                invalid_type,
+                invalid_case,
+            },
             Self::Record {
                 type_identity,
                 fields,
+                extra_member,
             } => Self::Record {
                 type_identity,
                 fields: fields
                     .into_iter()
                     .map(|(name, index)| (name, index + offset))
                     .collect(),
+                extra_member,
             },
             other @ (Self::NonObject
             | Self::ObjectMembers(_)
@@ -1709,8 +1958,7 @@ impl RawNode {
             | Self::Integer(_)
             | Self::Native(_)
             | Self::Absent
-            | Self::Reference(_)
-            | Self::Variant { .. }) => other,
+            | Self::Reference(_)) => other,
         }
     }
 }
@@ -1938,12 +2186,67 @@ pub(crate) fn model_views<'a>(
     model_views_retaining(model_selections, packages, limits, SnapshotProvenance::Omit)
 }
 
+/// Retain the owners produced by ordinary model preparation, without
+/// manufacturing an observation document or normalizing a second time.
+#[implements("FR-940-AC-61")]
+pub(crate) fn normalized_model_owners<'a>(
+    model_selections: impl Into<ModelSelections<'a>>,
+    packages: &PackageInput,
+    limits: ModelNormalizationLimits,
+) -> Result<Vec<NormalizedModel>, AdmissionFailure> {
+    owners_from_views(model_views_retaining(
+        model_selections,
+        packages,
+        limits,
+        SnapshotProvenance::Retain,
+    )?)
+}
+
+#[implements("FR-940-AC-61")]
+fn owners_from_views(views: Vec<ModelView>) -> Result<Vec<NormalizedModel>, AdmissionFailure> {
+    let mut models = Vec::new();
+    models
+        .try_reserve_exact(views.len())
+        .map_err(|_| allocation_failed(views.len().saturating_mul(size_of::<NormalizedModel>())))?;
+    for view in views {
+        let provenance = view
+            .provenance
+            .ok_or_else(|| fault("missing-normalization-provenance"))?;
+        let ModelViewStorage::Owned(data) = view.storage else {
+            return Err(fault("snapshot-owns-normalized-view"));
+        };
+        models.push(NormalizedModel::from_parts(
+            *data,
+            provenance,
+            view.clock_places,
+            view.source,
+        ));
+    }
+    Ok(models)
+}
+
+/// The unit bounds on the slots of the composites the selected models
+/// declare (FSpec FR-154 "Unit bounds"), for a caller that holds the domain
+/// packages and has admitted no observation over them.
+#[implements("FR-650-AC-25")]
+pub fn composite_bounds<'a>(
+    model_selections: impl Into<ModelSelections<'a>>,
+    packages: &PackageInput,
+    limits: ModelNormalizationLimits,
+) -> Result<crate::model::state::CompositeBounds, AdmissionFailure> {
+    let views = model_views(model_selections, packages, limits)?;
+    Ok(crate::model::state::CompositeBounds::of(
+        views.iter().map(|view| &view.view),
+    ))
+}
+
 #[derive(Clone, Copy)]
 enum SnapshotProvenance {
     Omit,
     Retain,
 }
 
+#[implements("FR-940-AC-61")]
 fn model_views_retaining<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     packages: &PackageInput,
@@ -1964,9 +2267,8 @@ fn model_views_retaining<'a>(
                 let Some((package_ref, document)) = admitted.into_iter().next() else {
                     return Err(fault("model-reconsistent-admission"));
                 };
-                let records = read_records(&package_ref.identity, &document)
-                    .map_err(|_| fault("model-reconsistent-records"))?;
-                DomainPackage::new(package_ref, records)
+                read_domain_package(package_ref, &document)
+                    .map_err(|_| fault("model-reconsistent-records"))?
             }
         };
         if source.is_some() {
@@ -2399,6 +2701,7 @@ pub fn admit_current_snapshot_with_views<'a>(
 /// provenance is produced during that same admission, without aliases or a
 /// second normalization. Identity inspection consumes the existing model's
 /// normalization work budget in addition to ordinary snapshot admission.
+#[implements("FR-940-AC-61")]
 pub fn admit_current_snapshot_with_provenance<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &TypeEnvironment,
@@ -2417,23 +2720,7 @@ pub fn admit_current_snapshot_with_provenance<'a>(
         &[],
         SnapshotProvenance::Retain,
     )?;
-    let models = views
-        .into_iter()
-        .map(|view| {
-            let provenance = view
-                .provenance
-                .ok_or_else(|| fault("missing-normalization-provenance"))?;
-            let ModelViewStorage::Owned(data) = view.storage else {
-                return Err(fault("snapshot-owns-normalized-view"));
-            };
-            Ok(NormalizedModel::from_parts(
-                *data,
-                provenance,
-                view.clock_places,
-                view.source,
-            ))
-        })
-        .collect::<Result<Vec<_>, AdmissionFailure>>()?;
+    let models = owners_from_views(views)?;
     Ok((environment, usage, models))
 }
 
@@ -3068,6 +3355,7 @@ mod initial;
 mod relationships;
 mod tree;
 mod write;
+pub(crate) use relationships::ModelFacts;
 
 pub use document::{admit_record_sample, unit_id_named, unit_name_of, ObservationRole};
 use document::{read_document, DocumentKind};
@@ -3088,7 +3376,7 @@ pub(crate) fn observe_protocol_state(
     state: &crate::model::state::ModelState,
     identity: DocumentRef,
 ) -> Result<Observation, AdmissionFailure> {
-    let mut observation = observe_state(views, types, state, identity)?;
+    let mut observation = observe_state(views, types, state, identity, None)?;
     let facts = relationships::model_facts(views, types)?;
     let provenance = facts.population_provenance()?;
     let mut holders = BTreeMap::new();
@@ -3174,6 +3462,13 @@ pub(crate) fn observe_protocol_state(
         .with_population_provenance(provenance)
         .with_population_reference_closures(closures);
     Ok(observation)
+}
+
+pub(crate) fn observation_facts(
+    views: &[ModelView],
+    types: &TypeEnvironment,
+) -> Result<ModelFacts, AdmissionFailure> {
+    relationships::model_facts(views, types)
 }
 pub use write::{
     write_environment_document, EnvironmentLabels, EnvironmentModel, EnvironmentObject,
@@ -3441,6 +3736,7 @@ fn wrong_self_kind() -> AdmissionFailure {
 /// operation `source` names, on `context_view`'s type `context_name`.
 /// `self` is required in the post snapshot only when `post_self` (a
 /// postcondition, SR-750 FND-006).
+#[implements("FR-106-AC-85", "FR-106-AC-86")]
 #[allow(clippy::too_many_arguments)]
 fn admit_invocation_documents(
     views: &[ModelView],
@@ -3519,7 +3815,7 @@ fn admit_invocation_documents(
 
     // Check 5: operation, then the invocation each snapshot names.
     let state_machine = is_state_machine_context(context_view, context_name);
-    let operation = check_operation(
+    let (invoked_on, operation) = check_operation(
         &invocation.call,
         &Receiver {
             views,
@@ -3696,7 +3992,7 @@ fn admit_invocation_documents(
     check_argument_bounds(
         views,
         types,
-        clause_context,
+        invoked_on,
         &operation,
         &parameters,
         result.as_ref(),
@@ -3725,11 +4021,14 @@ fn admit_invocation_documents(
 /// FSpec FR-154 "Unit bounds": an argument or result an invocation supplies
 /// that violates a bound on its parameter or on the operation's result
 /// refuses `invalid_runtime_input`/`invalid-value`, naming the parameter
-/// (or the result), the constraint, its keyword and bound.
+/// (or the result), the constraint, its keyword and bound. `receiver` is the
+/// type the operation is invoked on: it and its supertypes declare the
+/// parameters and result whose bounds apply.
+#[implements("FR-106-AC-85", "FR-106-AC-86")]
 fn check_argument_bounds(
     views: &[ModelView],
     types: &TypeEnvironment,
-    context: EffectiveId,
+    receiver: EffectiveId,
     operation: &OperationDeclaration,
     parameters: &[(String, Value)],
     result: Option<&Value>,
@@ -3751,7 +4050,7 @@ fn check_argument_bounds(
                         .view
                         .type_identities()
                         .get(&member.owner)
-                        .is_some_and(|owner| types.conforms(context.clone(), owner.clone()));
+                        .is_some_and(|owner| types.conforms(receiver.clone(), owner.clone()));
             if !declared {
                 continue;
             }
@@ -3767,13 +4066,23 @@ fn check_argument_bounds(
                 if let Some(record) =
                     document::unit_bound_refusal(&bounds, &parameter.key, value, types)
                 {
-                    return Err(refuse(record.with("parameter", name.clone())));
+                    return Err(refuse(
+                        record
+                            .with("parameter", name.clone())
+                            .with("field", name.clone())
+                            .with("path", document::parameter_path(name)),
+                    ));
                 }
             }
             if let Some(record) = result
                 .and_then(|value| document::unit_bound_refusal(&bounds, &member.key, value, types))
             {
-                return Err(refuse(record.with("result", operation.name().to_owned())));
+                return Err(refuse(
+                    record
+                        .with("result", operation.name().to_owned())
+                        .with("field", "result")
+                        .with("path", document::RESULT_PATH),
+                ));
             }
         }
     }
@@ -3806,12 +4115,14 @@ struct PreCallContext<'a> {
 /// machine's clause the `context` must be the clause's machine or a
 /// specialization of it, and the `operation` the clause's, or for an
 /// invariant any effective operation of the machine the `context` names.
-/// Returns the operation the invocation names.
+/// Returns the operation the invocation names, with the type it is invoked on:
+/// the clause's context, or the machine the `context` of a state machine's
+/// invocation names.
 fn check_operation(
     call: &document::InvocationCall,
     receiver: &Receiver<'_>,
     source: OperationSource<'_>,
-) -> Result<OperationDeclaration, AdmissionFailure> {
+) -> Result<(EffectiveId, OperationDeclaration), AdmissionFailure> {
     let wrong_invocation = || refuse(admission_record(Code::WrongSnapshot, "wrong-invocation"));
     if !receiver.state_machine {
         if call.context != receiver.context_name {
@@ -3821,12 +4132,14 @@ fn check_operation(
             OperationSource::Clause(operation)
                 if call.operation == operation.declaration.name() =>
             {
-                Ok(operation.declaration.clone())
+                Ok((receiver.context.clone(), operation.declaration.clone()))
             }
             OperationSource::Clause(_) => Err(wrong_invocation()),
             OperationSource::Any(table) => {
                 match table.resolve(receiver.types, receiver.context.clone(), &call.operation) {
-                    OperationLookup::Declared { operation, .. } => Ok(operation.clone()),
+                    OperationLookup::Declared { operation, .. } => {
+                        Ok((receiver.context.clone(), operation.clone()))
+                    }
                     OperationLookup::Missing | OperationLookup::Ambiguous(_) => {
                         Err(wrong_invocation())
                     }
@@ -3844,12 +4157,12 @@ fn check_operation(
         .ok_or_else(wrong_invocation)?;
     match source {
         OperationSource::Clause(operation) if call.operation == operation.declaration.name() => {
-            Ok(operation.declaration.clone())
+            Ok((invoked, operation.declaration.clone()))
         }
         OperationSource::Clause(_) => Err(wrong_invocation()),
         OperationSource::Any(table) => {
-            match table.resolve(receiver.types, invoked, &call.operation) {
-                OperationLookup::Declared { operation, .. } => Ok(operation.clone()),
+            match table.resolve(receiver.types, invoked.clone(), &call.operation) {
+                OperationLookup::Declared { operation, .. } => Ok((invoked, operation.clone())),
                 OperationLookup::Missing | OperationLookup::Ambiguous(_) => Err(wrong_invocation()),
             }
         }
@@ -3925,6 +4238,7 @@ fn admit_pre_call_invocation(
 /// invocation its own model (check 4) and operation (check 5). Check 11
 /// compares a pre and a post snapshot; a pre-call observation has no post
 /// side, so it does not run.
+#[implements("FR-106-AC-85")]
 fn admit_pre_call(
     context: &PreCallContext<'_>,
     input: PreCallInput<'_>,
@@ -3951,7 +4265,7 @@ fn admit_pre_call(
     check_model(views, context.context_view, &snapshot.model)?;
 
     // Check 5: operation.
-    let operation = match (call, context.operation) {
+    let (invoked_on, operation) = match (call, context.operation) {
         (Some(call), source) => check_operation(
             call,
             &Receiver {
@@ -3963,7 +4277,10 @@ fn admit_pre_call(
             },
             source,
         )?,
-        (None, OperationSource::Clause(operation)) => operation.declaration.clone(),
+        (None, OperationSource::Clause(operation)) => (
+            context.clause_context.clone(),
+            operation.declaration.clone(),
+        ),
         (None, OperationSource::Any(_)) => return Err(fault("context-selection-names-no-call")),
     };
     if let Some(invocation) = input.invocation {
@@ -4054,6 +4371,14 @@ fn admit_pre_call(
             input.parameters,
         )?;
         let parameters = document::admit_parameters(&mut references, &operation, input.parameters)?;
+        check_argument_bounds(
+            context.views,
+            context.types,
+            invoked_on,
+            &operation,
+            &parameters,
+            None,
+        )?;
         (
             parameters,
             AdmittedValueOrigins {
@@ -4227,7 +4552,7 @@ fn admit_operation(
 
 /// FR-115: the selected operation a `Frame` run admits its invocation
 /// against, read by the caller off its own checked graph
-/// (`check::CheckedGraph::operation_frame`), as [`ClauseFacts`] is.
+/// (`CheckedGraph::operation_frame`), as [`ClauseFacts`] is.
 pub struct FrameFacts {
     /// The context object type `T` of `M::T::op`.
     pub context: EffectiveId,
@@ -4545,7 +4870,7 @@ pub fn admit_frame_invocation<'a, 't>(
 /// unequal (a spurious `foreign_reference`/`DanglingReference`).
 /// `pub(crate)`: `fsl_replay::spine::clause` resolves an object argument
 /// the same way.
-fn population_universe(
+pub(super) fn population_universe(
     views: &[ModelView],
     type_identity: EffectiveId,
 ) -> Result<UniverseId, AdmissionFailure> {
@@ -4572,12 +4897,22 @@ mod helpers {
         type_identity: EffectiveId,
         key: &str,
     ) -> Result<ObjectReference, AdmissionFailure> {
+        let universe = population_universe(views, type_identity.clone())?;
+        object_reference_with_universe(type_identity, key, universe)
+    }
+
+    /// The reference for `type_identity` and `key` when its already-resolved
+    /// population universe is `universe`.
+    pub(crate) fn object_reference_with_universe(
+        type_identity: EffectiveId,
+        key: &str,
+        universe: UniverseId,
+    ) -> Result<ObjectReference, AdmissionFailure> {
         let object = ObjectId::new(key.to_owned()).map_err(|_| {
             refuse(
                 admission_record(Code::InvalidRuntimeInput, "invalid-value").with("field", "key"),
             )
         })?;
-        let universe = population_universe(views, type_identity.clone())?;
         Ok(ObjectReference::new(universe, type_identity, object))
     }
 
@@ -4586,7 +4921,7 @@ mod helpers {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;

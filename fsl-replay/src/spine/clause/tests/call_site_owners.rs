@@ -12,8 +12,8 @@ use super::frame::identifier;
 use super::*;
 use crate::spine::OperationName;
 use crate::{
-    CallSite, CallSiteRefusal, DeclineCode, FrameOperation, OperationSite, ProofRefusalCause,
-    QualifiedName, TerminalValue, call_site,
+    call_site, CallSite, CallSiteRefusal, DeclineCode, FrameOperation, OperationSite,
+    ProofRefusalCause, QualifiedName, TerminalValue,
 };
 
 const PACKAGE: &str = CONFIG_VERSION_PACKAGE_IDENTITY;
@@ -326,6 +326,7 @@ fn locate(
     selection: &OperationName,
 ) -> Result<CallSite<OperationSite>, Box<CallSiteRefusal>> {
     call_site(
+        &fsl_cst::ParserContext::new(),
         source(),
         crate::CallSiteUnit::new(
             "fixture".to_owned(),
@@ -624,6 +625,7 @@ fn a_field_of_a_process_or_state_machine_is_not_selectable() {
             field: identifier(field),
         };
         let refusal = call_site(
+            &fsl_cst::ParserContext::new(),
             source(),
             crate::CallSiteUnit::new(
                 "fixture".to_owned(),

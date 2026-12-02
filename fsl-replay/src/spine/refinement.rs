@@ -285,6 +285,23 @@ fn assembly_limit(cause: &AssemblyCause) -> Option<ReachedLimit> {
 
 /// The limit a check cause reached, where it carries one.
 fn check_limit(cause: &CheckCause) -> Option<ReachedLimit> {
+    let mut cause = cause;
+    loop {
+        let next: &CheckCause = match cause {
+            // A type invariant's wrapper classifies as the cause it wraps.
+            CheckCause::TypeInvariant(refusal) => &refusal.cause,
+            CheckCause::Terminal(refusal) => &refusal.cause,
+            CheckCause::Refinement(refusal) => match &refusal.cause {
+                RefinementCause::Check(inner) => inner,
+                _ => return None,
+            },
+            _ => return check_limit_of(cause),
+        };
+        cause = next;
+    }
+}
+
+fn check_limit_of(cause: &CheckCause) -> Option<ReachedLimit> {
     match cause {
         CheckCause::ResourceExhausted(exhausted) => Some(ReachedLimit::of_setting(
             exhausted.kind.setting(),
@@ -301,27 +318,8 @@ fn check_limit(cause: &CheckCause) -> Option<ReachedLimit> {
         CheckCause::EmptyPackage { .. } => None,
         CheckCause::DuplicateClockDeclaration(_) => None,
         CheckCause::AmbiguousClockDeclaration(_) => None,
-        // A type invariant's wrapper classifies as the cause it wraps.
-        CheckCause::TypeInvariant(refusal) => check_limit(&refusal.cause),
-        CheckCause::Terminal(refusal) => check_limit(&refusal.cause),
-        CheckCause::Refinement(refusal) => match &refusal.cause {
-            RefinementCause::Check(cause) => check_limit(cause),
-            RefinementCause::WrongProfile { .. }
-            | RefinementCause::Unresolved { .. }
-            | RefinementCause::Ambiguous { .. }
-            | RefinementCause::MissingRow { .. }
-            | RefinementCause::Conflicting { .. }
-            | RefinementCause::InternalList(_)
-            | RefinementCause::ListEntryConflict { .. }
-            | RefinementCause::Malformed { .. }
-            | RefinementCause::Unsupported { .. }
-            | RefinementCause::UnsupportedRowForm { .. }
-            | RefinementCause::AbstractRelationships { .. }
-            | RefinementCause::ClockRead
-            | RefinementCause::PopulationBound { .. }
-            | RefinementCause::NodeArgumentCount { .. }
-            | RefinementCause::NodeArgumentType { .. } => None,
-        },
+        // `check_limit` unwraps these before it calls this.
+        CheckCause::TypeInvariant(_) | CheckCause::Terminal(_) | CheckCause::Refinement(_) => None,
         CheckCause::DispatchLink(link) => link
             .denial
             .as_ref()
@@ -342,6 +340,7 @@ fn check_limit(cause: &CheckCause) -> Option<ReachedLimit> {
         | CheckCause::UndeclaredVariantCase { .. }
         | CheckCause::OperandTypeMismatch { .. }
         | CheckCause::ReferenceLiteralTypeMismatch { .. }
+        | CheckCause::UnitBound { .. }
         | CheckCause::EmptyReferenceLiteralKey { .. }
         | CheckCause::IdentityObservingForm(_)
         | CheckCause::WrongSnapshot(_)
@@ -633,7 +632,9 @@ fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
         ClauseDisposition::EvaluateFault(_) => one(ToolFailure, Code::RuntimeInvariant, None),
         // A refinement check runs state clauses and functions; it selects no
         // temporal clause, so a temporal disposition is a broken invariant.
-        ClauseDisposition::Temporal(_)
+        ClauseDisposition::UseSource { .. }
+        | ClauseDisposition::ConsumingSlot { .. }
+        | ClauseDisposition::Temporal(_)
         | ClauseDisposition::TemporalRefusal(_)
         | ClauseDisposition::TraceRefused(_)
         | ClauseDisposition::ProgressContradiction(_)
@@ -672,6 +673,7 @@ fn classify_outcome(outcome: &CallOutcome) -> Classification {
             vec![RefusalCause::new(Code::ResourceExhausted, None)
                 .reaching(Some(accounting_limit(incomplete)))],
         ),
+        CallOutcome::FamilyIncomplete(_) => Classification::new(Incomplete, Vec::new()),
         CallOutcome::RelationshipIncomplete(_) | CallOutcome::RelationshipLimit(_) => {
             Classification::new(Incomplete, Vec::new())
         }
@@ -682,5 +684,47 @@ fn accounting_limit(incomplete: &CallIncomplete) -> ReachedLimit {
     ReachedLimit {
         name: incomplete.setting_name(),
         bound: incomplete.record.limit,
+    }
+}
+
+#[cfg(test)]
+mod deep_cause_tests {
+    use super::check_limit;
+    use fsl_foundation::Setting;
+    use fsl_semantics::check::Edge;
+    use fsl_semantics::check::{
+        CheckCause, CheckingLimitKind, CheckingStage, StageLimitCause, TerminalRefusal,
+    };
+    use ix_trace_rs::trace;
+
+    /// FR-356-AC-5: `check_limit` unwraps a 100,000-deep chain of terminal
+    /// wrappers to its limit leaf on a 512 KiB stack. The chain is leaked:
+    /// dropping the boxed `CheckCause` chain is `fsl-semantics`' derived
+    /// recursion.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn check_limit_unwraps_a_deep_wrapper_chain_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut cause = CheckCause::ResourceExhausted(Box::new(StageLimitCause {
+                    stage: CheckingStage::Typing,
+                    kind: CheckingLimitKind::Nodes,
+                    limit: 10,
+                    actual: 11,
+                    region: None,
+                }));
+                for _ in 0..100_000 {
+                    cause = CheckCause::Terminal(Edge::new(TerminalRefusal {
+                        declaration: 0,
+                        cause,
+                    }));
+                }
+                let reached = check_limit(&cause).expect("the leaf limit is reported");
+                assert_eq!((reached.name, reached.bound), (Setting::S3Nodes.name(), 10));
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the walk does not overflow the stack");
     }
 }

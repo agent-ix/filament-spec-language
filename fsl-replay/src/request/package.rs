@@ -8,13 +8,14 @@ use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
 };
+use ix_trace_rs::implements;
 use quire_canonical::{Document, Node, NodeRef, ReadError};
 
 /// A complete raw checked-package document, without an admission claim.
 ///
 /// The package is read as one JSON document, but only what replay reads
-/// outside admission stays in memory: the `name`, `lock` and
-/// `temporal_bindings` members and the facts of each `function` node.
+/// outside admission stays in memory: the `name`, `contract_version`, `lock`
+/// and `temporal_bindings` members and the facts of each `function` node.
 /// Original bytes are retained unchanged so native admission still sees
 /// noncanonical numbers and spellings.
 #[derive(Clone)]
@@ -76,6 +77,20 @@ impl ReplayPackage {
         &self.bytes
     }
 
+    /// The checked package's identity and document-type contract version,
+    /// read from its original document.
+    #[implements("FR-404-AC-2", "FR-404-AC-5")]
+    pub(crate) fn package_id(&self) -> Result<crate::PackageId, ReplayRequestRefusal> {
+        let root = self.document.root();
+        let identity = string(required(root, "name", "/package")?, "/package/name")?.to_owned();
+        let version = string(
+            required(root, "contract_version", "/package")?,
+            "/package/contract_version",
+        )?
+        .to_owned();
+        Ok(crate::PackageId::from_package_members(identity, version))
+    }
+
     /// Admit the complete original document using caller-supplied genuine
     /// evidence and native limits. No partial admitted package is returned.
     pub fn admit(
@@ -121,8 +136,11 @@ impl ReplayPackage {
                     continue;
                 }
                 let at = format!("{pointer}/clock");
-                let clock = serde_json::from_value(json_value(required(row, "clock", &pointer)?))
-                    .map_err(|_| field_refusal(&at, PackageMemberCause::WrongKind))?;
+                let clock = serde_json::from_value(json_value(
+                    required(row, "clock", &pointer)?,
+                    CLOCK_OBJECT_LEVELS,
+                ))
+                .map_err(|_| field_refusal(&at, PackageMemberCause::WrongKind))?;
                 members.entry(name.to_owned()).or_insert(clock);
             }
         }
@@ -143,9 +161,11 @@ impl ReplayPackage {
                         &format!("{pointer}/clock_name"),
                     )?;
                     let clock_at = format!("{pointer}/clock");
-                    let clock =
-                        serde_json::from_value(json_value(required(row, "clock", &pointer)?))
-                            .map_err(|_| field_refusal(&clock_at, PackageMemberCause::WrongKind))?;
+                    let clock = serde_json::from_value(json_value(
+                        required(row, "clock", &pointer)?,
+                        CLOCK_OBJECT_LEVELS,
+                    ))
+                    .map_err(|_| field_refusal(&clock_at, PackageMemberCause::WrongKind))?;
                     dependency_members.insert(name.to_owned(), clock);
                 }
             }
@@ -301,6 +321,7 @@ impl ReplayPackage {
     /// which the recompile checks that function's body under. A node whose
     /// member is absent or not `linked`/`kernel` selects nothing: the
     /// native reader refuses it at admission (FR-952-AC-4).
+    #[ix_trace_rs::string_edge]
     pub(crate) fn function_modes(
         &self,
     ) -> std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode> {
@@ -534,6 +555,16 @@ impl ReplayPackageAdmissionRefusal {
         }
     }
 
+    /// The stage limit this refusal reached, naming its setting, bound and
+    /// attempted count, when it is a reader ceiling (FR-255-AC-58).
+    #[must_use]
+    pub fn limit(&self) -> Option<fsl_foundation::diagnostic::LimitExceeded> {
+        match self {
+            Self::Incomplete(incomplete) => Some(fsl_package::incomplete_limit(incomplete)),
+            _ => None,
+        }
+    }
+
     /// The native reader's cause, without rewriting its vocabulary.
     #[must_use]
     pub fn cause(&self) -> Option<&str> {
@@ -577,18 +608,28 @@ fn package_pointer(native: Option<&str>) -> String {
     format!("/package{}", native.unwrap_or_default())
 }
 
+/// The objects a clock configuration nests: itself, and an exact number
+/// inside it.
+const CLOCK_OBJECT_LEVELS: u8 = 2;
+
 /// A clock configuration node as JSON: its objects and strings, which are
-/// every member a configuration has. Any other node becomes `null`, which no
-/// configuration admits.
-fn json_value(value: NodeRef<'_>) -> serde_json::Value {
+/// every member a configuration has. Any other node, and an object below
+/// [`CLOCK_OBJECT_LEVELS`], becomes `null`, which no configuration admits; so
+/// the tree this builds, and every walk of it, is as deep as a configuration
+/// and no deeper, whatever the request nests there (ADR-030 D-1).
+fn json_value(value: NodeRef<'_>, levels: u8) -> serde_json::Value {
     match value.node() {
         Node::String(text) => serde_json::Value::String(text.to_owned()),
-        Node::Object(members) => serde_json::Value::Object(
-            members
-                .into_iter()
-                .map(|(key, value)| (key.to_owned(), json_value(value)))
-                .collect(),
-        ),
+        Node::Object(members) => levels
+            .checked_sub(1)
+            .map_or(serde_json::Value::Null, |below| {
+                serde_json::Value::Object(
+                    members
+                        .into_iter()
+                        .map(|(key, value)| (key.to_owned(), json_value(value, below)))
+                        .collect(),
+                )
+            }),
         Node::Null | Node::Bool(_) | Node::Number(_) | Node::Array(_) => serde_json::Value::Null,
     }
 }
@@ -623,7 +664,7 @@ fn retained_members(full: &Document, input_len: usize) -> Result<Document, ReadE
         return quire_canonical::read(b"null", u64::MAX);
     }
     let mut bytes = vec![b'{'];
-    for key in ["lock", "name", "temporal_bindings"] {
+    for key in ["contract_version", "lock", "name", "temporal_bindings"] {
         let Some(value) = member(root, key) else {
             continue;
         };

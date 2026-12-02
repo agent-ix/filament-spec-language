@@ -16,21 +16,22 @@ use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{ComponentPackages, CompositionSlot, CompositionSlotKey};
+use fsl_semantics::check::{ComponentPackages, CompositionSlot};
+use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
 use super::declaration::{
     DerivedSlot, EnvSupplies, EnvironmentMember, ItemRole, PlannerDeclaration, SlotBacking,
     SlotRole,
 };
-use super::entry::{EntryOrigin, LimitFacts, ResultEntry, ResultEntryRefusal, read_result_entry};
-use super::item::{PremiseItem, read_premise_item};
+use super::entry::{read_result_entry, EntryOrigin, LimitFacts, ResultEntry, ResultEntryRefusal};
+use super::item::{read_premise_item, PremiseItem};
 use super::json::{
-    Cause, Fault, Parsed, array, check_members, count, object, parse_strict, require, string,
+    array, check_members, count, object, parse_strict, require, string, Cause, Fault, Parsed,
 };
-use super::key::{ItemKey, SlotKey, read_node};
+use super::key::{read_node, ItemKey, SlotKey};
 use crate::bounds::DEFAULT_REPLAY_INPUT_BYTES;
-use crate::proof_result::{Certification, TerminalRecord, TerminalValue, child};
+use crate::proof_result::{child, Certification, TerminalRecord, TerminalValue};
 
 /// The request format.
 pub const FORMAT: &str = "filament.planner-settlement/v1";
@@ -382,6 +383,7 @@ fn declare(
         .map_err(|_| Fault::invalid("/item/node".to_owned()))
 }
 
+#[implements("FSpec-FR-491-AC-9")]
 fn admit_parsed(
     declaration: &PlannerDeclaration,
     top: &Map<String, Value>,
@@ -932,13 +934,15 @@ pub fn dependency_graphs(
     emit: fsl_package::EmitLimits,
 ) -> Result<DependencyGraphs, DependencyGraphsRefusal> {
     let mut graphs = DependencyGraphs::new();
-    for dependency in package.dependencies().values() {
+    for (identity, dependency) in package.dependencies() {
         let name = dependency.graph().package_name().to_owned();
-        let emission = fsl_package::emit_checked(dependency, emit).map_err(|refusal| {
-            DependencyGraphsRefusal::Emission {
-                package: name.clone(),
-                refusal: Box::new(refusal),
-            }
+        let linked = match fsl_package::emit_linked_dependency(package, identity, emit) {
+            Some(linked) => linked,
+            None => fsl_package::emit_checked(dependency, emit),
+        };
+        let emission = linked.map_err(|refusal| DependencyGraphsRefusal::Emission {
+            package: name.clone(),
+            refusal: Box::new(refusal),
         })?;
         let graph = WireGraph::of_package_bytes(emission.package().bytes()).map_err(|message| {
             DependencyGraphsRefusal::Unreadable {
@@ -1028,21 +1032,7 @@ fn resolve_held_slots(scope: &HeldScope<'_>, slots: &[Value]) -> Result<Vec<Valu
             .graphs
             .get(package)
             .ok_or_else(|| Fault::invalid(pointer.clone()))?;
-        let assumed: &[NodeKey] = match &derived.key {
-            Some(CompositionSlotKey::ComponentGuarantee(guarantee)) => &guarantee.assumptions,
-            _ => &[],
-        };
-        let peers = assumed
-            .iter()
-            .map(|node| {
-                scope
-                    .packages
-                    .of_clause(node)
-                    .and_then(|p| scope.graphs.get(p))
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| Fault::invalid(pointer.clone()))?;
-        *identity = component_key_structural(graph, Some(package), identity, &peers)
+        *identity = component_key_structural(graph, Some(package), identity, &[])
             .map_err(|_| Fault::invalid(pointer))?;
     }
     Ok(resolved)
@@ -1055,16 +1045,16 @@ mod held_slot_tests {
     //! step 1 shape checks.
 
     use filament_exact::{Origin, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::node_wire::node_key_from_json;
-    use fsl_foundation::source::provenance::OccurrenceKey;
     use fsl_semantics::check::{
         ClauseRef, CompositionSlot, SlotBacking as SemBacking, SlotRole as SemRole,
     };
     use ix_trace_rs::trace;
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
 
     use super::super::key::{ClaimKind, ExtentClass, TemporalItemKind, TemporalKey};
-    use super::super::tests::{PACKAGE, item_json, proved_entry, slot as derived_slot};
+    use super::super::tests::{item_json, proved_entry, slot as derived_slot, PACKAGE};
     use super::*;
 
     const PRODUCER: &str = "producer@1";

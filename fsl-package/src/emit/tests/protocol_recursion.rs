@@ -64,14 +64,14 @@ fn protocol_declarations_with_predicate(cyclic: bool, predicate: &str) -> String
     )
 }
 
-fn checked(text: &str) -> (fsl_semantics::check::CheckedGraph, String) {
+fn checked(text: &str) -> (fsl_semantics::CheckedGraph, String) {
     checked_with_limits(text, CheckingLimits::default())
 }
 
 fn checked_with_limits(
     text: &str,
     limits: CheckingLimits,
-) -> (fsl_semantics::check::CheckedGraph, String) {
+) -> (fsl_semantics::CheckedGraph, String) {
     let (graph, digest) =
         check_result(text, limits).unwrap_or_else(|refusals| panic!("unit checks: {refusals:?}"));
     (graph, digest)
@@ -80,7 +80,8 @@ fn checked_with_limits(
 fn check_result(
     text: &str,
     limits: CheckingLimits,
-) -> Result<(fsl_semantics::check::CheckedGraph, String), Vec<fsl_semantics::check::CheckRefusal>> {
+) -> Result<(fsl_semantics::CheckedGraph, String), Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
     let identity = package_identity(SPINE_MODEL_DOCUMENT);
@@ -234,6 +235,32 @@ fn a_cyclic_predicate_join_protocol_is_grouped_and_reads_back() {
         .expect("acyclic protocol clause");
     assert!(idle["recursion_group"].is_null());
     assert!(idle["recursion_group"].is_null());
+    // The grouped and the acyclic clause both end their declaration path with
+    // the operand naming their owner.
+    let raw = raw_wire(&emission);
+    for name in ["Flow", "Idle"] {
+        let (position, clause) = wire_nodes
+            .iter()
+            .enumerate()
+            .find(|(_, node)| {
+                node["semantic_form"] == "protocol_clause"
+                    && node["declaration"]["qualified_name"] == json!([name])
+            })
+            .expect("a protocol clause");
+        let written = &nodes(&raw)[position]["node_id"]["path"];
+        let slot = written[1]["operand"]
+            .as_u64()
+            .expect("the owner operand slot");
+        assert_eq!(*written, json!([name, {"operand": slot}]));
+        let owner = wire_nodes
+            .iter()
+            .position(|node| node["node_id"] == clause["owner_model"])
+            .expect("the owner is in the graph");
+        assert_eq!(
+            raw["semantic_graph"]["operand_rows"][position][slot as usize],
+            json!(owner)
+        );
+    }
     assert_eq!(
         wire_graph
             .key_of_value(&idle["node_id"])
@@ -241,6 +268,60 @@ fn a_cyclic_predicate_join_protocol_is_grouped_and_reads_back() {
         idle_acyclic,
         "the acyclic protocol key inputs and identity are unchanged"
     );
+}
+
+/// FR-383-AC-24, AC-26: a group whose one declared member is the owned
+/// clause (its activation guard is a reference to its own protocol) keys each
+/// anonymous member on the clause's path, owner operand included, as FSpec
+/// FR-322 gives an anonymous member the sole declared member's path.
+#[trace("FR-383-AC-24", "FR-383-AC-26")]
+#[test]
+fn a_clause_that_is_its_groups_only_declaration_reads_back() {
+    let text = package_text(
+        "record Tick { ready: Boolean; }\n\
+         protocol Flow using p over (input: M::Gadget) \
+         on each (t: Tick) when (protocol Flow) {\n\
+         role R on M::Gadget;\n\
+         run sequence Main { }\n\
+         finish End as (outcome: Boolean) { true };\n\
+         }\n",
+    );
+    let (graph, model_digest) = checked(&text);
+    let emission = emit_checked(&CheckedPackage::link(graph)).expect("package emits");
+    assert_eq!(emission.omitted, []);
+    let wire = wire(&emission);
+    let members: Vec<_> = nodes(&wire)
+        .iter()
+        .filter(|node| node.get("recursion_group").is_some())
+        .collect();
+    let declared: Vec<_> = members
+        .iter()
+        .filter(|node| node.get("declaration").is_some())
+        .collect();
+    let [clause] = declared[..] else {
+        panic!("one declared member: {declared:?}");
+    };
+    assert_eq!(clause["semantic_form"], "protocol_clause");
+    assert!(members.len() > 1);
+    let wire_graph = WireGraph::of_package_value(&wire).expect("the emitted wire graph parses");
+    let path = |node: &Value| {
+        let key = wire_graph.key_of_value(&node["node_id"]).expect("a key");
+        key.path()
+    };
+    for member in &members {
+        assert_eq!(path(member), path(clause), "{member}");
+    }
+    let mut evidence = read_evidence(&emission);
+    evidence
+        .insert_domain_package_document(model_digest.as_str(), SPINE_MODEL_DOCUMENT)
+        .expect("model evidence admitted");
+    let read = read_v2(
+        emission.package.bytes(),
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence,
+    );
+    assert!(matches!(read, Read::Verified { .. }), "I2 read: {read:?}");
 }
 
 #[trace("FR-880-AC-13", "TC-2501")]
@@ -433,10 +514,8 @@ fn mixed_cycle_text(checks: usize, protocol_first: bool) -> String {
     }
 }
 
-fn checked_large_text(
-    text: &str,
-    limits: CheckingLimits,
-) -> (fsl_semantics::check::CheckedGraph, String) {
+fn checked_large_text(text: &str, limits: CheckingLimits) -> (fsl_semantics::CheckedGraph, String) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = fsl_semantics::model::intake::package_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
     let identity = package_identity(SPINE_MODEL_DOCUMENT);
@@ -445,6 +524,7 @@ fn checked_large_text(
     parse_limits.tokens = parse_limits.tokens.max(text.len());
     parse_limits.nodes = parse_limits.nodes.max(text.len().saturating_mul(16));
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine-model"),
         "program.native",
         text.as_bytes(),
@@ -476,7 +556,7 @@ fn checked_large_text(
 }
 
 fn recursion_group(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> Vec<&fsl_semantics::check::SemanticNode> {
     graph
         .semantic_graph()
@@ -516,7 +596,7 @@ fn minimum_mixed_cycle_work(calls: usize) -> u64 {
 fn mixed_protocol_cycle_work_is_linear_and_uses_the_exact_budget() {
     let measured = [32, 64, 128].map(minimum_mixed_cycle_work);
     println!("minimum mixed-cycle S3 work for 32/64/128 controls: {measured:?}");
-    assert_eq!(measured, [417, 737, 1_377]);
+    assert_eq!(measured, [419, 739, 1_379]);
     let first_increment = measured[1] - measured[0];
     let second_increment = measured[2] - measured[1];
     assert!(first_increment > 0 && second_increment > 0);
@@ -528,7 +608,7 @@ fn mixed_protocol_cycle_work_is_linear_and_uses_the_exact_budget() {
 
     let (function_first, _) = checked(&mixed_cycle_text(128, false));
     let (protocol_first, _) = checked(&mixed_cycle_text(128, true));
-    let identity = |graph: &fsl_semantics::check::CheckedGraph| {
+    let identity = |graph: &fsl_semantics::CheckedGraph| {
         recursion_group(graph)
             .iter()
             .map(|node| node.recursion().unwrap().anchor().clone())
@@ -575,10 +655,11 @@ fn mixed_protocol_cycle_work_is_linear_and_uses_the_exact_budget() {
 fn emitted_100000_member_cycle() -> (Emission, String) {
     const CHECKS: usize = 100_000;
     // The measured mixed-cycle charge is exactly 10 units per control plus
-    // 97 fixed units (94 plus 3 for the unused `Rock` object, which FR-094
-    // "Model declaration nodes" roots) at 32, 64 and 128 controls; use that measured linear
-    // charge at full scale rather than an unlimited ceiling.
-    const S3_WORK: u64 = 10 * CHECKS as u64 + 97;
+    // 99 fixed units (94, plus 3 for the unused `Rock` object, which FR-094
+    // "Model declaration nodes" roots, plus 2 for the reference-argument
+    // upcast nodes FR-093-AC-79 lowers, #4448) at 32, 64 and 128 controls; use
+    // that measured linear charge at full scale rather than an unlimited ceiling.
+    const S3_WORK: u64 = 10 * CHECKS as u64 + 99;
     let text = mixed_cycle_text(CHECKS, false);
     let limits = CheckingLimits::new(500_000)
         .with_input_bytes(8_000_000)
@@ -617,6 +698,7 @@ fn emitted_100000_member_cycle() -> (Emission, String) {
 /// below does.
 #[test]
 fn a_100000_member_function_protocol_cycle_is_budgeted_and_order_invariant() {
+    let _heavy = crate::heavy_test::heavy_test();
     emitted_100000_member_cycle();
 }
 
@@ -625,6 +707,7 @@ fn a_100000_member_function_protocol_cycle_is_budgeted_and_order_invariant() {
 #[trace("FR-383-AC-25")]
 #[test]
 fn a_100000_member_function_protocol_cycle_reads_back_at_i2() {
+    let _heavy = crate::heavy_test::heavy_test();
     let (emission, model_digest) = emitted_100000_member_cycle();
     let mut evidence = read_evidence(&emission);
     evidence

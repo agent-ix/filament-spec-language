@@ -1,15 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared-control finite-horizon induction and independently accepted proofs.
+use super::measure_document::{
+    measure_document, measure_objective, measure_product_key, vacuous_measure_document,
+};
 use super::*;
 use crate::exact_probabilistic::{
-    Dyadic, FhObjective, QualifiedFhError, backward_induction, decide_measure_exact,
+    backward_induction, decide_measure_exact, Dyadic, FhObjective, QualifiedFhError,
 };
 use fsl_replay::{
-    MeasurePayoffKind, conditional_measure_probability_certificate,
-    measure_probability_certificate_document, measure_probability_objective,
-    measure_probability_product_key, write_measure_probability_certificate,
+    conditional_measure_probability_certificate, write_measure_probability_certificate,
+    MeasurePayoffKind,
 };
+use ix_trace_rs::implements;
 
+#[implements(
+    "FR-203-AC-18",
+    "FR-203-AC-19",
+    "FR-203-AC-21",
+    "FR-203-AC-22",
+    "FR-203-AC-29",
+    "FR-203-AC-30",
+    "FR-203-AC-31",
+    "FR-203-AC-32"
+)]
+#[implements("FR-940-AC-39")]
+#[implements("FR-920-AC-13")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -18,6 +33,7 @@ pub(super) fn run(
 ) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
+    let work = filament_exact::WorkScope::new(simulation.meter);
     let limits = request.limits;
     let scalar = simulation.meter;
     let subject = SubjectLimits {
@@ -32,21 +48,51 @@ pub(super) fn run(
         Ok(system) => system,
         Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
     };
-    let Some(package) = system.source_package() else {
+    let Some(probabilistic) = simulation.input.source_probabilistic else {
         return not_yet();
     };
-    let claims = package.graph().probabilistic_model().claims();
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let claims = probabilistic.claims();
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
     let binding = match claim_binding(&system, claim) {
         Ok(binding) => binding,
-        Err(error) => return document_failure(error.into(), subject),
+        Err(error) => return document_failure_at_claim(error.into(), subject, claim),
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
+    let timed_product =
+        if fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject).is_ok() {
+            let timed_request = ProductRequest {
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: simulation.clone(),
+                    proof_bounds: request.subject.proof_bounds.clone(),
+                },
+                claim,
+                limits,
+            };
+            match build_retaining_monitor_in_scope(timed_request, work.clone(), cancel) {
+                Ok((ProbBuild::Undefined(path), monitor)) => {
+                    return undefined::run(
+                        simulation.clone(),
+                        claim,
+                        path,
+                        monitor,
+                        &limits,
+                        cancel,
+                        subject,
+                        tamper_witness,
+                        &work,
+                    );
+                }
+                Ok(built) => Some(built),
+                Err(error) => return build_refusal(error, subject),
+            }
+        } else {
+            None
+        };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, scalar);
-    let mut meter = filament_exact::Meter::new(scalar).with_cancel(cancel.clone());
+    let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 0;
     let kind = match &claim.form {
         ProbForm::Probability {
@@ -60,7 +106,7 @@ pub(super) fn run(
         ProbForm::Quantile { .. } => MeasurePayoffKind::Shifted,
         _ => return not_yet(),
     };
-    let (payoff, reward, optimization) = match measure_probability_objective(
+    let (payoff, reward, optimization) = match measure_objective(
         &system,
         claim,
         kind,
@@ -69,10 +115,18 @@ pub(super) fn run(
         &mut meter,
         &mut storage,
     ) {
-        Ok(selected) => selected,
-        Err(error) => return document_failure(error, subject),
+        Ok(selected) => (
+            selected.payoff,
+            selected.objective.reward,
+            selected.objective.optimization,
+        ),
+        Err(error) => return document_failure_at_claim(error, subject, claim),
     };
-    let (mut product, lower_product) = match build_retaining_monitor(request, cancel) {
+    let built = match timed_product {
+        Some(built) => Ok(built),
+        None => build_retaining_monitor_in_scope(request, work.clone(), cancel),
+    };
+    let (mut product, lower_product) = match built {
         Ok((ProbBuild::Built(product), _)) => (product, None),
         Ok((
             ProbBuild::Partial {
@@ -84,10 +138,11 @@ pub(super) fn run(
             if matches!(claim.form, ProbForm::MeanOfFraction { .. })
                 && matches!(claim.scheduler, ProbScheduler::Workload(_))
             {
-                return not_yet();
+                return max_states_limit(&limits, subject);
             }
             (product, Some(lower_product))
         }
+        Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(),
         Ok((ProbBuild::Undefined(path), monitor)) => {
             return undefined::run(
                 simulation,
@@ -98,14 +153,23 @@ pub(super) fn run(
                 cancel,
                 subject,
                 tamper_witness,
+                &work,
             );
         }
         Err(error) => return build_refusal(error, subject),
     };
-    let Some((_, _, initial)) = product.initial.first() else {
-        return broken();
+    let checker = check_subject(&simulation, cancel);
+    if let Some(cause) = cancel.tripped() {
+        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+    }
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
+        None => return broken(),
     };
-    let initial = *initial;
+    let Some(initial) = product.initial.first().map(|(_, _, initial)| *initial) else {
+        return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
+    };
     if matches!(claim.form, ProbForm::Quantile { .. })
         && !product.states.iter().any(|state| {
             matches!(
@@ -124,24 +188,20 @@ pub(super) fn run(
     {
         let empty = ExactProbabilityCertificate { values: Vec::new() };
         let checked = (|| {
-            let document = fsl_replay::vacuous_measure_probability_certificate_document(
-                &system,
-                claims,
-                &item,
-                document_limits,
-                cancel,
-            )?;
+            let document =
+                vacuous_measure_document(&system, claim, &item, document_limits, cancel, &work)?;
             let bytes = write_measure_probability_certificate(&document, document_limits, cancel)?;
-            check_probability_certificate_document(
-                &system,
+            checker.check_document_as_with_work_scope(
                 claims,
                 &item,
                 &bytes,
+                fsl_replay::CertificateRole::Claim,
                 document_limits,
                 cancel,
+                &work,
             )
         })();
-        return checked_report(checked, empty, binding, None, subject);
+        return checked_report_in(checked, empty, binding, None, subject, &system, cancel);
     }
     let terminal = match product
         .states
@@ -159,7 +219,7 @@ pub(super) fn run(
         .collect::<Result<Vec<_>, _>>()
     {
         Ok(terminal) => terminal,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure_at_claim(error, subject, claim),
     };
     let objective = match optimization {
         ProbabilityObjective::Maximum => FhObjective::Max,
@@ -255,15 +315,16 @@ pub(super) fn run(
                     );
                 }
                 Err(error) => {
-                    return document_failure(
+                    return document_failure_at_claim(
                         induction_failure(QualifiedFhError::Graph(error), cancel),
                         subject,
+                        claim,
                     );
                 }
             }
         }
         Err(error) => {
-            return document_failure(induction_failure(error, cancel), subject);
+            return document_failure_at_claim(induction_failure(error, cancel), subject, claim);
         }
         Ok(_other) => {
             return broken();
@@ -284,6 +345,11 @@ pub(super) fn run(
         let Some(sums) = state.accumulator.as_ref() else {
             return broken();
         };
+        // A timed product's state already carries its FR-920 key, written by
+        // the one digital key type; no untimed measure key is written around it.
+        if state.certificate_state.is_some() {
+            continue;
+        }
         let pending = state
             .pending
             .as_ref()
@@ -298,7 +364,7 @@ pub(super) fn run(
                     .pending_key_bytes_with_budget(
                         &pending.identity,
                         &pending.random,
-                        fsl_foundation::IdentityLimits::default(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                         &mut admission,
                         cancel,
                     )
@@ -307,9 +373,9 @@ pub(super) fn run(
             .transpose();
         let pending = match pending {
             Ok(pending) => pending,
-            Err(error) => return document_failure(error, subject),
+            Err(error) => return document_failure_at_claim(error, subject, claim),
         };
-        let key = match measure_probability_product_key(
+        let key = match measure_product_key(
             reference,
             &state.model,
             control,
@@ -322,7 +388,7 @@ pub(super) fn run(
             &mut storage,
         ) {
             Ok(key) => key,
-            Err(error) => return document_failure(error, subject),
+            Err(error) => return document_failure_at_claim(error, subject, claim),
         };
         state.certificate_state = Some(key);
     }
@@ -347,7 +413,7 @@ pub(super) fn run(
         };
     let mut certificate = match rows(&values) {
         Ok(certificate) => certificate,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure_at_claim(error, subject, claim),
     };
     if let Some(tamper) = tamper {
         tamper(&mut certificate);
@@ -356,8 +422,14 @@ pub(super) fn run(
         if lower_product.is_some() {
             return not_yet();
         }
+        let Some(bound) = claim_side_bound(&claim.form) else {
+            return not_yet();
+        };
         return finish_measure_interval(
+            &bound,
             &system,
+            &checker,
+            claim,
             claims,
             &item,
             &product,
@@ -371,47 +443,68 @@ pub(super) fn run(
             optimization,
             binding.as_ref(),
             subject,
+            &work,
         );
     }
     if lower_product.is_some() {
-        if !matches!(
-            claim.form,
-            ProbForm::Quantile { .. } | ProbForm::MeanOfFraction { .. }
-        ) {
-            return not_yet();
+        // A partial product shows only a `lower`: the claim side of `>= θ`
+        // and of a `<= c` quantile.
+        if !matches!(claim_side_bound(&claim.form), Some(Bound::AtLeast(_))) {
+            return max_states_limit(&limits, subject);
         }
         let checked = (|| {
-            let document = measure_probability_certificate_document(
+            let document = measure_document(
                 &system,
-                claims,
+                claim,
                 &item,
+                &product,
                 &certificate,
                 kind,
                 document_limits,
                 cancel,
+                &work,
             )?;
+            let (document, members) = super::bound_members::measure_side(
+                &document,
+                fsl_replay::SubsystemBoundKind::Lower,
+            );
             let bytes = fsl_replay::write_value_bounds_measure_certificate(
                 &document,
                 fsl_replay::SubsystemBoundKind::Lower,
+                members,
                 document_limits,
                 cancel,
             )?;
-            fsl_replay::check_probability_certificate_document_as(
-                &system,
+            checker.check_document_as_with_work_scope(
                 claims,
                 &item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
                 document_limits,
                 cancel,
+                &work,
             )
         })();
         let check = match checked {
             Ok(check) => check,
-            Err(error) => return document_failure(error, subject),
+            Err(error) => return document_failure_at_claim(error, subject, claim),
         };
+        // A prefix whose bound misses the threshold settles nothing (FR-196).
+        if matches!(&check, ExactProbabilityCertificateCheck::Rejected(rejection)
+            if rejection.rule == ProbabilityCertificateRule::ThresholdMissed)
+        {
+            return max_states_limit(&limits, subject);
+        }
         let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
-            return checked_report(Ok(check), certificate, binding, None, subject);
+            return checked_report_in(
+                Ok(check),
+                certificate,
+                binding,
+                None,
+                subject,
+                &system,
+                cancel,
+            );
         };
         let upper = if kind == MeasurePayoffKind::Shifted {
             let ProbForm::Quantile { q, .. } = &claim.form else {
@@ -430,36 +523,44 @@ pub(super) fn run(
             value: accepted.value().clone(),
             side: accepted.side(),
         });
-        let binding = binding.map(|bound| ExactBinding {
-            population: bound.instance.population.node,
-            key: bound.instance.key,
-        });
+        let binding = binding.map(|bound| bound.reference);
         let extremum = match optimization {
             ProbabilityObjective::Maximum => Some(Extremum::Max),
             ProbabilityObjective::Minimum => Some(Extremum::Min),
             _ => None,
         };
-        return EngineReport::Exact(Box::new(ExactReport::ProvedPartialBounds {
-            claim: check,
-            upper,
-            method: fsl_replay::BoundsMethod::BackwardInduction { precision_bits: 0 },
-            extremum,
-            binding,
-            evidence,
-        }));
+        return proof_output(
+            EngineReport::Exact(Box::new(ExactReport::ProvedPartialBounds {
+                backend_basis: None,
+                claim: check,
+                upper,
+                // The values are exact; FSpec's method still states the
+                // run's positive starting precision.
+                method: fsl_replay::BoundsMethod::BackwardInduction {
+                    precision_bits: limits.precision_bits,
+                },
+                extremum,
+                binding,
+                evidence,
+            })),
+            &system,
+            cancel,
+        );
     }
     let checked = (|| {
-        let numerator = measure_probability_certificate_document(
+        let numerator = measure_document(
             &system,
-            claims,
+            claim,
             &item,
+            &product,
             &certificate,
             kind,
             document_limits,
             cancel,
+            &work,
         )?;
         let document = if kind == MeasurePayoffKind::Satisfied {
-            let (activated, _, _) = measure_probability_objective(
+            let activated = measure_objective(
                 &system,
                 claim,
                 MeasurePayoffKind::Activated,
@@ -467,7 +568,8 @@ pub(super) fn run(
                 cancel,
                 &mut meter,
                 &mut storage,
-            )?;
+            )?
+            .payoff;
             let terminal = product
                 .states
                 .iter()
@@ -498,27 +600,30 @@ pub(super) fn run(
                 FhResult::Exact { values, .. } => values,
                 _ => return Err(ProbabilityDocumentError::Malformed),
             };
-            let denominator = measure_probability_certificate_document(
+            let denominator = measure_document(
                 &system,
-                claims,
+                claim,
                 &item,
+                &product,
                 &rows(&denominator)?,
                 MeasurePayoffKind::Activated,
                 document_limits,
                 cancel,
+                &work,
             )?;
             conditional_measure_probability_certificate(numerator, denominator)?
         } else {
             numerator
         };
         let bytes = write_measure_probability_certificate(&document, document_limits, cancel)?;
-        check_probability_certificate_document(
-            &system,
+        checker.check_document_as_with_work_scope(
             claims,
             &item,
             &bytes,
+            fsl_replay::CertificateRole::Claim,
             document_limits,
             cancel,
+            &work,
         )
     })();
     let failed_bound = matches!(&checked, Ok(ExactProbabilityCertificateCheck::Rejected(rejection)) if rejection.rule == ProbabilityCertificateRule::ThresholdMissed || matches!(&claim.form,ProbForm::Quantile { threshold:Bound::AtLeast(_),.. }) && values.get(initial.index()).is_some_and(Rational::is_zero));
@@ -526,6 +631,7 @@ pub(super) fn run(
         if matches!(claim.form, ProbForm::MeanOfFraction { .. }) {
             return refute_mean(
                 &system,
+                &checker,
                 claim,
                 &product,
                 &policy,
@@ -536,21 +642,26 @@ pub(super) fn run(
                 cancel,
                 subject,
                 tamper_witness,
+                &work,
             );
         }
         return refute(
             &system,
+            &checker,
             claim,
             &product,
-            &policy,
-            initial,
-            reference,
-            &limits,
-            cancel,
-            subject,
-            tamper_witness,
-            meter,
-            storage,
+            RefutationContext {
+                policy: &policy,
+                initial,
+                binding: reference,
+                limits: &limits,
+                cancel,
+                subject,
+                tamper: tamper_witness,
+                meter,
+                storage,
+                work: &work,
+            },
         );
     }
     let extremum = match optimization {
@@ -560,11 +671,39 @@ pub(super) fn run(
         | ProbabilityObjective::WorkloadMinimum
         | ProbabilityObjective::WorkloadMaximum => None,
     };
-    checked_report(checked, certificate, binding, extremum, subject)
+    checked_report_in(
+        checked,
+        certificate,
+        binding,
+        extremum,
+        subject,
+        &system,
+        cancel,
+    )
 }
+/// FR-1042 "Pairing, side and results": the direction in which the documents
+/// of `form`'s base meet the claim. A quantile compares its shifted payoff the
+/// other way round, `lower` for `<= c`.
+fn claim_side_bound(form: &ProbForm) -> Option<Bound> {
+    match form {
+        ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => {
+            Some(bound.clone())
+        }
+        ProbForm::Quantile { threshold, .. } => Some(match threshold {
+            Bound::AtMost(value) => Bound::AtLeast(value.clone()),
+            Bound::AtLeast(value) => Bound::AtMost(value.clone()),
+        }),
+        _ => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-1042-AC-31")]
 fn finish_measure_interval(
+    bound: &Bound,
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
     item: &fsl_package::ObligationIdentity,
     product: &ProbProduct,
@@ -578,6 +717,7 @@ fn finish_measure_interval(
     optimization: ProbabilityObjective,
     binding: Option<&fsl_replay::ClaimBinding>,
     subject: SubjectLimits<'_>,
+    work: &filament_exact::WorkScope,
 ) -> EngineReport {
     let interval_limits = ProbabilityDocumentLimits::for_interval(exact_limits, limits.accounting);
     let certificate = |ends: Vec<Dyadic>| {
@@ -600,116 +740,127 @@ fn finish_measure_interval(
     };
     let lower_certificate = match certificate(lower) {
         Ok(certificate) => certificate,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure_at_claim(error, subject, claim),
     };
     let upper_certificate = match certificate(upper) {
         Ok(certificate) => certificate,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure_at_claim(error, subject, claim),
     };
     let check = |certificate: &ExactProbabilityCertificate,
-                 side: fsl_replay::SubsystemBoundKind,
-                 role: fsl_replay::CertificateRole| {
-        let document = measure_probability_certificate_document(
+                 side: fsl_replay::SubsystemBoundKind| {
+        let document = measure_document(
             system,
-            claims,
+            claim,
             item,
+            product,
             certificate,
             kind,
             interval_limits,
             cancel,
+            work,
         )?;
+        let (document, members) = super::bound_members::measure_side(&document, side);
         let bytes = fsl_replay::write_value_bounds_measure_certificate(
             &document,
             side,
+            members,
             interval_limits,
             cancel,
         )?;
-        let result = fsl_replay::check_probability_certificate_document_as(
-            system,
+        checker.check_document_as_with_work_scope(
             claims,
             item,
             &bytes,
-            role,
+            interval_role(side, bound),
             interval_limits,
             cancel,
-        );
-        result
+            work,
+        )
     };
     let checked = (
-        check(
-            &lower_certificate,
-            fsl_replay::SubsystemBoundKind::Lower,
-            fsl_replay::CertificateRole::Claim,
-        ),
-        check(
-            &upper_certificate,
-            fsl_replay::SubsystemBoundKind::Upper,
-            fsl_replay::CertificateRole::Counterpart,
-        ),
+        check(&lower_certificate, fsl_replay::SubsystemBoundKind::Lower),
+        check(&upper_certificate, fsl_replay::SubsystemBoundKind::Upper),
     );
     let (lower_check, upper_check) = match checked {
         (Ok(lower), Ok(upper)) => (lower, upper),
         (Err(error), _) | (_, Err(error)) => {
-            return document_failure(error, subject);
+            return document_failure_at_claim(error, subject, claim);
         }
     };
-    let (
-        fsl_replay::ExactProbabilityCertificateCheck::Accepted(accepted),
-        fsl_replay::ExactProbabilityCertificateCheck::Accepted(_),
-    ) = (&lower_check, &upper_check)
-    else {
-        let check = match lower_check {
-            fsl_replay::ExactProbabilityCertificateCheck::Rejected(_) => lower_check,
-            _ => upper_check,
-        };
-        return checked_report(
-            Ok(check),
-            lower_certificate,
-            binding.cloned(),
-            None,
+    let claim_check = match bound {
+        Bound::AtLeast(_) => &lower_check,
+        Bound::AtMost(_) => &upper_check,
+    };
+    if matches!(
+        claim_check,
+        fsl_replay::ExactProbabilityCertificateCheck::Rejected(rejection)
+            if rejection.rule == ProbabilityCertificateRule::ThresholdMissed
+    ) {
+        return settled(
+            &ExactProbBuildIssue::Limit {
+                limit: ModelCheckLimit::ExactProbMaxRationalBits,
+                value: exact_limits.max_rational_bits,
+            },
             subject,
         );
-    };
-    let evidence = Box::new(ExactProbabilityEvidence {
-        certificate: lower_certificate,
-        value: accepted.value().clone(),
-        side: accepted.side(),
-    });
-    let binding = binding.map(|bound| ExactBinding {
-        population: bound.instance.population.node.clone(),
-        key: bound.instance.key.clone(),
-    });
+    }
     let extremum = match optimization {
         ProbabilityObjective::Maximum => Some(Extremum::Max),
         ProbabilityObjective::Minimum => Some(Extremum::Min),
         _ => None,
     };
-    EngineReport::Exact(Box::new(ExactReport::ProvedBounds {
-        claim: lower_check,
-        counterpart: Box::new(upper_check),
-        method: fsl_replay::BoundsMethod::BackwardInduction { precision_bits },
-        extremum,
-        binding,
-        evidence,
-    }))
+    finish_interval(
+        IntervalSettlement {
+            bound,
+            limits: exact_limits,
+            claim,
+            lower: Ok((lower_certificate, lower_check)),
+            upper: Ok((upper_certificate, upper_check)),
+            binding,
+            extremum,
+            method: fsl_replay::BoundsMethod::BackwardInduction { precision_bits },
+        },
+        subject,
+        system,
+        cancel,
+    )
+    .unwrap_or_else(|rejected| *rejected)
+}
+
+struct RefutationContext<'a> {
+    policy: &'a [Option<usize>],
+    initial: crate::exact_probabilistic::ProbStateId,
+    binding: Option<&'a ObjectReference>,
+    limits: &'a crate::exact_probabilistic::ExactProbLimits,
+    cancel: &'a Cancel,
+    subject: SubjectLimits<'a>,
+    tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
+    meter: filament_exact::Meter,
+    storage: u64,
+    work: &'a filament_exact::WorkScope,
 }
 
 fn refute(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
-    policy: &[Option<usize>],
-    initial: crate::exact_probabilistic::ProbStateId,
-    binding: Option<&ObjectReference>,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
-    cancel: &Cancel,
-    subject: SubjectLimits<'_>,
-    tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    mut meter: filament_exact::Meter,
-    mut storage: u64,
+    context: RefutationContext<'_>,
 ) -> EngineReport {
+    let RefutationContext {
+        policy,
+        initial,
+        binding,
+        limits,
+        cancel,
+        subject,
+        tamper,
+        mut meter,
+        mut storage,
+        work,
+    } = context;
     use crate::exact_probabilistic::{
-        WitnessError, WitnessScope, WitnessWork, produce_quantile_witness, produce_witness,
+        produce_quantile_witness, produce_witness, WitnessError, WitnessScope, WitnessWork,
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let kind = if matches!(claim.form, ProbForm::Quantile { .. }) {
@@ -717,7 +868,7 @@ fn refute(
     } else {
         MeasurePayoffKind::Event
     };
-    let (payoff, _, _) = match measure_probability_objective(
+    let payoff = match measure_objective(
         system,
         claim,
         kind,
@@ -726,8 +877,8 @@ fn refute(
         &mut meter,
         &mut storage,
     ) {
-        Ok(selected) => selected,
-        Err(error) => return document_failure(error, subject),
+        Ok(selected) => selected.payoff,
+        Err(error) => return document_failure_at_claim(error, subject, claim),
     };
     let terminal = match product
         .states
@@ -747,7 +898,7 @@ fn refute(
         .collect::<Result<Vec<_>, _>>()
     {
         Ok(terminal) => terminal,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure_at_claim(error, subject, claim),
     };
     let scope = match claim.scheduler {
         ProbScheduler::Every => WitnessScope::EveryScheduler,
@@ -857,8 +1008,8 @@ fn refute(
         Err(report) => return *report,
     };
     replay_produced_witness(
-        system, claim, product, produced, initial, binding, None, limits, cancel, subject, tamper,
-        meter, storage,
+        system, checker, claim, product, produced, initial, binding, None, limits, cancel, subject,
+        tamper, meter, storage, work,
     )
 }
 
@@ -892,8 +1043,10 @@ fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDoc
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-39")]
 fn refute_mean(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<usize>],
@@ -904,26 +1057,26 @@ fn refute_mean(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: &filament_exact::WorkScope,
 ) -> EngineReport {
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(_) => return broken(),
     };
-    let Some(package) = system.source_package() else {
-        return not_yet();
-    };
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let document = match measure_probability_certificate_document(
+    let document = match measure_document(
         system,
-        package.graph().probabilistic_model().claims(),
+        claim,
         &item,
+        product,
         certificate,
         MeasurePayoffKind::Fraction,
         document_limits,
         cancel,
+        work,
     ) {
         Ok(document) => document,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure_at_claim(error, subject, claim),
     };
     let subsystem = match fsl_replay::ProbabilitySubsystemCertificate::from_document(
         &document,
@@ -931,7 +1084,7 @@ fn refute_mean(
         cancel,
     ) {
         Ok(subsystem) => subsystem,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure_at_claim(error, subject, claim),
     };
     let key_of = |state: &crate::exact_probabilistic::ProbKey| {
         state
@@ -951,11 +1104,11 @@ fn refute_mean(
             };
             let key = match key_of(node) {
                 Ok(key) => key,
-                Err(error) => return document_failure(error, subject),
+                Err(error) => return document_failure_at_claim(error, subject, claim),
             };
             let action = match canonical_action(system, product, &action, &key_of) {
                 Ok(action) => action,
-                Err(error) => return document_failure(error, subject),
+                Err(error) => return document_failure_at_claim(error, subject, claim),
             };
             scheduler.push((key, action));
         }
@@ -994,11 +1147,8 @@ fn refute_mean(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
-    match replay_probabilistic_witness(package, system, &item, &witness, limits, cancel) {
+    match checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(work)) {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
-            let ProbForm::MeanOfFraction { bound, .. } = &claim.form else {
-                return broken();
-            };
             let mut spelled = Vec::new();
             for (key, action) in &token.evidence().scheduler {
                 let fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
@@ -1033,24 +1183,30 @@ fn refute_mean(
                     identity.clone(),
                 ));
             }
-            let scope = package.graph().scope();
-            let Some(claim_type) = super::probabilistic_bound_type(&claim.form) else {
+            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form)
+            else {
                 return broken();
             };
             let wire = fsl_replay::probabilistic_wire(
                 token.evidence(),
-                bound,
-                claim_type,
-                scope.types(),
-                scope.variant_types(),
-                &|state| system.state_key(state).ok().map(|(_, key)| key),
+                &bound,
+                &claim_subject::value_schema(system.input()),
+                &|state| {
+                    system
+                        .state_key(
+                            state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .ok()
+                        .map(|(_, key)| key)
+                },
                 &spelled,
             );
-            EngineReport::Exact(Box::new(ExactReport::Refuted(token, Box::new(wire))))
+            super::refuted_output(token, wire, system, cancel)
         }
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
-        Err(error) => undefined::failure(error, subject, limits),
+        Err(error) => undefined::failure(error, subject, limits, Some(claim)),
     }
 }

@@ -1,32 +1,61 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Candidate production for the independently checked DTMC long-run profile.
 
-use super::candidate::{rational_bytes, sort, values, CandidateBudget};
+use super::candidate::{rational_bytes, sort, CandidateBudget};
+use super::long_run_document::{long_run_document, weighted_long_run_document};
 use super::*;
 use crate::exact_probabilistic::{
-    build_retaining_monitor, build_retaining_monitor_with_budget, decide_long_run_workload,
-    BudgetedProductError, LongRunResult, ProductKind,
+    build_retaining_monitor_in_scope, build_retaining_monitor_with_budget_in_scope,
+    decide_long_run_workload, BudgetedProductError, LongRunResult, ProductKind,
 };
 use fsl_replay::{
-    long_run_probability_certificate_document, read_long_run_probability_certificate,
-    weighted_long_run_probability_certificate_document, write_long_run_probability_certificate,
+    read_long_run_probability_certificate, write_long_run_probability_certificate,
     write_weighted_long_run_probability_certificate, LongRunProbabilityComponent,
     ProbabilityDocumentIoLimits,
 };
+use ix_trace_rs::implements;
 
+#[path = "long_run/general.rs"]
+mod general;
+pub(super) use general::run_in_scope as run_delay_general_in_scope;
+
+#[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FR-203-AC-25")]
+#[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
+#[implements("FR-202-AC-24", "FR-202-AC-25")]
+#[implements("FR-199-AC-3")]
+#[implements("FR-199-AC-4")]
+#[implements("FR-199-AC-5")]
+#[implements("FR-199-AC-6")]
 pub(super) fn run(
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+    tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+) -> EngineReport {
+    let work = filament_exact::WorkScope::new(request.subject.simulation.meter);
+    run_in_scope(request, cancel, tamper, tamper_witness, work)
+}
+
+/// Preserve the item's consumed work when a source scan discovers an
+/// undefined read that needs the existing concrete-path replay owner.
+#[implements("FR-203-AC-29", "FR-203-AC-33", "FR-203-AC-25")]
+#[implements("FR-940-AC-39")]
+pub(super) fn run_in_scope(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    work: filament_exact::WorkScope,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form else {
         return not_yet();
     };
+    let delay_weight = matches!(weight, Some(fsl_semantics::check::Weighting::Delay));
     let weight = match weight {
         Some(fsl_semantics::check::Weighting::Reward(name)) => Some(name),
-        Some(fsl_semantics::check::Weighting::Delay) => return not_yet(),
+        Some(fsl_semantics::check::Weighting::Delay) => None,
         None => None,
     };
     if !matches!(
@@ -39,12 +68,13 @@ pub(super) fn run(
         return not_yet();
     }
     let every = matches!(claim.scheduler, ProbScheduler::Every);
-    if every && weight.is_some() {
-        // Per-action weights are not part of the MDP long-run profile yet.
+    if every && weight.is_some() && !claim.fairness.is_empty() {
+        // FR-199 covers weighted MECs; weighted fair MECs have a separate
+        // objective and are outside this route.
         return not_yet();
     }
     let simulation = request.subject.simulation.clone();
-    let Some(package) = simulation.source_package() else {
+    let Some(probabilistic) = simulation.input.source_probabilistic else {
         return not_yet();
     };
     let limits = request.limits;
@@ -52,22 +82,17 @@ pub(super) fn run(
         expansion: simulation.expansion,
         meter: &simulation.meter,
     };
-    let system = match ModelSystem::new_with_cancel(simulation.clone(), cancel) {
+    let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
-        Err(error) => {
-            return match cancel.tripped() {
-                Some(cause) => settled(&ExactProbBuildIssue::Cancelled(cause), subject),
-                None => EngineReport::Refused(admission(&error)),
-            };
-        }
+        Err(error) => return build_refusal(error, subject),
     };
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
     let binding = match claim_binding(&system, claim) {
         Ok(binding) => binding,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
     let io = ProbabilityDocumentIoLimits {
         bytes: limits.document.bytes,
@@ -81,15 +106,52 @@ pub(super) fn run(
         scalar_bits: limits.max_rational_bits,
         accounting: simulation.meter,
     };
-    let claims = package.graph().probabilistic_model().claims();
-    let mut candidate = CandidateBudget::new(document_limits, cancel);
+    let claims = probabilistic.claims();
+    // The delay-weighted workload and the every-scheduler weighted form over a
+    // timed subject are not decided by this long-run solver. They still share
+    // its first undefined read contract, so inspect the ordinary product
+    // before refusing those forms. The key-budgeted builder cannot construct
+    // a timed product; use the scoped retaining builder for this undefined-only
+    // pass. An untimed every-scheduler weighted claim is decided below (FR-199).
+    let timed_subject =
+        fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject).is_ok();
+    if delay_weight || (every && weight.is_some() && timed_subject) {
+        return match build_retaining_monitor_in_scope(request, work.clone(), cancel) {
+            Ok((ProbBuild::Undefined(path), monitor)) => undefined::run(
+                simulation.clone(),
+                claim,
+                path,
+                monitor,
+                &limits,
+                cancel,
+                subject,
+                tamper_witness,
+                &work,
+            ),
+            Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
+            // A timed walk that reaches no undefined read is refused as the
+            // long-run form's shape: the form is not yet decided here.
+            Ok((ProbBuild::Built(_), _))
+            | Ok((ProbBuild::ActivationFrontier { .. }, _))
+            | Err(ProductRefusal::TimedFormShape { .. }) => not_yet(),
+            Err(error) => build_refusal(error, subject),
+        };
+    }
+    let mut candidate = CandidateBudget::new(document_limits, &work, cancel);
     let product = {
         let identity = candidate.identity;
         let mut admission = candidate.admission();
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
-        match build_retaining_monitor_with_budget(request, identity, &mut admission, cancel) {
+        match build_retaining_monitor_with_budget_in_scope(
+            request,
+            identity,
+            &mut admission,
+            work.clone(),
+            cancel,
+        ) {
             Ok((ProbBuild::Built(product), _)) => product,
-            Ok((ProbBuild::Partial { .. }, _)) => return not_yet(),
+            Ok((ProbBuild::Partial { .. }, _)) => return max_states_limit(&limits, subject),
+            Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(),
             Ok((ProbBuild::Undefined(path), monitor)) => {
                 return undefined::run(
                     simulation.clone(),
@@ -100,11 +162,12 @@ pub(super) fn run(
                     cancel,
                     subject,
                     tamper_witness,
-                )
+                    &work,
+                );
             }
             Err(BudgetedProductError::Product(error)) => return build_refusal(error, subject),
             Err(BudgetedProductError::Key(error)) => {
-                return document_failure(admission.refusal(error), subject)
+                return document_failure(admission.refusal(error), subject);
             }
             Err(BudgetedProductError::Undefined(_)) => {
                 let undefined_request = ProductRequest {
@@ -115,7 +178,7 @@ pub(super) fn run(
                     claim,
                     limits,
                 };
-                match build_retaining_monitor(undefined_request, cancel) {
+                match build_retaining_monitor_in_scope(undefined_request, work.clone(), cancel) {
                     Ok((ProbBuild::Undefined(path), monitor)) => {
                         return undefined::run(
                             simulation.clone(),
@@ -126,22 +189,32 @@ pub(super) fn run(
                             cancel,
                             subject,
                             tamper_witness,
-                        )
+                            &work,
+                        );
                     }
-                    Ok((ProbBuild::Partial { .. }, _)) => return not_yet(),
+                    Ok((ProbBuild::Partial { .. }, _)) => {
+                        return max_states_limit(&limits, subject);
+                    }
+                    Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(),
                     Ok((ProbBuild::Built(_), _)) => return broken(),
                     Err(error) => return build_refusal(error, subject),
                 }
             }
         }
     };
+    if product
+        .states
+        .iter()
+        .any(|state| state.certificate_state.is_some())
+    {
+        return not_yet();
+    }
     let kind = if every {
         ProductKind::Mdp
     } else {
         ProductKind::Dtmc
     };
     if product.kind != kind
-        || product.initial.len() != 1
         || product.states.iter().any(|state| {
             state.monitor.is_some() || state.accumulator.is_some() || state.pending.is_some()
         })
@@ -149,7 +222,8 @@ pub(super) fn run(
         return not_yet();
     }
     if let Some(weight) = weight {
-        if let Err(error) = admit_weights(&product, weight, document_limits, &mut candidate) {
+        let rewards = product.edges.iter().map(|edge| edge.rewards.as_slice());
+        if let Err(error) = admit_weights(rewards, weight, document_limits, &mut candidate) {
             return document_failure(error, subject);
         }
     }
@@ -158,14 +232,21 @@ pub(super) fn run(
         .iter()
         .map(|labels| labels.first().copied().unwrap_or(false))
         .collect::<Vec<_>>();
+    let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(error)) => return EngineReport::Refused(admission(&error)),
+        None => return broken(),
+    };
     if every {
         let reference = binding.as_ref().map(|b| &b.reference);
         return every_scheduler(
             EveryScheduler {
                 system: &system,
+                checker: &checker,
                 claim,
                 claims,
                 item: &item,
@@ -197,7 +278,7 @@ pub(super) fn run(
                     value: limits.max_rational_bits,
                 },
                 subject,
-            )
+            );
         }
         Err(UnboundedError::MaxPolicyIterations) => {
             return settled(
@@ -206,7 +287,7 @@ pub(super) fn run(
                     value: limits.max_policy_iterations,
                 },
                 subject,
-            )
+            );
         }
         Err(UnboundedError::MaxWorkingBytes) => {
             return settled(
@@ -215,13 +296,13 @@ pub(super) fn run(
                     value: limits.document.storage_bytes,
                 },
                 subject,
-            )
+            );
         }
         Err(UnboundedError::Cancelled(cause)) => {
-            return settled(&ExactProbBuildIssue::Cancelled(cause), subject)
+            return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
         }
         Err(UnboundedError::ZeroWeightComponent) => {
-            return EngineReport::Refused(Refusal::Unsupported(ZERO_WEIGHT_COMPONENT))
+            return EngineReport::Refused(Refusal::Unsupported(ZERO_WEIGHT_COMPONENT));
         }
         // `MissingReward` included: `admit_weights` refused every non-numeric or
         // negative reward above, so a solve that still names one is a disagreement
@@ -231,10 +312,37 @@ pub(super) fn run(
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
-    let [(_, _, initial)] = product.initial.as_slice() else {
-        return not_yet();
-    };
-    let Some(ExtRational::Finite(value)) = solution.values.get(initial.index()) else {
+    let starts = product
+        .initial
+        .iter()
+        .map(|(_, _, initial)| *initial)
+        .collect::<Vec<_>>();
+    if starts.is_empty() {
+        return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
+    }
+    let selected = starts
+        .iter()
+        .filter_map(|initial| match solution.values.get(initial.index()) {
+            Some(ExtRational::Finite(value)) => Some((initial, value)),
+            _ => None,
+        })
+        .reduce(|left, right| match bound {
+            Bound::AtLeast(_) => {
+                if left.1 <= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+            Bound::AtMost(_) => {
+                if left.1 >= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+        });
+    let Some((initial, value)) = selected else {
         return broken();
     };
     let holds = match bound {
@@ -242,7 +350,12 @@ pub(super) fn run(
         Bound::AtMost(threshold) => value <= threshold,
     };
     let reference = binding.as_ref().map(|b| &b.reference);
-    let mut certificate = match values(&product, reference, &solution.values, &mut candidate) {
+    let mut certificate = match super::candidate::values_for_reference(
+        &product,
+        binding.as_ref().map(|b| &b.reference),
+        &solution.values,
+        &mut candidate,
+    ) {
         Ok(certificate) => certificate,
         Err(error) => return document_failure(error, subject),
     };
@@ -259,14 +372,15 @@ pub(super) fn run(
             Err(error) => return document_failure(error, subject),
         };
         let subsystem = if weight.is_some() {
-            weighted_long_run_probability_certificate_document(
+            weighted_long_run_document(
                 &system,
-                claims,
+                claim,
                 &item,
                 certificate.values,
                 components,
                 document_limits,
                 cancel,
+                Some(&work),
             )
             .and_then(|document| {
                 fsl_replay::ProbabilitySubsystemCertificate::from_weighted_long_run(
@@ -276,14 +390,15 @@ pub(super) fn run(
                 )
             })
         } else {
-            long_run_probability_certificate_document(
+            long_run_document(
                 &system,
-                claims,
+                claim,
                 &item,
                 certificate.values,
                 components,
                 document_limits,
                 cancel,
+                Some(&work),
             )
             .and_then(|document| {
                 fsl_replay::ProbabilitySubsystemCertificate::from_long_run(
@@ -297,15 +412,14 @@ pub(super) fn run(
             Ok(subsystem) => subsystem,
             Err(error) => return document_failure(error, subject),
         };
-        let initials = system.initial();
-        let [first] = initials.as_slice() else {
-            return not_yet();
+        let Some(initial_state) = super::model_initial_state(&system, &product, *initial) else {
+            return broken();
         };
         let mut witness = ProbabilisticCounterexample {
             item: item.clone(),
             binding: reference.cloned(),
             instance: None,
-            initial: first.clone(),
+            initial: initial_state,
             initial_key,
             scheduler: Vec::new(),
             paths: Vec::new(),
@@ -315,13 +429,16 @@ pub(super) fn run(
             tamper(&mut witness);
         }
         return finish_replay(
-            replay_witness(&system, &item, &witness, &limits, cancel),
+            checker.replay_witness_with_work_scope(&item, &witness, &limits, cancel, Some(&work)),
             claim,
             &system,
-            &witness,
-            &[],
+            ReplayWitness {
+                witness: &witness,
+                scheduler: &[],
+            },
             &limits,
             subject,
+            cancel,
         );
     }
     if let Some(tamper) = tamper {
@@ -333,48 +450,60 @@ pub(super) fn run(
         }
     }
     let bytes = if weight.is_some() {
-        weighted_long_run_probability_certificate_document(
+        weighted_long_run_document(
             &system,
-            claims,
+            claim,
             &item,
             certificate.values.clone(),
             components,
             document_limits,
             cancel,
+            Some(&work),
         )
         .and_then(|document| {
             write_weighted_long_run_probability_certificate(&document, document_limits, cancel)
         })
     } else {
-        long_run_probability_certificate_document(
+        long_run_document(
             &system,
-            claims,
+            claim,
             &item,
             certificate.values.clone(),
             components,
             document_limits,
             cancel,
+            Some(&work),
         )
         .and_then(|document| {
             write_long_run_probability_certificate(&document, document_limits, cancel)
         })
     };
     let checked = bytes.and_then(|bytes| {
-        check_probability_certificate_document(
-            &system,
+        checker.check_document_as_with_work_scope(
             claims,
             &item,
             &bytes,
+            fsl_replay::CertificateRole::Claim,
             document_limits,
             cancel,
+            &work,
         )
     });
-    checked_report(checked, certificate, binding, None, subject)
+    checked_report_in(
+        checked,
+        certificate,
+        binding,
+        None,
+        subject,
+        &system,
+        cancel,
+    )
 }
 
 /// What an every-scheduler long-run solve reads (FR-411 "Long-run fractions").
 struct EveryScheduler<'a> {
     system: &'a ModelSystem<'a>,
+    checker: &'a ProbabilityCheckSubject<'a>,
     claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
     claims: &'a [fsl_semantics::check::CheckedProbabilisticClaim],
     item: &'a fsl_package::ObligationIdentity,
@@ -393,17 +522,20 @@ struct EveryScheduler<'a> {
 /// fair-end-component solver. A violated bound is refuted by a deterministic
 /// stationary scheduler, written with the long-run evidence of the chain it
 /// induces and settled only after FR-202 replay reproduces it (FR-412-AC-27).
+#[implements("FR-199-AC-6")]
+#[implements("FR-203-AC-29")]
 fn every_scheduler(
     request: EveryScheduler<'_>,
     candidate: &mut CandidateBudget<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
     use crate::exact_probabilistic::{
-        decide_fair_long_run_mdp, decide_long_run_mdp, deterministic_policy_is_fair, induced_chain,
+        decide_fair_long_run_mdp_with_meter, deterministic_policy_is_fair, induced_chain,
         policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
     };
     let EveryScheduler {
         system,
+        checker,
         claim,
         claims,
         item,
@@ -427,8 +559,23 @@ fn every_scheduler(
         UnboundedError::MissingReward => not_yet(),
         other => unbounded_failure(other, limits, subject),
     };
+    let weight = match &claim.form {
+        ProbForm::LongRunFraction {
+            weight: Some(fsl_semantics::check::Weighting::Reward(name)),
+            ..
+        } => Some(name.as_str()),
+        _ => None,
+    };
     let (values, policy, solution, fair_witness) = if claim.fairness.is_empty() {
-        match decide_long_run_mdp(product, predicate, None, objective, limits, cancel) {
+        match crate::exact_probabilistic::decide_long_run_mdp_with_meter(
+            product,
+            predicate,
+            weight,
+            objective,
+            limits,
+            cancel,
+            &mut candidate.meter,
+        ) {
             Ok(solution) => (
                 solution.values.clone(),
                 solution.policy.clone(),
@@ -438,7 +585,16 @@ fn every_scheduler(
             Err(error) => return stopped(error),
         }
     } else {
-        match decide_fair_long_run_mdp(product, predicate, None, bound, limits, cancel) {
+        let mut refinement_meter = candidate.work_scope().meter().with_cancel(cancel.clone());
+        match decide_fair_long_run_mdp_with_meter(
+            product,
+            predicate,
+            None,
+            bound,
+            limits,
+            cancel,
+            &mut refinement_meter,
+        ) {
             Ok(solution) => {
                 let fair_witness = solution.witness.clone();
                 let component_solution = LongRunResult {
@@ -462,10 +618,29 @@ fn every_scheduler(
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
-    let [(_, _, initial)] = product.initial.as_slice() else {
-        return not_yet();
+    let initial_values = product
+        .initial
+        .iter()
+        .filter_map(|(_, _, initial)| values.get(initial.index()).map(|value| (initial, value)))
+        .collect::<Vec<_>>();
+    if initial_values.len() != product.initial.len() || initial_values.is_empty() {
+        return if initial_values.is_empty() {
+            EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+        } else {
+            broken()
+        };
+    }
+    let worst = match bound {
+        Bound::AtLeast(_) => initial_values
+            .iter()
+            .min_by(|(_, a), (_, b)| super::compare_ext_rational(a, b)),
+        Bound::AtMost(_) => initial_values
+            .iter()
+            .max_by(|(_, a), (_, b)| super::compare_ext_rational(a, b)),
     };
-    let Some(ExtRational::Finite(value)) = values.get(initial.index()) else {
+    let Some((initial, ExtRational::Finite(value))) =
+        worst.map(|(initial, value)| (*initial, *value))
+    else {
         return broken();
     };
     let holds = match bound {
@@ -481,11 +656,15 @@ fn every_scheduler(
         let Some(policy) = solution.component_policy.clone() else {
             return broken();
         };
-        let certificate =
-            match super::candidate::values(product, binding, &solution.values, candidate) {
-                Ok(certificate) => certificate,
-                Err(error) => return document_failure(error, subject),
-            };
+        let certificate = match super::candidate::values_for_reference(
+            product,
+            binding,
+            &solution.values,
+            candidate,
+        ) {
+            Ok(certificate) => certificate,
+            Err(error) => return document_failure(error, subject),
+        };
         let components = match components(
             product,
             binding,
@@ -496,29 +675,55 @@ fn every_scheduler(
             Ok(components) => components,
             Err(error) => return document_failure(error, subject),
         };
-        let bytes = long_run_probability_certificate_document(
-            system,
-            claims,
-            item,
-            certificate.values.clone(),
-            components,
-            document_limits,
-            cancel,
-        )
-        .and_then(|document| {
-            write_long_run_probability_certificate(&document, document_limits, cancel)
-        });
-        let checked = bytes.and_then(|bytes| {
-            check_probability_certificate_document(
+        let bytes = if weight.is_some() {
+            weighted_long_run_document(
                 system,
+                claim,
+                item,
+                certificate.values.clone(),
+                components,
+                document_limits,
+                cancel,
+                Some(candidate.work_scope()),
+            )
+            .and_then(|document| {
+                write_weighted_long_run_probability_certificate(&document, document_limits, cancel)
+            })
+        } else {
+            long_run_document(
+                system,
+                claim,
+                item,
+                certificate.values.clone(),
+                components,
+                document_limits,
+                cancel,
+                Some(candidate.work_scope()),
+            )
+            .and_then(|document| {
+                write_long_run_probability_certificate(&document, document_limits, cancel)
+            })
+        };
+        let checked = bytes.and_then(|bytes| {
+            checker.check_document_as_with_work_scope(
                 claims,
                 item,
                 &bytes,
+                fsl_replay::CertificateRole::Claim,
                 document_limits,
                 cancel,
+                candidate.work_scope(),
             )
         });
-        return checked_report(checked, certificate, claim_binding, None, subject);
+        return checked_report_in(
+            checked,
+            certificate,
+            claim_binding,
+            None,
+            subject,
+            system,
+            cancel,
+        );
     }
     let Some(policy) = policy else {
         return broken();
@@ -527,8 +732,8 @@ fn every_scheduler(
         if let Some(fair_witness) = fair_witness.as_ref() {
             return fair_randomized_refutation(
                 system,
+                checker,
                 claim,
-                claims,
                 item,
                 product,
                 predicate,
@@ -551,7 +756,7 @@ fn every_scheduler(
     }
     let chain = induced_chain(product, &policy);
     let solved = match crate::exact_probabilistic::decide_long_run_workload(
-        &chain, predicate, None, limits, cancel,
+        &chain, predicate, weight, limits, cancel,
     ) {
         Ok(solved) => solved,
         Err(error) => return stopped(error),
@@ -673,22 +878,43 @@ fn every_scheduler(
         ));
     }
     scheduler.sort_by(|a, b| a.0.cmp(&b.0));
-    let subsystem = long_run_probability_certificate_document(
-        system,
-        claims,
-        item,
-        rows,
-        components,
-        document_limits,
-        cancel,
-    )
-    .and_then(|document| {
-        fsl_replay::ProbabilitySubsystemCertificate::from_long_run(
-            &document,
+    let subsystem = if weight.is_some() {
+        weighted_long_run_document(
+            system,
+            claim,
+            item,
+            rows,
+            components,
             document_limits,
             cancel,
+            Some(candidate.work_scope()),
         )
-    });
+        .and_then(|document| {
+            fsl_replay::ProbabilitySubsystemCertificate::from_weighted_long_run(
+                &document,
+                document_limits,
+                cancel,
+            )
+        })
+    } else {
+        long_run_document(
+            system,
+            claim,
+            item,
+            rows,
+            components,
+            document_limits,
+            cancel,
+            Some(candidate.work_scope()),
+        )
+        .and_then(|document| {
+            fsl_replay::ProbabilitySubsystemCertificate::from_long_run(
+                &document,
+                document_limits,
+                cancel,
+            )
+        })
+    };
     let subsystem = match subsystem {
         Ok(subsystem) => subsystem,
         Err(error) => return document_failure(error, subject),
@@ -697,15 +923,14 @@ fn every_scheduler(
         Ok(key) => key,
         Err(error) => return document_failure(error, subject),
     };
-    let initials = system.initial();
-    let [first] = initials.as_slice() else {
-        return not_yet();
+    let Some(initial_state) = super::model_initial_state(system, product, *initial) else {
+        return broken();
     };
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
         instance: None,
-        initial: first.clone(),
+        initial: initial_state,
         initial_key,
         scheduler,
         paths: Vec::new(),
@@ -714,15 +939,32 @@ fn every_scheduler(
     if let Some(tamper) = tamper_witness {
         tamper(&mut witness);
     }
-    let replayed = replay_witness(system, item, &witness, limits, cancel);
-    finish_replay(replayed, claim, system, &witness, &spelled, limits, subject)
+    let replayed = checker.replay_witness_with_work_scope(
+        item,
+        &witness,
+        limits,
+        cancel,
+        Some(candidate.work_scope()),
+    );
+    finish_replay(
+        replayed,
+        claim,
+        system,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
+        limits,
+        subject,
+        cancel,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn fair_randomized_refutation(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
     item: &fsl_package::ObligationIdentity,
     product: &ProbProduct,
     predicate: &[bool],
@@ -747,10 +989,11 @@ fn fair_randomized_refutation(
         Ok(solution) => solution,
         Err(error) => return unbounded_failure(error, limits, subject),
     };
-    let certificate = match super::candidate::values(&chain, binding, &solution.values, budget) {
-        Ok(certificate) => certificate,
-        Err(error) => return document_failure(error, subject),
-    };
+    let certificate =
+        match super::candidate::values_for_reference(&chain, binding, &solution.values, budget) {
+            Ok(certificate) => certificate,
+            Err(error) => return document_failure(error, subject),
+        };
     let components = match components(
         product,
         binding,
@@ -761,14 +1004,15 @@ fn fair_randomized_refutation(
         Ok(components) => components,
         Err(error) => return document_failure(error, subject),
     };
-    let bytes = long_run_probability_certificate_document(
+    let bytes = long_run_document(
         system,
-        claims,
+        claim,
         item,
         certificate.values,
         components,
         document_limits,
         cancel,
+        Some(budget.work_scope()),
     )
     .and_then(|document| {
         write_long_run_probability_certificate(&document, document_limits, cancel)
@@ -895,26 +1139,39 @@ fn fair_randomized_refutation(
         tamper(&mut witness);
     }
     finish_replay(
-        replay_witness(system, item, &witness, limits, cancel),
+        checker.replay_witness_with_work_scope(
+            item,
+            &witness,
+            limits,
+            cancel,
+            Some(budget.work_scope()),
+        ),
         claim,
         system,
-        &witness,
-        &spelled,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
         limits,
         subject,
+        cancel,
     )
 }
 
-fn admit_weights(
-    product: &ProbProduct,
+/// Admit the weight `name` on each product edge's rewards: one unit for each
+/// edge, then the reward's own charges.
+#[implements("FR-203-AC-38")]
+fn admit_weights<'e>(
+    edges: impl Iterator<Item = &'e [(filament_exact::Identifier, filament_exact::Value)]>,
     name: &filament_exact::Identifier,
     limits: ProbabilityDocumentLimits,
     budget: &mut CandidateBudget<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     use filament_exact::{IntegerDecimalBudget, Value};
-    for edge in &product.edges {
+    for rewards in edges {
+        super::model_graph::tick(budget.cancel, &mut budget.meter)?;
         let mut admission = budget.admission();
-        for (reward, value) in &edge.rewards {
+        for (reward, value) in rewards {
             IntegerDecimalBudget::work(&mut admission, reward.as_str().len() as u64 + 1).map_err(
                 |_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
             )?;
@@ -1026,7 +1283,7 @@ fn components(
                     return Err(match budget.cancel.tripped() {
                         Some(cause) => ProbabilityDocumentError::Cancelled(cause),
                         None => ProbabilityDocumentError::Accounting(Box::new(incomplete)),
-                    })
+                    });
                 }
                 _ => return Err(ProbabilityDocumentError::Malformed),
             };
@@ -1158,4 +1415,40 @@ fn components(
         budget.cancel,
     )?;
     Ok(components)
+}
+
+#[cfg(test)]
+mod charge_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// Three product edges carrying no reward: one unit each and nothing for
+    /// the reward owner.
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn weight_admission_charges_each_product_edge() {
+        let name = filament_exact::Identifier::new("cost").expect("an identifier");
+        let run = |units: u64| {
+            let mut accounting = fsl_replay::AccountingLimits::default().0;
+            accounting.work_units = units;
+            let limits = ProbabilityDocumentLimits {
+                bytes: 1_000,
+                storage_bytes: 1_000,
+                states: 16,
+                edges: 16,
+                scalar_bits: 128,
+                accounting,
+            };
+            let cancel = Cancel::new();
+            let work = filament_exact::WorkScope::new(accounting);
+            let mut budget = CandidateBudget::new(limits, &work, &cancel);
+            admit_weights(std::iter::repeat_n(&[][..], 3), &name, limits, &mut budget)
+        };
+        assert_eq!(run(3), Ok(()));
+        let short = run(2);
+        assert!(
+            matches!(short, Err(ProbabilityDocumentError::Accounting(_))),
+            "{short:?}"
+        );
+    }
 }

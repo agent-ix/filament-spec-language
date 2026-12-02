@@ -12,10 +12,15 @@
 //! `counts` flags, from the replayed counterexample) with a position-keyed
 //! atom.
 
+mod false_claim;
+
+use crate::protocol_bounded_support::{echo_body, ECHO_RUN};
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Meter;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
@@ -25,20 +30,19 @@ use fsl_eval::temporal::{
     TemporalRefusal, TemporalTrace,
 };
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     replay_protocol_trace_with_temporal_selections, ClosureRule, ClosureStutter,
     CounterexampleKind, DisagreementCause, Lasso, ModelCheckOutcome, ModelStep, ModelTraceRefusal,
     ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue,
     ProtocolTraceSubject, ReplayLimits, ReplayRefusal, StepSite, TemporalCounterexample,
 };
-use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;
 use crate::fill::{attempt, contracts, document, instance, protocol, universe};
-use crate::model_settle::{envelope_at, request};
-use crate::protocol_counted_steps::{claim, closure_check_over, tp3, Case, CellV};
+use crate::model_settle_support::{envelope_at, request};
+use crate::protocol_counted_steps::{claim, closure_check_over, Case, CellV};
+use crate::protocol_counted_support::tp3;
 
 /// A `repeat` around a `parallel` of two empty branches: the loop is `fork`
 /// then `join`.
@@ -249,7 +253,7 @@ impl TemporalLetters for LassoLetters {
 
 fn at_origin(case: &Case, letters: &mut LassoLetters) -> Result<TemporalOutcome, TemporalRefusal> {
     evaluate_at(
-        case.clause(),
+        &case.clause().evaluator_view(),
         letters.trace(),
         TemporalPosition::new(0),
         letters,
@@ -550,17 +554,6 @@ fn echo_infinite(scheduling: &str, formula: &str) -> Case {
     Case::new(&(echo_body(scheduling) + &clause))
 }
 
-const ECHO_RUN: &str = "sequence Main { send Snd via ch as (s: Boolean) { s }; \
-                       receive Rcv via ch of Snd as (r: Boolean) { r }; }";
-
-pub(crate) fn echo_body(scheduling: &str) -> String {
-    let members = format!(
-        "channel ch from w to w carries Boolean ordering fifo by (m: Boolean) \
-                   {{ true }} delivery unknown capacity 2 overflow block; {scheduling}"
-    );
-    contracts("self.v <= 1") + &protocol("Echo", &members, ECHO_RUN, "d")
-}
-
 /// Build the witness from enabled concrete transitions, without model search.
 fn echo_lasso(case: &Case) -> TemporalCounterexample<ProtocolTransition> {
     let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
@@ -719,7 +712,7 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
     let explored = fsl_analyze::model_check::retain(
         &reading_system,
         fsl_eval::simulation::Limits::default(),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
     )
@@ -798,7 +791,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
     let explored = fsl_analyze::model_check::retain(
         &message_read_system,
         fsl_eval::simulation::Limits::default(),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
     )
@@ -925,7 +918,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
     let bounded = fsl_analyze::model_check::retain(
         &loop_read_system,
         fsl_eval::simulation::Limits::default(),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
     )
@@ -1031,7 +1024,7 @@ fn loop_received_message_ordinals_canonicalize_and_en1_closes() {
 fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
     use fsl_replay::{
         check_protocol_closure, ModelCheckItem, ModelCheckLimits, ProofCertificate,
-        ProtocolCertificateRequest, TemporalCertificateCheck,
+        TemporalCertificateCheck,
     };
     let case = echo_infinite("scheduling adversarial;", "always holds(k.v = 0)");
     let outcome = case.check("Echo", &CellV(is_zero));
@@ -1046,17 +1039,19 @@ fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
         stats.product_states < 100,
         "the unread delivery history is finite: {stats:?}"
     );
-    let request = ProtocolCertificateRequest {
-        temporal_clock_selections: &case.temporal_clock_selections,
-        subject: case.subject("Echo"),
-        item: ModelCheckItem::Clause {
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject("Echo"),
+        &case.temporal_clock_selections,
+        ModelCheckItem::Clause {
             clause: case.clause(),
             letters: &CellV(is_zero),
         },
-        max_store_buffer: None,
-        max_messages: None,
-        max_live_instances: None,
-    };
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package");
     let check = |certificate: &fsl_replay::ClosureCertificate| {
         check_protocol_closure(
             &request,
@@ -1113,17 +1108,19 @@ fn echo_infinite_trace_search_and_component_certificate_use_cycle_keys() {
         matches!(certificate, fsl_replay::ProofCertificate::Component(_)),
         "{certificate:?}"
     );
-    let request = fsl_replay::ProtocolCertificateRequest {
-        temporal_clock_selections: &case.temporal_clock_selections,
-        subject: case.subject("Echo"),
-        item: fsl_replay::ModelCheckItem::Clause {
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject("Echo"),
+        &case.temporal_clock_selections,
+        fsl_replay::ModelCheckItem::Clause {
             clause: case.clause(),
             letters: &CellV(is_zero),
         },
-        max_store_buffer: None,
-        max_messages: None,
-        max_live_instances: None,
-    };
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package");
     let fsl_replay::ProofCertificate::Component(certificate) = certificate else {
         unreachable!()
     };
@@ -1535,17 +1532,19 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
     limits.limits.max_states = certificate.states.len() - 1;
     assert_eq!(
         fsl_replay::check_protocol_closure(
-            &fsl_replay::ProtocolCertificateRequest {
-                temporal_clock_selections: &fair.temporal_clock_selections,
-                subject: fair.subject("Echo"),
-                item: fsl_replay::ModelCheckItem::Clause {
+            &fsl_analyze::model_check::protocol_certificate_request(
+                fair.subject("Echo"),
+                &fair.temporal_clock_selections,
+                fsl_replay::ModelCheckItem::Clause {
                     clause: fair.clause(),
                     letters: &letters,
                 },
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+                None,
+                None,
+                None,
+                None
+            )
+            .expect("the protocol item names its package"),
             certificate,
             &limits,
             &filament_exact::Cancel::new(),

@@ -3,11 +3,13 @@
 
 mod checked_ir_surface;
 mod checked_views_surface;
+mod deep_package_document;
 mod mapping_support_surface;
 mod protocol_artifact_v1;
 mod protocol_artifact_v2;
 mod protocol_number;
 mod protocol_view_surface;
+mod size_route_matrix;
 mod source_object_identity_rows_public;
 mod source_probabilistic_emission;
 mod verification_plan;

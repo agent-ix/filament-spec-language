@@ -9,7 +9,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::DependencyInput;
 use ix_trace_rs::trace;
 
-use crate::support::front_end::emitted;
+use crate::support::front_end::{emitted, semantic_graph_without_regions};
 
 #[trace("TC-931", "FR-003-AC-3", "FR-003-AC-9")]
 #[test]
@@ -20,6 +20,7 @@ fn exact_format_output_bound_keeps_the_original_checked_identity() {
     );
     let source = SourceIdentity::new("test", "format-output-bound");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         source.clone(),
         "unit.native",
         text.as_bytes(),
@@ -32,7 +33,7 @@ fn exact_format_output_bound_keeps_the_original_checked_identity() {
         fsl_cst::format::FormatLimits::default().with_output_bytes(usize::MAX),
     )
     .unwrap();
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let dependencies = DependencyInput::default();
     emitted(
         source,
@@ -48,6 +49,7 @@ fn exact_format_output_bound_keeps_the_original_checked_identity() {
         assert_eq!(formatted, complete);
         let identity = SourceIdentity::new("test", "format-output-bound");
         let reparsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             identity.clone(),
             "unit.native",
             formatted.as_bytes(),
@@ -180,6 +182,7 @@ fn protocol_attempt_identity(declarations: &str) {
     let text = format!("{}{declarations}\n", protocol_attempt_fixture::HEADER);
     let compile = |text: &str, revision: &str| {
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -454,7 +457,7 @@ fn state_fixture_identity(case: usize) {
     .unwrap_or_else(|refusal| panic!("state fixture {case}: formatter spine: {refusal:?}"));
 }
 
-fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::CheckedGraph, source: &str) {
+fn subtype_fixture_diagnostics(graph: &fsl_semantics::CheckedGraph, source: &str) {
     use filament_semantic_value::location::{
         ExpressionLocation as Location, ExpressionOwner as Origin,
     };
@@ -542,7 +545,7 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::CheckedGraph, sourc
     assert_eq!(domains.len(), 1, "one original covering population");
     let (domain, kind) = domains.iter().next().unwrap();
     assert_eq!(kind, fsl_foundation::bound::DomainKind::Population);
-    let fsl_foundation::bound::DomainKey::Population { member_type, .. } = domain else {
+    let filament_semantic_value::bound::DomainKey::Population { member_type, .. } = domain else {
         panic!("the requirement names its population's own member type");
     };
     let member = member_type.clone();
@@ -861,7 +864,7 @@ fn plain_fixture(text: &str) {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("original owning fixture checks");
@@ -872,7 +875,7 @@ fn replay_fixture(text: &str) {
         SourceIdentity::new("agent-ix", "test:replay"),
         "test:replay",
         text.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .unwrap();
@@ -884,6 +887,7 @@ fn ieee_fixture_identity(text: &str) {
     use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
     let compile = |text: &str, revision: &str| {
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -921,6 +925,7 @@ fn ieee_fixture_identity(text: &str) {
     };
     compile(text, "1");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -929,6 +934,7 @@ fn ieee_fixture_identity(text: &str) {
     .unwrap();
     let formatted = fsl_cst::format::format(&parsed).unwrap();
     let reparsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         formatted.as_bytes(),
@@ -1165,7 +1171,7 @@ fn assembler_checked_owner_and_declaration_variants_keep_format_identity() {
             SourceIdentity::new("a", owner),
             "unit.native",
             format!("{header}{declarations}\n").as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
         )
         .unwrap();
@@ -1203,7 +1209,7 @@ fn syntax_and_legacy_file_fixtures_have_observed_original_refusals() {
             SourceIdentity::new("test", path),
             path,
             bytes,
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
         )
         .expect_err("original is not an admitted complete-V1 unit");
@@ -1225,7 +1231,7 @@ fn lifecycle_generated_bodies_keep_format_identity() {
             identity(),
             "unit.native",
             source.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             limits,
         )
@@ -1302,7 +1308,7 @@ fn lifecycle_seeded_admitted_units_keep_format_identity() {
             SourceIdentity::new("agent-ix", "test:lifecycle"),
             "unit.native",
             &bytes,
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
         ) {
             Ok(_) => checked += 1,
@@ -1348,7 +1354,7 @@ fn lifecycle_large_declaration_unit_keeps_format_identity() {
         SourceIdentity::new("agent-ix", "test:lifecycle"),
         "unit.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         limits,
     )
@@ -1359,10 +1365,10 @@ fn deep_source_generator_keeps_format_identity(label: &str) {
     let fixture = include_str!("../../fsl-package/src/emit/tests/deep_bodies.rs");
     let header = source_literal(fixture, "HEADER");
     let mut source = fixture_text(
-        function_literal(fixture, "deep_source", "{HEADER}"),
+        function_literal(fixture, "deep_source_at", "{HEADER}"),
         &[("HEADER", &header)],
     );
-    let end = function_literal(fixture, "deep_source", "x }");
+    let end = function_literal(fixture, "deep_source_at", "x }");
     for level in 0..100_000 {
         match label {
             "sum" if level == 0 => {}
@@ -1383,6 +1389,7 @@ fn deep_source_generator_keeps_format_identity(label: &str) {
     limits.package = limits.package.with_output_bytes(u64::MAX);
     if label == "sum" {
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             source.as_bytes(),
@@ -1404,7 +1411,7 @@ fn deep_source_generator_keeps_format_identity(label: &str) {
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         limits,
     )
@@ -1445,11 +1452,7 @@ fn replay_large_source_generator_keeps_format_identity() {
     );
     let sum = vec!["l.head"; 100_000].join(" + ");
     let body = fixture_text(
-        function_literal(
-            fixture,
-            "tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict",
-            "record List ",
-        ),
+        function_literal(fixture, "compile", "record List "),
         &[("sum", &sum)],
     );
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{profile}{body}");
@@ -1473,7 +1476,7 @@ fn replay_large_source_generator_keeps_format_identity() {
         SourceIdentity::new("agent-ix", "test:replay"),
         "test:replay",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         limits,
     )
@@ -1498,6 +1501,7 @@ fn longest_admitted_and_chain_keeps_format_identity() {
     let admits = |levels| {
         let text = text(levels);
         let Ok(parsed) = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -1656,7 +1660,7 @@ fn dependency_library_and_scalar_variants_keep_format_identity() {
             library.source.clone(),
             &library.path,
             &library.bytes,
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
         )
         .expect("original library checks independently");
@@ -1822,10 +1826,38 @@ fn replay_importing_and_call_mapping_units_keep_format_identity() {
         SourceIdentity::new("agent-ix", "spine-run-fixture"),
         "tc-452-f.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .unwrap();
+}
+
+/// The graph comparison drops source positions at every depth and nothing
+/// else, and reads only `semantic_graph`.
+#[trace("TC-885", "FR-003-AC-9")]
+#[test]
+fn the_graph_comparison_leaves_out_only_source_positions() {
+    let graph = |package: &str| semantic_graph_without_regions(package.as_bytes());
+    let original = graph(
+        r#"{"package":1,"semantic_graph":{"nodes":[{"kind":"a","region":[0,1],"body":{"regions":[2],"span":3,"value":-4}},true,null]}}"#,
+    );
+    let moved = graph(
+        r#"{"package":2,"semantic_graph":{"nodes":[{"kind":"a","region":[5,9],"body":{"regions":[],"span":8,"value":-4}},true,null]}}"#,
+    );
+    assert_eq!(original, moved);
+    assert_eq!(
+        String::from_utf8(original.clone()).unwrap(),
+        r#"{"nodes":[{"kind":"a","body":{"value":-4,},},true,null,],}"#
+    );
+    for changed in [
+        r#"{"semantic_graph":{"nodes":[{"kind":"b","body":{"value":-4}},true,null]}}"#,
+        r#"{"semantic_graph":{"nodes":[{"kind":"a","body":{"value":4}},true,null]}}"#,
+        r#"{"semantic_graph":{"nodes":[true,{"kind":"a","body":{"value":-4}},null]}}"#,
+        r#"{"semantic_graph":{"nodes":[{"kind":"a","body":{"value":-4}},true]}}"#,
+        r#"{"semantic_graph":{"nodes":[{"kind":"a","body":{"value":"-4"}},true,null]}}"#,
+    ] {
+        assert_ne!(original, graph(changed), "{changed}");
+    }
 }
 
 // Read actual authored literals without maintaining another source copy.
@@ -1875,7 +1907,7 @@ fn checker_family_authored_units_keep_format_identity() {
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         limits,
     )
@@ -1998,7 +2030,7 @@ fn evaluator_source_call_fixture_keeps_checked_identity() {
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("the source-call unit checks before and after formatting");
@@ -2021,7 +2053,7 @@ fn replay_composite_fixture_keeps_checked_identity() {
         SourceIdentity::new("agent-ix", "test:replay"),
         "test:replay",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -2050,7 +2082,7 @@ fn wide_integer_fixture_units_keep_checked_identity() {
         let source = format!("{header}function u using v(x: {parameter}): Boolean pure {{ {body} }}\n");
         emitted(
             SourceIdentity::new("a", "u"), "unit.native", source.as_bytes(),
-            &BTreeMap::new(), &DependencyInput::default(),
+            &fsl_semantics::model::intake::PackageInput::new(), &DependencyInput::default(),
         ).unwrap_or_else(|refusal| panic!("{body}: the admitted wide-integer fixture checks: {refusal}"));
     }
 }
@@ -2133,6 +2165,7 @@ fn mode_switch_declarations_format_to_one_line_and_keep_package_identity() {
     );
     let source = SourceIdentity::new("test", "mode-switch-format");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         source.clone(),
         "unit.native",
         text.as_bytes(),
@@ -2148,6 +2181,7 @@ fn mode_switch_declarations_format_to_one_line_and_keep_package_identity() {
         "{formatted}"
     );
     let reparsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         source.clone(),
         "unit.native",
         formatted.as_bytes(),

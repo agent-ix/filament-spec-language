@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Joint feasibility of every current proposal before endpoint closure.
+
+use filament_exact::{IntegerDecimalBudget, Reservation};
+use fsl_eval::simulation::model::ModelKeyError;
+use fsl_replay::{
+    ClockPlace, GeneralLongRunControl, ProbabilityDocumentError, ProbabilityKeyAdmission, Schedule,
+};
+use ix_trace_rs::implements;
+use num_bigint::BigInt;
+
+use super::super::{close_law_cell, intersect_actual_region, intersect_bound, Geometry, LawCell};
+use crate::exact_probabilistic::region::Region;
+use crate::zone_check::{Bound, Dbm};
+
+/// One identity's whole legal proposal region. The native source planner
+/// supplies one entry for every current racing Schedule, including losers.
+/// A `given` value is an original LCD-scaled delay, before any closure.
+pub(super) struct Proposal<'a> {
+    pub(super) schedule: &'a Schedule,
+    pub(super) region: &'a Region,
+    pub(super) tied: bool,
+    pub(super) given: Option<u64>,
+}
+
+/// Establish one joint strict assignment cell. The original source and all
+/// proposal regions use the same unchanged physical origin family. COMMIT,
+/// when present, has the source timestamp as its origin.
+///
+/// `racers` is the complete native current-law inventory, in Schedule order;
+/// the proposal list must cover it exactly. Individual feasible winners do
+/// not establish that a legal proposal exists for each loser.
+#[implements("FR-196-AC-29", "FR-204-AC-45")]
+pub(super) fn strict(
+    ready: &Geometry,
+    fire_geometry: &Geometry,
+    racers: &[Schedule],
+    proposals: &[Proposal<'_>],
+    fire: &GeneralLongRunControl,
+    scalar_bits: u64,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<Option<Dbm>, ProbabilityDocumentError> {
+    let count = ready.live.len();
+    let winner = count
+        .checked_add(proposals.len())
+        .and_then(|value| value.checked_add(2))
+        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+    let dimensions = winner
+        .checked_add(1)
+        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+    // The original DBM, its closure and its endpoint intersection coexist.
+    // Reserve before constructing any of them, using the caller's existing
+    // storage prefix and scalar ceiling.
+    let bytes_per_bound = usize::try_from(scalar_bits.div_ceil(8))
+        .ok()
+        .and_then(|value| value.checked_add(std::mem::size_of::<Bound>()))
+        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+    let bytes = dimensions
+        .checked_mul(dimensions)
+        .and_then(|value| value.checked_mul(bytes_per_bound))
+        .and_then(|value| value.checked_mul(3))
+        .and_then(|value| {
+            dimensions
+                .checked_mul(std::mem::size_of::<Option<usize>>())?
+                .checked_add(value)
+        })
+        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+    admission
+        .work(u64::try_from(dimensions).unwrap_or(u64::MAX))
+        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+    admission
+        .reserve(bytes)
+        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+    let GeneralLongRunControl::Fire { given, tie, .. } = fire else {
+        return Err(ProbabilityDocumentError::MalformedMember("state"));
+    };
+    if ready.region.caps().len() != count
+        || ready.corner.len() != count
+        || fire_geometry.live != ready.live
+        || racers.len() != proposals.len()
+        || proposals.is_empty()
+        || tie.is_empty()
+        || !racers
+            .windows(2)
+            .all(|pair| pair[0].as_bytes() < pair[1].as_bytes())
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("state"));
+    }
+    let mut expected_given = given.iter();
+    let mut expected_tie = tie.iter();
+    for (racer, proposal) in racers.iter().zip(proposals) {
+        admission
+            .work(1)
+            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        if racer != proposal.schedule {
+            return Err(ProbabilityDocumentError::MalformedMember("schedule"));
+        }
+        if let Some(delay) = proposal.given {
+            if !expected_given
+                .next()
+                .is_some_and(|(schedule, value)| schedule == racer && *value == delay)
+            {
+                return Err(ProbabilityDocumentError::MalformedMember("state"));
+            }
+        }
+        if proposal.tied && expected_tie.next() != Some(racer) {
+            return Err(ProbabilityDocumentError::MalformedMember("state"));
+        }
+    }
+    if expected_given.next().is_some() || expected_tie.next().is_some() {
+        return Err(ProbabilityDocumentError::MalformedMember("state"));
+    }
+    // No absolute timestamp is fixed: a common translation makes every
+    // physical origin nonnegative without excluding saturated source ages.
+    let source_now = 1;
+    let mut origins: Vec<_> = (0..count).map(|at| Some(at + 2)).collect();
+    let mut original = Dbm::universe(dimensions);
+    intersect_actual_region(
+        &mut original,
+        &ready.region,
+        source_now,
+        &origins,
+        scalar_bits,
+        admission,
+    )?;
+    intersect_bound(
+        &mut original,
+        source_now,
+        winner,
+        Bound::le(0.into()),
+        scalar_bits,
+        admission,
+    )?;
+    for (index, proposal) in proposals.iter().enumerate() {
+        let now = count + 2 + index;
+        intersect_bound(
+            &mut original,
+            source_now,
+            now,
+            Bound::le(0.into()),
+            scalar_bits,
+            admission,
+        )?;
+        // Membership of the original minimum is fixed strictly before
+        // closure. A rounded loser cannot become an original tie.
+        intersect_bound(
+            &mut original,
+            winner,
+            now,
+            if proposal.tied {
+                Bound::le(0.into())
+            } else {
+                Bound::lt(0.into())
+            },
+            scalar_bits,
+            admission,
+        )?;
+        if proposal.tied {
+            intersect_bound(
+                &mut original,
+                now,
+                winner,
+                Bound::le(0.into()),
+                scalar_bits,
+                admission,
+            )?;
+        }
+        if let Some(delay) = proposal.given {
+            intersect_bound(
+                &mut original,
+                now,
+                source_now,
+                Bound::le(BigInt::from(delay)),
+                scalar_bits,
+                admission,
+            )?;
+            intersect_bound(
+                &mut original,
+                source_now,
+                now,
+                Bound::le(-BigInt::from(delay)),
+                scalar_bits,
+                admission,
+            )?;
+        }
+        intersect_proposal_region(
+            &mut original,
+            proposal.region,
+            now,
+            source_now,
+            &mut origins,
+            scalar_bits,
+            admission,
+        )?;
+    }
+    intersect_proposal_region(
+        &mut original,
+        &fire_geometry.region,
+        winner,
+        source_now,
+        &mut origins,
+        scalar_bits,
+        admission,
+    )?;
+    Ok((!original.is_empty()).then_some(original))
+}
+
+/// Endpoint admission follows the complete native ordered argument/post law
+/// check. The caller must run that check on every branch before this call.
+#[implements("FR-196-AC-29", "FR-204-AC-45")]
+pub(super) fn finish(
+    original: &Dbm,
+    ready: &Geometry,
+    fire_geometry: &Geometry,
+    fire: GeneralLongRunControl,
+    scalar_bits: u64,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<Option<LawCell>, ProbabilityDocumentError> {
+    let count = ready.live.len();
+    let source_now = 1;
+    let winner = original
+        .dim()
+        .checked_sub(1)
+        .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
+    let bytes = count
+        .checked_add(1)
+        .and_then(|count| count.checked_mul(std::mem::size_of::<Option<usize>>()))
+        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+    admission
+        .reserve(bytes)
+        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+    let mut origins: Vec<_> = (0..count).map(|at| Some(at + 2)).collect();
+    let Some(mut closed) = close_law_cell(original, fire, scalar_bits, admission)? else {
+        return Ok(None);
+    };
+    // Corners are constraints on the already established closure only.
+    // SAT coordinates are clipped to cap-1 by the region owner; they are
+    // not equalities on the original unbounded physical ages.
+    intersect_corner(
+        &mut closed.bounds,
+        &ready.region,
+        &ready.corner,
+        source_now,
+        &origins[..count],
+        scalar_bits,
+        admission,
+    )?;
+    if fire_geometry.region.caps().len() == count + 1 {
+        origins.push(Some(source_now));
+    }
+    intersect_corner(
+        &mut closed.bounds,
+        &fire_geometry.region,
+        &fire_geometry.corner,
+        winner,
+        &origins,
+        scalar_bits,
+        admission,
+    )?;
+    Ok((!closed.bounds.is_empty()).then_some(closed))
+}
+
+#[implements("FR-196-AC-29", "FR-204-AC-45")]
+fn intersect_proposal_region(
+    cell: &mut Dbm,
+    region: &Region,
+    now: usize,
+    source_now: usize,
+    origins: &mut Vec<Option<usize>>,
+    scalar_bits: u64,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<(), ProbabilityDocumentError> {
+    let physical = origins.len();
+    if region.caps().len() == physical + 1 {
+        origins.push(Some(source_now));
+    } else if region.caps().len() != physical {
+        return Err(ProbabilityDocumentError::MalformedMember("clocks"));
+    }
+    let result = intersect_actual_region(cell, region, now, origins, scalar_bits, admission);
+    origins.truncate(physical);
+    result
+}
+
+#[implements("FR-196-AC-29", "FR-204-AC-45")]
+fn intersect_corner(
+    cell: &mut Dbm,
+    region: &Region,
+    corner: &[u64],
+    now: usize,
+    origins: &[Option<usize>],
+    scalar_bits: u64,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<(), ProbabilityDocumentError> {
+    if corner.len() != origins.len() || corner.len() != region.caps().len() {
+        return Err(ProbabilityDocumentError::MalformedMember("clocks"));
+    }
+    admission
+        .work(u64::try_from(corner.len().saturating_mul(corner.len())).unwrap_or(u64::MAX))
+        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+    let corner_bytes = corner
+        .len()
+        .checked_add(1)
+        .and_then(|count| count.checked_mul(corner.len()))
+        .and_then(|count| count.checked_mul(std::mem::size_of::<u64>()))
+        .and_then(|bytes| {
+            corner
+                .len()
+                .checked_add(1)?
+                .checked_mul(std::mem::size_of::<Vec<u64>>())?
+                .checked_add(bytes)
+        })
+        .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+    admission
+        .reserve(corner_bytes)
+        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+    // The source geometry came from the existing region owner. Check its
+    // canonical corner family rather than admitting arbitrary endpoint data.
+    if !region.corners().iter().any(|candidate| candidate == corner) {
+        return Err(ProbabilityDocumentError::MalformedMember("corner"));
+    }
+    for ((place, value), origin) in region.places().iter().zip(corner).zip(origins) {
+        if matches!(place, ClockPlace::Saturated) {
+            continue;
+        }
+        let origin = origin.ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
+        intersect_bound(
+            cell,
+            now,
+            origin,
+            Bound::le(BigInt::from(*value)),
+            scalar_bits,
+            admission,
+        )?;
+        intersect_bound(
+            cell,
+            origin,
+            now,
+            Bound::le(-BigInt::from(*value)),
+            scalar_bits,
+            admission,
+        )?;
+    }
+    Ok(())
+}

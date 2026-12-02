@@ -28,17 +28,16 @@ use crate::model_check::hyper_replay::{
 use crate::model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult};
 use crate::model_check::hyper_smt_query::{HyperProductIdentity, HyperQueryRequest};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
-use crate::model_check::replay::ModelTraceSettlement;
+use crate::model_check::replay::{refused, ModelTraceRefusal, ModelTraceSettlement};
 use crate::model_check::settle::{Execution, ResultLabel, Row, Truth, EXPLICIT_STATE, K_INDUCTION};
 use crate::witness::FamilyPayload;
 use filament_exact::Cancel;
 use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch, ParameterBinding};
-use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::smt::{Measure, Refusal as SmtRefusal, SmtEncodingRefusal};
-use fsl_foundation::bound::DomainKey;
 use fsl_semantics::check::HyperForm;
+use ix_trace_rs::implements;
 
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
@@ -274,6 +273,7 @@ enum CertificateInputs<'a, 'p> {
     Relation(&'a crate::ModelRelationClosureRequest<'p>),
 }
 
+#[implements("FR-090-AC-27")]
 fn settle_hyper_check_with(
     outcome: &HyperOutcome,
     limits: &ModelCheckLimits,
@@ -369,6 +369,13 @@ fn settle_hyper_check_with(
                         stopped = Some(Row::stopped_run(cause, reached));
                         break;
                     }
+                    crate::ProductClosureCheck::FamilyIncomplete(cause) => {
+                        stopped = Some(Row::stopped_run(
+                            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                            None,
+                        ));
+                        break;
+                    }
                 }
             }
             stopped.unwrap_or_else(|| {
@@ -390,6 +397,16 @@ fn settle_hyper_check_with(
         HyperOutcome::HoldsUnchecked { .. } => {
             Row::incomplete(IncompleteCause::CertificateUnchecked, None)
         }
+        HyperOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            ..
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         HyperOutcome::Reduction { cause, .. } => match cause {
             HyperReductionCause::NotPreserving { .. } => {
                 return Err(HyperSettleRefusal::ReductionFormNotRepresentable);
@@ -422,6 +439,10 @@ fn settle_hyper_check_with(
             Ok(ModelTraceSettlement::Inconclusive(cause)) => {
                 Row::inconclusive(InconclusiveCause::ReplayParity(cause))
             }
+            Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => Row::stopped_run(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                None,
+            ),
             Ok(ModelTraceSettlement::Stopped {
                 reached,
                 count: held,
@@ -582,6 +603,10 @@ pub fn settle_hyper_smt(
                         Ok(ModelTraceSettlement::Inconclusive(cause)) => {
                             Row::inconclusive(InconclusiveCause::ReplayParity(cause))
                         }
+                        Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => Row::stopped_run(
+                            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                            None,
+                        ),
                         Ok(ModelTraceSettlement::Stopped { reached, count }) => {
                             replay_count = count;
                             Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
@@ -731,6 +756,7 @@ fn check_item_match_witness(
     }
 }
 
+#[implements("FR-183-AC-13")]
 fn with_hyper_replay<T>(
     item: &HyperQueryRequest<'_>,
     run: impl FnOnce(&HyperReplay<'_, '_>) -> T,
@@ -783,14 +809,15 @@ fn with_hyper_replay<T>(
                 "the-hyper-letters-read-source-forms",
             ))
         })?;
+    let evaluator_clause = item.clause.evaluator_view();
     let letters =
-        CheckedHyperLetters::new(package, item.clause, systems.clone()).map_err(|_| {
+        CheckedHyperLetters::new(package, &evaluator_clause, systems.clone()).map_err(|_| {
             ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
                 "hyper-settle-smt",
                 "checked-hyper-letters-build",
             ))
         })?;
-    let matcher = CheckedStepMatch::new(package, item.clause);
+    let matcher = CheckedStepMatch::new(package, &evaluator_clause);
     let mut bindings = Vec::with_capacity(item.clause.parameters().len());
     for (parameter, (_, key)) in item.clause.parameters().iter().zip(item.instance) {
         let alias_index = item
@@ -804,53 +831,33 @@ fn with_hyper_replay<T>(
                     "each-parameter-alias-has-a-subject",
                 ))
             })?;
-        let DomainKey::Population { ordinal, .. } = package
-            .graph()
-            .population_key(parameter.population.clone())
-            .map_err(ReplayRefusal::Fault)?
-        else {
-            return Err(ReplayRefusal::Fault(
-                filament_semantic_value::catalog::InternalFault::new(
-                    "hyper-settle-smt",
-                    "a-population-domain-has-a-population-key",
-                ),
-            ));
+        let fault = |invariant| {
+            ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "hyper-settle-smt",
+                invariant,
+            ))
         };
-        let member_type = package
-            .graph()
-            .object_type_key(parameter.population.object())
-            .ok_or_else(|| {
-                ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                    "hyper-settle-smt",
-                    "a-population-domain-has-a-member-type-key",
-                ))
-            })?;
-        let population = systems_by_alias
+        let system = systems_by_alias
             .get(alias_index)
-            .and_then(|system| {
-                system
-                    .populations()
-                    .iter()
-                    .filter(|population| population.member_types.contains(member_type))
-                    .nth(usize::try_from(ordinal).unwrap_or(usize::MAX))
-            })
-            .ok_or_else(|| {
-                ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                    "hyper-settle-smt",
-                    "a-population-domain-has-a-subject-population",
-                ))
-            })?;
+            .ok_or_else(|| fault("each-parameter-alias-has-a-subject"))?;
+        let instance = super::replay::claim_instances_for_replay(
+            system,
+            &filament_exact::ValueType::Reference(parameter.object.clone()),
+        )?
+        .as_slice()
+        .iter()
+        .find(|instance| &instance.key == key)
+        .cloned()
+        .ok_or_else(|| refused(ModelTraceRefusal::OverBinding))?;
         bindings.push(ParameterBinding {
             parameter: parameter.name.clone(),
-            instance: ModelInstance {
-                population: population.key.clone(),
-                key: key.clone(),
-            },
+            instance,
         });
     }
     let cancel = Cancel::new();
     let replay = HyperReplay {
         clause: item.clause,
+        evaluator_clause: evaluator_clause.clone(),
         systems,
         instance: &bindings,
         letters: &letters,

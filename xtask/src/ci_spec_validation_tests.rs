@@ -54,9 +54,17 @@ fn make_with_file(root: &Path, file: &Path) -> Command {
         .arg("-rR")
         .arg("-f")
         .arg(file)
+        .env("SIBLINGS", root.join("fixture-siblings"))
         .env_remove("MAKEFLAGS")
         .env_remove("MFLAGS")
         .env_remove("MAKEFILES")
+        .env_remove("GNUMAKEFLAGS")
+        .env_remove("MAKEOVERRIDES")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_CEILING_DIRECTORIES")
         .env_remove("SPEC_VALIDATION_DOCUMENTS");
     command
 }
@@ -95,14 +103,17 @@ fn main() {
 }
 "#;
 
-fn rustc_directory() -> PathBuf {
-    std::env::split_paths(&std::env::var_os("PATH").expect("test process PATH"))
+fn rustc_bin(root: &Path) -> PathBuf {
+    let rustc = std::env::split_paths(&std::env::var_os("PATH").expect("test process PATH"))
         .map(|directory| directory.join("rustc"))
         .find(|candidate| candidate.is_file())
         .expect("rustc on the test process PATH")
-        .parent()
-        .expect("rustc has a parent directory")
-        .to_path_buf()
+        .canonicalize()
+        .expect("canonicalize rustc");
+    let bin = root.join("rustc only bin");
+    std::fs::create_dir(&bin).expect("rustc-only PATH directory");
+    std::os::unix::fs::symlink(rustc, bin.join("rustc")).expect("link rustc into PATH");
+    bin
 }
 
 fn compile_recorder(root: &Path, name: &str, source: &str) -> PathBuf {
@@ -146,7 +157,7 @@ fn write_npm_launcher(root: &Path) -> PathBuf {
 #[cfg(unix)]
 fn write_native_quire(bin: &Path) -> PathBuf {
     let quire = bin.join("quire");
-    std::os::unix::fs::symlink("/bin/true", &quire).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/true", &quire).unwrap();
     quire
 }
 
@@ -169,7 +180,7 @@ fn spec_validation_selects_npm_launcher_when_native_quire_is_first() {
     let native_quire = write_native_quire(&native_bin);
     let path_quire = npm_bin.join("quire");
     std::os::unix::fs::symlink(&launcher, &path_quire).unwrap();
-    let path = prepend_path(&[&tools, &native_bin, &npm_bin, &rustc_directory()]);
+    let path = prepend_path(&[&tools, &native_bin, &npm_bin, &rustc_bin(root)]);
     let calls = root.join("node calls");
     let output = run(make(root)
         .arg("check-spec-validation")
@@ -222,6 +233,7 @@ fn spec_validation_uses_lexicographically_first_npm_launcher_independent_of_path
     std::os::unix::fs::symlink(&first_launcher, first_bin.join("quire")).unwrap();
     std::os::unix::fs::symlink(&second_launcher, second_bin.join("quire")).unwrap();
     let calls = root.join("node calls");
+    let rustc = rustc_bin(root);
 
     for launcher_order in [[&first_bin, &second_bin], [&second_bin, &first_bin]] {
         let path = prepend_path(&[
@@ -229,7 +241,7 @@ fn spec_validation_uses_lexicographically_first_npm_launcher_independent_of_path
             &native_bin,
             launcher_order[0],
             launcher_order[1],
-            &rustc_directory(),
+            &rustc,
         ]);
         let output = run(make(root)
             .arg("check-spec-validation")
@@ -256,7 +268,7 @@ fn native_quire_without_npm_launcher_fails_with_a_clear_diagnostic() {
     let node = compile_recorder(root, "node", NODE_RECORDER);
     std::fs::copy(node, tools.join("node")).unwrap();
     write_native_quire(&native_bin);
-    let rustc_dir = rustc_directory();
+    let rustc_dir = rustc_bin(root);
     let path = std::env::join_paths([
         tools.as_path(),
         native_bin.as_path(),
@@ -295,7 +307,7 @@ fn check_spec_validation_reports_missing_rustc_and_helper() {
     std::fs::copy(workspace().join("Makefile"), &fixture_makefile).unwrap();
     let no_helper = run(make_with_file(root, &fixture_makefile)
         .arg("check-spec-validation")
-        .env("PATH", prepend_path(&[&rustc_directory()])));
+        .env("PATH", prepend_path(&[&rustc_bin(root)])));
     refused(&no_helper, "Rust validator helper is missing");
 }
 
@@ -459,6 +471,7 @@ fn main() {
 
 // Independent complete argv, not extracted from Make or generated from the
 // synthetic summary vocabulary used by the invocation-only recorder.
+const AGGREGATE_CALLS: &str = "run\t--locked\t--package\txtask\t--\tparity\nrun\t--locked\t--package\txtask\t--\tpin-check\nrun\t--locked\t--package\txtask\t--\tci\n";
 
 #[trace("TC-920", "NFR-002-AC-2")]
 #[test]
@@ -531,9 +544,8 @@ fn invalid_native_spec_prevents_actual_cargo_calls_even_in_parallel() {
         );
         let recorded = std::fs::read_to_string(&calls).unwrap();
         assert_eq!(
-            recorded,
-            "run\t--locked\t--package\txtask\t--\tpin-check\nrun\t--locked\t--package\txtask\t--\tci\n",
-            "public aggregate runs pin-check (FR-760-AC-3) then enters the canonical wrapper"
+            recorded, AGGREGATE_CALLS,
+            "public aggregate runs the parity prerequisite (FR-563), then the recipe's pin-check and canonical wrapper"
         );
         assert!(
             !prechecks.exists(),
@@ -545,28 +557,57 @@ fn invalid_native_spec_prevents_actual_cargo_calls_even_in_parallel() {
         }
     }
 
-    // Mutation sensitivity: alter only the deny target's validation edge in an
-    // owned copy. Filament still refuses, but deny alone now invokes Cargo;
-    // the unchanged zero-call oracle above must reject this graph.
+    // Mutation sensitivity: remove validation edges in owned copies. The
+    // zero-call oracle above must reject each graph.
     let source = std::fs::read_to_string(&makefile).unwrap();
-    let edge = "ci: check-spec-validation";
-    assert_eq!(
-        source.matches(edge).count(),
-        1,
-        "one public aggregate validation prerequisite"
-    );
-    let mutant = root.join("deny-edge-only.Makefile");
-    std::fs::write(&mutant, source.replace(edge, "ci:")).unwrap();
+    let remove_edge = |source: &str, edge: &str, removed: &str| {
+        assert_eq!(
+            source.matches(edge).count(),
+            1,
+            "one validation prerequisite: {edge:?}"
+        );
+        source.replace(edge, removed)
+    };
+    // A copy looks for the validator helper beside itself unless told where
+    // the workspace is.
+    let mut workspace_root = std::ffi::OsString::from("WORKSPACE_ROOT=");
+    workspace_root.push(workspace());
     std::fs::write(&document, VALID.replace("id: NFR-999\n", "")).unwrap();
+
+    // Parity's edge alone: validation still refuses, but parity invokes Cargo.
+    let without_parity_edge =
+        remove_edge(&source, "\nparity: check-spec-validation\n", "\nparity:\n");
+    let mutant = root.join("parity-edge-removed.Makefile");
+    std::fs::write(&mutant, &without_parity_edge).unwrap();
+    let negative = run(aggregate(&mutant, &["-j4", "-k"]).arg(&workspace_root));
+    refused(&negative, "1 document(s) failed structural validation");
+    assert_eq!(
+        std::fs::read_to_string(&calls).unwrap(),
+        "run\t--locked\t--package\txtask\t--\tparity\n",
+        "removing the parity validation prerequisite must invoke parity alone"
+    );
+    assert!(
+        !prechecks.exists(),
+        "other prerequisite barriers remain intact"
+    );
+    std::fs::remove_file(&calls).unwrap();
+
+    // The aggregate's edge too: nothing validates and the wrapper runs.
+    let mutant = root.join("validation-edges-removed.Makefile");
+    std::fs::write(
+        &mutant,
+        remove_edge(&without_parity_edge, "ci: check-spec-validation", "ci:"),
+    )
+    .unwrap();
     let negative = run(&mut aggregate(&mutant, &["-j4", "-k"]));
     assert!(
         negative.status.success(),
-        "removing the public validation prerequisite lets the wrapper run"
+        "removing both validation prerequisites lets the wrapper run"
     );
     assert_eq!(
         std::fs::read_to_string(&calls).unwrap(),
-        "run\t--locked\t--package\txtask\t--\tpin-check\nrun\t--locked\t--package\txtask\t--\tci\n",
-        "removing the public validation prerequisite must invoke the wrapper"
+        AGGREGATE_CALLS,
+        "removing both validation prerequisites must invoke the wrapper"
     );
     assert!(
         !prechecks.exists(),

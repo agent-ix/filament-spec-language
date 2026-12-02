@@ -627,15 +627,17 @@ fn reader_view_over(
     let mut emission = emit_checked(&package).expect("fixture emits");
     let mut edited = wire(&emission);
     edit(&mut edited);
-    let name = emission.package.name().to_owned();
-    emission.package =
-        crate::checked::EmittedPackage::new(&name, |_| Ok::<_, ()>(jcs(&edited))).unwrap();
+    let identity = emission.package.identity().clone();
+    emission.package = crate::checked::EmittedPackage::new(&identity.name, &identity.lock, |_| {
+        Ok::<_, ()>(jcs(&edited))
+    })
+    .unwrap();
     let document = domain();
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
     let read = crate::read_evaluation_emission(
         &package,
         &emission,
-        LibraryName::new(name).unwrap(),
+        LibraryName::new(identity.name.to_string()).unwrap(),
         &packages,
         V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
@@ -1064,6 +1066,7 @@ fn deep_projection(
                 diagnostics: u64::MAX,
                 work: u64::MAX,
                 storage: 1 << 30,
+                read_storage_bytes: u64::MAX,
             };
             let read = crate::read_evaluation_emission(
                 &package,
@@ -1128,6 +1131,7 @@ fn a_slot_expression_4000_deep_projects_on_a_small_stack() {
 #[trace("TC-902", "FR-356-AC-5")]
 #[test]
 fn a_function_body_100000_deep_projects_on_a_small_stack() {
+    let _heavy = crate::heavy_test::heavy_test();
     const TERMS: usize = 100_000;
     let function = format!(
         "function f using v(x: Integer): Integer pure {{ {}x }}\n",

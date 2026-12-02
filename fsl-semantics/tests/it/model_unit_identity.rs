@@ -5,10 +5,10 @@ use filament_checked::key::DeclarationKey;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{
-    SelectedModels, UnitIntakeCause, UnitIntakeRefusal, admit_unit, compile_model_unit_with_causes,
-    package_input,
+    admit_unit, compile_model_unit_with_causes, package_input, SelectedModels, UnitIntakeCause,
+    UnitIntakeRefusal,
 };
-use fsl_semantics::model::key::{RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, effective_id_of};
+use fsl_semantics::model::key::{effective_id_of, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE};
 use fsl_semantics::model::normalize::{EffectiveView, ModelRefusalCause, ViewEntry};
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
@@ -16,8 +16,10 @@ use std::collections::BTreeSet;
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\ndomain \"example/identity\";\n";
 
 fn selected(declarations: &str) -> Result<SelectedModels, Box<UnitIntakeRefusal>> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source = format!("{HEADER}{declarations}");
     let parsed = fsl_forms::cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "identity-model"),
         "identity.fsl",
         source.as_bytes(),
@@ -28,6 +30,7 @@ fn selected(declarations: &str) -> Result<SelectedModels, Box<UnitIntakeRefusal>
         .expect("authored declarations compile");
     let packages = package_input([source.as_bytes()]).expect("model unit enters package input");
     let selection = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "identity-selection"),
         "selection.fsl",
         b"language \"ix:native\" edition \"1-draft\"; model M = \"example/identity\";",
@@ -59,16 +62,16 @@ fn key(view: &EffectiveView, name: &str) -> DeclarationKey {
         .clone()
 }
 
-fn entry<'a>(view: &'a EffectiveView, owner: &str, original: &str) -> &'a ViewEntry {
+fn entry(view: &EffectiveView, owner: &str, original: &str) -> ViewEntry {
     let owner = &view.type_identities()[&key(view, owner)];
     let original = key(view, original);
     view.declarations()
         .iter()
         .find(|entry| {
-            entry.preimage.owner_effective_type.as_ref() == Some(owner)
-                && entry.preimage.original == original
+            entry.owner_effective_type().as_ref() == Some(owner) && *entry.original() == original
         })
         .expect("the owner/original correspondence exists")
+        .to_entry()
 }
 
 #[test]
@@ -79,7 +82,7 @@ fn inherited_source_member_keeps_original_and_changes_effective_owner() {
     let child = entry(&view, "Child", "Base/field");
     assert_eq!(base.preimage.original, child.preimage.original);
     assert_ne!(base.effective_id, child.effective_id);
-    for member in [base, child] {
+    for member in [&base, &child] {
         assert_eq!(
             member.effective_id,
             effective_id_of(
@@ -107,14 +110,10 @@ fn inherited_source_member_keeps_original_and_changes_effective_owner() {
         node: format!("ix://example/identity/{name}"),
     });
     assert_eq!(originals, expected.iter().collect());
-    let referenced: BTreeSet<_> = view
-        .declarations()
-        .iter()
-        .map(|e| &e.preimage.original)
-        .collect();
+    let referenced: BTreeSet<_> = view.declarations().iter().map(|e| e.original()).collect();
     assert_eq!(referenced, originals);
     for entry in view.declarations() {
-        for fact in &entry.preimage.derivation {
+        for fact in &entry.derivation() {
             assert!(fact.inputs.iter().all(|input| originals.contains(input)));
         }
     }
@@ -152,21 +151,17 @@ fn most_specific_source_redefinition_retains_hidden_correspondence() {
     assert_ne!(base.effective_id, mid.effective_id);
     for hidden in [base, mid] {
         assert!(!hidden.preimage.derivation.is_empty());
-        assert!(
-            hidden
-                .preimage
-                .derivation
-                .iter()
-                .any(|fact| fact.rule == RULE_REDEFINE)
-        );
-        assert!(
-            !view
-                .links()
-                .unwrap()
-                .expand(&hidden.effective_id, 100)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(hidden
+            .preimage
+            .derivation
+            .iter()
+            .any(|fact| fact.rule == RULE_REDEFINE));
+        assert!(!view
+            .links()
+            .unwrap()
+            .expand(&hidden.effective_id, 100)
+            .unwrap()
+            .is_empty());
     }
 }
 
@@ -260,7 +255,7 @@ fn source_diamond_retains_two_direct_facts_and_both_expanded_paths() {
     assert_eq!(
         view.declarations()
             .iter()
-            .filter(|e| e.effective_id == join.effective_id)
+            .filter(|e| e.effective_id() == join.effective_id)
             .count(),
         1
     );

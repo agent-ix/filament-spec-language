@@ -217,7 +217,7 @@ fn read_step_events(
 }
 
 #[ix_trace_rs::string_edge]
-fn reader_pointer(step_at: &str, field: &str, position: usize) -> JsonPointer {
+pub(super) fn reader_pointer(step_at: &str, field: &str, position: usize) -> JsonPointer {
     let mut pointer = JsonPointer::root();
     let path = step_at.strip_prefix("$.").unwrap_or(step_at);
     for segment in path.split('.') {

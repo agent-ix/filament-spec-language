@@ -13,8 +13,8 @@ use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
 use fsl_eval::smt::{
-    Measure, MonitorTable, Refusal, SmtEncodingLimits, SmtEncodingRefusal, SmtItem, SmtQueryKind,
-    encode_smt_query,
+    encode_smt_query, Measure, MonitorTable, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
+    SmtItem, SmtQueryKind,
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
@@ -22,8 +22,9 @@ use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations, TemporalP
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
-use serde_json::{Value as Json, json};
+use serde_json::{json, Value as Json};
 
 const PACKAGE: &str = "test/smt";
 const INFINITE: &str = "filament.temporal.infinite-trace/v1";
@@ -207,6 +208,29 @@ fn world_with_activation(
     formulas: &[&str],
     start: &[(&str, Json)],
 ) -> World {
+    world_with_edited_graph(
+        (object, variable),
+        document,
+        contracts,
+        profile,
+        (activation, |_| {}),
+        formulas,
+        start,
+    )
+}
+
+/// As [`world_with_activation`], with the checked graph passed to `edit`
+/// before it is linked: a package built by hand from the unit's.
+fn world_with_edited_graph(
+    (object, variable): (&str, &str),
+    document: &[u8],
+    contracts: &str,
+    profile: &str,
+    (activation, edit): (&str, fn(&mut CheckedGraph)),
+    formulas: &[&str],
+    start: &[(&str, Json)],
+) -> World {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([document]).unwrap();
     let clauses: String = formulas
         .iter()
@@ -225,6 +249,7 @@ fn world_with_activation(
          function Noop using v(): Boolean pure {{ true }}\n{contracts}{clauses}",
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "smt"),
         "smt.native",
         unit.as_bytes(),
@@ -240,10 +265,14 @@ fn world_with_activation(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("the operation clauses parse");
-    let graph = PackageDeclarations::assemble(
+    let mut graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         built,
@@ -257,6 +286,7 @@ fn world_with_activation(
         &fsl_eval::value::S6aRewardEvaluator,
     )
     .unwrap_or_else(|refusals| panic!("{unit}: the unit checks: {refusals:?}"));
+    edit(&mut graph);
     let clauses: Vec<CheckedTemporalClause> = graph
         .temporal_clauses()
         .iter()
@@ -555,7 +585,7 @@ fn monitor_encoding_limits_accept_exact_and_reject_zero_or_one_short() {
 #[test]
 fn monitor_alphabet_width_overflow_is_a_typed_size_refusal() {
     let atoms = (0..63)
-        .map(|value| format!("holds(c.value = {value})"))
+        .map(|value| format!("holds(c.value <= {value})"))
         .collect::<Vec<_>>();
     let body = format!("always ({})", atoms.join(" and "));
     let formulas = [body.as_str()];
@@ -595,6 +625,42 @@ const COUNTER_CONTRACT: &str = "pre CanInc using v on M::Counter::inc { self.val
 
 fn counter(profile: &str, formulas: &[&str]) -> World {
     counter_with(COUNTER_CONTRACT, profile, formulas)
+}
+
+/// Over `Counter` with the universe `[c]`, an initial state holding no
+/// object and `setTo(n: Integer)`: row 8 `no-instance` comes before row 9
+/// `object-lifecycle` and row 12 `parameter-domain`.
+#[trace("TC-900", "FR-315-AC-62")]
+#[test]
+fn no_instance_precedes_the_lifecycle_and_parameter_domain_rows() {
+    let document = document(
+        "Counter",
+        vec![field("Counter", "value", &ident("Level"), "required")],
+        vec![operation_with(
+            "Counter",
+            "setTo",
+            &[("n", "ix://filament/native/Integer".to_owned())],
+            None,
+            &["value"],
+            false,
+        )],
+    );
+    let world = world(
+        ("Counter", "c"),
+        &document,
+        "",
+        INFINITE,
+        &["always holds(c.value <= 3)"],
+        &[],
+    );
+    let refused = world
+        .query_with(&["c"], 0, SmtQueryKind::InductionBase { depth: 1 })
+        .expect_err("no key is admitted");
+    assert!(
+        matches!(refused, SmtEncodingRefusal::Refused(Refusal::NoInstance)),
+        "{refused:?}"
+    );
+    assert_eq!((refused.code(), refused.row()), (Some("no-instance"), 8));
 }
 
 #[trace("TC-1201", "FR-315-AC-33")]
@@ -683,11 +749,9 @@ fn bounded_on_each_queries_use_the_finite_monitor_and_end_letter() {
         .iter()
         .filter_map(implication_target)
         .collect();
-    assert!(
-        !step_implication_targets
-            .iter()
-            .any(|target| target.starts_with("(= m0.0 "))
-    );
+    assert!(!step_implication_targets
+        .iter()
+        .any(|target| target.starts_with("(= m0.0 ")));
     assert!(step_assertions.contains(
         &"(not (and (= h1 h0) (or h1 (= s1.c.value s0.c.value)) (= m1.0 m0.0)))".to_owned()
     ));
@@ -758,7 +822,7 @@ fn guarded_infinite_and_bounded_items_preserve_monitor_and_guard_failures() {
         &document,
         contract,
         BOUNDED,
-        "on each (q: M::Counter) when (c.value + 2 = c.value)",
+        "on each (q: M::Counter) when (c.value < 2 and c.value + 2 = c.value)",
         &["eventually[0,3] holds(c.value = 3)"],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
@@ -788,7 +852,7 @@ fn guarded_infinite_and_bounded_items_preserve_monitor_and_guard_failures() {
         assert_eq!(
             negated[position * 3 + 1],
             format!(
-                "(and (not h{position}) (not (and (<= 0 (+ s{position}.c.value 2)) (<= (+ s{position}.c.value 2) 3))))"
+                "(and (not h{position}) (not (=> (< s{position}.c.value 2) (and (<= 0 (+ s{position}.c.value 2)) (<= (+ s{position}.c.value 2) 3)))))"
             )
         );
         let postcondition_failure = &negated[position * 3 + 2];
@@ -800,13 +864,98 @@ fn guarded_infinite_and_bounded_items_preserve_monitor_and_guard_failures() {
     }
 }
 
+/// FR-315-AC-58: a package built by hand, whose guard keeps a `value` read
+/// that the source unit's left conjunct protects, over two instances of which
+/// only `d` lacks the field. Of the negated property's disjuncts only `d`'s
+/// condition failure at position 2 is satisfiable, on one path.
+#[trace("TC-1201", "FR-315-AC-58")]
+#[test]
+fn a_hand_built_guards_only_failure_is_one_instances_at_position_two() {
+    // `inc` writes the receiver's `value` only (FR-154).
+    let mut inc = operation("Counter", "inc", &[]);
+    inc["frame"]["modifies_receiver"] = json!([ident("Counter/value")]);
+    let document = document(
+        "Counter",
+        vec![
+            field("Counter", "value", &ident("Level"), "required"),
+            field("Counter", "held", &ident("Level"), "optional"),
+        ],
+        vec![inc],
+    );
+    let contract = "pre CanInc using v on M::Counter::inc { self.value < 3 }\n\
+        post Inc using v on M::Counter::inc { self.value = pre(self.value) + 1 }\n";
+    let world = world_with_edited_graph(
+        ("Counter", "c"),
+        &document,
+        contract,
+        BOUNDED,
+        (
+            "on each (q: M::Counter) \
+             when (present(c.held) and (c.value < 2 or value(c.held) = 0))",
+            |graph| graph.drop_temporal_guard_left_conjunct_after_s3(0),
+        ),
+        &["eventually[0,3] holds(c.value = 3)"],
+        &[
+            (
+                "c",
+                json!({"value": {"integer": "0"}, "held": {"present": {"integer": "0"}}}),
+            ),
+            (
+                "d",
+                json!({"value": {"integer": "0"}, "held": {"absent": {}}}),
+            ),
+        ],
+    );
+    let script = world
+        .query_with(&["c", "d"], 0, SmtQueryKind::Unrolling { depth: 2 })
+        .expect("the hand-built item encodes");
+    let negated = assertions(&script).pop().expect("the negated property");
+    let disjuncts = operands(&negated, "or");
+    let failure = |position: u64, object: &str| {
+        format!(
+            "(and (not h{position}) (not (=> (not (< s{position}.{object}.value 2)) \
+             s{position}.{object}.held.present)))"
+        )
+    };
+    for position in 0..=2 {
+        for object in ["c", "d"] {
+            assert!(
+                disjuncts.contains(&failure(position, object)),
+                "{disjuncts:#?}"
+            );
+        }
+    }
+
+    let negated_line = format!("(assert {})", show(&negated));
+    let unrolling: Vec<&str> = script
+        .lines()
+        .filter(|line| *line != negated_line)
+        .collect();
+    assert_eq!(unrolling.len() + 1, script.lines().count());
+    let unrolling = unrolling.join("\n");
+    let satisfied: Vec<&String> = disjuncts
+        .iter()
+        .filter(|disjunct| satisfiable(&format!("{unrolling}\n(assert {disjunct})")))
+        .collect();
+    assert_eq!(satisfied, [&failure(2, "d")]);
+    // Every model of that disjunct holds this path: `inc` on `d`, twice.
+    assert_unsat(&format!(
+        "{unrolling}\n(assert {})\n(assert (not (and (= s0.c.value 0) (= s1.c.value 0) \
+         (= s2.c.value 0) (= s0.d.value 0) (= s1.d.value 1) (= s2.d.value 2))))",
+        failure(2, "d")
+    ));
+}
+
 #[trace("TC-1201", "FR-315-AC-38")]
 #[test]
 fn monitor_queries_encode_one_monitor_per_over_binding() {
+    // `inc` writes the receiver's `value` only (FR-154).
+    let mut inc = operation("Counter", "inc", &[]);
+    inc["frame"]["modifies_receiver"] = json!([ident("Counter/value")]);
     let document = document(
         "Counter",
         vec![field("Counter", "value", &ident("Level"), "required")],
-        vec![operation("Counter", "inc", &["value"])],
+        vec![inc],
     );
     let contract = "pre CanInc using v on M::Counter::inc { self.value < 3 }\n\
         post Inc using v on M::Counter::inc { self.value = pre(self.value) + 1 }\n";
@@ -1617,7 +1766,8 @@ fn terminal_when_smt_reads_constants_once_and_refuses_population_outside_its_fra
 // The `Tally` subject of FR-315-AC-4 and the scripts read as text.
 // ---------------------------------------------------------------------------
 
-const TALLY_CONTRACT: &str = "pre G using v on M::Tally::bump { self.tally < 3 and self.next = self.tally + 1 }\n\
+const TALLY_CONTRACT: &str =
+    "pre G using v on M::Tally::bump { self.tally < 3 and self.next = self.tally + 1 }\n\
      post B using v on M::Tally::bump { self.tally - pre(self.tally) = 1 }\n\
      post C using v on M::Tally::bump { self.tally < 3 and self.next = self.tally + 1 }\n";
 
@@ -2484,12 +2634,17 @@ fn the_tp3_item_table_is_the_constructors_table() {
         &["always (holds(c.value = 3) implies always holds(c.value = 3))"],
     );
     let clause = &world.clauses[0];
+    let evaluator_clause = clause.evaluator_view();
     let limits = SmtEncodingLimits::default();
-    let of = MonitorTable::of(clause, limits.max_monitor_atoms, limits.max_monitor_states)
-        .expect("tabulates");
+    let of = MonitorTable::of(
+        &evaluator_clause,
+        limits.max_monitor_atoms,
+        limits.max_monitor_states,
+    )
+    .expect("tabulates");
     let over = MonitorTable::over(
-        clause.formula(),
-        clause.profile(),
+        evaluator_clause.formula(),
+        evaluator_clause.profile(),
         limits.max_monitor_atoms,
         limits.max_monitor_states,
     )

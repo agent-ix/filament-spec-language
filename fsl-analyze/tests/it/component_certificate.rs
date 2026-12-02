@@ -16,31 +16,34 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
-use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::model_subject::ModelLetters;
+use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::{
-    check_closure, check_components, settle_model_check, CertificateLocus, CertificateRejection,
-    CertificateRequest, CertificateRule, Certification, ClosureCertificate, ClosureRefusal,
-    Component, ComponentCertificate, ComponentWitness, Execution, IncompleteCause, ModelCheckItem,
-    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ProductStateRef, ProofBasis,
+    check_closure, check_components, settle_hyper_check, settle_model_check, CertificateLocus,
+    CertificateRejection, CertificateRequest, CertificateRule, Certification, ClosureCertificate,
+    ClosureRefusal, Component, ComponentCertificate, ComponentWitness, Execution, HyperOutcome,
+    IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
+    ModelCheckOutcome, ProductClosureClause, ProductClosureRequest, ProductStateRef, ProofBasis,
     ProofCertificate, ResultLabel, RunStats, SettlementBasis, SmtEncodingLimits,
     TemporalCertificateCheck, TerminalValue,
 };
-use fsl_semantics::check::{FormulaNodeId, TemporalClauseNode};
+use fsl_semantics::check::TemporalClauseNode;
 use ix_trace_rs::trace;
 use serde_json::json;
 
+use crate::certificate_rejection_support::written_cause;
 use crate::counter::{UNLIMITED, ZERO};
-use crate::example_units::{config, decide, reaches_two, EACH};
-use crate::liveness::{counter, is_three};
+use crate::example_units::{config, decide, reaches_two, violated, EACH, WHOLE};
+use crate::hyper_world::{self, non_interference, Vault, EQUAL_INPUTS, STARTS};
+use crate::liveness_support::{self, counter, is_three};
 use crate::por_world::{
     field, integer, level, number, object_type, operation, type_ref, writes, Atom, Fixture, Obj,
     Temporal,
 };
+use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::units::World;
 
 const ACCEPTED: TemporalCertificateCheck = TemporalCertificateCheck::Accepted;
@@ -74,22 +77,31 @@ fn check(
     check_components(request, certificate, limits, cancel).expect("the request is checked")
 }
 
-/// The ConfigVersion example unit's request: `world`'s first clause, its
-/// atoms read by `letters`.
+/// The claim occurrence of `world`'s first clause.
+fn first_claim(world: &World) -> filament_semantic_value::provenance::OccurrenceKey {
+    fsl_replay::node_occurrence(&world.package.graph().temporal_clauses()[0])
+}
+
+/// The ConfigVersion example unit's request: `world`'s first clause, named
+/// by `claim`, its claim occurrence; the checker reads its atoms with its
+/// own letters (FR-1051 "No producer objects"), so `letters` are the run's.
 fn config_request<'a>(
     world: &'a World,
     letters: &'a dyn ModelLetters,
+    claim: &'a filament_semantic_value::provenance::OccurrenceKey,
     meter: ScalarLimits,
 ) -> CertificateRequest<'a> {
-    CertificateRequest {
-        temporal_clock_selections: &[],
-        subject: world.subject(meter),
-        item: ModelCheckItem::Clause {
+    fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+        &world.subject(meter),
+        &[],
+        &ModelCheckItem::Clause {
             clause: &world.clauses[0],
             letters,
         },
-        smt_encoding: SmtEncodingLimits::default(),
-    }
+        Some(claim),
+        SmtEncodingLimits::default(),
+    )
+    .expect("the certificate request names the subject's package and clause")
 }
 
 /// The weak `each` proof of the example unit, FR-126-AC-1's claim.
@@ -102,7 +114,7 @@ fn weak_each_proof() -> (World, ComponentCertificate, RunStats) {
 fn accepts(world: &World, certificate: &ComponentCertificate) -> TemporalCertificateCheck {
     let letters = reaches_two(world);
     check(
-        &config_request(world, &letters, UNLIMITED),
+        &config_request(world, &letters, &first_claim(world), UNLIMITED),
         certificate,
         &ModelCheckLimits::default(),
         &Cancel::new(),
@@ -152,11 +164,12 @@ fn the_weak_each_proof_is_a_certificate_the_checker_accepts() {
 /// object's constraint on the first accepting component is
 /// `WitnessFails` at its first state, since edges inside the component take
 /// it; the two accepting components listed before the waiting component
-/// that reaches them is `BackwardEdge` at a waiting state; a state in two
+/// that reaches them is `BackwardEdge` at the source state of the backward
+/// edge, a waiting state; a state in two
 /// components is `NotPartition` at it; and a `Trivial` witness over the
 /// terminal stutter state of the Counter, whose one state has a self-edge,
 /// is `WitnessFails`.
-#[trace("TC-526", "FR-339-AC-2")]
+#[trace("TC-526", "FR-339-AC-2", "FR-282-AC-6")]
 #[test]
 fn an_altered_certificate_is_rejected_at_the_rule_the_alteration_breaks() {
     let (world, certificate, _) = weak_each_proof();
@@ -214,50 +227,243 @@ fn an_altered_certificate_is_rejected_at_the_rule_the_alteration_breaks() {
     );
 }
 
-/// A transposition of two components in the weakly fair finite `Counter`
-/// liveness certificate creates a backward edge. The current core rejection
-/// locates that edge at its source state, without retaining the transition
-/// that made the edge backward.
-#[trace("TC-526")]
+/// FR-1051-AC-16, route R-34 (SCC components): the claim
+/// `always eventually holds(c.versionNumber = 2)` over the two ConfigVersion
+/// objects is true under `fair weak each attemptUpdate` and false under
+/// `fair weak whole attemptUpdate`.
+///
+/// Hand derivation: `attemptUpdate` advances an object's version modulo 3,
+/// so a run that updates only `b` keeps `a` at version 0 forever. Under
+/// `weak whole` that run is fair (some update is taken again and again) and
+/// `a` never reaches 2, so the claim is violated. Under `weak each` every
+/// object's update is taken infinitely often unless disabled, which it never
+/// is, so every object reaches 2 again and again: the claim holds. The two claims have the same product
+/// (30 states), so the true claim's certificate has the same states. Its
+/// components that hold the waiting loops (3 states each) carry
+/// `UnfairWeak { constraint 0 }`; under the whole constraint 0 the loop that
+/// updates `b` takes it, so that loop of the violated claim is fair and
+/// accepting and the check denies the witness at the first such
+/// component's first state. Analysis of the claim under `weak whole` never
+/// settles it `proved`.
+#[trace("FR-1051-AC-16")]
 #[test]
-fn swapping_counter_components_reports_the_source_of_a_backward_edge() {
-    let fixture = counter(
+fn r34_a_weak_fairness_certificate_retargeted_to_the_unfair_claim_is_rejected() {
+    let (_, certificate, _) = weak_each_proof();
+    let unfair = config(false, WHOLE);
+    // The analysis refutes the claim: it never settles it proved.
+    violated(&decide(&unfair));
+    let checked = accepts(&unfair, &certificate);
+    assert_eq!(
+        checked,
+        rejected(
+            CertificateRule::WitnessFails,
+            &certificate.components[1].states[0]
+        )
+    );
+}
+
+/// FR-282-AC-6's claim, `always eventually q` under `fair weak inc`, over the
+/// finite Counter.
+fn weakly_fair_counter() -> liveness_support::Fixture {
+    counter(
         crate::counter::document(false),
         "fair weak M::Counter::inc;",
         "always eventually holds(c.value = 3)",
-    );
-    let (certificate, _) = fixture.certified(is_three);
-    let letters = fixture.letters(is_three);
-    let request = fixture.certificate_request(&letters, UNLIMITED);
-    let backward = (0..certificate.components.len())
-        .flat_map(|left| (left + 1..certificate.components.len()).map(move |right| (left, right)))
-        .find_map(|(left, right)| {
+    )
+}
+
+/// The Counter value a product state holds.
+fn counter_value(state: &ProductStateRef) -> String {
+    let model: serde_json::Value =
+        serde_json::from_slice(state.model_state.as_bytes()).expect("a canonical state key");
+    let object = &model["semantic"]["entries"][0]["value"]["entries"][0]["value"];
+    object["fields"][0]["value"]["value"]
+        .as_str()
+        .expect("the counter's value")
+        .to_owned()
+}
+
+/// `certificate`, whose last component is the one state holding the terminal
+/// value 3, with that component transposed with a component holding 2 so that
+/// `request`'s checker rejects it `BackwardEdge`. Only one state holding 2
+/// steps to 3, so it is the source of the one edge that then runs backward.
+/// Returns the altered certificate, that source and the state the rejection
+/// names.
+fn swap_with_terminal_predecessor(
+    request: &CertificateRequest<'_>,
+    certificate: &ComponentCertificate,
+) -> (ComponentCertificate, ProductStateRef, ProductStateRef) {
+    assert!(certificate
+        .components
+        .iter()
+        .all(|component| component.states.len() == 1));
+    let terminal = certificate.components.len() - 1;
+    let value = |position: usize| counter_value(&certificate.components[position].states[0]);
+    assert_eq!(value(terminal), "3");
+    let mut rejected: Vec<_> = (0..terminal)
+        .filter(|&position| value(position) == "2")
+        .filter_map(|position| {
             let mut swapped = certificate.clone();
-            swapped.components.swap(left, right);
-            match check_components(
-                &request,
+            swapped.components.swap(position, terminal);
+            let checked = check(
+                request,
                 &swapped,
                 &ModelCheckLimits::default(),
                 &Cancel::new(),
-            )
-            .expect("the request is checked")
-            {
+            );
+            match checked {
+                TemporalCertificateCheck::Accepted => None,
                 TemporalCertificateCheck::Rejected(CertificateRejection {
                     rule: CertificateRule::BackwardEdge,
                     at: CertificateLocus::ProductState(at),
-                }) => Some((swapped, at)),
-                _ => None,
+                }) => {
+                    let source = certificate.components[position].states[0].clone();
+                    Some((swapped, source, at))
+                }
+                other => panic!("neither accepted nor a backward edge: {other:?}"),
             }
         })
-        .expect("swapping two components out of topological order is rejected");
-    let (swapped, at) = backward;
-    assert!(
-        swapped
-            .components
-            .iter()
-            .any(|component| component.states.contains(&at)),
-        "the current cause names the backward edge's source state"
+        .collect();
+    assert_eq!(rejected.len(), 1, "one state steps to the terminal value");
+    rejected.remove(0)
+}
+
+/// A transposition of two components in the weakly fair finite `Counter`
+/// liveness certificate creates a backward edge. The rejection names the source
+/// product state of that edge.
+#[trace("TC-526", "FR-282-AC-6")]
+#[test]
+fn swapping_counter_components_reports_the_source_of_a_backward_edge() {
+    let fixture = weakly_fair_counter();
+    let (certificate, _) = fixture.certified(is_three);
+    let letters = fixture.letters(is_three);
+    let request = fixture.certificate_request(&letters, UNLIMITED);
+    let (_, source, at) = swap_with_terminal_predecessor(&request, &certificate);
+    assert_eq!(
+        at, source,
+        "the cause names the source state of the backward edge"
     );
+}
+
+/// `value` is written as a `certificate-rejected` cause under `rule` at
+/// exactly `at`, which FSpec FR-331 admits as the locus form `locus` and in
+/// that pair.
+pub(crate) fn assert_written_rejection(
+    value: TerminalValue,
+    rule: &str,
+    locus: &str,
+    at: &serde_json::Value,
+) {
+    let cause = written_cause(value);
+    assert_eq!(
+        cause,
+        json!({"type": "certificate-rejected", "rule": rule, "at": at})
+    );
+    assert_valid(&provider_definition(locus), &cause["at"], locus);
+    assert_valid(
+        &provider_definition("CertificateRejected"),
+        &cause,
+        "the certificate-rejected cause",
+    );
+}
+
+/// `value` is written as a `backward-edge` rejection at `source`, in FSpec
+/// FR-331's `locus` form; the same cause at a `{source, target}` pair is not a
+/// cause FR-331 admits.
+fn assert_backward_edge_at(value: TerminalValue, locus: &str, source: serde_json::Value) {
+    let cause = written_cause(value);
+    assert_eq!(
+        cause,
+        json!({"type": "certificate-rejected", "rule": "backward-edge", "at": source})
+    );
+    let rejected = provider_definition("CertificateRejected");
+    assert_valid(&rejected, &cause, "the backward-edge cause");
+    assert_valid(
+        &provider_definition(locus),
+        &cause["at"],
+        "the backward-edge locus",
+    );
+    let mut edge = cause.clone();
+    edge["at"] = json!({"source": source, "target": source});
+    assert!(!rejected.is_valid(&edge), "{edge}");
+}
+
+/// A backward edge in a component certificate and one in a hyper product
+/// certificate are each written at the edge's source state, in the locus form
+/// FSpec FR-331 pairs with `backward-edge` for that checker.
+#[trace("TC-526", "FR-282-AC-6")]
+#[trace("TC-646", "FR-163-AC-2")]
+#[test]
+fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
+    let fixture = weakly_fair_counter();
+    let (certificate, stats) = fixture.certified(is_three);
+    let letters = fixture.letters(is_three);
+    let request = fixture.certificate_request(&letters, UNLIMITED);
+    let (swapped, source, _) = swap_with_terminal_predecessor(&request, &certificate);
+    let record = settle_model_check(
+        &ModelCheckOutcome::Holds {
+            certificate: ProofCertificate::Component(swapped),
+            stats,
+        },
+        &ModelCheckLimits::default(),
+        &request,
+        &Cancel::new(),
+        |_| panic!("a proof replays nothing"),
+    );
+    let mut at = serde_json::to_value(&source).expect("the source state serializes");
+    at["model_state"] = json!({"key": at["model_state"].take()});
+    assert_backward_edge_at(record.value, "ProductStateLocus", at);
+
+    let world = hyper_world::World::new(
+        Vault::Secure,
+        false,
+        &STARTS,
+        &non_interference(EQUAL_INPUTS),
+    );
+    let cancel = Cancel::new();
+    let limits = ModelCheckLimits::default();
+    let mut forged = world.run(limits, &cancel).expect("proof");
+    let HyperOutcome::HoldsReduced { certificates, .. } = &mut forged else {
+        panic!("a copy-swap proof: {forged:?}");
+    };
+    let components = certificates[0]
+        .components
+        .as_mut()
+        .expect("a universal partition");
+    // The two states of one strongly connected component, listed as two
+    // components: only the edge from the second back to the first runs
+    // backward, so the second is its source.
+    let index = components
+        .iter()
+        .position(|component| component.states.len() == 2)
+        .expect("a two-state component");
+    let cycle = components.remove(index).states;
+    for (offset, state) in cycle.iter().enumerate() {
+        components.insert(
+            index + offset,
+            Component {
+                states: vec![state.clone()],
+                witness: ComponentWitness::Trivial,
+            },
+        );
+    }
+    let subjects = [world.subject()];
+    let request = ProductClosureRequest {
+        package: &world.package,
+        clause: ProductClosureClause::Hyper(&world.clause),
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+        meter: UNLIMITED,
+    };
+    let record = settle_hyper_check(&forged, &limits, &[], Some(&request), &cancel, |_| {
+        panic!("a holding outcome has no counterexample to replay")
+    })
+    .expect("a settled core check");
+    let mut at = serde_json::to_value(&cycle[1]).expect("the source key serializes");
+    for state in at["states"].as_array_mut().expect("component keys") {
+        *state = json!({"key": state.take()});
+    }
+    assert_backward_edge_at(record.value, "HyperProductStateLocus", at);
 }
 
 /// FR-126-AC-13 (TC-1085): the weak `each` claim, whose second phase finds no
@@ -277,7 +483,8 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
         }
     ));
     let letters = reaches_two(&world);
-    let request = config_request(&world, &letters, UNLIMITED);
+    let claim = first_claim(&world);
+    let request = config_request(&world, &letters, &claim, UNLIMITED);
     let settle = |outcome: &ModelCheckOutcome| {
         settle_model_check(
             outcome,
@@ -439,15 +646,20 @@ fn unit_check(
     let mut subject = fixture.subject();
     subject.simulation.meter = meter;
     check(
-        &CertificateRequest {
-            subject,
-            temporal_clock_selections: &[],
-            item: ModelCheckItem::Clause {
+        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &subject,
+            &[],
+            &ModelCheckItem::Clause {
                 clause: fixture.clause(0),
                 letters: &letters,
             },
-            smt_encoding: SmtEncodingLimits::default(),
-        },
+            Some(
+                &ModelCheckRequest::clause_claim(&subject, fixture.clause(0))
+                    .expect("the package lists the clause"),
+            ),
+            SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         certificate,
         limits,
         cancel,
@@ -613,7 +825,12 @@ fn state_key_of(fixture: &Fixture, phase: u8) -> fsl_eval::simulation::StateKey 
         state = successors[pick].1.clone();
     }
     {
-        let (bytes, _) = system.state_key(&state).expect("encodes");
+        let (bytes, _) = system
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("encodes");
         fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
     }
 }
@@ -757,21 +974,24 @@ fn guarded_world(fairness: &str, formula: &str, guard: &str) -> World {
 struct Production<'p> {
     world: &'p World,
     node: &'p TemporalClauseNode,
+    claim: &'p filament_semantic_value::provenance::OccurrenceKey,
     letters: &'p dyn ModelLetters,
 }
 
 impl<'p> Production<'p> {
     /// The checker's request for the clause read through `letters`.
     fn request(&self, letters: &'p dyn ModelLetters) -> CertificateRequest<'p> {
-        CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: self.world.unlimited(),
-            item: ModelCheckItem::Clause {
+        fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &self.world.unlimited(),
+            &[],
+            &ModelCheckItem::Clause {
                 clause: self.node.clause(),
                 letters,
             },
-            smt_encoding: SmtEncodingLimits::default(),
-        }
+            Some(self.claim),
+            SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause")
     }
 
     fn check(&self, certificate: &ComponentCertificate) -> TemporalCertificateCheck {
@@ -788,22 +1008,28 @@ fn with_production_letters<T>(world: &World, run: impl for<'p> FnOnce(&Productio
     let system = ModelSystem::new(world.unlimited().simulation).expect("the subject admits");
     let node = &world.package.graph().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("the clause has letters");
+    let claim = fsl_replay::node_occurrence(node);
     run(&Production {
         world,
         node,
+        claim: &claim,
         letters: &letters,
     })
 }
 
 fn guarded_proof(world: &World) -> (ComponentCertificate, RunStats) {
     with_production_letters(world, |production| {
-        let request = production.request(production.letters);
         held(check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
-                subject: request.subject,
-                item: request.item,
+                subject: production.world.unlimited(),
+                item: ModelCheckItem::Clause {
+                    clause: production.node.clause(),
+                    letters: production.letters,
+                },
                 max_depth: None,
                 limits: ModelCheckLimits::default(),
                 smt_encoding: Default::default(),
@@ -813,47 +1039,6 @@ fn guarded_proof(world: &World) -> (ComponentCertificate, RunStats) {
             &Cancel::new(),
         ))
     })
-}
-
-/// Letters that read the activation condition as undefined where the
-/// instance's version is 1, and as `inner` otherwise.
-struct UndefinedAtOne<'a> {
-    world: &'a World,
-    inner: &'a dyn ModelLetters,
-}
-
-impl ModelLetters for UndefinedAtOne<'_> {
-    fn atom(
-        &self,
-        atom: FormulaNodeId,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        meter: &mut Meter,
-    ) -> Result<AtomReading, AtomStop> {
-        self.inner.atom(atom, instance, state, meter)
-    }
-
-    fn activation(
-        &self,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        meter: &mut Meter,
-    ) -> Result<AtomReading, AtomStop> {
-        if self.world.integer(state, &instance.key, "versionNumber") == 0 {
-            return Ok(AtomReading::Undefined(UndefinedCause::Kernel(
-                filament_exact::Undefined::DivisionByZero,
-            )));
-        }
-        self.inner.activation(instance, state, meter)
-    }
-
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
-    }
-
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
-    }
 }
 
 /// FR-339-AC-5 (TC-1215): the example unit under infinite-trace `on each`
@@ -868,8 +1053,10 @@ impl ModelLetters for UndefinedAtOne<'_> {
 /// component naming `upd(a)` and the active component naming
 /// `MissingAcceptance{set: 0}` are `WitnessFails` at their first states; the
 /// closure without binding `a`'s active state at `(1,0)` is
-/// `SuccessorMissing` at it; and the condition undefined at version 0 is
-/// `BadState` at binding `a`'s waiting state at `(0,0)`.
+/// `SuccessorMissing` at it. (The checker builds its own letters from the
+/// package, FR-1051 "No producer objects", so the vector that read the
+/// condition undefined at version 0 through test letters has no checker leg:
+/// QSL-3501 V3 class c.)
 #[trace("TC-1215", "FR-339-AC-5")]
 #[test]
 fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
@@ -936,7 +1123,12 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
         .expect("a's update is a step")
         .1;
     let one_zero = {
-        let (bytes, _) = system.state_key(&updated).expect("encodes");
+        let (bytes, _) = system
+            .state_key(
+                &updated,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("encodes");
         fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
     };
     let removed = certificate.components[1]
@@ -951,30 +1143,6 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
         accepted(&gap),
         rejected(CertificateRule::SuccessorMissing, &removed)
     );
-
-    let initial = {
-        let (bytes, _) = system.state_key(&start).expect("encodes");
-        fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
-    };
-    let waiting = certificate.components[0]
-        .states
-        .iter()
-        .find(|at| at.model_state == initial)
-        .expect("binding a's waiting component holds (0,0)")
-        .clone();
-    let undefined = with_production_letters(&world, |production| {
-        let wrapped = UndefinedAtOne {
-            world: &world,
-            inner: production.letters,
-        };
-        check(
-            &production.request(&wrapped),
-            &certificate,
-            &ModelCheckLimits::default(),
-            &Cancel::new(),
-        )
-    });
-    assert_eq!(undefined, rejected(CertificateRule::BadState, &waiting));
 
     let unmet = guarded_world(
         "",
@@ -1108,4 +1276,52 @@ fn components_offered_for_a_safety_clause_are_refused() {
         ),
         Err(ClosureRefusal::NotLiveness)
     ));
+}
+
+/// FR-339-AC-8: components offered for the deadlock-freedom item,
+/// which is no TP-4 clause, over a subject with no initial state are refused
+/// `NoInitialState` before `NotLiveness`, and as the certificate of a `Holds`
+/// settle `inconclusive`, `NoInitialState`.
+#[trace("TC-526", "FR-339-AC-8")]
+#[test]
+fn components_over_no_initial_state_are_refused_before_not_liveness() {
+    let mut fixture = counter(
+        crate::counter::document(false),
+        "",
+        "always holds(c.value <= 3)",
+    );
+    fixture.initial.clear();
+    let letters = fixture.letters(is_three);
+    let request = CertificateRequest {
+        item: fsl_replay::CheckItem::DeadlockFreedom,
+        ..fixture.certificate_request(&letters, UNLIMITED)
+    };
+    let empty = ComponentCertificate {
+        closure: ClosureCertificate { states: Vec::new() },
+        components: Vec::new(),
+    };
+    let checked = check_components(
+        &request,
+        &empty,
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(checked, Err(ClosureRefusal::NoInitialState)),
+        "{checked:?}"
+    );
+    let record = settle_model_check(
+        &ModelCheckOutcome::Holds {
+            certificate: ProofCertificate::Component(empty),
+            stats: RunStats::default(),
+        },
+        &ModelCheckLimits::default(),
+        &request,
+        &Cancel::new(),
+        |_| panic!("a proof replays nothing"),
+    );
+    assert_eq!(
+        record.value,
+        TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
+    );
 }

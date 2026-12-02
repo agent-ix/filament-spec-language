@@ -10,9 +10,9 @@
 
 use crate::witness::WitnessValue;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::Code;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::domain_package::DomainPackageRef;
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
     declared_type_universe_for, write_environment_document, AdmissionFailure,

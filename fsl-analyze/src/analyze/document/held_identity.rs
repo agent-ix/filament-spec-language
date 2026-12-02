@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-322 "Operand index segments" for an analyze result: a document
 //! outside the package writes each operand of a node id as the index segment
-//! `{"node": i}` naming `semantic_graph.nodes[i]`, and FR-412's
-//! `CertificateIdentity` names its owning `model`.
+//! `{"node": i}` naming `semantic_graph.nodes[i]`. FR-412's
+//! `CertificateIdentity` names its owning `model`, and its `node_id` stays the
+//! structural id with every operand nested (FSpec `CertificateNodeId`).
 //!
 //! The engines build a certificate, a counterexample and a locus with the
 //! structural node id of each node, every operand a nested id. [`hold`]
@@ -14,12 +15,14 @@
 //! picks a graph (FSpec FR-322 "Scope"). A reader of the result resolves the
 //! form back with [`WireGraph::structural_value`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fsl_semantics::check::wire_id::{
-    component_key_held, foreign_id_container, key_subject_package, peer_graphs, WireGraph,
+    certificate_identity, component_key_held, foreign_id_container, key_subject_package,
+    peer_graphs, WireGraph,
 };
 use fsl_semantics::check::ComponentPackages;
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use crate::analyze::GraphUnavailable;
@@ -39,16 +42,11 @@ pub enum HeldIdentityError {
 
 /// Whether `value` is a FR-412 `{node_id, model, ordinal}` identity.
 fn is_certificate_identity(value: &Value) -> bool {
-    value.as_object().is_some_and(|object| {
-        object.len() == 3
-            && object.contains_key("node_id")
-            && object.contains_key("model")
-            && object.contains_key("ordinal")
-    })
+    value.as_object().is_some_and(certificate_identity)
 }
 
-/// Whether `value` holds a node id with a nested operand id, or an identity
-/// whose `model` is null.
+/// Whether `value` holds a node id with a nested operand id outside a
+/// certificate identity, or an identity whose `model` is null.
 pub(super) fn needs_hold(value: &Value) -> bool {
     let mut pending = vec![value];
     while let Some(current) = pending.pop() {
@@ -57,11 +55,17 @@ pub(super) fn needs_hold(value: &Value) -> bool {
                 continue;
             }
         }
+        if is_certificate_identity(current) {
+            if current["model"].is_null() {
+                return true;
+            }
+            continue;
+        }
         let nested = current
             .get("path")
             .and_then(Value::as_array)
             .is_some_and(|path| path.iter().any(|segment| segment.get("package").is_some()));
-        if nested || (is_certificate_identity(current) && current["model"].is_null()) {
+        if nested {
             return true;
         }
         match current {
@@ -73,6 +77,62 @@ pub(super) fn needs_hold(value: &Value) -> bool {
     false
 }
 
+/// Refuse only ids that depend on an unavailable declaration of their graph.
+#[implements("FR-621-AC-31")]
+pub(super) fn ensure_available(
+    value: &Value,
+    unavailable: &BTreeMap<filament_exact::NodeKey, GraphUnavailable>,
+) -> Result<(), HeldIdentityError> {
+    if unavailable.is_empty() {
+        return Ok(());
+    }
+    let mut pending = vec![value];
+    let mut seen = BTreeSet::new();
+    while let Some(current) = pending.pop() {
+        if let Value::Object(object) = current {
+            if foreign_id_container(object) || certificate_identity(object) {
+                continue;
+            }
+            if object.len() == 3
+                && object.contains_key("package")
+                && object.contains_key("path")
+                && object.contains_key("ordinal")
+            {
+                let key = fsl_foundation::node_wire::node_key_from_json(current)
+                    .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
+                ensure_key_available(key, unavailable, &mut seen)?;
+                continue;
+            }
+            pending.extend(object.values());
+        } else if let Value::Array(items) = current {
+            pending.extend(items);
+        }
+    }
+    Ok(())
+}
+
+#[implements("FR-621-AC-31")]
+fn ensure_key_available(
+    key: filament_exact::NodeKey,
+    unavailable: &BTreeMap<filament_exact::NodeKey, GraphUnavailable>,
+    seen: &mut BTreeSet<filament_exact::NodeKey>,
+) -> Result<(), HeldIdentityError> {
+    let mut pending = vec![key];
+    while let Some(key) = pending.pop() {
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        if let Some(cause) = unavailable.get(&key) {
+            return Err(HeldIdentityError::NoGraph(cause.clone()));
+        }
+        pending.extend(key.path().into_iter().filter_map(|segment| match segment {
+            filament_exact::PathSegment::Node(key) => Some(key),
+            filament_exact::PathSegment::Text(_) => None,
+        }));
+    }
+    Ok(())
+}
+
 /// The graphs a `composition` item's component ids resolve against (FSpec
 /// FR-322 "Scope").
 pub(super) struct ComponentScope<'a> {
@@ -81,6 +141,9 @@ pub(super) struct ComponentScope<'a> {
     pub components: &'a ComponentPackages,
     /// The graph of each admitted dependency package, by identity.
     pub graphs: &'a BTreeMap<String, Result<WireGraph, GraphUnavailable>>,
+    /// Availability in each original graph, when emission did not complete.
+    pub unavailable:
+        Option<&'a BTreeMap<Option<String>, BTreeMap<filament_exact::NodeKey, GraphUnavailable>>>,
 }
 
 impl ComponentScope<'_> {
@@ -101,7 +164,8 @@ impl ComponentScope<'_> {
 }
 
 /// Write every node id under `value` in the document-held form of `graph`,
-/// and fill each identity's null `model` with `model`.
+/// except each certificate identity's `node_id`, which stays structural, and
+/// fill each identity's null `model` with `model`.
 ///
 /// `composition` is the scope of an item whose `request.kind` is
 /// `composition` and that has no `package` member: each `component-guarantee`
@@ -113,6 +177,7 @@ impl ComponentScope<'_> {
 /// # Errors
 ///
 /// [`HeldIdentityError::NotInGraph`] for an id that has no held form.
+#[implements("FR-621-AC-16", "FR-621-AC-17", "FR-621-AC-31")]
 pub(super) fn hold(
     value: &Value,
     graph: &WireGraph,
@@ -125,8 +190,15 @@ pub(super) fn hold(
             .map_err(HeldIdentityError::NotInGraph)?,
         Some(scope) => hold_composition(value, graph, scope)?,
     };
+    complete_identity_models(&mut held, model);
+    Ok(held)
+}
+
+/// Fill certificate owner names independently of document-held operand ids.
+#[implements("FR-621-AC-16", "FR-621-AC-31")]
+pub(super) fn complete_identity_models(value: &mut Value, model: Option<&str>) {
     if let Some(model) = model {
-        let mut pending = vec![&mut held];
+        let mut pending = vec![value];
         while let Some(current) = pending.pop() {
             if is_certificate_identity(current) && current["model"].is_null() {
                 current["model"] = Value::String(model.to_owned());
@@ -138,11 +210,11 @@ pub(super) fn hold(
             }
         }
     }
-    Ok(held)
 }
 
 /// The RFC 6901 pointers, in `value`, of the ids a composition item writes
 /// against a component graph, each with the package of that graph.
+#[ix_trace_rs::string_edge]
 fn component_slots(
     value: &Value,
     scope: &ComponentScope<'_>,
@@ -201,6 +273,7 @@ fn component_slots(
 
 /// [`hold`] for a composition item: the ids of a component slot are held in
 /// the component's graph, every other id in `graph`.
+#[implements("FR-621-AC-17", "FR-621-AC-31")]
 fn hold_composition(
     value: &Value,
     graph: &WireGraph,
@@ -218,8 +291,22 @@ fn hold_composition(
     let mut held = graph
         .document_value(&rest)
         .map_err(HeldIdentityError::NotInGraph)?;
+    let peer_refusal = std::cell::RefCell::new(None);
     let peers = |clause: &filament_exact::NodeKey| {
         let package = scope.components.of_clause(clause)?;
+        if let Some(unavailable) = scope
+            .unavailable
+            .and_then(|all| all.get(&Some(package.to_owned())))
+        {
+            if let Err(error) =
+                ensure_key_available(clause.clone(), unavailable, &mut BTreeSet::new())
+            {
+                if peer_refusal.borrow().is_none() {
+                    *peer_refusal.borrow_mut() = Some(error);
+                }
+                return None;
+            }
+        }
         match scope.graphs.get(package) {
             Some(Ok(graph)) => Some(graph),
             _ => None,
@@ -227,12 +314,21 @@ fn hold_composition(
     };
     for (pointer, package, key, id) in taken {
         let graph = scope.graph(&package)?;
+        if let Some(unavailable) = scope
+            .unavailable
+            .and_then(|all| all.get(&Some(package.clone())))
+        {
+            ensure_available(&id, unavailable)?;
+        }
         let written = if key {
             peer_graphs(&id, &peers).and_then(|peers| component_key_held(graph, &id, &peers))
         } else {
             graph.document_value(&id)
+        };
+        if let Some(error) = peer_refusal.borrow_mut().take() {
+            return Err(error);
         }
-        .map_err(HeldIdentityError::NotInGraph)?;
+        let written = written.map_err(HeldIdentityError::NotInGraph)?;
         if let Some(slot) = held.pointer_mut(&pointer) {
             *slot = written;
         }
@@ -289,6 +385,7 @@ mod tests {
         let scope = ComponentScope {
             components: &components,
             graphs: &graphs,
+            unavailable: None,
         };
         let mut value = item();
         value["claim"] = id("own", "own", "leaf");
@@ -300,10 +397,61 @@ mod tests {
         assert_eq!(held["claim"]["path"][1], json!({"node": 0}));
     }
 
+    /// FR-621-AC-16, FSpec FR-412-AC-34: a certificate identity keeps its
+    /// structural `node_id` and takes the owning model, while every other id
+    /// of the item is held.
+    #[trace("TC-3154", "FR-621-AC-16")]
+    #[test]
+    fn a_certificate_identity_stays_structural() {
+        let structural = id("own", "own", "leaf");
+        let identity = json!({"node_id": structural, "model": null, "ordinal": 0});
+        let value = json!({
+            "request": {"claim": {"node": structural}},
+            "certificate": {"identity": identity, "document": {"identity": identity}}});
+        let held = hold(&value, &graph("own"), None, Some("test/m")).expect("held");
+        assert_eq!(
+            held["request"]["claim"]["node"]["path"][1],
+            json!({"node": 0})
+        );
+        let written = json!({"node_id": structural, "model": "test/m", "ordinal": 0});
+        assert_eq!(held["certificate"]["identity"], written);
+        assert_eq!(held["certificate"]["document"]["identity"], written);
+    }
+
+    #[trace("FR-621-AC-16", "FR-621-AC-31")]
+    #[test]
+    fn a_certificate_owner_is_completed_without_a_graph() {
+        let structural = id("own", "own", "leaf");
+        let mut value = json!({"certificate": {"identity": {
+            "node_id": structural, "model": null, "ordinal": 0}}});
+        complete_identity_models(&mut value, Some("test/m"));
+        assert!(!needs_hold(&value), "certificate ids stay structural");
+        assert_eq!(value["certificate"]["identity"]["node_id"], structural);
+        assert_eq!(value["certificate"]["identity"]["model"], "test/m");
+    }
+
+    #[trace("FR-621-AC-31")]
+    #[test]
+    fn unavailable_declarations_only_stop_items_whose_ids_depend_on_them() {
+        let graph = graph("own");
+        let unavailable = BTreeMap::from([(graph.keys()[0].clone(), GraphUnavailable::NotEmitted)]);
+        assert!(matches!(
+            ensure_available(&id("own", "own", "leaf"), &unavailable),
+            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted))
+        ));
+        ensure_available(&id("own", "own", "wrap"), &unavailable)
+            .expect("independent operand remains available");
+        ensure_available(
+            &json!({"node_id": id("own", "own", "leaf"), "model": "test/m", "ordinal": 0}),
+            &unavailable,
+        )
+        .expect("certificate identities stay structural");
+    }
+
     /// FR-621-AC-17, FSpec FR-322 "Scope": a peer assumption id of a key is
     /// held in the graph of the package of the peer guarantee's component,
     /// not the graph its own `package` member names.
-    #[trace("TC-3154", "FR-621-AC-17")]
+    #[trace("TC-3154", "FR-621-AC-17", "FR-621-AC-31")]
     #[test]
     fn a_peer_assumption_is_held_in_its_peer_components_graph() {
         let peer = id("elsewhere", "test/part-c", "wrap");
@@ -322,6 +470,7 @@ mod tests {
         let scope = ComponentScope {
             components: &components,
             graphs: &graphs,
+            unavailable: None,
         };
         let mut value = item();
         value["request"]["premises"][0]["key"]["temporal"]["subject"]["assumptions"] =
@@ -332,10 +481,27 @@ mod tests {
                 [1],
             json!({"node": 1})
         );
+        let unavailable = BTreeMap::from([(
+            Some("test/part-c".to_owned()),
+            BTreeMap::from([(
+                graph("test/part-c").keys()[1].clone(),
+                GraphUnavailable::NotEmitted,
+            )]),
+        )]);
+        let blocked = ComponentScope {
+            components: &components,
+            graphs: &graphs,
+            unavailable: Some(&unavailable),
+        };
+        assert!(matches!(
+            hold(&value, &graph("own"), Some(&blocked), None),
+            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted))
+        ));
         // A clause no guarantee of the declaration names has no graph.
         let none = ComponentScope {
             components: &self::components(),
             graphs: &graphs,
+            unavailable: None,
         };
         assert!(hold(&value, &graph("own"), Some(&none), None).is_err());
     }
@@ -350,6 +516,7 @@ mod tests {
         let scope = ComponentScope {
             components: &components,
             graphs: &graphs,
+            unavailable: None,
         };
         let value = json!({"counterexample": [{"type": "interface-mismatch",
             "component": "B", "interface": id("test/part-b", "test/part-b", "leaf"),
@@ -370,6 +537,7 @@ mod tests {
         let scope = ComponentScope {
             components: &components,
             graphs: &graphs,
+            unavailable: None,
         };
         assert!(matches!(
             hold(&item(), &graph("own"), Some(&scope), None),

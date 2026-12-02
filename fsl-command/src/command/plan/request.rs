@@ -5,13 +5,15 @@
 //! cause.
 
 use super::super::{Result, RunCause};
+use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
 /// The members of a verification plan request (FSpec FR-824).
-const MEMBERS: [&str; 8] = [
+const MEMBERS: [&str; 9] = [
     "plan",
     "emit",
     "execute",
+    "universe_snapshot",
     "initial",
     "seed",
     "max_trace_length",
@@ -42,6 +44,8 @@ pub struct PlanRequest {
     /// The `filament.state.snapshot/v1` file, resolved by the caller against
     /// the request file's directory.
     pub initial: Option<String>,
+    /// Current snapshot supplying exact finite object universes.
+    pub universe_snapshot: Option<String>,
     /// The generation seed, when given.
     pub seed: Option<u64>,
     /// The model-based trace bound, when given.
@@ -71,6 +75,7 @@ impl PlanRequest {
     ///
     /// `unknown-member` or `missing-member` at the first defective member's
     /// `/request/verification_plan` pointer.
+    #[implements("FR-1038-AC-2")]
     pub fn close_by_plan(&self, consumers: &Consumers<'_>) -> Result<()> {
         let unknown = |member: &str| {
             refuse(
@@ -79,6 +84,9 @@ impl PlanRequest {
                 format!("no step of the selected plan consumes `{member}`"),
             )
         };
+        if self.universe_snapshot.is_some() && consumers.initial.is_none() {
+            return Err(unknown("universe_snapshot"));
+        }
         if self.initial.is_some() && consumers.initial.is_none() {
             return Err(unknown("initial"));
         }
@@ -213,6 +221,7 @@ fn max_value_bits(object: &Map<String, Value>) -> Result<Option<u64>> {
     }
 }
 
+#[ix_trace_rs::string_edge]
 fn document(object: &Map<String, Value>, route: Route) -> Result<Option<String>> {
     let Some(member) = object.get("document").filter(|value| !value.is_null()) else {
         return match route {
@@ -264,6 +273,7 @@ fn document(object: &Map<String, Value>, route: Route) -> Result<Option<String>>
 /// `unknown-member`, `wrong-value-kind`, `invalid-value` (`emit` and
 /// `execute` both `false`, at `/execute`; a `seed` outside the unsigned
 /// 64-bit range), or `missing-member` (`document` on a package route).
+#[implements("FR-1038-AC-2")]
 pub fn read(member: &Value, route: Route) -> Result<PlanRequest> {
     let Some(object) = member.as_object() else {
         return Err(refuse("", "wrong-value-kind", "expected an object"));
@@ -285,6 +295,7 @@ pub fn read(member: &Value, route: Route) -> Result<PlanRequest> {
             "`emit` and `execute` are both false, so the request asks for nothing",
         ));
     }
+    let universe_snapshot = text(object, "universe_snapshot")?;
     let initial = text(object, "initial")?;
     let seed = seed(object)?;
     let max_trace_length = max_trace_length(object)?;
@@ -295,6 +306,7 @@ pub fn read(member: &Value, route: Route) -> Result<PlanRequest> {
         emit,
         execute,
         initial,
+        universe_snapshot,
         seed,
         max_trace_length,
         max_value_bits,
@@ -511,5 +523,53 @@ mod tests {
                 "wrong-value-kind"
             )
         );
+    }
+}
+
+#[cfg(test)]
+mod universe_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[trace("TC-3018", "FR-1038-AC-2")]
+    #[test]
+    fn universe_snapshot_is_strictly_read_and_closed_by_consumers() {
+        let request = read(
+            &json!({"universe_snapshot":"universe.json","max_trace_length":8}),
+            Route::Source,
+        )
+        .unwrap();
+        assert_eq!(request.universe_snapshot.as_deref(), Some("universe.json"));
+        let packaged = read(&json!({"universe_snapshot":"universe.json", "document":{"file":"plan.json"}, "max_trace_length":8}), Route::Package).unwrap();
+        assert_eq!(packaged.universe_snapshot, request.universe_snapshot);
+        assert_eq!(packaged.document.as_deref(), Some("plan.json"));
+        assert!(request
+            .close_by_plan(&Consumers {
+                initial: Some("tested"),
+                max_trace_length: Some("tested"),
+                ..Consumers::default()
+            })
+            .is_ok());
+        let Err(RunCause::PlanRequest { path, cause, .. }) =
+            request.close_by_plan(&Consumers::default())
+        else {
+            panic!("no consuming step must refuse the snapshot");
+        };
+        assert_eq!(path, "/request/verification_plan/universe_snapshot");
+        assert_eq!(cause, "unknown-member");
+        for value in [json!(3), json!([]), json!({})] {
+            for route in [Route::Source, Route::Package] {
+                let mut member = json!({"universe_snapshot":value});
+                if route == Route::Package {
+                    member["document"] = json!({"file":"plan.json"});
+                }
+                let Err(RunCause::PlanRequest { path, cause, .. }) = read(&member, route) else {
+                    panic!("the member must be a path");
+                };
+                assert_eq!(path, "/request/verification_plan/universe_snapshot");
+                assert_eq!(cause, "wrong-value-kind");
+            }
+        }
     }
 }

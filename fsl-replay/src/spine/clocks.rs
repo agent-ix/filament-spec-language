@@ -23,6 +23,7 @@ use fsl_package::{
     ClockSelectionDeclaration, ClockSelectionRefusal, EmitRefusal, TemporalClockSelection,
 };
 use fsl_semantics::check::TemporalProfile;
+use ix_trace_rs::implements;
 
 use super::{region, CheckedUnit, CompileRefusal, ParsedUnitSource};
 
@@ -33,6 +34,12 @@ pub struct RequestClocks {
     members: BTreeMap<String, ClockConfiguration>,
     dependency_members: BTreeMap<String, ClockConfiguration>,
     program_source: Option<(String, String)>,
+}
+
+#[derive(Clone, Copy)]
+enum MissingSelections {
+    Refuse,
+    Defer,
 }
 
 impl RequestClocks {
@@ -169,10 +176,38 @@ impl RequestClocks {
     /// at the declaration's clock argument or finite hyper domain binder. A
     /// member is unused when no declaration of the program or of any library
     /// unit it compiles with (FR-099) takes its configuration from `clocks`.
+    #[implements("FR-640-AC-3")]
     pub fn package_selections(
         &self,
         checked: &CheckedUnit,
         parsed: &[&ParsedUnitSource],
+    ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+        self.package_selections_with(checked, parsed, MissingSelections::Refuse)
+    }
+
+    /// The available selections for FR-621 item settlement. An absent
+    /// configured selection is deferred to the item or artifact that needs
+    /// it; supplied configurations retain the ordinary validation.
+    ///
+    /// # Errors
+    ///
+    /// Retains the ordinary reserved-name, wrong-kind and unused-member
+    /// refusals, and failures deriving a model subject's configuration.
+    #[implements("FR-621-AC-31")]
+    pub fn available_package_selections(
+        &self,
+        checked: &CheckedUnit,
+        parsed: &[&ParsedUnitSource],
+    ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+        self.package_selections_with(checked, parsed, MissingSelections::Defer)
+    }
+
+    #[implements("FR-621-AC-31", "FR-640-AC-3")]
+    fn package_selections_with(
+        &self,
+        checked: &CheckedUnit,
+        parsed: &[&ParsedUnitSource],
+        missing: MissingSelections,
     ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
         let package = checked.package();
         let mut used = BTreeSet::new();
@@ -180,6 +215,7 @@ impl RequestClocks {
             package,
             &ClockLocator::new(parsed.iter().copied()),
             &mut used,
+            missing,
         )?;
         let mut pending: Vec<&pkg::CheckedPackage> =
             package.dependencies().values().map(AsRef::as_ref).collect();
@@ -275,21 +311,29 @@ impl RequestClocks {
     /// its declarations read the same `clocks` members as the program's.
     /// Whether a member is unused is decided over the whole request, by
     /// [`Self::package_selections`].
+    #[implements("FR-640-AC-9")]
     pub(crate) fn library_selections(
         &self,
         package: &pkg::CheckedPackage,
         locator: &ClockLocator,
     ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
-        self.selections(package, locator, &mut BTreeSet::new())
+        self.selections(
+            package,
+            locator,
+            &mut BTreeSet::new(),
+            MissingSelections::Refuse,
+        )
     }
 
     /// The selections of `package`'s own declarations, recording in `used`
     /// each clock name a member served.
+    #[implements("FR-621-AC-31", "FR-640-AC-3")]
     fn selections(
         &self,
         package: &pkg::CheckedPackage,
         locator: &ClockLocator,
         used: &mut BTreeSet<(bool, String)>,
+        missing: MissingSelections,
     ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
         if let Some(name) = self
             .members
@@ -333,6 +377,9 @@ impl RequestClocks {
                 );
                 let Some(clock) = self.get_for_source(&declaration.source, declaration.clock)
                 else {
+                    if matches!(missing, MissingSelections::Defer) {
+                        continue;
+                    }
                     return Err(emit_refusal(
                         ClockSelectionRefusal {
                             cause: ClockSelectionCause::MissingClockSelection,
@@ -495,7 +542,7 @@ fn declarations(package: &pkg::CheckedPackage) -> Vec<Declaration<'_>> {
                     .parameters()
                     .iter()
                     .filter(|parameter| parameter.alias == quantifier.alias)
-                    .map(|parameter| subject_authority(parameter.population.object().original()))
+                    .map(|parameter| subject_authority(parameter.object.original()))
                     .collect::<Vec<_>>();
                 types.sort();
                 types.dedup();
@@ -708,7 +755,7 @@ fn model_configuration(
 /// read (of another kind) is the declaration's kind mismatch.
 pub(crate) fn check_clock_refusal(
     clocks: &RequestClocks,
-    refusal: &fsl_semantics::check::CheckRefusal,
+    refusal: &fsl_semantics::check::SemanticCheckRefusal,
     regions: &fsl_semantics::check::DeclarationRegions,
 ) -> Option<Box<CompileRefusal>> {
     use fsl_semantics::check::{CheckCause, ClockSelectionFault, TemporalCause};

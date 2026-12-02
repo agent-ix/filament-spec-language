@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 //! ADR-025 §10's store-buffering model as a fixture: the `test/litmus`
 //! domain package, a population `cells` of `Cell` (fields `id`, `v` and `w`,
 //! each `Int[0, 3]`) with operations `set` (`v`), `add` (`v`) and `both`
@@ -341,10 +345,12 @@ pub(crate) fn package(body: &str) -> CheckedPackage {
 /// while preserving temporal profiles and the alias's profile kind. This
 /// models the FR-368 no-profile route case without changing the source vector.
 pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document();
     let text = unit_text_with(PROTOCOL_PROFILE, body);
     let packages = package_input([document.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "litmus"),
         "litmus.native",
         text.as_bytes(),
@@ -364,7 +370,7 @@ pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedP
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .expect("the operation clauses parse");
     let mut declarations = PackageDeclarations::assemble(
@@ -377,7 +383,7 @@ pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedP
     .expect("the unit assembles");
     declarations
         .profile_selections
-        .retain(|selection| selection.alias != "pp");
+        .retain(|selection| selection.selection.alias != "pp");
     declarations.protocol_profile = None;
     let graph = declarations
         .with_unwritten_refinements()
@@ -479,7 +485,9 @@ fn package_with_provisions(
     internals: Option<serde_json::Value>,
     mode: CheckMode,
 ) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "litmus"),
         "litmus.native",
         text.as_bytes(),
@@ -499,7 +507,7 @@ fn package_with_provisions(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .expect("the operation clauses parse");
     let declarations = PackageDeclarations::assemble(

@@ -28,12 +28,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+use filament_checked::model::temporal::{
+    Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
+};
 use filament_exact::{Charge, ChargePoint, Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_semantics::check::{
-    Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
-};
 
 use super::input::TemporalTrace;
 use super::letters::{AtomReading, CaptureReading, LetterStop, TemporalLetters, UndefinedCause};
@@ -109,6 +109,7 @@ impl Tri {
 /// Why evaluation stopped before a value.
 pub(super) enum Stop {
     Incomplete(Incomplete),
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// A condition the clause reads was refused at this position.
     ConditionRefused(TemporalPosition),
     WindowLimit(WindowLimitReached),
@@ -120,6 +121,7 @@ impl From<LetterStop> for Stop {
     fn from(stop: LetterStop) -> Self {
         match stop {
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
+            LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::WindowLimit(limit) => Self::WindowLimit(limit),
             LetterStop::Window(refusal) => Self::Window(refusal),
             LetterStop::Fault(fault) => Self::Fault(fault),
@@ -399,6 +401,8 @@ pub struct DecisiveAtom {
 pub enum DecisiveStop {
     /// The descent's visits exhausted the run's meter.
     Incomplete(Incomplete),
+    /// The atom returned a semantic family incomplete result.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// The descent broke an evaluator invariant.
     Fault(InternalFault),
 }
@@ -493,6 +497,7 @@ fn run_goal<L: TemporalLetters>(
     match evaluation {
         Ok(outcome) => Ok(outcome),
         Err(Stop::Incomplete(incomplete)) => Ok(TemporalOutcome::Incomplete(incomplete)),
+        Err(Stop::FamilyIncomplete(cause)) => Ok(TemporalOutcome::FamilyIncomplete(cause)),
         Err(Stop::ConditionRefused(at)) => Err(TemporalRefusal::ConditionRefused { at }),
         Err(Stop::WindowLimit(limit)) => Ok(TemporalOutcome::WindowLimitReached(limit)),
         Err(Stop::Window(refusal)) => Err(TemporalRefusal::Window(refusal)),
@@ -1179,6 +1184,7 @@ impl<'a> Evaluator<'a> {
     fn descend(&mut self, at: i128) -> DecisiveSearch {
         self.descend_from(at).map_err(|stop| match stop {
             Stop::Incomplete(incomplete) => DecisiveStop::Incomplete(incomplete),
+            Stop::FamilyIncomplete(cause) => DecisiveStop::FamilyIncomplete(cause),
             Stop::Fault(internal) => DecisiveStop::Fault(internal),
             Stop::ConditionRefused(_) | Stop::WindowLimit(_) | Stop::Window(_) => {
                 DecisiveStop::Fault(fault("decisive-descent-reads-no-letter"))

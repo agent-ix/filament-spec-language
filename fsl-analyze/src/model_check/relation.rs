@@ -5,6 +5,7 @@
 
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
@@ -21,9 +22,11 @@ use fsl_semantics::check::CheckedModelRelation;
 use std::collections::BTreeMap;
 
 use super::check::{not_simulated, ModelCheckRefusal, BOUND_POSITIONS};
-use super::graph::{retain, RetainedEdge, RetainedGraph};
+use super::graph::{
+    retain, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
+};
 
-type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFinding>;
+type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFinding, Vec<u8>>;
 
 /// Model expansion with result-aware transition identities for relation checks.
 struct RelationSystem<'s, 'a> {
@@ -55,6 +58,29 @@ impl TransitionSystem for RelationSystem<'_, '_> {
     }
 }
 
+impl RetainedTransitionSystem for RelationSystem<'_, '_> {
+    type Reconstruction = Vec<u8>;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        quire_canonical::to_vec(
+            &self.system.key(state),
+            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+        )
+    }
+
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        self.system
+            .restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
+            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+    }
+}
+
 /// Inputs to EN-1's explicit-state model-relation checker (FR-179).
 pub struct ModelRelationCheckRequest<'a> {
     /// The checked relation.
@@ -65,6 +91,10 @@ pub struct ModelRelationCheckRequest<'a> {
     pub subjects: Vec<ModelSubject<'a>>,
     /// FR-126's graph budgets and FR-184's relation tuple budget.
     pub limits: fsl_replay::ModelCheckLimits,
+    /// Opt-in inexact identity for each subject search (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// Optional per-subject breadth-first search horizon.
     pub max_depth: Option<usize>,
     /// The S6a budget for each relation-body evaluation.
@@ -81,6 +111,10 @@ pub struct ModelRelationInput<'a> {
     pub subjects: Vec<ModelSubject<'a>>,
     /// Graph and tuple budgets.
     pub limits: fsl_replay::ModelCheckLimits,
+    /// Opt-in inexact identity for each subject search (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// Optional per-subject breadth-first search horizon.
     pub max_depth: Option<usize>,
     /// A fresh S6a budget for each body evaluation.
@@ -186,6 +220,8 @@ pub fn check_model_relation(
         .map_err(ModelRelationRefusal::Fault)?;
     check_model_relation_input(
         ModelRelationInput {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             evaluator: request.package,
             subjects: request.subjects,
@@ -249,18 +285,19 @@ pub fn check_model_relation_input(
             system: &system,
             cancel,
         };
-        let graph = retain(
-            &relation_system,
-            request.limits.limits,
-            fsl_foundation::IdentityLimits::default(),
-            request.max_depth,
-            || cancel.poll() && cancel.cause().is_some(),
-        )
-        .map_err(|error| {
-            ModelRelationRefusal::Model(
-                error.model_refusal(fsl_foundation::IdentityLimits::default()),
+        let graph =
+            retain(
+                &relation_system,
+                request.limits.limits,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                request.max_depth,
+                || cancel.poll() && cancel.cause().is_some(),
             )
-        })?;
+            .map_err(|error| {
+                ModelRelationRefusal::Model(error.model_refusal(
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ))
+            })?;
         stats.states = stats
             .states
             .saturating_add(u64::try_from(graph.graph.states().len()).unwrap_or(u64::MAX));
@@ -343,7 +380,12 @@ pub fn check_model_relation_input(
                 .iter()
                 .enumerate()
                 .filter_map(|(index, edge)| {
-                    (edge.transition.transition.operation() == operation.as_str()).then_some(index)
+                    graph
+                        .transition(edge)
+                        .is_some_and(|transition| {
+                            transition.transition.operation() == operation.as_str()
+                        })
+                        .then_some(index)
                 })
                 .collect()
         })
@@ -387,12 +429,16 @@ pub fn check_model_relation_input(
             .enumerate()
             .map(|(index, edge)| {
                 let subject_index = execution_subjects[index];
+                let system = RelationSystem {
+                    system: &systems[subject_index],
+                    cancel,
+                };
                 graphs[subject_index]
-                    .state(edge.source)
-                    .ok_or_else(|| InternalFault::new("S6a", "relation-pre-state-exists"))
+                    .state_at(&system, edge.source)
+                    .map_err(|_| InternalFault::new("S6a", "relation-pre-state-replays"))
                     .and_then(|state| {
                         systems[subject_index]
-                            .observe(state.state.state())
+                            .observe(state.state())
                             .map_err(|_| InternalFault::new("S6a", "relation-pre-state-observes"))
                     })
             })
@@ -403,12 +449,16 @@ pub fn check_model_relation_input(
             .enumerate()
             .map(|(index, edge)| {
                 let subject_index = execution_subjects[index];
+                let system = RelationSystem {
+                    system: &systems[subject_index],
+                    cancel,
+                };
                 graphs[subject_index]
-                    .state(edge.target)
-                    .ok_or_else(|| InternalFault::new("S6a", "relation-post-state-exists"))
+                    .state_at(&system, edge.target)
+                    .map_err(|_| InternalFault::new("S6a", "relation-post-state-replays"))
                     .and_then(|state| {
                         systems[subject_index]
-                            .observe(state.state.state())
+                            .observe(state.state())
                             .map_err(|_| InternalFault::new("S6a", "relation-post-state-observes"))
                     })
             })
@@ -424,12 +474,36 @@ pub fn check_model_relation_input(
             .collect();
         let transitions: Vec<&ModelTransition> = chosen
             .iter()
-            .map(|edge| &edge.transition.transition)
-            .collect();
+            .enumerate()
+            .map(|(index, edge)| {
+                let graph = &graphs[execution_subjects[index]];
+                graph
+                    .transition(edge)
+                    .map(|transition| &transition.transition)
+                    .ok_or_else(|| {
+                        ModelRelationRefusal::Fault(InternalFault::new(
+                            "EN-1",
+                            "relation-edge-transition",
+                        ))
+                    })
+            })
+            .collect::<Result<_, _>>()?;
         let results: Vec<Option<&str>> = chosen
             .iter()
-            .map(|edge| edge.transition.result.as_deref())
-            .collect();
+            .enumerate()
+            .map(|(index, edge)| {
+                let graph = &graphs[execution_subjects[index]];
+                graph
+                    .transition(edge)
+                    .map(|transition| transition.result.as_deref())
+                    .ok_or_else(|| {
+                        ModelRelationRefusal::Fault(InternalFault::new(
+                            "EN-1",
+                            "relation-edge-transition",
+                        ))
+                    })
+            })
+            .collect::<Result<_, _>>()?;
         stats.relation_tuples = stats.relation_tuples.checked_add(1).ok_or_else(|| {
             ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-count-fits"))
         })?;
@@ -482,7 +556,15 @@ pub fn check_model_relation_input(
                     .map(|(index, edge)| {
                         graphs[execution_subjects[index]]
                             .state(edge.target)
-                            .map(|state| StateKey::from_canonical_bytes(state.key.clone()))
+                            .map(|state| {
+                                StateKey::from_canonical_bytes(
+                                    state
+                                        .key
+                                        .as_ref()
+                                        .expect("relation retains exact keys")
+                                        .clone(),
+                                )
+                            })
                             .ok_or_else(|| {
                                 InternalFault::new("S6a", "relation-undefined-state-exists")
                             })
@@ -584,13 +666,22 @@ fn trace_to_edge(
             let steps = path
                 .into_iter()
                 .map(|edge| {
-                    results.push(edge.transition.result.clone());
+                    let transition = graph
+                        .transition(&edge)
+                        .ok_or_else(|| InternalFault::new("S6a", "relation-edge-transition"))?;
+                    results.push(transition.result.clone());
                     graph
                         .state(edge.target)
                         .map(|target| {
                             HyperStep::Model(ModelStep {
-                                transition: edge.transition.transition,
-                                post_state: StateKey::from_canonical_bytes(target.key.clone()),
+                                transition: transition.transition.clone(),
+                                post_state: StateKey::from_canonical_bytes(
+                                    target
+                                        .key
+                                        .as_ref()
+                                        .expect("relation retains exact keys")
+                                        .clone(),
+                                ),
                                 delay: None,
                             })
                         })
@@ -639,7 +730,15 @@ fn certificate(
         let mut states: Vec<_> = graph
             .states()
             .iter()
-            .map(|state| StateKey::from_canonical_bytes(state.key.clone()))
+            .map(|state| {
+                StateKey::from_canonical_bytes(
+                    state
+                        .key
+                        .as_ref()
+                        .expect("relation retains exact keys")
+                        .clone(),
+                )
+            })
             .collect();
         states.sort();
         let mut executions = Vec::new();
@@ -656,12 +755,30 @@ fn certificate(
             let transitions = graph
                 .edges()
                 .iter()
-                .filter(|edge| edge.transition.transition.operation() == operation)
+                .filter(|edge| {
+                    graph
+                        .transition(edge)
+                        .is_some_and(|transition| transition.transition.operation() == operation)
+                })
                 .map(|edge| {
+                    let transition = graph.transition(edge).ok_or_else(|| {
+                        ModelRelationRefusal::Fault(InternalFault::new(
+                            "EN-1",
+                            "relation-edge-transition",
+                        ))
+                    })?;
                     let state_key = |id| {
                         graph
                             .state(id)
-                            .map(|state| StateKey::from_canonical_bytes(state.key.clone()))
+                            .map(|state| {
+                                StateKey::from_canonical_bytes(
+                                    state
+                                        .key
+                                        .as_ref()
+                                        .expect("relation retains exact keys")
+                                        .clone(),
+                                )
+                            })
                             .ok_or_else(|| {
                                 ModelRelationRefusal::Fault(InternalFault::new(
                                     "EN-1",
@@ -671,9 +788,9 @@ fn certificate(
                     };
                     Ok(fsl_replay::HyperTransitionEdge {
                         pre_state: state_key(edge.source)?,
-                        transition: edge.transition.transition.clone(),
+                        transition: transition.transition.clone(),
                         post_state: state_key(edge.target)?,
-                        result: edge.transition.result.clone(),
+                        result: transition.result.clone(),
                     })
                 })
                 .collect::<Result<Vec<_>, ModelRelationRefusal>>()?;

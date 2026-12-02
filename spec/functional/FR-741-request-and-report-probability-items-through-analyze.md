@@ -37,6 +37,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-740
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-413
+    type: depends_on
   - target: ix://agent-ix/filament-specification/FR-641
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-331
@@ -127,7 +129,9 @@ contract, this requirement is.
   every scheduler it carries the witness scheduler. An undefined evaluation
   refutes with FR-202's `Undefined` evidence in FSpec FR-413's
   `undefined-path` spelling, and the record's cause
-  equals its `undefined`. An undefined read of an on-each claim's guard or target is not yet built (FR-875 "Unbuilt on-each settlements (current)"). A refuted `on each`
+  equals its `undefined`. An undefined read of an in-profile on-each claim's
+  guard or target settles `refuted` with this same undefined-path evidence;
+  its `counterexample.instance` names the failing instance (FR-875). A refuted `on each`
   claim's counterexample names the failing instance in its binding's
   `instance` member: the first failing instance in key order (FR-875).
 - `entries`, for exact evidence: FR-203's `ExactEntry` per initial state and
@@ -170,13 +174,11 @@ bindings, each with its own test row or entry.
   cancellation or deadline cause and reports what it reached.
 - **Reproducibility.** Two runs of one request with one seed SHALL give equal
   item results, whatever `workers` is (FR-191).
-- **Native model execution (current).** The native model probability route
-  executes serially today, without a worker pool. It retains and reports
-  the request's `workers` value but does not forward it to the model
-  sampler; it does not coerce the input to 1. Serial execution follows
-  [FR-191](FR-191-bound-and-reproduce-a-statistical-run.md)'s logical
-  admission order directly. Equal results for requested worker counts do
-  not establish multiworker execution on this route.
+- **Native model execution.** The native model probability route forwards
+  the requested worker count to owned per-worker model and evaluator
+  instances. It admits candidate and clause charges in FR-191's cumulative
+  logical order and merges samples by trace index, so changing worker count
+  does not change the result or the first unpaid charge.
 - **Refusals.** A claim `under every scheduler`, an exact-only form, or a
   claim with no confidence parameters given `statistical` evidence settles
   `unsupported` with `every-scheduler`, `exact-only-form` or
@@ -195,6 +197,7 @@ bindings, each with its own test row or entry.
 | FR-741-AC-4 | `probability >= 0.99 [eventually holds(p.done)]` under the infinite-trace profile with `statistical` evidence settles `unsupported` `exact-only-form` with no sample drawn; a `mean of` claim requested with the method `sprt` settles `invalid-request` `not-statistical`; a bounded claim requested with Okamoto and `statistical.max_samples` 10, below its required `N`, settles `incomplete` before sampling, naming `statistical.max_samples`, required N and configured value 10, with zero samples and draws. | Test (TC-2066) |
 | FR-741-AC-5 | Through `fsl analyze` over the `Link` model under `Even`, with a start snapshot holding `m` undelivered and `n` delivered, FR-875's claim `E` at `rational(9, 10)` settles `proved` with a `certificate` of kind `conditional`, mode `ratio`, whose numerator is `391/400` and denominator 1 at `m`'s initial key, `n`'s confirmed vacuous, and whose `document` `fsl-probability-check` accepts in a separate process; at `rational(99, 100)` it settles `refuted` with a `counterexample` whose `instance` is `m`'s reference and whose `binding` is null. | Test (TC-3062) |
 | FR-741-AC-6 | For each engine, a source-model probability item requiring more than 1000000 cumulative candidate and clause work units under otherwise sufficient limits settles `incomplete`, `LimitReached{work_units, 1000000, accounting.work_units}` before the first unpaid charge, even though each expansion fits the local ceiling. Omitting the two limits and explicitly selecting their defaults through caller limits give equal item results. A caller accounting bound B is preserved and reported as B when reached; a local candidate denial instead reports `max_candidates`, its local bound and `expansion.max_candidates`. Neither stop carries truth or a measured decision. | Test |
+| FR-741-AC-7 | Each of these object references an analyze item or a plan synthesis run writes, other than the graph-evidence key that FR-628-AC-4 owns, is FSpec FR-181's typed reference `{"type": "reference", "universe", "object_type", "identity"}` with the universe a node id, the object type its effective declaration identity and the identity the lowercase hexadecimal of the key's UTF-8 bytes (FSpec FR-181-AC-21, FR-322), never the engine's text spelling: the `over` binding and the `on each` instance of a counterexample or an exact entry, the protocol subject's `over`, the receiver and reference arguments of a scheduled identity, the receiver, actor, reference arguments and send-record references of a step of a protocol subject's temporal counterexample (FSpec FR-433; FSpec FR-822's recommendation `receiver` and `actor` among them), and the receiver and reference arguments of a plan synthesis step. For `over (b: M::Base)` refuted at the key `m` whose admitted record is a `Msg`, the `over` binding validates against FSpec's `TypedValue` and its `identity` is `"6d"`; a protocol recommendation on the object `counter` writes the receiver identity `"636f756e746572"`. The steps of a protocol-analysis counterexample (FR-331 and FR-286 plays) are written in this form by FR-286-AC-41. | Test (TC-2066) |
 
 ## Dependencies
 

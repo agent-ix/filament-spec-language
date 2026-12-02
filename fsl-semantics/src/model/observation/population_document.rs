@@ -276,7 +276,9 @@ pub(super) fn map_references<T>(
             | Value::Enum(_)
             // A clock-place reference names no object to walk (FR-230-AC-71).
             | Value::ClockReference(_)
-            | Value::Population(_) => {}
+            | Value::Population(_)
+            // The unavailable marker has no ObjectReference payload.
+            | Value::UnavailableSequenceOccurrence => {}
         }
     }
     Ok(values)
@@ -290,7 +292,7 @@ fn unsupported_map() -> AdmissionFailure {
     refuse(admission_record(Code::UnsupportedConstruct, "not-yet-implemented").with("what", "map"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{
         from_admitted_map, Decimal, DecimalType, EffectiveId, Integer, MapType, NodeKey, ObjectId,

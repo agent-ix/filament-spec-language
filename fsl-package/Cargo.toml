@@ -61,6 +61,8 @@ thiserror = { version = "2.0.20", default-features = false, optional = true }
 
 [dev-dependencies]
 filament-specification = { workspace = true }
+# Passive stage attribution for the retained-object reader measurement.
+filament-contract-model = { workspace = true, features = ["test-support"] }
 # Observe actual thread-local allocations at denied row-adapter boundaries.
 allocation-counter = "0.8.1"
 # The S1 -> S2 -> S3 -> S4 round trip (FR-091) parses its unit with S1.
@@ -87,6 +89,8 @@ jsonschema = { version = "0.17.1", default-features = false, features = ["draft2
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+# `cfg(seam_probe)` is set only by `cargo xtask seam-probe` (FR-063).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)"] }
 
 [lints.clippy]
 all = "deny"

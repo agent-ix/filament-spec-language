@@ -27,6 +27,7 @@
 //! addition is checked for overflow.
 
 use filament_exact::{Integer, NonZeroInteger};
+use ix_trace_rs::implements;
 
 /// Seals [`Exact`]: only this module chooses the integers a zone may hold.
 mod sealed {
@@ -117,6 +118,123 @@ impl Exact for i64 {
 /// One encoded bound: `Some(2c)` is `(c, <)`, `Some(2c + 1)` is `(c, <=)`,
 /// `None` is `∞`.
 type Cell<W> = Option<W>;
+
+impl Zone<Integer> {
+    /// The existing bound decoding through reserved owner integer operations.
+    pub(crate) fn bound_with<E: From<crate::ReferenceCodecError>>(
+        &self,
+        i: usize,
+        j: usize,
+        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+        shape: impl Fn(ZoneError) -> E,
+    ) -> Result<Option<(Integer, bool)>, E> {
+        resources.resource_work(1)?;
+        self.check_clock(i).map_err(&shape)?;
+        self.check_clock(j).map_err(&shape)?;
+        let Some(encoded) = self.cell(i, j) else {
+            return Ok(None);
+        };
+        let is_strict = encoded.is_even();
+        let value = if is_strict {
+            resources.resource_half(encoded)?
+        } else {
+            let twice = resources.resource_add(encoded, &Integer::from(-1_i64))?;
+            resources.resource_half(&twice)?
+        };
+        Ok(Some((value, is_strict)))
+    }
+
+    /// The same encoded matrix and shortest-path closure as `from_matrix`,
+    /// with each integer helper and cell visit admitted by the original scope.
+    pub(crate) fn from_matrix_with<E: From<crate::ReferenceCodecError>>(
+        dim: usize,
+        bounds: Vec<Option<(Integer, bool)>>,
+        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+        shape: impl Fn(ZoneError) -> E,
+    ) -> Result<Self, E> {
+        let count = dim
+            .checked_mul(dim)
+            .ok_or_else(|| resources.resource_overflow())?;
+        if bounds.len() != count {
+            return Err(shape(ZoneError::MatrixShape {
+                cells: bounds.len(),
+                dim,
+            }));
+        }
+        let mut cells = resources.resource_vec(count)?;
+        for bound in bounds {
+            resources.resource_work(1)?;
+            cells.push(match bound {
+                None => None,
+                Some((value, strict)) => {
+                    let doubled = resources.resource_add(&value, &value)?;
+                    Some(if strict {
+                        doubled
+                    } else {
+                        resources.resource_add(&doubled, &Integer::one())?
+                    })
+                }
+            });
+        }
+        let mut zone = Self { dim, cells };
+        for k in 0..dim {
+            resources.resource_work(1)?;
+            let index = k * dim + k;
+            let tighter = match &zone.cells[index] {
+                None => true,
+                Some(bound) => resources.resource_compare(&Integer::one(), bound)?.is_lt(),
+            };
+            if tighter {
+                zone.cells[index] = Some(Integer::one());
+            }
+        }
+        for k in 0..dim {
+            for i in 0..dim {
+                for j in 0..dim {
+                    resources.resource_work(1)?;
+                    let via = match (zone.cell(i, k), zone.cell(k, j)) {
+                        (Some(left), Some(right)) => {
+                            let sum = resources.resource_add(left, right)?;
+                            Some(if !left.is_even() || !right.is_even() {
+                                resources.resource_add(&sum, &Integer::from(-1_i64))?
+                            } else {
+                                sum
+                            })
+                        }
+                        _ => None,
+                    };
+                    let tighter = match (&via, zone.cell(i, j)) {
+                        (Some(left), Some(right)) => {
+                            resources.resource_compare(left, right)?.is_lt()
+                        }
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+                    if tighter {
+                        zone.cells[i * dim + j] = via;
+                    }
+                }
+            }
+        }
+        let mut empty = false;
+        for k in 0..dim {
+            resources.resource_work(1)?;
+            if let Some(bound) = zone.cell(k, k) {
+                if resources.resource_compare(bound, &Integer::one())?.is_lt() {
+                    empty = true;
+                    break;
+                }
+            }
+        }
+        if empty {
+            for cell in &mut zone.cells {
+                resources.resource_work(1)?;
+                *cell = Some(Integer::zero());
+            }
+        }
+        Ok(zone)
+    }
+}
 
 /// A zone: a conjunction of `x_i - x_j ≺ c` over the reference clock and
 /// `dim - 1` clocks, as an encoded difference-bound matrix. Its order is an
@@ -411,8 +529,8 @@ impl<W: Exact> Zone<W> {
                 continue;
             }
             self.cells[i * self.dim] = None;
-            for j in 0..self.dim {
-                if !selected[j] {
+            for (j, is_selected) in selected.iter().enumerate() {
+                if !is_selected {
                     self.cells[i * self.dim + j] = None;
                 }
             }
@@ -474,6 +592,44 @@ impl<W: Exact> Zone<W> {
     /// canonical matrix is tighter than `(0, <=)`.
     pub fn is_empty(&self) -> bool {
         (0..self.dim).any(|k| tighter(self.cell(k, k), &zero_le()))
+    }
+
+    /// Close a nonempty strict cell topologically. An empty strict cell
+    /// contributes no boundary, even when relaxing its atoms would be nonempty.
+    /// The caller admits matrix storage before this operation.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    pub(crate) fn nonempty_closed_hull<E>(
+        &self,
+        mut charge: impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<Option<Self>, E> {
+        charge(1)?;
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let dim = u64::try_from(self.dim).unwrap_or(u64::MAX);
+        charge(
+            dim.saturating_mul(dim)
+                .saturating_mul(dim)
+                .saturating_add(dim.saturating_mul(dim)),
+        )?;
+        let mut result = Self {
+            dim: self.dim,
+            cells: self
+                .cells
+                .iter()
+                .map(|cell| {
+                    cell.as_ref().map(|bound| {
+                        if bound.even() {
+                            bound.plus(&W::of(1))
+                        } else {
+                            bound.clone()
+                        }
+                    })
+                })
+                .collect(),
+        };
+        result.close();
+        Ok(Some(result))
     }
 
     /// Canonical form by shortest-path closure; an empty zone takes the
@@ -1114,9 +1270,9 @@ impl<W: Exact> Zone<W> {
     /// this zone meets lies wholly in `target` (FR-418's coverage of a
     /// successor by its target node).
     ///
-    /// With [`TargetShape::Arbitrary`] the regions are walked one at a time
+    /// With `TargetShape::Arbitrary` the regions are walked one at a time
     /// and the walk stops at the first region `target` does not include.
-    /// With [`TargetShape::UnionOfRegions`] the caller states that `target`
+    /// With `TargetShape::UnionOfRegions` the caller states that `target`
     /// is a union of whole regions (the checker establishes it for a
     /// certificate node's zone), and the answer is the plain inclusion of
     /// `self` in `target`, with no region walked. Stating it of a target
@@ -1124,7 +1280,7 @@ impl<W: Exact> Zone<W> {
     /// not covered.
     ///
     /// `charge` is called once per elementary step, before it; when it
-    /// returns `false` the test stops with [`Coverage::Exhausted`], which
+    /// returns `false` the test stops with `Coverage::Exhausted`, which
     /// is never an acceptance. A work budget and a cancel flag both fit.
     ///
     /// # Errors
@@ -1248,6 +1404,37 @@ enum Narrow<W: Exact> {
     Cut(Cut<W>),
 }
 
+/// A level of the walk over the classes of the clocks: the clock it chooses,
+/// the cut so far and the places of the earlier clocks.
+struct ClockLevel<W: Exact> {
+    clock: usize,
+    cut: Cut<W>,
+    places: Vec<Place<W>>,
+    ceiling: W,
+    highest: Option<W>,
+    k: W,
+    step: ClockStep,
+}
+
+/// Which class of a clock a level tries next.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClockStep {
+    /// The clock at exactly `k`.
+    Whole,
+    /// Above the ceiling, else strictly between `k` and `k + 1`.
+    Next,
+    /// Move on to `k + 1`.
+    Advance,
+    /// The saturated class is the last; its result is the level's.
+    Finish,
+}
+
+/// A level just opened, or the walk's result when no clock is left to choose.
+enum Opened<W: Exact> {
+    Done(Flow),
+    Level(ClockLevel<W>),
+}
+
 /// The depth-first walk of the refined regions a zone meets: each clock's
 /// class, then the fractional order of the open clocks, then each diagonal's
 /// truth.
@@ -1274,34 +1461,16 @@ impl<W: Exact> Walker<'_, W> {
         })
     }
 
-    /// Continue into the clock classes from one class of `clock`.
-    fn class(
-        &mut self,
-        clock: usize,
-        narrowed: Narrow<W>,
-        places: &[Place<W>],
-        place: Place<W>,
-    ) -> Result<Flow, ZoneError> {
-        match narrowed {
-            Narrow::Empty => Ok(Flow::Continue),
-            Narrow::Spent => Ok(Flow::Exhausted),
-            Narrow::Cut(cut) => {
-                let mut places = places.to_vec();
-                places.push(place);
-                self.clock(clock + 1, cut, places)
-            }
-        }
-    }
-
-    /// Choose the class of `clock` and each later clock.
-    fn clock(
+    /// Open the level of `clock`: the walk's result at once when every clock
+    /// is chosen, or the level's frame.
+    fn open_clock(
         &mut self,
         clock: usize,
         cut: Cut<W>,
         places: Vec<Place<W>>,
-    ) -> Result<Flow, ZoneError> {
+    ) -> Result<Opened<W>, ZoneError> {
         if clock == self.dim {
-            return self.fractions(&places, cut);
+            return self.fractions(&places, cut).map(Opened::Done);
         }
         let ceiling = self.ceilings[clock - 1].clone();
         let meet = &cut.1;
@@ -1310,33 +1479,100 @@ impl<W: Exact> Walker<'_, W> {
             _ => W::of(0),
         };
         let highest = meet.bound(clock, 0)?.map(|(c, _)| c);
-        let mut k = if lowest < ceiling {
+        let k = if lowest < ceiling {
             lowest
         } else {
             ceiling.clone()
         };
+        Ok(Opened::Level(ClockLevel {
+            clock,
+            cut,
+            places,
+            ceiling,
+            highest,
+            k,
+            step: ClockStep::Whole,
+        }))
+    }
+
+    /// Choose the class of `clock` and each later clock, depth first on a
+    /// heap stack (FR-356-AC-5).
+    #[implements("FR-356-AC-5")]
+    fn clock(
+        &mut self,
+        clock: usize,
+        cut: Cut<W>,
+        places: Vec<Place<W>>,
+    ) -> Result<Flow, ZoneError> {
+        let mut stack: Vec<ClockLevel<W>> = Vec::new();
+        let mut result = match self.open_clock(clock, cut, places)? {
+            Opened::Done(flow) => Some(flow),
+            Opened::Level(level) => {
+                stack.push(level);
+                None
+            }
+        };
         loop {
-            let minus = k.negated();
-            let whole = self.narrow(&cut, &[(clock, 0, &k, false), (0, clock, &minus, false)])?;
-            match self.class(clock, whole, &places, Place::Whole)? {
-                Flow::Continue => {}
-                stopped => return Ok(stopped),
+            if let Some(flow) = result.take() {
+                let Some(level) = stack.last_mut() else {
+                    return Ok(flow);
+                };
+                if level.step == ClockStep::Finish || !matches!(flow, Flow::Continue) {
+                    stack.pop();
+                    result = Some(flow);
+                    continue;
+                }
             }
-            if k >= ceiling {
-                let below = ceiling.negated();
-                let above = self.narrow(&cut, &[(0, clock, &below, true)])?;
-                return self.class(clock, above, &places, Place::Saturated);
-            }
-            let upper = k.plus(&W::of(1));
-            let open = self.narrow(&cut, &[(0, clock, &minus, true), (clock, 0, &upper, true)])?;
-            match self.class(clock, open, &places, Place::Open(k.clone()))? {
-                Flow::Continue => {}
-                stopped => return Ok(stopped),
-            }
-            if highest.as_ref().is_some_and(|u| k >= *u) {
+            let Some(level) = stack.last_mut() else {
                 return Ok(Flow::Continue);
+            };
+            let clock = level.clock;
+            let minus = level.k.negated();
+            let (narrowed, place) = match level.step {
+                ClockStep::Whole => {
+                    level.step = ClockStep::Next;
+                    let bounds = [(clock, 0, &level.k, false), (0, clock, &minus, false)];
+                    (self.narrow(&level.cut, &bounds)?, Place::Whole)
+                }
+                ClockStep::Next if level.k >= level.ceiling => {
+                    level.step = ClockStep::Finish;
+                    let below = level.ceiling.negated();
+                    let bounds = [(0, clock, &below, true)];
+                    (self.narrow(&level.cut, &bounds)?, Place::Saturated)
+                }
+                ClockStep::Next => {
+                    level.step = ClockStep::Advance;
+                    let upper = level.k.plus(&W::of(1));
+                    let bounds = [(0, clock, &minus, true), (clock, 0, &upper, true)];
+                    (
+                        self.narrow(&level.cut, &bounds)?,
+                        Place::Open(level.k.clone()),
+                    )
+                }
+                ClockStep::Advance => {
+                    if level.highest.as_ref().is_some_and(|u| level.k >= *u) {
+                        stack.pop();
+                        result = Some(Flow::Continue);
+                    } else {
+                        level.k = level.k.plus(&W::of(1));
+                        level.step = ClockStep::Whole;
+                    }
+                    continue;
+                }
+                ClockStep::Finish => unreachable!("a finished level is popped with its result"),
+            };
+            match narrowed {
+                Narrow::Empty => result = Some(Flow::Continue),
+                Narrow::Spent => result = Some(Flow::Exhausted),
+                Narrow::Cut(cut) => {
+                    let mut places = level.places.clone();
+                    places.push(place);
+                    match self.open_clock(clock + 1, cut, places)? {
+                        Opened::Done(flow) => result = Some(flow),
+                        Opened::Level(next) => stack.push(next),
+                    }
+                }
             }
-            k = upper;
         }
     }
 
@@ -1360,59 +1596,167 @@ impl<W: Exact> Walker<'_, W> {
         self.pair(&pairs, cut)
     }
 
+    /// The order of the fractional parts of the clocks decided, then each
+    /// diagonal's truth: the choices of every pair and then of every
+    /// diagonal, depth first, on a heap stack (FR-356-AC-5).
+    #[implements("FR-356-AC-5")]
     fn pair(&mut self, pairs: &[(usize, usize, W)], cut: Cut<W>) -> Result<Flow, ZoneError> {
-        let Some(((a, b, gap), rest)) = pairs.split_first() else {
-            return self.diagonal(0, cut);
-        };
-        let minus = gap.negated();
-        let orders: [&[(usize, usize, &W, bool)]; 3] = [
-            &[(*a, *b, gap, true)],
-            &[(*a, *b, gap, false), (*b, *a, &minus, false)],
-            &[(*b, *a, &minus, true)],
-        ];
-        for bounds in orders {
-            match self.narrow(&cut, bounds)? {
-                Narrow::Empty => {}
-                Narrow::Spent => return Ok(Flow::Exhausted),
-                Narrow::Cut(next) => match self.pair(rest, next)? {
-                    Flow::Continue => {}
-                    stopped => return Ok(stopped),
-                },
-            }
-        }
-        Ok(Flow::Continue)
+        self.choices(pairs, 0, cut)
     }
 
-    fn diagonal(&mut self, index: usize, cut: Cut<W>) -> Result<Flow, ZoneError> {
-        let Some(predicate) = self.diagonals.get(index) else {
-            return Ok(if (self.visit)(&cut.0)? {
-                Flow::Continue
+    /// Decide `pairs` and then the diagonals from `start` on, counting the
+    /// pairs and diagonals as one run of levels.
+    fn choices(
+        &mut self,
+        pairs: &[(usize, usize, W)],
+        start: usize,
+        cut: Cut<W>,
+    ) -> Result<Flow, ZoneError> {
+        /// A level's cut and how many of its choices were taken.
+        struct Level<W: Exact> {
+            index: usize,
+            cut: Cut<W>,
+            taken: usize,
+        }
+        let diagonals = self.diagonals;
+        let total = pairs.len() + diagonals.len();
+        let mut stack: Vec<Level<W>> = Vec::new();
+        let mut entering = Some((start, cut));
+        loop {
+            if let Some((index, cut)) = entering.take() {
+                if index >= total {
+                    if !(self.visit)(&cut.0)? {
+                        return Ok(Flow::Stop);
+                    }
+                } else {
+                    stack.push(Level {
+                        index,
+                        cut,
+                        taken: 0,
+                    });
+                }
+            }
+            let Some(level) = stack.last_mut() else {
+                return Ok(Flow::Continue);
+            };
+            let choice = level.taken;
+            let narrowed = if let Some((a, b, gap)) = pairs.get(level.index) {
+                let minus = gap.negated();
+                let bounds: &[(usize, usize, &W, bool)] = match choice {
+                    0 => &[(*a, *b, gap, true)],
+                    1 => &[(*a, *b, gap, false), (*b, *a, &minus, false)],
+                    2 => &[(*b, *a, &minus, true)],
+                    _ => {
+                        stack.pop();
+                        continue;
+                    }
+                };
+                level.taken += 1;
+                self.narrow(&level.cut, bounds)?
             } else {
-                Flow::Stop
-            });
-        };
-        let (l, r) = (predicate.left, predicate.right);
-        let (value, minus) = (&predicate.value, predicate.value.negated());
-        let truths: [&[(usize, usize, &W, bool)]; 2] = [
-            &[(l, r, value, predicate.strict)],
-            &[(r, l, &minus, !predicate.strict)],
-        ];
-        for bounds in truths {
-            match self.narrow(&cut, bounds)? {
+                let predicate = &diagonals[level.index - pairs.len()];
+                let (l, r) = (predicate.left, predicate.right);
+                let (value, minus) = (&predicate.value, predicate.value.negated());
+                let bounds: &[(usize, usize, &W, bool)] = match choice {
+                    0 => &[(l, r, value, predicate.strict)],
+                    1 => &[(r, l, &minus, !predicate.strict)],
+                    _ => {
+                        stack.pop();
+                        continue;
+                    }
+                };
+                level.taken += 1;
+                self.narrow(&level.cut, bounds)?
+            };
+            match narrowed {
                 Narrow::Empty => {}
                 Narrow::Spent => return Ok(Flow::Exhausted),
-                Narrow::Cut(next) => match self.diagonal(index + 1, next)? {
-                    Flow::Continue => {}
-                    stopped => return Ok(stopped),
-                },
+                Narrow::Cut(next) => entering = Some((level.index + 1, next)),
             }
         }
-        Ok(Flow::Continue)
     }
 }
 
 #[cfg(any(test, kani))]
 mod reference;
+
+// Append to the EXISTING independent Replay Zone owner, not a separate DBM.
+impl Zone<Integer> {
+    /// Produce an exact rational point in a nonempty integer DBM, retaining
+    /// every strict edge. Reducing each strict edge by 1/(dim+1) preserves
+    /// feasibility: a simple cycle has at most dim edges, and a positive
+    /// integral cycle has slack at least one. Existing closure computes the
+    /// resulting potentials; no second shortest-path kernel is introduced.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[cfg(test)]
+    pub(crate) fn strict_witness<E>(
+        &self,
+        mut charge: impl FnMut(u64) -> Result<(), E>,
+        mut scalar: impl FnMut(&Integer) -> Result<(), E>,
+    ) -> Result<Option<Vec<filament_exact::Rational>>, E> {
+        charge(1)?;
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let Some(divisor) = self
+            .dim
+            .checked_add(1)
+            .and_then(|value| u64::try_from(value).ok())
+        else {
+            return Ok(None);
+        };
+        let divisor = Integer::from(divisor);
+        scalar(&divisor)?;
+        let dim = u64::try_from(self.dim).unwrap_or(u64::MAX);
+        charge(
+            dim.saturating_mul(dim)
+                .saturating_mul(dim)
+                .saturating_add(dim.saturating_mul(dim)),
+        )?;
+        let mut cells = Vec::with_capacity(self.cells.len());
+        for cell in &self.cells {
+            cells.push(match cell {
+                None => None,
+                Some(encoded) => {
+                    let is_strict = encoded.even();
+                    let bound = if is_strict {
+                        encoded.halved()
+                    } else {
+                        encoded.minus(&Integer::from(1_u64)).halved()
+                    };
+                    let value = bound
+                        .mul(&divisor)
+                        .sub(&Integer::from(u64::from(is_strict)));
+                    scalar(&value)?;
+                    Some(non_strict(&value))
+                }
+            });
+        }
+        let mut interior = Self {
+            dim: self.dim,
+            cells,
+        };
+        interior.close();
+        if interior.is_empty() {
+            return Ok(None);
+        }
+        let mut values = Vec::with_capacity(self.dim);
+        for index in 0..self.dim {
+            // The canonical nonnegative zone always has a finite 0-index
+            // lower-bound row. Missing it cannot produce a witness.
+            let Some(Some(encoded)) = interior.cells.get(index) else {
+                return Ok(None);
+            };
+            let lower = encoded.minus(&Integer::from(1_u64)).halved().neg();
+            scalar(&lower)?;
+            let Ok(value) = filament_exact::Rational::new(lower, divisor.clone()) else {
+                return Ok(None);
+            };
+            values.push(value);
+        }
+        Ok(Some(values))
+    }
+}
 
 #[cfg(test)]
 mod tests;

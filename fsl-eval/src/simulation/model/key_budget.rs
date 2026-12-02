@@ -88,7 +88,7 @@ pub(super) trait KeyPolicy {
 }
 
 pub(super) struct KeyScope<'a> {
-    pub identity: fsl_foundation::IdentityLimits,
+    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
     pub budget: std::cell::RefCell<&'a mut dyn ModelKeyBudget>,
     pub cancel: &'a filament_exact::Cancel,
     pub refused: std::cell::RefCell<Option<ModelKeyError>>,

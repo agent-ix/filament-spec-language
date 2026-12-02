@@ -21,6 +21,7 @@ use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::{AccountingSetting, Setting, SettingLimits, SettingName};
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::{AccountingLimits, CallerLimits};
+use ix_trace_rs::implements;
 
 /// The command entry point a [`CommandLimits`] configures.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -224,6 +225,7 @@ const COMMON: &[Setting] = &[
     Setting::I2Diagnostics,
     Setting::I2WorkUnits,
     Setting::I2NativeJoinStorage,
+    Setting::I2ReadStorageBytes,
     Setting::DependencyLibraries,
     Setting::DependencyImportEdges,
     Setting::DependencySourceBytes,
@@ -239,7 +241,12 @@ const COMMON: &[Setting] = &[
 
 /// What `analyze` consumes beyond [`COMMON`]: the replay read bound and the
 /// package emission bound.
-const ANALYZE_ONLY: &[Setting] = &[Setting::ReplayInputBytes, Setting::EmitOutputBytes];
+const ANALYZE_ONLY: &[Setting] = &[
+    Setting::ReplayInputBytes,
+    Setting::EmitOutputBytes,
+    Setting::EmitUseLocationWorkUnits,
+    Setting::EmitUseLocationStorage,
+];
 
 /// What `monitor` consumes beyond [`COMMON`].
 const MONITOR_ONLY: &[Setting] = &[
@@ -251,11 +258,14 @@ const MONITOR_ONLY: &[Setting] = &[
     Setting::MonitorPreparationStorage,
 ];
 
-/// What `replay` executes beyond [`COMMON`]: population admission, library
-/// resolution, the reader bound and the three model-check bounds graph
+/// What `replay` executes beyond [`COMMON`]: the reader bound, the package
+/// emission bound of its recompile and the three model-check bounds graph
 /// replay consumes.
 const REPLAY_ONLY: &[Setting] = &[
     Setting::ReplayInputBytes,
+    Setting::EmitOutputBytes,
+    Setting::EmitUseLocationWorkUnits,
+    Setting::EmitUseLocationStorage,
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
@@ -334,6 +344,7 @@ impl CommandLimits {
 
     /// Whether the operation exposes the stage `setting`.
     #[must_use]
+    #[implements("FR-255-AC-24")]
     pub fn exposes(&self, setting: Setting) -> bool {
         COMMON.contains(&setting)
             || match self.operation {
@@ -343,7 +354,7 @@ impl CommandLimits {
                 LimitedOperation::Monitor => {
                     MONITOR_ONLY.contains(&setting)
                         || ENGINE_SETTINGS.contains(&setting)
-                        || setting == Setting::EmitOutputBytes
+                        || setting.is_emission_limit()
                 }
                 LimitedOperation::Replay => REPLAY_ONLY.contains(&setting),
             }
@@ -390,7 +401,7 @@ impl CommandLimits {
     ) -> Result<(), SettingUnavailable> {
         for setting in self.stage.keys() {
             if ENGINE_SETTINGS.contains(setting)
-                || *setting == Setting::EmitOutputBytes
+                || setting.is_emission_limit()
                 || (*setting == Setting::MonitorMaxActivations && !has_target)
             {
                 return Err(SettingUnavailable {
@@ -431,12 +442,14 @@ impl CommandLimits {
 
     /// The compile limits: the published defaults with each set stage
     /// setting.
+    #[implements("FR-255-AC-51")]
     #[must_use]
     pub fn spine(&self) -> SpineLimits {
         self.resolved().spine
     }
 
     /// `limits` with each set setting it carries replaced.
+    #[implements("FR-281-AC-26")]
     pub(super) fn apply_to_analyze(&self, limits: &mut AnalyzeLimits) {
         let mut caller = CallerLimits {
             accounting: AccountingLimits(limits.accounting),
@@ -445,16 +458,28 @@ impl CommandLimits {
             ..CallerLimits::default()
         };
         caller.spine.model = limits.normalization;
+        caller.spine.imports = limits.read;
         self.apply(&mut caller);
         limits.accounting = caller.accounting.0;
         limits.observation = caller.observation;
         limits.normalization = caller.spine.model;
         limits.replay = caller.replay;
-        if let Some(bound) = self.stage.get(&Setting::EmitOutputBytes) {
-            limits.emit = fsl_package::EmitLimits::new(*bound);
+        limits.read = caller.spine.imports;
+        for (setting, bound) in &self.stage {
+            if setting.is_emission_limit() {
+                limits.emit.set_bound(*setting, *bound);
+            }
         }
+        // The model-check clause-root read-back runs under the caller's
+        // `i2.*` bounds, carried beside `emit.output_bytes` (FR-255-AC-24).
+        limits.emit = limits.emit.with_read(limits.read);
         for (setting, bound) in &self.stage {
             limits.engines.set(*setting, *bound);
+            match setting {
+                Setting::ExpansionMaxCandidates => limits.expansion.max_candidates = *bound,
+                Setting::SimulationMaxSteps => limits.simulation.max_steps = *bound,
+                _ => {}
+            }
         }
     }
 
@@ -516,6 +541,7 @@ impl CommandLimits {
 }
 
 impl SettingLimits for CommandLimits {
+    #[implements("FR-255-AC-49")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         let mut bounds: Vec<_> = self
             .resolved()
@@ -527,6 +553,19 @@ impl SettingLimits for CommandLimits {
                         || self.stage.contains_key(&Setting::MonitorMaxActivations))
             })
             .collect();
+        // `expansion.max_candidates` has no value until set, so the listing
+        // names it at its published default, in one place either way.
+        bounds.retain(|(setting, _)| *setting != Setting::ExpansionMaxCandidates);
+        let candidates = self
+            .stage
+            .get(&Setting::ExpansionMaxCandidates)
+            .copied()
+            .or_else(|| Setting::ExpansionMaxCandidates.default_bound());
+        if self.exposes(Setting::ExpansionMaxCandidates) {
+            if let Some(bound) = candidates {
+                bounds.push((Setting::ExpansionMaxCandidates, bound));
+            }
+        }
         if self.operation == LimitedOperation::Monitor {
             let monitor = self.monitor_limits();
             bounds.extend([
@@ -597,6 +636,7 @@ mod tests {
         "i2.diagnostics",
         "i2.work_units",
         "i2.native_join_storage",
+        "i2.read_storage_bytes",
         "dependency.libraries",
         "dependency.import_edges",
         "dependency.source_bytes",
@@ -621,12 +661,9 @@ mod tests {
     }
 
     /// The engine settings `analyze` accepts, and `monitor` beside routed items.
-    /// `expansion.max_candidates` is required of the caller, so no bound is
-    /// reported until it is set.
     fn engine_names() -> Vec<&'static str> {
         ENGINE_SETTINGS
             .iter()
-            .filter(|setting| **setting != Setting::ExpansionMaxCandidates)
             .map(|setting| setting.name())
             .collect()
     }
@@ -651,25 +688,23 @@ mod tests {
         let mut analyze = vec!["replay.input_bytes", "emit.output_bytes"];
         analyze.extend(engine_names());
         assert_eq!(names(&CommandLimits::analyze()), expected(&analyze));
-        assert_eq!(
-            names(&monitor()),
-            {
-                let mut monitor = vec![
-                    "monitor.max_window_values",
-                    "monitor.retained_positions",
-                    "monitor.retained_identities",
-                    "monitor.preparation_work_units",
-                    "monitor.preparation_storage",
-                    "emit.output_bytes",
-                ];
-                monitor.extend(engine_names());
-                expected(&monitor)
-            }
-        );
+        assert_eq!(names(&monitor()), {
+            let mut monitor = vec![
+                "monitor.max_window_values",
+                "monitor.retained_positions",
+                "monitor.retained_identities",
+                "monitor.preparation_work_units",
+                "monitor.preparation_storage",
+                "emit.output_bytes",
+            ];
+            monitor.extend(engine_names());
+            expected(&monitor)
+        });
         assert_eq!(
             names(&CommandLimits::replay()),
             expected(&[
                 "replay.input_bytes",
+                "emit.output_bytes",
                 "model_check.max_states",
                 "model_check.max_transitions",
                 "model_check.max_automaton_states",
@@ -677,8 +712,84 @@ mod tests {
         );
     }
 
+    /// FR-255-AC-24: the `replay` command takes exactly the stage settings a
+    /// replay request's `stage_limits` takes, and `replay.input_bytes`, which
+    /// reaches the reader and is no request member.
+    #[trace("TC-721", "FR-255-AC-24")]
+    #[test]
+    fn the_replay_command_and_request_take_the_same_stage_settings() {
+        let replay = CommandLimits::replay();
+        for &setting in Setting::ALL {
+            let on_request = fsl_replay::StageLimits::default()
+                .with_named(setting.name(), 1)
+                .is_ok();
+            assert_eq!(
+                replay.exposes(setting),
+                on_request || setting == Setting::ReplayInputBytes,
+                "{setting}"
+            );
+        }
+    }
+
+    /// FR-281-AC-26: a caller's candidate bound replaces that one limit of
+    /// the analysis, and reaches the items that read an engine bound.
+    #[trace("FR-281-AC-26")]
+    #[test]
+    fn a_caller_candidate_bound_replaces_that_one_analysis_limit() {
+        use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
+
+        let published = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut limits = published;
+        let mut caller = CommandLimits::analyze();
+        caller
+            .set(SettingName::Stage(Setting::ExpansionMaxCandidates), 7)
+            .expect("analyze takes the setting");
+        caller.apply_to_analyze(&mut limits);
+        assert_eq!(limits.expansion.max_candidates, 7);
+        assert_eq!(limits.engines.get(Setting::ExpansionMaxCandidates), Some(7));
+        assert_eq!(limits.simulation, published.simulation);
+        assert_eq!(limits.position_limit, published.position_limit);
+        assert_eq!(limits.accounting, published.accounting);
+    }
+
+    /// FR-255-AC-49: `analyze` and `monitor` list `expansion.max_candidates`,
+    /// and take every engine bound an item reads.
+    #[trace("TC-721", "FR-255-AC-49")]
+    #[test]
+    fn analyze_lists_every_engine_setting_it_accepts() {
+        for limits in [CommandLimits::analyze(), monitor()] {
+            let listed = names(&limits);
+            for name in [
+                "expansion.max_candidates",
+                "model_check.max_states",
+                "model_check.max_transitions",
+                "model_check.max_automaton_states",
+                "model_check.witness_samples",
+                "model_check.max_walk_steps",
+                "model_check.max_witness_set",
+                "model_check.max_relation_tuples",
+                "model_check.max_live_instances",
+                "model_check.max_store_buffer",
+                "model_check.max_messages",
+                "hybrid.max_solver_steps",
+                "hybrid.max_solver_time",
+                "certificate_check.max_certificate_edges",
+                "certificate_check.max_certificate_bytes",
+                "certificate_check.max_working_bytes",
+                "smt_encoding.max_constants",
+                "smt_encoding.max_applications",
+                "smt_encoding.max_monitor_atoms",
+                "smt_encoding.max_monitor_states",
+                "smt_encoding.max_candidates",
+                "smt_encoding.max_script_bytes",
+            ] {
+                assert!(listed.contains(&name), "{name}");
+            }
+        }
+    }
+
     /// TC-721 step 11, for the settings exposed today: each accepted setting changes only its own bound.
-    #[trace("TC-721")]
+    #[trace("TC-721", "FR-255-AC-16", "FR-255-AC-51")]
     #[test]
     fn each_accepted_setting_changes_only_its_bound() {
         for fresh in [CommandLimits::analyze(), monitor(), CommandLimits::replay()] {
@@ -692,6 +803,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[trace("TC-721", "FR-255-AC-51")]
+    #[test]
+    fn strict_read_storage_setting_reaches_spine_limits() {
+        let mut limits = CommandLimits::analyze();
+        assert!(limits.set_bound(Setting::I2ReadStorageBytes, 0));
+
+        let spine = limits.spine();
+        let default_storage = SpineLimits::default().imports.storage;
+        assert_eq!(spine.imports.read_storage_bytes, 0);
+        assert_eq!(spine.imports.storage, default_storage);
     }
 
     /// TC-721 step 11, for the settings exposed today: a recognized setting the operation does not execute is

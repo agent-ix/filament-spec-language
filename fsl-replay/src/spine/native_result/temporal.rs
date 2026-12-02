@@ -6,15 +6,20 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use serde_json::value::RawValue;
+use serde_json::Value;
 
-use super::{
-    Basis, CallLocationRead, CallLocationWire, Category, DeclarationKeyRead, DispositionRead,
-    DocumentRefRead, DocumentRefWire, NativeRunReadError, NativeRunResultError, Outcome,
-    OutcomeRead, Stage,
+use super::wire::{
+    present, CallLocation, Category, DeclarationKeyWire, Disposition, DocumentRefWire, Outcome,
+    Stage,
 };
-use crate::model_check::counterexample::{ObservedTemporalCounterexample, ObservedTemporalKind};
+use super::{NativeRunReadError, NativeRunResultError};
+use crate::limits::AccountingLimits;
+use crate::model_check::counterexample::{
+    CounterexampleKind, ObservedTemporalCounterexample, ObservedTemporalKind, UndefinedLocus,
+};
+use crate::model_check::limits::ModelCheckLimit;
+use crate::proof_result::SettlementBasis;
 use crate::result::CauseCodecError;
 use crate::spine::{
     ContradictedDimension, ObservedPosition, ProgressClosure, ProgressCompleteness,
@@ -24,18 +29,14 @@ use crate::spine::{
 };
 use fsl_eval::temporal::ObservedLocus;
 use fsl_eval::temporal::TemporalOutcome;
+use ix_trace_rs::implements;
 
 mod model_read;
-pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead, StateRead};
+use crate::shared_wire::StateLocus;
+pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead, StepTag};
 
 /// The largest integer RFC 8785 serializes exactly (FSpec's `Count` bound).
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
-
-fn optional_counterexample<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<CounterexampleRead>, D::Error> {
-    fsl_foundation::serde_object::from_object(decoder).map(Some)
-}
 
 /// The incomplete limit a window aggregate reports (FR-194).
 pub(crate) const MAX_WINDOW_VALUES: &str = "max_window_values";
@@ -56,7 +57,7 @@ const RETAINED_IDENTITIES_SETTING: &str = "monitor.retained_identities";
 
 /// The undefined cause an FR-100 `reason` names: a kernel reason, or a
 /// family reason with the empty payload (the outcome carries no `fields`).
-fn undefined_cause(reason: &str) -> Option<TemporalUndefinedCause> {
+pub(crate) fn undefined_cause(reason: &str) -> Option<TemporalUndefinedCause> {
     use filament_exact::Undefined;
     use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
     let kernel = [
@@ -125,9 +126,18 @@ pub(crate) enum TemporalWire {
         constraint: Box<RawValue>,
     },
     Incomplete,
+    /// A family semantic-incomplete cause, distinct from meter exhaustion.
+    FamilyIncomplete {
+        code: String,
+        cause: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fields: Option<std::collections::BTreeMap<String, String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        occurrence_index: Option<usize>,
+    },
     ActivationIncomplete {
         position: u64,
-        guard: CallLocationWire,
+        guard: CallLocation,
     },
     WindowLimitReached {
         limit: &'static str,
@@ -144,6 +154,10 @@ pub(crate) enum TemporalWire {
         clock: String,
         retained: ProgressValueWire,
         asserted: ProgressValueWire,
+    },
+    /// A refused `holds` condition, located at its trace position.
+    ConditionRefused {
+        position: u64,
     },
     TraceRefused {
         variant: &'static str,
@@ -200,7 +214,7 @@ pub(super) enum CounterexampleWire {
 #[derive(Serialize)]
 pub(super) struct ObservedCounterexampleWire {
     trace: &'static str,
-    kind: CounterexampleKindWire,
+    kind: CounterexampleKindRead,
     initial_state: (),
     prefix: Vec<StepWire>,
     #[serde(rename = "loop")]
@@ -210,42 +224,6 @@ pub(super) struct ObservedCounterexampleWire {
     interval: Option<IntervalWire>,
     trace_position: u64,
 }
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum CounterexampleKindWire {
-    Formula(&'static str),
-    Undefined(EnvelopeWire),
-}
-
-#[derive(Serialize)]
-struct EnvelopeWire {
-    #[serde(rename = "type")]
-    envelope: &'static str,
-    #[serde(rename = "where")]
-    point: WhereWire,
-    cause: &'static str,
-}
-
-#[derive(Serialize)]
-struct WhereWire {
-    position: u64,
-    document: DocumentRefWire,
-    locus: LocusWire,
-}
-
-/// The undefined expression's locus: a `holds` atom by its formula node, the
-/// `on each` activation guard, or a capture's initializer by its name.
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum LocusWire {
-    FormulaNode(usize),
-    Guard(&'static str),
-    Capture(String),
-}
-
-/// The `guard` locus value: the clause's one `on each` guard.
-pub(crate) const ON_EACH: &str = "on-each";
 
 /// One counterexample step: a snapshot by its labels, or a record sample by
 /// its index in the trace (FR-330-AC-18), with no value.
@@ -257,6 +235,7 @@ enum StepWire {
 }
 
 impl StepWire {
+    #[ix_trace_rs::string_edge]
     fn of(document: &fsl_semantics::model::observation::DocumentRef) -> Self {
         if document.authority == crate::spine::clause::SAMPLE_AUTHORITY {
             Self::Sample {
@@ -309,6 +288,12 @@ pub(crate) fn replay_outcome_wire(outcome: &TemporalOutcome) -> Result<Value, Ca
             }
         }
         TemporalOutcome::Incomplete(_) => TemporalWire::Incomplete,
+        TemporalOutcome::FamilyIncomplete(cause) => TemporalWire::FamilyIncomplete {
+            code: cause.code.clone(),
+            cause: cause.cause.clone(),
+            fields: cause.fields.clone(),
+            occurrence_index: cause.occurrence_index,
+        },
         TemporalOutcome::WindowLimitReached(reached) => TemporalWire::WindowLimitReached {
             limit: MAX_WINDOW_VALUES,
             value: reached.limit.to_string(),
@@ -324,11 +309,7 @@ pub(crate) fn replay_outcome_wire(outcome: &TemporalOutcome) -> Result<Value, Ca
 
 /// The FR-352 spelling for a replay parity's observed-evaluation locus.
 pub(crate) fn replay_locus_wire(locus: &ObservedLocus) -> Result<Value, CauseCodecError> {
-    let wire = match locus {
-        ObservedLocus::Atom(atom) => LocusWire::FormulaNode(atom.index()),
-        ObservedLocus::Activation => LocusWire::Guard(ON_EACH),
-        ObservedLocus::Capture(name) => LocusWire::Capture(name.clone()),
-    };
+    let wire = UndefinedLocusRead::from(locus);
     Ok(serde_json::to_value(wire)?)
 }
 
@@ -355,24 +336,22 @@ fn counterexample_wire(
     let loop_steps = prefix.split_off(split);
     let position = counterexample.trace_position.index();
     let kind = match (&counterexample.kind, reason) {
-        (ObservedTemporalKind::Formula, None) => CounterexampleKindWire::Formula("formula"),
+        (ObservedTemporalKind::Formula, None) => {
+            CounterexampleKindRead::Formula(FormulaTag::Formula)
+        }
         (ObservedTemporalKind::UndefinedEvaluation { locus, .. }, Some(cause)) => {
             let document = usize::try_from(position)
                 .ok()
                 .and_then(|index| counterexample.prefix.get(index))
                 .ok_or(NativeRunResultError::Counterexample)?;
-            CounterexampleKindWire::Undefined(EnvelopeWire {
-                envelope: "undefined-evaluation",
-                point: WhereWire {
+            CounterexampleKindRead::Undefined(UndefinedEnvelope {
+                envelope: EnvelopeTag::UndefinedEvaluation,
+                point: UndefinedPoint::Observed {
                     position,
                     document: DocumentRefWire::from(&document.document),
-                    locus: match locus {
-                        ObservedLocus::Atom(atom) => LocusWire::FormulaNode(atom.index()),
-                        ObservedLocus::Activation => LocusWire::Guard(ON_EACH),
-                        ObservedLocus::Capture(name) => LocusWire::Capture(name.clone()),
-                    },
+                    locus: locus.into(),
                 },
-                cause,
+                cause: cause.to_owned(),
             })
         }
         _ => return Err(NativeRunResultError::Counterexample),
@@ -393,8 +372,10 @@ fn counterexample_wire(
             interval: counterexample.interval.map(|interval| IntervalWire {
                 lower: interval.lower().to_string(),
                 upper: match interval.upper() {
-                    fsl_foundation::bound::TemporalUpper::Finite(upper) => upper.to_string(),
-                    fsl_foundation::bound::TemporalUpper::Open => "*".to_owned(),
+                    filament_semantic_value::bound::TemporalUpper::Finite(upper) => {
+                        upper.to_string()
+                    }
+                    filament_semantic_value::bound::TemporalUpper::Open => "*".to_owned(),
                 },
             }),
             trace_position: position,
@@ -542,6 +523,49 @@ impl From<&TemporalIndeterminateReason> for ReasonWire {
     }
 }
 
+/// The model arm of `counterexample`, whose kind is `formula` when `reason`
+/// is `None` and else the undefined-evaluation envelope of that reason. The
+/// model encoder spells the behaviour; an authored clause's envelope names
+/// the clause expression, not an item claim, so it is spelled here.
+#[implements("FR-330-AC-21")]
+fn model_wire(
+    counterexample: &crate::ModelClauseCounterexample,
+    reason: Option<&'static str>,
+) -> Result<serde_json::Value, NativeRunResultError> {
+    let encode = |counterexample| {
+        crate::outcome::model_clause_wire(counterexample)
+            .map_err(|_| NativeRunResultError::Counterexample)
+    };
+    let evaluation = match (&counterexample.behaviour.kind, reason) {
+        (CounterexampleKind::Formula, None) => return encode(counterexample),
+        (CounterexampleKind::UndefinedEvaluation(evaluation), Some(reason))
+            if crate::undefined_reason(&evaluation.cause) == reason =>
+        {
+            evaluation
+        }
+        _ => return Err(NativeRunResultError::Counterexample),
+    };
+    let locus = match &evaluation.site.locus {
+        UndefinedLocus::Atom(atom) => UndefinedLocusRead::FormulaNode(atom.index()),
+        UndefinedLocus::Activation => UndefinedLocusRead::Guard(GuardRead::OnEach),
+        UndefinedLocus::Capture(name) => UndefinedLocusRead::Capture(name.clone()),
+        _ => return Err(NativeRunResultError::Counterexample),
+    };
+    let mut behaviour = counterexample.clone();
+    behaviour.behaviour.kind = CounterexampleKind::Formula;
+    let mut wire = encode(&behaviour)?;
+    wire["kind"] = serde_json::to_value(CounterexampleKindRead::Undefined(UndefinedEnvelope {
+        envelope: EnvelopeTag::UndefinedEvaluation,
+        point: UndefinedPoint::Model {
+            position: evaluation.site.position,
+            state_key: StateLocus::from(&evaluation.site.state_key),
+            locus,
+        },
+        cause: crate::undefined_reason(&evaluation.cause).to_owned(),
+    }))?;
+    Ok(wire)
+}
+
 /// The counterexample at `at` the report holds, in its wire spelling.
 fn checked_counterexample(
     counterexample: Option<&crate::ClauseRunCounterexample>,
@@ -557,18 +581,19 @@ fn checked_counterexample(
             counterexample_wire(counterexample, reason)
         }
         crate::ClauseRunCounterexample::Model(counterexample) => {
-            if counterexample.trace_position.index() != at || reason.is_some() {
+            if counterexample.trace_position.index() != at {
                 return Err(NativeRunResultError::Counterexample);
             }
-            let mut wire = crate::outcome::model_clause_wire(counterexample)
-                .map_err(|_| NativeRunResultError::Counterexample)?;
+            let mut wire = model_wire(counterexample, reason)?;
             wire["trace_position"] = serde_json::Value::from(at);
             wire["interval"] =
                 serde_json::to_value(counterexample.interval.map(|interval| IntervalWire {
                     lower: interval.lower().to_string(),
                     upper: match interval.upper() {
-                        fsl_foundation::bound::TemporalUpper::Finite(upper) => upper.to_string(),
-                        fsl_foundation::bound::TemporalUpper::Open => "*".to_owned(),
+                        filament_semantic_value::bound::TemporalUpper::Finite(upper) => {
+                            upper.to_string()
+                        }
+                        filament_semantic_value::bound::TemporalUpper::Open => "*".to_owned(),
                     },
                 }))?;
             Ok(CounterexampleWire::Model(wire))
@@ -598,6 +623,7 @@ pub(super) fn item_counterexample(
         | TemporalVerdict::Indeterminate { .. }
         | TemporalVerdict::MissingFairnessPremise { .. }
         | TemporalVerdict::Incomplete(_)
+        | TemporalVerdict::FamilyIncomplete(_)
         | TemporalVerdict::Cancelled(_)
         | TemporalVerdict::ActivationIncomplete { .. }
         | TemporalVerdict::WindowLimitReached { .. }
@@ -609,6 +635,7 @@ pub(super) fn item_counterexample(
 }
 
 /// The `temporal` member and `outcome` of a verdict's table row.
+#[implements("FR-090-AC-27")]
 pub(super) fn verdict_wire(
     verdict: &TemporalVerdict,
     counterexample: Option<&crate::ClauseRunCounterexample>,
@@ -636,20 +663,16 @@ pub(super) fn verdict_wire(
                 count: *count,
                 min_count: *min_count,
             },
-            Some(Outcome::Undefined {
-                reason: INSUFFICIENT_DATA,
-            }),
+            Some(Outcome::undefined(INSUFFICIENT_DATA)),
         ),
         TemporalVerdict::Undefined { at, cause } => {
             let reason = undefined_reason(cause);
             (
                 TemporalWire::Undefined {
                     position: *at,
-                    counterexample: counterexample
-                        .map(|_| checked(*at, Some(reason)))
-                        .transpose()?,
+                    counterexample: Some(checked(*at, Some(reason))?),
                 },
-                Some(Outcome::Undefined { reason }),
+                Some(Outcome::undefined(reason)),
             )
         }
         TemporalVerdict::Pending => (TemporalWire::Pending, None),
@@ -674,19 +697,23 @@ pub(super) fn verdict_wire(
             TemporalWire::MissingFairnessPremise {
                 constraint: fairness_wire(constraint)?,
             },
-            Some(Outcome::Refused {
-                code: "unsupported_projection",
-                cause: "missing-fairness-premise",
-                fields: None,
-                locus: None,
-                location: None,
-            }),
+            Some(Outcome::refused(
+                "unsupported_projection",
+                "missing-fairness-premise",
+                None,
+            )),
         ),
-        TemporalVerdict::Incomplete(incomplete) => (
-            TemporalWire::Incomplete,
-            Some(Outcome::Incomplete {
-                limit: incomplete.limit_kind.as_str(),
-            }),
+        TemporalVerdict::Incomplete(incomplete) => {
+            (TemporalWire::Incomplete, Some(Outcome::metered(incomplete)))
+        }
+        TemporalVerdict::FamilyIncomplete(cause) => (
+            TemporalWire::FamilyIncomplete {
+                code: cause.code.clone(),
+                cause: cause.cause.clone(),
+                fields: cause.fields.clone(),
+                occurrence_index: cause.occurrence_index,
+            },
+            None,
         ),
         // FR-853: a cancelled open clause is FSpec FR-352's `incomplete`
         // row; no limit ran out, so its outcome names none.
@@ -694,7 +721,7 @@ pub(super) fn verdict_wire(
         TemporalVerdict::ActivationIncomplete { at, guard } => (
             TemporalWire::ActivationIncomplete {
                 position: *at,
-                guard: CallLocationWire::from(guard),
+                guard: CallLocation::from(guard),
             },
             None,
         ),
@@ -708,9 +735,7 @@ pub(super) fn verdict_wire(
                 value: value.to_string(),
                 setting,
             },
-            Some(Outcome::Incomplete {
-                limit: MAX_WINDOW_VALUES,
-            }),
+            Some(Outcome::incomplete(MAX_WINDOW_VALUES)),
         ),
         TemporalVerdict::ProgressLimitReached(reached) => (
             TemporalWire::ProgressLimitReached {
@@ -722,13 +747,24 @@ pub(super) fn verdict_wire(
         ),
         // FR-267 registers no kind of its own for a model run's stop: it is
         // the `incomplete` row, its outcome naming the limit (the candidate
-        // bound `max_candidates`, or the `accounting.*` counter).
-        TemporalVerdict::ExpansionLimitReached(reached) => (
-            TemporalWire::Incomplete,
-            Some(Outcome::Incomplete {
-                limit: reached.limit.as_str(),
-            }),
-        ),
+        // bound `max_candidates`, or the `accounting.*` counter), its value
+        // and its setting.
+        TemporalVerdict::ExpansionLimitReached(reached) => {
+            let limit = match reached.limit {
+                ModelCheckLimit::EvaluationMeter { counter } => {
+                    AccountingLimits::limit_field(counter)
+                }
+                other => other.as_str(),
+            };
+            (
+                TemporalWire::Incomplete,
+                Some(Outcome::reached(
+                    limit,
+                    reached.value,
+                    reached.limit.setting(),
+                )),
+            )
+        }
     })
 }
 
@@ -737,16 +773,7 @@ pub(super) fn verdict_wire(
 pub(super) fn refusal_wire(refusal: &TemporalTraceRefusal) -> Option<(TemporalWire, Outcome)> {
     let wire = trace_variant(refusal)?;
     let code = refusal.catalog_code();
-    Some((
-        wire,
-        Outcome::Refused {
-            code: code.code(),
-            cause: code.cause(),
-            fields: None,
-            locus: None,
-            location: None,
-        },
-    ))
+    Some((wire, Outcome::refused(code.code(), code.cause(), None)))
 }
 
 /// The `temporal` member and `outcome` of an FR-502 contradiction.
@@ -759,13 +786,11 @@ pub(super) fn contradiction_wire(refusal: &ProgressRefusal) -> (TemporalWire, Ou
             retained: progress_value_wire(&contradiction.retained),
             asserted: progress_value_wire(&contradiction.asserted),
         },
-        Outcome::Refused {
-            code: refusal.record.catalog.code(),
-            cause: refusal.record.catalog.cause(),
-            fields: Some(refusal.record.fields.clone()),
-            locus: None,
-            location: None,
-        },
+        Outcome::refused(
+            refusal.record.catalog.code(),
+            refusal.record.catalog.cause(),
+            Some(&refusal.record.fields),
+        ),
     )
 }
 
@@ -792,9 +817,9 @@ pub enum TemporalRecord {
     Undefined {
         /// The first undefined position.
         position: u64,
-        /// The observed-arm evidence, absent for a reconstructed model trace.
-        #[serde(default, deserialize_with = "optional_counterexample")]
-        counterexample: Option<CounterexampleRead>,
+        /// The observed-arm or model-arm evidence.
+        #[serde(deserialize_with = "fsl_foundation::serde_object::from_object")]
+        counterexample: CounterexampleRead,
     },
     /// A window aggregate held fewer values than its `min_count`.
     InsufficientData {
@@ -833,12 +858,25 @@ pub enum TemporalRecord {
     },
     /// The work budget ran out.
     Incomplete {},
+    /// A family semantic-incomplete result, separate from meter exhaustion.
+    FamilyIncomplete {
+        /// The family catalog code.
+        code: String,
+        /// The cause assigned to `code`.
+        cause: String,
+        /// Catalog-defined cause fields.
+        #[serde(default, deserialize_with = "present")]
+        fields: Option<BTreeMap<String, String>>,
+        /// The original source occurrence, when the cause identifies one.
+        #[serde(default, deserialize_with = "present")]
+        occurrence_index: Option<usize>,
+    },
     /// An `on each` guard could not be established.
     ActivationIncomplete {
         /// The guard's trace position.
         position: u64,
         /// The guard's checked location.
-        guard: CallLocationRead,
+        guard: CallLocation,
     },
     /// A window aggregate outgrew `max_window_values`.
     WindowLimitReached {
@@ -1072,10 +1110,11 @@ impl TemporalRecord {
     /// `None` for `progress-contradicted` and `trace-refused` (see
     /// [`Self::contradiction`] and [`Self::trace_refusal`]) and for
     /// `condition-refused`, whose outcome carries the refusal record, and
-    /// `incomplete`, whose FR-100 outcome carries the limit kind only, not
-    /// the budget's counters. A family undefined cause restores with an
-    /// empty `fields`: the outcome carries its reason only. An unwitnessed
-    /// model undefined row also returns `None`: its reason is in `outcome`.
+    /// incomplete rows, which preserve their details in the typed row and
+    /// outcome members rather than a `TemporalVerdict`. A family undefined
+    /// cause restores with empty `fields`: the outcome carries its reason only.
+    #[implements("FR-090-AC-27")]
+    #[ix_trace_rs::string_edge]
     pub fn verdict(&self) -> Option<TemporalVerdict> {
         Some(match self {
             Self::Inactive {} => TemporalVerdict::Inactive,
@@ -1086,7 +1125,7 @@ impl TemporalRecord {
                 counterexample,
             } => TemporalVerdict::Undefined {
                 at: *position,
-                cause: undefined_cause(counterexample.as_ref()?.undefined_reason()?)?,
+                cause: undefined_cause(counterexample.undefined_reason()?)?,
             },
             Self::InsufficientData {
                 position,
@@ -1117,6 +1156,19 @@ impl TemporalRecord {
                     constraint: constraint.typed(),
                 }
             }
+            Self::FamilyIncomplete {
+                code,
+                cause,
+                fields,
+                occurrence_index,
+            } => TemporalVerdict::FamilyIncomplete(
+                fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                    code: code.clone(),
+                    cause: cause.clone(),
+                    fields: fields.clone(),
+                    occurrence_index: *occurrence_index,
+                },
+            ),
             Self::ActivationIncomplete { position, guard } => {
                 TemporalVerdict::ActivationIncomplete {
                     at: *position,
@@ -1167,6 +1219,7 @@ impl TemporalRecord {
     }
 
     /// The row's `kind` spelling.
+    #[implements("FR-090-AC-27")]
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Inactive {} => "inactive",
@@ -1180,6 +1233,7 @@ impl TemporalRecord {
             Self::Indeterminate { .. } => "indeterminate",
             Self::MissingFairnessPremise { .. } => "missing-fairness-premise",
             Self::Incomplete {} => "incomplete",
+            Self::FamilyIncomplete { .. } => "family-incomplete",
             Self::ActivationIncomplete { .. } => "activation-incomplete",
             Self::WindowLimitReached { .. } => "window-limit-reached",
             Self::ProgressLimitReached { .. } => "progress-limit-reached",
@@ -1232,7 +1286,7 @@ impl FairnessRead {
 impl EffectiveIdRead {
     /// The typed identity, built from its root owner down without recursion.
     fn typed(&self) -> filament_exact::EffectiveId {
-        let key = |original: &DeclarationKeyRead| {
+        let key = |original: &DeclarationKeyWire| {
             filament_exact::OriginalDeclarationKey::new(
                 original.package.clone(),
                 original.node.clone(),
@@ -1297,7 +1351,7 @@ pub struct EffectiveIdRead {
     #[serde(deserialize_with = "nullable")]
     owner_effective_type: Option<Box<EffectiveIdRead>>,
     /// The original declaration key.
-    original: DeclarationKeyRead,
+    original: DeclarationKeyWire,
 }
 
 /// FSpec FR-364's counterexample as read, with its trace arm checked before use.
@@ -1360,7 +1414,7 @@ impl CounterexampleRead {
     }
 
     /// The carried model undefined evaluation's state, when present.
-    pub fn undefined_state(&self) -> Option<&StateRead> {
+    pub fn undefined_state(&self) -> Option<&StateLocus> {
         match &self.kind {
             CounterexampleKindRead::Undefined(envelope) => envelope.point.state(),
             CounterexampleKindRead::Formula(_) => None,
@@ -1405,51 +1459,55 @@ enum TraceArm {
     Model,
 }
 
-#[derive(Debug, Deserialize)]
+/// The `counterexample.kind` member, as written and as read.
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 enum CounterexampleKindRead {
     Formula(FormulaTag),
-    Undefined(EnvelopeRead),
+    Undefined(UndefinedEnvelope),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum FormulaTag {
     Formula,
 }
 
-#[derive(Debug, Deserialize)]
+/// FSpec FR-364's undefined-evaluation envelope, as written and as read.
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct EnvelopeRead {
+struct UndefinedEnvelope {
     #[serde(rename = "type")]
     envelope: EnvelopeTag,
     #[serde(rename = "where")]
-    point: WhereRead,
+    point: UndefinedPoint,
     cause: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum EnvelopeTag {
     UndefinedEvaluation,
 }
 
-#[derive(Debug, Deserialize)]
+/// The envelope's `where`: a supplied position by its document, or a model
+/// state by its key.
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
-enum WhereRead {
+enum UndefinedPoint {
     Observed {
         position: u64,
-        document: DocumentRefRead,
+        document: DocumentRefWire,
         locus: UndefinedLocusRead,
     },
     Model {
         position: u64,
-        state_key: StateRead,
+        state_key: StateLocus,
         locus: UndefinedLocusRead,
     },
 }
 
-impl WhereRead {
+impl UndefinedPoint {
     fn locus(&self) -> &UndefinedLocusRead {
         match self {
             Self::Observed { locus, .. } | Self::Model { locus, .. } => locus,
@@ -1462,7 +1520,7 @@ impl WhereRead {
         }
     }
 
-    fn state(&self) -> Option<&StateRead> {
+    fn state(&self) -> Option<&StateLocus> {
         match self {
             Self::Model { state_key, .. } => Some(state_key),
             Self::Observed { .. } => None,
@@ -1470,8 +1528,10 @@ impl WhereRead {
     }
 }
 
-/// The undefined-evaluation envelope's `locus` as read: exactly one member.
-#[derive(Debug, Deserialize, Eq, PartialEq)]
+/// The undefined-evaluation envelope's `locus`, exactly one member: a `holds`
+/// atom by its formula node, the `on each` activation guard, or a capture's
+/// initializer by its name.
+#[derive(Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum UndefinedLocusRead {
     /// A `holds` atom, by the checked clause's formula node index.
@@ -1482,8 +1542,18 @@ pub enum UndefinedLocusRead {
     Capture(String),
 }
 
+impl From<&ObservedLocus> for UndefinedLocusRead {
+    fn from(locus: &ObservedLocus) -> Self {
+        match locus {
+            ObservedLocus::Atom(atom) => Self::FormulaNode(atom.index()),
+            ObservedLocus::Activation => Self::Guard(GuardRead::OnEach),
+            ObservedLocus::Capture(name) => Self::Capture(name.clone()),
+        }
+    }
+}
+
 /// The `guard` locus value.
-#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, Eq, PartialEq)]
 pub enum GuardRead {
     /// The clause's one `on each` guard.
     #[serde(rename = "on-each")]
@@ -1494,7 +1564,7 @@ pub enum GuardRead {
 /// sample by its index (FR-330-AC-18).
 #[derive(Debug)]
 enum StepRead {
-    Document { document: DocumentRefRead },
+    Document { document: DocumentRefWire },
     Sample { sample: String },
     Model(ModelStepRead),
 }
@@ -1506,7 +1576,7 @@ impl<'de> Deserialize<'de> for StepRead {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
             struct DocumentStep {
-                document: DocumentRefRead,
+                document: DocumentRefWire,
             }
             let step: DocumentStep =
                 serde_path_to_error::deserialize(value).map_err(serde::de::Error::custom)?;
@@ -1525,9 +1595,19 @@ impl<'de> Deserialize<'de> for StepRead {
                 sample: step.sample,
             })
         } else {
-            serde_path_to_error::deserialize(value)
-                .map(Self::Model)
-                .map_err(serde::de::Error::custom)
+            let step: ModelStepRead =
+                serde_path_to_error::deserialize(value).map_err(serde::de::Error::custom)?;
+            // A temporal result step is a source transition or a terminal
+            // stutter; graph steps and task transitions are not its arm.
+            if step.kind.is_some()
+                || step.delay.is_some()
+                || matches!(step.transition, ModelTransitionRead::Task(_))
+            {
+                return Err(serde::de::Error::custom(
+                    "a temporal model step has transition and post_state only",
+                ));
+            }
+            Ok(Self::Model(step))
         }
     }
 }
@@ -1596,6 +1676,7 @@ where
 /// Read `disposition.temporal`: select the row by its `kind`, then read the
 /// row's other members as one closed object, naming any failing member by
 /// its path.
+#[ix_trace_rs::string_edge]
 pub(super) fn decode(value: &serde_json::Value) -> Result<TemporalRecord, NativeRunReadError> {
     let serde_json::Value::Object(members) = value else {
         return Err(invalid("disposition.temporal", "expected an object"));
@@ -1714,17 +1795,17 @@ fn validate_counterexample(
                 ));
             }
             let point_matches = match &envelope.point {
-                WhereRead::Observed { document, .. } if !model => counterexample
+                UndefinedPoint::Observed { document, .. } if !model => counterexample
                     .prefix
                     .last()
                     .and_then(StepRead::typed)
                     .is_some_and(|found| found == document.typed()),
-                WhereRead::Model { state_key, .. } if model => counterexample
+                UndefinedPoint::Model { state_key, .. } if model => counterexample
                     .prefix
                     .last()
                     .and_then(StepRead::model)
                     .is_none_or(|step| &step.post_state == state_key),
-                WhereRead::Observed { .. } | WhereRead::Model { .. } => false,
+                UndefinedPoint::Observed { .. } | UndefinedPoint::Model { .. } => false,
             };
             if envelope.point.position() != position || !point_matches {
                 return Err(invalid(
@@ -1848,15 +1929,16 @@ fn trace_refusal(
 struct Row {
     category: Category,
     truth: Option<bool>,
-    basis: Basis,
+    basis: SettlementBasis,
 }
 
 /// Check a disposition carrying `temporal` against its FR-267 row, and the
 /// document's basis and witness presence.
+#[implements("FR-090-AC-27")]
 pub(super) fn validate_temporal(
-    value: &DispositionRead,
+    value: &Disposition,
     temporal: &TemporalRecord,
-    basis: &Basis,
+    basis: &SettlementBasis,
     has_witness: bool,
 ) -> Result<(), NativeRunReadError> {
     if !matches!(value.stage, Stage::Evaluate) {
@@ -1892,7 +1974,7 @@ pub(super) fn validate_temporal(
         )),
     };
     let undefined = |expected: Option<&str>| match outcome {
-        Some(OutcomeRead::Undefined { reason })
+        Some(Outcome::Undefined { reason })
             if expected.map_or(!is_insufficient_data(reason), |expected| reason == expected) =>
         {
             Ok(reason.as_str())
@@ -1903,7 +1985,7 @@ pub(super) fn validate_temporal(
         )),
     };
     let incomplete = |window: bool| match outcome {
-        Some(OutcomeRead::Incomplete { limit }) if is_window_limit(limit) == window => Ok(()),
+        Some(Outcome::Incomplete { limit, .. }) if is_window_limit(limit) == window => Ok(()),
         _ => Err(invalid(
             "disposition.outcome",
             "outcome disagrees with the temporal row",
@@ -1911,7 +1993,7 @@ pub(super) fn validate_temporal(
     };
     let refused = |code: &str, cause: &str, fields: Option<&BTreeMap<String, String>>| match outcome
     {
-        Some(OutcomeRead::Refused {
+        Some(Outcome::Refused {
             code: read_code,
             cause: read_cause,
             fields: read_fields,
@@ -1926,12 +2008,12 @@ pub(super) fn validate_temporal(
     let unsettled = Row {
         category: Category::Pending,
         truth: None,
-        basis: Basis::Unsettled,
+        basis: SettlementBasis::Unsettled,
     };
     let unavailable = |category| Row {
         category,
         truth: None,
-        basis: Basis::Unavailable,
+        basis: SettlementBasis::Unavailable,
     };
     let row = match temporal {
         TemporalRecord::Inactive {} => {
@@ -1939,7 +2021,7 @@ pub(super) fn validate_temporal(
             Row {
                 category: Category::Success,
                 truth: None,
-                basis: Basis::ClosedScope,
+                basis: SettlementBasis::ClosedScope,
             }
         }
         TemporalRecord::Holds {} => {
@@ -1947,7 +2029,7 @@ pub(super) fn validate_temporal(
             Row {
                 category: Category::Success,
                 truth: Some(true),
-                basis: Basis::ClosedScope,
+                basis: SettlementBasis::ClosedScope,
             }
         }
         TemporalRecord::Violated {
@@ -1959,7 +2041,7 @@ pub(super) fn validate_temporal(
             Row {
                 category: Category::Violation,
                 truth: Some(false),
-                basis: Basis::ClosedScope,
+                basis: SettlementBasis::ClosedScope,
             }
         }
         TemporalRecord::Undefined {
@@ -1973,13 +2055,11 @@ pub(super) fn validate_temporal(
                     "unknown undefined reason",
                 ));
             }
-            if let Some(counterexample) = counterexample {
-                validate_counterexample(counterexample, *position, Some(reason))?;
-            }
+            validate_counterexample(counterexample, *position, Some(reason))?;
             Row {
                 category: Category::Violation,
                 truth: Some(false),
-                basis: Basis::ClosedScope,
+                basis: SettlementBasis::ClosedScope,
             }
         }
         TemporalRecord::InsufficientData { .. } => {
@@ -2015,6 +2095,16 @@ pub(super) fn validate_temporal(
         }
         TemporalRecord::Incomplete {} => {
             incomplete(false)?;
+            unavailable(Category::Incomplete)
+        }
+        TemporalRecord::FamilyIncomplete { code, .. } => {
+            if super::catalog_category(code) != Some(Category::Incomplete.as_str()) {
+                return Err(invalid(
+                    "disposition.temporal.code",
+                    "family-incomplete code must have the incomplete category",
+                ));
+            }
+            no_outcome()?;
             unavailable(Category::Incomplete)
         }
         TemporalRecord::ActivationIncomplete { .. } => {
@@ -2055,7 +2145,7 @@ pub(super) fn validate_temporal(
             unavailable(Category::Refusal)
         }
         TemporalRecord::ConditionRefused { .. } => {
-            let Some(OutcomeRead::Refused { code, .. }) = outcome else {
+            let Some(Outcome::Refused { code, .. }) = outcome else {
                 return Err(invalid(
                     "disposition.outcome",
                     "condition refusal needs its FR-100 record",
@@ -2157,17 +2247,77 @@ fn is_window_limit_setting(limit: &str, setting: &str) -> bool {
 /// FR-267-AC-16: the undefined reason `insufficient-data` and the incomplete
 /// limit `max_window_values` belong to their temporal rows only.
 pub(super) fn refuse_temporal_only_outcome(
-    outcome: Option<&OutcomeRead>,
+    outcome: Option<&Outcome>,
 ) -> Result<(), NativeRunReadError> {
     match outcome {
-        Some(OutcomeRead::Undefined { reason }) if is_insufficient_data(reason) => Err(invalid(
+        Some(Outcome::Undefined { reason }) if is_insufficient_data(reason) => Err(invalid(
             "disposition.outcome.reason",
             "insufficient-data is read in the insufficient-data row only",
         )),
-        Some(OutcomeRead::Incomplete { limit }) if is_window_limit(limit) => Err(invalid(
+        Some(Outcome::Incomplete { limit, .. }) if is_window_limit(limit) => Err(invalid(
             "disposition.outcome.limit",
             "max_window_values is read in the window-limit-reached row only",
         )),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod family_incomplete_reader_tests {
+    use super::decode;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn temporal_reader_preserves_family_incomplete_snapshot() {
+        let cause = fsl_foundation::semantic_incomplete::SemanticIncomplete {
+            code: "unavailable_observation".to_owned(),
+            cause: "missing-required-valuation".to_owned(),
+            fields: Some(std::collections::BTreeMap::from([(
+                "index".to_owned(),
+                "2".to_owned(),
+            )])),
+            occurrence_index: Some(2),
+        };
+        let (wire, outcome) = super::verdict_wire(
+            &crate::spine::TemporalVerdict::FamilyIncomplete(cause.clone()),
+            None,
+        )
+        .expect("the temporal writer emits the family-incomplete row");
+        assert!(outcome.is_none(), "family incomplete has no meter outcome");
+        let decoded = decode(&serde_json::to_value(wire).expect("serializes the wire row"))
+            .expect("the strict temporal reader accepts its family-incomplete writer row");
+
+        assert!(matches!(
+            &decoded,
+            super::TemporalRecord::FamilyIncomplete {
+                code,
+                cause,
+                fields: Some(fields),
+                occurrence_index: Some(2),
+            } if code == "unavailable_observation"
+                && cause == "missing-required-valuation"
+                && fields.get("index").map(String::as_str) == Some("2")
+        ));
+        assert_eq!(decoded.kind(), "family-incomplete");
+        assert!(matches!(
+            decoded.verdict(),
+            Some(crate::spine::TemporalVerdict::FamilyIncomplete(actual))
+            if actual.code == cause.code
+                    && actual.cause == cause.cause
+                    && actual.fields == cause.fields
+                    && actual.occurrence_index == cause.occurrence_index
+        ));
+        let disposition = super::super::wire::Disposition::new(
+            crate::ClauseRunStage::Evaluate,
+            super::Category::Incomplete,
+        );
+        super::validate_temporal(
+            &disposition,
+            &decoded,
+            &crate::proof_result::SettlementBasis::Unavailable,
+            false,
+        )
+        .expect("the native reader validates family incomplete as unavailable");
     }
 }

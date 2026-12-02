@@ -9,6 +9,7 @@ mod evidence;
 mod lower;
 mod map;
 mod request;
+mod tools;
 
 use super::{
     check_sources, intake_with_bytes, output::NativeResult, output_file, wire, ExportSelection,
@@ -16,6 +17,7 @@ use super::{
 };
 use filament_semantic_value::catalog::Category;
 use fsl_replay::{OutcomeDocument, OutcomeStage};
+use ix_trace_rs::implements;
 use request::Request;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -149,10 +151,7 @@ pub(super) fn run_selected_bytes(
             .and_then(Value::as_object)
             .and_then(|body| body.get("export"))
         {
-            let given = overrides
-                .limits
-                .map(|limits| limits.export)
-                .unwrap_or_default();
+            let given = overrides.spine_limits().export;
             request::read(member, &given)?;
         }
     }
@@ -194,11 +193,20 @@ fn run_document(
                 reason: "export_evidence is exclusive with export".to_owned(),
             });
         }
-        return evidence::run(bytes, member, overrides).map(Some);
+        return evidence::run(directory, bytes, member, limits, overrides).map(Some);
     }
     let Some(member) = body.get("export") else {
         return Ok(None);
     };
+    // FR-255 Behavior 16: an export applies each override its form reads.
+    super::overrides::admit(
+        if body.contains_key("package") {
+            super::overrides::RunRoute::PackageExport
+        } else {
+            super::overrides::RunRoute::Export
+        },
+        overrides,
+    )?;
     // FR-1031: an export beside a transfer is a selection conflict.
     if body.contains_key("refinement_transfer") {
         let present: Vec<&str> = std::iter::once("export")
@@ -211,10 +219,7 @@ fn run_document(
             .collect();
         return Err(super::transfer_conflict(&present));
     }
-    let given = overrides
-        .limits
-        .map(|limits| limits.export)
-        .unwrap_or_default();
+    let given = overrides.spine_limits().export;
     let request = request::read(member, &given)?;
     for name in ["output", "handoff", "call_site"] {
         if body.contains_key(name) {
@@ -227,13 +232,6 @@ fn run_document(
     }
     let output = target_path(directory, &request, overrides)?;
     let package_program = body.get("package").map(source_package).transpose()?;
-    if let Some(observer) = &request.observer {
-        return Ok(Some(unsupported_observer(
-            &request,
-            observer,
-            output.as_deref(),
-        )));
-    }
     if let Some(program) = package_program {
         let package_request_bytes =
             request_without_export(bytes, fsl_foundation::wire_format::WireFormat::RunRequest)?;
@@ -252,6 +250,7 @@ fn run_document(
             package,
             limits.dependent_bytes,
             request.initial.as_deref(),
+            &overrides.spine_limits(),
         )?;
         let clauses = map::package_clauses(&admitted.package)?;
         let models = admitted
@@ -310,6 +309,8 @@ fn request_without_export(
     let mut members: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
         serde_json::from_str(envelope.request.get())?;
     members.remove("export");
+    // FR-1022: an evidence run re-derives its export from the same request.
+    members.remove("export_evidence");
     let request = serde_json::value::RawValue::from_string(
         serde_json::to_string(&members).map_err(RunCause::Output)?,
     )?;
@@ -339,6 +340,37 @@ pub(super) fn require_object_request(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// The export entry's checks ahead of the shared run-request checks.
+///
+/// A request that lacks the selected export member is refused here, for its
+/// missing members or for its own defect, so no run member it carries is
+/// read.
+#[implements("FR-1047-AC-17")]
+pub(super) fn check_selected(bytes: &[u8], selection: ExportSelection) -> Result<()> {
+    require_object_request(bytes)?;
+    let selected = match selection {
+        ExportSelection::Ordinary => "export",
+        ExportSelection::Evidence => "export_evidence",
+    };
+    let lacks_member = serde_json::from_slice::<super::Object<wire::Envelope<'_>>>(bytes)
+        .ok()
+        .and_then(|super::Object(envelope)| {
+            serde_json::from_str::<
+                std::collections::BTreeMap<String, &serde_json::value::RawValue>,
+            >(envelope.request.get())
+            .ok()
+        })
+        .is_some_and(|request| !request.contains_key(selected));
+    if lacks_member {
+        admitted_document(bytes)?;
+        super::request_shape::admit(super::request_shape::Family::Export(selection), bytes)?;
+        if let Some(defect) = super::request_shape::lacking_export_member_defect(selection, bytes) {
+            return Err(defect);
+        }
+    }
+    Ok(())
+}
+
 /// Admit the raw tree before any selection or dependent file is inspected.
 /// The shared reader preserves duplicate names until it can refuse them;
 /// the typed envelope rejects additional top-level members.
@@ -347,7 +379,6 @@ pub(super) fn admitted_document(bytes: &[u8]) -> Result<crate::unique_json::Deep
         member: "request".to_owned(),
         reason,
     })?;
-    let document = crate::unique_json::Deep::new(document);
     if document.get("format").and_then(Value::as_str)
         == Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
     {
@@ -476,6 +507,135 @@ fn unsupported_observer(request: &Request, observer: &str, output: Option<&Path>
     }
 }
 
+/// Run TLC as an optional observer of a successfully mapped TLA+ module.
+/// Absence is data (`tool-not-found`), not an FSL result or an error.
+#[implements("FR-1018-AC-2")]
+fn tlc_observer(text: &str, obligations: &[String]) -> Value {
+    let Some(module_line) = text.lines().next() else {
+        return json!({"outcome": "tool-error", "reason": "the mapped module is empty"});
+    };
+    let Some(module) = module_line
+        .strip_prefix("---- MODULE ")
+        .and_then(|line| line.strip_suffix(" ----"))
+        .filter(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+    else {
+        return json!({"outcome": "tool-error", "reason": "the mapped module has no safe module name"});
+    };
+    let host = tools::HostTools::from_env();
+    let probed = match tools::probe(tools::Tool::Tlc, &host) {
+        Ok(probed) => probed,
+        Err(unavailable) => {
+            let outcome = if unavailable.missing {
+                "tool-not-found"
+            } else {
+                "tool-unavailable"
+            };
+            return json!({"outcome": outcome, "tool": unavailable.tool, "reason": unavailable.reason});
+        }
+    };
+    let Ok(sandbox) = tools::Sandbox::new() else {
+        return json!({"outcome": "tool-error", "reason": "could not create an observer sandbox"});
+    };
+    let module_path = sandbox.path().join(format!("{module}.tla"));
+    let config_path = sandbox.path().join(format!("{module}.cfg"));
+    let invariants = obligations
+        .iter()
+        .map(|name| format!("INVARIANT {}", map::mangle("c_", name)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let config = if invariants.is_empty() {
+        "SPECIFICATION Spec\n".to_owned()
+    } else {
+        format!("SPECIFICATION Spec\n{invariants}\n")
+    };
+    if std::fs::write(&module_path, text).is_err() || std::fs::write(&config_path, config).is_err()
+    {
+        return json!({"outcome": "tool-error", "reason": "could not write the TLC inputs"});
+    }
+    let args = [
+        std::ffi::OsString::from("-workers"),
+        std::ffi::OsString::from("1"),
+        std::ffi::OsString::from("-config"),
+        config_path.file_name().unwrap_or_default().to_os_string(),
+        module_path.file_name().unwrap_or_default().to_os_string(),
+    ];
+    let output = tools::run(
+        &probed,
+        &args,
+        &sandbox,
+        tools::RunBounds {
+            wall: std::time::Duration::from_secs(120),
+            rss_bytes: 2 * 1024 * 1024 * 1024,
+            output_bytes: 4 * 1024 * 1024,
+        },
+    );
+    let (code, stdout, stderr) = match output {
+        tools::RunEnd::Exited {
+            code,
+            stdout,
+            stderr,
+        } => (code, stdout, stderr),
+        tools::RunEnd::WallExceeded => {
+            return json!({"outcome": "tool-error", "reason": "TLC wall-time limit exceeded"});
+        }
+        tools::RunEnd::MemoryExceeded => {
+            return json!({"outcome": "tool-error", "reason": "TLC RSS limit exceeded"});
+        }
+        tools::RunEnd::OutputExceeded => {
+            return json!({"outcome": "tool-error", "reason": "TLC output limit exceeded"});
+        }
+    };
+    let stdout = String::from_utf8_lossy(&stdout);
+    let stderr = String::from_utf8_lossy(&stderr);
+    let report = format!("{stdout}\n{stderr}");
+    let states = tlc_distinct_states(&report);
+    let invariant_violation = report.lines().any(|line| {
+        let line = line.trim();
+        (line.starts_with("Error: Invariant ") || line.starts_with("Error: The invariant "))
+            && line.ends_with(" is violated.")
+    });
+    if invariant_violation {
+        if let Some(states) = states {
+            return json!({"outcome": "completed", "reachable_states": states, "verdict": "violated",
+                "tool_version": probed.version, "tool_sha256": probed.sha256,
+                "jar_sha256": probed.jar_sha256});
+        }
+        return json!({"outcome": "tool-error", "reason": report.trim()});
+    }
+    if code == Some(0) && !report.contains("Error:") {
+        if let Some(states) = states {
+            json!({"outcome": "completed", "reachable_states": states, "verdict": "holds",
+                "tool_version": probed.version, "tool_sha256": probed.sha256,
+                "jar_sha256": probed.jar_sha256})
+        } else {
+            json!({"outcome": "tool-error", "reason": "TLC output has no recognized state-count summary"})
+        }
+    } else {
+        json!({"outcome": "tool-error", "reason": report.trim()})
+    }
+}
+
+/// Parse TLC's standard generated/distinct state summary, retaining support
+/// for the older line spelling used by the test runner.
+#[implements("FR-1018-AC-2")]
+fn tlc_distinct_states(report: &str) -> Option<u64> {
+    report.lines().find_map(|line| {
+        let line = line.trim();
+        if let Some((_, suffix)) = line.split_once(" states generated, ") {
+            if let Some((count, _)) = suffix.split_once(" distinct states found") {
+                return count.trim().parse().ok();
+            }
+        }
+        line.split_once("Distinct states:")
+            .and_then(|(_, count)| count.trim().parse().ok())
+    })
+}
+
 /// The path the outcome's `output` member names: the member's spelling, else
 /// the caller's path.
 fn output_name(request: &Request, output: Option<&Path>) -> Option<String> {
@@ -483,6 +643,31 @@ fn output_name(request: &Request, output: Option<&Path>) -> Option<String> {
         .output
         .clone()
         .or_else(|| output.map(|path| path.display().to_string()))
+}
+
+/// Recover the checked bound's token region for the emitted `fsl:` map. The
+/// maximum and population themselves come from the checked graph; source text
+/// is consulted only to retain the authored token's byte span.
+#[implements("FR-1035-AC-4")]
+fn population_bound_region(
+    source: &str,
+    authority: &str,
+    identity: &str,
+    label: &str,
+) -> Option<String> {
+    let declaration = format!("bound {label} on ");
+    let start_line = source
+        .split_inclusive('\n')
+        .scan(0usize, |offset, line| {
+            let start = *offset;
+            *offset += line.len();
+            Some((start, line))
+        })
+        .find(|(_, line)| line.trim_start().starts_with(&declaration))?;
+    let (line_start, line) = start_line;
+    let start = line_start + line.find('[')?;
+    let end = line_start + line.find(']')? + 1;
+    Some(format!("{authority}/{identity}:{start}-{end}"))
 }
 
 /// The file the export writes: the member's, the caller's, or none. A path
@@ -505,6 +690,7 @@ fn target_path(
     Ok(path)
 }
 
+#[implements("FR-255-AC-51")]
 fn compile_and_map(
     directory: &Path,
     compile: &wire::CompileRequest,
@@ -559,16 +745,18 @@ fn compile_and_map(
             Ok(document)
         })
         .transpose()?;
-    let spine_limits = overrides.limits.copied().unwrap_or_default();
+    let spine_limits = overrides.spine_limits();
     let effective = request.limits.effective();
     let mapped = check_sources(
         compile,
+        None,
         &mut intake,
         std::slice::from_ref(&source),
         false,
         spine_limits,
         None,
         None,
+        super::SourceClockSelections::Complete,
         |_intake,
          checked,
          selections,
@@ -578,6 +766,7 @@ fn compile_and_map(
          _libraries,
          models,
          _inventory,
+         definition_catalog,
          failure| {
             let cancel = filament_exact::Cancel::new();
             let result = fsl_replay::spine::package_with_temporal_selections(
@@ -587,12 +776,18 @@ fn compile_and_map(
                 &cancel,
             );
             let emitted = result.map_err(failure)?.into_value();
-            let admitted = fsl_package::admit_checked_package(
-                emitted.package().bytes(),
+            let evidence = fsl_package::checked_package_evidence(
                 &packages,
-                fsl_package::V2ReadLimits::bounded(
-                    fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT,
-                ),
+                &std::collections::BTreeMap::new(),
+            )
+            .map_err(admission_cause)?;
+            let mut budget = spine_limits.imports.native_join_budget();
+            let admitted = fsl_package::admit_checked_package_with_catalog(
+                emitted.package().bytes(),
+                &evidence,
+                definition_catalog,
+                overrides.spine_limits().imports,
+                &mut budget,
             )
             .map_err(admission_cause)?;
             let graph = checked.package().graph();
@@ -601,16 +796,33 @@ fn compile_and_map(
                 .iter()
                 .map(|clause| map::ClauseFact {
                     name: clause.name().to_owned(),
-                    obligation: (clause.kind() == fsl_forms::StateClauseKind::Invariant)
+                    obligation: (clause.kind()
+                        == filament_semantic_value::temporal::StateClauseKind::Invariant)
                         .then(|| clause.identity()),
                     construct: "state/state_clause",
                     bounded: !clause.population_bounds().is_empty(),
+                    population_bounds: clause
+                        .population_bounds()
+                        .iter()
+                        .map(|bound| map::PopulationBound {
+                            label: bound.label.clone(),
+                            population: bound.population.node.clone(),
+                            maximum: bound.maximum,
+                            source_region: population_bound_region(
+                                source.source().text(),
+                                &source.source().identity().authority,
+                                &source.source().identity().identity,
+                                &bound.label,
+                            ),
+                        })
+                        .collect(),
                 })
                 .chain(graph.temporal_clauses().iter().map(|node| map::ClauseFact {
                     name: node.clause().name().to_owned(),
                     obligation: Some(node.identity()),
                     construct: "temporal/temporal_clause",
                     bounded: false,
+                    population_bounds: Vec::new(),
                 }))
                 .chain(
                     graph
@@ -621,6 +833,7 @@ fn compile_and_map(
                             obligation: Some(site.identity.clone()),
                             construct: "temporal/temporal_clause",
                             bounded: false,
+                            population_bounds: Vec::new(),
                         }),
                 )
                 .collect();
@@ -638,12 +851,83 @@ fn compile_and_map(
     Ok((mapped, program))
 }
 
+/// An export that assembled when an evidence request re-derived it.
+struct Assembled {
+    /// The `export` member of the outcome `finish` wrote: the package, the
+    /// records, the text and the name map, as the ordinary export writes them.
+    export: Value,
+    /// One record per obligation, as the mapper made them.
+    records: Vec<Record>,
+}
+
+/// What re-deriving the export of an evidence request made of it.
+enum Rederived {
+    /// The export assembled.
+    Assembled(Assembled),
+    /// The export did not assemble: its own outcome, unchanged in code, cause
+    /// and exit (a construct refusal, an `incomplete` export).
+    Outcome(Box<RunResult>),
+}
+
+/// Re-derive the export `request` states over the program `bytes` carries
+/// (FR-1022 "Binding by re-derivation"): the one compile and map of the
+/// ordinary export and its `finish`, and no file written. The caller reads
+/// `request` with the export request reader and fixes its floor.
+///
+/// # Errors
+///
+/// A refusal of the request, of its program, or a mapper failure.
+#[implements("FR-1022-AC-7", "FR-1022-AC-9")]
+fn assemble_for_evidence(
+    directory: &Path,
+    bytes: &[u8],
+    request: &Request,
+    limits: RunLimits,
+    overrides: &RequestOverrides<'_>,
+) -> Result<Rederived> {
+    let compile = request_without_export(
+        bytes,
+        fsl_foundation::wire_format::WireFormat::CompileRequest,
+    )?;
+    let compile: wire::CompileRequest = super::request(&compile)?;
+    let (mapped, program) = compile_and_map(directory, &compile, request, limits, overrides)?;
+    let Some(result) = finish(request, &mapped, &program, None)? else {
+        return Err(RunCause::ExportMapper {
+            construct: "export_evidence".to_owned(),
+            reason: "the export wrote no outcome".to_owned(),
+        });
+    };
+    match &mapped {
+        Mapped::Assembled { records, .. } if result.exit_code == Category::Success.exit_code() => {
+            Ok(Rederived::Assembled(Assembled {
+                export: result.value.as_value()["export"].clone(),
+                records: records.clone(),
+            }))
+        }
+        _ => Ok(Rederived::Outcome(Box::new(result))),
+    }
+}
+
+#[ix_trace_rs::string_edge]
 fn finish(
     request: &Request,
     mapped: &Mapped,
     program: &Program,
     output: Option<&Path>,
 ) -> Result<Option<RunResult>> {
+    if let Some(observer) = request.observer.as_deref() {
+        let can_observe = matches!(
+            mapped,
+            Mapped::Assembled {
+                unlowered: None,
+                records,
+                ..
+            } if records.iter().all(|record| record.disposition != Disposition::Unrepresented)
+        );
+        if !can_observe || observer != "tlc" || request.target != request::Target::Tla {
+            return Ok(Some(unsupported_observer(request, observer, output)));
+        }
+    }
     let mut export = json!({
         "format": "filament.export-outcome/v1",
         "mapping_profile_id": request.target.profile(),
@@ -685,6 +969,12 @@ fn finish(
         }
         _ => 0,
     };
+    if category == Category::Success {
+        if let (Some("tlc"), Mapped::Assembled { text, .. }) = (request.observer.as_deref(), mapped)
+        {
+            export["observer"] = tlc_observer(text, &request.obligations);
+        }
+    }
     if let Some(named) = output_name(request, output) {
         export["output"] = json!({"path": named, "bytes_written": written});
     }
@@ -820,7 +1110,9 @@ fn assembled(
 /// The cause of an admission refusal of the compiled package: the refusal's
 /// own catalogued code, typed cause and pointer, and the identity at fault.
 fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
-    if let Some(failure) = refusal.host_allocation_failure {
+    if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
+        refusal.reader_failure.as_deref()
+    {
         return RunCause::AnalyzePackage {
             code: fsl_foundation::Code::RuntimeInvariant,
             cause: None,
@@ -831,9 +1123,30 @@ fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             ),
         };
     }
+    if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
+        refusal.reader_failure.as_deref()
+    {
+        return RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::RuntimeInvariant,
+            cause: Some("operation-catalog-unavailable".to_owned()),
+            pointer: None,
+            message: format!("operation-catalog-unavailable: {error}"),
+        };
+    }
+    if let Some(limit) = refusal.limit {
+        let pointer = refusal.pointer;
+        let location = pointer.as_deref().unwrap_or("the emitted package");
+        return RunCause::PackageReadLimit {
+            message: format!(
+                "the package the run compiled is not admitted: stage_limit_exceeded at {location}: {limit}"
+            ),
+            limit,
+            pointer,
+        };
+    }
+    let cause = refusal.reader_cause();
     let fsl_package::PackageAdmissionRefusal {
         code,
-        cause,
         pointer,
         identity,
         ..
@@ -851,7 +1164,7 @@ fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
     }
     RunCause::AnalyzePackage {
         code,
-        cause,
+        cause: cause.map(str::to_owned),
         pointer,
         message,
     }
@@ -893,8 +1206,7 @@ mod tests {
     fn unknown_envelope_member_refuses_before_export_selection() {
         let cause =
             admitted_document(br#"{"format":"native-run/1","request":{"export":{}},"extra":true}"#)
-                .err()
-                .expect("closed envelope");
+                .expect_err("closed envelope");
         assert_eq!(cause.code(), Code::InvalidRequest);
         assert!(cause.to_string().contains("extra"), "{cause}");
     }
@@ -984,10 +1296,10 @@ mod tests {
             let cause = admission_cause(fsl_package::PackageAdmissionRefusal {
                 limit: None,
                 code,
-                cause: Some("invalid-value".to_owned()),
+                cause: Some(filament_contract_model::CheckedPackageRefusalCause::InvalidValue),
                 pointer: Some("/claim_names/2".to_owned()),
                 identity: None,
-                host_allocation_failure: None,
+                reader_failure: None,
             });
             assert_eq!(cause.code(), code);
             let message = cause.to_string();

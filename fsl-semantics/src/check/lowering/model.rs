@@ -20,32 +20,35 @@ use filament_exact::{
 };
 
 use super::{
-    Lowering, NodeContent, generated_location, identifiers, refuse, require_admitted,
-    type_declaration,
+    generated_location, identifiers, refuse, require_admitted, type_declaration, Lowering,
+    NodeContent,
 };
 use crate::check::assemble::DimensionEquivalence;
 use crate::check::family::OccurrenceRole;
+use crate::check::node_path;
 
-use crate::check::VariantTypeDeclaration;
 use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, ModelOwner,
     NodeRef, NodeTag, Owner,
 };
-use crate::check::refusal::{CheckCause, CheckRefusal, KeyFault};
+use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use crate::check::VariantTypeDeclaration;
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, NativeValueType, PopulationRecord,
-    ValueTypeRef,
+    DomainPackage, DomainPackageRecord, NativeValueType, PopulationRecord, ValueTypeRef,
 };
 use crate::model::normalize::EffectiveView;
 use crate::value::nominal_payload::{
     DimensionEquivalencePayload, DimensionPayload, NominalPayload, UnitPayload,
 };
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_contract_model::{ModelForm, SelectedOperationIdentity};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::quantity::QuantityUnit;
 use filament_semantic_value::unit::{NominalDeclaration, NominalUnitForm};
 use fsl_forms::{DeclaredClauseKind, NameForm};
+use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
+use ix_trace_rs::implements;
 
 /// One step of a clock place's path below its object (FR-230 "Places"): a
 /// field of a record by name, or a slot of a clock collection.
@@ -360,6 +363,8 @@ fn rendered_map_key_name(
     }
 }
 
+/// Test-only: the production walk writes the same text in one pass.
+#[cfg(test)]
 fn rendered_map_type(
     records: &BTreeMap<DeclarationKey, DomainPackageRecord>,
     key_type: &ValueTypeRef,
@@ -509,6 +514,9 @@ pub struct AdmittedModel {
     places: Vec<PackagePlace>,
     source_places: BTreeMap<NodeKey, SourceClockLayout>,
     source_field_spans: BTreeMap<DeclarationKey, fsl_foundation::Span>,
+    /// Each field's declared position, by `(owner, field name)`, found once
+    /// from `records`.
+    field_positions: BTreeMap<(DeclarationKey, String), usize>,
     /// Every required single-valued field whose type is a package object
     /// type, `(owner, field name, target)`: [`Self::referenced_object`],
     /// found once from `records`.
@@ -688,6 +696,14 @@ pub struct ForeignView {
 }
 
 impl AdmittedModel {
+    /// The package's records where it declares a unit bound.
+    pub(crate) fn records_with_unit_bounds(&self) -> Option<Vec<DomainPackageRecord>> {
+        self.records
+            .values()
+            .any(|record| matches!(record, DomainPackageRecord::ValueBound(_)))
+            .then(|| self.records.values().cloned().collect())
+    }
+
     /// The selected model's Port roles, each keyed by its package identity
     /// and source artifact, with its declaration key and owning effective
     /// object type.
@@ -719,7 +735,7 @@ impl AdmittedModel {
         key: &DeclarationKey,
     ) -> Option<crate::model::systems::ConnectionCheckOutcome> {
         use crate::model::accounting::NormalizationMeter;
-        use crate::model::systems::{Kind, check_connection};
+        use crate::model::systems::{check_connection, Kind};
         let systems = self.systems.as_ref()?;
         if systems.actual_kind(key) != Kind::Connection {
             return None;
@@ -1212,13 +1228,12 @@ impl AdmittedModel {
             supertypes: view
                 .declarations()
                 .iter()
-                .filter(|entry| entry.preimage.owner_effective_type.is_none())
+                .filter(|entry| entry.is_type())
                 .map(|entry| {
                     (
-                        entry.preimage.original.clone(),
+                        entry.original().clone(),
                         entry
-                            .preimage
-                            .derivation
+                            .derivation()
                             .iter()
                             .filter(|fact| fact.rule == crate::model::key::RULE_INHERIT)
                             .filter_map(|fact| fact.inputs.iter().last().cloned())
@@ -1233,6 +1248,7 @@ impl AdmittedModel {
             places: Vec::new(),
             source_places: BTreeMap::new(),
             source_field_spans: BTreeMap::new(),
+            field_positions: BTreeMap::new(),
             references: Vec::new(),
             selection: domain_package.model_selection.clone(),
             records: domain_package
@@ -1255,6 +1271,7 @@ impl AdmittedModel {
     fn with_places(mut self) -> Self {
         self.places = self.find_places();
         self.references = self.find_references();
+        self.field_positions = self.find_field_positions();
         self
     }
 
@@ -1286,6 +1303,7 @@ impl AdmittedModel {
             places: Vec::new(),
             source_places: BTreeMap::new(),
             source_field_spans: BTreeMap::new(),
+            field_positions: BTreeMap::new(),
             references: Vec::new(),
             selection: domain_package.model_selection.clone(),
             records: domain_package
@@ -1326,6 +1344,7 @@ impl AdmittedModel {
         self.source_field_spans = field_spans;
         self.places = self.find_places();
         self.references = self.find_references();
+        self.field_positions = self.find_field_positions();
     }
 
     /// The named source object's checked node, for the source model's time member.
@@ -1489,6 +1508,31 @@ impl AdmittedModel {
     /// bounds it (FR-380).
     pub(crate) fn population_bound(&self, population: &DeclarationKey) -> Option<&AuthoredBound> {
         self.population_bounds.get(population)
+    }
+
+    /// The declared position of the field `name` of `owner`, from the index
+    /// of every field record found once per model.
+    pub(crate) fn field_position(&self, owner: &DeclarationKey, name: &str) -> Option<usize> {
+        self.field_positions
+            .get(&(owner.clone(), name.to_owned()))
+            .copied()
+    }
+
+    /// Each field record's declared position, by `(owner, field name)`.
+    fn find_field_positions(&self) -> BTreeMap<(DeclarationKey, String), usize> {
+        self.records
+            .values()
+            .filter_map(|record| match record {
+                DomainPackageRecord::FieldMember(field) => Some((
+                    (
+                        field.owner.clone(),
+                        field.key.node.rsplit('/').next()?.to_owned(),
+                    ),
+                    field.position,
+                )),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The effective identity of `key` when it declares an object type.
@@ -2018,6 +2062,11 @@ impl AdmittedModel {
     /// map type as `Map<keys, values>`.
     fn rendered(&self, value_type: &crate::model::domain_package::ValueTypeRef) -> Option<String> {
         use crate::model::domain_package::ValueTypeRef;
+        // The key types of the map types met on the way down, outermost
+        // first: each wraps the text of its values when the walk comes back.
+        // Descending into a map's values starts a fresh count of sequence
+        // wrappers and of alias steps, and drops the wrappers before the map.
+        let mut maps: Vec<&ValueTypeRef> = Vec::new();
         let mut wrappers = 0_usize;
         let mut named = value_type;
         let mut steps = 0_usize;
@@ -2041,14 +2090,28 @@ impl AdmittedModel {
                         named = &sequence.items;
                     }
                     Some(DomainPackageRecord::MapType(map)) => {
-                        let values = self.rendered(&map.values)?;
-                        return rendered_map_type(&self.records, &map.keys, &values);
+                        maps.push(&map.keys);
+                        wrappers = 0;
+                        steps = 0;
+                        named = &map.values;
                     }
                     _ => break Some(key.node.clone()),
                 },
             }
         };
-        Some((0..wrappers).fold(base?, |inner, _| format!("Sequence<{inner}>")))
+        // Each map wraps the text of its values as `Map<key, values>`; the
+        // text is written once, outermost map first, so the cost does not
+        // grow with the square of the nesting.
+        let base = (0..wrappers).fold(base?, |inner, _| format!("Sequence<{inner}>"));
+        let mut text = String::with_capacity(base.len() + 8 * maps.len());
+        for keys in &maps {
+            text.push_str("Map<");
+            text.push_str(&rendered_map_key_name(&self.records, keys)?);
+            text.push_str(", ");
+        }
+        text.push_str(&base);
+        text.extend(std::iter::repeat('>').take(maps.len()));
+        Some(text)
     }
 
     /// The places a member `field` holds below `at`, which already names the
@@ -2057,14 +2120,68 @@ impl AdmittedModel {
     fn places_of<'m>(
         &'m self,
         field: &'m crate::model::domain_package::FieldMemberRecord,
-        mut at: PackagePlace,
+        at: PackagePlace,
         visiting: &mut Vec<&'m DeclarationKey>,
         places: &mut Vec<PackagePlace>,
     ) {
+        self.walk_places(PlaceNode::Field { field, at }, visiting, places);
+    }
+
+    /// The places a value of type `value_ref` holds below `at`, which already
+    /// names the member holding it. `reached` is the rendered type `at` ends
+    /// at, `above` whether an optional member is above the member and `own`
+    /// whether the member itself is optional.
+    #[allow(clippy::too_many_arguments)]
+    fn places_below<'m>(
+        &'m self,
+        value_ref: &'m crate::model::domain_package::ValueTypeRef,
+        at: PackagePlace,
+        reached: String,
+        above: bool,
+        own: bool,
+        visiting: &mut Vec<&'m DeclarationKey>,
+        places: &mut Vec<PackagePlace>,
+    ) {
+        let node = PlaceNode::Below {
+            value_ref,
+            at,
+            reached,
+            above,
+            own,
+        };
+        self.walk_places(node, visiting, places);
+    }
+
+    /// The place walk over the member and type graph (FR-356-AC-9): a fold,
+    /// so the native stack does not grow with the nesting of the types.
+    fn walk_places<'m>(
+        &'m self,
+        node: PlaceNode<'m>,
+        visiting: &mut Vec<&'m DeclarationKey>,
+        places: &mut Vec<PackagePlace>,
+    ) {
+        let mut walk = PlaceWalk {
+            model: self,
+            visiting,
+            places,
+        };
+        if let Err(never) = fold(&mut walk, node) {
+            match never {}
+        }
+    }
+
+    /// The field step of [`Self::places_of`]; the type it holds is the one
+    /// child.
+    fn enter_field<'m>(
+        &'m self,
+        field: &'m crate::model::domain_package::FieldMemberRecord,
+        mut at: PackagePlace,
+        kids: &mut Kids<'_, '_, PlaceNode<'m>>,
+    ) -> Entered<bool, ()> {
         // The field step's row: the member's declared type, its collection
         // or `Option` around the type it holds.
         let Some(declared) = self.rendered(&field.value_type) else {
-            return;
+            return Entered::Done(());
         };
         let resolved = matches!(
             &field.value_type,
@@ -2097,15 +2214,21 @@ impl AdmittedModel {
         let above = at.optional;
         let own = matches!(field.presence, filament_exact::Presence::Optional);
         at.optional |= own;
-        self.places_below(&field.value_type, at, reached, above, own, visiting, places);
+        kids.push(PlaceNode::Below {
+            value_ref: &field.value_type,
+            at,
+            reached,
+            above,
+            own,
+        });
+        Entered::Open(false)
     }
 
-    /// The places a value of type `value_ref` holds below `at`, which already
-    /// names the member holding it. `reached` is the rendered type `at` ends
-    /// at, `above` whether an optional member is above the member and `own`
-    /// whether the member itself is optional.
+    /// The type step of [`Self::places_below`]: a clock is a place, a record,
+    /// tuple or map names the places below it as children, and `visiting`
+    /// holds the type until the children are done (the frame is `true`).
     #[allow(clippy::too_many_arguments)]
-    fn places_below<'m>(
+    fn enter_below<'m>(
         &'m self,
         value_ref: &'m crate::model::domain_package::ValueTypeRef,
         mut at: PackagePlace,
@@ -2114,7 +2237,8 @@ impl AdmittedModel {
         own: bool,
         visiting: &mut Vec<&'m DeclarationKey>,
         places: &mut Vec<PackagePlace>,
-    ) {
+        kids: &mut Kids<'_, '_, PlaceNode<'m>>,
+    ) -> Entered<bool, ()> {
         use crate::model::domain_package::ValueTypeRef;
         // A package sequence type is a slot of an unbounded sequence of its
         // items (FSpec FR-154), a chain of them one slot each, and a package
@@ -2122,7 +2246,7 @@ impl AdmittedModel {
         let Some((value_type, sequences)) =
             crate::model::domain_package::unaliased(value_ref, |key| self.records.get(key))
         else {
-            return;
+            return Entered::Done(());
         };
         // Every alias on the way to the clock.
         let mut named = value_ref;
@@ -2158,14 +2282,14 @@ impl AdmittedModel {
             ValueTypeRef::Clock => {
                 at.bit = own && !above;
                 places.push(at);
-                return;
+                return Entered::Done(());
             }
             ValueTypeRef::Package(key) => key,
             ValueTypeRef::Resolved(value_type) => {
                 self.resolved_places(value_type, at, places);
-                return;
+                return Entered::Done(());
             }
-            ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => return,
+            ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => return Entered::Done(()),
         };
         match self.records.get(key) {
             Some(DomainPackageRecord::TupleValueType(_)) if !visiting.contains(&key) => {
@@ -2192,17 +2316,15 @@ impl AdmittedModel {
                     below
                         .members
                         .push((declared.clone(), Some(position.key.node.clone())));
-                    self.places_below(
-                        &position.value_type,
-                        below,
-                        declared,
-                        above || own,
-                        false,
-                        visiting,
-                        places,
-                    );
+                    kids.push(PlaceNode::Below {
+                        value_ref: &position.value_type,
+                        at: below,
+                        reached: declared,
+                        above: above || own,
+                        own: false,
+                    });
                 }
-                visiting.pop();
+                Entered::Open(true)
             }
             // A variant type: each case whose payload is `Clock` is a place
             // guarded by the case.
@@ -2229,6 +2351,7 @@ impl AdmittedModel {
                         places.push(below);
                     }
                 }
+                Entered::Done(())
             }
             Some(DomainPackageRecord::RecordValueType(_)) if !visiting.contains(&key) => {
                 visiting.push(key);
@@ -2246,9 +2369,12 @@ impl AdmittedModel {
                     };
                     let mut below = at.clone();
                     below.path.push(PlaceStep::Field(name.to_owned()));
-                    self.places_of(inner, below, visiting, places);
+                    kids.push(PlaceNode::Field {
+                        field: inner,
+                        at: below,
+                    });
                 }
-                visiting.pop();
+                Entered::Open(true)
             }
             // A package map type: each entry the map holds is a slot selected
             // by its key (FR-230 "Clock collections"), the clocks of its value
@@ -2265,13 +2391,19 @@ impl AdmittedModel {
                 }));
                 let Some(values) = self.rendered(&map.values) else {
                     visiting.pop();
-                    return;
+                    return Entered::Done(());
                 };
                 at.members.push((values.clone(), None));
-                self.places_below(&map.values, at, values, above, false, visiting, places);
-                visiting.pop();
+                kids.push(PlaceNode::Below {
+                    value_ref: &map.values,
+                    at,
+                    reached: values,
+                    above,
+                    own: false,
+                });
+                Entered::Open(true)
             }
-            _ => {}
+            _ => Entered::Done(()),
         }
     }
 
@@ -2602,70 +2734,13 @@ impl AdmittedModel {
         key: &'m DeclarationKey,
         visiting: &mut Vec<&'m DeclarationKey>,
     ) -> bool {
-        use crate::model::domain_package::ValueTypeRef;
-        match self.records.get(key) {
-            Some(
-                DomainPackageRecord::RecordValueType(_)
-                | DomainPackageRecord::TupleValueType(_)
-                | DomainPackageRecord::Enum(_),
-            ) if !visiting.contains(&key) => {
-                visiting.push(key);
-                let bears = self.records.values().any(|record| {
-                    let (owner, value_type) = match record {
-                        DomainPackageRecord::FieldMember(field) => {
-                            (&field.owner, &field.value_type)
-                        }
-                        DomainPackageRecord::TuplePosition(position) => {
-                            (&position.owner, &position.value_type)
-                        }
-                        DomainPackageRecord::Variant(case) => {
-                            let Some(payload) = &case.payload_type else {
-                                return false;
-                            };
-                            (&case.owner, payload)
-                        }
-                        _ => return false,
-                    };
-                    owner == key
-                        && match value_type {
-                            ValueTypeRef::Clock => true,
-                            ValueTypeRef::Package(inner) => self.type_bears_clock(inner, visiting),
-                            ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => false,
-                            ValueTypeRef::Resolved(value_type) => {
-                                self.resolved_bears_clock(value_type)
-                            }
-                        }
-                });
-                visiting.pop();
-                bears
-            }
-            Some(
-                record @ (DomainPackageRecord::SequenceType(_)
-                | DomainPackageRecord::OptionType(_)
-                | DomainPackageRecord::MapType(_)
-                | DomainPackageRecord::AliasType(_)),
-            ) if !visiting.contains(&key) => {
-                visiting.push(key);
-                let named = match record {
-                    DomainPackageRecord::SequenceType(sequence) => &sequence.items,
-                    DomainPackageRecord::OptionType(option) => &option.inner,
-                    DomainPackageRecord::MapType(map) => &map.values,
-                    DomainPackageRecord::AliasType(alias) => &alias.target,
-                    _ => return false,
-                };
-                let bears = match crate::model::domain_package::unaliased(named, |key| {
-                    self.records.get(key)
-                }) {
-                    Some((ValueTypeRef::Clock, _)) => true,
-                    Some((ValueTypeRef::Package(inner), _)) => {
-                        self.type_bears_clock(inner, visiting)
-                    }
-                    _ => false,
-                };
-                visiting.pop();
-                bears
-            }
-            _ => false,
+        let mut walk = ClockWalk {
+            model: self,
+            visiting,
+        };
+        match fold(&mut walk, key) {
+            Ok(bears) => bears,
+            Err(never) => match never {},
         }
     }
 
@@ -2749,7 +2824,7 @@ impl AdmittedModel {
     /// `EffectiveId` of its canonical member type (the least declared
     /// member type by `DeclarationKey`): the ordering and canonical member
     /// [`Self::populations_of`] keys a covering population by, and the one
-    /// `CheckedGraph::population_domain` names a population by. A
+    /// `FslCheckedGraph::population_domain` names a population by. A
     /// population whose canonical member is not an admitted type is
     /// skipped, keeping its ordinal.
     pub(crate) fn population_domains(
@@ -2794,7 +2869,7 @@ pub struct ModelClause {
     pub source_declaration: Option<Vec<String>>,
 }
 
-fn fault(location: &Location, fault: KeyFault) -> CheckRefusal {
+fn fault(location: &Location, fault: KeyFault) -> SemanticCheckRefusal {
     refuse(location, CheckCause::InternalFault(Box::new(fault)))
 }
 
@@ -2850,13 +2925,9 @@ pub(crate) fn model_declaration_key(
     form: &str,
     node: &str,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    crate::check::declared_node_key(
-        identity.to_owned(),
-        vec![
-            model_tag_text(tag).to_owned(),
-            form.to_owned(),
-            node.to_owned(),
-        ],
+    node_path::node_key(
+        identity,
+        node_path::model_declaration_path(model_tag_text(tag), form, node)?,
         0,
     )
 }
@@ -2873,11 +2944,7 @@ pub(crate) fn model_declaration_key(
 pub fn model_root_key(
     selection: &DomainPackageRef,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    crate::check::declared_node_key(
-        selection.identity.clone(),
-        vec!["model".to_owned(), "model_root".to_owned()],
-        0,
-    )
+    node_path::node_key(&selection.identity, node_path::model_root_path()?, 0)
 }
 
 /// The content of a `relation`/`population` node (FSpec FR-322 "Population
@@ -2959,7 +3026,8 @@ impl<'a> Lowering<'a> {
     /// (FR-496-AC-5). A model admitted without a `model` alias (a dispatch
     /// bridge's view) projects rows too; it has no declaration site, so its
     /// nodes take the `generated` fallback location.
-    pub(crate) fn operation_effect_nodes(&mut self) -> Result<(), CheckRefusal> {
+    #[implements("FR-496-AC-5")]
+    pub(crate) fn operation_effect_nodes(&mut self) -> Result<(), SemanticCheckRefusal> {
         let mut declarations = BTreeMap::new();
         for model in self.models {
             let location = model
@@ -2987,7 +3055,7 @@ impl<'a> Lowering<'a> {
         &self,
         declaration: &DeclarationKey,
         location: &Location,
-    ) -> Result<(ModelOwner, &'a AdmittedModel), CheckRefusal> {
+    ) -> Result<(ModelOwner, &'a AdmittedModel), SemanticCheckRefusal> {
         let models: &'a [AdmittedModel] = self.models;
         let model = models
             .iter()
@@ -3005,7 +3073,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         handle: NodeKey,
         location: &Location,
-    ) -> Result<Option<DeclarationKey>, CheckRefusal> {
+    ) -> Result<Option<DeclarationKey>, SemanticCheckRefusal> {
         for model in self.models {
             for (declaration, record) in &model.records {
                 let Some((tag, form)) = record_form(record) else {
@@ -3043,7 +3111,7 @@ impl<'a> Lowering<'a> {
         node: &NodeKey,
         alias: &str,
         location: &Location,
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         let models: &'a [AdmittedModel] = self.models;
         let Some(model) = models
             .iter()
@@ -3130,7 +3198,7 @@ impl<'a> Lowering<'a> {
         relationship: &DeclarationKey,
         near: EndSide,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let far = match near {
             EndSide::Source => EndSide::Target,
             EndSide::Target => EndSide::Source,
@@ -3149,7 +3217,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         declaration: &DeclarationKey,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let (owner, model) = self.model_owner(declaration, location)?;
         let record = model
             .records
@@ -3165,8 +3233,8 @@ impl<'a> Lowering<'a> {
                 &declaration.node,
             )
             .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
-            crate::check::declared_node_key(self.package_name.clone(), vec![name.to_owned()], 0)
-                .map_err(|_| fault(location, KeyFault::EmptyNode(declaration.clone())))?
+            node_path::source_object_node_key(&self.package_name, name)
+                .ok_or_else(|| fault(location, KeyFault::EmptyNode(declaration.clone())))?
         } else {
             model_declaration_key(&model.selection.identity, node_tag, form, &declaration.node)
                 .map_err(|_| fault(location, KeyFault::EmptyNode(declaration.clone())))?
@@ -3197,7 +3265,7 @@ impl<'a> Lowering<'a> {
         key: &NodeKey,
         model: &AdmittedModel,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         if self.graph.node(key.clone()).is_some() {
             return Ok(key.clone());
         }
@@ -3235,8 +3303,31 @@ impl<'a> Lowering<'a> {
             .types()
             .attributes(effective.clone())
             .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
-        let mut members = Vec::with_capacity(fields.len());
+        // The scope lists an object's own fields before its supertypes'; the
+        // body binds the view order of FR-569 (inherited first).
+        let object_records = |key: &DeclarationKey| match model.records.get(key) {
+            Some(DomainPackageRecord::ObjectType(object)) => Some(object.supertypes.as_slice()),
+            _ => None,
+        };
+        let owner_chain = source_object_owner_chain(object_records, declaration);
+        let place = |attribute: &filament_semantic_value::declaration::EffectiveAttribute<'_>| {
+            let owner = model.type_key(attribute.owner())?;
+            let position = model.field_position(owner, attribute.field().name())?;
+            Some((
+                owner_chain.iter().position(|held| *held == owner)?,
+                position,
+            ))
+        };
+        let mut ordered = Vec::with_capacity(fields.len());
         for attribute in fields.iter() {
+            let at = place(&attribute).ok_or_else(|| {
+                fault(location, KeyFault::UnknownDeclaration(declaration.clone()))
+            })?;
+            ordered.push((at, attribute));
+        }
+        ordered.sort_by_key(|(at, _)| *at);
+        let mut members = Vec::with_capacity(ordered.len());
+        for (_, attribute) in ordered {
             let field = attribute.field();
             let target = self.type_node(field.value_type(), location)?;
             let reference = LeafTerm::reference(target);
@@ -3285,7 +3376,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         declaration: &DeclarationKey,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let (owner, model) = self.model_owner(declaration, location)?;
         if model.alias() == Some("") {
             // FR-322 "Population reference" (item 4): a source-declared
@@ -3325,7 +3416,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         variant: &VariantTypeDeclaration,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let declaration = self.model_node(variant.declaration(), location)?;
         let model = self
             .models
@@ -3388,7 +3479,7 @@ impl<'a> Lowering<'a> {
     pub(crate) fn relationship_nodes(
         &mut self,
         locations: &BTreeMap<String, Location>,
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         // A package selected under several aliases roots each relationship
         // once, at its first alias's declaration site (FR-480 "Selections
         // and imports").
@@ -3438,7 +3529,7 @@ impl<'a> Lowering<'a> {
     pub(crate) fn selected_enum_nodes(
         &mut self,
         locations: &BTreeMap<String, Location>,
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         let mut rooted = BTreeSet::new();
         let mut declarations = Vec::new();
         for model in self.models {
@@ -3464,7 +3555,7 @@ impl<'a> Lowering<'a> {
     pub(crate) fn selected_object_nodes(
         &mut self,
         locations: &BTreeMap<String, Location>,
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         let mut rooted = BTreeSet::new();
         let mut declarations = Vec::new();
         for model in self.models {
@@ -3500,7 +3591,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         target: EffectiveId,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let declaration = self.declaration_key_of(target, location)?;
         self.model_node(&declaration, location)
     }
@@ -3513,7 +3604,7 @@ impl<'a> Lowering<'a> {
         &self,
         target: EffectiveId,
         location: &Location,
-    ) -> Result<DeclarationKey, CheckRefusal> {
+    ) -> Result<DeclarationKey, SemanticCheckRefusal> {
         self.models
             .iter()
             .find_map(|model| model.types.get(&target))
@@ -3527,7 +3618,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         value_type: &ValueType,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         match value_type {
             ValueType::Reference(target) => self.object_node(target.clone(), location),
             ValueType::Option(payload) => match payload.as_ref() {
@@ -3547,7 +3638,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         target: EffectiveId,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         if target == crate::check::clock_reference_target() {
             return self.scalar("clock_reference", location);
         }
@@ -3572,7 +3663,7 @@ impl<'a> Lowering<'a> {
         target: EffectiveId,
         maximum: Option<u64>,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let reference = self.reference_type(target, location)?;
         let set = self.insert(
             location,
@@ -3606,7 +3697,7 @@ impl<'a> Lowering<'a> {
         bound: &AuthoredBound,
         near: EffectiveId,
         reachability: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let site = type_declaration(&bound_origin(&bound.label));
         let node = self.population_type(near, Some(bound.maximum), reachability)?;
         if self.bound_sites.insert((bound.label.clone(), node.clone())) {
@@ -3622,7 +3713,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         unit: UnitId,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         match unit.domain() {
             UnitDomain::Declared => {
                 let key = unit
@@ -3669,7 +3760,7 @@ impl<'a> Lowering<'a> {
     pub(in crate::check) fn model_type_unit_nodes(
         &mut self,
         declared: &BTreeMap<String, UnitId>,
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         use crate::model::domain_package::{ScalarValueDomain, ValueTypeRef};
 
         for model in self.models {
@@ -3765,7 +3856,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         bounded: &BoundedQuantityType,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let (Some(min), Some(max)) = (bounded.min(), bounded.max()) else {
             return Err(refuse(
                 location,
@@ -3801,7 +3892,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         carried: &CarriedQuantityType,
         location: &Location,
-    ) -> Result<NodeKey, CheckRefusal> {
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
         let unit = self.quantity_type(carried.unit().clone(), location)?;
         let carrier_type = match carried.carrier() {
             QuantityCarrier::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
@@ -3842,7 +3933,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         unit: NodeKey,
         location: &Location,
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         let mut pending = vec![unit];
         while let Some(key) = pending.pop() {
             let Some(node) = self.units.nominal_node(&key).cloned() else {
@@ -3952,7 +4043,7 @@ impl<'a> Lowering<'a> {
     pub(in crate::check) fn declared_nominal_nodes(
         &mut self,
         keys: &[NodeKey],
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         for key in keys {
             let Some(nominal) = self.units.nominal_node(key) else {
                 continue;
@@ -4007,7 +4098,7 @@ impl<'a> Lowering<'a> {
     pub(crate) fn dimension_equivalence_nodes(
         &mut self,
         equivalences: &[DimensionEquivalence],
-    ) -> Result<(), CheckRefusal> {
+    ) -> Result<(), SemanticCheckRefusal> {
         for (index, equivalence) in equivalences.iter().enumerate() {
             let site = type_declaration(&equivalence_origin(index));
             for dimension in &equivalence.dimensions {
@@ -4061,7 +4152,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         clause: &ModelClause,
         location: &Location,
-    ) -> Result<(Owner, MemberTerm), CheckRefusal> {
+    ) -> Result<(Owner, MemberTerm), SemanticCheckRefusal> {
         let (owner, model) = self.model_owner(&clause.declaration, location)?;
         let owner = if model.alias() == Some("") {
             let source_name = clause
@@ -4095,14 +4186,14 @@ pub(crate) fn equivalence_origin(index: usize) -> String {
     format!("dimension equivalence {index}")
 }
 
-fn mismatch(location: &Location) -> CheckRefusal {
+fn mismatch(location: &Location) -> SemanticCheckRefusal {
     refuse(
         location,
         CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
 /// How a selected model union case carries its payload, before any node is
@@ -4138,5 +4229,1006 @@ pub(super) fn union_payload_form<'p>(
         }
         (Some(_), [original]) => Some(UnionPayloadForm::Data(original)),
         _ => None,
+    }
+}
+
+/// FR-569 "Source-object identity rows": the owners of a source object's
+/// effective view, inherited types first in `extends` order and the type
+/// itself last. A field's place in the view is its owner's index here, then
+/// its declared position; the node body and the identity row both order their
+/// bindings by it.
+#[implements("FR-569-AC-6", "FR-569-AC-8")]
+pub fn source_object_owner_chain<'a>(
+    supertypes_of: impl Fn(&DeclarationKey) -> Option<&'a [DeclarationKey]>,
+    object: &'a DeclarationKey,
+) -> Vec<&'a DeclarationKey> {
+    let mut chain: Vec<&DeclarationKey> = Vec::new();
+    let mut stack = vec![(object, 0_usize)];
+    while let Some((key, next)) = stack.pop() {
+        let supertypes = supertypes_of(key).unwrap_or(&[]);
+        match supertypes.get(next) {
+            Some(parent) => {
+                stack.push((key, next + 1));
+                if !chain.contains(&parent) && !stack.iter().any(|(held, _)| *held == parent) {
+                    stack.push((parent, 0));
+                }
+            }
+            None => {
+                if !chain.contains(&key) {
+                    chain.push(key);
+                }
+            }
+        }
+    }
+    chain
+}
+
+/// A position of the place walk: a member, or the type a member holds.
+enum PlaceNode<'m> {
+    /// A member `field`, whose place so far is `at`.
+    Field {
+        field: &'m crate::model::domain_package::FieldMemberRecord,
+        at: PackagePlace,
+    },
+    /// A value of type `value_ref` below the place `at`.
+    Below {
+        value_ref: &'m crate::model::domain_package::ValueTypeRef,
+        at: PackagePlace,
+        reached: String,
+        above: bool,
+        own: bool,
+    },
+}
+
+/// The state of one place walk: the model, the record types on the path and
+/// the places found. A node's frame says whether it pushed its type on
+/// `visiting`, to pop it when its children are done.
+struct PlaceWalk<'s, 'm> {
+    model: &'m AdmittedModel,
+    visiting: &'s mut Vec<&'m DeclarationKey>,
+    places: &'s mut Vec<PackagePlace>,
+}
+
+impl<'m> Fold for PlaceWalk<'_, 'm> {
+    type Node = PlaceNode<'m>;
+    type Frame = bool;
+    type Out = ();
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: PlaceNode<'m>,
+        kids: &mut Kids<'_, '_, PlaceNode<'m>>,
+    ) -> Result<Entered<bool, ()>, Self::Err> {
+        Ok(match node {
+            PlaceNode::Field { field, at } => self.model.enter_field(field, at, kids),
+            PlaceNode::Below {
+                value_ref,
+                at,
+                reached,
+                above,
+                own,
+            } => self.model.enter_below(
+                value_ref,
+                at,
+                reached,
+                above,
+                own,
+                self.visiting,
+                self.places,
+                kids,
+            ),
+        })
+    }
+
+    fn exit(&mut self, pushed: bool, _kids: &mut [()]) -> Result<(), Self::Err> {
+        if pushed {
+            self.visiting.pop();
+        }
+        Ok(())
+    }
+}
+
+/// The fold of [`AdmittedModel::type_bears_clock`]: a type bears a clock
+/// when one of the types it holds does, or it holds `Clock`.
+struct ClockWalk<'s, 'm> {
+    model: &'m AdmittedModel,
+    visiting: &'s mut Vec<&'m DeclarationKey>,
+}
+
+impl<'m> Fold for ClockWalk<'_, 'm> {
+    type Node = &'m DeclarationKey;
+    /// Whether the type holds a clock already (without its child types).
+    type Frame = bool;
+    type Out = bool;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        key: &'m DeclarationKey,
+        kids: &mut Kids<'_, '_, &'m DeclarationKey>,
+    ) -> Result<Entered<bool, bool>, Self::Err> {
+        use crate::model::domain_package::ValueTypeRef;
+        let model = self.model;
+        Ok(match model.records.get(key) {
+            Some(
+                DomainPackageRecord::RecordValueType(_)
+                | DomainPackageRecord::TupleValueType(_)
+                | DomainPackageRecord::Enum(_),
+            ) if !self.visiting.contains(&key) => {
+                self.visiting.push(key);
+                // The members in record order, up to the first that holds a
+                // clock; each member type the walk must still ask is a child.
+                let mut bears = false;
+                for record in model.records.values() {
+                    let (owner, value_type) = match record {
+                        DomainPackageRecord::FieldMember(field) => {
+                            (&field.owner, &field.value_type)
+                        }
+                        DomainPackageRecord::TuplePosition(position) => {
+                            (&position.owner, &position.value_type)
+                        }
+                        DomainPackageRecord::Variant(case) => {
+                            let Some(payload) = &case.payload_type else {
+                                continue;
+                            };
+                            (&case.owner, payload)
+                        }
+                        _ => continue,
+                    };
+                    if owner != key {
+                        continue;
+                    }
+                    match value_type {
+                        ValueTypeRef::Clock => {
+                            bears = true;
+                            break;
+                        }
+                        ValueTypeRef::Package(inner) => kids.push(inner),
+                        ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => {}
+                        ValueTypeRef::Resolved(value_type) => {
+                            if model.resolved_bears_clock(value_type) {
+                                bears = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                Entered::Open(bears)
+            }
+            Some(
+                record @ (DomainPackageRecord::SequenceType(_)
+                | DomainPackageRecord::OptionType(_)
+                | DomainPackageRecord::MapType(_)
+                | DomainPackageRecord::AliasType(_)),
+            ) if !self.visiting.contains(&key) => {
+                let named = match record {
+                    DomainPackageRecord::SequenceType(sequence) => &sequence.items,
+                    DomainPackageRecord::OptionType(option) => &option.inner,
+                    DomainPackageRecord::MapType(map) => &map.values,
+                    DomainPackageRecord::AliasType(alias) => &alias.target,
+                    _ => return Ok(Entered::Done(false)),
+                };
+                self.visiting.push(key);
+                let mut bears = false;
+                match crate::model::domain_package::unaliased(named, |key| model.records.get(key)) {
+                    Some((ValueTypeRef::Clock, _)) => bears = true,
+                    Some((ValueTypeRef::Package(inner), _)) => kids.push(inner),
+                    _ => {}
+                }
+                Entered::Open(bears)
+            }
+            _ => Entered::Done(false),
+        })
+    }
+
+    fn after_child(&mut self, bears: &mut bool, child: &bool) -> Result<Flow, Self::Err> {
+        if *child {
+            *bears = true;
+            return Ok(Flow::Skip);
+        }
+        Ok(Flow::Continue)
+    }
+
+    fn exit(&mut self, bears: bool, _kids: &mut [bool]) -> Result<bool, Self::Err> {
+        self.visiting.pop();
+        Ok(bears)
+    }
+}
+
+/// FR-356-AC-9: the clock-place walks of the admitted model keep the native
+/// stack constant however deeply the package's types nest, and agree with the
+/// recursive walks they replaced on every shallow type.
+#[cfg(test)]
+mod stack_safe {
+    use super::*;
+    use crate::model::accounting::ModelNormalizationLimits;
+    use crate::model::domain_package::{
+        AliasTypeRecord, EnumRecord, FieldMemberRecord, MapTypeRecord, Multiplicity,
+        NativeValueType, ObjectTypeRecord, OptionTypeRecord, RecordValueTypeRecord,
+        SequenceTypeRecord, TuplePositionRecord, TupleValueTypeRecord, VariantRecord,
+    };
+    use crate::model::normalize::{normalize, NormalizeOutcome};
+    use crate::small_stack::on_small_stack;
+    use filament_exact::Presence;
+    use ix_trace_rs::trace;
+
+    /// The recursive walks the folds replaced, kept as the oracle.
+    impl AdmittedModel {
+        fn rendered_recursive(
+            &self,
+            value_type: &crate::model::domain_package::ValueTypeRef,
+        ) -> Option<String> {
+            use crate::model::domain_package::ValueTypeRef;
+            let mut wrappers = 0_usize;
+            let mut named = value_type;
+            let mut steps = 0_usize;
+            let base = loop {
+                steps += 1;
+                match named {
+                    ValueTypeRef::Clock => break Some("ix://filament/native/Clock".to_owned()),
+                    ValueTypeRef::Native(native) => {
+                        break Some(format!("ix://filament/native/{}", native.as_str()));
+                    }
+                    ValueTypeRef::Unit(name) => break Some(name.clone()),
+                    ValueTypeRef::Resolved(value_type) => break self.resolved_identity(value_type),
+                    ValueTypeRef::Package(key) => match self.records.get(key) {
+                        Some(DomainPackageRecord::AliasType(alias))
+                            if steps <= self.records.len() =>
+                        {
+                            named = &alias.target;
+                        }
+                        Some(DomainPackageRecord::SequenceType(sequence))
+                            if steps <= self.records.len() && sequence.items != *named =>
+                        {
+                            wrappers += 1;
+                            named = &sequence.items;
+                        }
+                        Some(DomainPackageRecord::MapType(map)) => {
+                            let values = self.rendered_recursive(&map.values)?;
+                            return rendered_map_type(&self.records, &map.keys, &values);
+                        }
+                        _ => break Some(key.node.clone()),
+                    },
+                }
+            };
+            Some((0..wrappers).fold(base?, |inner, _| format!("Sequence<{inner}>")))
+        }
+        /// The places a member `field` holds below `at`, which already names the
+        /// member itself. `visiting` holds the record types on the path, so a
+        /// recursive record holds no place twice.
+        fn places_of_recursive<'m>(
+            &'m self,
+            field: &'m crate::model::domain_package::FieldMemberRecord,
+            mut at: PackagePlace,
+            visiting: &mut Vec<&'m DeclarationKey>,
+            places: &mut Vec<PackagePlace>,
+        ) {
+            // The field step's row: the member's declared type, its collection
+            // or `Option` around the type it holds.
+            let Some(declared) = self.rendered_recursive(&field.value_type) else {
+                return;
+            };
+            let resolved = matches!(
+                &field.value_type,
+                crate::model::domain_package::ValueTypeRef::Resolved(_)
+            );
+            let element_identity = declared.clone();
+            let member_type = field_member_type(field, declared);
+            at.members
+                .push((member_type.clone(), Some(field.key.node.clone())));
+            let mut reached = member_type;
+            if !single(field) {
+                at.path.push(PlaceStep::Slot(CollectionShape {
+                    ordered: field.multiplicity.ordered,
+                    unique: field.multiplicity.unique,
+                    min: field.multiplicity.lower,
+                    max: field.multiplicity.upper,
+                    map: false,
+                }));
+                reached = if resolved {
+                    element_identity
+                } else {
+                    element_type(&reached).to_owned()
+                };
+                if resolved {
+                    at.resolved_slots
+                        .insert(at.path.len().saturating_sub(1), reached.clone());
+                }
+                at.members.push((reached.clone(), None));
+            }
+            let above = at.optional;
+            let own = matches!(field.presence, filament_exact::Presence::Optional);
+            at.optional |= own;
+            self.places_below_recursive(
+                &field.value_type,
+                at,
+                reached,
+                above,
+                own,
+                visiting,
+                places,
+            );
+        }
+
+        /// The places a value of type `value_ref` holds below `at`, which already
+        /// names the member holding it. `reached` is the rendered type `at` ends
+        /// at, `above` whether an optional member is above the member and `own`
+        /// whether the member itself is optional.
+        #[allow(clippy::too_many_arguments)]
+        fn places_below_recursive<'m>(
+            &'m self,
+            value_ref: &'m crate::model::domain_package::ValueTypeRef,
+            mut at: PackagePlace,
+            mut reached: String,
+            above: bool,
+            own: bool,
+            visiting: &mut Vec<&'m DeclarationKey>,
+            places: &mut Vec<PackagePlace>,
+        ) {
+            use crate::model::domain_package::ValueTypeRef;
+            // A package sequence type is a slot of an unbounded sequence of its
+            // items (FSpec FR-154), a chain of them one slot each, and a package
+            // alias the type it aliases.
+            let Some((value_type, sequences)) =
+                crate::model::domain_package::unaliased(value_ref, |key| self.records.get(key))
+            else {
+                return;
+            };
+            // Every alias on the way to the clock.
+            let mut named = value_ref;
+            let mut steps = 0_usize;
+            while let ValueTypeRef::Package(key) = named {
+                steps += 1;
+                if steps > self.records.len() {
+                    break;
+                }
+                named = match self.records.get(key) {
+                    Some(DomainPackageRecord::AliasType(alias)) => {
+                        at.aliases.push(key.clone());
+                        &alias.target
+                    }
+                    Some(DomainPackageRecord::SequenceType(sequence))
+                        if sequence.items != *named =>
+                    {
+                        &sequence.items
+                    }
+                    _ => break,
+                };
+            }
+            for _ in 0..sequences {
+                at.path.push(PlaceStep::Slot(CollectionShape {
+                    ordered: true,
+                    unique: false,
+                    min: 0,
+                    max: None,
+                    map: false,
+                }));
+                reached = element_type(&reached).to_owned();
+                at.members.push((reached.clone(), None));
+            }
+            let key = match value_type {
+                ValueTypeRef::Clock => {
+                    at.bit = own && !above;
+                    places.push(at);
+                    return;
+                }
+                ValueTypeRef::Package(key) => key,
+                ValueTypeRef::Resolved(value_type) => {
+                    self.resolved_places(value_type, at, places);
+                    return;
+                }
+                ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => return,
+            };
+            match self.records.get(key) {
+                Some(DomainPackageRecord::TupleValueType(_)) if !visiting.contains(&key) => {
+                    visiting.push(key);
+                    let mut positions: Vec<_> = self
+                        .records
+                        .values()
+                        .filter_map(|record| match record {
+                            DomainPackageRecord::TuplePosition(position)
+                                if &position.owner == key =>
+                            {
+                                Some(position)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    positions.sort_by_key(|position| position.ordinal);
+                    for position in positions {
+                        let mut below = at.clone();
+                        below
+                            .path
+                            .push(PlaceStep::Field(position.ordinal.to_string()));
+                        let Some(declared) = self.rendered_recursive(&position.value_type) else {
+                            continue;
+                        };
+                        below
+                            .members
+                            .push((declared.clone(), Some(position.key.node.clone())));
+                        self.places_below_recursive(
+                            &position.value_type,
+                            below,
+                            declared,
+                            above || own,
+                            false,
+                            visiting,
+                            places,
+                        );
+                    }
+                    visiting.pop();
+                }
+                // A variant type: each case whose payload is `Clock` is a place
+                // guarded by the case.
+                Some(DomainPackageRecord::Enum(variant_type)) => {
+                    for record in self.records.values() {
+                        let DomainPackageRecord::Variant(case) = record else {
+                            continue;
+                        };
+                        let clock = case.owner == variant_type.key
+                            && case.payload_type.as_ref().is_some_and(|payload| {
+                                crate::model::domain_package::unaliased(payload, |key| {
+                                    self.records.get(key)
+                                }) == Some((&ValueTypeRef::Clock, 0))
+                            });
+                        if clock {
+                            let mut below = at.clone();
+                            below.path.push(PlaceStep::Union(case.case.clone()));
+                            below.members.push((
+                                "ix://filament/native/Clock".to_owned(),
+                                Some(case.key.node.clone()),
+                            ));
+                            below.case = !below.optional;
+                            below.optional = true;
+                            places.push(below);
+                        }
+                    }
+                }
+                Some(DomainPackageRecord::RecordValueType(_)) if !visiting.contains(&key) => {
+                    visiting.push(key);
+                    for record in self.records.values() {
+                        let DomainPackageRecord::FieldMember(inner) = record else {
+                            continue;
+                        };
+                        if &inner.owner != key {
+                            continue;
+                        }
+                        let Some(name) =
+                            crate::model::intake::member_identity_name(&key.node, &inner.key.node)
+                        else {
+                            continue;
+                        };
+                        let mut below = at.clone();
+                        below.path.push(PlaceStep::Field(name.to_owned()));
+                        self.places_of_recursive(inner, below, visiting, places);
+                    }
+                    visiting.pop();
+                }
+                // A package map type: each entry the map holds is a slot selected
+                // by its key (FR-230 "Clock collections"), the clocks of its value
+                // type below it. The key is never a position and a key place has
+                // no place id.
+                Some(DomainPackageRecord::MapType(map)) if !visiting.contains(&key) => {
+                    visiting.push(key);
+                    at.path.push(PlaceStep::Slot(CollectionShape {
+                        ordered: false,
+                        unique: true,
+                        min: map.lower,
+                        max: map.upper,
+                        map: true,
+                    }));
+                    let Some(values) = self.rendered_recursive(&map.values) else {
+                        visiting.pop();
+                        return;
+                    };
+                    at.members.push((values.clone(), None));
+                    self.places_below_recursive(
+                        &map.values,
+                        at,
+                        values,
+                        above,
+                        false,
+                        visiting,
+                        places,
+                    );
+                    visiting.pop();
+                }
+                _ => {}
+            }
+        }
+        fn type_bears_clock_recursive<'m>(
+            &'m self,
+            key: &'m DeclarationKey,
+            visiting: &mut Vec<&'m DeclarationKey>,
+        ) -> bool {
+            use crate::model::domain_package::ValueTypeRef;
+            match self.records.get(key) {
+                Some(
+                    DomainPackageRecord::RecordValueType(_)
+                    | DomainPackageRecord::TupleValueType(_)
+                    | DomainPackageRecord::Enum(_),
+                ) if !visiting.contains(&key) => {
+                    visiting.push(key);
+                    let bears = self.records.values().any(|record| {
+                        let (owner, value_type) = match record {
+                            DomainPackageRecord::FieldMember(field) => {
+                                (&field.owner, &field.value_type)
+                            }
+                            DomainPackageRecord::TuplePosition(position) => {
+                                (&position.owner, &position.value_type)
+                            }
+                            DomainPackageRecord::Variant(case) => {
+                                let Some(payload) = &case.payload_type else {
+                                    return false;
+                                };
+                                (&case.owner, payload)
+                            }
+                            _ => return false,
+                        };
+                        owner == key
+                            && match value_type {
+                                ValueTypeRef::Clock => true,
+                                ValueTypeRef::Package(inner) => {
+                                    self.type_bears_clock_recursive(inner, visiting)
+                                }
+                                ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => false,
+                                ValueTypeRef::Resolved(value_type) => {
+                                    self.resolved_bears_clock(value_type)
+                                }
+                            }
+                    });
+                    visiting.pop();
+                    bears
+                }
+                Some(
+                    record @ (DomainPackageRecord::SequenceType(_)
+                    | DomainPackageRecord::OptionType(_)
+                    | DomainPackageRecord::MapType(_)
+                    | DomainPackageRecord::AliasType(_)),
+                ) if !visiting.contains(&key) => {
+                    visiting.push(key);
+                    let named = match record {
+                        DomainPackageRecord::SequenceType(sequence) => &sequence.items,
+                        DomainPackageRecord::OptionType(option) => &option.inner,
+                        DomainPackageRecord::MapType(map) => &map.values,
+                        DomainPackageRecord::AliasType(alias) => &alias.target,
+                        _ => return false,
+                    };
+                    let bears = match crate::model::domain_package::unaliased(named, |key| {
+                        self.records.get(key)
+                    }) {
+                        Some((ValueTypeRef::Clock, _)) => true,
+                        Some((ValueTypeRef::Package(inner), _)) => {
+                            self.type_bears_clock_recursive(inner, visiting)
+                        }
+                        _ => false,
+                    };
+                    visiting.pop();
+                    bears
+                }
+                _ => false,
+            }
+        }
+
+        fn find_places_recursive(&self) -> Vec<PackagePlace> {
+            let mut places = Vec::new();
+            for record in self.records.values() {
+                let DomainPackageRecord::FieldMember(field) = record else {
+                    continue;
+                };
+                let Some(owner) = self.object_type_id(&field.owner) else {
+                    continue;
+                };
+                let Some(name) =
+                    crate::model::intake::member_identity_name(&field.owner.node, &field.key.node)
+                else {
+                    continue;
+                };
+                let root = PackagePlace {
+                    owner,
+                    field: field.key.clone(),
+                    path: vec![PlaceStep::Field(name.to_owned())],
+                    optional: false,
+                    bit: false,
+                    case: false,
+                    aliases: Vec::new(),
+                    declaring: field.owner.node.clone(),
+                    members: Vec::new(),
+                    resolved_slots: BTreeMap::new(),
+                    source: self.source_package.is_some(),
+                };
+                self.places_of_recursive(field, root, &mut Vec::new(), &mut places);
+            }
+            places
+        }
+    }
+
+    fn key(name: &str) -> DeclarationKey {
+        DeclarationKey {
+            package: "acme/orders".to_owned(),
+            node: format!("ix://acme/orders/{name}"),
+        }
+    }
+
+    fn package(records: Vec<DomainPackageRecord>) -> DomainPackage {
+        DomainPackage::new(
+            DomainPackageRef {
+                identity: "acme/orders".to_owned(),
+            },
+            records,
+        )
+    }
+
+    fn call() -> DomainPackageRecord {
+        DomainPackageRecord::ObjectType(ObjectTypeRecord {
+            key: key("Call"),
+            interface_features: None,
+            abstract_type: false,
+            supertypes: Vec::new(),
+        })
+    }
+
+    fn record_type(name: &str) -> DomainPackageRecord {
+        DomainPackageRecord::RecordValueType(RecordValueTypeRecord {
+            key: key(name),
+            identity_fields: Vec::new(),
+            supertypes: Vec::new(),
+        })
+    }
+
+    fn field(
+        owner: &str,
+        name: &str,
+        value_type: ValueTypeRef,
+        presence: Presence,
+        many: bool,
+    ) -> DomainPackageRecord {
+        DomainPackageRecord::FieldMember(FieldMemberRecord {
+            key: key(&format!("{owner}/{name}")),
+            owner: key(owner),
+            value_type,
+            multiplicity: if many {
+                Multiplicity {
+                    lower: 0,
+                    upper: Some(3),
+                    ordered: true,
+                    unique: false,
+                }
+            } else {
+                Multiplicity {
+                    lower: 1,
+                    upper: Some(1),
+                    ordered: false,
+                    unique: true,
+                }
+            },
+            presence,
+            subsets: Vec::new(),
+            redefines: None,
+            position: 0,
+        })
+    }
+
+    fn package_ref(name: &str) -> ValueTypeRef {
+        ValueTypeRef::Package(key(name))
+    }
+
+    fn map_type(name: &str, keys: ValueTypeRef, values: ValueTypeRef) -> DomainPackageRecord {
+        DomainPackageRecord::MapType(MapTypeRecord {
+            key: key(name),
+            keys,
+            values,
+            lower: 0,
+            upper: Some(2),
+        })
+    }
+
+    /// The model of `records` as the package's own view admits it.
+    fn model_of(package: &DomainPackage) -> crate::model::normalize::EffectiveView {
+        match normalize(package, ModelNormalizationLimits::UNLIMITED) {
+            NormalizeOutcome::Completed(view) => view,
+            other => panic!("the package normalizes: {other:?}"),
+        }
+    }
+
+    /// Records covering every arm of the walks: records (one recursive),
+    /// a tuple, a variant type, aliases, sequences, an option, and maps (one
+    /// of maps), below optional and collection fields of one object type.
+    fn shallow_package() -> DomainPackage {
+        let required = Presence::Required;
+        let optional = Presence::Optional;
+        let mut records = vec![
+            call(),
+            record_type("Rec"),
+            field("Rec", "x", ValueTypeRef::Clock, required, false),
+            field("Rec", "next", package_ref("Rec"), optional, false),
+            field("Rec", "m", package_ref("M"), required, false),
+            field(
+                "Rec",
+                "n",
+                ValueTypeRef::Native(NativeValueType::Integer),
+                required,
+                false,
+            ),
+            record_type("Plain"),
+            field(
+                "Plain",
+                "n",
+                ValueTypeRef::Native(NativeValueType::Integer),
+                required,
+                false,
+            ),
+            DomainPackageRecord::TupleValueType(TupleValueTypeRecord { key: key("T") }),
+            DomainPackageRecord::TuplePosition(TuplePositionRecord {
+                key: key("T/p1"),
+                owner: key("T"),
+                ordinal: 1,
+                value_type: package_ref("Rec"),
+            }),
+            DomainPackageRecord::TuplePosition(TuplePositionRecord {
+                key: key("T/p0"),
+                owner: key("T"),
+                ordinal: 0,
+                value_type: ValueTypeRef::Clock,
+            }),
+            DomainPackageRecord::Enum(EnumRecord {
+                key: key("E"),
+                name: "E".to_owned(),
+                members: vec!["a".to_owned(), "b".to_owned()],
+            }),
+            DomainPackageRecord::Variant(VariantRecord {
+                key: key("E/a"),
+                owner: key("E"),
+                case: "a".to_owned(),
+                payload_type: Some(ValueTypeRef::Clock),
+                position: 0,
+            }),
+            DomainPackageRecord::Variant(VariantRecord {
+                key: key("E/b"),
+                owner: key("E"),
+                case: "b".to_owned(),
+                payload_type: None,
+                position: 1,
+            }),
+            DomainPackageRecord::AliasType(AliasTypeRecord {
+                key: key("A"),
+                target: ValueTypeRef::Clock,
+            }),
+            DomainPackageRecord::AliasType(AliasTypeRecord {
+                key: key("B"),
+                target: package_ref("Rec"),
+            }),
+            DomainPackageRecord::SequenceType(SequenceTypeRecord {
+                key: key("S"),
+                items: ValueTypeRef::Clock,
+            }),
+            DomainPackageRecord::SequenceType(SequenceTypeRecord {
+                key: key("SS"),
+                items: package_ref("S"),
+            }),
+            DomainPackageRecord::SequenceType(SequenceTypeRecord {
+                key: key("SR"),
+                items: package_ref("Rec"),
+            }),
+            DomainPackageRecord::OptionType(OptionTypeRecord {
+                key: key("O"),
+                inner: package_ref("Rec"),
+            }),
+            map_type(
+                "M",
+                ValueTypeRef::Native(NativeValueType::Text),
+                ValueTypeRef::Clock,
+            ),
+            map_type(
+                "MR",
+                ValueTypeRef::Native(NativeValueType::Integer),
+                package_ref("Rec"),
+            ),
+            map_type(
+                "MM",
+                ValueTypeRef::Native(NativeValueType::Text),
+                package_ref("M"),
+            ),
+            map_type(
+                "MS",
+                ValueTypeRef::Native(NativeValueType::Text),
+                package_ref("SS"),
+            ),
+            map_type("MU", ValueTypeRef::Clock, ValueTypeRef::Clock),
+            map_type(
+                "MP",
+                ValueTypeRef::Native(NativeValueType::Text),
+                package_ref("Plain"),
+            ),
+        ];
+        let held = [
+            "Rec", "Plain", "T", "E", "A", "B", "S", "SS", "SR", "O", "M", "MR", "MM", "MS", "MU",
+            "MP",
+        ];
+        for (index, name) in held.iter().enumerate() {
+            let own = if index % 2 == 0 { required } else { optional };
+            records.push(field("Call", name, package_ref(name), own, index % 3 == 0));
+            records.push(field(
+                "Call",
+                &format!("{name}Many"),
+                package_ref(name),
+                required,
+                true,
+            ));
+        }
+        records.push(field("Call", "clock", ValueTypeRef::Clock, optional, false));
+        package(records)
+    }
+
+    fn admitted(package: &DomainPackage) -> AdmittedModel {
+        let view = model_of(package);
+        AdmittedModel::new(package, &view).expect("the view is the package's own")
+    }
+
+    /// Every type reference the walks are asked about.
+    fn references(package: &DomainPackage) -> Vec<ValueTypeRef> {
+        let mut references = vec![
+            ValueTypeRef::Clock,
+            ValueTypeRef::Native(NativeValueType::Text),
+            ValueTypeRef::Unit("u".to_owned()),
+        ];
+        references.extend(
+            package
+                .records
+                .iter()
+                .map(|record| ValueTypeRef::Package(record.key().clone())),
+        );
+        references
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_places_below_matches_recursive() {
+        let package = shallow_package();
+        let model = admitted(&package);
+        let oracle = model.find_places_recursive();
+        assert!(oracle.len() > 30, "{}", oracle.len());
+        assert_eq!(model.clock_places(), &oracle[..]);
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_rendered_matches_recursive() {
+        let package = shallow_package();
+        let model = admitted(&package);
+        let mut rendered = 0;
+        for reference in references(&package) {
+            let new = model.rendered(&reference);
+            assert_eq!(new, model.rendered_recursive(&reference), "{reference:?}");
+            rendered += usize::from(new.is_some());
+        }
+        assert!(rendered > 10);
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_type_bears_clock_matches_recursive() {
+        let package = shallow_package();
+        let model = admitted(&package);
+        let (mut bears, mut not) = (0, 0);
+        for record in &package.records {
+            let key = record.key();
+            let new = model.type_bears_clock(key, &mut Vec::new());
+            assert_eq!(
+                new,
+                model.type_bears_clock_recursive(key, &mut Vec::new()),
+                "{key:?}"
+            );
+            if new {
+                bears += 1;
+            } else {
+                not += 1;
+            }
+        }
+        assert!(bears > 5 && not > 5, "{bears} {not}");
+    }
+
+    /// `R0` holds a clock; `Ri` holds `R(i-1)`; the object type holds `Rn`.
+    fn chain_package(depth: usize) -> DomainPackage {
+        let mut records = vec![call(), record_type("R0")];
+        records.push(field(
+            "R0",
+            "f",
+            ValueTypeRef::Clock,
+            Presence::Required,
+            false,
+        ));
+        for level in 1..=depth {
+            records.push(record_type(&format!("R{level}")));
+            records.push(field(
+                &format!("R{level}"),
+                "f",
+                package_ref(&format!("R{}", level - 1)),
+                Presence::Required,
+                false,
+            ));
+        }
+        records.push(field(
+            "Call",
+            "top",
+            package_ref(&format!("R{depth}")),
+            Presence::Required,
+            false,
+        ));
+        package(records)
+    }
+
+    /// A clock `10,000` records below a field is one place, found without a
+    /// native frame per record. The depth is set by cost, not by the stack:
+    /// each record on the path clones the place built so far (its `path` and
+    /// `members` grow by one step per record), so the walk is cubic-ish in
+    /// the depth over all the records; 10,000 is the depth that runs in about
+    /// ten seconds. The recursive walk it replaced cloned the same way.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_places_below_deep() {
+        const DEPTH: usize = 10_000;
+        let package = chain_package(DEPTH);
+        let view = model_of(&package);
+        on_small_stack(move || {
+            let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+            let places = model.clock_places();
+            assert_eq!(places.len(), 1);
+            assert_eq!(places[0].path.len(), DEPTH + 2);
+        });
+    }
+
+    /// The record type `10,000` records above a clock bears it. The depth is
+    /// set by cost: each level scans every record and `visiting` (quadratic
+    /// in the depth), and building the model walks the same chain for its
+    /// places (the clone cost above); the recursive walk had the same cost.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_type_bears_clock_deep() {
+        const DEPTH: usize = 10_000;
+        let package = chain_package(DEPTH);
+        let view = model_of(&package);
+        on_small_stack(move || {
+            let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+            let top = key(&format!("R{DEPTH}"));
+            assert!(model.type_bears_clock(&top, &mut Vec::new()));
+            assert!(!model.type_bears_clock(&key("Call"), &mut Vec::new()));
+        });
+    }
+
+    /// A package map type `100,000` maps deep renders as the nested text,
+    /// written once.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_rendered_deep() {
+        const DEPTH: usize = 100_000;
+        let mut records = vec![call()];
+        records.push(map_type(
+            "M0",
+            ValueTypeRef::Native(NativeValueType::Text),
+            ValueTypeRef::Clock,
+        ));
+        for level in 1..=DEPTH {
+            records.push(map_type(
+                &format!("M{level}"),
+                ValueTypeRef::Native(NativeValueType::Text),
+                package_ref(&format!("M{}", level - 1)),
+            ));
+        }
+        let package = package(records);
+        let view = model_of(&package);
+        on_small_stack(move || {
+            let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+            let text = model
+                .rendered(&package_ref(&format!("M{DEPTH}")))
+                .expect("the maps render");
+            let expected = format!(
+                "{}ix://filament/native/Clock{}",
+                "Map<Text, ".repeat(DEPTH + 1),
+                ">".repeat(DEPTH + 1)
+            );
+            assert_eq!(text, expected);
+        });
     }
 }

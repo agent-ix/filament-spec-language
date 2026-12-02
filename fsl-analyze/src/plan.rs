@@ -9,8 +9,8 @@ use std::num::NonZeroU64;
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::verification_plan::{
     read_verification_plan, VerificationPlan, VerificationPlanNode, VerificationPlanRefusal,
@@ -20,6 +20,7 @@ use fsl_replay::{TerminalRecord, TerminalValue};
 use fsl_route::request::ExtentClassification;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
 use fsl_semantics::check::Capability;
+use ix_trace_rs::implements;
 
 use crate::analyze::document::Negotiate;
 use crate::analyze::{
@@ -48,6 +49,8 @@ pub struct PlanInputs<'a> {
     pub max_trace_length: Option<u64>,
     /// The request's unbounded-value generation size.
     pub max_value_bits: Option<u64>,
+    /// Which of a step's proofs settle `proved` (FSL FR-1052).
+    pub certification: fsl_replay::CertificationPolicy,
 }
 
 /// A whole-plan preflight refusal; no step has executed.
@@ -172,6 +175,8 @@ pub enum PlanResult {
     Analysis(Box<TerminalRecord>),
     /// The simulation item's FR-181 runs.
     Simulation(serde_json::Value),
+    /// The original runtime output conversion failed; no partial runs are published.
+    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// The FR-752 entry's FR-190 record, whose `result` and `cause` carry
     /// the step's FR-331 settlement.
     ModelBasedTest(Box<fsl_eval::simulation::model::ModelBasedTestRecord>),
@@ -184,6 +189,8 @@ pub enum PlanResult {
         cause: &'static str,
         /// The request member at fault.
         member: &'static str,
+        /// Original requires-bound domains, retained for the request writer.
+        details: Option<fsl_eval::simulation::RequiresBound>,
     },
 }
 
@@ -343,6 +350,7 @@ pub struct PlanConsumers {
 /// [`PlanRefusal::Initial`] when a supplied `initial` is admitted by no
 /// consuming step's model; a stage fault when a step names a claim the
 /// package does not hold.
+#[ix_trace_rs::string_edge]
 pub fn plan_consumers(
     package: &CheckedPackage,
     plan: &VerificationPlan,
@@ -415,11 +423,31 @@ fn consumes_initial(package: &CheckedPackage, node: &VerificationPlanNode) -> bo
                     | fsl_semantics::check::DeclarationFamily::RelationClaim
             )
         });
-    state_subject
-        && matches!(
-            node.method.name.as_str(),
-            "model_check" | "model_based_test" | "simulate" | "contract_check"
-        )
+    let frame_subject = node.method.name == "model_based_test" && selected_frame(package, node);
+    frame_subject
+        || state_subject
+            && matches!(
+                node.method.name.as_str(),
+                "model_check" | "model_based_test" | "simulate" | "contract_check"
+            )
+}
+
+#[implements("FSpec-FR-192-AC-14")]
+fn selected_frame(package: &CheckedPackage, node: &VerificationPlanNode) -> bool {
+    let Ok(requested) = serde_json::to_value(&node.claim.node) else {
+        return false;
+    };
+    std::iter::once(package)
+        .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+        .flat_map(|candidate| candidate.graph().semantic_graph().nodes())
+        .any(|selected| {
+            serde_json::to_value(fsl_semantics::check::wire_id::structural_id(
+                &selected.key(),
+            ))
+            .is_ok_and(|identity| identity == requested)
+                && selected.node_tag() == fsl_semantics::check::NodeTag::State
+                && selected.semantic_form() == "frame"
+        })
 }
 
 fn execution_order(plan: &VerificationPlan) -> Result<Vec<usize>, StageFailure<PlanRefusal>> {
@@ -445,17 +473,26 @@ fn execution_order(plan: &VerificationPlan) -> Result<Vec<usize>, StageFailure<P
     Ok(order)
 }
 
+#[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
 fn claim(package: &CheckedPackage, node: &VerificationPlanNode) -> Option<OccurrenceKey> {
-    package.graph().occurrences().find_map(|(key, origin, _)| {
-        let structural =
-            serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&key)).ok()?;
-        let requested = serde_json::to_value(&node.claim.node).ok()?;
-        let requested_role = serde_json::to_value(&node.claim.occurrence.role).ok()?;
-        (structural == requested
-            && requested_role.as_str() == Some(origin.role().as_str())
-            && origin.ordinal() == node.claim.occurrence.ordinal)
-            .then(|| OccurrenceKey::new(key, origin))
-    })
+    let requested = serde_json::to_value(&node.claim.node).ok()?;
+    let requested_role = serde_json::to_value(&node.claim.occurrence.role).ok()?;
+    std::iter::once(package)
+        .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+        .find_map(|candidate| {
+            candidate
+                .graph()
+                .occurrences()
+                .find_map(|(key, origin, _)| {
+                    let structural =
+                        serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&key))
+                            .ok()?;
+                    (structural == requested
+                        && requested_role.as_str() == Some(origin.role().as_str())
+                        && origin.ordinal() == node.claim.occurrence.ordinal)
+                        .then(|| OccurrenceKey::new(key, origin))
+                })
+        })
 }
 
 fn status(record: &TerminalRecord) -> PlanStatus {
@@ -476,7 +513,9 @@ fn status(record: &TerminalRecord) -> PlanStatus {
         TerminalValue::Unsupported(_) => PlanStatus::Unsupported,
         TerminalValue::Incomplete(_) => PlanStatus::Incomplete,
         TerminalValue::Inconclusive(_) => PlanStatus::Inconclusive,
-        TerminalValue::Failed | TerminalValue::ToolFailed(_) => PlanStatus::Failed,
+        TerminalValue::Failed
+        | TerminalValue::SpillStorageFailed(_)
+        | TerminalValue::ToolFailed(_) => PlanStatus::Failed,
     }
 }
 
@@ -486,6 +525,8 @@ fn status(record: &TerminalRecord) -> PlanStatus {
 /// `max_value_bits` reach it only where the step consumes them (FSpec
 /// FR-824), and a clause over a state model runs from the step's admitted
 /// `initial` binding. The FR-190 record is the step's result.
+#[implements("FR-752-AC-12", "FR-753-AC-6", "FR-752-AC-13", "FR-753-AC-7")]
+#[ix_trace_rs::string_edge]
 fn model_based_test(
     package: &CheckedPackage,
     node: &VerificationPlanNode,
@@ -507,6 +548,7 @@ fn model_based_test(
             code,
             cause,
             member,
+            details: None,
         }),
     };
     // FSpec FR-192: a step with no `bound` asks for the method's unbounded
@@ -533,22 +575,6 @@ fn model_based_test(
         .find(|declaration| declaration.function_body().as_ref() == Some(key.node()))
         .map_or_else(|| key.node().clone(), |declaration| declaration.key());
     let state_subject = consumes_initial(package, node);
-    // FSpec FR-824: a step that consumes `initial` and finds none starts from
-    // every state its `domain` admits. The FR-752 entry draws initial states
-    // from admitted snapshots only and cannot enumerate a domain's states, so
-    // such a step settles `unsupported` with a stated cause, never `failed`.
-    if state_subject
-        && inputs
-            .bindings
-            .get(&node.name)
-            .is_some_and(|binding| binding.initial.is_empty())
-    {
-        return Ok(not_run(
-            "unsupported_projection",
-            "unsupported-requested-capability",
-            "initial",
-        ));
-    }
     let consumes = |steps: &[String]| steps.contains(&node.name);
     let subject = if state_subject {
         let binding = inputs
@@ -564,30 +590,35 @@ fn model_based_test(
     } else {
         None
     };
-    let profile =
-        fsl_foundation::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
-            .map_err(|_| fault("sampler-identity"))?;
+    let profile = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .map_err(|_| fault("sampler-identity"))?;
     let request = ModelBasedTestRequest {
         clause: Some(clause),
         profile,
         seed: inputs.seed.unwrap_or(0),
         max_cases,
         max_trace_length: state_subject.then_some(inputs.max_trace_length).flatten(),
+        max_steps: limits.simulation.max_steps,
         max_value_bits: if consumes(&consumers.max_value_bits) {
             inputs.max_value_bits
         } else {
             None
         },
         subject,
-        expansion: fsl_eval::simulation::model::ExpansionLimits {
-            max_candidates: u64::MAX,
-        },
+        expansion: limits.expansion,
         accounting: limits.accounting,
         normalization: limits.normalization,
         observation: limits.observation,
         emit: limits.emit,
-        exploration: fsl_eval::simulation::Limits::default(),
-        position_limit: MODEL_BASED_POSITIONS,
+        exploration: fsl_eval::simulation::Limits {
+            max_states: usize::try_from(limits.simulation.max_states).unwrap_or(usize::MAX),
+            max_transitions: usize::try_from(limits.simulation.max_transitions)
+                .unwrap_or(usize::MAX),
+        },
+        position_limit: limits.position_limit,
     };
     let record = match run_model_based_test(package, &request, &NativeAdmission, cancel) {
         Ok(record) => record,
@@ -595,6 +626,9 @@ fn model_based_test(
             // The entry refused the request before any case ran: a refusal
             // as it is outside a plan, never an internal failure.
             let mut settled = not_run(refusal.code, refusal.cause, refusal.member);
+            if let Some(PlanResult::NotRun { details, .. }) = settled.result.as_mut() {
+                *details = refusal.details;
+            }
             // A stop by cancellation or the run's deadline is incomplete.
             settled.status = if refusal.code == "cancelled" {
                 PlanStatus::Incomplete
@@ -621,8 +655,8 @@ fn model_based_test(
     })
 }
 
-/// The longest generated trace the FR-752 entry admits for a plan step, in
-/// positions; `max_trace_length` is the request's own bound under it.
+/// The published model-domain position bound, the default of
+/// [`AnalyzeLimits::position_limit`].
 pub(crate) const MODEL_BASED_POSITIONS: u64 = 10_000;
 
 struct Execution<'a> {
@@ -637,6 +671,7 @@ struct Execution<'a> {
 }
 
 impl Execution<'_> {
+    #[ix_trace_rs::string_edge]
     fn run_step(
         &self,
         node: &VerificationPlanNode,
@@ -676,6 +711,7 @@ impl Execution<'_> {
                 code,
                 cause,
                 member,
+                details: None,
             }),
         };
         let (kind, mut form, evidence) = match node.method.name.as_str() {
@@ -803,6 +839,8 @@ impl Execution<'_> {
                 disposition,
                 diagnostic,
             }],
+            certification: inputs.certification,
+            invocation: None,
         };
         let outcome = match analyze(package, &request, engines, limits, cancel) {
             Ok(staged) => staged.into_value(),
@@ -896,7 +934,7 @@ fn probabilistic(
         seed: statistical.then_some(seed.unwrap_or(0)),
         sampler: if statistical {
             Some(
-                fsl_foundation::selection::DefinitionRef::new(
+                filament_semantic_value::selection::DefinitionRef::new(
                     "agent-ix",
                     "filament.simulation.sampler/v1",
                 )
@@ -912,6 +950,7 @@ fn probabilistic(
     })
 }
 
+#[implements("FR-940-AC-61", "FR-277-AC-14")]
 fn simulate(
     package: &CheckedPackage,
     node: &VerificationPlanNode,
@@ -935,7 +974,13 @@ fn simulate(
     };
     use crate::analyze::simulation_item::SimulationFault;
     use filament_semantic_value::catalog::Category;
-    let input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+    // This step is the invocation boundary for the simulation adapter. It
+    // creates the one finite caller ledger before constructing any runtime.
+    let input = fsl_eval::simulation::model::ModelCheckInput::source(package)
+        .with_reference_budget(
+            std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+            crate::analyze::reference_output::identity_limits(limits),
+        );
     let (runs, category) =
         match crate::analyze::simulation_item::simulate(&input, binding, limits, &item, cancel) {
             Ok(done) => done,
@@ -951,7 +996,25 @@ fn simulate(
                         code: "invalid_runtime_input",
                         cause: "invalid-value",
                         member: "initial",
+                        details: None,
                     }),
+                });
+            }
+            Err(SimulationFault::ReferenceOutput(error)) => {
+                let code = error.catalog_code();
+                let category = fsl_foundation::Code::from_code(code.code())
+                    .map_or(Category::InternalFailure, |code| code.category());
+                return Ok(PlanDisposition {
+                    status: match category {
+                        Category::Incomplete => PlanStatus::Incomplete,
+                        Category::Unsupported => PlanStatus::Unsupported,
+                        Category::InternalFailure => PlanStatus::Failed,
+                        _ => PlanStatus::Declined,
+                    },
+                    method: node.method.name.clone(),
+                    evidence: None,
+                    blocked_by: None,
+                    result: Some(PlanResult::ReferenceOutput(error)),
                 });
             }
             Err(SimulationFault::Fault) => return Err(fault("simulation-adapter")),
@@ -1109,6 +1172,10 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> &'static s
         }
         crate::analyze::AnalyzeRefusal::HostAllocationFailed(_) => "host-allocation-failed",
         crate::analyze::AnalyzeRefusal::Emission(_) => "resource-exhausted",
+        crate::analyze::AnalyzeRefusal::EngineConflict { .. }
+        | crate::analyze::AnalyzeRefusal::CallerBound { .. }
+        | crate::analyze::AnalyzeRefusal::InvocationInvalid
+        | crate::analyze::AnalyzeRefusal::InvocationRequired => "invalid-value",
     }
 }
 

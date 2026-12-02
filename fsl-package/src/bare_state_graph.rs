@@ -7,7 +7,7 @@ use filament_contract_model::{
     CheckedLiteralValue, CheckedOccurrenceRole, CheckedSemanticNodeV2, LiteralKind,
 };
 use filament_exact::NodeKey;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
     PackageStateGraphForm, PackageStateGraphKind, PackageStatePredicate, PredicateRole,
 };
@@ -67,33 +67,11 @@ enum Shape {
 }
 
 impl<'p> BarePackage<'p> {
-    /// The bounded dense route's no-over Boolean-literal state-graph form.
-    /// Data-bearing predicates retain a typed pending result until their
-    /// package evaluator declarations are available on that route.
+    /// The state-graph claim form admitted for the dense package route.
     pub fn direct_dense_state_graph_form(
         &self,
         claim: &OccurrenceKey,
     ) -> Result<PackageStateGraphForm, BareClauseRefusal> {
-        let parts = self.state_graph_parts(claim)?;
-        let pending = || BareClauseRefusal::Pending {
-            fact: "dense-state-graph-predicate",
-            node: parts.node.node_id.clone(),
-        };
-        if parts.root.over().is_some() {
-            return Err(pending());
-        }
-        for key in parts.root.from().into_iter().chain([parts.root.target()]) {
-            let node = self.node_by_key(key)?.ok_or_else(pending)?;
-            let is_boolean = node.body.literal_read().is_some_and(|literal| {
-                matches!(
-                    (literal.kind, literal.value),
-                    (LiteralKind::Boolean, CheckedLiteralValue::Boolean(_))
-                )
-            });
-            if !is_boolean {
-                return Err(pending());
-            }
-        }
         self.state_graph_claim_form(claim)
     }
 
@@ -137,6 +115,7 @@ impl<'p> BarePackage<'p> {
         Ok(None)
     }
 
+    #[ix_trace_rs::string_edge]
     fn predicate_shape(&self, node: &CheckedSemanticNodeV2) -> Option<Shape> {
         if &*node.node_tag == "expression" {
             return Some(Shape::Expression);
@@ -211,10 +190,18 @@ impl<'p> BarePackage<'p> {
                 Shape::ConstantTrue => PackageStatePredicate::ConstantTrue { role },
                 Shape::Expression => {
                     let read = self.project_state_graph_predicate(claim, role)?;
+                    let index = crate::bare_term::declaration_index(
+                        self.package(),
+                        &parts.node.node_id,
+                        "state_graph",
+                    )
+                    .ok_or_else(malformed)?;
                     PackageStatePredicate::Written {
                         role,
                         node: key.clone(),
                         slots: read.projection().frame_slots(),
+                        binders: parts.root.over().cloned().into_iter().collect(),
+                        owner: fsl_semantics::check::state_graph_predicate_site(index, role),
                     }
                 }
             });

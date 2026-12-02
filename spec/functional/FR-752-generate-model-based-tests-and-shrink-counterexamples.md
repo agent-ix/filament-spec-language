@@ -9,6 +9,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-190
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-267
+    type: depends_on
 ---
 # FR-752: Generate model-based tests from a checked model and shrink failing cases to a 1-minimal counterexample
 
@@ -32,9 +34,31 @@ run's limits and cancellation. A `verify` plan step with method
 
 ## Outputs
 
-FSpec FR-190's result record: its settlement, `cases`, `checks`, `partitions`,
-`partition_coverage`, operation coverage, provenance and at most one
-retained counterexample.
+A direct `model_based_test` run writes the `native-model-based-test-result/1`
+document (ADR-037): `format` and the one member `model_based_test`, the result
+record, declared once as `fsl_command::command::ModelBasedTestDocument`. A
+refused request writes the `native-run-result/2` command error (FR-267)
+instead. The strict reader `fsl_command::command::read_model_based_test_result`
+returns either form, the record or the command error.
+
+The record's shape owner is FSpec FR-190: its settlement, `cases`, `checks`,
+`partitions`, `partition_coverage`, operation coverage, provenance and at most
+one retained counterexample. A refuted operation contract clause with no
+implementation binding retains FSpec FR-485's `contract-counterexample`,
+obligation `definedness`, declared once as
+`fsl_replay::contract_check::ContractCounterexampleDocument` and shared with
+the contract checker; its state records carry the context object's fields and
+no population `set` field (QSL-3670). A `postcondition` of an operation with
+an implementation binding has no implementation outcome to read here, so the
+record settles `unsupported` before any case, with the `diagnostic`
+`unsupported_projection`/`unsupported-requested-capability`, detail
+`{kind: operation-contract, form: clause, reason: no-implementation-engine}`. A `model_based_test` plan step's `result` is the same
+record.
+
+A direct `model_based_test` request selects a value clause by name when every
+parameter is an `Integer`, `Int[lo, hi]` or `Text[min, max; profile]` value;
+a predicate with a parameter of another type refuses
+`invalid_runtime_input`/`invalid-value` naming `clause`.
 
 ## Entry
 
@@ -50,10 +74,22 @@ pub fn run_model_based_test(
 ) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal>
 ```
 
+- The clause identity names a state clause or temporal clause of the checked
+  package; a value clause of the checked package or of a package it imports
+  directly, which runs over that package's own checked declarations; or the
+  `state`/`operation_anchor` node of an operation whose frame holds a
+  `modifies`, `creates` or `deletes` set, which is the operation's `frame`
+  clause (FSpec FR-485 "Forms"). A `frame` clause of an operation with no
+  implementation binding settles `unsupported` before any case with FSpec
+  FR-485 "Frame"'s diagnostic; a bound one is not selectable. The direct
+  request and a plan step name only declarations of the checked unit, so
+  neither selects an imported value clause or a `frame` clause.
 - `ModelBasedTestRequest` holds the clause identity, the generator profile,
   `seed`, `max_cases`, `max_trace_length` (`Option<u64>`), `max_value_bits`
-  (`Option<u64>`), the model subject (`Option<ModelSubject>`) and the run's
-  limits.
+  (`Option<u64>`), the model subject (`Option<ModelSubject>`),
+  `expansion: ExpansionLimits` (FR-120's per-expansion candidate allowance),
+  and the run's accounting, observation, normalization, exploration and
+  position limits. Direct library callers supply these limits explicitly.
 - `ModelSubject` is the subject a clause over a state model is tested
   against: FR-120's `ModelSimulationRequest` members other than the package
   and the limits, that is `packages` (FR-056), `snapshots` (the FR-106
@@ -61,10 +97,20 @@ pub fn run_model_based_test(
   clause has none.
 - The limits are the scalar accounting limits of every evaluation the run
   makes (FSpec FR-461 `accounting.*`), the observation and normalization
-  limits the subject is admitted under (FR-106), the reachability
-  exploration limits (`explore.states` and `explore.transitions`) and the
-  position limit of one generated trace (`simulation.max_steps`), each a
-  FR-255 setting.
+  limits the subject is admitted under (FR-106), an `ExpansionLimits`
+  `max_candidates` allowance for each model expansion, the reachability
+  exploration limits (`explore.states` and `explore.transitions`), the
+  generated trace-step limit (`simulation.max_steps`), and the separate model
+  domain position limit (`position_limit`). A plan step receives expansion,
+  simulation and `position_limit` from FR-281's
+  `AnalyzeLimits`: exploration defaults are 10000000 states and 100000000
+  transitions, `expansion.max_candidates` defaults to 200000, the trace-step limit defaults to 16777216, and the distinct
+  model-domain `position_limit` defaults to 10000.
+- A direct `model_based_test` request member is run with the
+  `expansion.max_candidates` default 200000, the `simulation.max_steps` in
+  force, and with the caller's accounting
+  limits, `accounting.work_units` defaulting to 1000000; the command route
+  SHALL pass these and no fixed value of its own (FR-255).
 - The entry SHALL build the run's model system itself. For a clause over a
   state model it builds FR-120's `ModelSystem` from the package and the
   subject, giving it the size-bounded domain of each root with no finite
@@ -82,8 +128,14 @@ pub fn run_model_based_test(
   `missing-member` naming the member, `max_trace_length` first, as FR-753
   refuses a missing plan input; a `subject` supplied for a value clause,
   `invalid_runtime_input`/`unknown-member` naming `subject`; a subject
-  `ModelSystem::new` does not admit, with FR-120's admission refusal; and
-  the empty-domain refusal `invalid_model_binding`/`malformed-declaration`.
+  `ModelSystem::new` does not admit, with FR-120's admission refusal; the
+  empty-domain refusal `invalid_model_binding`/`malformed-declaration`; and
+  FR-120's `NotSimulated::RequiresBound` when a population has no finite
+  universe for the initial-state domain. That refusal is represented by
+  `member: "subject"`, `code: "requires_bound"`, `cause: "requires-bound"`
+  and `details.domains`, the ordered FR-120 root list with each existing
+  root's structural `key` and `kind`; it does not become a model-based-test
+  record and no case runs.
   A `max_trace_length` supplied for a value clause is accepted and unused,
   as FR-753 hands it to every consuming step alike.
 - `ModelBasedTestRecord` is FSpec FR-190's result record, and every FSpec
@@ -92,7 +144,8 @@ pub fn run_model_based_test(
   `tool-failure{defect: invalid-shrink}`, `incomplete` with the
   `limit-reached` cause of the limit or the cancellation that stopped the
   run (FSpec FR-461), `unsupported` for a `frame` clause with no
-  contract-level reading, `inconclusive` with `no-evaluated-case`, `tested`
+  contract-level reading or a bound `postcondition` with no implementation
+  engine, `inconclusive` with `no-evaluated-case`, `tested`
   and `refuted`. A stop inside native evaluation, expansion, replay or
   shrinking is therefore a settlement of the record, so a caller never has
   to map an error to a settlement.
@@ -117,10 +170,12 @@ pub fn run_model_based_test(
 - The plan coordinator (FR-753) calls this entry for a `model_based_test`
   step with the checked package, the step's clause, the request's `seed`,
   `max_trace_length` and `max_value_bits`, for a clause over a state model the model subject
-  whose `initial` is the step's admitted `initial` snapshot from
-  `PlanInputs`, the accounting, observation and normalization limits from
-  `AnalyzeLimits` and the exploration and position limits from
-  `AnalyzeLimits.simulation` (FR-281),
+  whose `initial` is the step's admitted `initial` snapshot and whose
+  `universes` are from the admitted `universe_snapshot` when present (FR-1038),
+  otherwise from its initial snapshots, accounting, observation and
+  normalization limits from `AnalyzeLimits`, expansion limit from
+  `AnalyzeLimits.expansion`, and exploration and position limits from
+  `AnalyzeLimits.simulation` and `AnalyzeLimits.position_limit` (FR-281),
   passes `NativeAdmission`, and maps the record's `result` and `cause` to
   the step's disposition (FSpec FR-824); a `ModelBasedTestRefusal` settles
   the step as the request refusal it is.
@@ -145,6 +200,68 @@ pub fn run_model_based_test(
   candidate post-state or result inside a size-bounded domain SHALL be
   counted as a value-bound cut and yields no successor; it is never a
   deadlock.
+- When no initial snapshots are supplied for a state subject, FSL SHALL
+  use FR-120's `ModelSystem::new_for_initial_domain` to draw each
+  model-based-test initial state from FR-120's product of complete states
+  over the supplied finite population universes and the roots' FR-190
+  domains, and use that same domain in model-based-test reachability
+  exploration. Neither operation SHALL infer or create object keys or
+  population universes. When a population root is class P without a finite
+  universe, the model-based-test entry SHALL return FR-120's
+  `NotSimulated::RequiresBound` refusal before any case runs; the entry SHALL
+  NOT convert that refusal to a settlement or a value-bounded population.
+- A no-initial test trace SHALL retain its chosen root and the sampler,
+  seed and case index that selected it for native replay, shrinking and
+  trial views. Those operations SHALL NOT enumerate the initial-state
+  product to locate that root. A trace naming another valid domain member
+  under the retained draw context SHALL fail replay.
+- The private model-based-test view of a generated root SHALL read the
+  selected invariant through the same native clause evaluator and verdict
+  interpretation used for observed states, without constructing an anchored
+  `ModelFinding`. A false verdict SHALL retain the native failure and an
+  undecided verdict SHALL retain its typed undetermined or exhausted outcome.
+  Sampling, replay, shrinking, trials and coverage in this private view SHALL
+  NOT invent an authored observation anchor. Ordinary restored-state finding
+  and witness consumers SHALL continue to require actual anchor provenance.
+- Domain-wide initial-state consumers, including partition search,
+  operation coverage and value-cut search, SHALL admit lazy initial-state
+  recipes under `explore.states` before materializing each distinct
+  root. An incomplete initial closure SHALL give `undetermined` coverage,
+  never a fabricated initial-state ordinal or an `unreachable` assertion.
+  A model with no declared operations needs no operation-coverage closure.
+  If retaining a counterexample's FR-364 initial ordinal needs a closure
+  that exceeds this limit, the run SHALL settle `incomplete` with
+  `limit-reached{limit: max_states, value, setting: explore.states}`.
+- Every expansion made by a model-based-test run, including reachability
+  exploration, SHALL use the request's `ExpansionLimits.max_candidates` as a
+  local per-expansion ceiling. When a candidate's charge would exceed that
+  ceiling, FR-120 SHALL stop before allocating its successor and return no
+  partial successor set as completed. A stopped expansion SHALL NOT end the
+  run's case generation: partition search, the sampled trace up to the stopped
+  state, later cases and coverage exploration go on with what the run holds.
+  A run in which an expansion reached that ceiling and which retains no
+  counterexample SHALL settle `incomplete` with cause
+  `limit-reached{limit: max_candidates, value, setting: expansion.max_candidates}`,
+  with `value` equal to the configured bound. A retained counterexample SHALL
+  settle the run `refuted` whether or not an expansion of the run reached the
+  ceiling, and each operation the stopped coverage exploration left open is
+  `uncovered` with reason `undetermined`, limit `candidates` and that bound as
+  its value.
+- A sampled trace is truncated when an expansion of its final state stopped
+  (at the candidate ceiling, at a simulation or accounting limit) before the
+  trace held `max_trace_length` steps, or when `simulation.max_steps`, below
+  the requested `max_trace_length`, cut it while its final state had a
+  successor or a stopped expansion. A temporal clause SHALL NOT be judged
+  under closed finite-trace semantics on a truncated trace: it is read as a
+  prefix of an unknown continuation, so it fails the case only when every
+  continuation violates the clause, and a shrink candidate of such a trace is
+  read the same way. A run that retains no counterexample and in which a
+  trace was truncated SHALL settle `incomplete`: for a stopped expansion with
+  that limit's `limit-reached` cause, and for the step setting with
+  `limit-reached{limit: max_steps, value, setting: simulation.max_steps}`.
+- A precondition or postcondition clause whose own case expansion of one
+  state reaches the candidate ceiling SHALL skip that state and go on with the
+  others, under the same two settlements.
 - Partition cases SHALL be built as FSpec FR-190 "Partitions" states: in the
   domain through the shortest enabled prefix the coverage exploration finds,
   or as refusal cases through the native admission that guards the root.
@@ -234,8 +351,19 @@ pub fn run_model_based_test(
 | FR-752-AC-7 | Over a counter with `value` in `Int[0, 5]` (initial 0), `inc(by: Int[1, 6])` (enabled when `value + by <= 5`) and `jam()` (enabled when `value > 5`), the postcondition clause `Inc` of `inc`, seed 7, `max_cases` 100 and `max_trace_length` 8: cases 0 to 7 are the partitions of `value` (-1, 0, 5, 6) followed by those of `by` (0, 1, 6, 7); the cases for `value` -1 and 6 and `by` 0 and 7 are refusal cases discarded `domain-refusal` with their partitions `refused`; the `by` 6 case is discarded `precondition-false` and its partition is `uncovered` with reason `precondition-false` and `bounds` `[]`; `cases.generated` is 100 and equals `passed + failed + discarded`; the run is `tested`. The precondition clause of `inc` over the same model has `discarded_by.precondition-false.count` 0, because a false precondition is a defined, passing point. The postcondition clause of `jam` discards all 100 cases, with `discarded_by` `domain-refusal` `{count: 4, first_case: 0}`, `precondition-false` `{count: 1, first_case: 6}` (the `by` 6 partition case), `invariant-false` `{count: 0, first_case: null}` and `no-check-point` `{count: 95, first_case: 1}`, has `cases.passed` 0, and settles `inconclusive` with cause `no-evaluated-case`, never `tested`; as step `j` of a plan whose step `k` has `depends [j]`, `k` is `blocked` by `j` and the exit is `22`. | Test (TC-2102) |
 | FR-752-AC-8 | Over AC-7's model with a test-double `RootAdmission` passed to `run_model_based_test` that accepts `by` 7, the entry returns `Ok` with a record settled `failed` with `{"type": "tool-failure", "defect": "oracle-disagreement"}`, exit `30`, and writes no `tested` record. Two runs of AC-7 with equal inputs give byte-equal `cases`, `checks`, `partitions` and `partition_coverage`. | Test (TC-2102) |
 | FR-752-AC-9 | Over a value clause `Label` with parameter `t: Text[0, 4; nfc]` and body `size(t) <= 4`, seed 7 and `max_cases` 30, run through `run_model_based_test` with no subject, the first cases are `t`'s partitions in FSpec FR-190-AC-19's order: the empty text, U+0000, U+0000 repeated 4 times, the `upper-refusal` refusal case of length 5 (discarded `domain-refusal`), then U+00E9, U+1E0D U+0307, U+AC00, U+00C5 and U+FB01; every seeded case is an `nfc`-normalized member of length at most 4; the run is `tested`. The same clause over `Text[0, 4; unicode-scalars]` has the eight witness spellings as eight distinct cases, U+00E9 and U+0065 U+0301 among them. Over `t: Text[0, 13; unicode-scalars]` the run draws 30 cases and is never `unsupported`. The generator's `unrank` gives FSpec FR-190-AC-18's values. With seed 7 the first seeded `x` of `Square` (`max_value_bits` 8) is 53 and the first seeded `t` over `Text[0, 2; unicode-scalars]` is U+D51A9 U+87AC9, the values FSpec FR-190-AC-21 computes. | Test (TC-2102) |
-| FR-752-AC-10 | Over a value clause `Huge` with parameter `t: Text[0, 1099511627776; nfc]` (`max` 2^40) and body `size(t) >= 0`, seed 7, `max_cases` 30, no subject, `max_trace_length` `None` and `accounting.work_units` 1000000, `run_model_based_test` returns `Ok` with a record settled `incomplete`, cause `{"kind": "limit-reached", "limit": "work_units", "setting": "accounting.work_units", "value": 1000000}`, and `cases.generated` 0; it does not panic or abort, the record is not `unsupported`, and `provenance.size_bounded` is empty. The same clause over `Text[0, 1099511627776; unicode-scalars]` settles the same way. Over `Text[0, 4; nfc]` with the same limits the run is `tested` with `cases.generated` 30, and with `accounting.work_units` 2559, one below the 2560 FSpec FR-190 "Text domains" charges for its count table, it settles `incomplete` naming `accounting.work_units` with `cases.generated` 0. | Test (TC-3068) |
+| FR-752-AC-10 | Over a value clause `Huge` with parameter `t: Text[0, 1099511627776; nfc]` (`max` 2^40) and body `size(t) >= 0`, seed 7, `max_cases` 30, no subject, `max_trace_length` `None` and `accounting.work_units` 1000000, `run_model_based_test` returns `Ok` with a record settled `incomplete`, cause `{"type": "limit-reached", "limit": "work_units", "setting": "accounting.work_units", "value": 1000000}`, and `cases.generated` 0; it does not panic or abort, the record is not `unsupported`, and `provenance.size_bounded` is empty. The same clause over `Text[0, 1099511627776; unicode-scalars]` settles the same way. Over `Text[0, 4; nfc]` with the same limits the run is `tested` with `cases.generated` 30, and with `accounting.work_units` 2559, one below the 2560 FSpec FR-190 "Text domains" charges for its count table, it settles `incomplete` naming `accounting.work_units` with `cases.generated` 0. | Test (TC-3068) |
 | FR-752-AC-11 | `run_model_based_test` returns `Err(ModelBasedTestRefusal)` naming the member, and runs no case, for `max_cases` 0, `max_trace_length` `Some(0)`, an unknown clause identity, and `invalid_model_binding`/`malformed-declaration` for a clause over an empty domain. For AC-7's clause `Inc` it returns `invalid_runtime_input`/`missing-member` naming `max_trace_length` when that is `None`, and naming `subject` when the subject is `None`; for the value clause `Square` with a subject it returns `invalid_runtime_input`/`unknown-member` naming `subject`, and with `max_trace_length` `None` it runs. With `NativeAdmission`, AC-7's clause `Inc` (package, subject with `initial` value 0, seed 7, `max_cases` 100, `max_trace_length` `Some(8)`) returns `Ok` settled `tested`, and its `by` 0 and `by` 7 refusal cases are refused by `admit_arguments` over the argument vector `[by]`. The same request with `explore.states` 1 returns `Ok` settled `tested`; its `by` 6 partition is `uncovered` with reason `undetermined` naming `{"limit": "max_states", "setting": "explore.states", "value": 1}` (FR-255-AC-13), no case is generated for it, and `jam`'s `operations` entry is `undetermined` naming the same limit. As a `model_based_test` plan step running `Inc` with `AnalyzeLimits.simulation` `max_states` 1, the step's record equals that direct run's. | Test (TC-3068) |
+| FR-752-AC-12 | Over package `test/no-initial`, whose successful `NoInitial` model declares only `cells: Population<Cell>` of object type `ix://test/no-initial/Cell` with `value: Int[0,1]`, the Cell declaration's model node key is `{package:"test/no-initial",path:["model","object_type","ix://test/no-initial/Cell"],ordinal:0}` by FR-322. With `universe_snapshot` row `cells` `complete: true` and object keys `[c1,c2]`, a state-clause model-based-test request with no initial snapshots, seed 7, `max_cases` 100 and `max_trace_length` 8 settles `tested`; every case's initial state belongs to the four-state product domain `{((c1,0),(c2,0)),((c1,0),(c2,1)),((c1,1),(c2,0)),((c1,1),(c2,1))}`, and reachability uses that same domain. The first seeded initial state is the uniform draw at FR-190 `step` 0, `choice` 0; repeated equal requests produce byte-equal records. No other object key or population is present. In a separate refusal fixture, the model declares `cells` of `Cell` followed by class-P root `unbounded_cells` of distinct object type `UnboundedCell`, also with `value: Int[0,1]`, and the snapshot has `cells` complete with `[c1,c2]` and `unbounded_cells` `complete: false` with no objects. That request returns `Err(ModelBasedTestRefusal { member: "subject", code: "requires_bound", cause: "requires-bound", details: {domains: [{key: DomainKey::Population {member_type: {package:"test/no-initial",path:["model","object_type","ix://test/no-initial/UnboundedCell"],ordinal:0}, ordinal: 1}, kind: Population(None)}]} })` before any case runs. | Test (TC-3018) |
+| FR-752-AC-13 | For the holding-claim fixture from FR-753-AC-7, the successful package `example/config-version` has model `Config::ConfigVersion` with fields `x: Int[0,1000]` and `y: Int[0,1000]`; the complete initial snapshot contains objects `root` and `child`, each with `x = 0` and `y = 0`; and operation `ix://example/config-version/ConfigVersion/attemptUpdate` independently modifies both fields. Its two-receiver successor domain contains 2,004,002 candidates (two receivers × 1001 `x` values × 1001 `y` values). A `model_based_test` plan step with no caller candidate override receives `AnalyzeLimits.expansion.max_candidates = 200000`, `simulation.max_states = 10000000`, `simulation.max_transitions = 100000000`, `simulation.max_steps = 16777216` and `position_limit = 10000`. An expansion that would exceed 200000 candidates stops before allocating the over-limit candidate, returns no partial successor set, and settles the plan step `incomplete` with cause `limit-reached{limit: max_candidates, value: 200000, setting: expansion.max_candidates}`; the plan exit is 22. | Test |
+| FR-752-AC-14 | The measured holding-claim fixture has a successful `example/config-version` package, `Config::ConfigVersion` fields `x: Int[0,1000]` and `y: Int[0,1000]`, both independently modified by `ix://example/config-version/ConfigVersion/attemptUpdate`, and a complete snapshot containing objects `root` and `child` with both fields 0. Its `Ready { true }` model-based-test plan uses seed 7, bound 20 and `max_trace_length` 8. In the debug test profile, the same exact filtered direct integration-test binary was run once at each configured ceiling under a 12 GiB virtual-memory cap (`ulimit -v 12582912`); each run reported one passed test and 1255 filtered tests. At `expansion.max_candidates = 50000`, `/usr/bin/time -v` reported peak RSS 355896 kB and wall time 1:50.52 (test duration 110.48 s); the test reached `used = max_candidates = 50000` at the candidate-limit branch 121 times. At `expansion.max_candidates = 200000`, `/usr/bin/time -v` reported peak RSS 1078156 kB and wall time 10:32.00 (test duration 631.83 s); the test reached `used = max_candidates = 200000` at that branch 121 times. In the 200000 observation, the plan reported status `passed`, 20 generated and 20 passed cases, partial operation coverage with `attemptUpdate` uncovered at candidate limit value 200000, and `cause: null`; this observed result does not assert that the required over-limit `incomplete` settlement in AC-13 is already implemented. From these two capped measurements, the slope is `(1078156 - 355896) / 150000 = 4.81507 kB` per configured candidate, with an intercept of approximately 115143 kB. Linear extrapolation predicts 3726443 kB (about 3.55 GiB) at 750000 and 4930209 kB (about 4.70 GiB) at 1000000; 4 GiB is 4194304 kB. The selected plan-step default is 200000, directly measured below 4 GiB; 750000 is a projection and 1000000 projects above the threshold. | Analysis |
+| FR-752-AC-15 | A direct `model_based_test` request member run with no caller setting gives the entry `expansion.max_candidates` 200000 and `accounting.work_units` 1000000. With the caller override `accounting.work_units=5` the run stops at that bound, settling `incomplete` with a `limit-reached` cause naming `work_units`, value 5 and setting `accounting.work_units`. | Test |
+| FR-752-AC-16 | AC-13's holding-claim fixture, run as a direct `model_based_test` request member with no caller candidate setting, settles `incomplete` with cause `limit-reached{limit: max_candidates, value: 200000, setting: expansion.max_candidates}`. | Test |
+| FR-752-AC-17 | AC-13's holding-claim fixture with the clause body `false` in place of the holding claim, run with no caller candidate setting, settles `refuted` with a 1-minimal, replay-reproduced counterexample of zero invocations, and its `attemptUpdate` operation is `uncovered` with reason `undetermined`, limit `candidates` and value 200000; this holds for a direct `model_based_test` request member and for a `model_based_test` plan step. | Test |
+| FR-752-AC-18 | Over a counter with `value` in `Int[0, 5]` incremented one step at a time, the temporal clause `always[0,5] holds(c.value <= 5)` under the false-extension profile, run with `expansion.max_candidates` below what an expansion of its initial state needs, settles `incomplete` with cause `limit-reached{limit: max_candidates, value, setting: expansion.max_candidates}` and no counterexample; the same holds for `eventually[0,5] holds(c.value >= 4)`. | Test |
+| FR-752-AC-19 | Over the same counter, `eventually[0,5] holds(c.value >= 4)` with requested `max_trace_length` 8 and `simulation.max_steps` 2 settles `incomplete` with cause `limit-reached{limit: max_steps, value: 2, setting: simulation.max_steps}` and no counterexample; with `simulation.max_steps` 8 it settles as with no step setting. | Test |
+| FR-752-AC-20 | A precondition clause over two initial states, one whose case expansion exceeds `expansion.max_candidates` and one within it whose precondition evaluates undefined, settles `refuted`; with the undefined state absent the run settles `incomplete` naming `expansion.max_candidates`. | Test |
+| FR-752-AC-21 | AC-3's direct run, written as a result and strictly read by `read_model_based_test_result` under `max_input_bytes` and `max_working_bytes` bounds, returns the record form with label `native-model-based-test-result/1`, `result` `tested`, no `status`, `evidence`, `verdict`, `domain` or `counterexample` member and `cases.generated` at most 50, and writing the read value again gives the same canonical bytes. The reader returns the command-error form for AC-11's `max_cases` 0 refusal (`native-run-result/2`), refuses a `native-run-result/2` clause-run document, and refuses the label for `read_native_run_result` as an unsupported format naming `native-model-based-test-result/1`. It refuses a record member given as a JSON array (`cases` as `[...]` in declared order), an unknown member `x`, a removed always-written member (`cases`) and a removed nullable member (`provenance.max_value_bits`), each naming `model_based_test` and that member, and an input over `max_input_bytes` or a working size over `max_working_bytes`. | Test (TC-2102) |
+| FR-752-AC-22 | Over a no-initial model with 10000 supplied object keys, one `Int[0,1]` field per object, no operations and a holding invariant, the real model-based-test entry runs one case with `explore.states` 1 and returns `tested` without materializing the `2^10000` initial product. Its sampled trace replays and shrinks from the retained root; substituting another valid domain member without its draw context refuses replay. For the four-state AC-12 domain with a declared operation disabled at every root, initial budgets 0, 1 and 3 materialize exactly that many domain-wide roots and report the operation `undetermined` at `states`; budget 4 materializes four roots and reports it `unreachable`. A failing case whose global initial ordinal cannot be established within the initial budget settles `incomplete` naming `explore.states`, with no retained counterexample. With the complete four-state closure admitted, the same false generated-root invariant settles `refuted` with the correct canonical initial index and without an invented anchored finding; the native finding consumer still refuses that unanchored state. An undefined generated-root invariant retains `InvariantUndetermined` rather than `missing-required-artifact` or a false verdict. | Test (TC-3018) |
 
 ## Dependencies
 

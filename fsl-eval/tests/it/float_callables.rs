@@ -35,12 +35,14 @@ const IEEE: &str = "filament::value::ieee::";
 
 /// Compiles `function f using v(): <result> pure { <body> }` and evaluates it.
 fn run(result: &str, body: &str) -> (Outcome<Value>, Vec<ValueLoss>) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          function f using v(): {result} pure {{ {body} }}\n"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -151,12 +153,14 @@ fn checked_function(parameters: &str, result: &str, body: &str) -> CheckedPackag
 }
 
 fn checked_module(items: &str) -> CheckedPackage {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          {items}"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "fr397-bit-literal"),
         "unit.native",
         text.as_bytes(),
@@ -235,14 +239,20 @@ fn assert_literal_float_type(
     rounding: &str,
 ) {
     let type_id = &literal["semantic_type"];
-    let ty = wire["semantic_graph"]["nodes"]
+    assert_eq!(&literal["body"]["type"], type_id);
+    let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
-        .expect("semantic graph nodes are emitted")
+        .expect("semantic graph nodes are emitted");
+    let ty = nodes
         .iter()
         .find(|node| node["node_id"] == *type_id)
         .expect("literal type node is emitted");
     assert_eq!(ty["semantic_form"], "float_rounding");
-    assert_eq!(ty["semantic_type"]["path"][1], width);
+    let scalar = nodes
+        .iter()
+        .find(|node| node["node_id"] == ty["semantic_type"])
+        .expect("float rounding domain names an emitted scalar type");
+    assert_eq!(scalar["semantic_form"], width);
     assert_eq!(ty["body"]["members"].as_array().unwrap().len(), 1);
     assert_eq!(ty["body"]["members"][0]["name"], "rounding");
     assert_eq!(ty["body"]["members"][0]["value"]["value"], rounding);
@@ -324,17 +334,7 @@ fn bit_constructors_keep_expected_types_and_exact_payloads() {
     assert_eq!(literals.len(), 2);
     let wire = emitted_wire(&uncontextualized);
     for literal in &literals {
-        let type_id = &literal["semantic_type"];
-        let ty = wire["semantic_graph"]["nodes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|node| node["node_id"] == *type_id)
-            .expect("the constructor's type is emitted");
-        assert_eq!(ty["semantic_form"], "float_rounding");
-        assert_eq!(ty["semantic_type"]["path"][1], "float64");
-        assert_eq!(ty["body"]["members"][0]["name"], "rounding");
-        assert_eq!(ty["body"]["members"][0]["value"]["value"], "exact");
+        assert_literal_float_type(&wire, literal, "float64", "exact");
     }
 
     for (bits, text) in [
@@ -355,9 +355,10 @@ fn bit_constructors_keep_expected_types_and_exact_payloads() {
 
 /// FR-397-AC-11 (TC-1091): malformed bit syntax refuses as a located invalid
 /// token; a valid constructor with an incompatible expected type is ill-typed.
-#[trace("TC-1091", "FR-397-AC-11")]
+#[trace("TC-1091", "FR-397-AC-11", "FR-091-AC-49")]
 #[test]
 fn malformed_and_mistyped_bit_constructors_refuse_at_the_constructor() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use fsl_cst::{CompleteCause, CompleteCode};
 
     for (result, constructor) in [
@@ -373,6 +374,7 @@ fn malformed_and_mistyped_bit_constructors_refuse_at_the_constructor() {
              function f using v(): {result} pure {{ {constructor} }}\n"
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("agent-ix", "fr397-bit-literal-refusal"),
             "unit.native",
             text.as_bytes(),
@@ -395,6 +397,13 @@ fn malformed_and_mistyped_bit_constructors_refuse_at_the_constructor() {
             CompleteCause::InvalidToken,
             "{constructor}"
         );
+        if constructor.contains("0x3FF") {
+            assert_eq!(
+                diagnostic.message, "expected a lowercase hex digit",
+                "{constructor}"
+            );
+            assert!(!diagnostic.message.contains("malformed"), "{constructor}");
+        }
         let span = diagnostic.byte_span().expect("the refusal is located");
         let constructor_start = text.find(constructor).expect("constructor occurs");
         assert!(
@@ -413,6 +422,7 @@ fn malformed_and_mistyped_bit_constructors_refuse_at_the_constructor() {
              function f using v(): {result} pure {{ {constructor} }}\n"
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("agent-ix", "fr397-bit-literal-type-refusal"),
             "unit.native",
             text.as_bytes(),
@@ -969,12 +979,14 @@ fn each_ordering_operand_is_evaluated_exactly_once() {
 /// pure { <body> }` and evaluates it at `p` and `q` under `limits`, returning
 /// the outcome and the work and value-occurrence units it spent.
 fn spend(result: &str, body: &str, p: u64, q: u64, limits: ScalarLimits) -> (Outcome<Value>, u64) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          function f using v(p: Float64[nearest-even], q: Float64[nearest-even]): {result} pure {{ {body} }}\n"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

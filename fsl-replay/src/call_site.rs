@@ -20,16 +20,16 @@
 //! [`crate::spine::Call`]; it names a call site, it does not make one.
 
 use filament_exact::{Cancel, Identifier, NodeKey, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::bound::DomainKey;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CallableFunction, CheckedGraph, CheckedOperationFrame, CheckedStateClause,
-};
+use fsl_semantics::check::{CallableFunction, CheckedOperationFrame, CheckedStateClause};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::package_input;
+use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use crate::execute::{
     callable_parameter_keys, declaration_occurrence, value_parity_obligation,
@@ -58,6 +58,55 @@ impl<'a> CallSiteUnit<'a> {
             path,
             bytes,
         }
+    }
+}
+
+/// A reusable default parser context for call-site selection.
+///
+/// Construct one context at each process entry point and reuse it for parses
+/// that use the default grammar. This keeps the grammar tables caller-owned
+/// without requiring a direct dependency on `fsl-cst`.
+#[implements("NFR-141-AC-10")]
+pub struct CallSiteContext {
+    parser: fsl_cst::ParserContext,
+}
+
+impl CallSiteContext {
+    /// Creates one default parser context. Reuse it across call-site parses.
+    #[must_use]
+    #[implements("NFR-141-AC-10")]
+    pub fn new() -> Self {
+        Self {
+            parser: fsl_cst::ParserContext::new(),
+        }
+    }
+
+    /// Locates a call site using this context's reused default grammar tables.
+    #[implements("NFR-141-AC-10")]
+    pub fn call_site<'a, S: CallSiteSelection>(
+        &self,
+        source: SourceIdentity,
+        unit: CallSiteUnit<'_>,
+        packages: impl IntoIterator<Item = &'a [u8]>,
+        dependencies: &DependencyInput,
+        clocks: &spine::RequestClocks,
+        selection: &S,
+    ) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
+        call_site(
+            &self.parser,
+            source,
+            unit,
+            packages,
+            dependencies,
+            clocks,
+            selection,
+        )
+    }
+}
+
+impl Default for CallSiteContext {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -633,12 +682,14 @@ impl CallSiteRefusal {
 /// after it only in its last argument, does not compile.
 ///
 /// ```compile_fail,E0277
-/// # use fsl_replay::{call_site, DependencyInput, Identifier, QualifiedName, SourceIdentity};
+/// # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
 /// # let unit = "language \"ix:native\" edition \"1-draft\";\n\
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
 /// let f = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
+/// let parser = fsl_cst::ParserContext::new();
 /// let site = call_site(
+///     &parser,
 ///     SourceIdentity::new("a", "u"),
 ///     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 ///     [],
@@ -654,12 +705,14 @@ impl CallSiteRefusal {
 /// `f`'s parameter:
 ///
 /// ```
-/// # use fsl_replay::{call_site, DependencyInput, Identifier, QualifiedName, SourceIdentity};
+/// # use fsl_replay::{call_site, CallSiteUnit, DependencyInput, Identifier, QualifiedName, SourceIdentity};
 /// # let unit = "language \"ix:native\" edition \"1-draft\";\n\
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function f using v(x: Int[0, 9]): Integer pure { x + 5 }\n";
 /// let f = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
+/// let parser = fsl_cst::ParserContext::new();
 /// let site = call_site(
+///     &parser,
 ///     SourceIdentity::new("a", "u"),
 ///     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 ///     [],
@@ -670,7 +723,9 @@ impl CallSiteRefusal {
 /// .unwrap();
 /// assert_eq!(site.site.parameters[0].0.as_str(), "x");
 /// ```
+#[implements("NFR-141-AC-10")]
 pub fn call_site<'a, S: CallSiteSelection>(
+    parser: &fsl_cst::ParserContext,
     source: SourceIdentity,
     unit: CallSiteUnit<'_>,
     packages: impl IntoIterator<Item = &'a [u8]>,
@@ -701,7 +756,7 @@ pub fn call_site<'a, S: CallSiteSelection>(
             "package-documents-form-a-package-input",
         )))
     })?;
-    let parsed = spine::parse(
+    let parsed = spine::parse_with_context(
         &spine::ParseRequest {
             source: &source,
             path,
@@ -709,6 +764,7 @@ pub fn call_site<'a, S: CallSiteSelection>(
         },
         limits.source,
         &cancel,
+        parser,
     )
     .map_err(refusal)?
     .into_value();
@@ -1149,7 +1205,7 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
 
-    use super::{call_site, CallSite, CallSiteRefusal, FunctionSite};
+    use super::{call_site, CallSite, CallSiteContext, CallSiteRefusal, FunctionSite};
     use crate::identity::QualifiedName;
     use crate::request::{ReplayRequestWire, StateEnvironment};
     use crate::spine::DependencyInput;
@@ -1179,6 +1235,7 @@ mod tests {
         function: &str,
     ) -> Result<CallSite<FunctionSite>, Box<CallSiteRefusal>> {
         call_site(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             crate::CallSiteUnit::new("fixture", "unit.native", bytes),
             [],
@@ -1186,6 +1243,39 @@ mod tests {
             &crate::RequestClocks::default(),
             &name(function),
         )
+    }
+
+    #[trace("NFR-141-AC-10")]
+    #[test]
+    fn caller_owned_context_reuses_default_tables_across_call_site_parses() {
+        let bytes = UNIT.as_bytes();
+        let explicit = function_site(bytes, "f").expect("explicit default parser succeeds");
+        let context = CallSiteContext::new();
+        let defaulted = context
+            .call_site(
+                SourceIdentity::new("a", "u"),
+                crate::CallSiteUnit::new("fixture", "unit.native", bytes),
+                [],
+                &DependencyInput::default(),
+                &crate::RequestClocks::default(),
+                &name("f"),
+            )
+            .expect("call-site context succeeds");
+        let repeated = context
+            .call_site(
+                SourceIdentity::new("a", "u"),
+                crate::CallSiteUnit::new("fixture", "unit.native", bytes),
+                [],
+                &DependencyInput::default(),
+                &crate::RequestClocks::default(),
+                &name("f"),
+            )
+            .expect("reused call-site context succeeds");
+
+        assert_eq!(defaulted.package, explicit.package);
+        assert_eq!(defaulted.site, explicit.site);
+        assert_eq!(repeated.package, defaulted.package);
+        assert_eq!(repeated.site, defaulted.site);
     }
 
     fn scalar_limits(seed: u64) -> ScalarLimits {
@@ -1210,7 +1300,7 @@ mod tests {
     fn wire(
         bytes: &[u8],
         function: QualifiedName,
-        declaration: fsl_foundation::source::provenance::OccurrenceKey,
+        declaration: filament_semantic_value::provenance::OccurrenceKey,
         assignments: Vec<CanonicalAssignment>,
     ) -> ReplayRequestWire {
         let package = crate::compile_package(
@@ -1237,6 +1327,8 @@ mod tests {
             dependencies: Vec::new(),
             replay_target: crate::RequestTargetWire::function(function, declaration),
             source: ReplaySource::Input(assignments),
+            invocation: Some(crate::test_invocation_ref()),
+            source_invocation: Some(crate::test_invocation_ref()),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(0), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
@@ -1298,6 +1390,7 @@ mod tests {
         .unwrap();
         for selection in [name("nope"), name("F"), qualified] {
             let refusal = call_site(
+                &fsl_cst::ParserContext::new(),
                 SourceIdentity::new("a", "u"),
                 crate::CallSiteUnit::new("fixture", "unit.native", UNIT.as_bytes()),
                 [],

@@ -621,11 +621,9 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
             ["alpha", "total", "zebra"],
             "original-key order opposes the authored field order"
         );
-        assert!(
-            types
-                .admits(&ValueType::Composite(key.clone()), &value)
-                .expect("membership")
-        );
+        assert!(types
+            .admits(&ValueType::Composite(key.clone()), &value)
+            .expect("membership"));
     }
     let wanted = slot(
         &package,
@@ -1844,7 +1842,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         }
     }
     // (d) A model the package does not select.
-    let unselected = fsl_semantics::model::domain_package::DomainPackageRef {
+    let unselected = filament_checked::model::domain_package::DomainPackageRef {
         identity: "other/model".to_owned(),
     };
     let on_source = source_view.admit_protocol_observation(
@@ -2151,7 +2149,128 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
         matches!(from_bytes, ObservationAdmission::Admitted(_)),
         "{from_bytes:?}"
     );
-    assert_eq!(format!("{from_source:?}"), format!("{from_bytes:?}"));
+    // FR-533 "Observation admission": each route admits against its own type
+    // environment (the source route's `graph().scope().types()`, the bare
+    // world's), which the admitted population catalog holds. Their difference
+    // is asserted exactly; the rest of the result is the source route's,
+    // except the object type names (step 4, "Names of object types").
+    let source_types = package.graph().scope().types();
+    let bare_world = bare.world().expect("the bare world projects");
+    let bare_types = bare_world.types();
+    assert_route_type_environments(source_types, bare_types);
+    let (source_rest, source_held) = without_type_environment(&format!("{from_source:?}"));
+    let (bare_rest, bare_held) = without_type_environment(&format!("{from_bytes:?}"));
+    assert_eq!(source_held, vec![format!("{source_types:?}")]);
+    assert_eq!(bare_held, vec![format!("{bare_types:?}")]);
+    assert_eq!(bare_type_spelling(&source_rest), bare_rest);
+}
+
+/// The bare route's spelling of the source route's object type names: the
+/// selected original identity in place of `M::<artifact>` (FR-533 "Names of
+/// object types").
+fn bare_type_spelling(text: &str) -> String {
+    text.replace("\"M::", "\"ix://test/orders/")
+}
+
+/// `text` with each `types: Owned(..)` type environment replaced by a marker,
+/// and the environments' own `Debug` text in order.
+fn without_type_environment(text: &str) -> (String, Vec<String>) {
+    const HELD: &str = "types: Owned(";
+    let mut rest = String::new();
+    let mut held = Vec::new();
+    let mut tail = text;
+    while let Some(start) = tail.find(HELD) {
+        rest.push_str(&tail[..start]);
+        rest.push_str("types: <route type environment>");
+        let inner = &tail[start + HELD.len()..];
+        let (mut depth, mut quoted, mut escaped) = (1_usize, false, false);
+        let mut end = None;
+        for (index, c) in inner.char_indices() {
+            match (quoted, escaped, c) {
+                (true, true, _) => escaped = false,
+                (true, false, '\\') => escaped = true,
+                (_, false, '"') => quoted = !quoted,
+                (false, _, '(' | '[' | '{') => depth += 1,
+                (false, _, ')' | ']' | '}') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(index);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let end = end.expect("the held type environment closes");
+        held.push(inner[..end].to_owned());
+        tail = &inner[end + 1..];
+    }
+    rest.push_str(tail);
+    (rest, held)
+}
+
+/// FR-533's type environment table: the bare environment declares every
+/// composite and object type the source route does, with the same shape,
+/// attributes and supertypes under the bare spelling of the name, and the
+/// source route alone declares the native `Clock` object type its checker
+/// adds, which no selected document projects.
+fn assert_route_type_environments(
+    source: &filament_semantic_value::declaration::TypeEnvironment,
+    bare: &filament_semantic_value::declaration::TypeEnvironment,
+) {
+    let composites = |types: &filament_semantic_value::declaration::TypeEnvironment,
+                      rename: bool| {
+        types
+            .composites()
+            .map(|composite| {
+                let name = if rename {
+                    bare_type_spelling(&format!("{:?}", composite.name()))
+                } else {
+                    format!("{:?}", composite.name())
+                };
+                (
+                    format!("{:?}", composite.key()),
+                    format!(
+                        "{name}|{:?}|{:?}",
+                        composite.shape(),
+                        composite.supertypes()
+                    ),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(composites(source, true), composites(bare, false));
+    let objects = |types: &filament_semantic_value::declaration::TypeEnvironment, rename: bool| {
+        types
+            .object_types()
+            .map(|object| {
+                let text = format!("{object:?}");
+                (
+                    format!("{:?}", object.key()),
+                    if rename {
+                        bare_type_spelling(&text)
+                    } else {
+                        text
+                    },
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let mut source_objects = objects(source, true);
+    let native_clock =
+        "EffectiveId([OriginalDeclarationKey { package: \"filament/native\", node: \"Clock\" }])";
+    assert_eq!(
+        source_objects.remove(native_clock).as_deref(),
+        Some(
+            "ObjectTypeDeclaration { key: EffectiveId([OriginalDeclarationKey { package: \"filament/native\", node: \"Clock\" }]), name: \"ClockReference\", attributes: [], supertypes: [] }"
+        ),
+        "the source route declares the native Clock object type"
+    );
+    assert_eq!(source_objects, objects(bare, false));
+    assert_eq!(
+        format!("{:?}", source.units()),
+        format!("{:?}", bare.units())
+    );
 }
 
 /// FR-533 "Observation admission", step 4: where the caller's documents

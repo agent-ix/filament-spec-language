@@ -19,12 +19,15 @@ use fsl_replay::{
     DeclaredDomain, DomainKey, DomainKind, FiniteBound, Integer, ProofBound, ReplayRequestWire,
     ReplaySource, RequestTargetWire, WitnessValue,
 };
+use ix_trace_rs::implements;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::unique_json::Deep;
 
-/// FSpec FR-336's top-level replay request members, in the order a missing
-/// member is reported.
+/// FSpec FR-336's common top-level replay request members, in the order a
+/// missing member is reported. `invocation` is conditional on a function
+/// target and is checked after the target is decoded.
 pub const MEMBERS: [&str; 14] = [
     "profile_selections",
     "package",
@@ -84,6 +87,7 @@ impl RequestDefect {
 /// A [`RequestDefect`] (converted into `E`) for a member outside the
 /// mapping, a missing member or a member value that does not decode, and
 /// `provide`'s own error for a byte file it cannot supply.
+#[implements("FR-862-AC-4", "FSpec-FR-336-AC-7")]
 pub fn read<E: From<RequestDefect>>(
     request: &[u8],
     input_bytes: u64,
@@ -99,15 +103,16 @@ pub fn read<E: From<RequestDefect>>(
         .ok_or_else(|| RequestDefect::new("/package", "missing member"))?;
     let package = fsl_replay::ReplayPackage::read(raw_package.get().as_bytes(), input_bytes)
         .map_err(|error| RequestDefect::new("/package", error.to_string()))?;
-    let value = Deep::new(
-        crate::unique_json::read(request).map_err(|message| RequestDefect::new("", message))?,
-    );
+    let value =
+        crate::unique_json::read(request).map_err(|message| RequestDefect::new("", message))?;
     decode(&value, provide, package, documents)
 }
 
-/// Refuse a `clocks` member, any other member outside [`MEMBERS`], and then
-/// every missing member, in [`MEMBERS`] order.
+/// Refuse a `clocks` member, any other member outside [`MEMBERS`] and the
+/// function-only `invocation`, and then every missing common member, in
+/// [`MEMBERS`] order.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-336-AC-7", "FR-071-AC-33")]
 fn closed_members<'a>(names: impl Iterator<Item = &'a str> + Clone) -> Result<(), RequestDefect> {
     if names.clone().any(|name| name == "clocks") {
         return Err(RequestDefect::new(
@@ -115,7 +120,10 @@ fn closed_members<'a>(names: impl Iterator<Item = &'a str> + Clone) -> Result<()
             "a replay request carries no clock configuration; replay reads the clocks the proving package records",
         ));
     }
-    if let Some(unknown) = names.clone().find(|name| !MEMBERS.contains(name)) {
+    if let Some(unknown) = names
+        .clone()
+        .find(|name| !MEMBERS.contains(name) && *name != "invocation")
+    {
         return Err(RequestDefect::new(
             format!("/{unknown}"),
             "unknown replay request member",
@@ -170,6 +178,22 @@ fn object<'a>(
         .ok_or_else(|| RequestDefect::new(pointer, "expected an object"))
 }
 
+fn closed_object_members(
+    value: &Value,
+    pointer: &str,
+    allowed: &[&str],
+) -> Result<(), RequestDefect> {
+    for key in object(value, pointer)?.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(RequestDefect::new(
+                format!("{pointer}/{key}"),
+                "unknown member",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn node(
     value: &Value,
     pointer: &str,
@@ -185,6 +209,37 @@ fn source(value: &Value, pointer: &str) -> Result<(String, String), RequestDefec
         text(&value["authority"], &format!("{pointer}/authority"))?.to_owned(),
         text(&value["identity"], &format!("{pointer}/identity"))?.to_owned(),
     ))
+}
+
+#[implements("FR-071-AC-33")]
+fn invocation_ref(
+    value: &Value,
+    pointer: &str,
+) -> Result<fsl_replay::InvocationDocumentRef, RequestDefect> {
+    let fields = object(value, pointer)?;
+    const LABELS: [&str; 4] = ["authority", "identity", "revision_namespace", "revision"];
+    if fields.len() != LABELS.len() || fields.keys().any(|key| !LABELS.contains(&key.as_str())) {
+        return Err(RequestDefect::new(
+            pointer,
+            "expected exactly the four invocation document labels",
+        ));
+    }
+    let read = |label: &str| -> Result<String, RequestDefect> {
+        let value = text(&value[label], &format!("{pointer}/{label}"))?;
+        if value.is_empty() {
+            return Err(RequestDefect::new(
+                format!("{pointer}/{label}"),
+                "expected a non-empty label",
+            ));
+        }
+        Ok(value.to_owned())
+    };
+    Ok(fsl_replay::InvocationDocumentRef {
+        authority: read("authority")?,
+        identity: read("identity")?,
+        revision_namespace: read("revision_namespace")?,
+        revision: read("revision")?,
+    })
 }
 
 fn sources(value: &Value, pointer: &str) -> Result<Vec<(String, String)>, RequestDefect> {
@@ -221,6 +276,7 @@ fn optional<T>(
 /// Read the closed corpus request encoding into the public request carrier;
 /// package, target and semantic admission remain with the native request reader.
 #[ix_trace_rs::string_edge]
+#[implements("FR-071-AC-33", "FSpec-FR-336-AC-7")]
 fn decode<E: From<RequestDefect>>(
     value: &Value,
     mut provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
@@ -309,7 +365,27 @@ fn decode<E: From<RequestDefect>>(
     // The public request reader, rather than this adapter, decides missing or
     // conflicting target members and whether an occurrence is applicable.
     let source_value = &value["source"];
-    let replay_source = match text(&source_value["kind"], "/source/kind")? {
+    let source_kind = text(&source_value["kind"], "/source/kind")?;
+    let source_members: &[&str] = match source_kind {
+        "witness" => &["kind", "transcript", "invocation"],
+        "input" => &["kind", "assignments", "invocation"],
+        "claim_free" => &["kind"],
+        _ => return Err(RequestDefect::new("/source/kind", "unknown replay source").into()),
+    };
+    closed_object_members(source_value, "/source", source_members)?;
+    let source_invocation = if matches!(source_kind, "witness" | "input") {
+        source_value
+            .get("invocation")
+            .map(|value| invocation_ref(value, "/source/invocation"))
+            .transpose()?
+    } else {
+        None
+    };
+    let invocation = value
+        .get("invocation")
+        .map(|value| invocation_ref(value, "/invocation"))
+        .transpose()?;
+    let replay_source = match source_kind {
         "witness" => ReplaySource::Witness(
             fsl_replay::Witness::parse(text(&source_value["transcript"], "/source/transcript")?)
                 .map_err(|error| RequestDefect::new("/source/transcript", error.to_string()))?,
@@ -419,7 +495,9 @@ fn decode<E: From<RequestDefect>>(
                 refinement_internals: dependency
                     .get("refinement_internals")
                     .map(|rows| {
-                        serde_json::from_value(rows.clone()).map_err(|error| {
+                        // Read from the borrowed tree: a copy of it would
+                        // recurse once per level (ADR-030 D-1).
+                        Deserialize::deserialize(rows).map_err(|error: serde_json::Error| {
                             RequestDefect::new(
                                 format!("/dependencies/{index}/refinement_internals"),
                                 error.to_string(),
@@ -462,6 +540,8 @@ fn decode<E: From<RequestDefect>>(
         dependencies,
         replay_target: std::mem::take(&mut target_wire),
         source: replay_source,
+        invocation,
+        source_invocation,
         obligation_identity: fsl_package::ObligationIdentity::new(
             node(
                 &obligation["node_id"],
@@ -671,13 +751,25 @@ fn node_text(
         .map_err(|error| RequestDefect::new(pointer, error.to_string()))
 }
 
-fn wire_object<const N: usize>(members: [(&str, Value); N]) -> Value {
-    Value::Object(
+/// An object of `members`. Each is owned until it is inside, so a refusal
+/// while building the others releases it without recursing.
+fn wire_object<const N: usize>(members: [(&str, Deep); N]) -> Deep {
+    Deep::new(Value::Object(
         members
             .into_iter()
-            .map(|(name, value)| (name.to_owned(), value))
+            .map(|(name, value)| (name.to_owned(), value.into_inner()))
             .collect(),
-    )
+    ))
+}
+
+fn wire_array(items: impl IntoIterator<Item = Deep>) -> Deep {
+    Deep::new(Value::Array(
+        items.into_iter().map(Deep::into_inner).collect(),
+    ))
+}
+
+fn wire_string(text: impl Into<String>) -> Deep {
+    Deep::new(Value::String(text.into()))
 }
 
 fn witness_json(
@@ -737,7 +829,7 @@ fn witness_json(
                         array(&value["elements"], pointer)?.iter().collect()
                     }
                     _ => {
-                        values.push(Deep::new(witness_leaf(value, pointer, graph, form)?));
+                        values.push(witness_leaf(value, pointer, graph, form)?);
                         continue;
                     }
                 };
@@ -759,12 +851,11 @@ fn witness_json(
                 let next = |children: &mut std::vec::IntoIter<Deep>| {
                     children
                         .next()
-                        .map(Deep::into_inner)
                         .ok_or_else(|| RequestDefect::new(pointer, "missing witness child"))
                 };
                 let converted = match form {
                     WitnessForm::Quantity => {
-                        let mut magnitude = Deep::new(next(&mut children)?);
+                        let mut magnitude = next(&mut children)?;
                         let unit = format!(
                             "{{\"declared\":{}}}",
                             node_text(&value["unit"], pointer, graph)?
@@ -773,14 +864,14 @@ fn witness_json(
                             .as_object_mut()
                             .ok_or_else(|| RequestDefect::new(pointer, "invalid magnitude"))?
                             .insert("unit".to_owned(), Value::String(unit));
-                        magnitude.into_inner()
+                        magnitude
                     }
                     WitnessForm::Option => wire_object([
-                        ("type", json!("option")),
+                        ("type", wire_string("option")),
                         (
                             "value",
                             if count == 0 {
-                                Value::Null
+                                Deep::new(Value::Null)
                             } else {
                                 next(&mut children)?
                             },
@@ -792,58 +883,52 @@ fn witness_json(
                         for (field, slot) in array(&value["fields"], pointer)?.iter().zip(slots) {
                             let converted = match slot {
                                 SlotForm::Present => next(&mut children)?,
-                                SlotForm::Absent => Value::Null,
-                                SlotForm::Null => json!({"type":"null"}),
+                                SlotForm::Absent => Deep::new(Value::Null),
+                                SlotForm::Null => Deep::new(json!({"type":"null"})),
                             };
-                            fields.push(Deep::new(wire_object([
-                                ("name", field["name"].clone()),
+                            fields.push(wire_object([
+                                ("name", Deep::copy(&field["name"])),
                                 ("value", converted),
-                            ])));
+                            ]));
                         }
                         wire_object([
-                            ("type", json!("record")),
-                            ("name", Value::String(name)),
-                            (
-                                "fields",
-                                Value::Array(fields.into_iter().map(Deep::into_inner).collect()),
-                            ),
+                            ("type", wire_string("record")),
+                            ("name", wire_string(name)),
+                            ("fields", wire_array(fields)),
                         ])
                     }
-                    WitnessForm::Tuple | WitnessForm::Union => {
-                        let name = declaration.ok_or_else(|| {
-                            RequestDefect::new(pointer, "missing witness declaration")
-                        })?;
-                        let components = Value::Array(children.map(Deep::into_inner).collect());
-                        let mut members = serde_json::Map::new();
-                        members.insert(
-                            "type".into(),
-                            json!(if form == WitnessForm::Union {
-                                "union"
-                            } else {
-                                "tuple"
-                            }),
-                        );
-                        members.insert("name".into(), Value::String(name));
-                        if form == WitnessForm::Union {
-                            members.insert("member".into(), value["member"].clone());
-                        }
-                        members.insert("components".into(), components);
-                        Value::Object(members)
-                    }
+                    WitnessForm::Tuple => wire_object([
+                        ("type", wire_string("tuple")),
+                        (
+                            "name",
+                            wire_string(declaration.ok_or_else(|| {
+                                RequestDefect::new(pointer, "missing witness declaration")
+                            })?),
+                        ),
+                        ("components", wire_array(children)),
+                    ]),
+                    WitnessForm::Union => wire_object([
+                        ("type", wire_string("union")),
+                        (
+                            "name",
+                            wire_string(declaration.ok_or_else(|| {
+                                RequestDefect::new(pointer, "missing witness declaration")
+                            })?),
+                        ),
+                        ("member", Deep::copy(&value["member"])),
+                        ("components", wire_array(children)),
+                    ]),
                     WitnessForm::Collection(kind) => wire_object([
                         (
                             "type",
-                            json!(match kind {
+                            wire_string(match kind {
                                 filament_exact::CollectionKind::Sequence => "sequence",
                                 filament_exact::CollectionKind::OrderedSet => "ordered-set",
                                 filament_exact::CollectionKind::Set => "set",
                                 filament_exact::CollectionKind::Bag => "bag",
                             }),
                         ),
-                        (
-                            "elements",
-                            Value::Array(children.map(Deep::into_inner).collect()),
-                        ),
+                        ("elements", wire_array(children)),
                     ]),
                     _ => {
                         return Err(RequestDefect::new(
@@ -852,7 +937,7 @@ fn witness_json(
                         ))
                     }
                 };
-                values.push(Deep::new(converted));
+                values.push(converted);
             }
         }
     }
@@ -866,31 +951,54 @@ fn witness_leaf(
     pointer: &str,
     graph: &fsl_replay::WireGraph,
     form: WitnessForm,
-) -> Result<Value, RequestDefect> {
+) -> Result<Deep, RequestDefect> {
+    // A request member is copied as it stands for the owner codec to judge,
+    // whatever tree it holds, so the copy does not recurse (ADR-030 D-1).
+    let copy = |name: &str| Deep::copy(&value[name]);
+    let tag = |name: &'static str| ("type", wire_string(name));
     Ok(match form {
-        WitnessForm::Boolean => json!({"type":"boolean", "value":value["value"]}),
+        WitnessForm::Boolean => wire_object([tag("boolean"), ("value", copy("value"))]),
         WitnessForm::Integer | WitnessForm::ExactInteger => {
-            json!({"type":"integer", "value":value["decimal"]})
+            wire_object([tag("integer"), ("value", copy("decimal"))])
         }
-        WitnessForm::Enum => {
-            json!({"type":"enum", "name":node_text(&value["declaration"], pointer, graph)?, "member":value["member"]})
+        WitnessForm::Enum => wire_object([
+            tag("enum"),
+            (
+                "name",
+                wire_string(node_text(&value["declaration"], pointer, graph)?),
+            ),
+            ("member", copy("member")),
+        ]),
+        WitnessForm::Text => wire_object([tag("text"), ("value", copy("value"))]),
+        WitnessForm::String => {
+            wire_object([("kind", wire_string("string")), ("text", copy("value"))])
         }
-        WitnessForm::Text => json!({"type":"text", "value":value["value"]}),
-        WitnessForm::String | WitnessForm::Uuid => {
-            json!({"kind":if form == WitnessForm::String { "string" } else { "uuid" },"text":value["value"]})
-        }
-        WitnessForm::Timestamp => json!({"kind":"timestamp","nanoseconds":value["decimal"]}),
-        WitnessForm::Rational => {
-            json!({"type":"rational","numerator":value["numerator"],"denominator":value["denominator"]})
-        }
-        WitnessForm::Decimal => {
-            json!({"type":"decimal","coefficient":value["coefficient"],"scale":value["scale"]})
-        }
+        WitnessForm::Uuid => wire_object([("kind", wire_string("uuid")), ("text", copy("value"))]),
+        WitnessForm::Timestamp => wire_object([
+            ("kind", wire_string("timestamp")),
+            ("nanoseconds", copy("decimal")),
+        ]),
+        WitnessForm::Rational => wire_object([
+            tag("rational"),
+            ("numerator", copy("numerator")),
+            ("denominator", copy("denominator")),
+        ]),
+        WitnessForm::Decimal => wire_object([
+            tag("decimal"),
+            ("coefficient", copy("coefficient")),
+            ("scale", copy("scale")),
+        ]),
         WitnessForm::Float32 => {
-            json!({"type":"float32", "bits":format!("{:08x}", u32::try_from(unsigned(&value["bits"], pointer)?).map_err(|_| RequestDefect::new(pointer,"float bits outside u32"))?)})
+            let bits = u32::try_from(unsigned(&value["bits"], pointer)?)
+                .map_err(|_| RequestDefect::new(pointer, "float bits outside u32"))?;
+            wire_object([tag("float32"), ("bits", wire_string(format!("{bits:08x}")))])
         }
         WitnessForm::Float64 => {
-            json!({"type":"float64", "bits":format!("{:016x}", unsigned(&value["bits"], pointer)?)})
+            let bits = unsigned(&value["bits"], pointer)?;
+            wire_object([
+                tag("float64"),
+                ("bits", wire_string(format!("{bits:016x}"))),
+            ])
         }
         WitnessForm::Reference => {
             let type_node = node(&value["object_type"], pointer, graph)?;
@@ -905,7 +1013,16 @@ fn witness_leaf(
                 .ok_or_else(|| {
                     RequestDefect::new(pointer, "reference type is not a declared type")
                 })?;
-            json!({"type":"reference", "universe":node_text(&value["universe"], pointer, graph)?, "object_type":serde_json::to_string(&json!([{"package":type_node.package(),"node":original}])).map_err(|error| RequestDefect::new(pointer,error.to_string()))?, "identity":value["identity"]})
+            let universe = node_text(&value["universe"], pointer, graph)?;
+            let object_type =
+                serde_json::to_string(&json!([{"package":type_node.package(),"node":original}]))
+                    .map_err(|error| RequestDefect::new(pointer, error.to_string()))?;
+            wire_object([
+                tag("reference"),
+                ("universe", wire_string(universe)),
+                ("object_type", wire_string(object_type)),
+                ("identity", copy("identity")),
+            ])
         }
         _ => return Err(RequestDefect::new(pointer, "unknown witness value")),
     })
@@ -913,7 +1030,7 @@ fn witness_leaf(
 
 #[cfg(test)]
 mod tests {
-    use super::{closed_members, MEMBERS};
+    use super::{closed_members, invocation_ref, MEMBERS};
     use ix_trace_rs::trace;
 
     /// FR-862-AC-1: every missing member is named at once, the pointer
@@ -927,6 +1044,47 @@ mod tests {
             "missing members /profile_selections, /byte_provision at \"/profile_selections\""
         );
         assert!(closed_members(MEMBERS.iter().copied()).is_ok());
+    }
+
+    #[trace("FR-071-AC-33")]
+    #[test]
+    fn invocation_reference_requires_exact_nonempty_labels() {
+        use serde_json::json;
+
+        let reference = json!({
+            "authority": "source",
+            "identity": "ix://source/invocation",
+            "revision_namespace": "commits",
+            "revision": "abc123",
+        });
+        assert!(invocation_ref(&reference, "/replay/invocation").is_ok());
+
+        let missing = json!({
+            "authority": "source",
+            "identity": "ix://source/invocation",
+            "revision_namespace": "commits",
+        });
+        let defect = invocation_ref(&missing, "/replay/invocation").unwrap_err();
+        assert_eq!(defect.pointer(), "/replay/invocation");
+
+        let empty = json!({
+            "authority": "source",
+            "identity": "ix://source/invocation",
+            "revision_namespace": "commits",
+            "revision": "",
+        });
+        let defect = invocation_ref(&empty, "/replay/invocation").unwrap_err();
+        assert_eq!(defect.pointer(), "/replay/invocation/revision");
+
+        let extra = json!({
+            "authority": "source",
+            "identity": "ix://source/invocation",
+            "revision_namespace": "commits",
+            "revision": "abc123",
+            "snapshot": "latest",
+        });
+        let defect = invocation_ref(&extra, "/replay/invocation").unwrap_err();
+        assert_eq!(defect.pointer(), "/replay/invocation");
     }
 
     #[trace("TC-1325", "FR-350-AC-11")]
@@ -1046,10 +1204,8 @@ mod tests {
                 bytes
                     .extend_from_slice(br#"{"kind":"exact_integer","decimal":"9007199254740993"}"#);
                 bytes.extend_from_slice(&b"]}".repeat(depth));
-                let value = super::Deep::new(
-                    crate::unique_json::read(&bytes)
-                        .expect("the byte-bounded witness reads past 128 levels"),
-                );
+                let value = crate::unique_json::read(&bytes)
+                    .expect("the byte-bounded witness reads past 128 levels");
                 let graph = fsl_replay::WireGraph::new([]).expect("an unused, empty key lookup");
                 let witness = super::witness(&value, "/source/assignments/0/value", &graph)
                     .unwrap_or_else(|_| panic!("the owner admits the complete typed witness"));

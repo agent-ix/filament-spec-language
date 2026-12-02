@@ -18,7 +18,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_semantics::check::AccessOrdering;
+use filament_semantic_value::protocol::AccessOrdering;
+use ix_trace_rs::implements;
 
 use super::identity::ThreadPath;
 use crate::simulation::footprint::Location;
@@ -107,6 +108,13 @@ pub(crate) struct RaceBools {
 }
 
 impl RaceBools {
+    #[implements("FR-255-AC-42")]
+    pub(crate) fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>().saturating_add(self.reads.len().saturating_mul(
+            std::mem::size_of::<ThreadPath>().saturating_add(3 * std::mem::size_of::<usize>()),
+        ))
+    }
+
     /// These Booleans or-ed with `other`'s (a join of carriers).
     pub(crate) fn join(&mut self, other: &Self) {
         self.write |= other.write;
@@ -140,6 +148,17 @@ impl RaceBools {
 /// One carrier's Booleans for every location with a race summary; a location
 /// absent from the map has every Boolean false.
 pub(crate) type RaceMap = BTreeMap<Location, RaceBools>;
+
+#[implements("FR-255-AC-42")]
+pub(crate) fn race_map_retained_bytes(map: &RaceMap) -> usize {
+    map.iter().fold(
+        map.len().saturating_mul(
+            std::mem::size_of::<(Location, RaceBools)>()
+                .saturating_add(3 * std::mem::size_of::<usize>()),
+        ),
+        |bytes, (_, bools)| bytes.saturating_add(bools.retained_bytes()),
+    )
+}
 
 /// `into` or-ed with `from`: where carriers join.
 pub(crate) fn join_maps(into: &mut RaceMap, from: &RaceMap) {
@@ -194,6 +213,26 @@ pub(crate) struct RaceSummary {
 }
 
 impl RaceSummary {
+    #[implements("FR-255-AC-42")]
+    pub(crate) fn retained_bytes(&self) -> usize {
+        let write = self.last_write.as_ref().map_or(0, |(thread, _)| {
+            std::mem::size_of::<ThreadPath>().saturating_add(
+                thread
+                    .steps
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<super::identity::PathStep>()),
+            )
+        });
+        std::mem::size_of::<Self>()
+            .saturating_add(write)
+            .saturating_add(
+                self.last_reads.len().saturating_mul(
+                    std::mem::size_of::<(ThreadPath, bool)>()
+                        .saturating_add(3 * std::mem::size_of::<usize>()),
+                ),
+            )
+    }
+
     /// The earlier accesses `access` races with, given the Booleans of the
     /// accessing thread's `cur` carrier before the step (ADR-025 DR-3,
     /// FastTrack): the last write when it is by another thread, not

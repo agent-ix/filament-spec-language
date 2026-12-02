@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-218 "Requirements" (TC-1056, TC-1065) over fixture R of the protocol
 //! obligation tests, whose header selects the temporal profile `t` a
 //! temporal clause is written `using`.
@@ -8,15 +9,15 @@ use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
-use super::{CheckedRequirement, UnitDeclarations, check};
+use super::{check, CheckedRequirement, UnitDeclarations};
 use crate::check::refusal::ProtocolAnchorCause;
-use crate::check::{CheckCause, CheckRefusal, PackageDeclarations};
+use crate::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 
 mod fixture {
     use crate as semantics;
     include!("../../../tests/fixtures/protocol_obligations.rs");
 }
-use fixture::{HEADER, obligation_model};
+use fixture::{obligation_model, HEADER};
 
 #[trace("TC-1065", "FR-218-AC-31")]
 #[test]
@@ -66,6 +67,7 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
 
 /// [`assemble`] under `header` in place of [`HEADER`].
 fn assemble_under(header: &str, declarations: &str) -> (String, PackageDeclarations) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     // A leading `profile` line is a header selection, written before the
     // model.
     let (profile, declarations) = match declarations.split_once('\n') {
@@ -75,6 +77,7 @@ fn assemble_under(header: &str, declarations: &str) -> (String, PackageDeclarati
     let header = header.replacen("model M", &format!("{profile}model M"), 1);
     let text = format!("{header}{declarations}");
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -99,7 +102,7 @@ fn assemble_under(header: &str, declarations: &str) -> (String, PackageDeclarati
 fn requirements(
     declarations: &str,
     name: &str,
-) -> Result<Vec<CheckedRequirement>, Vec<CheckRefusal>> {
+) -> Result<Vec<CheckedRequirement>, Vec<SemanticCheckRefusal>> {
     let (_, assembled) = assemble(declarations);
     let index = assembled
         .protocols
@@ -117,7 +120,9 @@ fn requirements(
 
 /// The protocol refusals the whole check of `declarations` gives, with the
 /// unit's text.
-fn protocol_refusals(declarations: &str) -> (String, Vec<(ProtocolAnchorCause, CheckRefusal)>) {
+fn protocol_refusals(
+    declarations: &str,
+) -> (String, Vec<(ProtocolAnchorCause, SemanticCheckRefusal)>) {
     let (text, assembled) = assemble(declarations);
     let refusals = assembled
         .check(
@@ -486,6 +491,7 @@ fn a_model_type_in_a_clause_binder_resolves_to_the_models_own_type() {
 #[trace("TC-1056", "FR-218-AC-38")]
 #[test]
 fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use crate::check::assemble::AssemblyLimits;
     use filament_exact::Cancel;
 
@@ -523,6 +529,7 @@ fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
     );
     let parsed = |identity: &str, text: &str| {
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("repo", identity),
             "unit.native",
             text.as_bytes(),

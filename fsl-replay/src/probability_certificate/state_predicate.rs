@@ -31,7 +31,10 @@ pub(super) fn enumerate(
     let key_error = std::cell::RefCell::new(None);
     let key_of = |state: &ModelSimState| {
         let (bytes, _) = system
-            .state_key(state)
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         ProbabilityProductKey::for_model_state_with_limits(
             binding,

@@ -18,7 +18,7 @@
 //! replay against FSpec's published `AO` and `CL` vectors.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 use filament_contract_model::{
@@ -26,10 +26,8 @@ use filament_contract_model::{
     LiteralKind, TimedModelForm,
 };
 use filament_exact::{Integer, Rational};
-
-/// The deepest term a structural key follows: a key of a term nested
-/// deeper is refused rather than walked without bound.
-const TERM_DEPTH: usize = 256;
+use fsl_semantics::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
+use ix_trace_rs::implements;
 
 /// The `timed_model` root's reference aggregates, by binding index.
 const ROOT_AGGREGATES: [usize; 6] = [3, 4, 5, 6, 7, 8];
@@ -57,9 +55,6 @@ pub enum OrderFault {
     /// A node's body is not the closed form its key reads.
     #[error("an ordered timed member's body is not its closed form")]
     Malformed,
-    /// A term nests deeper than 256 levels.
-    #[error("an ordered timed member's term nests too deeply to key")]
-    TooDeep,
     /// Two members of one aggregate have one order key.
     #[error("two members of a timed aggregate have one order key")]
     EqualKeys,
@@ -124,8 +119,8 @@ impl<'g> Graph<'g> {
                 "place" => {
                     key.push(number(0));
                     self.place_path(binding(body, "place")?, &mut key)?;
-                    self.term(binding(body, "owner")?, &mut key, 0)?;
-                    self.term(binding(body, "slots")?, &mut key, 0)?;
+                    self.term(binding(body, "owner")?, &mut key)?;
+                    self.term(binding(body, "slots")?, &mut key)?;
                     comparison(binding(body, "comparison")?, &mut key)?;
                     key.push(Token::Number(rational(binding(body, "bound")?)?));
                 }
@@ -147,10 +142,10 @@ impl<'g> Graph<'g> {
                     key.push(Token::Text(
                         self.operation_name(binding(body, "operation")?)?,
                     ));
-                    self.term(binding(body, "condition")?, &mut key, 0)?;
-                    self.term(binding(body, "binders")?, &mut key, 0)?;
-                    self.term(binding(body, "owner")?, &mut key, 0)?;
-                    self.term(binding(body, "slots")?, &mut key, 0)?;
+                    self.term(binding(body, "condition")?, &mut key)?;
+                    self.term(binding(body, "binders")?, &mut key)?;
+                    self.term(binding(body, "owner")?, &mut key)?;
+                    self.term(binding(body, "slots")?, &mut key)?;
                     key.push(Token::Number(rational(binding(body, "value")?)?));
                 }
                 "parameter" => {
@@ -171,7 +166,7 @@ impl<'g> Graph<'g> {
                     key.push(Token::Close);
                 }
                 key.push(Token::Close);
-                self.term(binding(body, "predicate")?, &mut key, 0)?;
+                self.term(binding(body, "predicate")?, &mut key)?;
             }
             TimedModelForm::Guard => {
                 key.push(Token::Text(
@@ -187,6 +182,52 @@ impl<'g> Graph<'g> {
             TimedModelForm::Model | TimedModelForm::Source => return Err(OrderFault::Malformed),
         }
         Ok(key)
+    }
+
+    /// The order key of the place-kind `clock_constraint` `id` names, which
+    /// the checker builds from the same values to list a part's constraints.
+    /// A constraint of a `clock_predicate` part shares its owner and holds no
+    /// slot, so neither is read.
+    #[implements("FR-254-AC-14")]
+    fn constraint_order(&self, id: &CheckedNodeId) -> Result<ClockConstraintOrder, OrderFault> {
+        let node = self.node(id)?;
+        if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Constraint) {
+            return Err(OrderFault::Malformed);
+        }
+        let body = &node.body;
+        if text(binding(body, "kind")?)? != "place" {
+            return Err(OrderFault::Malformed);
+        }
+        let place = self.node(target(binding(body, "place")?)?)?;
+        let mut path = Vec::new();
+        for step in members_of(binding(&place.body, "path")?)? {
+            path.push(match text(binding(step, "kind")?)? {
+                "field" => ClockStepOrder::Field(text(binding(step, "name")?)?.into()),
+                "tuple" => ClockStepOrder::Tuple(rational(binding(step, "index")?)?),
+                "union" => ClockStepOrder::Union(text(binding(step, "case")?)?.into()),
+                "slot" => {
+                    let maximum = binding(step, "maximum")?;
+                    ClockStepOrder::Slot {
+                        collection: text(binding(step, "collection")?)?.into(),
+                        minimum: rational(binding(step, "minimum")?)?,
+                        maximum: if text(maximum).is_ok_and(|word| word == "unbounded") {
+                            SlotMaximum::Unbounded
+                        } else {
+                            SlotMaximum::Bounded(rational(maximum)?)
+                        },
+                    }
+                }
+                _ => return Err(OrderFault::Malformed),
+            });
+        }
+        let rank =
+            crate::checked_v2::ClockComparison::from_wire(text(binding(body, "comparison")?)?)
+                .ok_or(OrderFault::Malformed)? as u64;
+        Ok(ClockConstraintOrder::new(
+            path,
+            rank,
+            rational(binding(body, "bound")?)?,
+        ))
     }
 
     /// The place path key of the `clock_place` `reference` names.
@@ -266,71 +307,89 @@ impl<'g> Graph<'g> {
     /// node (its form, then its body), a literal by its kind and value, an
     /// aggregate by its members in order. No digest, region or literal
     /// type is read.
-    fn term(
-        &self,
-        term: &CheckedTerm,
-        key: &mut Vec<Token>,
-        depth: usize,
-    ) -> Result<(), OrderFault> {
-        if depth > TERM_DEPTH {
-            return Err(OrderFault::TooDeep);
+    ///
+    /// The walk keeps its pending work on the heap, so a term of any depth
+    /// is keyed on a bounded stack. A reference that leads back to a node
+    /// still being keyed is a cycle: its key has no end, so it is
+    /// `Malformed`.
+    #[implements("FSpec-FR-322-AC-260", "FSpec-FR-322-AC-265")]
+    fn term(&self, term: &CheckedTerm, key: &mut Vec<Token>) -> Result<(), OrderFault> {
+        /// One pending step: key a term, close a list, or leave a node.
+        enum Step<'t> {
+            Term(&'t CheckedTerm),
+            Close,
+            Leave(&'t CheckedNodeId),
         }
-        match term {
-            CheckedTerm::Reference { target } => {
-                let node = self.node(target)?;
-                key.push(Token::Open);
-                key.push(Token::Text(node.semantic_form.clone()));
-                self.term(&node.body, key, depth + 1)?;
-                key.push(Token::Close);
-            }
-            CheckedTerm::Literal {
-                value_kind, value, ..
-            } => {
-                key.push(Token::Text(value_kind.as_wire().into()));
-                key.push(literal_token(*value_kind, value));
-            }
-            CheckedTerm::Aggregate { members, .. } => {
-                key.push(Token::Open);
-                for member in members {
-                    self.term(member, key, depth + 1)?;
+        let mut work = vec![Step::Term(term)];
+        let mut active: BTreeSet<&CheckedNodeId> = BTreeSet::new();
+        while let Some(step) = work.pop() {
+            let term = match step {
+                Step::Term(term) => term,
+                Step::Close => {
+                    key.push(Token::Close);
+                    continue;
                 }
-                key.push(Token::Close);
-            }
-            CheckedTerm::Binding { name, value, .. } => {
-                key.push(Token::Text(name.as_ref().into()));
-                self.term(value, key, depth + 1)?;
-            }
-            CheckedTerm::Application {
-                operation,
-                arguments,
-                ..
-            } => {
-                let identity = serde_json::to_value(operation)
-                    .ok()
-                    .and_then(|record| record["identity"].as_str().map(Box::from))
-                    .unwrap_or_default();
-                key.push(Token::Text(identity));
-                key.push(Token::Open);
-                for argument in arguments {
-                    self.term(argument, key, depth + 1)?;
+                Step::Leave(target) => {
+                    active.remove(target);
+                    continue;
                 }
-                key.push(Token::Close);
-            }
-            CheckedTerm::OperationAnchorBody(body) => {
-                key.push(Token::Open);
-                for member in &body.members {
-                    self.term(member, key, depth + 1)?;
+            };
+            match term {
+                CheckedTerm::Reference { target } => {
+                    let node = self.node(target)?;
+                    if !active.insert(target) {
+                        return Err(OrderFault::Malformed);
+                    }
+                    key.push(Token::Open);
+                    key.push(Token::Text(node.semantic_form.as_ref().into()));
+                    work.push(Step::Leave(target));
+                    work.push(Step::Close);
+                    work.push(Step::Term(&node.body));
                 }
-                key.push(Token::Close);
+                CheckedTerm::Literal {
+                    value_kind, value, ..
+                } => {
+                    key.push(Token::Text(value_kind.as_wire().into()));
+                    key.push(literal_token(*value_kind, value));
+                }
+                CheckedTerm::Aggregate { members, .. } => {
+                    key.push(Token::Open);
+                    work.push(Step::Close);
+                    work.extend(members.iter().rev().map(Step::Term));
+                }
+                CheckedTerm::Binding { name, value, .. } => {
+                    key.push(Token::Text(name.as_ref().into()));
+                    work.push(Step::Term(value));
+                }
+                CheckedTerm::Application {
+                    operation,
+                    arguments,
+                    ..
+                } => {
+                    let identity = serde_json::to_value(operation)
+                        .ok()
+                        .and_then(|record| record["identity"].as_str().map(Box::from))
+                        .unwrap_or_default();
+                    key.push(Token::Text(identity));
+                    key.push(Token::Open);
+                    work.push(Step::Close);
+                    work.extend(arguments.iter().rev().map(Step::Term));
+                }
+                CheckedTerm::OperationAnchorBody(body) => {
+                    key.push(Token::Open);
+                    work.push(Step::Close);
+                    work.extend(body.members.iter().rev().map(Step::Term));
+                }
+                CheckedTerm::DependencyReference { .. }
+                | CheckedTerm::Frame { .. }
+                | CheckedTerm::AbstractionRelation { .. }
+                | CheckedTerm::Refinement { .. }
+                | CheckedTerm::ImplementationGuarantee { .. }
+                | CheckedTerm::ComponentComposition { .. }
+                | CheckedTerm::ExtensionForm { .. }
+                | CheckedTerm::ModelCorrespondence { .. }
+                | CheckedTerm::NominalBody(_) => return Err(OrderFault::Malformed),
             }
-            CheckedTerm::DependencyReference { .. }
-            | CheckedTerm::Frame { .. }
-            | CheckedTerm::AbstractionRelation { .. }
-            | CheckedTerm::Refinement { .. }
-            | CheckedTerm::ImplementationGuarantee { .. }
-            | CheckedTerm::ComponentComposition { .. }
-            | CheckedTerm::ExtensionForm { .. }
-            | CheckedTerm::NominalBody(_) => return Err(OrderFault::Malformed),
         }
         Ok(())
     }
@@ -414,6 +473,97 @@ pub(crate) fn first_out_of_order(
     }
     Ok(None)
 }
+
+/// Each clock-predicate node index with its ordered part ids.
+pub(crate) type ClockPredicateOrder = Vec<(usize, Vec<Vec<CheckedNodeId>>)>;
+
+/// Put the constraints of each part and the parts of every
+/// `clock_predicate` of `nodes` in declared order (FSpec FR-322
+/// "Clock-reading predicate expression"): constraints by the structural
+/// `clock_constraint` member key alone, with no source region, and parts by
+/// the shared [`clock_part_order`] over each part's predicate and
+/// constraint ids. Returns each such node's index with those ids, in order.
+///
+/// # Errors
+///
+/// An [`OrderFault`] when a body is not the closed form, a key cannot be
+/// built, or two members have one key.
+#[implements("FR-254-AC-14")]
+pub(crate) fn order_clock_predicates(
+    nodes: &mut [CheckedSemanticNodeV2],
+    source_map: &[CheckedSourceMapEntry],
+) -> Result<ClockPredicateOrder, OrderFault> {
+    let mut settled: ClockPredicateOrder = Vec::new();
+    {
+        let graph = Graph::new(nodes, source_map);
+        for (index, node) in nodes.iter().enumerate() {
+            if CheckedNodeTag::from_wire(&node.node_tag) != Some(CheckedNodeTag::Expression)
+                || node.semantic_form.as_ref() != CLOCK_PREDICATE
+            {
+                continue;
+            }
+            let mut parts: Vec<Vec<CheckedNodeId>> = Vec::new();
+            for part in members_of(binding(&node.body, "parts")?)? {
+                let (first, rest) = members_of(part)?
+                    .split_first()
+                    .ok_or(OrderFault::Malformed)?;
+                let mut keyed = Vec::with_capacity(rest.len());
+                for constraint in rest {
+                    let id = target(constraint)?;
+                    keyed.push((graph.constraint_order(id)?, id.clone()));
+                }
+                keyed.sort_by(|(left, _), (right, _)| left.cmp(right));
+                if keyed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                    return Err(OrderFault::EqualKeys);
+                }
+                let predicate = target(bound_value(first)?)?.clone();
+                parts.push(
+                    std::iter::once(predicate)
+                        .chain(keyed.into_iter().map(|(_, id)| id))
+                        .collect(),
+                );
+            }
+            let order = |left: &Vec<CheckedNodeId>, right: &Vec<CheckedNodeId>| {
+                clock_part_order(left, right)
+            };
+            parts.sort_by(order);
+            if parts
+                .windows(2)
+                .any(|pair| order(&pair[0], &pair[1]) != Ordering::Less)
+            {
+                return Err(OrderFault::EqualKeys);
+            }
+            settled.push((index, parts));
+        }
+    }
+    for (index, parts) in &settled {
+        let node = nodes.get_mut(*index).ok_or(OrderFault::Malformed)?;
+        let list = aggregate_at(&mut node.body, "body/members/0/value/members")
+            .ok_or(OrderFault::Malformed)?;
+        for (part, ids) in list.iter_mut().zip(parts) {
+            let CheckedTerm::Aggregate { members, .. } = part else {
+                return Err(OrderFault::Malformed);
+            };
+            let (first, rest) = members.split_first_mut().ok_or(OrderFault::Malformed)?;
+            let (predicate, constraints) = ids.split_first().ok_or(OrderFault::Malformed)?;
+            let CheckedTerm::Binding { value, .. } = first else {
+                return Err(OrderFault::Malformed);
+            };
+            **value = CheckedTerm::reference(predicate.clone());
+            for (member, id) in rest.iter_mut().zip(constraints) {
+                *member = CheckedTerm::reference(id.clone());
+            }
+            if rest.len() != constraints.len() {
+                members.truncate(1);
+                members.extend(constraints.iter().cloned().map(CheckedTerm::reference));
+            }
+        }
+    }
+    Ok(settled)
+}
+
+/// The semantic form of a `clock_predicate` expression node.
+const CLOCK_PREDICATE: &str = "clock_predicate";
 
 /// Put every ordered aggregate of the timed nodes of `nodes` in declared
 /// order. Returns whether any member moved; the caller rekeys the nodes it
@@ -615,6 +765,276 @@ mod tests {
         patch: Option<&Value>,
     ) -> (Vec<CheckedSemanticNodeV2>, Vec<CheckedSourceMapEntry>) {
         crate::checked_v2::tests::admitted_fixture_graph(fixture, patch)
+    }
+
+    /// A model-correspondence body is not a timed aggregate order-key term.
+    #[trace("FSpec-FR-322-AC-265", "FSpec-TC-367")]
+    #[test]
+    fn model_correspondence_is_malformed_for_timed_order_key() {
+        let nodes: [CheckedSemanticNodeV2; 0] = [];
+        let source_map: [CheckedSourceMapEntry; 0] = [];
+        let graph = Graph::new(&nodes, &source_map);
+        let term = CheckedTerm::ModelCorrespondence {
+            literal_types: Vec::new(),
+            members: Vec::new(),
+        };
+        let mut key = Vec::new();
+
+        assert_eq!(graph.term(&term, &mut key), Err(OrderFault::Malformed));
+    }
+
+    /// A node of `ordinal` whose body is `body`.
+    fn node_with(ordinal: u64, form: &str, body: CheckedTerm) -> CheckedSemanticNodeV2 {
+        let id = crate::term_scan::deep::id(ordinal);
+        CheckedSemanticNodeV2 {
+            owner_model: None,
+            check_mode: None,
+            node_id: id.clone(),
+            schema_version: crate::emit::GRAPH_V2.into(),
+            node_tag: CheckedNodeTag::Correspondence.as_wire().into(),
+            semantic_form: form.into(),
+            semantic_type: id,
+            dependencies: Vec::new(),
+            occurrences: Vec::new(),
+            recursion_group: None,
+            declaration: None,
+            owner: None,
+            body,
+        }
+    }
+
+    /// The recursive form this walk replaced, without its depth guard.
+    fn recursive_term(
+        graph: &Graph<'_>,
+        term: &CheckedTerm,
+        key: &mut Vec<Token>,
+    ) -> Result<(), OrderFault> {
+        match term {
+            CheckedTerm::Reference { target } => {
+                let node = graph.node(target)?;
+                key.push(Token::Open);
+                key.push(Token::Text(node.semantic_form.as_ref().into()));
+                recursive_term(graph, &node.body, key)?;
+                key.push(Token::Close);
+            }
+            CheckedTerm::Literal {
+                value_kind, value, ..
+            } => {
+                key.push(Token::Text(value_kind.as_wire().into()));
+                key.push(literal_token(*value_kind, value));
+            }
+            CheckedTerm::Aggregate { members, .. } => {
+                key.push(Token::Open);
+                for member in members {
+                    recursive_term(graph, member, key)?;
+                }
+                key.push(Token::Close);
+            }
+            CheckedTerm::Binding { name, value, .. } => {
+                key.push(Token::Text(name.as_ref().into()));
+                recursive_term(graph, value, key)?;
+            }
+            CheckedTerm::Application {
+                operation,
+                arguments,
+                ..
+            } => {
+                let identity = serde_json::to_value(operation)
+                    .ok()
+                    .and_then(|record| record["identity"].as_str().map(Box::from))
+                    .unwrap_or_default();
+                key.push(Token::Text(identity));
+                key.push(Token::Open);
+                for argument in arguments {
+                    recursive_term(graph, argument, key)?;
+                }
+                key.push(Token::Close);
+            }
+            CheckedTerm::OperationAnchorBody(body) => {
+                key.push(Token::Open);
+                for member in &body.members {
+                    recursive_term(graph, member, key)?;
+                }
+                key.push(Token::Close);
+            }
+            _ => return Err(OrderFault::Malformed),
+        }
+        Ok(())
+    }
+
+    /// The iterative key equals the recursive form's key and refusal on
+    /// ordinary terms: references, literals, aggregates, bindings, a
+    /// dangling reference and a refused form, with the partial key of a
+    /// refusal included.
+    #[trace("FSpec-FR-322-AC-265")]
+    #[test]
+    fn term_key_matches_the_recursive_form() {
+        let nodes = [node_with(
+            1,
+            "place",
+            CheckedTerm::aggregate(vec![CheckedTerm::literal_text(
+                crate::term_scan::deep::id(50),
+                "p",
+            )]),
+        )];
+        let source_map: [CheckedSourceMapEntry; 0] = [];
+        let graph = Graph::new(&nodes, &source_map);
+        let ordinary = CheckedTerm::aggregate(vec![
+            CheckedTerm::reference(crate::term_scan::deep::id(1)),
+            CheckedTerm::binding(
+                "a",
+                CheckedTerm::aggregate(vec![
+                    CheckedTerm::literal_text(crate::term_scan::deep::id(51), "x"),
+                    CheckedTerm::literal_rational(crate::term_scan::deep::id(52), "1/2"),
+                ]),
+            ),
+        ]);
+        let dangling = CheckedTerm::aggregate(vec![
+            CheckedTerm::literal_text(crate::term_scan::deep::id(51), "x"),
+            CheckedTerm::reference(crate::term_scan::deep::id(99)),
+            CheckedTerm::literal_text(crate::term_scan::deep::id(51), "never"),
+        ]);
+        let refused = CheckedTerm::aggregate(vec![
+            CheckedTerm::literal_text(crate::term_scan::deep::id(51), "x"),
+            CheckedTerm::ModelCorrespondence {
+                literal_types: Vec::new(),
+                members: Vec::new(),
+            },
+        ]);
+        let application = application(
+            "add",
+            vec![
+                CheckedTerm::literal_text(crate::term_scan::deep::id(51), "x"),
+                CheckedTerm::reference(crate::term_scan::deep::id(1)),
+            ],
+        );
+        let anchor = CheckedTerm::OperationAnchorBody(Box::new(
+            filament_contract_model::CheckedOperationAnchorBody {
+                members: [
+                    CheckedTerm::reference(crate::term_scan::deep::id(1)),
+                    application.clone(),
+                    CheckedTerm::binding(
+                        "f",
+                        CheckedTerm::literal_text(crate::term_scan::deep::id(51), "y"),
+                    ),
+                ],
+                execution_point: None,
+            },
+        ));
+        for term in [ordinary, dangling, refused, application, anchor] {
+            let (mut expected, mut actual) = (Vec::new(), Vec::new());
+            let want = recursive_term(&graph, &term, &mut expected);
+            let got = graph.term(&term, &mut actual);
+            assert_eq!(got, want);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    /// An application of the operation `identity` to `arguments`.
+    fn application(identity: &str, arguments: Vec<CheckedTerm>) -> CheckedTerm {
+        let operation = filament_contract_model::CheckedApplicationOperation::from_test_fixture(
+            filament_contract_model::CheckedApplicationOperationFixture {
+                identity: Some(identity.into()),
+                ..Default::default()
+            },
+        )
+        .expect("a valid test operation");
+        CheckedTerm::Application {
+            operator: filament_contract_model::ApplicationOperator::Call,
+            operation,
+            result_type: crate::term_scan::deep::id(60),
+            arguments,
+        }
+    }
+
+    /// A node reached twice is not a cycle: leaving a node frees it, so a
+    /// term that references one finished node twice, and a diamond
+    /// (A to B and C, both to D), key as the recursive form does.
+    #[trace("FSpec-FR-322-AC-265")]
+    #[test]
+    fn term_key_accepts_a_shared_node_and_a_diamond() {
+        use crate::term_scan::deep::id;
+        let nodes = [
+            node_with(
+                1,
+                "a",
+                CheckedTerm::aggregate(vec![
+                    CheckedTerm::reference(id(2)),
+                    CheckedTerm::reference(id(3)),
+                ]),
+            ),
+            node_with(2, "b", CheckedTerm::reference(id(4))),
+            node_with(3, "c", CheckedTerm::reference(id(4))),
+            node_with(4, "d", CheckedTerm::literal_text(id(50), "end")),
+        ];
+        let source_map: [CheckedSourceMapEntry; 0] = [];
+        let graph = Graph::new(&nodes, &source_map);
+        let twice = CheckedTerm::aggregate(vec![
+            CheckedTerm::reference(id(4)),
+            CheckedTerm::reference(id(4)),
+        ]);
+        let diamond = CheckedTerm::reference(id(1));
+        for term in [twice, diamond] {
+            let (mut expected, mut actual) = (Vec::new(), Vec::new());
+            assert_eq!(recursive_term(&graph, &term, &mut expected), Ok(()));
+            assert_eq!(graph.term(&term, &mut actual), Ok(()));
+            assert_eq!(actual, expected);
+        }
+    }
+
+    /// A term 100,000 levels deep is keyed on a 512 KiB stack, with no
+    /// depth refusal, and its key closes every level it opened.
+    #[test]
+    fn term_key_walks_a_deep_term_on_a_small_stack() {
+        use crate::term_scan::deep::{aggregate_chain, binding_chain, id, on_small_stack, DEPTH};
+        on_small_stack(|| {
+            let leaf = CheckedTerm::literal_text(id(51), "leaf");
+            let term = aggregate_chain(DEPTH, binding_chain(DEPTH, "b", leaf));
+            let nodes: [CheckedSemanticNodeV2; 0] = [];
+            let source_map: [CheckedSourceMapEntry; 0] = [];
+            let graph = Graph::new(&nodes, &source_map);
+            let mut key = Vec::new();
+            assert_eq!(graph.term(&term, &mut key), Ok(()));
+            let opens = key.iter().filter(|t| **t == Token::Open).count();
+            let closes = key.iter().filter(|t| **t == Token::Close).count();
+            assert_eq!((opens, closes), (DEPTH, DEPTH));
+            assert_eq!(key.len(), 2 * DEPTH + DEPTH + 2);
+            assert!(key.contains(&Token::Text("leaf".into())));
+            crate::term_scan::deep::dismantle(term);
+        });
+    }
+
+    /// A reference chain 100,000 nodes long is keyed on a small stack, and a
+    /// reference cycle is `Malformed`, where it once ran to the depth guard.
+    #[test]
+    fn term_key_follows_a_long_reference_chain_and_refuses_a_cycle() {
+        use crate::term_scan::deep::{id, on_small_stack, DEPTH};
+        on_small_stack(|| {
+            let mut nodes: Vec<CheckedSemanticNodeV2> = (1..DEPTH as u64)
+                .map(|n| node_with(n, "place", CheckedTerm::reference(id(n + 1))))
+                .collect();
+            nodes.push(node_with(
+                DEPTH as u64,
+                "place",
+                CheckedTerm::literal_text(id(DEPTH as u64 + 1), "end"),
+            ));
+            let source_map: [CheckedSourceMapEntry; 0] = [];
+            let graph = Graph::new(&nodes, &source_map);
+            let mut key = Vec::new();
+            let start = CheckedTerm::reference(id(1));
+            assert_eq!(graph.term(&start, &mut key), Ok(()));
+            assert_eq!(key.len(), DEPTH * 3 + 2);
+
+            let cycle = [
+                node_with(1, "place", CheckedTerm::reference(id(2))),
+                node_with(2, "place", CheckedTerm::reference(id(1))),
+            ];
+            let graph = Graph::new(&cycle, &source_map);
+            assert_eq!(
+                graph.term(&start, &mut Vec::new()),
+                Err(OrderFault::Malformed)
+            );
+        });
     }
 
     /// Replay each case of `cases` on its fixture. IR's reader enforces

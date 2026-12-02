@@ -15,28 +15,19 @@ pub fn admit_acyclic_probabilistic_refutation_subject(
         system,
         limits,
         cancel,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
-}
-
-/// Qualify the real native preflight under an explicit owner identity ceiling.
-#[cfg(feature = "test-support")]
-pub fn admit_acyclic_probabilistic_refutation_subject_with_identity(
-    system: &ModelSystem<'_>,
-    limits: &crate::ExactProbLimits,
-    cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
-) -> Result<bool, ProbabilityDocumentError> {
-    native_with_identity(system, limits, cancel, identity)
 }
 
 fn native_with_identity(
     system: &ModelSystem<'_>,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let mut meter = filament_exact::Meter::new(system.meter_limits()).with_cancel(cancel.clone());
+    // A probability item's system hands out meters under the item's one work
+    // allowance, so this reading spends what the item has left (FR-203).
+    let mut meter = system.fresh_meter().with_cancel(cancel.clone());
     let mut storage = 0;
     let graph_limits = ProbabilityDocumentLimits {
         bytes: 0,
@@ -95,7 +86,7 @@ pub(super) fn enumerate_graph<P: StatePredicate>(
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     stop_at_target: bool,
@@ -130,12 +121,48 @@ pub(super) fn enumerate_graph_capturing<P: StatePredicate>(
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     stop_at_target: bool,
     full_key: bool,
     capture: Option<&CapturedStates>,
+) -> Result<CheckerGraph, ProbabilityDocumentError> {
+    enumerate_graph_expanding(
+        system,
+        target,
+        binding,
+        workload,
+        limits,
+        cancel,
+        identity,
+        meter,
+        storage,
+        stop_at_target,
+        full_key,
+        capture,
+        None,
+    )
+}
+
+/// [`enumerate_graph_capturing`], expanding only the keys in `expand` where it
+/// is given: the other states those reach are kept with no choices.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-201-AC-66", "FR-201-AC-67")]
+pub(super) fn enumerate_graph_expanding<P: StatePredicate>(
+    system: &ModelSystem<'_>,
+    target: Option<&P>,
+    binding: Option<&ObjectReference>,
+    workload: Option<&Workload>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+    stop_at_target: bool,
+    full_key: bool,
+    capture: Option<&CapturedStates>,
+    expand: Option<&BTreeSet<ProbabilityProductKey>>,
 ) -> Result<CheckerGraph, ProbabilityDocumentError> {
     let scope = std::cell::RefCell::new((meter, storage));
     let stopped = std::cell::RefCell::new(None);
@@ -174,6 +201,7 @@ pub(super) fn enumerate_graph_capturing<P: StatePredicate>(
         limits.edges,
         cancel,
         stop_at_target,
+        expand,
         &key_of,
         &mut |bytes| {
             let mut borrowed = scope.borrow_mut();
@@ -253,6 +281,79 @@ pub(super) fn enumerate_graph_capturing<P: StatePredicate>(
     })
 }
 
+/// Rebuild the union of independent per-binding graphs while retaining each
+/// binding in every product key. Unbound claims use the ordinary `None` root.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn enumerate_graph_expanding_bindings<P: StatePredicate>(
+    system: &ModelSystem<'_>,
+    target: Option<&P>,
+    bindings: &[ObjectReference],
+    workload: Option<&Workload>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+    stop_at_target: bool,
+    full_key: bool,
+    capture: Option<&CapturedStates>,
+    expand: Option<&BTreeSet<ProbabilityProductKey>>,
+) -> Result<CheckerGraph, ProbabilityDocumentError> {
+    if bindings.len() > 1 && !full_key {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let mut all = None::<CheckerGraph>;
+    for binding in std::iter::once(None)
+        .take(usize::from(bindings.is_empty()))
+        .chain(bindings.iter().map(Some))
+    {
+        let mut remaining = limits;
+        if let Some(graph) = &all {
+            remaining.states = limits.states.saturating_sub(graph.states.len());
+            let edges = graph
+                .states
+                .values()
+                .flat_map(|state| &state.choices)
+                .map(Vec::len)
+                .sum::<usize>();
+            remaining.edges = limits.edges.saturating_sub(edges);
+        }
+        let graph = enumerate_graph_expanding(
+            system,
+            target,
+            binding,
+            workload,
+            remaining,
+            cancel,
+            identity,
+            meter,
+            storage,
+            stop_at_target,
+            full_key,
+            capture,
+            expand,
+        )?;
+        match &mut all {
+            None => all = Some(graph),
+            Some(all) => {
+                for root in graph.initial_states {
+                    if !all.initial_states.contains(&root) {
+                        all.initial_states.push(root);
+                    }
+                }
+                all.states.extend(graph.states);
+                all.scheduler_actions.extend(graph.scheduler_actions);
+                match (&mut all.actions_by_state, graph.actions_by_state) {
+                    (Some(all), Some(graph)) => all.extend(graph),
+                    (None, None) => {}
+                    _ => return Err(ProbabilityDocumentError::Malformed),
+                }
+            }
+        }
+    }
+    all.ok_or(ExactProbabilityGraphError::NoInitialState.into())
+}
+
 /// Bytes a captured model state holds: the clone and its key twice.
 pub(super) fn captured_cost(key_bytes: usize) -> usize {
     key_bytes
@@ -278,25 +379,27 @@ pub(super) fn charge(
 }
 
 /// Rebuild the original graph before absorbing targets; a choice after an
-/// early target still prevents DTMC admission.
+/// early target still prevents DTMC admission. With `expand`, the graph is the
+/// explored part of a partial product: those states and their successors.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn enumerate<P: StatePredicate>(
     system: &ModelSystem<'_>,
     target: &P,
-    binding: Option<&ObjectReference>,
+    bindings: &[ObjectReference],
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
+    expand: Option<&BTreeSet<ProbabilityProductKey>>,
 ) -> Result<(CheckerGraph, BTreeMap<ProbabilityProductKey, u64>), ProbabilityDocumentError> {
     let meter = std::cell::RefCell::new(meter);
     let used = std::cell::RefCell::new(storage);
-    let mut graph = enumerate_graph(
+    let mut graph = enumerate_graph_expanding_bindings(
         system,
         Some(target),
-        binding,
+        bindings,
         workload,
         limits,
         cancel,
@@ -305,6 +408,8 @@ pub(super) fn enumerate<P: StatePredicate>(
         &mut used.borrow_mut(),
         false,
         true,
+        None,
+        expand,
     )?;
     for state in graph.states.values() {
         visit(cancel, &mut meter.borrow_mut())?;
@@ -334,8 +439,12 @@ pub(super) fn enumerate<P: StatePredicate>(
                 ),
         )?;
     }
-    let mut pending = VecDeque::from([graph.initial.clone()]);
-    let mut seen = BTreeSet::from([graph.initial.clone()]);
+    let mut pending = VecDeque::from(graph.initial_states.clone());
+    let mut seen = graph
+        .initial_states
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let mut stopped = BTreeMap::new();
     while let Some(key) = pending.pop_front() {
         visit(cancel, &mut meter.borrow_mut())?;
@@ -534,6 +643,7 @@ mod tests {
             probability: Rational::new(Integer::from(n), Integer::from(d)).unwrap(),
         };
         CheckerGraph {
+            initial_states: vec![key(0)],
             initial: key(0),
             states: BTreeMap::from([
                 (

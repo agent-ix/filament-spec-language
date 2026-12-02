@@ -39,18 +39,27 @@
     reason = "cold refusal path; ModelRefusalCause carries DeclarationKeys inline for typed model-admission failures"
 )]
 
-use std::collections::{BTreeMap, HashMap};
-use std::ops::ControlFlow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::convert::Infallible;
+use std::ops::{ControlFlow, Deref, DerefMut};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
-use agent_ix_extraction_frontend::{Diagnostic, Refusal};
+pub use agent_ix_extraction_frontend::ArtifactInput;
+use agent_ix_extraction_frontend::{
+    assemble, extract, is_blocked, lower_bundle, resolve, validate, Bundle, Diagnostic, Envelope,
+    ModuleManifest, Refusal,
+};
+use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
+use agent_ix_semantic_ir::json::{Json, ReadLimits};
 use serde_json::Value;
 
 use crate::model::domain_package::{
     AliasTypeRecord, AllocationRecord, ClauseRecord, ComponentRecord, DeclaredSlot, DomainPackage,
-    DomainPackageRecord, DomainPackageRef, EndpointRecord, EnumRecord, Extent, FieldMemberRecord,
-    MapTypeRecord, Multiplicity, NamespaceRecord, NamespaceTerm, NativeValueType, ObjectTypeRecord,
+    DomainPackageRecord, EndpointRecord, EnumRecord, Extent, FieldMemberRecord, MapTypeRecord,
+    Multiplicity, NamespaceRecord, NamespaceTerm, NativeValueType, ObjectTypeRecord,
     OperationContractClause, OperationEffect, OperationMemberRecord, OperationParameterRecord,
     OperationResult, OptionTypeRecord, OriginalDeclaration, PackageDimensionRecord,
     PackageUnitRecord, PersistenceInterfaceRecord, PopulationRecord, PortDirection,
@@ -61,6 +70,8 @@ use crate::model::domain_package::{
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause, Refusals};
 use crate::model::refusal::{Inexact, IntakeLimit, MemberPath, MemberRoot};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
+use filament_exact::{Cancel, CancelCause};
 use filament_exact::{
     DecimalType, Integer, IntegerInterval, Presence, RationalDomain, RoundingMode, TextProfile,
     TextType, ValueType,
@@ -68,6 +79,7 @@ use filament_exact::{
 use fsl_foundation::diagnostic::{Code, JsonPointer};
 use fsl_foundation::source::{LocatedSpan, Position};
 use fsl_foundation::IntakeLimits;
+use ix_trace_rs::implements;
 use quire_canonical::Node;
 
 /// The declared-unit name an `ix://filament/unit/<name>` reference names, `None`
@@ -212,13 +224,13 @@ pub use model_unit::{
     compile_model_unit, compile_model_unit_with_causes, is_model_unit_source,
     package_input_from_sources, CompiledModelUnit,
 };
+pub(crate) use unit::SelectedModelsParts;
 pub use unit::{
     admit_unit, admit_unit_with_cancel, admit_units_with_cancel, NormalizedModel,
     OperationClauseFailure, SelectedModel, SelectedModels, TypeInvariantFailure, UnitIntakeCause,
     UnitIntakeRefusal,
 };
 pub(crate) use unit::{normalize_model_with_provenance, NormalizedModelProvenance};
-pub(crate) use unit::SelectedModelsParts;
 
 /// A Quire meaning id (FR-208): the sole legitimate way to determine what a
 /// construct or type definition IS. Kind names and modules are never
@@ -335,7 +347,7 @@ pub mod native {
     /// this module's own test so the two cannot drift.
     pub const RESERVED_IDENTITY: &str = "filament/native";
 
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     mod tests {
         use super::*;
 
@@ -369,6 +381,237 @@ pub enum LiftFailure {
     Blocked(Vec<Diagnostic>),
 }
 
+/// A supplied inventory could not be lowered to one admitted Semantic IR package.
+#[derive(Debug, thiserror::Error)]
+pub enum InventoryPackageFailure {
+    /// The caller's intake-byte ceiling was reached before the FCD inventory
+    /// parser ran.
+    #[error("inventory input bytes exceed the configured limit: {0}")]
+    InputLimit(fsl_foundation::diagnostic::LimitExceeded),
+    /// An embedded FCD inventory limit was reached before the FCD parser ran.
+    #[error("inventory exceeds FCD {limit}: {actual} > {maximum}")]
+    FcdLimit {
+        /// FCD `limits.json` key.
+        limit: &'static str,
+        /// Maximum accepted value.
+        maximum: usize,
+        /// Observed inventory value.
+        actual: usize,
+    },
+    /// Cancellation was observed between bounded FCD stages.
+    #[error("inventory intake was cancelled: {0:?}")]
+    Cancelled(CancelCause),
+    /// FCD refused the inventory or one of its explicit module roots.
+    #[error("inventory refused: {0}")]
+    Bundle(Refusal),
+    /// FCD's embedded lowering-limit file could not be read.
+    #[error("FCD limits are invalid: {0}")]
+    Limits(#[source] agent_ix_extraction_frontend::limits::LimitsError),
+    /// FCD's lowering emitted blocking diagnostics.
+    #[error("{} blocking lowering diagnostic(s)", .0.len())]
+    Lowering(Vec<Diagnostic>),
+    /// FCD could not assemble its lowered package document.
+    #[error("could not assemble inventory package: {0}")]
+    Assemble(#[source] serde_json::Error),
+    /// The assembled package failed FCD's Semantic IR validation.
+    #[error("{} package validation diagnostic(s)", .0.len())]
+    Validation(Vec<Diagnostic>),
+    /// FSL intake refused the validated Semantic IR document.
+    #[error("package intake refused: {0:?}")]
+    Intake(ModelRefusal),
+}
+
+/// The FR-056 package produced from one exact FCD inventory, with its
+/// authored bundle identity and artifact declarations retained for checking.
+#[derive(Clone, Debug)]
+pub struct InventoryPackage {
+    /// Domain package documents admitted by FSL model intake.
+    pub input: PackageInput,
+    /// Identity of the FCD bundle's declared package.
+    pub identity: String,
+    /// Authored document id and object declaration, keyed by inventory path.
+    pub artifacts: BTreeMap<String, InventoryArtifact>,
+}
+
+/// One artifact's FR-056 document identity and optional object type.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InventoryArtifact {
+    /// Frontmatter `id`.
+    pub id: String,
+    /// Frontmatter `object`, absent for composed or non-object documents.
+    pub object: Option<String>,
+    /// Whether one of the supplied module manifests declares this object type.
+    pub object_type_available: bool,
+}
+
+/// Build and admit a domain package from the exact supplied artifact bytes.
+///
+/// Artifact paths are labels only. FCD reads only `module_roots`, which are
+/// explicit caller inputs; no bundle directory or ambient module search is
+/// consulted. The resulting package is admitted through FR-056's existing
+/// `package_input` path.
+#[implements(
+    "FR-355-AC-1",
+    "FR-355-AC-2",
+    "FR-355-AC-3",
+    "FR-355-AC-5",
+    "FR-355-AC-7"
+)]
+pub fn package_input_from_inventory(
+    root: &Path,
+    inventory: &[ArtifactInput<'_>],
+    module_roots: &[PathBuf],
+    intake_bytes: u64,
+    cancel: &Cancel,
+) -> Result<InventoryPackage, InventoryPackageFailure> {
+    let limits = agent_ix_extraction_frontend::Limits::declared()
+        .map_err(InventoryPackageFailure::Limits)?;
+    check_inventory_bounds(inventory, &limits, intake_bytes, cancel)?;
+    let module_roots: Vec<_> = module_roots.iter().map(PathBuf::as_path).collect();
+    let inventory_bundle = Bundle::from_inventory(root, inventory, &module_roots)
+        .map_err(InventoryPackageFailure::Bundle)?;
+    check_inventory_cancel(cancel)?;
+    let package_identity = inventory_bundle.package().identity();
+    let artifacts = inventory_bundle
+        .documents()
+        .iter()
+        .map(|document| {
+            (
+                document.path().to_owned(),
+                InventoryArtifact {
+                    id: document.id().to_owned(),
+                    object: document.object().map(str::to_owned),
+                    object_type_available: document
+                        .object()
+                        .is_some_and(|object| inventory_bundle.object_type(object).is_some()),
+                },
+            )
+        })
+        .collect();
+    let unsupported_object_paths: BTreeSet<_> = inventory_bundle
+        .documents()
+        .iter()
+        .filter_map(|document| {
+            document
+                .object()
+                .filter(|object| inventory_bundle.object_type(object).is_none())
+                .map(|_| document.path().to_owned())
+        })
+        .collect();
+    let lowering_bundle = if unsupported_object_paths.is_empty() {
+        inventory_bundle
+    } else {
+        let lowering_inventory: Vec<_> = inventory
+            .iter()
+            .filter(|artifact| !unsupported_object_paths.contains(artifact.path))
+            .cloned()
+            .collect();
+        Bundle::from_inventory(root, &lowering_inventory, &module_roots)
+            .map_err(InventoryPackageFailure::Bundle)?
+    };
+    check_inventory_cancel(cancel)?;
+    let extractions = extract(&lowering_bundle);
+    check_inventory_cancel(cancel)?;
+    let resolutions = resolve(&lowering_bundle, &extractions);
+    check_inventory_cancel(cancel)?;
+    let mut lowered = lower_bundle(&lowering_bundle, &extractions, &resolutions, &limits);
+    check_inventory_cancel(cancel)?;
+    let mut diagnostics = extractions.diagnostics;
+    diagnostics.extend(lowered.diagnostics);
+    if is_blocked(&diagnostics) {
+        return Err(InventoryPackageFailure::Lowering(diagnostics));
+    }
+    // The Quire fence operation checks each extracted body independently.
+    // Keeping FCD's artifact-level clauses here would make each synthetic
+    // invariant selection parse unrelated original clause bodies first.
+    for definition in &mut lowered.types {
+        definition.clauses = None;
+    }
+    let manifests: Vec<_> = lowering_bundle
+        .semantic_modules()
+        .keys()
+        .filter_map(|name| ModuleManifest::from_bundle(&lowering_bundle, name))
+        .collect();
+    check_inventory_cancel(cancel)?;
+    let envelope = Envelope::new(&lowering_bundle, &manifests);
+    let document = assemble(&envelope, &lowered.types, &lowered.constructs)
+        .map_err(InventoryPackageFailure::Assemble)?;
+    check_inventory_cancel(cancel)?;
+    let document = validate(document).map_err(InventoryPackageFailure::Validation)?;
+    check_inventory_cancel(cancel)?;
+    let input = package_input([document.bytes()]).map_err(InventoryPackageFailure::Intake)?;
+    check_inventory_cancel(cancel)?;
+    Ok(InventoryPackage {
+        input,
+        identity: package_identity,
+        artifacts,
+    })
+}
+
+/// Bound the inventory before `Bundle::from_inventory` parses its documents.
+#[implements("FR-355-AC-7")]
+fn check_inventory_bounds(
+    inventory: &[ArtifactInput<'_>],
+    limits: &agent_ix_extraction_frontend::Limits,
+    intake_bytes: u64,
+    cancel: &Cancel,
+) -> Result<(), InventoryPackageFailure> {
+    check_inventory_cancel(cancel)?;
+    if inventory.len() > limits.max_documents {
+        return Err(InventoryPackageFailure::FcdLimit {
+            limit: "maxDocuments",
+            maximum: limits.max_documents,
+            actual: inventory.len(),
+        });
+    }
+
+    let mut total_bytes = 0u128;
+    for artifact in inventory {
+        check_inventory_cancel(cancel)?;
+        if artifact.bytes.len() > limits.max_document_bytes {
+            return Err(InventoryPackageFailure::FcdLimit {
+                limit: "maxDocumentBytes",
+                maximum: limits.max_document_bytes,
+                actual: artifact.bytes.len(),
+            });
+        }
+        let depth = artifact
+            .path
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .count();
+        if depth > limits.max_depth {
+            return Err(InventoryPackageFailure::FcdLimit {
+                limit: "maxDepth",
+                maximum: limits.max_depth,
+                actual: depth,
+            });
+        }
+        total_bytes = total_bytes.saturating_add(artifact.bytes.len() as u128);
+        if total_bytes > u128::from(intake_bytes) {
+            return Err(InventoryPackageFailure::InputLimit(
+                fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::Setting::IntakeInputBytes,
+                    intake_bytes,
+                    total_bytes,
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Poll cancellation between inventory preflight items and opaque FCD stages.
+#[implements("FR-355-AC-7")]
+fn check_inventory_cancel(cancel: &Cancel) -> Result<(), InventoryPackageFailure> {
+    if cancel.poll() {
+        if let Some(cause) = cancel.cause() {
+            return Err(InventoryPackageFailure::Cancelled(cause));
+        }
+    }
+    Ok(())
+}
+
 /// Lift one spec bundle to Semantic IR 2.0.0 document bytes.
 ///
 /// `lift` (FCD FR-099) always writes its document to a required output
@@ -389,58 +632,105 @@ pub fn lift_document(bundle_root: &Path, module_roots: &[PathBuf]) -> Result<Vec
     }
 }
 
-/// One domain-package document, parsed exactly once.
+/// One admitted domain-package document.
 ///
-/// [`PackageDocument::parse`] is the only place intake turns package bytes
-/// into a tree. It reads the bytes once, through `quire-canonical`'s shared
-/// reader (ADR-030 D-4.6), and derives from that one tree both the
-/// `agent-ix-semantic-ir` `Json` that `validate_with_semantic_ir` must be
-/// handed (its `decide` accepts only that crate's own `Json`) and this
-/// crate's `serde_json::Value` view. [`read_records`]'s per-node reader reads
-/// the derived view, so the two can never disagree about what the document is.
+/// Package bytes are read once by FCD's positioned duplicate-rejecting JSON
+/// parser. The source-order tree is used to validate the semantic bundle and
+/// to build the owned semantic read index, then dropped after the public
+/// `serde_json::Value` view and those results have been retained. Parser
+/// refusals use `quire-canonical` only to preserve established refusal detail.
+/// Number spellings are checked before conversion, and the public tree keeps
+/// the same serde value semantics as before.
 ///
-/// The reader refuses malformed input with its byte offset: bytes that are
-/// not UTF-8, a byte order mark, a lone UTF-16 surrogate escape (RFC 8785,
-/// via RFC 7493, admits none), a repeated member name, and every other
-/// departure from the JSON grammar.
-/// Each refuses as `invalid_model_binding`/`malformed-declaration` at the
-/// document root `$`, carrying that offset (FR-260 B4). That refusal is this
-/// parse's own: FR-154 admission ([`admit`]) never reads bytes the reader
-/// refuses. A number with no finite double
-/// (`1e400`) is not among them: it refuses `noncanonical_wire` below.
-///
-/// A number with no exact RFC 8785 spelling (`inexactness`) refuses
-/// `noncanonical_wire`, carrying the RFC 6901 `document_pointer` of the
-/// first such number in document order. The
-/// exception is a number with no finite double: the reader refuses it when it
-/// reaches it, before any tree exists, so it is named ahead of an earlier
-/// inexact number, and ahead of a repeated member name the reader would
-/// detect only when that object closes. When the bytes carry several reader
-/// faults, the first one `quire_canonical::read` returns decides.
-/// The cause is `inexact-integer` for a whole value beyond ±2^53 and
-/// `inexact-number` for a value that is not its nearest double's shortest round-trip text.
-/// [`admit`] returns this refusal where it
-/// returns a limit refusal, before check 3 (FR-056).
-///
-/// Every number that remains is exactly the value of its double's RFC 8785
-/// text: the derived view keeps an integer as `serde_json` reads it, exact
-/// within ±2^53, and takes a non-whole number's correctly rounded double
-/// from `quire_canonical` (`serde_json`'s own
-/// float parse can land one unit in the last place away from it).
-///
-/// The caller's `IntakeLimits::input_bytes` refuses as
-/// [`ModelRefusalCause::IntakeLimitExceeded`] naming the limit, never as a
-/// malformed document. Nesting depth is no limit (ADR-030): the reader, the
-/// `serde_json` view and their drops all run without recursion. A read
-/// that cannot reserve memory refuses as
-/// [`ModelRefusalCause::AllocationFailed`] (FR-259 B6).
+/// Malformed JSON refuses at the package root with the reader's byte offset
+/// (FR-260 B4). The first inexact RFC 8785 number refuses with its document
+/// pointer before collection-limit and semantic admission checks (FR-056).
+/// The caller's input-byte and sequence-maximum limits keep their existing
+/// refusal causes. Every tree walk and deep-tree drop uses an explicit stack.
 ///
 pub struct PackageDocument {
-    /// `{"ir": <document>}`: the bundle `agent_ix_semantic_ir::decide` reads
-    /// (`input-bundle.schema.json` requires an `ir` member).
-    bundle: agent_ix_semantic_ir::json::Json,
     /// The same document as a `serde_json::Value`.
     tree: Value,
+    /// Owned result of semantic-IR validation while the source bundle was available.
+    semantic_validation: Result<(), Vec<ModelRefusal>>,
+    /// Owned typed read result for the admitted document.
+    semantic: Option<SemanticReadIndex>,
+}
+
+#[derive(Default)]
+struct SemanticReadIndex {
+    reference_types: HashSet<String>,
+    option_inners: HashMap<String, String>,
+    member_options: HashMap<String, OwnedMemberOption>,
+}
+
+struct OwnedMemberOption {
+    inner: String,
+    spelling: agent_ix_semantic_ir::rules::OptionSpelling,
+}
+
+impl SemanticReadIndex {
+    #[implements("NFR-141-AC-5")]
+    fn from_bundle(bundle: &Json) -> Option<Self> {
+        let document = agent_ix_semantic_ir::rules::Document::read(bundle)?;
+        let mut index = Self::default();
+        for definition in document.types {
+            let Some(identity) = definition.get("identity").and_then(Json::as_str) else {
+                continue;
+            };
+            if matches!(
+                document.resolve(identity),
+                Some(agent_ix_semantic_ir::rules::Resolved::Node(node))
+                    if node.get("kind").and_then(Json::as_str) == Some("reference")
+            ) {
+                index.reference_types.insert(identity.to_owned());
+            }
+            if let Some(inner) = document.option_inner(identity) {
+                index
+                    .option_inners
+                    .entry(identity.to_owned())
+                    .or_insert_with(|| inner.to_owned());
+            }
+            let members = definition
+                .get("fields")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .chain(
+                    definition
+                        .get("operations")
+                        .and_then(Json::as_array)
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|operation| {
+                            operation
+                                .get("params")
+                                .and_then(Json::as_array)
+                                .into_iter()
+                                .flatten()
+                        }),
+                );
+            for member in members {
+                let Some(member_identity) = member.get("identity").and_then(Json::as_str) else {
+                    continue;
+                };
+                if let Some(option) = document.member_option(member) {
+                    index
+                        .member_options
+                        .entry(member_identity.to_owned())
+                        .or_insert_with(|| OwnedMemberOption {
+                            inner: option.inner.to_owned(),
+                            spelling: option.spelling,
+                        });
+                }
+            }
+        }
+        Some(index)
+    }
+
+    fn option_inner(&self, identity: &str) -> Option<&str> {
+        self.option_inners.get(identity).map(String::as_str)
+    }
 }
 
 /// Names the type only: `Value` and `Json` format by recursion, once per
@@ -472,33 +762,56 @@ impl PackageDocument {
     /// number with no exact RFC 8785 spelling refuses `noncanonical_wire`
     /// (`inexact-integer` or `inexact-number`) at that number's pointer.
     pub fn parse(bytes: &[u8], limits: IntakeLimits) -> Result<Self, ModelRefusal> {
-        let max_input_bytes = limits.input_bytes;
-        // `usize` is at most 64 bits on every target Rust supports: lossless.
-        let length = bytes.len() as u64;
-        if length > max_input_bytes {
-            return Err(input_bytes_exceeded(max_input_bytes, length));
-        }
-        let document = quire_canonical::read(bytes, max_input_bytes)
-            .map_err(|error| read_refusal(error, max_input_bytes, length))?;
-        if let Some((document_pointer, inexact, lexeme)) = first_inexact_number(document.root()) {
-            return Err(noncanonical_number(document_pointer, inexact, lexeme));
-        }
-        let tree = value_of(document.root()).map_err(view_refusal)?;
-        let ir = match json_of(document.root()) {
-            Ok(json) => json,
-            Err(fault) => {
-                quire_canonical::drop_value(tree);
-                return Err(view_refusal(match fault {
-                    BuildFault::Scalar(never) => match never {},
-                    BuildFault::Empty => BuildFault::Empty,
-                }));
-            }
-        };
-        let document = Self {
-            bundle: agent_ix_semantic_ir::json::Json::Object(vec![("ir".to_owned(), ir)]),
+        let bundle = parse_bundle(bytes, limits.input_bytes)?;
+        Self::from_bundle(bundle, limits)
+    }
+
+    fn from_bundle(bundle: Arc<Json>, limits: IntakeLimits) -> Result<Self, ModelRefusal> {
+        let prepared = Self::prepare_bundle(&bundle, limits)?;
+        Self::from_prepared(bundle, prepared)
+    }
+
+    #[implements("FR-056-AC-2")]
+    fn prepare_bundle(
+        bundle: &agent_ix_semantic_ir::json::Json,
+        limits: IntakeLimits,
+    ) -> Result<PreparedPackageDocument, ModelRefusal> {
+        let ir = bundle.get("ir").ok_or_else(|| {
+            malformed_declaration(
+                "$".to_owned(),
+                None,
+                None,
+                MemberPath::new(MemberRoot::Package),
+                "package document bundle has no ir member".to_owned(),
+            )
+        })?;
+        check_json_collection_maxima(ir, limits.sequence_maximum)?;
+        Ok(PreparedPackageDocument {
+            diagnostics: agent_ix_semantic_ir::decide(bundle).diagnostics,
+            semantic: SemanticReadIndex::from_bundle(bundle),
+        })
+    }
+
+    fn from_prepared(
+        bundle: Arc<agent_ix_semantic_ir::json::Json>,
+        prepared: PreparedPackageDocument,
+    ) -> Result<Self, ModelRefusal> {
+        let ir = bundle.get("ir").ok_or_else(|| {
+            malformed_declaration(
+                "$".to_owned(),
+                None,
+                None,
+                MemberPath::new(MemberRoot::Package),
+                "package document bundle has no ir member".to_owned(),
+            )
+        })?;
+        let tree = value_from_json(&ir).map_err(view_refusal)?;
+        let mut document = Self {
             tree,
+            semantic_validation: Ok(()),
+            semantic: prepared.semantic,
         };
-        document.check_collection_maxima(limits.sequence_maximum)?;
+        document.semantic_validation = compute_semantic_validation(&document, prepared.diagnostics);
         Ok(document)
     }
 
@@ -507,6 +820,7 @@ impl PackageDocument {
     /// field's, an operation parameter's or an operation result's
     /// multiplicity, in every type, used or not. A multiplicity with no
     /// `upper` declares no maximum.
+    #[implements("FR-506-AC-2")]
     fn check_collection_maxima(&self, bound: u32) -> Result<(), ModelRefusal> {
         let multiplicity_upper = |holder: &Value| {
             holder
@@ -516,22 +830,25 @@ impl PackageDocument {
         };
         let exceeds =
             |holder: &Value| multiplicity_upper(holder).filter(|upper| *upper > u64::from(bound));
-        fn elements<'v>(holder: &'v Value, name: &str) -> Vec<&'v Value> {
+        fn elements<'v>(holder: &'v Value, name: &str) -> impl Iterator<Item = &'v Value> + 'v {
             holder
                 .get(name)
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .collect()
         }
         for declared in elements(&self.tree, "types") {
-            let mut holders = elements(declared, "fields");
-            for operation in elements(declared, "operations") {
-                holders.extend(elements(operation, "params"));
-                holders.extend(operation.get("returns"));
+            for holder in elements(declared, "fields") {
+                if let Some(upper) = exceeds(holder) {
+                    return Err(sequence_maximum_exceeded(bound, upper));
+                }
             }
-            if let Some(upper) = holders.into_iter().find_map(exceeds) {
-                return Err(sequence_maximum_exceeded(bound, upper));
+            for operation in elements(declared, "operations") {
+                for holder in elements(operation, "params").chain(operation.get("returns")) {
+                    if let Some(upper) = exceeds(holder) {
+                        return Err(sequence_maximum_exceeded(bound, upper));
+                    }
+                }
             }
         }
         Ok(())
@@ -541,6 +858,213 @@ impl PackageDocument {
     pub fn tree(&self) -> &Value {
         &self.tree
     }
+}
+
+struct PreparedPackageDocument {
+    diagnostics: Vec<agent_ix_semantic_ir::diag::Located>,
+    semantic: Option<SemanticReadIndex>,
+}
+
+#[implements("FR-056-AC-2")]
+fn parse_bundle(bytes: &[u8], max_input_bytes: u64) -> Result<Arc<Json>, ModelRefusal> {
+    let ir = parse_rejecting_json(bytes, max_input_bytes)?;
+    if let Some((pointer, inexact, lexeme)) = first_inexact_json_number(&ir) {
+        return Err(noncanonical_number(pointer, inexact, lexeme));
+    }
+    check_semantic_numbers(&ir)?;
+    Ok(Arc::new(Json::Object(vec![("ir".to_owned(), ir)])))
+}
+
+#[implements("FR-260-AC-5")]
+fn parse_rejecting_json(bytes: &[u8], max_input_bytes: u64) -> Result<Json, ModelRefusal> {
+    let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    if length > max_input_bytes {
+        return Err(input_bytes_exceeded(max_input_bytes, length));
+    }
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => {
+            return match quire_canonical::read(bytes, max_input_bytes) {
+                Err(error) => Err(read_refusal(error, max_input_bytes, length)),
+                Ok(_) => Err(malformed_declaration(
+                    "$".to_owned(),
+                    None,
+                    None,
+                    MemberPath::new(MemberRoot::Package),
+                    "package document is not UTF-8".to_owned(),
+                )),
+            };
+        }
+    };
+    match agent_ix_semantic_ir::json::parse_rejecting_duplicates_with(
+        text,
+        ReadLimits {
+            max_bytes: bytes.len(),
+            max_depth: None,
+        },
+    ) {
+        Ok(json) => Ok(json),
+        Err(parser_error) => match quire_canonical::read(bytes, max_input_bytes) {
+            Err(error) => Err(read_refusal(error, max_input_bytes, length)),
+            Ok(_) => Err(malformed_declaration(
+                "$".to_owned(),
+                None,
+                None,
+                MemberPath::new(MemberRoot::Package),
+                format!(
+                    "package document is malformed JSON at byte {}: {}",
+                    parser_error.offset, parser_error.message
+                ),
+            )),
+        },
+    }
+}
+
+#[implements("FR-056-AC-2")]
+fn first_inexact_json_number(root: &Json) -> Option<(JsonPointer, Inexact, &str)> {
+    enum Step<'a> {
+        Member(&'a str),
+        Element(usize),
+    }
+    enum Children<'a> {
+        Items(std::iter::Enumerate<std::slice::Iter<'a, Json>>),
+        Members(std::slice::Iter<'a, (String, Json)>),
+    }
+
+    let mut open: Vec<(Option<Step<'_>>, Children<'_>)> = Vec::new();
+    let mut next = Some((None, root));
+    loop {
+        if let Some((step, value)) = next.take() {
+            match value {
+                Json::Number(lexeme) => {
+                    if let Some(inexact) = inexactness_json(lexeme) {
+                        let pointer = open
+                            .iter()
+                            .filter_map(|(step, _)| step.as_ref())
+                            .chain(step.as_ref())
+                            .fold(JsonPointer::root(), |pointer, step| match step {
+                                Step::Member(name) => pointer.key(name),
+                                Step::Element(index) => pointer.key(&index.to_string()),
+                            });
+                        return Some((pointer, inexact, lexeme));
+                    }
+                }
+                Json::Array(items) => open.push((step, Children::Items(items.iter().enumerate()))),
+                Json::Object(members) => open.push((step, Children::Members(members.iter()))),
+                Json::Null | Json::Bool(_) | Json::Str(_) => {}
+            }
+        }
+        let (_, children) = open.last_mut()?;
+        let child = match children {
+            Children::Items(items) => items
+                .next()
+                .map(|(index, item)| (Step::Element(index), item)),
+            Children::Members(members) => members
+                .next()
+                .map(|(name, value)| (Step::Member(name), value)),
+        };
+        match child {
+            Some((step, value)) => next = Some((Some(step), value)),
+            None => {
+                open.pop();
+            }
+        }
+    }
+}
+
+#[implements("FR-056-AC-2")]
+fn inexactness_json(lexeme: &str) -> Option<Inexact> {
+    let written = Decimal::of(lexeme);
+    if written.is_whole_beyond_2_53() {
+        return Some(Inexact::Integer);
+    }
+    let value = lexeme
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())?;
+    let mut spelled = Spelled::default();
+    let Ok(()) =
+        quire_canonical::Writer::new(&mut spelled, quire_canonical::Limits::new(64)).number(value)
+    else {
+        return Some(Inexact::Number);
+    };
+    let exact = spelled
+        .text()
+        .is_some_and(|text| written.same_value(&Decimal::of(text)));
+    (!exact).then_some(Inexact::Number)
+}
+
+#[implements("FR-056-AC-2")]
+fn check_semantic_numbers(root: &Json) -> Result<(), ModelRefusal> {
+    let mut open = vec![root];
+    while let Some(value) = open.pop() {
+        match value {
+            Json::Null | Json::Bool(_) | Json::Str(_) => {}
+            Json::Number(lexeme) => {
+                let representable = if lexeme
+                    .bytes()
+                    .any(|byte| matches!(byte, b'.' | b'e' | b'E'))
+                {
+                    lexeme
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|value| value.is_finite())
+                        .and_then(serde_json::Number::from_f64)
+                        .is_some()
+                } else {
+                    lexeme.parse::<serde_json::Number>().is_ok()
+                };
+                if !representable {
+                    return Err(unrepresentable_number_refusal(lexeme));
+                }
+            }
+            Json::Array(items) => open.extend(items.iter()),
+            Json::Object(members) => open.extend(members.iter().map(|(_, value)| value)),
+        }
+    }
+    Ok(())
+}
+
+#[implements("NFR-141-AC-5")]
+fn check_json_collection_maxima(root: &Json, bound: u32) -> Result<(), ModelRefusal> {
+    fn elements<'a>(holder: &'a Json, name: &str) -> impl Iterator<Item = &'a Json> + 'a {
+        holder
+            .get(name)
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+    }
+    fn upper(holder: &Json) -> Option<u64> {
+        match holder.get("multiplicity")?.get("upper")? {
+            Json::Number(lexeme) => lexeme.parse::<u64>().ok(),
+            _ => None,
+        }
+    }
+    for declared in elements(root, "types") {
+        for holder in elements(declared, "fields") {
+            if let Some(actual) = upper(holder).filter(|actual| *actual > u64::from(bound)) {
+                return Err(sequence_maximum_exceeded(bound, actual));
+            }
+        }
+        for operation in elements(declared, "operations") {
+            for holder in elements(operation, "params").chain(operation.get("returns")) {
+                if let Some(actual) = upper(holder).filter(|actual| *actual > u64::from(bound)) {
+                    return Err(sequence_maximum_exceeded(bound, actual));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn unrepresentable_number_refusal(lexeme: &str) -> ModelRefusal {
+    malformed_declaration(
+        "$".to_owned(),
+        None,
+        None,
+        MemberPath::new(MemberRoot::Package),
+        format!("package document number {lexeme} has no serde_json representation"),
+    )
 }
 
 /// FR-260 B5: a package document of `actual` bytes is over
@@ -1063,6 +1587,66 @@ fn json_of(
     )
 }
 
+/// Builds the admission view from the semantic tree without recursion.
+fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<Value, BuildFault<&str>> {
+    use agent_ix_semantic_ir::json::Json;
+
+    enum Work<'a> {
+        Visit(&'a Json),
+        Array(usize),
+        Object(&'a [(String, Json)]),
+    }
+
+    let mut work = vec![Work::Visit(root)];
+    let mut values = Vec::<Value>::new();
+    while let Some(item) = work.pop() {
+        match item {
+            Work::Visit(Json::Null) => values.push(Value::Null),
+            Work::Visit(Json::Bool(value)) => values.push(Value::Bool(*value)),
+            Work::Visit(Json::Str(value)) => values.push(Value::String(value.clone())),
+            Work::Visit(Json::Number(lexeme)) => {
+                let number = if lexeme
+                    .bytes()
+                    .any(|byte| matches!(byte, b'.' | b'e' | b'E'))
+                {
+                    lexeme
+                        .parse::<f64>()
+                        .ok()
+                        .and_then(serde_json::Number::from_f64)
+                } else {
+                    lexeme.parse::<serde_json::Number>().ok()
+                };
+                let Some(number) = number else {
+                    values.into_iter().for_each(quire_canonical::drop_value);
+                    return Err(BuildFault::Scalar(lexeme));
+                };
+                values.push(Value::Number(number));
+            }
+            Work::Visit(Json::Array(items)) => {
+                work.push(Work::Array(items.len()));
+                work.extend(items.iter().rev().map(Work::Visit));
+            }
+            Work::Visit(Json::Object(members)) => {
+                work.push(Work::Object(members));
+                work.extend(members.iter().rev().map(|(_, value)| Work::Visit(value)));
+            }
+            Work::Array(length) => {
+                let children = values.split_off(values.len() - length);
+                values.push(Value::Array(children));
+            }
+            Work::Object(members) => {
+                let children = values.split_off(values.len() - members.len());
+                let mut object = serde_json::Map::new();
+                for ((key, _), value) in members.iter().zip(children) {
+                    object.insert(key.clone(), value);
+                }
+                values.push(Value::Object(object));
+            }
+        }
+    }
+    values.pop().ok_or(BuildFault::Empty)
+}
+
 /// `node` as a `serde_json::Value`, or the first number lexeme `serde_json`
 /// cannot represent. The tree drops through [`quire_canonical::drop_value`]:
 /// `Value`'s own drop recurses once per level.
@@ -1114,24 +1698,266 @@ fn view_refusal(fault: BuildFault<&str>) -> ModelRefusal {
 /// The package input FR-056 names: each supplied domain package document
 /// keyed by the identity it declares. A source `model` selects a document by
 /// that identity alone.
-pub type PackageInput = BTreeMap<String, Vec<u8>>;
+pub struct PackageInput {
+    bytes: BTreeMap<String, Arc<Vec<u8>>>,
+    parsed: Mutex<HashMap<String, CachedPackageDocument>>,
+    parse_count: AtomicUsize,
+}
+
+struct CachedPackageDocument {
+    bundle: Option<Arc<Json>>,
+    document: Option<Weak<PackageDocument>>,
+}
+
+impl PackageInput {
+    /// Creates an empty request-local package input.
+    pub fn new() -> Self {
+        Self {
+            bytes: BTreeMap::new(),
+            parsed: Mutex::new(HashMap::new()),
+            parse_count: AtomicUsize::new(0),
+        }
+    }
+
+    /// Returns the package-document parser calls recorded for this input.
+    pub fn parse_count(&self) -> usize {
+        self.parse_count.load(Ordering::Relaxed)
+    }
+
+    fn cache(&self, identity: String, bundle: Arc<agent_ix_semantic_ir::json::Json>) {
+        self.parsed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                identity,
+                CachedPackageDocument {
+                    bundle: Some(bundle),
+                    document: None,
+                },
+            );
+    }
+
+    fn record_parse(&self) {
+        self.parse_count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[implements("NFR-141-AC-30")]
+    fn parse_once(
+        &self,
+        identity: &str,
+        bytes: &[u8],
+        limits: IntakeLimits,
+    ) -> Result<Arc<PackageDocument>, ModelRefusal> {
+        let mut parsed = self
+            .parsed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(cached) = parsed.get(identity) {
+            if let Some(document) = cached.document.as_ref().and_then(Weak::upgrade) {
+                drop(parsed);
+                document.check_collection_maxima(limits.sequence_maximum)?;
+                return Ok(document);
+            }
+        }
+        let document = if let Some(bundle) = parsed
+            .get(identity)
+            .and_then(|cached| cached.bundle.as_ref())
+            .map(Arc::clone)
+        {
+            let document = Arc::new(PackageDocument::from_bundle(bundle, limits)?);
+            if let Some(cached) = parsed.get_mut(identity) {
+                cached.bundle = None;
+                cached.document = Some(Arc::downgrade(&document));
+            }
+            document
+        } else {
+            let document = Arc::new(PackageDocument::parse(bytes, limits)?);
+            self.record_parse();
+            parsed.insert(
+                identity.to_owned(),
+                CachedPackageDocument {
+                    bundle: None,
+                    document: Some(Arc::downgrade(&document)),
+                },
+            );
+            document
+        };
+        Ok(document)
+    }
+
+    /// Appends documents from another input, refusing any duplicate identity.
+    pub fn append(&mut self, other: Self) -> Result<(), String> {
+        if let Some(identity) = other
+            .bytes
+            .keys()
+            .find(|identity| self.bytes.contains_key(*identity))
+        {
+            return Err(identity.clone());
+        }
+        let parse_count = other.parse_count();
+        self.bytes.extend(other.bytes);
+        let parsed = other
+            .parsed
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.parsed
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(parsed);
+        self.parse_count.fetch_add(parse_count, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+impl Default for PackageInput {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for PackageInput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PackageInput")
+            .field("identities", &self.bytes.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Clone for PackageInput {
+    fn clone(&self) -> Self {
+        Self {
+            bytes: self.bytes.clone(),
+            parsed: Mutex::new(
+                self.parsed
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .iter()
+                    .map(|(key, value)| {
+                        (
+                            key.clone(),
+                            CachedPackageDocument {
+                                bundle: value.bundle.as_ref().map(Arc::clone),
+                                document: value.document.clone(),
+                            },
+                        )
+                    })
+                    .collect(),
+            ),
+            parse_count: AtomicUsize::new(self.parse_count()),
+        }
+    }
+}
+
+impl PartialEq for PackageInput {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl Eq for PackageInput {}
+
+impl Deref for PackageInput {
+    type Target = BTreeMap<String, Arc<Vec<u8>>>;
+    fn deref(&self) -> &Self::Target {
+        &self.bytes
+    }
+}
+
+impl DerefMut for PackageInput {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.parsed
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        self.parse_count.store(0, Ordering::Relaxed);
+        &mut self.bytes
+    }
+}
+
+impl<const N: usize> From<[(String, Vec<u8>); N]> for PackageInput {
+    fn from(entries: [(String, Vec<u8>); N]) -> Self {
+        let mut input = Self::new();
+        input.bytes.extend(
+            entries
+                .into_iter()
+                .map(|(identity, bytes)| (identity, Arc::new(bytes))),
+        );
+        input
+    }
+}
+
+impl FromIterator<(String, Vec<u8>)> for PackageInput {
+    fn from_iter<T: IntoIterator<Item = (String, Vec<u8>)>>(entries: T) -> Self {
+        let mut input = Self::new();
+        input.bytes.extend(
+            entries
+                .into_iter()
+                .map(|(identity, bytes)| (identity, Arc::new(bytes))),
+        );
+        input
+    }
+}
+
+impl IntoIterator for PackageInput {
+    type Item = (String, Arc<Vec<u8>>);
+    type IntoIter = std::collections::btree_map::IntoIter<String, Arc<Vec<u8>>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.bytes.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a PackageInput {
+    type Item = (&'a String, &'a Arc<Vec<u8>>);
+    type IntoIter = std::collections::btree_map::Iter<'a, String, Arc<Vec<u8>>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.bytes.iter()
+    }
+}
 
 /// Key each supplied domain package document by the identity it declares.
 /// A document that does not read refuses with its own reader refusal; a
 /// document with no declared identity refuses `wrong-model-selection`; two
 /// documents declaring one identity refuse
 /// `invalid_package`/`conflicting-definition` (one domain package per
-/// identity). Each document is read here under no byte limit, and again when
-/// a selection admits it under the caller's `intake.input_bytes`.
+/// identity). Each document is read here under no byte limit and its parsed
+/// representation is reused when a selection admits it under the caller's
+/// `intake.input_bytes`.
+#[implements("NFR-141-AC-10")]
+#[implements("NFR-141-AC-5")]
+#[implements("NFR-141-AC-30")]
 pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<PackageInput, ModelRefusal> {
+    package_input_shared(documents.into_iter().map(|bytes| Arc::new(bytes.to_vec())))
+}
+
+/// Keys shared package-document buffers by their declared identity and
+/// retains the parsed representation for admission. Cloning an `Arc` keeps
+/// request-owned document bytes alive without copying them into the package
+/// input.
+#[implements("NFR-141-AC-5")]
+#[implements("NFR-141-AC-30")]
+pub fn package_input_shared(
+    documents: impl IntoIterator<Item = Arc<Vec<u8>>>,
+) -> Result<PackageInput, ModelRefusal> {
     let mut input = PackageInput::new();
+    let parser_context = fsl_forms::cst::ParserContext::new();
+    let mut parsed = Vec::new();
     for bytes in documents {
-        if model_unit::looks_like_model_unit(bytes) {
-            let compiled = model_unit::compile_model_unit_bytes(bytes)?;
+        if model_unit::looks_like_model_unit(&parser_context, bytes.as_slice()) {
+            let compiled = model_unit::compile_model_unit_bytes(&parser_context, bytes.as_slice())?;
+            let bundle = parse_bundle(compiled.bytes(), u64::MAX)?;
+            check_json_collection_maxima(
+                bundle.get("ir").expect("parse_bundle adds the ir envelope"),
+                u32::MAX,
+            )?;
             if input
-                .insert(compiled.identity().to_owned(), compiled.bytes().to_vec())
+                .bytes
+                .insert(
+                    compiled.identity().to_owned(),
+                    Arc::new(compiled.bytes().to_vec()),
+                )
                 .is_some()
             {
                 return Err(ModelRefusal {
@@ -1145,15 +1971,10 @@ pub fn package_input<'a>(
                     ),
                 });
             }
+            parsed.push((compiled.identity().to_owned(), bundle));
             continue;
         }
-        let document = PackageDocument::parse(
-            bytes,
-            IntakeLimits::default()
-                .with_input_bytes(u64::MAX)
-                .with_sequence_maximum(u32::MAX),
-        )?;
-        let identity = declared_member(&document, "identity");
+        let (identity, bundle) = package_metadata(bytes.as_slice())?;
         if identity.is_empty() {
             return Err(ModelRefusal {
                 code: Code::InvalidModelBinding,
@@ -1164,7 +1985,11 @@ pub fn package_input<'a>(
                 detail: "a supplied domain package declares no identity".to_owned(),
             });
         }
-        if input.insert(identity.clone(), bytes.to_vec()).is_some() {
+        if input
+            .bytes
+            .insert(identity.clone(), Arc::clone(&bytes))
+            .is_some()
+        {
             return Err(ModelRefusal {
                 code: Code::InvalidPackage,
                 cause: ModelRefusalCause::ConflictingPackage {
@@ -1176,8 +2001,29 @@ pub fn package_input<'a>(
                 ),
             });
         }
+        parsed.push((identity, bundle));
+    }
+    for (identity, bundle) in parsed {
+        input.cache(identity, bundle);
+        input.record_parse();
     }
     Ok(input)
+}
+
+/// Parses package-input metadata and retains the same positioned tree until
+/// admission constructs its public `serde_json::Value` view.
+#[implements("NFR-141-AC-5")]
+fn package_metadata(bytes: &[u8]) -> Result<(String, Arc<Json>), ModelRefusal> {
+    let bundle = parse_bundle(bytes, u64::MAX)?;
+    let ir = bundle.get("ir").expect("parse_bundle adds the ir envelope");
+    check_json_collection_maxima(ir, u32::MAX)?;
+    let identity = ir
+        .get("package")
+        .and_then(|package| package.get("identity"))
+        .and_then(Json::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    Ok((identity, bundle))
 }
 
 /// The package document's own declared `package` member, empty when absent.
@@ -1200,11 +2046,12 @@ fn declared_member(document: &PackageDocument, member: &str) -> String {
 /// this returns alongside the admitted selection; [`read_records`] reads
 /// that same tree rather than parsing the bytes again.
 #[ix_trace_rs::string_edge]
+#[implements("NFR-141-AC-30")]
 pub fn admit(
     identity: &str,
     packages: &PackageInput,
     limits: IntakeLimits,
-) -> Result<(DomainPackageRef, PackageDocument), ModelRefusal> {
+) -> Result<(DomainPackageRef, Arc<PackageDocument>), ModelRefusal> {
     // ADR-010 OBS-006 / ADR-013 O-03: the reserved `filament/native`
     // pseudo-package never selects, regardless of what its bytes would
     // otherwise admit -- checked first, because this rejects the selected
@@ -1234,7 +2081,11 @@ pub fn admit(
             ),
         });
     };
-    let document = PackageDocument::parse(bytes, limits)?;
+    let length = bytes.len() as u64;
+    if length > limits.input_bytes {
+        return Err(input_bytes_exceeded(limits.input_bytes, length));
+    }
+    let document = packages.parse_once(identity, bytes, limits)?;
     let actual_identity = declared_member(&document, "identity");
     if actual_identity != identity {
         return Err(ModelRefusal {
@@ -1264,7 +2115,7 @@ pub fn admit_selections(
     offered: &[String],
     packages: &PackageInput,
     limits: IntakeLimits,
-) -> Result<Vec<(DomainPackageRef, PackageDocument)>, ModelRefusal> {
+) -> Result<Vec<(DomainPackageRef, Arc<PackageDocument>)>, ModelRefusal> {
     admit_located(offered, String::as_str, packages, limits)
         .map(|admitted| {
             admitted
@@ -1277,7 +2128,7 @@ pub fn admit_selections(
 
 /// One item [`admit_located`] admitted: the item, its admitted selection
 /// and its package document.
-pub(crate) type Admitted<'a, T> = (&'a T, DomainPackageRef, PackageDocument);
+pub(crate) type Admitted<'a, T> = (&'a T, DomainPackageRef, Arc<PackageDocument>);
 
 /// [`admit_selections`] over any `offered` items, each naming its
 /// identity through `identity_of`: an admitted item comes back with its
@@ -1454,10 +2305,17 @@ pub fn is_source_identity_uri(value: &str) -> bool {
 /// `type-ref`, R5's ruling -- narrower than FCD's) as
 /// `malformed-declaration`, a later, separate refusal from this one.
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-2")]
 fn validate_with_semantic_ir(document: &PackageDocument) -> Result<(), Vec<ModelRefusal>> {
-    let verdict = agent_ix_semantic_ir::decide(&document.bundle);
-    let conflicting_members: Vec<_> = verdict
-        .diagnostics
+    document.semantic_validation.clone()
+}
+
+#[implements("FR-056-AC-2")]
+fn compute_semantic_validation(
+    document: &PackageDocument,
+    diagnostics: Vec<agent_ix_semantic_ir::diag::Located>,
+) -> Result<(), Vec<ModelRefusal>> {
+    let conflicting_members: Vec<_> = diagnostics
         .iter()
         .filter(|located| located.severity == agent_ix_semantic_ir::diag::Severity::Error)
         .filter_map(|located| {
@@ -1466,8 +2324,7 @@ fn validate_with_semantic_ir(document: &PackageDocument) -> Result<(), Vec<Model
         .collect();
     let mut namespace_forms = std::collections::BTreeSet::new();
     let mut decimal_roots = std::collections::BTreeSet::new();
-    let refusals: Vec<ModelRefusal> = verdict
-        .diagnostics
+    let refusals: Vec<ModelRefusal> = diagnostics
         .iter()
         .filter(|located| located.severity == agent_ix_semantic_ir::diag::Severity::Error)
         // FR-103: a `modifies`/`creates`/`deletes` frame entry's
@@ -1519,7 +2376,7 @@ fn validate_with_semantic_ir(document: &PackageDocument) -> Result<(), Vec<Model
                     return None;
                 }
                 let mut refusal = refusal.clone();
-                for detail in verdict.diagnostics.iter().filter(|detail| {
+                for detail in diagnostics.iter().filter(|detail| {
                     detail.severity == agent_ix_semantic_ir::diag::Severity::Error
                         && detail.code != agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
                         && detail.pointer.rsplit_once('/').map(|(member, _)| member)
@@ -1873,6 +2730,7 @@ fn rational_value_type_schema_diagnostic(
 /// the first node of its alias chain that is a policy-less `decimal` scalar
 /// or a policy-less alias of native Decimal. `None` when the chain carries a
 /// policy, or ends anywhere else.
+#[ix_trace_rs::string_edge]
 fn policy_less_decimal_root<'t>(types: &'t [Value], reference: &str) -> Option<&'t str> {
     let mut current = reference;
     for _ in 0..=types.len() {
@@ -1901,6 +2759,7 @@ fn policy_less_decimal_root<'t>(types: &'t [Value], reference: &str) -> Option<&
 /// Whether `reference` reaches native Decimal through a value type bound to it
 /// by `target`, with no policy on the way. Such a value type is an untyped
 /// native alias, not a Decimal walk that lacks its policy.
+#[ix_trace_rs::string_edge]
 fn reaches_target_bound_decimal(types: &[Value], reference: &str) -> bool {
     let mut current = reference;
     for _ in 0..=types.len() {
@@ -2173,6 +3032,35 @@ fn process_subtype_generalization_schema_diagnostic(
     })
 }
 
+/// FSpec FR-142-AC-20 and TC-187 U35: a selected package's second dimension
+/// row repeating an earlier identity is a conflicting binding at the later
+/// `Dimension.identity`. The semantic-IR reader reports it at
+/// `/ir/dimensions/<n>/identity`.
+#[implements("FSpec-FR-142-AC-20")]
+#[ix_trace_rs::string_edge]
+fn duplicate_dimension_identity_refusal<'a>(
+    document: &PackageDocument,
+    mut segments: impl Iterator<Item = &'a str>,
+) -> Option<ModelRefusal> {
+    let position = segments.next()?.parse::<usize>().ok()?;
+    if segments.next()? != "identity" || segments.next().is_some() {
+        return None;
+    }
+    let row = document.tree.get("dimensions")?.as_array()?.get(position)?;
+    let identity = row.get("identity")?.as_str()?;
+    let package = document.tree.get("package")?.get("identity")?.as_str()?;
+    Some(ModelRefusal {
+        code: Code::InvalidModelBinding,
+        cause: ModelRefusalCause::ConflictingBinding {
+            key: declaration_key(package, identity),
+            member: Some(MemberPath::new(MemberRoot::Dimension).name("identity")),
+        },
+        detail: format!(
+            "$.dimensions[{position}].identity: duplicate dimension identity {identity:?}"
+        ),
+    })
+}
+
 /// FR-208 and FR-154 own duplicate step, state, transition, clause, field,
 /// operation, parameter and variant case identities. The semantic-IR reader
 /// reports each as its package-wide `DUPLICATE_IDENTITY` schema diagnostic
@@ -2190,8 +3078,10 @@ fn duplicate_member_identity_refusal(
     }
     let pointer = located.pointer.strip_prefix("/ir")?;
     let mut segments = pointer.strip_prefix('/')?.split('/');
-    if segments.next()? != "types" {
-        return None;
+    match segments.next()? {
+        "types" => {}
+        "dimensions" => return duplicate_dimension_identity_refusal(document, segments),
+        _ => return None,
     }
     let type_position = segments.next()?.parse::<usize>().ok()?;
     // FR-208-AC-5: a state machine's duplicate state or transition identity
@@ -2269,10 +3159,85 @@ fn duplicate_member_identity_refusal(
     })
 }
 
-/// Translate only the reader's typed unresolved-reference codes, using its
-/// actual pointer and the selected document. Diagnostic prose never selects
-/// a cause or supplies a declaration identity.
+/// Identify the package graph namespace addressed by an unresolved edge.
+/// FCD's diagnostic constants for these edges are private, so classify them
+/// from the exact member path and whether the selected package has the target.
+#[implements("FR-056-AC-5")]
 #[ix_trace_rs::string_edge]
+fn missing_graph_reference_kind(document: &PackageDocument, pointer: &str) -> Option<&'static str> {
+    let mut segments = pointer.strip_prefix('/')?.split('/');
+    let collection = segments.next()?;
+    segments.next()?.parse::<usize>().ok()?;
+    let kind = match collection {
+        "dimensions" => {
+            if segments.next()? != "terms" {
+                return None;
+            }
+            segments.next()?.parse::<usize>().ok()?;
+            (segments.next()? == "dimension" && segments.next().is_none()).then_some("dimension")
+        }
+        "units" => match segments.next()? {
+            "dimension" if segments.next().is_none() => Some("dimension"),
+            "target" if segments.next().is_none() => Some("unit"),
+            _ => None,
+        },
+        _ => None,
+    }?;
+    let reference = document.tree.pointer(pointer)?.as_str()?;
+    let package = document.tree.get("package")?.get("identity")?.as_str()?;
+    package_graph_identity_segment(package, kind, reference)?;
+    let target_collection = if kind == "dimension" {
+        "dimensions"
+    } else {
+        "units"
+    };
+    let target_is_declared = document
+        .tree
+        .get(target_collection)?
+        .as_array()?
+        .iter()
+        .any(|node| node.get("identity").and_then(Value::as_str) == Some(reference));
+    (!target_is_declared).then_some(kind)
+}
+
+/// The one identity segment after a selected package's dimension or unit
+/// namespace.
+#[implements("FR-056-AC-5")]
+#[ix_trace_rs::string_edge]
+fn package_graph_identity_segment<'a>(
+    package_identity: &str,
+    namespace: &str,
+    identity: &'a str,
+) -> Option<&'a str> {
+    let rest = identity
+        .strip_prefix("ix://")?
+        .strip_prefix(package_identity)?
+        .strip_prefix('/')?;
+    let (actual_namespace, name) = rest.split_once('/')?;
+    (actual_namespace == namespace
+        && !name.is_empty()
+        && !name.contains('/')
+        && is_artifact_id_segment(name))
+    .then_some(name)
+}
+
+/// Resolve the owning dimension or unit for one of the graph-reference
+/// pointers recognized above. Those declarations live beside `types` in the
+/// package document, so `declared_node_for_pointer` cannot resolve them.
+#[implements("FR-056-AC-5")]
+fn graph_reference_owner<'a>(document: &'a PackageDocument, pointer: &str) -> Option<&'a Value> {
+    let mut segments = pointer.strip_prefix('/')?.split('/');
+    let collection = segments.next()?;
+    let position = segments.next()?.parse::<usize>().ok()?;
+    if !matches!(collection, "dimensions" | "units") {
+        return None;
+    }
+    document.tree.get(collection)?.as_array()?.get(position)
+}
+
+#[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-5")]
+#[implements("FR-103-AC-13")]
 fn missing_reader_reference(
     document: &PackageDocument,
     located: &agent_ix_semantic_ir::diag::Located,
@@ -2295,6 +3260,9 @@ fn missing_reader_reference(
     let process_step_reference = pointer.contains("/steps/")
         && matches!(transition_member, "consumes" | "emits")
         && located.code == agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF;
+    let operation_clause_reference = pointer.contains("/operations/")
+        && matches!(transition_member, "pre" | "post")
+        && located.code == agent_ix_semantic_ir::rules::DANGLING_CLAUSE_REF;
     // FR-208-AC-4, -7 and -8: an occurrence field, a `persists` entry or a
     // namespace member naming nothing is a missing name, carried at that
     // member's own pointer on the type.
@@ -2304,9 +3272,12 @@ fn missing_reader_reference(
             "occurrenceField" | "persists" | "members"
         )
         && located.code == agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF;
+    let graph_reference_kind = missing_graph_reference_kind(document, pointer);
     if !transition_reference
         && !process_step_reference
+        && !operation_clause_reference
         && !occurrence_reference
+        && graph_reference_kind.is_none()
         && located.code != agent_ix_semantic_ir::rules::UNRESOLVED_RELATIONSHIP_TARGET
         && located.code != agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
         && located.code != agent_ix_semantic_ir::rules::UNRESOLVED_OPTION_INNER
@@ -2330,7 +3301,12 @@ fn missing_reader_reference(
     let package = document.tree.get("package")?.get("identity")?.as_str()?;
     // A malformed native or foreign identity is not a missing declaration
     // of this selected package.
-    if !transition_reference && transition_member != "occurrenceField" {
+    if let Some(kind) = graph_reference_kind {
+        package_graph_identity_segment(package, kind, reference)?;
+    } else if !transition_reference
+        && !operation_clause_reference
+        && transition_member != "occurrenceField"
+    {
         type_identity_segment(package, reference)?;
     }
     if process_step_reference {
@@ -2361,11 +3337,15 @@ fn missing_reader_reference(
             ),
         });
     }
-    let owner = declared_node_for_pointer(document, pointer)?;
+    let owner = if graph_reference_kind.is_some() {
+        graph_reference_owner(document, pointer)?
+    } else {
+        declared_node_for_pointer(document, pointer)?
+    };
     let origin = owner.get("origin")?.clone();
     // TC-235 M05/M06: a transition's unresolved `from`, `to`, `trigger`,
     // `guard` or `emits` names the state machine, not the transition node.
-    let node = if transition_reference {
+    let node = if operation_clause_reference || transition_reference {
         let position = pointer
             .strip_prefix("/types/")?
             .split('/')
@@ -2385,11 +3365,12 @@ fn missing_reader_reference(
     let source_member = semantic_member_path(&located.pointer);
     // A guard names a clause by its authored id; the absent declaration is
     // that clause of the machine (TC-235 M05: `OrderLifecycle/Unknown`).
-    let reference = if transition_reference && transition_member == "guard" {
-        format!("{node}/{reference}")
-    } else {
-        reference.to_owned()
-    };
+    let reference =
+        if operation_clause_reference || (transition_reference && transition_member == "guard") {
+            format!("{node}/{reference}")
+        } else {
+            reference.to_owned()
+        };
     Some(ModelRefusal {
         code: Code::MissingDeclaration,
         cause: ModelRefusalCause::IntakeMissingDeclaration {
@@ -2458,13 +3439,52 @@ fn transition_names_another_machines_member(
 /// Whether any node of the document declares `identity`.
 #[ix_trace_rs::string_edge]
 fn document_declares(value: &Value, identity: &str) -> bool {
-    match value {
-        Value::Object(object) => object.iter().any(|(key, child)| {
-            (key == "identity" && child.as_str() == Some(identity))
-                || document_declares(child, identity)
-        }),
-        Value::Array(items) => items.iter().any(|item| document_declares(item, identity)),
-        _ => false,
+    let Ok(declared) = fold(&mut Declares { identity }, (value, false));
+    declared
+}
+
+/// The walk of [`document_declares`] on the heap stack of [`fold`]: a node is
+/// a value and whether it is the value of an object's `identity` member, in
+/// which case a string equal to `identity` declares it. Members and items are
+/// entered in document order and the first declaration ends the walk.
+struct Declares<'a> {
+    identity: &'a str,
+}
+
+impl<'a> Fold for Declares<'a> {
+    type Node = (&'a Value, bool);
+    type Frame = ();
+    type Out = bool;
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        (value, named): (&'a Value, bool),
+        kids: &mut Kids<'_, '_, (&'a Value, bool)>,
+    ) -> Result<Entered<(), bool>, Infallible> {
+        if named && value.as_str() == Some(self.identity) {
+            return Ok(Entered::Done(true));
+        }
+        match value {
+            Value::Object(object) => {
+                kids.extend(object.iter().map(|(key, child)| (child, key == "identity")));
+            }
+            Value::Array(items) => kids.extend(items.iter().map(|item| (item, false))),
+            _ => return Ok(Entered::Done(false)),
+        }
+        Ok(Entered::Open(()))
+    }
+
+    fn after_child(&mut self, (): &mut (), declared: &bool) -> Result<Flow, Infallible> {
+        Ok(if *declared {
+            Flow::Skip
+        } else {
+            Flow::Continue
+        })
+    }
+
+    fn exit(&mut self, (): (), kids: &mut [bool]) -> Result<bool, Infallible> {
+        Ok(kids.iter().any(|declared| *declared))
     }
 }
 
@@ -3037,6 +4057,7 @@ fn refuse_repeated_operation_name(
     Ok(())
 }
 
+#[ix_trace_rs::string_edge]
 fn read_operation_parameter(
     package: &str,
     owner_identity: &str,
@@ -3214,16 +4235,18 @@ fn frame_entries(
         .collect()
 }
 
+#[implements("FR-103-AC-13")]
 pub(super) fn read_operation_member(
     package: &str,
     owner_identity: &str,
-    operation: &Value,
-    at: &str,
+    owner: &NodeCtx<'_>,
+    ctx: &NodeCtx<'_>,
     receiver: OperationReceiver,
     names: OperationNames,
     pending: &mut Vec<PendingFrame>,
 ) -> Result<OperationMemberRecord, ModelRefusal> {
-    let ctx = NodeCtx::new(operation, at);
+    let operation = ctx.value;
+    let at = ctx.at.as_str();
     let node = ctx.str_field("identity")?;
     if member_identity_name(owner_identity, node).is_none() {
         return Err(ctx.malformed_in(
@@ -3249,20 +4272,17 @@ pub(super) fn read_operation_member(
     let result = match operation.get("returns") {
         None => None,
         Some(returns) => {
-            let returns_ctx = NodeCtx::new(operation, at);
             let returns_at = format!("{at}.returns");
             let returns_value_ctx = NodeCtx::new(returns, &returns_at);
             let type_ref = returns
                 .get("typeRef")
                 .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    returns_ctx.malformed_in("returns.typeRef", "missing or not a string")
-                })?;
+                .ok_or_else(|| ctx.malformed_in("returns.typeRef", "missing or not a string"))?;
             // A `Clock` result is a place (FR-230 "Results").
-            let mut value_type = read_value_type_ref(package, &returns_ctx, type_ref, true)?;
+            let mut value_type = read_value_type_ref(package, ctx, type_ref, true)?;
             if returns.get("decimal").is_some() {
                 if value_type != ValueTypeRef::Native(NativeValueType::Decimal) {
-                    return Err(returns_ctx.malformed_in(
+                    return Err(ctx.malformed_in(
                         "returns.decimal",
                         "a result-level Decimal policy types only a native Decimal typeRef",
                     ));
@@ -3270,7 +4290,7 @@ pub(super) fn read_operation_member(
                 let decimal = read_decimal_value_type(node, &returns_value_ctx, &returns_at, None)?;
                 value_type = ValueTypeRef::Resolved(Box::new(ValueType::Decimal(decimal)));
             }
-            let multiplicity = returns_ctx.multiplicity_of(returns, "returns.multiplicity")?;
+            let multiplicity = ctx.multiplicity_of(returns, "returns.multiplicity")?;
             Some(OperationResult {
                 value_type,
                 multiplicity,
@@ -3282,8 +4302,8 @@ pub(super) fn read_operation_member(
     // parse so their text is
     // kept verbatim with its source identity.
     let key = declaration_key(package, node);
-    let requires = read_contract_clauses(&ctx, &key, "pre", at, true)?;
-    let ensures = read_contract_clauses(&ctx, &key, "post", at, false)?;
+    let requires = read_contract_clauses(owner, ctx, &key, "pre", true)?;
+    let ensures = read_contract_clauses(owner, ctx, &key, "post", false)?;
     // FR-103: `frame` (model-complete.md's Frames row). An absent frame, or
     // one whose three members are all absent or empty, reads as the empty
     // effect; a frame that declares anything is queued for
@@ -3299,13 +4319,12 @@ pub(super) fn read_operation_member(
         {
             return Err(ctx.malformed_in(&format!("frame.{unnamed}"), "not a frame member"));
         }
-        let modifies = frame_entries(&ctx, frame, &frame_at, "modifies", true)?;
-        let creates = frame_entries(&ctx, frame, &frame_at, "creates", true)?;
-        let deletes = frame_entries(&ctx, frame, &frame_at, "deletes", true)?;
-        let modifies_receiver = frame_entries(&ctx, frame, &frame_at, "modifies_receiver", false)?;
-        let deletes_receiver = frame_deletes_receiver(&ctx, frame)?;
-        let deletes_parameters =
-            frame_entries(&ctx, frame, &frame_at, "deletes_parameters", false)?;
+        let modifies = frame_entries(ctx, frame, &frame_at, "modifies", true)?;
+        let creates = frame_entries(ctx, frame, &frame_at, "creates", true)?;
+        let deletes = frame_entries(ctx, frame, &frame_at, "deletes", true)?;
+        let modifies_receiver = frame_entries(ctx, frame, &frame_at, "modifies_receiver", false)?;
+        let deletes_receiver = frame_deletes_receiver(ctx, frame)?;
+        let deletes_parameters = frame_entries(ctx, frame, &frame_at, "deletes_parameters", false)?;
         // FSpec FR-013: a process operation's receiver is a run, not an
         // object, so it takes no receiver-scoped entry; refused before any
         // entry is read.
@@ -3379,11 +4398,12 @@ pub(super) fn read_operation_member(
 /// An operation's `member` list (`pre` or `post`) as kept contract clauses,
 /// in declared order. `required` is true for `pre`, which the reader has
 /// always required to be an array; an absent `post` is the empty list.
+#[implements("FR-103-AC-13")]
 fn read_contract_clauses(
+    owner: &NodeCtx<'_>,
     ctx: &NodeCtx<'_>,
     operation: &DeclarationKey,
     member: &'static str,
-    at: &str,
     required: bool,
 ) -> Result<Vec<OperationContractClause>, ModelRefusal> {
     if !required && ctx.value.get(member).is_none() {
@@ -3393,13 +4413,78 @@ fn read_contract_clauses(
         .iter()
         .enumerate()
         .map(|(position, entry)| {
-            let entry_ctx = NodeCtx::new(entry, format!("{at}.{member}[{position}]"));
-            let (artifact, span) = node_span(entry);
+            let Some(clause_id) = entry.as_str() else {
+                return Err(
+                    ctx.malformed_in(&format!("{member}[{position}]"), "not a clause id string")
+                );
+            };
+            let clause = owner
+                .value
+                .get("clauses")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|clause| clause.get("clauseId").and_then(Value::as_str) == Some(clause_id))
+                .ok_or_else(|| {
+                    let node = owner
+                        .value
+                        .get("identity")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let reference = format!("{node}/{clause_id}");
+                    let path = super::process::reader_pointer(&ctx.at, member, position);
+                    let member_path = MemberPath::from_document_location(&ctx.at)
+                        .child(member)
+                        .child(&position.to_string())
+                        .operation_contract();
+                    ModelRefusal {
+                        code: Code::MissingDeclaration,
+                        cause: ModelRefusalCause::IntakeMissingDeclaration {
+                            node: node.to_owned(),
+                            reference: reference.clone(),
+                            origin: ctx.value.get("origin").cloned().unwrap_or(Value::Null),
+                            path,
+                            member: member_path.clone(),
+                        },
+                        detail: format!(
+                            "{member_path}: {reference:?} names no clause of its owning type"
+                        ),
+                    }
+                })?;
+            let (artifact, span) = node_span(clause);
+            let identity = clause
+                .get("identity")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    ctx.malformed_in(
+                        &format!("{member}[{position}]"),
+                        format!("clause {clause_id:?} has no identity string"),
+                    )
+                })?;
             Ok(OperationContractClause {
                 operation: operation.clone(),
                 position,
-                language: entry_ctx.str_field("language")?.to_owned(),
-                text: entry_ctx.str_field("text")?.to_owned(),
+                clause: declaration_key(&operation.package, identity),
+                language: clause
+                    .get("language")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        ctx.malformed_in(
+                            &format!("{member}[{position}]"),
+                            format!("clause {clause_id:?} has no language string"),
+                        )
+                    })?
+                    .to_owned(),
+                text: clause
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        ctx.malformed_in(
+                            &format!("{member}[{position}]"),
+                            format!("clause {clause_id:?} has no text string"),
+                        )
+                    })?
+                    .to_owned(),
                 artifact,
                 span,
             })
@@ -3457,7 +4542,7 @@ pub(super) fn read_persistence_interface(
                         "{}.persists[{position}]: names no type of this domain package: {}",
                         ctx.at, target.node
                     ),
-                })
+                });
             }
         }
     }
@@ -3484,8 +4569,8 @@ pub(super) fn read_persistence_interface(
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
             package,
             node,
-            operation,
-            &operation_at,
+            ctx,
+            &NodeCtx::new(operation, operation_at),
             OperationReceiver::NoObject,
             OperationNames::Validated,
             pending,
@@ -3699,12 +4784,43 @@ fn read_map_bound(
     Ok((lower, upper))
 }
 
+/// Whether `identity` names an alias, directly or through aliases, of native
+/// `Clock` or of a unit. The chain is walked once on the spot, so a cycle ends
+/// it and reports `false`.
+#[implements("FR-106-AC-88")]
+#[ix_trace_rs::string_edge]
+fn names_bounded_alias(
+    types: &[Value],
+    type_positions: &HashMap<String, usize>,
+    identity: &str,
+) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut current = identity;
+    while seen.insert(current) {
+        let Some(node) = type_positions
+            .get(current)
+            .and_then(|position| types.get(*position))
+        else {
+            return false;
+        };
+        let alias = node.get("kind").and_then(Value::as_str) == Some("alias");
+        match node.get("target").and_then(Value::as_str) {
+            Some("ix://filament/native/Clock") => return alias,
+            Some(target) if alias && target.starts_with("ix://filament/unit/") => return true,
+            Some(target) if alias => current = target,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// The `min`/`max` constraints of type node `ctx` on clocks and units
 /// (FCD #315, FR-230 "Clock constraints on a type", FSpec FR-154 "Unit
 /// bounds"): on the alias `alias` of `Clock` or of a unit when it is one,
-/// which every constraint must name, or else each constraint of an object
-/// type whose `appliesTo` is `ix://filament/native/Clock` or a unit, the other
-/// constraints of an object type being outside this reading.
+/// which every constraint must name, or else each constraint of the node,
+/// whatever its kind, whose `appliesTo` is `ix://filament/native/Clock`, a
+/// unit, or a type `bounded_alias` reports as an alias of either; the other
+/// constraints of such a node are outside this reading.
 ///
 /// # Errors
 ///
@@ -3712,6 +4828,7 @@ fn read_map_bound(
 /// type or another keyword, at a bound that is no canonical rational
 /// number (or a negative one on clocks), and at the later of a `min` above
 /// a `max` on the same type.
+#[implements("FR-106-AC-88")]
 #[ix_trace_rs::string_edge]
 fn read_value_bounds(
     package: &str,
@@ -3719,22 +4836,28 @@ fn read_value_bounds(
     at: &str,
     node: &str,
     alias: Option<(&DeclarationKey, &ValueTypeRef)>,
+    bounded_alias: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<DomainPackageRecord>, ModelRefusal> {
     let mut bounds: Vec<ValueBoundRecord> = Vec::new();
     for (position, constraint) in ctx.array_field("constraints")?.iter().enumerate() {
         let constraint_ctx = NodeCtx::new(constraint, format!("{at}.constraints[{position}]"));
         let applies = constraint_ctx.str_field("appliesTo")?;
-        let target = match alias {
+        let (named_alias, target) = match alias {
             Some((alias, target)) => {
                 if declaration_key(package, applies) != *alias {
                     return Err(constraint_ctx
                         .malformed_in("appliesTo", "an alias's constraint names the alias"));
                 }
-                target.clone()
+                (Some(alias.clone()), target.clone())
             }
-            None if applies == "ix://filament/native/Clock" => ValueTypeRef::Clock,
-            None if applies.starts_with("ix://filament/unit/") => {
-                read_value_type_ref(package, &constraint_ctx, applies, false)?
+            None if applies == "ix://filament/native/Clock" => (None, ValueTypeRef::Clock),
+            None if applies.starts_with("ix://filament/unit/") => (
+                None,
+                read_value_type_ref(package, &constraint_ctx, applies, false)?,
+            ),
+            None if bounded_alias(applies) => {
+                let key = declaration_key(package, applies);
+                (Some(key.clone()), ValueTypeRef::Package(key))
             }
             None => continue,
         };
@@ -3745,7 +4868,7 @@ fn read_value_bounds(
                 return Err(constraint_ctx.malformed_in(
                     "keyword",
                     format!("{other:?} states no bound on a clock or a quantity"),
-                ))
+                ));
             }
         };
         let value = constraint
@@ -3763,7 +4886,7 @@ fn read_value_bounds(
         // FSpec FR-154-AC-29: a `min` above a `max` on the same type.
         let crossed = bounds.iter().any(|earlier| {
             earlier.target == target
-                && earlier.alias.as_ref() == alias.map(|(alias, _)| alias)
+                && earlier.alias == named_alias
                 && earlier.upper != upper
                 && if upper {
                     earlier.value > value
@@ -3780,7 +4903,7 @@ fn read_value_bounds(
         bounds.push(ValueBoundRecord {
             key: declaration_key(package, constraint_ctx.str_field("identity")?),
             owner: declaration_key(package, node),
-            alias: alias.map(|(alias, _)| alias.clone()),
+            alias: named_alias,
             target,
             upper,
             value,
@@ -3955,6 +5078,7 @@ fn read_decimal_value_type(
 
 /// Convert a canonical decimal string into its coefficient at `scale`,
 /// without passing through a floating-point value.
+#[ix_trace_rs::string_edge]
 fn decimal_coefficient(text: &str, scale: u64) -> Option<Integer> {
     let (negative, unsigned) = match text.strip_prefix('-') {
         Some(unsigned) => (true, unsigned),
@@ -4098,8 +5222,8 @@ pub(super) fn read_object_type(
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
             package,
             node,
-            operation,
-            &format!("{operations_at}[{position}]"),
+            &ctx,
+            &NodeCtx::new(operation, format!("{operations_at}[{position}]")),
             receiver,
             OperationNames::Validated,
             pending,
@@ -4119,9 +5243,6 @@ pub(super) fn read_object_type(
             position,
         )?));
     }
-    // A `max` constraint on `ix://filament/native/Clock` bounds every clock
-    // place of the model (FR-230 "Clock constraints on a type").
-    records.extend(read_value_bounds(package, &ctx, at, node, None)?);
     Ok(())
 }
 
@@ -4211,8 +5332,8 @@ pub(super) fn read_record_value_type(
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
             package,
             node,
-            operation,
-            &format!("{operations_at}[{position}]"),
+            &ctx,
+            &NodeCtx::new(operation, format!("{operations_at}[{position}]")),
             OperationReceiver::NoObject,
             names,
             pending,
@@ -4302,7 +5423,7 @@ pub(super) fn read_namespace(
         let at = NodeCtx::new(ctx.value, format!("{}.members[{position}]", ctx.at));
         match type_meanings.get(member.node.as_str()) {
             Some(&meaning::NAMESPACE) => {
-                return Err(at.malformed("a namespace cannot contain a namespace"))
+                return Err(at.malformed("a namespace cannot contain a namespace"));
             }
             Some(_) => {}
             None => {
@@ -4316,7 +5437,7 @@ pub(super) fn read_namespace(
                         "{}: names no type of this domain package: {}",
                         at.at, member.node
                     ),
-                })
+                });
             }
         }
     }
@@ -4510,7 +5631,7 @@ fn read_value_type(
                     constraint,
                     &constraint_at,
                     format!("{}:constraints:{other}", meaning::VALUE_TYPE),
-                ))
+                ));
             }
         }
     }
@@ -4582,7 +5703,7 @@ fn read_text_value_type(
                 return Err(at_constraint(
                     &constraint_at,
                     &format!("constraints:{other}"),
-                ))
+                ));
             }
         }
         seen.push((keyword, constraint_at, operands));
@@ -4877,7 +5998,7 @@ fn read_endpoint(
             return Err(ctx.malformed_in(
                 "direction",
                 format!("{other:?} is not a direction this reader recognizes"),
-            ))
+            ));
         }
         None => None,
     };
@@ -4937,7 +6058,7 @@ fn read_connection(
             return Err(ctx.malformed_in(
                 "flowDirection",
                 format!("{other:?} is not a direction this reader recognizes"),
-            ))
+            ));
         }
     };
     Ok(RelationshipRecord {
@@ -5023,7 +6144,7 @@ fn read_relationship(
             return Err(ctx.malformed_in(
                 "direction",
                 format!("{other:?} is not a direction this reader recognizes"),
-            ))
+            ));
         }
     };
     Ok(RelationshipRecord {
@@ -5109,7 +6230,7 @@ fn read_population(
             return Err(ctx.malformed_in(
                 "kind",
                 format!("resolves to {other:?}, not {:?}", meaning::POPULATION),
-            ))
+            ));
         }
         None => return Err(ctx.malformed_in("kind", "names no constructs[] entry")),
     }
@@ -5142,7 +6263,7 @@ fn read_population(
             return Err(ctx.malformed_in(
                 "extent",
                 format!("{other:?} is not closed/open, the only extents this reader recognizes"),
-            ))
+            ));
         }
     };
     // FR-150: the `symmetric` marker is optional and Boolean; absent is
@@ -5492,6 +6613,7 @@ pub(super) fn read_tuple_value_type(
                             | meaning::RECORD_VALUE_TYPE
                             | meaning::TUPLE_VALUE_TYPE
                             | meaning::VARIANT_TYPE
+                            | meaning::OBJECT_TYPE
                     )
                 })
             }
@@ -5556,6 +6678,7 @@ fn variant_payload_is_value_type(
                     | meaning::RECORD_VALUE_TYPE
                     | meaning::TUPLE_VALUE_TYPE
                     | meaning::VARIANT_TYPE
+                    | meaning::OBJECT_TYPE
             )
         }),
     }
@@ -5671,7 +6794,9 @@ fn check_rational_member_constraints(
                         .and_then(Value::as_array)
                         .is_some_and(|items| !items.is_empty())
                 {
-                    let at = format!("$.types[{type_position}].operations[{operation_position}].params[{parameter_position}]");
+                    let at = format!(
+                        "$.types[{type_position}].operations[{operation_position}].params[{parameter_position}]"
+                    );
                     refusals.push(malformed_member(
                         parameter,
                         &at,
@@ -5725,8 +6850,7 @@ struct TypeNodeReader<'a> {
     /// reach them: the unbounded `Rational`, which a tuple position or a
     /// variant payload cannot carry (FR-505).
     unbounded_rationals: &'a std::collections::BTreeSet<String>,
-    semantic: Option<&'a agent_ix_semantic_ir::rules::Document<'a>>,
-    semantic_members: &'a HashMap<&'a str, &'a agent_ix_semantic_ir::json::Json>,
+    semantic: Option<&'a SemanticReadIndex>,
 }
 
 /// Records that every identity in `visited` reaches no Decimal, so a later
@@ -5824,6 +6948,7 @@ fn decimal_type_for_identity(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-106-AC-88")]
 fn read_type_node(
     reader: &TypeNodeReader<'_>,
     type_value: &Value,
@@ -5841,7 +6966,6 @@ fn read_type_node(
         rational_types,
         unbounded_rationals,
         semantic,
-        semantic_members,
     } = reader;
     let ctx = NodeCtx::new(type_value, at);
     let (_, key) = read_type_identity(package, &ctx)?;
@@ -5889,7 +7013,7 @@ fn read_type_node(
         }
     }
     if let Some(semantic) = semantic {
-        validate_semantic_option_members(semantic, Some(semantic_members), type_value, at)?;
+        validate_semantic_option_members(semantic, type_value, at)?;
     }
     if type_value.get("kind").and_then(Value::as_str) == Some("alias")
         && type_value.get("target").and_then(Value::as_str)
@@ -5940,11 +7064,13 @@ fn read_type_node(
             }
         }
         let target = ctx.str_field("target")?;
-        if semantic.and_then(|document| document.resolve(target)).is_some_and(|resolved| {
-            matches!(resolved, agent_ix_semantic_ir::rules::Resolved::Node(definition)
-                if definition.get("kind").and_then(agent_ix_semantic_ir::json::Json::as_str) == Some("reference"))
-        }) {
-            return Err(ctx.malformed_in("target", "a clock reference target is not another reference type").into());
+        if semantic.is_some_and(|index| index.reference_types.contains(target)) {
+            return Err(ctx
+                .malformed_in(
+                    "target",
+                    "a clock reference target is not another reference type",
+                )
+                .into());
         }
         let target = read_value_type_ref(package, &ctx, target, true)?;
         return Ok(vec![DomainPackageRecord::AliasType(AliasTypeRecord {
@@ -5996,7 +7122,7 @@ fn read_type_node(
             // refuses that member.
             ValueTypeRef::Native(NativeValueType::Decimal)
         } else if type_identity_segment(package, target).is_some()
-            && semantic.is_some_and(|document| document.option_inner(target).is_some())
+            && semantic.is_some_and(|index| index.option_inner(target).is_some())
         {
             // FSpec FR-154 permits a value alias of an Option<T>. Keep the
             // alias as a distinct source declaration; projection follows its
@@ -6028,7 +7154,7 @@ fn read_type_node(
         // An alias's `min`/`max` constraints bound the clocks or the
         // quantities it types (FR-230 "Clock constraints on a type", FSpec
         // FR-154 "Unit bounds").
-        let bounds = read_value_bounds(package, &ctx, at, node, Some((&key, &target)))?;
+        let bounds = read_value_bounds(package, &ctx, at, node, Some((&key, &target)), &|_| false)?;
         let mut records = vec![DomainPackageRecord::AliasType(AliasTypeRecord {
             key,
             target,
@@ -6174,6 +7300,15 @@ fn read_type_node(
         return Err(unsupported_at(type_value, at, meaning::VALUE_TYPE).into());
     }
     let mut records = Vec::new();
+    // A `min` or `max` on native `Clock`, a unit or an alias of either bounds
+    // the package's members whichever node carries it (FR-230 "Clock
+    // constraints on a type", FSpec FR-154 "Unit bounds"). A value type reads
+    // its own, and a population entry in `types[]` is refused below.
+    let carried = || -> Result<Vec<DomainPackageRecord>, ModelRefusal> {
+        read_value_bounds(package, &ctx, at, node, None, &|identity| {
+            names_bounded_alias(raw_types, type_positions, identity)
+        })
+    };
     let binding_result = {
         let mut context = super::meaning_dispatch::MeaningBindingContext {
             package,
@@ -6192,6 +7327,7 @@ fn read_type_node(
     };
     if let Some(result) = binding_result {
         result?;
+        records.extend(carried()?);
         return Ok(records);
     }
     match construct_meaning.as_str() {
@@ -6236,7 +7372,8 @@ fn read_type_node(
                     }
                 }
                 let target = ValueTypeRef::Clock;
-                let bounds = read_value_bounds(package, &ctx, at, node, Some((&key, &target)))?;
+                let bounds =
+                    read_value_bounds(package, &ctx, at, node, Some((&key, &target)), &|_| false)?;
                 records.push(DomainPackageRecord::AliasType(AliasTypeRecord {
                     key,
                     target,
@@ -6244,8 +7381,32 @@ fn read_type_node(
                 records.extend(bounds);
                 return Ok(records);
             }
+            // A bound on native `Clock`, a unit or an alias of either is not the
+            // scalar's own constraint: it is read as carried, and the scalar is
+            // read without it.
+            let carried_here = |constraint: &Value| {
+                constraint
+                    .get("appliesTo")
+                    .and_then(Value::as_str)
+                    .is_some_and(|applies| {
+                        applies == "ix://filament/native/Clock"
+                            || applies.starts_with("ix://filament/unit/")
+                            || names_bounded_alias(raw_types, type_positions, applies)
+                    })
+            };
+            let mut own = std::borrow::Cow::Borrowed(type_value);
+            if ctx.array_field("constraints")?.iter().any(carried_here) {
+                records.extend(carried()?);
+                if let Some(constraints) = own
+                    .to_mut()
+                    .get_mut("constraints")
+                    .and_then(Value::as_array_mut)
+                {
+                    constraints.retain(|constraint| !carried_here(constraint));
+                }
+            }
             records.push(DomainPackageRecord::ScalarType(read_value_type(
-                package, type_value, node, at,
+                package, &own, node, at,
             )?));
         }
         meaning::SYSTEMS_PART => {
@@ -6288,6 +7449,9 @@ fn read_type_node(
                 .into());
         }
     }
+    if construct_meaning.as_str() != meaning::VALUE_TYPE {
+        records.extend(carried()?);
+    }
     Ok(records)
 }
 
@@ -6296,8 +7460,7 @@ fn read_type_node(
 /// keeps `typeRef` and `presence` independently; this check confirms that the
 /// IR projection and the source members name the same Option<T> spelling.
 fn validate_semantic_option_members(
-    document: &agent_ix_semantic_ir::rules::Document<'_>,
-    members: Option<&HashMap<&str, &agent_ix_semantic_ir::json::Json>>,
+    document: &SemanticReadIndex,
     type_value: &Value,
     at: &str,
 ) -> Result<(), ModelRefusal> {
@@ -6306,18 +7469,18 @@ fn validate_semantic_option_members(
         let Some(identity) = identity else {
             return Ok(());
         };
-        let Some(ir_member) = members.and_then(|members| members.get(identity).copied()) else {
-            return Ok(());
-        };
-        let Some(option) = document.member_option(ir_member) else {
+        let Some(option) = document.member_options.get(identity) else {
             return Ok(());
         };
         let type_ref = member.get("typeRef").and_then(Value::as_str);
         let same_option = match option.spelling {
             agent_ix_semantic_ir::rules::OptionSpelling::Type => {
-                type_ref.and_then(|type_ref| document.option_inner(type_ref)) == Some(option.inner)
+                type_ref.and_then(|type_ref| document.option_inner(type_ref))
+                    == Some(option.inner.as_str())
             }
-            agent_ix_semantic_ir::rules::OptionSpelling::Presence => type_ref == Some(option.inner),
+            agent_ix_semantic_ir::rules::OptionSpelling::Presence => {
+                type_ref == Some(option.inner.as_str())
+            }
         };
         if same_option {
             Ok(())
@@ -6423,7 +7586,7 @@ fn resolve_frame_array(
                     frame.span,
                     entry,
                     at,
-                ))
+                ));
             }
             Some(kind) if expected.contains(kind) => {
                 let key = declaration_key(package, entry);
@@ -6438,7 +7601,7 @@ fn resolve_frame_array(
                     frame.span,
                     entry,
                     at,
-                ))
+                ));
             }
         }
     }
@@ -6523,7 +7686,7 @@ fn resolve_receiver_modifies(
                     frame.span,
                     entry,
                     at,
-                ))
+                ));
             }
             Some(FrameEntryKind::Field) => index
                 .field_owners
@@ -6708,19 +7871,19 @@ enum DocumentNode<'a> {
 /// every refusal rather than stopping at the first (FR-154,
 /// `model-complete.md`:74-83): `Ok` only when every node read cleanly,
 /// `Err` with every node's refusal, in that same ascending order, otherwise.
+#[implements("FR-056-AC-2")]
 pub fn read_records(
     package_identity: &str,
     document: &PackageDocument,
 ) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
     validate_with_semantic_ir(document)?;
-    let semantic =
-        agent_ix_semantic_ir::rules::Document::read(&document.bundle).ok_or_else(|| {
-            vec![NodeCtx::new(&document.tree, "$").malformed_in(
-                "types",
-                "accepted semantic-IR document has no readable type array",
-            )]
-        })?;
-    read_nodes_with_semantic(package_identity, &document.tree, Some(&semantic))
+    let semantic = document.semantic.as_ref().ok_or_else(|| {
+        vec![NodeCtx::new(&document.tree, "$").malformed_in(
+            "types",
+            "accepted semantic-IR document has no readable type array",
+        )]
+    })?;
+    read_nodes_with_semantic(package_identity, &document.tree, Some(semantic))
 }
 
 /// Read an admitted document with every declaration's original construct
@@ -6729,15 +7892,17 @@ pub fn read_records(
 /// declaration refusals are retained on the package until normalization has
 /// charged all source records, as FR-154 requires. A shared reader refusal
 /// ends intake before those declaration checks, retaining the reader's order.
+#[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-2")]
 pub fn read_domain_package(
     selection: DomainPackageRef,
     document: &PackageDocument,
 ) -> Result<DomainPackage, Vec<ModelRefusal>> {
     validate_with_semantic_ir(document)?;
     let mut intake_refusals = Vec::new();
-    let semantic = agent_ix_semantic_ir::rules::Document::read(&document.bundle);
+    let semantic = document.semantic.as_ref();
     let (records, reader_refusals) =
-        read_nodes_partial(&selection.identity, &document.tree, semantic.as_ref(), true);
+        read_nodes_partial(&selection.identity, &document.tree, semantic, true);
     let mut reported = std::collections::BTreeSet::new();
     for refusal in reader_refusals {
         // A node read once per path that reaches it (an alias chain over a
@@ -7019,45 +8184,19 @@ pub(crate) fn refusal_node(refusal: &ModelRefusal) -> Option<&str> {
     }
 }
 
-/// The source declaration count FR-154 normalization charges, including
-/// nested members that a partial typed read may omit after an earlier refusal.
+/// The declaration records FR-506 normalization charges, including source
+/// records that a partial typed read may omit after an earlier refusal.
+#[implements("FR-506-AC-1")]
 fn source_record_count(document: &Value) -> usize {
     let types = document.get("types").and_then(Value::as_array);
     let populations = document.get("populations").and_then(Value::as_array);
     let mut count = types.map_or(0, Vec::len) + populations.map_or(0, Vec::len);
     for type_value in types.into_iter().flatten() {
-        for member in [
-            "fields",
-            "operations",
-            "relationships",
-            "clauses",
-            "variants",
-        ] {
+        for member in ["fields", "operations", "relationships", "clauses"] {
             count += type_value
                 .get(member)
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len);
-        }
-        // FR-506: an operation's parameters, result and frame entries
-        // (`modifies`, `creates`, `deletes`) are records too.
-        for operation in type_value
-            .get("operations")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            count += operation
-                .get("params")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            count += usize::from(operation.get("returns").is_some());
-            for entry in ["modifies", "creates", "deletes"] {
-                count += operation
-                    .get("frame")
-                    .and_then(|frame| frame.get(entry))
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
-            }
         }
     }
     count
@@ -7067,7 +8206,7 @@ fn source_record_count(document: &Value) -> usize {
 /// [`validate_with_semantic_ir`] has already accepted. Every shape the
 /// validator guarantees is still checked, so a dependency pin that stops
 /// guaranteeing one degrades to a refusal rather than a panic.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 fn read_nodes(
     package_identity: &str,
     document: &Value,
@@ -7078,7 +8217,7 @@ fn read_nodes(
 fn read_nodes_with_semantic(
     package_identity: &str,
     document: &Value,
-    semantic: Option<&agent_ix_semantic_ir::rules::Document<'_>>,
+    semantic: Option<&SemanticReadIndex>,
 ) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
     let (records, refusals) = read_nodes_partial(package_identity, document, semantic, true);
     if refusals.is_empty() {
@@ -7091,7 +8230,7 @@ fn read_nodes_with_semantic(
 fn read_nodes_partial(
     package_identity: &str,
     document: &Value,
-    semantic: Option<&agent_ix_semantic_ir::rules::Document<'_>>,
+    semantic: Option<&SemanticReadIndex>,
     resolve_frames: bool,
 ) -> (Vec<DomainPackageRecord>, Vec<ModelRefusal>) {
     let meanings = match meaning_index(document) {
@@ -7099,39 +8238,6 @@ fn read_nodes_partial(
         Err(refusal) => return (Vec::new(), vec![refusal]),
     };
     let shapes = shape_index(document);
-    let semantic_members: HashMap<&str, &agent_ix_semantic_ir::json::Json> = semantic
-        .into_iter()
-        .flat_map(|semantic| semantic.types.iter())
-        .flat_map(|definition| {
-            definition
-                .get("fields")
-                .and_then(agent_ix_semantic_ir::json::Json::as_array)
-                .into_iter()
-                .flatten()
-                .chain(
-                    definition
-                        .get("operations")
-                        .and_then(agent_ix_semantic_ir::json::Json::as_array)
-                        .into_iter()
-                        .flatten()
-                        .flat_map(|operation| {
-                            operation
-                                .get("params")
-                                .and_then(agent_ix_semantic_ir::json::Json::as_array)
-                                .into_iter()
-                                .flatten()
-                        }),
-                )
-        })
-        .filter_map(|member| {
-            Some((
-                member
-                    .get("identity")
-                    .and_then(agent_ix_semantic_ir::json::Json::as_str)?,
-                member,
-            ))
-        })
-        .collect();
     // `agent-ix-semantic-ir`'s own `IR_MEMBERS` requires `types` present and
     // `expect_array` guarantees it is an array; `populations` is optional
     // but array-shaped when present.
@@ -7254,7 +8360,6 @@ fn read_nodes_partial(
         rational_types: &rational_types,
         unbounded_rationals: &unbounded_rationals,
         semantic,
-        semantic_members: &semantic_members,
     };
     for node in nodes {
         match node {
@@ -7711,9 +8816,71 @@ fn inherit_process_identity_fields(records: &mut [DomainPackageRecord]) {
 }
 
 #[cfg(test)]
+mod shared_package_input_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
+    #[test]
+    fn shared_package_input_reuses_the_document_buffer_and_parse_cache() {
+        let shared = Arc::new(
+            serde_json::json!({
+                "package": {"identity": "acme/orders", "version": "1"},
+                "types": [],
+            })
+            .to_string()
+            .into_bytes(),
+        );
+        let packages = package_input_shared([Arc::clone(&shared)])
+            .expect("the shared package document is keyed");
+
+        assert!(Arc::ptr_eq(
+            packages
+                .get("acme/orders")
+                .expect("the document's declared identity is indexed"),
+            &shared
+        ));
+        assert_eq!(packages.parse_count(), 1);
+
+        let (selection, document) = admit(
+            "acme/orders",
+            &packages,
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .expect("the cached parse admits");
+        assert_eq!(selection.identity.as_str(), "acme/orders");
+        assert_eq!(document.tree()["package"]["identity"], "acme/orders");
+        assert_eq!(packages.parse_count(), 1);
+    }
+}
+
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-506-AC-1")]
+    #[test]
+    fn source_record_count_excludes_nested_operation_members_and_variant_cases() {
+        let document = serde_json::json!({
+            "types": [{
+                "fields": [{}],
+                "operations": [{
+                    "params": [{}],
+                    "returns": {},
+                    "frame": {
+                        "modifies": [{}],
+                        "creates": [{}],
+                        "deletes": [{}],
+                    },
+                }],
+                "variants": [{}, {}],
+            }],
+            "populations": [{}],
+        });
+
+        assert_eq!(source_record_count(&document), 4);
+    }
 
     fn normalization_diagnostic_document(meaning: &str, target: &str) -> PackageDocument {
         let tree = serde_json::json!({
@@ -7933,7 +9100,6 @@ mod tests {
         let shapes = HashMap::new();
         let type_meanings = HashMap::new();
         let rational_types = std::collections::BTreeSet::new();
-        let semantic_members = HashMap::new();
         let reader = TypeNodeReader {
             package: "acme/orders",
             raw_types: &[],
@@ -7945,7 +9111,6 @@ mod tests {
             rational_types: &rational_types,
             unbounded_rationals: &std::collections::BTreeSet::new(),
             semantic: None,
-            semantic_members: &semantic_members,
         };
         let read = |value: Value| read_type_node(&reader, &value, "$.types[0]", &mut Vec::new());
         let records = read(serde_json::json!({
@@ -8534,6 +9699,8 @@ mod tests {
             ),
         ];
         for (frame, member) in cases {
+            let owner_value = serde_json::json!({"clauses": []});
+            let owner = NodeCtx::new(&owner_value, "$.types[0]");
             let operation = serde_json::json!({
                 "identity": "ix://test/orders/Order/t",
                 "name": "t",
@@ -8546,8 +9713,8 @@ mod tests {
             let refusal = read_operation_member(
                 "test/orders",
                 "ix://test/orders/Order",
-                &operation,
-                "$.types[0].operations[0]",
+                &owner,
+                &NodeCtx::new(&operation, "$.types[0].operations[0]"),
                 OperationReceiver::Object,
                 OperationNames::Validated,
                 &mut pending,
@@ -8631,7 +9798,10 @@ mod tests {
     #[test]
     fn refuses_a_document_supplied_under_another_identity() {
         let mut map = PackageInput::new();
-        map.insert("acme/orders".to_owned(), package_bytes("acme/other", "1"));
+        map.insert(
+            "acme/orders".to_owned(),
+            Arc::new(package_bytes("acme/other", "1")),
+        );
         let refusal =
             admit("acme/orders", &map, fsl_foundation::IntakeLimits::default()).unwrap_err();
         assert_eq!(
@@ -12602,6 +13772,48 @@ mod tests {
         });
     }
 
+    #[trace("FR-056-AC-2", "NFR-141-AC-5", "NFR-141-AC-30")]
+    #[test]
+    fn admission_releases_source_json_and_keeps_owned_validation_and_read_index() {
+        let bytes = reader_base_document().to_string().into_bytes();
+        let packages = supplied(&[&bytes]);
+        let (selection, document) = admit(
+            "acme/orders",
+            &packages,
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .expect("the valid package is admitted");
+
+        assert!(document.semantic.is_some());
+        assert_eq!(document.semantic_validation, Ok(()));
+        assert_eq!(packages.parse_count(), 1);
+        let cache = packages
+            .parsed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cached = cache
+            .get("acme/orders")
+            .expect("the cache tracks admission without owning it");
+        assert!(cached.bundle.is_none());
+        let cached_document = cached
+            .document
+            .as_ref()
+            .expect("the cache tracks the admitted document");
+        assert!(Arc::ptr_eq(
+            &cached_document
+                .upgrade()
+                .expect("the active consumer owns the admitted document"),
+            &document
+        ));
+        let cached_document = cached_document.clone();
+        drop(cache);
+
+        assert_eq!(validate_with_semantic_ir(&document), Ok(()));
+        assert!(read_records(&selection.identity, &document).is_ok());
+        drop(document);
+        assert!(cached_document.upgrade().is_none());
+    }
+
     /// FR-260-AC-4 (FR-056-AC-2): a document one byte over `intake.input_bytes`
     /// at bound `B` refuses naming the limit, `B`, `B + 1` and the setting;
     /// raised to `B + 1` through the builder and through the settings
@@ -13102,17 +14314,23 @@ mod tests {
         }
     }
 
-    /// TC-730 step 4: a `PackageDocument` holding a `serde_json` view
-    /// nested 100,000 deep drops on a 512 KiB thread.
+    /// TC-730 step 4: a cached semantic tree reconstructs a `serde_json`
+    /// admission view nested 100,000 deep on a 512 KiB thread.
     #[trace("TC-730", "FR-260-AC-5")]
     #[test]
-    fn tc_730_a_package_document_nested_100000_deep_drops_on_a_small_stack() {
+    fn tc_730_a_cached_package_document_nested_100000_deep_reconstructs_on_a_small_stack() {
         on_a_small_stack(|| {
             let document = read_text(&nested_arrays(100_000, "0"));
-            let package = PackageDocument {
-                bundle: agent_ix_semantic_ir::json::Json::Null,
-                tree: value_of(document.root()).expect("the deep tree builds"),
-            };
+            let ir = json_of(document.root()).expect("the deep tree builds");
+            let bundle = Arc::new(agent_ix_semantic_ir::json::Json::Object(vec![(
+                "ir".to_owned(),
+                ir,
+            )]));
+            let package = PackageDocument::from_bundle(
+                bundle,
+                IntakeLimits::default().with_sequence_maximum(u32::MAX),
+            )
+            .expect("the cached tree reconstructs");
             drop(package);
         });
     }
@@ -13152,10 +14370,10 @@ mod tests {
         use agent_ix_semantic_ir::json::Json;
         let text = r#"{"a":[1,2.50,"x\\n",null,true,[],{}],"b":{"c":[[false]]},"z":0}"#;
         let document = read_text(text);
-        assert_eq!(
-            value_of(document.root()).expect("builds"),
-            serde_json::from_str::<Value>(text).expect("serde_json reads it")
-        );
+        let expected = serde_json::from_str::<Value>(text).expect("serde_json reads it");
+        assert_eq!(value_of(document.root()).expect("builds"), expected);
+        let semantic = json_of(document.root()).expect("builds semantic JSON");
+        assert_eq!(value_from_json(&semantic), Ok(expected));
         let number = |lexeme: &str| Json::Number(lexeme.to_owned());
         assert_eq!(
             json_of(document.root()),
@@ -13683,5 +14901,108 @@ mod tests {
                     && *member == MemberPath::type_definition().name("keys")),
             "PM-31: {refusals:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    /// The old recursive body of [`document_declares`].
+    fn document_declares_recursive(value: &Value, identity: &str) -> bool {
+        match value {
+            Value::Object(object) => object.iter().any(|(key, child)| {
+                (key == "identity" && child.as_str() == Some(identity))
+                    || document_declares_recursive(child, identity)
+            }),
+            Value::Array(items) => items
+                .iter()
+                .any(|item| document_declares_recursive(item, identity)),
+            _ => false,
+        }
+    }
+
+    /// Every value of nesting up to `depth` over the identities `ix://a`,
+    /// `ix://b`, other strings, objects of up to two members named
+    /// `identity` or `other`, and arrays of up to two items.
+    fn documents(depth: usize) -> Vec<Value> {
+        let mut found = vec![json!("ix://a"), json!("ix://b"), json!(1), Value::Null];
+        if depth == 0 {
+            return found;
+        }
+        let inner = documents(depth - 1);
+        for first in &inner {
+            found.push(json!([first]));
+            found.push(json!({"identity": first}));
+            found.push(json!({"other": first}));
+            for second in inner.iter().take(6) {
+                found.push(json!([first, second]));
+                found.push(json!({"identity": first, "other": second}));
+                found.push(json!({"other": first, "identity": second}));
+            }
+        }
+        found
+    }
+
+    /// FR-356-AC-11: the walk of `document_declares` agrees with the
+    /// recursive body on every document of nesting two, for each identity
+    /// (the first declaration ends the walk; an `identity` member that is
+    /// not the identity is still read below).
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_document_declares_matches_recursive() {
+        let (mut declared, mut absent) = (0_usize, 0_usize);
+        for document in documents(2) {
+            for identity in ["ix://a", "ix://b", "ix://c"] {
+                let walked = document_declares(&document, identity);
+                assert_eq!(walked, document_declares_recursive(&document, identity));
+                if walked {
+                    declared += 1;
+                } else {
+                    absent += 1;
+                }
+            }
+        }
+        assert!(declared > 100 && absent > 100, "{declared} {absent}");
+    }
+
+    /// Take a deep document apart from a heap stack: `serde_json::Value`'s
+    /// own drop is recursive.
+    fn dismantle(value: Value) {
+        let mut pending = vec![value];
+        while let Some(value) = pending.pop() {
+            match value {
+                Value::Array(items) => pending.extend(items),
+                Value::Object(object) => pending.extend(object.into_iter().map(|(_, v)| v)),
+                _ => {}
+            }
+        }
+    }
+
+    /// FR-356-AC-11: a document nested 100,000 levels (arrays and objects
+    /// alternating) is searched on a 512 KiB stack, for an identity at the
+    /// bottom and for one it does not declare.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_document_declares_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let mut document = json!({"identity": "ix://bottom"});
+            for level in 0..DEPTH {
+                document = if level % 2 == 0 {
+                    Value::Array(vec![document])
+                } else {
+                    let mut object = serde_json::Map::new();
+                    object.insert("other".to_owned(), document);
+                    Value::Object(object)
+                };
+            }
+            assert!(document_declares(&document, "ix://bottom"));
+            assert!(!document_declares(&document, "ix://missing"));
+            dismantle(document);
+        });
     }
 }

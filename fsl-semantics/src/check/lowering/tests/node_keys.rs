@@ -5,12 +5,14 @@ use super::*;
 use crate::check::ir::CheckedNode;
 use filament_semantic_value::checking::CheckMode;
 
-fn source(text: &str) -> CheckedGraph {
+fn source(text: &str) -> FslCheckedGraph {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{text}"
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("node-keys", "unit"),
         "unit.native",
         text.as_bytes(),
@@ -35,7 +37,7 @@ fn source(text: &str) -> CheckedGraph {
     .expect("the source checks")
 }
 
-fn graph_body(graph: &CheckedGraph, name: &str) -> NodeKey {
+fn graph_body(graph: &FslCheckedGraph, name: &str) -> NodeKey {
     graph
         .semantic_graph()
         .node(graph.function_identity(name).expect("declared function"))

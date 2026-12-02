@@ -8,12 +8,12 @@
 
 use filament_exact::ScalarLimits;
 use fsl_replay::{
-    CallSite, CanonicalAssignment, Code, DependencyEntryWire, DependencyInput, EnvironmentLabels,
-    EvaluatedValue, FunctionSite, Identifier, ImportedFunctionName, ImportedFunctionSite,
-    InputArmResult, InputSettlement, LibraryName, ObjectEnvironmentRef, QualifiedName,
-    ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource, RequestClocks,
-    RequestTargetWire, SourceIdentity, StateEnvironment, SuppliedLibrary, WitnessValue, call_site,
-    replay,
+    call_site, replay, CallSite, CanonicalAssignment, Code, DependencyEntryWire, DependencyInput,
+    EnvironmentLabels, EvaluatedValue, FunctionSite, Identifier, ImportedFunctionName,
+    ImportedFunctionSite, InputArmResult, InputSettlement, LibraryName, ObjectEnvironmentRef,
+    QualifiedName, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource,
+    RequestClocks, RequestTargetWire, SourceIdentity, StateEnvironment, SuppliedLibrary,
+    WitnessValue,
 };
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
@@ -94,6 +94,7 @@ fn imported_under(
     clocks: &RequestClocks,
 ) -> CallSite<ImportedFunctionSite> {
     call_site(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "unit.native", unit.as_bytes()),
         [],
@@ -110,6 +111,7 @@ fn imported_under(
 /// The unit's own site of `name`.
 fn own(unit: &str, libraries: Vec<SuppliedLibrary>, name: &str) -> CallSite<FunctionSite> {
     call_site(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "unit.native", unit.as_bytes()),
         [],
@@ -178,6 +180,18 @@ fn request(
         dependencies,
         replay_target: target,
         source: ReplaySource::Input(located.assign(values)),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
@@ -572,8 +586,9 @@ fn supplied_dependency_internal_lists_reach_the_library_semantic_owner() {
         panic!("the refusal names its library owner: {refusal:?}")
     };
     assert_eq!(path[0].as_str(), "test/units");
-    let fsl_replay::CompileRefusal::Check { refusals, .. } = *refusal else {
-        panic!("the library semantic checker refuses: {refusal:?}")
+    let nested = refusal.into_boxed();
+    let fsl_replay::CompileRefusal::Check { refusals, .. } = &*nested else {
+        panic!("the library semantic checker refuses: {nested:?}")
     };
     let fsl_semantics::check::CheckCause::Refinement(refusal) = &*refusals[0].cause else {
         panic!("typed refinement list refusal: {refusals:?}")

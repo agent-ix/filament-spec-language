@@ -3,13 +3,13 @@
 //! against a `TransitionSystem` (FR-101, ADR-014 TR-1, TR-6, TR-7).
 
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 
 use crate::simulation::expansion::StateFindings;
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::{EncodingRefusal, StateKey};
 use crate::simulation::order::{expand, sorted_initial, Expanded};
-use fsl_foundation::IdentityLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
 
 /// One executed transition and the ordinal of the chosen matching successor.
 #[derive(Clone, Debug, Eq, PartialEq)]

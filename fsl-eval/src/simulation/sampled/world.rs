@@ -12,13 +12,14 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use filament_checked::model::task::Workload;
 use filament_exact::ScalarLimits;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{PackageDeclarations, Workload};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
+use fsl_semantics::PackageDeclarations;
 use serde_json::{json, Value as Json};
 
 use crate::simulation::model::{
@@ -274,6 +275,7 @@ impl World {
         queries: &[(&str, &str)],
         evaluator: &dyn fsl_semantics::check::RewardEvaluator,
     ) -> Self {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let profiles = profiles
             .iter()
             .map(|(name, identity)| format!("profile {name} = \"{identity}\";\n"))
@@ -286,6 +288,7 @@ impl World {
             model.package, model.body
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "fr-188"),
             "fr-188.native",
             unit.as_bytes(),
@@ -301,7 +304,7 @@ impl World {
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
         })
         .expect("the kept operation clauses parse");
         let mut declarations = PackageDeclarations::assemble(
@@ -415,7 +418,7 @@ impl World {
     pub(crate) fn workload(&self, name: &str) -> &Workload {
         self.package
             .graph()
-            .probabilistic_model()
+            .evaluator_probabilistic_model()
             .workload(name)
             .expect("the workload is declared")
     }
@@ -434,7 +437,7 @@ pub(crate) fn field(state: &ModelSimState, field: &str) -> filament_exact::Value
         .state()
         .populations
         .values()
-        .flat_map(BTreeMap::values)
+        .flat_map(|objects| objects.values())
         .flat_map(|object| object.fields.iter())
         .find(|(key, _)| key.node.ends_with(&suffix))
         .map(|(_, value)| value.clone())
