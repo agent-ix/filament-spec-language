@@ -806,6 +806,72 @@ pub struct TimedSystem<'s, 'a> {
 }
 
 impl<'s, 'a> TimedSystem<'s, 'a> {
+    /// Copy a complete guarded step under the caller's original admission.
+    /// Immutable native state and identity Arcs remain shared as in Clone.
+    ///
+    /// # Errors
+    /// Original storage, work, integer representation and cancellation
+    /// refusals. This uses the existing policy-before-Clone native adapters;
+    /// it neither makes Clone's host allocations fallible nor changes the
+    /// transitive state-copy collection contract.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_guarded_step_with_budget(
+        &self,
+        step: &GuardedStep,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<GuardedStep, super::ModelKeyError> {
+        use super::key_budget::{
+            admit_declaration_clone, admit_rational_clone, admit_reference_clone,
+            admit_state_clone, admit_text_clone, admit_transition_clone, KeyPolicy,
+        };
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            let policy = Some(&scope as &dyn KeyPolicy);
+            visit(policy, 1)?;
+            admit_transition_clone(&step.transition, policy)?;
+            admit_reference_clone(&step.receiver, policy)?;
+            admit_text_clone(&step.operation, policy)?;
+            admit_state_clone(&step.post, policy)?;
+            scope.admit(std::mem::size_of_val(step.parts.as_slice()))?;
+            for part in &step.parts {
+                visit(policy, 1)?;
+                scope.admit(std::mem::size_of_val(part.as_slice()))?;
+                for constraint in part {
+                    visit(policy, 1)?;
+                    admit_rational_clone(&constraint.bound, policy)?;
+                }
+            }
+            scope.admit(std::mem::size_of_val(step.resets.as_slice()))?;
+            for (_, value) in &step.resets {
+                visit(policy, 1)?;
+                admit_rational_clone(value, policy)?;
+            }
+            scope.admit(std::mem::size_of_val(step.carries.as_slice()))?;
+            visit(policy, step.carries.len())?;
+            scope.admit(std::mem::size_of_val(step.guards.as_slice()))?;
+            for guard in &step.guards {
+                visit(policy, 1)?;
+                admit_text_clone(guard, policy)?;
+            }
+            scope.admit(std::mem::size_of_val(step.task_releases.as_slice()))?;
+            for release in &step.task_releases {
+                visit(policy, 1)?;
+                admit_text_clone(&release.taskset, policy)?;
+                admit_text_clone(&release.task, policy)?;
+                admit_declaration_clone(&release.operation, policy)?;
+            }
+            Ok(step.clone())
+        })();
+        scope.finish_key(result)
+    }
+
     /// The timed subject of `system` under the timed model of `model`.
     /// Two units may bind one alias to two packages (FR-480 "Selections and
     /// imports"): the alias then names no timed model, and

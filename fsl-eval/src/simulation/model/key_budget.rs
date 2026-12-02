@@ -10,7 +10,8 @@ use crate::simulation::EncodingRefusal;
 mod copy;
 pub(super) use copy::{
     admit_object_mut, admit_rational_clone, admit_reference_clone, admit_state_clone,
-    admit_value_clone,
+    admit_transition_clone, admit_value_clone, declaration as admit_declaration_clone,
+    text as admit_text_clone,
 };
 
 /// Cumulative caller admission shared by raw model-state keys in an operation.

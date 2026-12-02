@@ -33,18 +33,39 @@ fn visit(policy: Option<&dyn KeyPolicy>, count: usize) -> Result<(), ExpansionSt
 }
 
 #[implements("FR-204-AC-45")]
-fn text(value: &str, policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
+pub(in crate::simulation::model) fn text(
+    value: &str,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<(), ExpansionStop> {
     visit(policy, value.len())?;
     admit(policy, value.len())
 }
 
 #[implements("FR-204-AC-45")]
-fn declaration(
+pub(in crate::simulation::model) fn declaration(
     value: &DeclarationKey,
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<(), ExpansionStop> {
     text(&value.package, policy)?;
     text(&value.node, policy)
+}
+
+#[implements("FR-204-AC-45")]
+pub(in crate::simulation::model) fn admit_transition_clone(
+    value: &filament_semantic_value::model_transition::ModelTransition,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<(), ExpansionStop> {
+    visit(policy, 1)?;
+    text(value.operation(), policy)?;
+    if let Some(receiver) = value.receiver() {
+        text(receiver, policy)?;
+    }
+    admit(policy, std::mem::size_of_val(value.arguments()))?;
+    for argument in value.arguments() {
+        visit(policy, 1)?;
+        text(argument, policy)?;
+    }
+    Ok(())
 }
 
 #[implements("FR-204-AC-45")]

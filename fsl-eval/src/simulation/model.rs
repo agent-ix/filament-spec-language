@@ -2759,6 +2759,32 @@ impl<'a> ModelSystem<'a> {
         scope.finish_key(result)
     }
 
+    /// Copy an existing reference after admitting its owned identity storage.
+    /// Structural NodeKey Arcs remain shared as in ordinary Clone.
+    ///
+    /// # Errors
+    /// Original caller storage, work and cancellation refusals. As with the
+    /// other native copy adapters, admission precedes ordinary Clone; this
+    /// method does not turn its host allocations into fallible allocations.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_reference_with_budget(
+        &self,
+        reference: &ObjectReference,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<ObjectReference, ModelKeyError> {
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result =
+            key_budget::admit_reference_clone(reference, Some(&scope)).map(|()| reference.clone());
+        scope.finish_key(result)
+    }
+
     /// Copy an existing value's owned payloads; immutable value Arcs remain shared.
     ///
     /// # Errors
